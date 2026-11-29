@@ -9,38 +9,429 @@ window.__ModuleLoader__.load({
     const ns = 'diagramPreview'
     const engines = { mermaid: 'mermaid', mmd: 'mermaid', dot: 'graphviz', graphviz: 'graphviz', echarts: 'echarts', svg: 'svg' }
     const titles = { mermaid: 'Mermaid', graphviz: 'Graphviz', echarts: 'ECharts', svg: 'SVG' }
+    const ZOOM_MIN = 0.25
+    const ZOOM_MAX = 4
+    const ZOOM_STEP = 0.25
+    const MAX_SVG_CACHE = 64
+
     const css = `
-.dsh-diagram { min-width:0; border:.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md,12px); overflow:hidden; }
-.dsh-diagram-tools { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; padding:5px 10px; background:var(--dsw-alias-markdown-code-block-banner); color:var(--dsw-alias-label-secondary); font-size:12px; border-bottom:.5px solid var(--dsw-alias-border-l1); }
-.dsh-diagram-tools button { font:inherit; cursor:pointer; background:transparent; color:inherit; border:.5px solid transparent; padding:3px 8px; border-radius:var(--dsw-radius-sm,8px); }
-@media (hover:hover) { .dsh-diagram-tools button:hover { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-interactive-bg-hover); } }
-.dsh-diagram-tools button[aria-pressed=true] { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); border-color:var(--dsw-alias-border-l3); }
-.dsh-diagram-controls { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
-.dsh-diagram-tools select { font:inherit; padding:3px 22px 3px 8px; border:.5px solid var(--dsw-alias-border-l3); border-radius:var(--dsw-radius-sm,8px); color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 6px center/12px 12px; cursor:pointer; appearance:none; }
-.dsh-diagram :is(button,select):focus-visible,.dsh-diagram-modal :is(button,select):focus-visible { outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary)); outline-offset:1px; }
-.dsh-diagram-picture { padding:10px; background:var(--dsw-alias-bg-base); }
-.dsh-diagram [data-paper=true],.dsh-diagram-modal [data-paper=true] { color-scheme:only light; background:Canvas; }
-.dsh-diagram-open { display:block; width:100%; margin:0; padding:0; border:0; background:transparent; cursor:zoom-in; }
-.dsh-diagram-open img { display:block; margin:auto; width:78%; height:auto; max-height:24rem; object-fit:contain; }
-.dsh-diagram-open[data-size=small] img { width:52%; max-height:14rem; }
-.dsh-diagram-open[data-size=large] img { width:100%; max-height:40rem; }
-.dsh-diagram-open span { display:block; width:max-content; margin:6px 0 0 auto; padding:1px 6px; border-radius:var(--dsw-radius-xs,4px); font-size:11px; color:var(--dsw-alias-label-secondary); background:var(--dsw-alias-bg-module-platform); }
-.dsh-diagram-modal{display:flex;flex-direction:column;gap:8px;width:min(90vw,1200px);max-width:100%}
-.dsh-diagram-modal-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
-.dsh-diagram-modal-bar select{font:inherit;padding:3px 22px 3px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 6px center/12px 12px;cursor:pointer;appearance:none}
-.dsh-diagram-modal-bar button{font:inherit;cursor:pointer;background:transparent;color:var(--dsw-alias-label-secondary);border:.5px solid var(--dsw-alias-border-l3);padding:3px 8px;border-radius:var(--dsw-radius-sm,8px)}
-@media (hover:hover){.dsh-diagram-modal-bar button:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}}
-.dsh-diagram-viewport{flex:1;min-height:40dvh;max-height:74dvh;container-type:size;overflow:auto;overscroll-behavior:contain;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--dsw-alias-border-l1)}
-.dsh-diagram-viewport[data-paper=true]{color-scheme:only light;background:Canvas}
-.dsh-diagram-sheet{display:grid;place-items:center;width:max-content;min-width:100%;min-height:100%;padding:12px;box-sizing:border-box}
-.dsh-diagram-sheet img{display:block;height:auto;max-width:none}
-.dsh-diagram-status{font-size:12px;color:var(--dsw-alias-label-secondary)}
-.dsh-diagram > [role=status] { padding:6px 10px; font-size:12px; color:var(--dsw-alias-label-secondary); overflow-wrap:anywhere; }
-.dsh-diagram [data-failed] { color:var(--dsw-alias-state-warn-primary); }
-.dsh-diagram-stage iframe { position:absolute; left:0; top:0; width:760px; height:440px; border:0; visibility:hidden; pointer-events:none; }
-.dsh-diagram-stage { position:relative; height:0; overflow:hidden; }
-@media (pointer:coarse) { .dsh-diagram-tools select,.dsh-diagram-modal-bar select { font-size:16px; } }
+.dsh-diagram {
+  min-width: 0;
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-markdown-code-block);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, .5px) var(--dsw-alias-border-l1);
+  overflow: hidden;
+  container-type: inline-size;
+}
+.dsh-diagram-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 10px 6px 14px;
+  background: var(--dsw-alias-markdown-code-block-banner);
+  border-bottom: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l1);
+}
+.dsh-diagram-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-diagram-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.dsh-diagram-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-markdown-code-segment-unselected);
+}
+.dsh-diagram-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(var(--dsw-radius-sm, 8px) - 2px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: color .12s, background-color .12s;
+}
+.dsh-diagram-seg-btn[aria-pressed=true] {
+  background: var(--dsw-alias-markdown-code-segment-selected);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .06);
+}
+@media (hover:hover) {
+  .dsh-diagram-seg-btn:not([aria-pressed=true]):hover {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.dsh-diagram-sep {
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: var(--dsw-alias-border-l2);
+  flex: none;
+}
+.dsh-diagram-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  transition: color .12s, background-color .12s;
+}
+@media (hover:hover) {
+  .dsh-diagram-icon-btn:hover:not(:disabled) {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.dsh-diagram-icon-btn:active:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+.dsh-diagram-icon-btn:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+.dsh-diagram :is(button):focus-visible,
+.dsh-diagram-lightbox :is(button):focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+.dsh-diagram-body {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 20px 16px;
+  overflow-x: auto;
+}
+.dsh-diagram-canvas {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: var(--dsw-radius-md, 10px);
+  cursor: zoom-in;
+}
+.dsh-diagram-canvas[data-paper=true] {
+  color-scheme: only light;
+  background: #ffffff;
+  padding: 14px;
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, .5px) rgba(15, 17, 21, .08);
+}
+.dsh-diagram-canvas img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 440px;
+  height: auto;
+  object-fit: contain;
+}
+.dsh-diagram-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 112px;
+  padding: 16px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-diagram-spin {
+  display: inline-flex;
+  animation: dsh-diagram-spin 1s linear infinite;
+}
+@keyframes dsh-diagram-spin {
+  to { transform: rotate(360deg); }
+}
+.dsh-diagram-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px 8px 14px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary));
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, transparent);
+  border-bottom: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l1);
+}
+.dsh-diagram-error-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.dsh-diagram-error-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--dsw-alias-state-warn-primary);
+}
+.dsh-diagram-error-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dsh-diagram-toast {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.dsh-diagram-code .md-code-block {
+  margin: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+.dsh-diagram-code [data-code-block-banner] {
+  display: none !important;
+}
+.dsh-diagram-code .md-code-block > div:has(> [data-code-block-banner]) {
+  display: none !important;
+}
+.dsh-diagram-code .md-code-block pre {
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+.dsh-diagram-lightbox {
+  width: min(92vw, 1280px) !important;
+  height: min(86dvh, 880px);
+  max-width: 100%;
+  max-height: calc(100dvh - 48px);
+  padding: 0 !important;
+  gap: 0 !important;
+  background: var(--dsw-alias-bg-layer-2);
+  border: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l2);
+}
+.dsh-diagram-lightbox-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.dsh-diagram-lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+  padding: 10px 14px 10px 18px;
+  border-bottom: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-diagram-lightbox-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-diagram-lightbox-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.dsh-diagram-lightbox-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--dsw-alias-markdown-code-block);
+  overflow: hidden;
+}
+.dsh-diagram-viewport {
+  width: 100%;
+  height: 100%;
+  container-type: size;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dsh-diagram-viewport[data-pannable=true] {
+  cursor: grab;
+}
+.dsh-diagram-viewport[data-dragging=true] {
+  cursor: grabbing;
+  user-select: none;
+}
+.dsh-diagram-sheet {
+  display: grid;
+  place-items: center;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  padding: 28px 28px 68px;
+  box-sizing: border-box;
+}
+.dsh-diagram-sheet-frame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--dsw-radius-md, 10px);
+}
+.dsh-diagram-sheet-frame[data-paper=true] {
+  color-scheme: only light;
+  background: #ffffff;
+  padding: 18px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .08);
+}
+.dsh-diagram-sheet img {
+  display: block;
+  height: auto;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+}
+.dsh-diagram-zoom-fallback {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: var(--dsw-radius-lg, 12px);
+  border: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  box-shadow: var(--dsw-elevation-prominent);
+}
+.dsh-diagram-stage iframe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 960px;
+  height: 640px;
+  border: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.dsh-diagram-stage {
+  position: relative;
+  height: 0;
+  overflow: hidden;
+}
+@container (max-width: 420px) {
+  .dsh-diagram-header { padding: 6px 8px 6px 10px; }
+  .dsh-diagram-seg-btn { padding: 0 6px; }
+  .dsh-diagram-toast { display: none; }
+}
+@media (max-width: 600px) {
+  .dsh-diagram-lightbox {
+    width: 100vw !important;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0 !important;
+    border: 0;
+  }
+  .dsh-diagram-lightbox-btn-text { display: none; }
+  .dsh-diagram-body { padding: 14px 10px; }
+}
+@media (pointer: coarse) {
+  .dsh-diagram-icon-btn { width: 30px; height: 30px; }
+  .dsh-diagram-seg-btn { height: 26px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsh-diagram-seg-btn,
+  .dsh-diagram-icon-btn { transition: none; }
+  .dsh-diagram-spin { animation: none; }
+}
 `
+
+    function resolveHostFont() {
+      try {
+        if (typeof document === 'undefined' || !document.body) return ''
+        const v = getComputedStyle(document.body).getPropertyValue('--dsw-font-family').trim()
+        if (v) return v
+        return getComputedStyle(document.body).fontFamily || ''
+      } catch {
+        return ''
+      }
+    }
+
+    function normalizeSvgString(raw) {
+      if (typeof raw !== 'string') return ''
+      const trimmed = raw.trim()
+      if (!trimmed) return ''
+      const patched = trimmed
+        .replace(/&nbsp;/g, '&#160;')
+        .replace(/<br\s*>/gi, '<br/>')
+      if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') return patched
+      try {
+        const doc = new DOMParser().parseFromString(patched, 'image/svg+xml')
+        if (doc.querySelector('parsererror')) return patched
+        const root = doc.documentElement
+        if (!root || root.localName.toLowerCase() !== 'svg') return patched
+        if (!root.getAttribute('xmlns')) root.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+        const vb = root.getAttribute('viewBox')
+        if (vb) {
+          const parts = vb.trim().split(/[\s,]+/).map(Number)
+          if (parts.length === 4 && parts[2] > 0 && parts[3] > 0 && parts.every(Number.isFinite)) {
+            const curW = root.getAttribute('width')
+            const curH = root.getAttribute('height')
+            if (!curW || curW.endsWith('%')) root.setAttribute('width', String(Math.ceil(parts[2])))
+            if (!curH || curH.endsWith('%')) root.setAttribute('height', String(Math.ceil(parts[3])))
+            const st = root.getAttribute('style')
+            if (st && /max-width\s*:/i.test(st)) {
+              const cleaned = st.replace(/max-width\s*:[^;]+;?/gi, '').trim()
+              if (cleaned) root.setAttribute('style', cleaned)
+              else root.removeAttribute('style')
+            }
+          }
+        }
+        return new XMLSerializer().serializeToString(root)
+      } catch {
+        return patched
+      }
+    }
+
+    function copyTextFallback(text) {
+      if (primitives?.writeClipboard) return primitives.writeClipboard(text)
+      if (navigator.clipboard?.writeText) {
+        return navigator.clipboard.writeText(text).then(() => true, () => false)
+      }
+      return Promise.resolve(false)
+    }
 
     function renderPictureToPngBlob(picture, paper) {
       return new Promise((resolve, reject) => {
@@ -78,17 +469,65 @@ window.__ModuleLoader__.load({
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     }
 
-    function LargePreview({ picture, svgText, engine, title, paper, ratio, t, dismiss }) {
-      const [zoom, setZoom] = React.useState(100)
+    function WithTip({ label, disabled = false, children }) {
+      const TooltipComp = primitives?.Tooltip
+      if (TooltipComp && React.isValidElement(children)) {
+        return h(TooltipComp, { label, disabled, side: 'top', portal: true }, children)
+      }
+      return children
+    }
+
+    function Glyph({ Comp, fallback, size = 14 }) {
+      if (Comp) return h(Comp, { size, 'aria-hidden': 'true' })
+      return h('span', { 'aria-hidden': 'true' }, fallback)
+    }
+
+    function LargePreview({ picture, svgText, engine, title, paper, natural, t, dismiss }) {
+      const [mode, setMode] = React.useState('fit')
+      const [scale, setScale] = React.useState(1)
       const [feedback, setFeedback] = React.useState('')
-      const label = `${title} · ${t('enlarge')}`
+      const [dragging, setDragging] = React.useState(false)
+      const viewportRef = React.useRef(null)
+      const dragRef = React.useRef(null)
       const ModalComp = primitives?.Modal
+      const ButtonComp = primitives?.Button
+      const ZoomComp = primitives?.ZoomControls
+      const ratio = natural.width > 0 && natural.height > 0 ? natural.width / natural.height : 1
 
       React.useEffect(() => {
         if (!feedback) return undefined
         const timer = setTimeout(() => setFeedback(''), 2500)
         return () => clearTimeout(timer)
       }, [feedback])
+
+      const applyZoom = React.useCallback(next => {
+        const clamped = Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next)) * 100) / 100
+        setMode('scale')
+        setScale(clamped)
+      }, [])
+
+      const resetFit = React.useCallback(() => {
+        setMode('fit')
+        setScale(1)
+      }, [])
+
+      React.useEffect(() => {
+        const onKey = event => {
+          if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+          if (event.key === '+' || event.key === '=') {
+            event.preventDefault()
+            applyZoom((mode === 'fit' ? 1 : scale) + ZOOM_STEP)
+          } else if (event.key === '-') {
+            event.preventDefault()
+            applyZoom((mode === 'fit' ? 1 : scale) - ZOOM_STEP)
+          } else if (event.key === '0') {
+            event.preventDefault()
+            resetFit()
+          }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [applyZoom, resetFit, mode, scale])
 
       const copyPng = async () => {
         setFeedback('')
@@ -119,36 +558,265 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const body = h('div', { className: 'dsh-diagram-modal' },
-        h('div', { className: 'dsh-diagram-modal-bar' },
-          h('div', { className: 'dsh-diagram-controls' },
-            h('select', { 'aria-label': t('zoom'), value: zoom, onChange: e => setZoom(Number(e.target.value)) },
-              [100, 150, 200, 300, 400].map(n => h('option', { key: n, value: n }, n === 100 ? t('fit') : `${n}%`))),
-            h('button', { type: 'button', onClick: copyPng }, t('copyImage')),
-            svgText && h('button', { type: 'button', onClick: downloadSvg }, t('downloadSvg')),
-            h('button', { type: 'button', onClick: downloadPng }, t('downloadPng'))),
-          feedback && h('span', { className: 'dsh-diagram-status', role: 'status' }, feedback)),
-        h('div', { className: 'dsh-diagram-viewport', 'data-paper': paper, tabIndex: 0, role: 'region', 'aria-label': label },
-          h('div', { className: 'dsh-diagram-sheet' }, h('img', {
-            src: picture, alt: title,
-            style: { width: `min(${zoom}cqw, ${zoom * ratio}cqh)` },
-          }))))
+      const onWheel = event => {
+        if (!event.ctrlKey && !event.metaKey) return
+        event.preventDefault()
+        const delta = event.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP
+        applyZoom((mode === 'fit' ? 1 : scale) + delta)
+      }
+
+      const onPointerDown = event => {
+        if (event.button !== 0 || mode === 'fit') return
+        const el = viewportRef.current
+        if (!el) return
+        if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) return
+        dragRef.current = { x: event.clientX, y: event.clientY, left: el.scrollLeft, top: el.scrollTop }
+        setDragging(true)
+        try { el.setPointerCapture(event.pointerId) } catch {}
+      }
+
+      const onPointerMove = event => {
+        const drag = dragRef.current
+        const el = viewportRef.current
+        if (!drag || !el) return
+        el.scrollLeft = drag.left - (event.clientX - drag.x)
+        el.scrollTop = drag.top - (event.clientY - drag.y)
+      }
+
+      const endDrag = event => {
+        if (!dragRef.current) return
+        dragRef.current = null
+        setDragging(false)
+        try { viewportRef.current?.releasePointerCapture(event.pointerId) } catch {}
+      }
+
+      const imgStyle = mode === 'fit'
+        ? { width: `min(calc(100cqw - 56px), calc((100cqh - 96px) * ${ratio}))` }
+        : natural.width > 0
+          ? { width: `${Math.round(natural.width * scale)}px` }
+          : { width: `min(calc(${Math.round(scale * 100)}cqw - 56px), calc((${Math.round(scale * 100)}cqh - 96px) * ${ratio}))` }
+
+      const actionBtn = (label, iconComp, fallback, onClick) => (
+        ButtonComp
+          ? h(ButtonComp, {
+            variant: 'ghost',
+            size: 'sm',
+            icon: h(Glyph, { Comp: iconComp, fallback, size: 14 }),
+            'aria-label': label,
+            onClick,
+          }, h('span', { className: 'dsh-diagram-lightbox-btn-text' }, label))
+          : h('button', { type: 'button', className: 'dsh-diagram-icon-btn', title: label, 'aria-label': label, onClick },
+            h(Glyph, { Comp: iconComp, fallback, size: 14 }))
+      )
+
+      const zoomLabels = React.useMemo(() => ({
+        controls: t('zoom'),
+        out: t('zoomOut'),
+        into: t('zoomIn'),
+        menu: t('zoom'),
+        value: pct => `${Math.round(pct)}%`,
+      }), [t])
+
+      const zoomFit = React.useMemo(() => ({
+        label: t('fit'),
+        selected: mode === 'fit',
+        onSelect: resetFit,
+      }), [t, mode, resetFit])
+
+      const noop = React.useCallback(() => {}, [])
+
+      const content = h('div', { className: 'dsh-diagram-lightbox-shell' },
+        h('div', { className: 'dsh-diagram-lightbox-bar' },
+          h('h2', { className: 'dsh-diagram-lightbox-title' }, title),
+          h('div', { className: 'dsh-diagram-lightbox-tools' },
+            feedback && h('span', { className: 'dsh-diagram-toast', role: 'status' }, feedback),
+            actionBtn(t('copyImage'), primitives?.IconCopyOutlineRegular, 'PNG', copyPng),
+            actionBtn(t('downloadPng'), primitives?.IconDownloadOutlineRegular, 'PNG', downloadPng),
+            svgText && actionBtn(t('downloadSvg'), primitives?.IconDownloadOutlineRegular, 'SVG', downloadSvg),
+            h(WithTip, { label: t('close') },
+              h('button', { type: 'button', className: 'dsh-diagram-icon-btn', 'aria-label': t('close'), onClick: dismiss },
+                h(Glyph, { Comp: primitives?.IconCloseOutlineRegular, fallback: '×', size: 16 }))))),
+        h('div', { className: 'dsh-diagram-lightbox-stage' },
+          h('div', {
+            ref: viewportRef,
+            className: 'dsh-diagram-viewport',
+            'data-pannable': mode !== 'fit',
+            'data-dragging': dragging,
+            tabIndex: 0,
+            role: 'region',
+            'aria-label': `${title} · ${t('enlarge')}`,
+            onWheel,
+            onPointerDown,
+            onPointerMove,
+            onPointerUp: endDrag,
+            onPointerCancel: endDrag,
+          },
+          h('div', { className: 'dsh-diagram-sheet' },
+            h('div', { className: 'dsh-diagram-sheet-frame', 'data-paper': paper },
+              h('img', { src: picture, alt: title, style: imgStyle, draggable: false })))),
+          ZoomComp
+            ? h(ZoomComp, {
+              zoom: scale,
+              fit: zoomFit,
+              labels: zoomLabels,
+              visible: true,
+              onZoom: applyZoom,
+              onActiveChange: noop,
+            })
+            : h('div', { className: 'dsh-diagram-zoom-fallback', role: 'toolbar', 'aria-label': t('zoom') },
+              h('button', { type: 'button', className: 'dsh-diagram-icon-btn', 'aria-label': t('zoomOut'), onClick: () => applyZoom((mode === 'fit' ? 1 : scale) - ZOOM_STEP) }, '−'),
+              h('button', { type: 'button', className: 'dsh-diagram-seg-btn', onClick: resetFit }, mode === 'fit' ? t('fit') : `${Math.round(scale * 100)}%`),
+              h('button', { type: 'button', className: 'dsh-diagram-icon-btn', 'aria-label': t('zoomIn'), onClick: () => applyZoom((mode === 'fit' ? 1 : scale) + ZOOM_STEP) }, '+'))))
 
       if (ModalComp) {
-        return h(ModalComp, { open: true, title: label, size: 'lg', onClose: dismiss }, body)
+        return h(ModalComp, {
+          open: true,
+          headless: true,
+          title: `${title} · ${t('enlarge')}`,
+          closeLabel: t('close'),
+          className: 'dsh-diagram-lightbox',
+          onClose: dismiss,
+        }, content)
       }
-      return body
+      return content
     }
 
     function startFrame() {
       const nonce = document.currentScript.nonce
+      const normalizeSvg = raw => {
+        if (typeof raw !== 'string') return ''
+        const patched = raw.trim()
+          .replace(/&nbsp;/g, '&#160;')
+          .replace(/<br\s*>/gi, '<br/>')
+        try {
+          const doc = new DOMParser().parseFromString(patched, 'image/svg+xml')
+          if (doc.querySelector('parsererror')) return patched
+          const root = doc.documentElement
+          if (!root || root.localName.toLowerCase() !== 'svg') return patched
+          if (!root.getAttribute('xmlns')) root.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+          const vb = root.getAttribute('viewBox')
+          if (vb) {
+            const parts = vb.trim().split(/[\s,]+/).map(Number)
+            if (parts.length === 4 && parts[2] > 0 && parts[3] > 0 && parts.every(Number.isFinite)) {
+              const curW = root.getAttribute('width')
+              const curH = root.getAttribute('height')
+              if (!curW || curW.endsWith('%')) root.setAttribute('width', String(Math.ceil(parts[2])))
+              if (!curH || curH.endsWith('%')) root.setAttribute('height', String(Math.ceil(parts[3])))
+              const st = root.getAttribute('style')
+              if (st && /max-width\s*:/i.test(st)) {
+                const cleaned = st.replace(/max-width\s*:[^;]+;?/gi, '').trim()
+                if (cleaned) root.setAttribute('style', cleaned)
+                else root.removeAttribute('style')
+              }
+            }
+          }
+          return new XMLSerializer().serializeToString(root)
+        } catch {
+          return patched
+        }
+      }
+      const mermaidPalette = (scheme, font) => {
+        const fontFamily = font || '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
+        if (scheme === 'dark') {
+          return {
+            darkMode: true,
+            background: '#1b1b1c',
+            fontFamily,
+            fontSize: '13px',
+            primaryColor: '#2c2c2e',
+            primaryTextColor: '#f9fafb',
+            primaryBorderColor: '#43454a',
+            secondaryColor: '#283142',
+            secondaryTextColor: '#f9fafb',
+            secondaryBorderColor: '#4868b2',
+            tertiaryColor: '#232324',
+            tertiaryTextColor: '#cfd3d6',
+            tertiaryBorderColor: '#353638',
+            lineColor: '#81858c',
+            textColor: '#f9fafb',
+            mainBkg: '#2c2c2e',
+            nodeBorder: '#43454a',
+            clusterBkg: '#232324',
+            clusterBorder: '#353638',
+            edgeLabelBackground: '#1b1b1c',
+            titleColor: '#f9fafb',
+            actorBkg: '#2c2c2e',
+            actorBorder: '#43454a',
+            actorTextColor: '#f9fafb',
+            actorLineColor: '#43454a',
+            signalColor: '#adb2b8',
+            signalTextColor: '#f9fafb',
+            labelBoxBkgColor: '#232324',
+            labelBoxBorderColor: '#43454a',
+            labelTextColor: '#f9fafb',
+            loopTextColor: '#cfd3d6',
+            activationBkgColor: '#34415b',
+            activationBorderColor: '#7aaaff',
+            noteBkgColor: '#27241f',
+            noteBorderColor: '#dd8629',
+            noteTextColor: '#f9fafb',
+            pie1: '#7aaaff',
+            pie2: '#a78bfa',
+            pie3: '#4ed17e',
+            pie4: '#f7ad31',
+            pie5: '#f25a5a',
+            pie6: '#60a5fa',
+            pie7: '#adb2b8',
+          }
+        }
+        return {
+          darkMode: false,
+          background: '#f9fafb',
+          fontFamily,
+          fontSize: '13px',
+          primaryColor: '#ffffff',
+          primaryTextColor: '#0f1115',
+          primaryBorderColor: '#cad2db',
+          secondaryColor: '#edf3fe',
+          secondaryTextColor: '#0f1115',
+          secondaryBorderColor: '#b7c8fe',
+          tertiaryColor: '#f1f3f5',
+          tertiaryTextColor: '#61666b',
+          tertiaryBorderColor: '#e1e5ee',
+          lineColor: '#81858c',
+          textColor: '#0f1115',
+          mainBkg: '#ffffff',
+          nodeBorder: '#cad2db',
+          clusterBkg: '#f1f3f5',
+          clusterBorder: '#cfd3d6',
+          edgeLabelBackground: '#f9fafb',
+          titleColor: '#0f1115',
+          actorBkg: '#ffffff',
+          actorBorder: '#cad2db',
+          actorTextColor: '#0f1115',
+          actorLineColor: '#cfd3d6',
+          signalColor: '#61666b',
+          signalTextColor: '#0f1115',
+          labelBoxBkgColor: '#f1f3f5',
+          labelBoxBorderColor: '#cad2db',
+          labelTextColor: '#0f1115',
+          loopTextColor: '#61666b',
+          activationBkgColor: '#e4edfd',
+          activationBorderColor: '#4176e6',
+          noteBkgColor: '#fef5e7',
+          noteBorderColor: '#f7ad31',
+          noteTextColor: '#0f1115',
+          pie1: '#4176e6',
+          pie2: '#7c3aed',
+          pie3: '#22c55e',
+          pie4: '#f59e0b',
+          pie5: '#ef4444',
+          pie6: '#3b82f6',
+          pie7: '#61666b',
+        }
+      }
       window.addEventListener('message', function init(event) {
         if (event.source !== window.parent || !event.ports[0]) return
         window.removeEventListener('message', init)
         const port = event.ports[0]
         const { library, engine } = event.data
         let vizPromise = null
-        let lastScheme = null
+        let lastConfigKey = null
         try {
           const script = document.createElement('script')
           script.nonce = nonce
@@ -161,21 +829,32 @@ window.__ModuleLoader__.load({
           return
         }
         port.addEventListener('message', async ({ data }) => {
-          const { id, code, scheme } = data
+          const { id, code, scheme, font } = data
           try {
             let svg
             if (engine === 'mermaid') {
-              if (lastScheme !== scheme) {
+              const configKey = `${scheme}\0${font || ''}`
+              if (lastConfigKey !== configKey) {
                 window.mermaid.initialize({
-                  startOnLoad: false, securityLevel: 'strict', htmlLabels: false,
-                  theme: scheme === 'dark' ? 'dark' : 'default', suppressErrorRendering: true,
+                  startOnLoad: false,
+                  securityLevel: 'strict',
+                  htmlLabels: false,
+                  suppressErrorRendering: true,
+                  theme: 'base',
+                  themeVariables: mermaidPalette(scheme, font),
+                  flowchart: { useMaxWidth: true, padding: 14, nodeSpacing: 40, rankSpacing: 44, curve: 'basis' },
+                  sequence: { useMaxWidth: true, actorMargin: 44, boxMargin: 10, messageMargin: 32 },
+                  themeCSS: '.node rect,.node polygon{rx:8px;ry:8px}.cluster rect{rx:10px;ry:10px}.edgePath .path{stroke-width:1.5px}',
                 })
-                lastScheme = scheme
+                lastConfigKey = configKey
               }
               const renderId = `diagram-${id}`
-              svg = (await window.mermaid.render(renderId, code, document.body)).svg
-              document.getElementById(renderId)?.remove()
-              document.getElementById(`d${renderId}`)?.remove()
+              try {
+                svg = (await window.mermaid.render(renderId, code, document.body)).svg
+              } finally {
+                document.getElementById(renderId)?.remove()
+                document.getElementById(`d${renderId}`)?.remove()
+              }
             } else if (engine === 'graphviz') {
               if (!vizPromise) vizPromise = window.Viz.instance()
               const viz = await vizPromise
@@ -188,11 +867,11 @@ window.__ModuleLoader__.load({
               const chart = window.echarts.init(null, scheme === 'dark' ? 'dark' : undefined,
                 { renderer: 'svg', ssr: true, width: 760, height: 420 })
               try {
-                chart.setOption({ ...option, animation: false })
+                chart.setOption({ backgroundColor: 'transparent', ...option, animation: false })
                 svg = chart.renderToSVGString()
               } finally { chart.dispose() }
             }
-            port.postMessage({ id, svg })
+            port.postMessage({ id, svg: normalizeSvg(svg) })
           } catch (err) {
             port.postMessage({ id, error: String(err?.message || err).slice(0, 360) })
           }
@@ -200,8 +879,6 @@ window.__ModuleLoader__.load({
         port.start()
       })
     }
-
-    const MAX_SVG_CACHE = 64
 
     function createRendererPool() {
       const svgCache = new Map()
@@ -322,8 +999,8 @@ window.__ModuleLoader__.load({
         return entry
       }
 
-      const render = (engine, code, scheme, signal, timeoutText) => {
-        const cacheKey = `${engine}\0${scheme}\0${code}`
+      const render = (engine, code, scheme, font, signal, timeoutText) => {
+        const cacheKey = `${engine}\0${scheme}\0${font}\0${code}`
         const cached = getCached(cacheKey)
         if (cached !== undefined) return Promise.resolve(cached)
         const entry = getWorker(engine, timeoutText)
@@ -361,7 +1038,7 @@ window.__ModuleLoader__.load({
             signal.addEventListener('abort', onAbort, { once: true })
             worker.port1.addEventListener('message', onMessage)
             try {
-              worker.port1.postMessage({ id, code, scheme })
+              worker.port1.postMessage({ id, code, scheme, font })
             } catch (err) {
               cleanup()
               destroyWorker(engine)
@@ -390,14 +1067,55 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale', 'theme'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(ns, {
-          en: { preview: 'Preview', code: 'Code', loading: 'Rendering diagram…', failed: 'Preview unavailable. Showing the original code.', timeout: 'Renderer timed out.', invalid: 'Invalid SVG image.',
-            size: 'Preview size', small: 'Small', medium: 'Medium', large: 'Large', enlarge: 'View larger', zoom: 'Zoom', fit: 'Fit to window', close: 'Close',
-            copyImage: 'Copy PNG', copiedImage: 'PNG copied to clipboard', copyFailed: 'Could not export image', downloadSvg: 'Download SVG', downloadPng: 'Download PNG' },
-          zh: { preview: '预览', code: '代码', loading: '正在渲染图表…', failed: '无法预览，已显示原代码。', timeout: '渲染超时。', invalid: '无效的 SVG 图像。',
-            size: '预览尺寸', small: '小图', medium: '中图', large: '大图', enlarge: '查看大图', zoom: '缩放', fit: '适应窗口', close: '关闭',
-            copyImage: '复制 PNG', copiedImage: '已复制 PNG 图片', copyFailed: '导出图片失败', downloadSvg: '下载 SVG', downloadPng: '下载 PNG' },
+          en: {
+            preview: 'Preview',
+            code: 'Code',
+            loading: 'Rendering diagram…',
+            failed: 'Preview unavailable.',
+            timeout: 'Renderer timed out.',
+            invalid: 'Invalid SVG image.',
+            retry: 'Retry',
+            copyCode: 'Copy code',
+            copiedCode: 'Copied',
+            export: 'Export',
+            enlarge: 'View larger',
+            zoom: 'Zoom',
+            zoomIn: 'Zoom in',
+            zoomOut: 'Zoom out',
+            fit: 'Fit to window',
+            close: 'Close',
+            copyImage: 'Copy PNG',
+            copiedImage: 'PNG copied',
+            copyFailed: 'Export failed',
+            downloadSvg: 'Download SVG',
+            downloadPng: 'Download PNG',
+          },
+          zh: {
+            preview: '预览',
+            code: '代码',
+            loading: '正在渲染图表…',
+            failed: '无法预览图表。',
+            timeout: '渲染超时。',
+            invalid: '无效的 SVG 图像。',
+            retry: '重试',
+            copyCode: '复制代码',
+            copiedCode: '已复制',
+            export: '导出',
+            enlarge: '查看大图',
+            zoom: '缩放',
+            zoomIn: '放大',
+            zoomOut: '缩小',
+            fit: '适应窗口',
+            close: '关闭',
+            copyImage: '复制 PNG',
+            copiedImage: '已复制 PNG',
+            copyFailed: '导出失败',
+            downloadSvg: '下载 SVG',
+            downloadPng: '下载 PNG',
+          },
         }))
         ctx.effect(() => {
+          if (typeof document === 'undefined') return undefined
           const style = document.createElement('style')
           style.textContent = css
           document.head.append(style)
@@ -405,69 +1123,207 @@ window.__ModuleLoader__.load({
         })
         const pool = createRendererPool()
         ctx.effect(() => () => pool.dispose(), 'diagram-preview: renderer pool')
+        const themeSource = {
+          getSnapshot: () => ctx.theme.getTheme(),
+          subscribe: listener => ctx.on('theme/change', listener),
+        }
         const toDataUrl = svg => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 
-        function Diagram({ lang, code, children, t, scheme }) {
+        function Diagram({ lang, code, children, t, scheme, themeRevision }) {
           const engine = engines[lang]
+          const font = React.useMemo(() => resolveHostFont(), [scheme, themeRevision])
           const [source, setSource] = React.useState(false)
-          const [size, setSize] = React.useState('medium')
-          const [openRatio, setOpenRatio] = React.useState(null)
+          const [openNatural, setOpenNatural] = React.useState(null)
+          const [exportOpen, setExportOpen] = React.useState(false)
+          const [copiedCode, setCopiedCode] = React.useState(false)
+          const [toast, setToast] = React.useState('')
           const image = React.useRef(null)
           const [svgText, setSvgText] = React.useState(() => {
-            if (engine === 'svg') return code
-            return pool.getCached(`${engine}\0${scheme}\0${code}`) ?? ''
+            if (engine === 'svg') return normalizeSvgString(code)
+            return pool.getCached(`${engine}\0${scheme}\0${font}\0${code}`) ?? ''
           })
           const picture = svgText ? toDataUrl(svgText) : ''
           const [error, setError] = React.useState('')
           const [attempt, retry] = React.useReducer(n => n + 1, 0)
+
           React.useEffect(() => {
             setError('')
-            if (engine === 'svg') { setSvgText(code); return undefined }
-            const cached = pool.getCached(`${engine}\0${scheme}\0${code}`)
+            if (engine === 'svg') { setSvgText(normalizeSvgString(code)); return undefined }
+            const cached = pool.getCached(`${engine}\0${scheme}\0${font}\0${code}`)
             if (cached !== undefined) { setSvgText(cached); return undefined }
             const controller = new AbortController()
             const { signal } = controller
-            pool.render(engine, code, scheme, signal, t('timeout'))
+            pool.render(engine, code, scheme, font, signal, t('timeout'))
               .then(svg => { if (!signal.aborted) setSvgText(svg) })
               .catch(err => { if (!signal.aborted) setError(err?.message || t('invalid')) })
             return () => controller.abort()
-          }, [engine, code, scheme, attempt, t])
+          }, [engine, code, scheme, font, attempt, t])
+
+          React.useEffect(() => {
+            if (!copiedCode) return undefined
+            const timer = setTimeout(() => setCopiedCode(false), 1200)
+            return () => clearTimeout(timer)
+          }, [copiedCode])
+
+          React.useEffect(() => {
+            if (!toast) return undefined
+            const timer = setTimeout(() => setToast(''), 2200)
+            return () => clearTimeout(timer)
+          }, [toast])
 
           const showCode = source || Boolean(error)
+          const title = titles[engine]
+          const paper = engine === 'svg' || engine === 'graphviz'
+          const MenuComp = primitives?.Menu
+
           function preview() {
             setSource(false)
             if (error) { setError(''); setSvgText(''); retry() }
           }
-          const button = (label, active, click) => h('button', { type: 'button', 'aria-pressed': active, onClick: click }, label)
-          const title = titles[engine]
-          const paper = engine === 'svg' || engine === 'graphviz'
+
+          const openLightbox = () => {
+            setOpenNatural({
+              width: image.current?.naturalWidth || 0,
+              height: image.current?.naturalHeight || 0,
+            })
+          }
+
+          const handleCopyCode = () => {
+            copyTextFallback(code).then(ok => {
+              if (ok) setCopiedCode(true)
+            })
+          }
+
+          const handleExport = async id => {
+            setExportOpen(false)
+            if (id === 'svg') {
+              if (!svgText) return
+              triggerDownload(new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }), `${engine}-diagram.svg`)
+              return
+            }
+            if (id === 'png') {
+              try {
+                const blob = await renderPictureToPngBlob(picture, paper)
+                triggerDownload(blob, `${engine}-diagram.png`)
+              } catch {
+                setToast(t('copyFailed'))
+              }
+              return
+            }
+            if (id === 'copy-png') {
+              try {
+                if (typeof ClipboardItem !== 'function' || !navigator.clipboard?.write) {
+                  throw new Error('Clipboard image unsupported')
+                }
+                const blob = await renderPictureToPngBlob(picture, paper)
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+                setToast(t('copiedImage'))
+              } catch {
+                setToast(t('copyFailed'))
+              }
+            }
+          }
+
+          const exportItems = React.useMemo(() => [
+            { id: 'copy-png', label: t('copyImage'), icon: h(Glyph, { Comp: primitives?.IconCopyOutlineRegular, fallback: 'C', size: 14 }) },
+            { id: 'png', label: t('downloadPng'), icon: h(Glyph, { Comp: primitives?.IconDownloadOutlineRegular, fallback: 'P', size: 14 }) },
+            ...(svgText ? [{ id: 'svg', label: t('downloadSvg'), icon: h(Glyph, { Comp: primitives?.IconDownloadOutlineRegular, fallback: 'S', size: 14 }) }] : []),
+          ], [t, svgText])
+
+          const exportTrigger = h(WithTip, { label: t('export'), disabled: exportOpen },
+            h('button', {
+              type: 'button',
+              className: 'dsh-diagram-icon-btn',
+              'aria-label': t('export'),
+              'aria-haspopup': MenuComp ? 'menu' : undefined,
+              'aria-expanded': MenuComp ? exportOpen : undefined,
+              onClick: () => {
+                if (MenuComp) setExportOpen(v => !v)
+                else handleExport('svg')
+              },
+            }, h(Glyph, { Comp: primitives?.IconDownloadOutlineRegular, fallback: '↓', size: 14 })))
+
           return h('section', { className: 'dsh-diagram', 'aria-label': title },
-            h('header', { className: 'dsh-diagram-tools' }, h('strong', null, title), h('div', { className: 'dsh-diagram-controls' },
-              !showCode && picture && h('select', { 'aria-label': t('size'), title: t('size'), value: size, onChange: e => setSize(e.target.value) },
-                ['small', 'medium', 'large'].map(s => h('option', { key: s, value: s }, t(s)))),
-              !showCode && picture && h('button', { type: 'button', title: t('downloadSvg'), 'aria-label': t('downloadSvg'), onClick: () => triggerDownload(new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }), `${engine}-diagram.svg`) }, 'SVG'),
-              button(t('preview'), !showCode, preview), button(t('code'), showCode, () => setSource(true)))),
-            error && h('div', { role: 'status', 'data-failed': '' }, `${t('failed')} ${error}`),
-            showCode ? children : picture
-              ? h('div', { className: 'dsh-diagram-picture', 'data-paper': paper },
-                h('button', { type: 'button', className: 'dsh-diagram-open', 'data-size': size, 'aria-haspopup': 'dialog',
-                  onClick: () => {
-                    const w = image.current?.naturalWidth || 0
-                    const nh = image.current?.naturalHeight || 0
-                    setOpenRatio(w > 0 && nh > 0 ? w / nh : 1)
-                  },
-                }, h('img', { ref: image, src: picture, alt: title, onError: () => setError(t('invalid')) }), h('span', null, t('enlarge'))))
-              : h('div', { role: 'status' }, t('loading')),
-            openRatio !== null && h(LargePreview, { title, picture, svgText, engine, paper, ratio: openRatio, t, dismiss: () => setOpenRatio(null) }))
+            h('header', { className: 'dsh-diagram-header' },
+              h('span', { className: 'dsh-diagram-title' }, lang || title),
+              h('div', { className: 'dsh-diagram-actions' },
+                toast && h('span', { className: 'dsh-diagram-toast', role: 'status' }, toast),
+                h('div', { className: 'dsh-diagram-segment', role: 'group', 'aria-label': title },
+                  h('button', { type: 'button', className: 'dsh-diagram-seg-btn', 'aria-pressed': !showCode, onClick: preview }, t('preview')),
+                  h('button', { type: 'button', className: 'dsh-diagram-seg-btn', 'aria-pressed': showCode, onClick: () => setSource(true) }, t('code'))),
+                h('span', { className: 'dsh-diagram-sep', 'aria-hidden': 'true' }),
+                !showCode && picture && (MenuComp
+                  ? h(MenuComp, {
+                    open: exportOpen,
+                    anchor: exportTrigger,
+                    items: exportItems,
+                    side: 'bottom',
+                    align: 'end',
+                    portal: true,
+                    compact: true,
+                    onSelect: handleExport,
+                    onClose: () => setExportOpen(false),
+                  })
+                  : exportTrigger),
+                !showCode && picture && h(WithTip, { label: t('enlarge') },
+                  h('button', { type: 'button', className: 'dsh-diagram-icon-btn', 'aria-label': t('enlarge'), 'aria-haspopup': 'dialog', onClick: openLightbox },
+                    h(Glyph, { Comp: primitives?.IconFullscreenOutlineRegular, fallback: '⤢', size: 14 }))),
+                h(WithTip, { label: copiedCode ? t('copiedCode') : t('copyCode') },
+                  h('button', { type: 'button', className: 'dsh-diagram-icon-btn', 'aria-label': copiedCode ? t('copiedCode') : t('copyCode'), onClick: handleCopyCode },
+                    h(Glyph, { Comp: copiedCode ? primitives?.IconCheckOutlineRegular : primitives?.IconCopyOutlineRegular, fallback: copiedCode ? '✓' : '⧉', size: 14 }))))),
+            error && h('div', { className: 'dsh-diagram-error', role: 'status', 'data-failed': '' },
+              h('div', { className: 'dsh-diagram-error-main' },
+                h('span', { className: 'dsh-diagram-error-icon' },
+                  h(Glyph, { Comp: primitives?.IconWarningOutlineRegular, fallback: '!', size: 14 })),
+                h('span', { className: 'dsh-diagram-error-text' }, `${t('failed')} ${error}`)),
+              h(WithTip, { label: t('retry') },
+                h('button', { type: 'button', className: 'dsh-diagram-icon-btn', 'aria-label': t('retry'), onClick: preview },
+                  h(Glyph, { Comp: primitives?.IconRefreshOutlineRegular, fallback: '↻', size: 14 })))),
+            showCode
+              ? h('div', { className: 'dsh-diagram-code' }, children)
+              : picture
+                ? h('div', { className: 'dsh-diagram-body' },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-diagram-canvas',
+                    'data-paper': paper,
+                    'aria-label': `${title} · ${t('enlarge')}`,
+                    'aria-haspopup': 'dialog',
+                    onClick: openLightbox,
+                  }, h('img', { ref: image, src: picture, alt: title, onError: () => setError(t('invalid')) })))
+                : h('div', { className: 'dsh-diagram-loading', role: 'status' },
+                  h('span', { className: 'dsh-diagram-spin' },
+                    h(Glyph, { Comp: primitives?.IconLoadingOutlineRegular, fallback: '◌', size: 14 })),
+                  h('span', null, t('loading'))),
+            openNatural !== null && h(LargePreview, {
+              title,
+              picture,
+              svgText,
+              engine,
+              paper,
+              natural: openNatural,
+              t,
+              dismiss: () => setOpenNatural(null),
+            }))
         }
 
         function Fence(props) {
-          const scheme = props.useTheme(s => s.active.colorScheme)
+          const themeKey = typeof props.useTheme === 'function'
+            ? props.useTheme(s => `${s.active.colorScheme}\0${s.revision ?? 0}`)
+            : `${ctx.theme.getTheme()?.active?.colorScheme ?? 'light'}\0${ctx.theme.getTheme()?.revision ?? 0}`
           if (props.streaming) return props.children
-          return h(Diagram, { ...props, scheme, key: `${props.lang}:${props.code}` })
+          const sep = themeKey.indexOf('\0')
+          const scheme = sep > 0 ? themeKey.slice(0, sep) : 'light'
+          const themeRevision = sep > 0 ? themeKey.slice(sep + 1) : '0'
+          return h(Diagram, { ...props, scheme, themeRevision, key: `${props.lang}:${props.code}` })
         }
+
         ctx.slots.inject(slot, () => Object.keys(engines).map(key => ctx.slots.register({
-          name: slot, key, id: 'dsh-diagram-preview', locale: ns,
+          name: slot,
+          key,
+          id: 'dsh-diagram-preview',
+          locale: ns,
+          inject: () => ({ hooks: { theme: themeSource } }),
         }, Fence)))
       },
     }
