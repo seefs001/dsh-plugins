@@ -3,12 +3,12 @@ import { prepareArguments, toToolExposure } from './pi.js'
 import { scopeOf, scopeChainOf } from './harness.js'
 import { appendSelection, isSelectionEvent, liveLoadouts } from './selection.js'
 import { savedDefaultsOf } from './defaults.js'
-import { INTERNAL_PREFIX, reconcileBridges } from './reconcile.js'
+import { INTERNAL_PREFIX } from './reconcile.js'
 
 export { INTERNAL_PREFIX }
 export const RESOURCE_TOOLS = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'])
 const PI_NAMES = new Set(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'tool_search'])
-const MAX_SYNC_PASSES = 4
+const RESERVED_ROOT_NAME = 'run_code'
 
 export class PiLoadout {
   constructor(ctx, config, state, definitions, selection) {
@@ -27,6 +27,9 @@ export class PiLoadout {
         throw new Error(`Pi native tool lists must name native DSH tools, not Pi or MCP tools: ${name}`)
       }
     }
+    this.sources = new Set()
+    this.ownEntries = new Map()
+    this.resourceWrapped = new WeakMap()
     this.agentBindings = new Map()
     this.state = state
     this.selection = selection
@@ -34,8 +37,6 @@ export class PiLoadout {
     this.nativeCatalog = definitions.map(({ name, description }) => ({ name, description, group: 'pi' }))
     this.guidelines = new Map(definitions.map(tool => [tool.name, tool.promptGuidelines ?? []]))
     this.outputs = new Map(definitions.map(tool => [tool.name, tool.outputSchema]))
-    this.bridges = new Map()
-    this.internal = new Map()
     this.namespaces = new WeakMap()
     ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
       const presentation = await next()
@@ -50,11 +51,8 @@ export class PiLoadout {
     ctx.effect(() => () => {
       this.disposed = true
       try { this.releaseMask?.() } catch {}
-      for (const record of this.bridges.values()) {
-        try { record.dispose?.() } catch {}
-      }
-      this.bridges.clear()
-      this.internal.clear()
+      this.sources.clear()
+      this.ownEntries.clear()
       for (const agent of this.agentBindings.keys()) this.releaseAgent(agent)
     })
     ctx.effect(() => {
@@ -77,17 +75,30 @@ export class PiLoadout {
       }
       return decision
     })
-    this.sync()
     ctx.on('tools/change', () => this.sync())
     ctx.tools.guard(exec => {
-      if (this.enabled(this.internal.get(exec.name) ?? exec.name, exec.agent)) return undefined
+      if (this.enabled(exec.name, exec.agent)) return undefined
       const lowercase = exec.name.toLowerCase()
       if (lowercase !== exec.name && this.enabled(lowercase, exec.agent)
-        && ctx.tools.executable(lowercase, exec.agent, exec.toolSet)) {
+        && this.directDefinitions(exec.agent).some(tool => tool.name === lowercase)) {
         return `Tool names are case-sensitive. Use ${lowercase}, not ${exec.name}.`
       }
       return `Tool is disabled for this Pi session: ${exec.name}`
     })
+  }
+
+  attachSource(source) {
+    this.sources.add(source)
+    return () => {
+      this.sources.delete(source)
+    }
+  }
+
+  registerOwnEntry(tool) {
+    this.ownEntries.set(tool.name, tool)
+    return () => {
+      if (this.ownEntries.get(tool.name) === tool) this.ownEntries.delete(tool.name)
+    }
   }
 
   stateOf(agent) {
@@ -95,15 +106,17 @@ export class PiLoadout {
   }
 
   agentScoped(name) {
-    return !this.bridges.has(name) && !this.ownNames.has(name) && !name.startsWith(INTERNAL_PREFIX)
-      && !RESOURCE_TOOLS.has(name) && this.isMcp(name) && this.accepts(name)
+    return !this.ownNames.has(name) && !this.scopedNames.has(name) && !this.globalNames.has(name)
+      && !name.startsWith(INTERNAL_PREFIX) && !RESOURCE_TOOLS.has(name) && this.isMcp(name) && this.acceptsMcp(name)
   }
 
   enabled(name, agent) {
-    if (this.agentScoped(name)) return true
     const state = agent?.session ? this.selection.stateOf(agent.session) : undefined
     const selected = state?.tools ?? null
-    if (selected !== null) return selected.includes(name)
+    if (selected !== null) {
+      if (selected.includes(name)) return true
+      return this.agentScoped(name) && !this.knownCatalogNames().has(name)
+    }
     return this.defaultEnabled(name, state?.agentPreset)
   }
 
@@ -153,16 +166,97 @@ export class PiLoadout {
 
   configuredDefault(name) {
     if (this.optInNames.has(name)) return false
-    return this.ownNames.has(name) || this.bridges.get(name)?.sourceScope !== undefined || this.bridges.get(name)?.passthrough === true
-      || (this.isMcp(name) && this.accepts(name))
+    return this.ownNames.has(name) || this.scopedNames.has(name) || this.globalNames.has(name)
+      || (this.isMcp(name) && this.acceptsMcp(name))
+  }
+
+  sourceDefinitions(scope) {
+    const result = new Map()
+    for (const source of this.sources) {
+      let list
+      try { list = source.getAll(scope) } catch { continue }
+      for (const tool of list) result.set(tool.name, tool)
+    }
+    for (const [name, tool] of this.ownEntries) result.set(name, tool)
+    return [...result.values()]
+  }
+
+  wrapResourceTool(tool) {
+    if (!RESOURCE_TOOLS.has(tool.name)) return tool
+    let wrapped = this.resourceWrapped.get(tool)
+    if (!wrapped) {
+      wrapped = {
+        ...tool,
+        execute: async (input, exec) => {
+          const args = prepareArguments(tool, input, exec)
+          if (!this.serverEnabled(args.server)) {
+            throw new Error(`MCP server is not enabled in this preset: ${args.server}`)
+          }
+          return tool.execute(args, exec)
+        },
+      }
+      this.resourceWrapped.set(tool, wrapped)
+    }
+    return wrapped
+  }
+
+  isAllowedTool(name) {
+    if (name.startsWith(INTERNAL_PREFIX)) return false
+    if (this.ownNames.has(name) || this.scopedNames.has(name) || this.globalNames.has(name)) return true
+    return this.isMcp(name) && this.acceptsMcp(name)
+  }
+
+  rawDefinitions(scope) {
+    return this.sourceDefinitions(scope)
+      .filter(tool => this.isAllowedTool(tool.name))
+      .map(tool => this.wrapResourceTool(tool))
+  }
+
+  directDefinitions(scope) {
+    return this.rawDefinitions(scope).filter(tool => {
+      if (!this.enabled(tool.name, scope)) return false
+      if (!this.isMcp(tool.name) || this.isMcpLoader(tool.name)) return true
+      return this.config.mcpExposure === 'direct' || this.stateOf(scope).loaded.includes(tool.name)
+    })
+  }
+
+  callableDefinitions(scope) {
+    return this.rawDefinitions(scope).filter(tool =>
+      tool.name !== 'codemode' && tool.name !== 'tool_search' && this.enabled(tool.name, scope),
+    )
+  }
+
+  knownCatalogTools() {
+    const byName = new Map()
+    for (const tool of this.sourceDefinitions(undefined)) {
+      if (!this.ownNames.has(tool.name) && (this.globalNames.has(tool.name) || (this.isMcp(tool.name) && this.acceptsMcp(tool.name)))) {
+        byName.set(tool.name, tool)
+      }
+    }
+    if (this.scope !== undefined) {
+      for (const tool of this.sourceDefinitions(this.scope)) {
+        if (!this.ownNames.has(tool.name) && (this.scopedNames.has(tool.name) || this.globalNames.has(tool.name)
+          || (this.isMcp(tool.name) && this.acceptsMcp(tool.name)))) {
+          byName.set(tool.name, tool)
+        }
+      }
+    }
+    return [...byName.values()]
+  }
+
+  knownCatalogNames() {
+    const names = new Set(this.ownNames)
+    for (const tool of this.knownCatalogTools()) names.add(tool.name)
+    return names
   }
 
   catalog(agentPreset) {
     const tools = [
       ...this.nativeCatalog,
-      ...[...this.bridges.values()].map(({ original }) => ({
-        name: original.name, description: original.description,
-        group: this.isMcp(original.name) ? 'mcp' : 'dsh',
+      ...this.knownCatalogTools().map(tool => ({
+        name: tool.name,
+        description: tool.description,
+        group: this.isMcp(tool.name) ? 'mcp' : 'dsh',
       })).toSorted((a, b) => a.name.localeCompare(b.name)),
     ]
     const saved = savedDefaultsOf(agentPreset)
@@ -171,9 +265,13 @@ export class PiLoadout {
       saved.include.some(name => available.has(name))
       || saved.exclude.some(name => available.has(name))
     )
-    return { tools, defaults: tools.filter(tool => this.defaultEnabled(tool.name, agentPreset)).map(tool => tool.name),
+    return {
+      tools,
+      defaults: tools.filter(tool => this.defaultEnabled(tool.name, agentPreset)).map(tool => tool.name),
       configuredDefaults: tools.filter(tool => this.configuredDefault(tool.name)).map(tool => tool.name),
-      customDefaults: hasEffectiveSaved, mcpExposure: this.config.mcpExposure }
+      customDefaults: hasEffectiveSaved,
+      mcpExposure: this.config.mcpExposure,
+    }
   }
 
   parseSelection(value) {
@@ -211,82 +309,44 @@ export class PiLoadout {
     return name.startsWith('mcp__') && name.endsWith('__load_tools') && this.serverOf(name) !== undefined
   }
 
-  accepts(name) {
-    if (PI_NAMES.has(name) || name.startsWith(INTERNAL_PREFIX)) return false
-    if (!this.isMcp(name)) return true
+  acceptsMcp(name) {
     return this.config.mcpExposure !== 'hidden' && this.config.mcpServers.length > 0
       && (this.serverOf(name) !== undefined || RESOURCE_TOOLS.has(name))
   }
 
+  accepts(name) {
+    if (PI_NAMES.has(name) || name.startsWith(INTERNAL_PREFIX)) return false
+    if (!this.isMcp(name)) return this.scopedNames.has(name) || this.globalNames.has(name)
+    return this.acceptsMcp(name)
+  }
+
   sync() {
-    if (this.disposed) return
+    if (this.disposed || this.sources.size === 0) return
     if (this.updating) {
       this.syncPending = true
       return
     }
     this.updating = true
     try {
-      let passes = 0
-      do {
-        this.syncPending = false
-        const mutated = this.reconcileOnce()
-        if (!mutated && !this.syncPending) break
-        passes++
-      } while (!this.disposed && this.syncPending && passes < MAX_SYNC_PASSES)
+      this.syncPending = false
+      this.reconcileMasks()
     } finally {
       this.updating = false
     }
+    if (this.syncPending && !this.disposed) {
+      this.syncPending = false
+      this.sync()
+    }
   }
 
-  reconcileOnce() {
-    let mutated = false
+  reconcileMasks() {
     for (const agent of this.agentBindings.keys()) {
-      if (!this.contains(agent)) {
-        this.releaseAgent(agent)
-        mutated = true
-      }
-    }
-    const globals = this.ctx.tools.definitions()
-    const available = new Map(globals.filter(tool => this.accepts(tool.name) && !this.scopedNames.has(tool.name)
-      && (this.globalNames.has(tool.name) || this.ctx.tools.executable(tool.name) === tool))
-      .map(tool => [tool.name, { original: tool, passthrough: this.globalNames.has(tool.name) || this.isMcpLoader(tool.name) }]))
-    for (const name of this.scopedNames) {
-      const original = this.ctx.tools.get(name, this.scope)
-      if (original && this.ctx.tools.get(name) !== original) available.set(name, { original, sourceScope: this.scope, passthrough: true })
-    }
-    const bridgeResult = reconcileBridges(this.bridges, this.internal, available, {
-      registerInternal: (nested, name) => this.ctx.tools.register(nested, {
-        when: ({ agent }) => this.enabled(name, agent),
-      }),
-      registerDirect: (direct, name) => this.ctx.tools.register(direct, {
-        when: ({ agent }) => this.enabled(name, agent) && (!this.isMcp(name)
-          || this.config.mcpExposure === 'direct' || this.stateOf(agent).loaded.includes(name)),
-      }),
-      releaseScopedBindings: name => this.releaseScopedBindings(name),
-      createExecute: (name, record) => async (input, exec) => {
-        const live = record.original
-        if (this.bridges.get(name) !== record || this.ctx.tools.executable(name, record.sourceScope) !== live) {
-          throw new Error(`Tool is no longer available: ${name}`)
-        }
-        const args = prepareArguments(live, input, exec)
-        if (RESOURCE_TOOLS.has(name) && !this.serverEnabled(args.server)) {
-          throw new Error(`MCP server is not enabled in this preset: ${args.server}`)
-        }
-        return live.execute(args, exec)
-      },
-      logger: this.ctx.logger,
-    })
-    if (bridgeResult.mutated) mutated = true
-    if (this.scope !== undefined && (this.agentBindings.size || this.scopedNames.size || this.globalNames.size
-      || [...this.bridges.values()].some(bridge => bridge.passthrough))) {
-      for (const agent of this.ctx.get('agents')?.list() ?? []) this.bindAgent(agent)
-      for (const agent of this.agentBindings.keys()) {
-        if (this.syncAgentMask(agent)) mutated = true
-      }
+      if (!this.contains(agent)) this.releaseAgent(agent)
     }
     if (this.scope !== undefined) {
-      // external: DSH agent scopes inherit preset registrations; restrict() would also mask local shadows
-      const deny = globals.filter(tool => !this.ownNames.has(tool.name) && !this.bridges.has(tool.name))
+      const globals = this.sourceDefinitions(undefined)
+      const deny = globals
+        .filter(tool => tool.name !== RESERVED_ROOT_NAME && !this.isAllowedTool(tool.name))
         .map(tool => tool.name).toSorted()
       const key = JSON.stringify(deny)
       if (key !== this.maskKey) {
@@ -295,71 +355,34 @@ export class PiLoadout {
         this.releaseMask = next
         this.maskKey = key
         previous?.()
-        mutated = true
       }
+      for (const agent of this.ctx.get('agents')?.list?.() ?? []) this.bindAgent(agent)
+      for (const agent of this.agentBindings.keys()) this.syncAgentMask(agent)
     }
-    return mutated
   }
 
   contains(agent) {
-    return this.scope !== undefined && scopeChainOf(scopeOf(agent.ctx)).includes(this.scope)
+    return this.scope !== undefined && agent?.ctx !== undefined && scopeChainOf(scopeOf(agent.ctx)).includes(this.scope)
   }
 
   bindAgent(agent) {
     if (this.disposed || this.agentBindings.has(agent) || !this.contains(agent)) return
-    this.agentBindings.set(agent, { bindings: new Map() })
-    for (const record of this.bridges.values()) {
-      if (record.sourceScope !== undefined) this.bindScopedTool(agent, record)
-    }
-  }
-
-  bindScopedTool(agent, record) {
-    const name = record.original.name
-    const bindings = this.agentBindings.get(agent).bindings
-    const previous = bindings.get(name)
-    if (this.enabled(name, agent)) {
-      if (!previous) return false
-      bindings.delete(name)
-      try { previous.dispose?.() } catch {}
-      return true
-    }
-    if (previous && previous.signature === record.signature) return false
-    if (previous) {
-      bindings.delete(name)
-      try { previous.dispose?.() } catch {}
-    }
-    // external: DSH tools.register emits tools/change synchronously, so reserve the slot first
-    const slot = { dispose: null }
-    bindings.set(name, { signature: record.signature, dispose: () => slot.dispose?.() })
-    try {
-      slot.dispose = agent.ctx.tools.register(record.direct, { when: () => false })
-      return true
-    } catch (error) {
-      bindings.delete(name)
-      this.ctx.logger?.warn?.(`pi-tools: cannot mask scoped tool "${name}": ${error instanceof Error ? error.message : String(error)}`)
-      return Boolean(previous)
-    }
-  }
-
-  releaseScopedBindings(name) {
-    for (const { bindings } of this.agentBindings.values()) {
-      const entry = bindings.get(name)
-      bindings.delete(name)
-      try { entry?.dispose?.() } catch {}
-    }
+    this.agentBindings.set(agent, { maskKey: undefined, releaseMask: undefined })
   }
 
   syncAgentMask(agent) {
     const record = this.agentBindings.get(agent)
     if (!record) return false
-    let mutated = false
-    for (const bridge of this.bridges.values()) {
-      if (bridge.sourceScope !== undefined && this.bindScopedTool(agent, bridge)) mutated = true
-    }
-    const deny = [...this.bridges].filter(([name, bridge]) => bridge.passthrough && bridge.sourceScope === undefined && !this.enabled(name, agent))
-      .map(([name]) => name).toSorted()
+    const candidates = new Set([
+      ...this.scopedNames,
+      ...this.globalNames,
+      ...this.knownCatalogTools().map(tool => tool.name),
+    ])
+    const deny = [...candidates]
+      .filter(name => name !== RESERVED_ROOT_NAME && !this.enabled(name, agent))
+      .toSorted()
     const key = JSON.stringify(deny)
-    if (record.maskKey === key) return mutated
+    if (record.maskKey === key) return false
     const next = deny.length ? agent.ctx.tools.restrict({ deny }) : undefined
     const previous = record.releaseMask
     record.releaseMask = next
@@ -372,23 +395,7 @@ export class PiLoadout {
     const record = this.agentBindings.get(agent)
     if (!record) return
     this.agentBindings.delete(agent)
-    for (const entry of record.bindings.values()) {
-      try { entry?.dispose?.() } catch {}
-    }
     try { record.releaseMask?.() } catch {}
-  }
-
-  nestedDefinition(name, scope, toolSet) {
-    if (name.startsWith(INTERNAL_PREFIX) || name === 'codemode' || name === 'tool_search') return undefined
-    const record = this.bridges.get(name)
-    if (!record) return this.ownNames.has(name) || this.agentScoped(name) ? this.ctx.tools.executable(name, scope, toolSet) : undefined
-    if (record.passthrough) {
-      if (this.ctx.tools.get(name, record.sourceScope) !== record.original) return undefined
-      return this.ctx.tools.executable(name, scope, toolSet) === record.original ? record.original : undefined
-    }
-    if (this.ctx.tools.executable(name, record.sourceScope) !== record.original) return undefined
-    if (this.ctx.tools.get(name, scope) !== record.direct) return undefined
-    return this.ctx.tools.executable(record.alias, scope, toolSet)
   }
 
   captureNamespaces(scope, sections) {
@@ -417,7 +424,7 @@ export class PiLoadout {
   }
 
   exposure(name) {
-    if (this.agentScoped(name) || this.isMcpLoader(name)) return 'direct'
+    if (this.isMcpLoader(name)) return 'direct'
     return this.isMcp(name) ? toToolExposure(this.config.mcpExposure) : 'direct'
   }
 
@@ -425,15 +432,15 @@ export class PiLoadout {
     const result = new Map()
     for (const definition of definitions) {
       if (definition.name === 'codemode' || definition.name === 'tool_search') continue
-      const name = this.internal.get(definition.name) ?? definition.name
-      if (this.bridges.has(name) && !this.bridges.get(name).passthrough && !this.internal.has(definition.name)) continue
-      if (!this.bridges.has(name) && !this.ownNames.has(name) && !this.agentScoped(name)) continue
-      const structured = this.bridges.has(name) ? definition.output.schema : this.outputs.get(name)
-      result.set(name, {
-        name, description: definition.description, parameters: definition.parameters,
+      if (!this.isAllowedTool(definition.name)) continue
+      const structured = this.ownNames.has(definition.name) ? this.outputs.get(definition.name) : definition.output.schema
+      result.set(definition.name, {
+        name: definition.name,
+        description: definition.description,
+        parameters: definition.parameters,
         ...(structured ? { outputSchema: structured } : {}),
-        namespace: this.namespace(name, scope),
-        exposure: this.exposure(name),
+        namespace: this.namespace(definition.name, scope),
+        exposure: this.exposure(definition.name),
       })
     }
     return [...result.values()]

@@ -1,12 +1,10 @@
-import { ToolExecutionPipeline, ToolNotFoundError, executeToolBatch, projectToolSchema, scopeTarget } from './harness.js'
-import { createToolSearchToolDefinition, invoke } from './pi.js'
+import { ToolExecutionPipeline, ToolNotFoundError, scopeTarget } from './harness.js'
+import { createToolSearchToolDefinition, invoke, prepareArguments } from './pi.js'
 import { borrowRunnerPool } from './moe-runner.js'
 import { createCodemodeToolDefinition } from './codemode-budget.js'
-import { INTERNAL_PREFIX } from './loadout.js'
 import { MAX_PERSISTED_VALUE_BYTES, jsonByteLength } from './state.js'
 import { rememberNestedSkill, nestedSkillProofs } from './skill-context.js'
 import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
-import { aliasToolCall } from './claude-aliases.js'
 
 class NestedCalls {
   constructor(executor, parent) {
@@ -31,7 +29,7 @@ class NestedCalls {
       rootCallId: this.parent.rootCallId,
       parent: this.parent.token,
       agent: this.parent.agent,
-      toolSet: this.parent.toolSet,
+      toolStep: this.parent.toolStep,
       signal: options.signal ? AbortSignal.any([this.parent.signal, options.signal]) : this.parent.signal,
     }
     const pending = Promise.withResolvers()
@@ -113,16 +111,15 @@ export class PiExecutor {
     this.active = new Set()
     this.structuredErrors = new WeakMap()
     this.ephemeralStores = new WeakMap()
+    this.describedCache = new WeakMap()
+    this.nestedWrapped = new WeakMap()
+    this.stepBindings = new WeakMap()
     this.disposed = false
-    this.pipeline = new ToolExecutionPipeline(ctx, {
-      get: (name, scope, toolSet) => !name.startsWith(INTERNAL_PREFIX)
-        && (loadout.ownNames.has(name) || loadout.bridges.has(name) || loadout.agentScoped(name))
-        ? ctx.tools.executable(name, scope, toolSet) : undefined,
-    })
     this.nestedPipeline = new ToolExecutionPipeline(ctx, {
-      get: (name, scope, toolSet) => loadout.nestedDefinition(name, scope, toolSet),
-      reject: name => name === 'codemode' || name === 'tool_search'
-        ? new ToolNotFoundError(name, 'This tool is only callable directly by the model') : undefined,
+      get: (name, scope, toolStep) => this.nestedDefinition(name, scope, toolStep),
+      reject: exec => exec.name === 'codemode' || exec.name === 'tool_search'
+        ? new ToolNotFoundError(exec.name, this.bindings(exec.agent, exec.toolStep).map(tool => tool.name))
+        : undefined,
     })
     ctx.on('session/event', (session, event) => {
       if (event.type !== 'sandbox/mode') return
@@ -139,37 +136,84 @@ export class PiExecutor {
     })
   }
 
-  describe(definitions) {
-    const callable = this.loadout.callable(definitions)
-    const visible = definitions.filter(tool => !tool.name.startsWith(INTERNAL_PREFIX)
-      && (this.loadout.ownNames.has(tool.name) || this.loadout.bridges.has(tool.name) || this.loadout.agentScoped(tool.name)))
+  register(tool) {
+    return this.loadout.registerOwnEntry(tool)
+  }
+
+  include(registry) {
+    return this.loadout.attachSource(registry)
+  }
+
+  withDescription(tool, description) {
+    if (description === undefined || description === tool.description) return tool
+    let variants = this.describedCache.get(tool)
+    if (!variants) {
+      variants = new Map()
+      this.describedCache.set(tool, variants)
+    }
+    let wrapped = variants.get(description)
+    if (!wrapped) {
+      wrapped = { ...tool, description }
+      if (variants.size > 16) variants.clear()
+      variants.set(description, wrapped)
+    }
+    return wrapped
+  }
+
+  getAll(scope) {
+    const visible = this.loadout.directDefinitions(scope)
+    if (!this.config.codemode || visible.length === 0) return visible
+    const callableDefs = this.loadout.callableDefinitions(scope)
+    const callable = this.loadout.callable(callableDefs, scope)
     const scriptTools = new Map(callable.map(tool => [tool.name, tool]))
-    const prepared = this.config.codemode ? createCodemodeToolDefinition({ models: false }).prepareLoadout({
+    const prepared = createCodemodeToolDefinition({ models: false }).prepareLoadout({
       callable,
       declared: visible.map(tool => scriptTools.get(tool.name) ?? tool),
       getExposure: name => this.loadout.exposure(name),
-      getNamespace: name => this.loadout.namespace(name),
+      getNamespace: name => this.loadout.namespace(name, scope),
       getPromptGuidelines: name => this.loadout.guidelines.get(name) ?? [],
-    }) : { descriptions: {} }
-    return {
-      schemas: visible.map(tool => {
-        const description = prepared.descriptions[tool.name] ?? tool.description
-        return {
-          ...projectToolSchema(tool, false),
-          description,
-        }
-      }),
-      knownNames: [...new Set([...visible.map(tool => tool.name), ...callable.map(tool => tool.name)])],
-    }
+    })
+    return visible.map(tool => this.withDescription(tool, prepared.descriptions[tool.name]))
   }
 
-  execute(input) {
-    const { agent, toolSet } = input
-    const available = (name, target) => !this.tools.executable(name, agent, toolSet)
-      && this.loadout.enabled(target, agent) && this.tools.executable(target, agent, toolSet) !== undefined
-    const calls = input.calls.map(block => aliasToolCall(block, available))
-    return executeToolBatch(calls.some((block, index) => block !== input.calls[index]) ? { ...input, calls } : input,
-      this.pipeline, () => this.config.maxParallel)
+  get(name, scope) {
+    return this.getAll(scope).find(tool => tool.name === name)
+  }
+
+  wrapNestedTool(tool) {
+    if (this.loadout.ownNames.has(tool.name)) return tool
+    let wrapped = this.nestedWrapped.get(tool)
+    if (!wrapped) {
+      wrapped = {
+        ...tool,
+        execute: (input, exec) => tool.execute(prepareArguments(tool, input, exec), exec),
+      }
+      this.nestedWrapped.set(tool, wrapped)
+    }
+    return wrapped
+  }
+
+  declaredBindings(toolStep) {
+    let declared = this.stepBindings.get(toolStep)
+    if (!declared) {
+      declared = new Map(this.loadout.callableDefinitions(toolStep.agent).map(tool => [tool.name, tool]))
+      this.stepBindings.set(toolStep, declared)
+    }
+    return declared
+  }
+
+  bindings(scope, toolStep) {
+    return toolStep === undefined
+      ? this.loadout.callableDefinitions(scope)
+      : [...this.declaredBindings(toolStep).values()]
+  }
+
+  nestedDefinition(name, scope, toolStep) {
+    if (name === 'codemode' || name === 'tool_search') return undefined
+    const live = this.loadout.callableDefinitions(scope).find(tool => tool.name === name)
+    if (!live) return undefined
+    if (toolStep !== undefined && this.declaredBindings(toolStep).get(name) !== live) return undefined
+    return this.wrapNestedTool(live)
   }
 
   rememberStructuredError(exec, result) {
@@ -177,7 +221,7 @@ export class PiExecutor {
   }
 
   structuredResult(exec, result) {
-    if (!result.isError) return this.loadout.bridges.has(exec.name) ? result.value : result.value.structuredContent
+    if (!result.isError) return this.loadout.ownNames.has(exec.name) ? result.value.structuredContent : result.value
     const authored = this.structuredErrors.get(exec.token)
     this.structuredErrors.delete(exec.token)
     if (!authored || exec.signal.aborted || result.error?.info || authored.message !== result.error?.message
@@ -228,7 +272,7 @@ export class PiExecutor {
     const ephemeral = session ? this.ephemeralStores.get(session) : undefined
     const store = ephemeral ? { ...persistedStore, ...Object.fromEntries(ephemeral) } : persistedStore
     const context = {
-      tools: this.loadout.callable(this.ctx.tools.definitions(exec.agent, exec.toolSet), exec.agent),
+      tools: this.loadout.callable(this.bindings(exec.agent, exec.toolStep), exec.agent),
       executeTool: (name, input, options) => nested.call(name, input, options),
       sessionManager: { getBranch: () => [{ type: 'custom', customType: 'codemode-store', data: { set: store, delete: [] } }] },
     }
@@ -277,9 +321,8 @@ export class PiExecutor {
   }
 
   async search(args, exec) {
-    const definitions = this.ctx.tools.definitions(exec.agent, exec.toolSet)
-    const callable = this.loadout.callable(definitions, exec.agent)
-    const active = definitions.filter(tool => !tool.name.startsWith(INTERNAL_PREFIX)).map(tool => tool.name)
+    const callable = this.loadout.callable(this.bindings(exec.agent, exec.toolStep), exec.agent)
+    const active = this.loadout.directDefinitions(exec.agent).map(tool => tool.name)
     const definition = createToolSearchToolDefinition({ tools: {
       getAllTools: () => callable,
       getActiveTools: () => active,

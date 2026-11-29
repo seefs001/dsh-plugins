@@ -1,7 +1,7 @@
 import React from 'react'
 import {
-  DisclosureRow, TextShimmer,
-  IconInspectOutlineRegular, IconSparkleRegular,
+  DisclosureRow, InspectButton, TextShimmer,
+  IconSparkleRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 
 const h = React.createElement
@@ -118,10 +118,6 @@ select.dma-input{padding:0 26px 0 10px;background:var(--dsw-alias-bg-module-plat
 .dma-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .dma-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .dma-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-.dma-tv-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.dma-tv-inspect:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media(hover:hover){.dma-tv:hover .dma-tv-inspect{opacity:1}.dma-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media(hover:none){.dma-tv-inspect{opacity:1}}
 `
 
 async function request(body, signal, onDelta = () => {}) {
@@ -471,7 +467,7 @@ export default {
       const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
       const expandable = state !== 'preparing' && Boolean(inputText || outputText)
       const open = expanded && expandable
-      return h('div', { className: 'dma-tv', 'data-tool': 'message_actions', 'data-state': state },
+      return h('div', { className: 'dma-tv', 'data-inspect-scope': '', 'data-tool': 'message_actions', 'data-state': state },
         h(DisclosureRow, {
           rowClassName: 'dma-tv-row',
           icon: h(IconSparkleRegular, { size: 14 }),
@@ -496,8 +492,7 @@ export default {
             outputText ? h('div', { className: 'dma-tv-io-sec' },
               h('span', { className: 'dma-tv-io-label' }, t('tvOutput')),
               h('span', { className: 'dma-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
-          inspect ? h('button', { type: 'button', className: 'dma-tv-inspect', onClick: inspect },
-            h(IconInspectOutlineRegular), t('tvInspect')) : null) : null))
+          inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
     }
 
     ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({

@@ -9,11 +9,8 @@ function createHarness() {
   let currentTurn = 0
   let currentStep = 0
   let stepStartSeq = 0
-  let installedExecutor = null
   const baseCalls = []
-  const baseExecutor = {
-    sections: [{ name: 'base-tools', order: 10, text: 'base' }],
-    describe: defs => defs,
+  const toolsService = {
     execute: async input => {
       baseCalls.push(input)
       return {
@@ -22,15 +19,6 @@ function createHarness() {
         concluded: false,
       }
     },
-  }
-  const toolsService = {
-    selectExecutor: () => installedExecutor ?? baseExecutor,
-    setExecutor: executor => {
-      assert.equal(installedExecutor, null)
-      installedExecutor = executor
-      return () => { installedExecutor = { executor: undefined } }
-    },
-    execute: input => (installedExecutor ?? baseExecutor).execute(input),
   }
   const listeners = new Map()
   const session = {

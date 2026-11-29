@@ -3,8 +3,8 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      DisclosureRow, TextShimmer,
-      IconInspectOutlineRegular, IconSettingsOutlineRegular,
+      DisclosureRow, InspectButton, TextShimmer,
+      IconSettingsOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'title-model'
@@ -68,10 +68,6 @@ window.__ModuleLoader__.load({
 .dtm-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .dtm-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .dtm-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-.dtm-tv-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.dtm-tv-inspect:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media(hover:hover){.dtm-tv:hover .dtm-tv-inspect{opacity:1}.dtm-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media(hover:none){.dtm-tv-inspect{opacity:1}}
 `
     const routeKey = (provider, model) => provider === '' ? '' : JSON.stringify([provider, model])
 
@@ -223,7 +219,7 @@ window.__ModuleLoader__.load({
           const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
           const expandable = state !== 'preparing' && Boolean(inputText || outputText)
           const open = expanded && expandable
-          return h('div', { className: 'dtm-tv', 'data-tool': 'title_model', 'data-state': state },
+          return h('div', { className: 'dtm-tv', 'data-inspect-scope': '', 'data-tool': 'title_model', 'data-state': state },
             h(DisclosureRow, {
               rowClassName: 'dtm-tv-row',
               icon: h(IconSettingsOutlineRegular, { size: 14 }),
@@ -248,8 +244,7 @@ window.__ModuleLoader__.load({
                 outputText ? h('div', { className: 'dtm-tv-io-sec' },
                   h('span', { className: 'dtm-tv-io-label' }, t('tvOutput')),
                   h('span', { className: 'dtm-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
-              inspect ? h('button', { type: 'button', className: 'dtm-tv-inspect', onClick: inspect },
-                h(IconInspectOutlineRegular), t('tvInspect')) : null) : null))
+              inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
         }
 
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({

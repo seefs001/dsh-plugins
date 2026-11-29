@@ -36,7 +36,7 @@ function createMockCtx() {
       }
       if (service === 'tools') {
         return {
-          definitions() { return definitions },
+          getAll() { return definitions },
           get(name) { return byName.get(name) ?? null },
         }
       }

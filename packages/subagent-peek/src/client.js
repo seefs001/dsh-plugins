@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({
   id: 'dsh-subagent-peek',
   factory(require) {
     const React = require('react')
-    const ReactDOM = require('react-dom')
     const {
       IconPanelLeftOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -305,7 +304,8 @@ window.__ModuleLoader__.load({
           )
         }
 
-        function SubagentPeekControl({ sessionId }) {
+        function SubagentPeekControl({ sessionId, useDocumentPortal }) {
+          const Portal = useDocumentPortal?.()
           React.useSyncExternalStore(subscribeLocale, getLocaleSnapshot)
           const [seenVersion, markSeen] = React.useReducer(n => n + 1, 0)
           const rows = useSubagentRows(sessionId, seenVersion)
@@ -406,7 +406,7 @@ window.__ModuleLoader__.load({
               ? h('span', { className: 'sp-dot-run', 'aria-hidden': true })
               : h(IconTree, { size: 12 }),
             h('span', null, rows.length)),
-            menuOpen && ReactDOM.createPortal(
+            menuOpen && (Portal ? h(Portal, null,
               h('div', {
                 ref: menuRef,
                 className: 'sp-menu',
@@ -463,8 +463,7 @@ window.__ModuleLoader__.load({
                   'aria-label': `${t('openAside')}: ${row.name}`,
                   onClick: e => { e.preventDefault(); e.stopPropagation(); openRow(row, true) },
                 }, h(IconPanelLeftOutlineRegular, { size: 13 })))
-              })),
-              document.body))
+              }))) : null))
         }
 
         ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({

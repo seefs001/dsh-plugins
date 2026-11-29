@@ -144,7 +144,8 @@ window.__ModuleLoader__.load({
       return h('div', { id: seatId(sessionId), className: 'ps-seat' })
     }
 
-    function Panel({ t, anchor, sessionId, span, useInput, inputActions, dismiss }) {
+    function Panel({ t, anchor, sessionId, span, useInput, inputActions, useDocumentPortal, dismiss }) {
+      const Portal = useDocumentPortal?.()
       const dialog = useRef(null)
       const primary = useRef(null)
       const bodyField = useRef(null)
@@ -515,7 +516,7 @@ window.__ModuleLoader__.load({
         h('small', null, t(hostSynced ? 'synced' : 'local')), h('div', { className: 'ps-actions' }, button(t('cancel'), () => { setForm(null); setError('') }),
           h('button', { type: 'submit', className: 'ps-primary', disabled: !form.body.trim(), title: '⌘↵ / Ctrl+↵' }, t('save'))))
 
-      return createPortal(h('dialog', { ref: dialog, className: 'ps-panel', 'data-sheet': sheet || undefined, 'aria-labelledby': headingId,
+      const dialogEl = h('dialog', { ref: dialog, className: 'ps-panel', 'data-sheet': sheet || undefined, 'aria-labelledby': headingId,
         onKeyDown: e => {
           if (sheet || e.key !== 'Escape' || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
           e.preventDefault(); e.stopPropagation()
@@ -537,7 +538,8 @@ window.__ModuleLoader__.load({
       !editing && saved && h('div', { className: 'ps-feedback', role: 'status' }, t('saved', { title: saved })),
       !editing && statusMsg && h('div', { className: 'ps-feedback', role: 'status' }, statusMsg),
       !editing && deleted && h('div', { className: 'ps-feedback' },
-        h('span', { role: 'status' }, deleted.sample ? t('sampleRemoved') : t('removed', { title: deleted.row.title })), button(t('undo'), () => void undoDelete()))), sheet ? document.body : seat)
+        h('span', { role: 'status' }, deleted.sample ? t('sampleRemoved') : t('removed', { title: deleted.row.title })), button(t('undo'), () => void undoDelete())))
+      return sheet ? (Portal ? h(Portal, null, dialogEl) : createPortal(dialogEl, document.body)) : createPortal(dialogEl, seat)
     }
 
     function Launcher(props) {

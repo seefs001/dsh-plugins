@@ -52,13 +52,20 @@ export function unusable(b) {
 
 export function piAiProviders(editor) {
   if (editor === undefined) return {}
+  const out = {}
   try {
     for (const { entry, inherited, override } of editor.configuration()) {
+      if (entry?.options?.disabled === true) continue
       const pkg = entry?.options?.name ?? entry?.name
-      if (pkg === PI_AI_PACKAGE) return { ...inherited?.providers, ...override?.providers }
+      if (pkg === PI_AI_PACKAGE) Object.assign(out, inherited?.providers, override?.providers)
+      else if (pkg === `${PI_AI_PACKAGE}/provider`) {
+        const merged = { ...inherited, ...override }
+        const key = str(merged.provider)
+        if (key !== '') out[key] = merged
+      }
     }
   } catch {}
-  return {}
+  return out
 }
 
 const isResponsesProvider = (id, p) => isRecord(p) && (p.api === RESPONSES_API || (p.api === undefined && id === 'openai'))
@@ -457,14 +464,31 @@ export function parseSettings(body) {
 
 export function apply(ctx, config) {
   const settings = settingsOf(config)
-  const webSearchTools = []
+  const configured = []
+  const definitions = new Map()
   for (const kind of Object.keys(KINDS)) {
     const b = settings[kind]
     if (unusable(b) !== undefined) continue
     const definition = toolOf(ctx, b, settings.timeoutMs)
-    ctx.tools.register(definition, { when: () => ready(ctx, b) })
-    if (b.tools.includes('web_search')) webSearchTools.push({ backend: b, definition })
+    definitions.set(definition.name, definition)
+    configured.push({ backend: b, definition, replacesSearch: b.tools.includes('web_search') })
   }
+
+  const added = new WeakMap()
+  let cachedReady = new Set()
+  const registry = {
+    get(toolName, scope) {
+      if (scope !== undefined && !added.get(scope)?.has(toolName)) return undefined
+      return definitions.get(toolName)
+    },
+    getAll(scope) {
+      if (scope === undefined) return [...definitions.values()]
+      const names = added.get(scope)
+      if (!names || names.size === 0) return []
+      return [...definitions.values()].filter(definition => names.has(definition.name))
+    },
+  }
+  if (definitions.size > 0) ctx.tools.include(registry)
 
   const restrictions = new Map()
   const disposedAgents = new WeakSet()
@@ -481,34 +505,62 @@ export function apply(ctx, config) {
   }, 'web-access: restore native search')
   ctx.on('agent/disposed', ({ agent }) => {
     disposedAgents.add(agent)
+    added.delete(agent)
     restore(agent)
   })
-  const updateRestriction = ({ agent, signal }) => {
+  const computeReady = async () => {
+    const readyNames = new Set()
+    let replacesSearch = false
+    for (const { backend, definition, replacesSearch: isSearch } of configured) {
+      if (await ready(ctx, backend)) {
+        readyNames.add(definition.name)
+        if (isSearch) replacesSearch = true
+      }
+    }
+    return { readyNames, replacesSearch }
+  }
+  const applyRestriction = (agent, replacesSearch) => {
+    if (!replacesSearch) restore(agent)
+    else if (!restrictions.has(agent) && typeof agent.ctx?.tools?.restrict === 'function') {
+      restrictions.set(agent, agent.ctx.tools.restrict({ deny: ['web_search'] }))
+    }
+  }
+  const syncAgent = ({ agent, signal }) => {
+    if (!agent || disposed || disposedAgents.has(agent)) return Promise.resolve()
+    if (!added.has(agent) && cachedReady.size > 0) {
+      added.set(agent, new Set(cachedReady))
+      const replaces = configured.some(item => item.replacesSearch && cachedReady.has(item.definition.name))
+      applyRestriction(agent, replaces)
+    }
     const prev = agentTails.get(agent) ?? Promise.resolve()
     const run = async () => {
       if (disposed || disposedAgents.has(agent)) return
-      let replacesSearch = false
-      for (const { backend, definition } of webSearchTools) {
-        if (ctx.tools.get(definition.name, agent) === definition && await ready(ctx, backend)) {
-          replacesSearch = true
-          break
-        }
-      }
+      const { readyNames, replacesSearch } = await computeReady()
       signal?.throwIfAborted()
       if (disposed || disposedAgents.has(agent)) return
-      if (!replacesSearch) restore(agent)
-      else if (!restrictions.has(agent) && ctx.tools.get('web_search', agent) !== undefined) {
-        restrictions.set(agent, agent.ctx.tools.restrict({ deny: ['web_search'] }))
-      }
+      cachedReady = readyNames
+      added.set(agent, new Set(readyNames))
+      applyRestriction(agent, replacesSearch)
     }
     const nextTask = prev.then(run, run)
     agentTails.set(agent, nextTask.catch(() => {}))
     return nextTask
   }
-  // external: dsh agent/pre-step runs after initial tool resolution, so restrict on agent/created too
-  ctx.on('agent/created', updateRestriction)
+  const syncAll = () => {
+    const list = ctx.get('agents')?.list?.() ?? []
+    if (list.length === 0) {
+      void computeReady().then(({ readyNames }) => {
+        if (!disposed) cachedReady = readyNames
+      }, () => {})
+      return
+    }
+    for (const agent of list) void syncAgent({ agent })
+  }
+  syncAll()
+  ctx.on('agent/created', syncAgent)
+  ctx.on('agent-preset/selected', syncAgent)
   ctx.on('agent/pre-step', async (payload, next) => {
-    await updateRestriction(payload)
+    await syncAgent(payload)
     return next()
   })
 

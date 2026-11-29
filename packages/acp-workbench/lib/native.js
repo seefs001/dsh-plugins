@@ -73,6 +73,7 @@ const TOOL_BATCH_MAX_MS = 500
 const TODO_BATCH_WINDOW_MS = 25
 const STALE_TOOL_GRACE_MS = 200
 const EXECUTOR_BRIDGE = Symbol.for('dsh-acp-workbench:executor-bridge')
+const EXECUTE_HOOK = Symbol.for('dsh-acp-workbench:execute-hook')
 const ACTIVE_RUN = new Set(['preparing', 'running', 'waiting', 'canceling'])
 const timestamp = () => new Date().toISOString()
 const isRoute = value => typeof value === 'string' && value.startsWith(ACP_ROUTE_PREFIX)
@@ -529,32 +530,12 @@ class AcpTurn {
     if (existing) {
       existing.turn = this
       this.bridge = existing
-      return
-    }
-    const tools = this.agent.ctx?.tools
-    if (!tools?.setExecutor || !tools?.selectExecutor) return
-    let base
-    try { base = tools.selectExecutor(this.agent) } catch { return }
-    const bridge = { turn: this }
-    const executor = {
-      ...(base.sections ? { sections: base.sections } : {}),
-      describe: defs => base.describe(defs),
-      execute: input => {
-        const active = bridge.turn
-        if (active && !active.cleaned && input.calls.length > 0 && input.calls.every(block => active.toolByDshId.has(block.id))) {
-          return active.executeTools(input)
-        }
-        return base.execute(input)
-      },
-    }
-    try {
-      // external: dsh-tools setExecutor disposal leaves a tombstone in scoped map, so keep one pass-through wrapper per agent
-      tools.setExecutor(executor)
+    } else {
+      const bridge = { turn: this }
       this.agent[EXECUTOR_BRIDGE] = bridge
       this.bridge = bridge
-    } catch (error) {
-      this.native.manager.log?.(`ACP tool executor registration skipped: ${error.message}`)
     }
+    this.native.ensureExecuteHook(this.agent.ctx?.tools)
   }
 
   hasActiveInteraction() {
@@ -1461,6 +1442,35 @@ export class NativeAcp {
     this.suppressedContext = new Map()
     this.finishedTurns = new Map()
     this.delegation = new DelegationHub(this, isRoute)
+  }
+
+  ensureExecuteHook(fallbackTools) {
+    const tools = this.ctx.get?.('tools') ?? fallbackTools
+    if (typeof tools?.execute !== 'function' || tools.execute[EXECUTE_HOOK]) return
+    const original = tools.execute
+    const hadOwn = Object.hasOwn(tools, 'execute')
+    let hooked = true
+    const wrapped = function acpExecute(input) {
+      const active = hooked ? input?.agent?.[EXECUTOR_BRIDGE]?.turn : null
+      if (active && !active.cleaned && Array.isArray(input?.calls) && input.calls.length > 0
+        && input.calls.every(block => active.toolByDshId.has(block.id))) {
+        return active.executeTools(input)
+      }
+      return original.call(this, input)
+    }
+    wrapped[EXECUTE_HOOK] = true
+    try {
+      tools.execute = wrapped
+      this.disposers.push(() => {
+        hooked = false
+        if (tools.execute === wrapped) {
+          if (hadOwn) tools.execute = original
+          else delete tools.execute
+        }
+      })
+    } catch (error) {
+      this.manager.log?.(`ACP tool execute hook skipped: ${error.message}`)
+    }
   }
 
   noteFinishedTurn(sessionId, turn, provider) {

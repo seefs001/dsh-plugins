@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
       DisclosureRow,
       FileTypeIcon,
       IconBrowseOutlineRegular,
-      IconInspectOutlineRegular,
+      InspectButton,
       Switch,
       TextShimmer,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -129,10 +129,6 @@ window.__ModuleLoader__.load({
 .ig-io-sec::-webkit-scrollbar-track{margin:6px 0}
 .ig-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .ig-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-state-error-primary)}
-.ig-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.ig-inspect:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (hover:hover){.ig-card:hover .ig-inspect{opacity:1}.ig-inspect:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media (hover:none){.ig-inspect{opacity:1}}
 .ig-tail{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .ig-tail-files{display:flex;flex-wrap:wrap;gap:6px}
 .ig-tail-chip{display:inline-flex;align-items:center;gap:5px;max-width:300px;height:22px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer}
@@ -336,7 +332,7 @@ window.__ModuleLoader__.load({
             ? (parsed.images.length === 1 ? t('imageSingle') : t('imageCount', { n: parsed.images.length }))
             : ''
 
-          return h('div', { className: 'ig-card', 'data-tool': toolName, 'data-state': parsed.state },
+          return h('div', { className: 'ig-card', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': parsed.state },
             h(DisclosureRow, {
               rowClassName: 'ig-tool-row',
               icon: h(IconBrowseOutlineRegular, { size: 14 }),
@@ -381,8 +377,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'ig-io-sec' },
                   h('span', { className: 'ig-io-label' }, t('output')),
                   h('span', { className: 'ig-io-text' }, parsed.text))) : null,
-              inspect ? h('button', { type: 'button', className: 'ig-inspect', onClick: inspect },
-                h(IconInspectOutlineRegular), t('inspect')) : null) : null))
+              inspect ? h(InspectButton, { label: t('inspect'), onClick: inspect }) : null) : null))
         }
 
         for (const key of ['openai_image', 'grok_image']) {

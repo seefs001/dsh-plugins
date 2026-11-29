@@ -3,7 +3,7 @@
 ## 仓库定位与基线
 
 - 本仓维护独立的 DeepSeek Harness（DSH）插件，位于 `packages/<name>`，包名固定为 `dsh-<name>`。
-- 本机 DSH 安装基线为 `/Users/seefs/.bun/install/global/node_modules/@deepseek-ai/`（`engines.dsh`: `>=0.2.3-alpha.2 <0.3.0`）。
+- 本机 DSH 安装基线为 `/Users/seefs/.bun/install/global/node_modules/@deepseek-ai/`（`engines.dsh`: `>=0.2.3-alpha.3 <0.3.0`）。
 - 改动 `packages/acp-workbench` 时，先读 `packages/acp-workbench/AGENTS.md`（覆盖 ACP 协议、流式桥接、提问/审批交互与子进程/存储约束）。
 
 ## 规则与强制检查对照表
@@ -13,7 +13,7 @@
 | 规则 | 强制手段 |
 | --- | --- |
 | 禁注释（保留 shebang、文件头许可证、单行 URL、`// external: <reason>`）、禁 lint/TS 抑制注释、禁旧兼容标识 | `dsh/no-comments`、`dsh/no-suppression-comments`、`dsh/no-legacy-compat` |
-| 禁用 DSH 0.2.3 已移除/禁用接口（`ctx.locale.t`、`session.events`、`requestRejection`、`ctx.connection.admit`、`storageDomain.register`、`browserPeer`、Electron 不可用的 `window.prompt/confirm/alert`，以及测试 stub 虚构 `locale.t`） | `dsh/no-removed-host-apis` |
+| 禁用 DSH 0.2.3 已移除/禁用接口（`ctx.locale.t`、`session.events`、`requestRejection`、`ctx.connection.admit`、`storageDomain.register`、`tools.setExecutor/selectExecutor/definitions/executable/schemas`、`tools.register(..., { when })`、`browserPeer`、Electron 不可用的 `window.prompt/confirm/alert`，以及测试 stub 虚构 `locale.t`） | `dsh/no-removed-host-apis` |
 | 插件直接读取的 Cordis 服务 `ctx.<service>`（含嵌套子服务 `ctx.<parent>.<child>` 须同时声明父服务与子服务）及无保护调用 `useSessionStatus` 必须在 `inject` 中显式声明，可选服务改用 `ctx.get('<service>')` | `dsh/require-declared-inject`、`test-utils/load-client.js` |
 | `uiConversation.events.register()` 的 `buildViewNode` 禁止对已物化节点返回 `null`（须查 `context.current?.get(target)` 并返回同 `key` 的 `visibility: 'hidden'`） | `dsh/no-withdraw-view-node` |
 | 禁覆盖声明了子槽位的宿主槽位/条目（如 `sidebar.right.pane.tab` 内置页与容器槽位，改用子槽位或声明私有镜像子槽位）；委托 `base.component` 须合并 `base.inject?.()` 与按语言版本刷新的翻译函数，禁在缓存的 `inject` 中静态 `ctx.locale.bind()` | `dsh/safe-slot-shadowing` |

@@ -4,8 +4,8 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, CodeBlock, DiffBlock, DisclosureRow, HoverCard, HoverCardGroup, Input, JsonBlock, MarkdownText, MarqueeText, Menu, Modal, PathLabel, ReadBlock, SearchBlock, SegmentedTabs, StateDot, Switch, Tag, TerminalBlock, TextShimmer, Tooltip, WebBlock, diffTotals, extractMarkdownPlainText, useHoverMarquee,
-      IconArchiveOutlineRegular, IconBranchOutlineRegular, IconBrowseOutlineRegular, IconCheckOutlineRegular, IconChecklistOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconEditOutlineRegular, IconGlobeOutlineRegular, IconInspectOutlineRegular, IconPlayOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular, IconStopFillRegular, IconUnarchiveOutlineRegular, IconUsersOutlineRegular,
+      Button, CodeBlock, DiffBlock, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, JsonBlock, MarkdownText, MarqueeText, Menu, Modal, PathLabel, ReadBlock, SearchBlock, SegmentedTabs, StateDot, Switch, Tag, TerminalBlock, TextShimmer, Tooltip, WebBlock, diffTotals, extractMarkdownPlainText, useHoverMarquee,
+      IconArchiveOutlineRegular, IconBranchOutlineRegular, IconBrowseOutlineRegular, IconCheckOutlineRegular, IconChecklistOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconEditOutlineRegular, IconGlobeOutlineRegular, IconPlayOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular, IconStopFillRegular, IconUnarchiveOutlineRegular, IconUsersOutlineRegular,
       IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconInfoOutlineRegular,
       IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -638,6 +638,7 @@ button.aw-child-trigger:focus-visible{outline:none}
 .aw-child-ask{margin:4px 6px 6px}
 .aw-child-body{margin:2px 6px 6px;padding:6px 0 2px 26px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .aw-child-error{margin:2px 6px 4px 32px}
+.aw-panel-attention,.aw-panel-running{position:absolute;inset:0;border-radius:50%;corner-shape:round;box-shadow:0 0 0 1.5px var(--dsw-alias-bg-base)}
 .aw-panel-attention{background:var(--dsw-alias-state-warn-primary)}
 .aw-panel-running{background:var(--dsw-alias-state-business-primary)}
 .aw-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -954,10 +955,6 @@ button.aw-child-trigger:focus-visible{outline:none}
 .aw-tv-files{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 4px 4px}
 .aw-tv-file{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (hover:hover){.aw-tv-file:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-.aw-tv-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.aw-tv-inspect:focus-visible{opacity:1}
-@media (hover:hover){.aw-tv-card:hover .aw-tv-inspect{opacity:1}.aw-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media (hover:none){.aw-tv-inspect{opacity:1}}
 .aw-wait{display:flex;align-items:center;gap:6px;max-width:100%;color:var(--dsw-alias-label-tertiary);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .aw-wait-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:calc(16px + var(--dsh-content-font-delta,0px));height:calc(16px + var(--dsh-content-font-delta,0px));color:inherit}
 .aw-wait-icon>svg{width:calc(14px + var(--dsh-content-font-delta,0px));height:calc(14px + var(--dsh-content-font-delta,0px))}
@@ -5754,7 +5751,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           const summary = [pattern, dir].filter(Boolean).join(' · ')
           const paths = meta.paths.filter(p => typeof p === 'string')
           const total = Number.isInteger(meta.total) && meta.total >= 0 ? meta.total : paths.length
-          return h('div', { className: 'acpw aw-tv-card', 'data-tool': 'grep', 'data-state': 'ok' },
+          return h('div', { className: 'acpw aw-tv-card', 'data-inspect-scope': '', 'data-tool': 'grep', 'data-state': 'ok' },
             h(DisclosureRow, {
               rowClassName: 'aw-tv-row',
               icon: h(IconSearchOutlineRegular, { size: 14 }),
@@ -5771,7 +5768,7 @@ button.aw-child-trigger:focus-visible{outline:none}
             },
             expanded ? h('div', { className: 'aw-tv-body' },
               h(SearchBlock, { kind: 'paths', paths, total, truncated: meta.truncated === true, labels, maxLines: 8, className: 'aw-tv-block' }),
-              inspect ? h('button', { type: 'button', className: 'aw-tv-inspect', onClick: inspect }, h(IconInspectOutlineRegular), tt('tool.inspect')) : null) : null))
+              inspect ? h(InspectButton, { label: tt('tool.inspect'), onClick: inspect }) : null) : null))
         }
 
         const ACP_TOOLVIEW_SPECS = {
@@ -5925,7 +5922,7 @@ button.aw-child-trigger:focus-visible{outline:none}
             footnotes: '',
           }), [labels])
 
-          return h('div', { className: 'acpw aw-tv-card', 'data-tool': toolName, 'data-state': state },
+          return h('div', { className: 'acpw aw-tv-card', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': state },
             h(DisclosureRow, {
               rowClassName: 'aw-tv-row',
               icon: h(IconComp, { size: 14 }),
@@ -5976,7 +5973,7 @@ button.aw-child-trigger:focus-visible{outline:none}
                 output ? h('div', { className: 'aw-tv-io-sec' },
                   h('span', { className: 'aw-tv-io-label' }, tt('output')),
                   h('span', { className: 'aw-tv-io-text', 'data-error': state === 'error' || undefined }, output)) : null) : null,
-              inspect ? h('button', { type: 'button', className: 'aw-tv-inspect', onClick: inspect }, h(IconInspectOutlineRegular), tt('tool.inspect')) : null) : null))
+              inspect ? h(InspectButton, { label: tt('tool.inspect'), onClick: inspect }) : null) : null))
         }
 
         ctx.slots.inject('conversation.input.model.options', () => ctx.slots.register({ name: 'conversation.input.model.options', id: 'acp-settings', order: 40 }, withStyles(CliMenuOption)))

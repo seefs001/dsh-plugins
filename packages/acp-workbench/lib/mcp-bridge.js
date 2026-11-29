@@ -242,10 +242,24 @@ export function parseMcpToolName(publicName, knownServers = []) {
 
 function visibleDefinitions(ctx, caller) {
   const tools = ctx?.get?.('tools')
-  if (typeof tools?.definitions !== 'function') return []
+  if (typeof tools?.getAll !== 'function') return []
   try {
-    const defs = tools.definitions(caller)
-    return Array.isArray(defs) ? defs : []
+    const scoped = tools.getAll(caller)
+    const list = Array.isArray(scoped) ? scoped : []
+    if (caller === undefined || list.some(def => typeof def?.name === 'string' && def.name.startsWith(MCP_TOOL_PREFIX))) {
+      return list
+    }
+    try {
+      const unscoped = tools.getAll()
+      if (!Array.isArray(unscoped) || unscoped.length === 0) return list
+      const merged = new Map(list.map(def => [def?.name, def]))
+      for (const def of unscoped) {
+        if (typeof def?.name === 'string' && !merged.has(def.name)) merged.set(def.name, def)
+      }
+      return [...merged.values()]
+    } catch {
+      return list
+    }
   } catch {
     return []
   }

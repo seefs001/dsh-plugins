@@ -83,7 +83,7 @@ window.__ModuleLoader__.load({
 
         function SubagentModel(props) {
           const subagent = props.useSession(session => session.subagent)
-          if (subagent === null) return null
+          if (subagent === null || subagent.address?.mode === 'continuable') return null
           return h(RecordedModel, props)
         }
 

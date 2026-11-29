@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
       Button, Checkbox, CodeBlock, DiffBlock, DisclosureRow, Input, Modal, ReadBlock, SearchBlock, Tag, TerminalBlock, TextShimmer,
       diffTotals, languageForPath,
       IconApiOutlineRegular, IconBrowseOutlineRegular, IconChevronRightOutlineRegular, IconCodeOutlineRegular,
-      IconEditOutlineRegular, IconInspectOutlineRegular, IconSearchOutlineRegular,
+      IconEditOutlineRegular, InspectButton, IconSearchOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const NS = 'pi-tools'
     const DIRECT_KEYS = ['codemode', 'tool_search', 'find', 'ls']
@@ -75,7 +75,7 @@ window.__ModuleLoader__.load({
 .pi-tools-row{min-width:0}
 .pi-tools-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
 .pi-tools-file{flex:0 1 auto;min-width:0;max-width:100%;margin:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));cursor:pointer;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-decoration:underline dotted;text-decoration-color:currentColor;text-decoration-thickness:1px;text-underline-offset:3px}
-.pi-tools-file:focus-visible,.pi-tools-inspect:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:var(--dsw-radius-xs,4px)}
+.pi-tools-file:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:var(--dsw-radius-xs,4px)}
 .pi-tools-summary{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .pi-tools-suffix{flex:none;margin-left:4px;white-space:nowrap;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));font-variant-numeric:tabular-nums}
 .pi-tools-diff-stat{margin-left:10px;font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px);transform:translateY(.5px)}
@@ -97,10 +97,6 @@ window.__ModuleLoader__.load({
 .pi-tools-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
 .pi-tools-loaded{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 4px 4px;padding:0;list-style:none}
 .pi-tools-note{margin:4px 0 4px 4px;font:var(--dsw-font-xs-13);overflow-wrap:anywhere;color:var(--dsw-alias-label-tertiary)}
-.pi-tools-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.pi-tools-inspect:focus-visible{opacity:1}
-@media(hover:hover){.pi-tools-card:hover .pi-tools-inspect{opacity:1}.pi-tools-inspect:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media(hover:none){.pi-tools-inspect{opacity:1}}
 .pi-tools-picker{width:min(720px,100%);max-height:100%}
 .pi-tools-picker .pi-tools-error{margin:10px 0 0;font-size:13px}
 .pi-tools-picker .pi-tools-notice{margin:10px 0 0;font-size:13px;color:var(--dsw-alias-label-secondary)}
@@ -136,7 +132,7 @@ window.__ModuleLoader__.load({
 .pi-tools-option-tag{padding:0 5px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-xs,4px);color:var(--dsw-alias-label-tertiary);font:11px/16px var(--dsw-font-family,inherit)}
 .pi-tools-option-description{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 @media(hover:hover){.pi-tools-simple-row:hover,.pi-tools-option-label:hover{background:var(--dsw-alias-interactive-bg-hover)}}
-@media(prefers-reduced-motion:reduce){.pi-tools-section-chevron,.pi-tools-inspect{transition:none}}
+@media(prefers-reduced-motion:reduce){.pi-tools-section-chevron{transition:none}}
 @media(max-width:560px){.pi-tools-options-count{margin-left:0;flex-basis:100%}.pi-tools-option-label{padding-left:12px}.pi-tools-section-family{display:none}.pi-tools-options-list{max-height:min(46vh,520px)}}
 `
 
@@ -415,6 +411,7 @@ window.__ModuleLoader__.load({
 
       return h('div', {
         className: 'pi-tools-card',
+        'data-inspect-scope': '',
         'data-pi-tool': toolName,
         'data-state': state,
         'data-pi-fold-steps': toolName === 'codemode' ? (open ? 'open' : 'closed') : undefined,
@@ -433,8 +430,7 @@ window.__ModuleLoader__.load({
       },
       open ? h('div', { className: 'pi-tools-body' },
         body,
-        inspect ? h('button', { type: 'button', className: 'pi-tools-inspect', onClick: inspect },
-          h(IconInspectOutlineRegular), t('inspect')) : null) : null))
+        inspect ? h(InspectButton, { label: t('inspect'), onClick: inspect }) : null) : null))
     }
 
     const OPTIONS_PATH = 'pi-tools/options'
@@ -503,12 +499,12 @@ window.__ModuleLoader__.load({
       ['planning', ['timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply', 'create_goal', 'get_goal', 'update_goal', 'exit_plan_mode']],
       ['jobs', ['job_list', 'job_output', 'job_kill', 'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']],
       ['web', ['web_fetch', 'web_search', 'grok_search', 'openai_search', 'openai_image', 'grok_image']],
-      ['files', ['present', 'office_render', 'office_convert', 'office_recalculate']],
+      ['files', ['present', 'document_render', 'document_convert', 'document_recalculate', 'office_render', 'office_convert', 'office_recalculate']],
       ['interaction', ['skill', 'ask_user_question']],
       ['plugins', ['plugin_manager', 'plugin_market', 'cordis_inspect']],
     ]
     const DSH_SECTION_OF = new Map(DSH_SECTIONS.flatMap(([id, names]) => names.map(name => [name, id])))
-    const DSH_PREFIXES = [['job_', 'jobs'], ['schedule_', 'jobs'], ['office_', 'files'], ['subagent', 'agents'], ['timeline_', 'planning']]
+    const DSH_PREFIXES = [['job_', 'jobs'], ['schedule_', 'jobs'], ['document_', 'files'], ['office_', 'files'], ['subagent', 'agents'], ['timeline_', 'planning']]
     const DSH_ORDER = [...DSH_SECTIONS.map(([id]) => id), 'other']
     const LARGE_CATALOG = 16
 

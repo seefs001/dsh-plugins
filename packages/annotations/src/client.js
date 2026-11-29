@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({
   id: 'dsh-annotations',
   factory(require) {
     const React = require('react')
-    const ReactDOM = require('react-dom')
     let primitives = null
     try { primitives = require('@deepseek-ai/dsh-client-ui-primitives') } catch {}
     const h = React.createElement
@@ -801,7 +800,7 @@ window.__ModuleLoader__.load({
           }
         }
 
-        function AnnotationComposer({ request, onClose }) {
+        function AnnotationComposer({ request, onClose, Portal }) {
           useStyleEffect(ensureStyles, [])
           const t = useLocaleT()
           const [note, setNote] = React.useState(request.initialNote ?? '')
@@ -930,10 +929,7 @@ window.__ModuleLoader__.load({
               h(Button, { size: 'sm', variant: 'primary', disabled: busy || !note.trim(), onClick: () => void submit() },
                 request.mode === 'edit' ? t('save') : t('add')))))
 
-          if (typeof document !== 'undefined' && ReactDOM?.createPortal && document.body) {
-            return ReactDOM.createPortal(card, document.body)
-          }
-          return card
+          return Portal ? h(Portal, null, card) : card
         }
 
         function SelectionActionBar({ sessionId, dismiss, readText, clearSelection, inputActions, useSession }) {
@@ -991,7 +987,8 @@ window.__ModuleLoader__.load({
             }, h(IconPin, { size: 13 }), t('annotate')))
         }
 
-        function InputDock({ sessionId, session, inputState, inputActions, useSession }) {
+        function InputDock({ sessionId, session, inputState, inputActions, useSession, useDocumentPortal }) {
+          const Portal = useDocumentPortal?.()
           const t = useLocaleT()
           const blank = Boolean(session?.blank ?? (typeof useSession === 'function' ? useSession(s => s?.blank) : false))
           const snap = useSessionAnnotations(sessionId, !blank)
@@ -1194,7 +1191,7 @@ window.__ModuleLoader__.load({
           }, [hasDrafts])
 
           const composerNode = activeComposer && activeComposer.sessionId === sessionId
-            ? h(AnnotationComposer, { request: activeComposer, onClose: uiBus.close })
+            ? h(AnnotationComposer, { request: activeComposer, onClose: uiBus.close, Portal })
             : null
 
           if (!hasDrafts) return composerNode
@@ -1294,9 +1291,7 @@ window.__ModuleLoader__.load({
                   },
                 }, h(IconTrash, { size: 13 })))))
             : null
-          const hoverNode = hoverEl && typeof document !== 'undefined' && ReactDOM?.createPortal && document.body
-            ? ReactDOM.createPortal(hoverEl, document.body)
-            : hoverEl
+          const hoverNode = hoverEl && Portal ? h(Portal, null, hoverEl) : hoverEl
 
           return h(React.Fragment, null,
             composerNode,

@@ -8,6 +8,7 @@ import { registerOptionsRoute, selectionDefinition } from './selection.js'
 import { addPiAiRequestTransform } from './pi-ai-hook.js'
 import { messagesPrefillTransform } from './messages-prefill.js'
 import { PiExecutor } from './executor.js'
+import { aliasToolCall } from './claude-aliases.js'
 import { runGrep } from './search.js'
 import { apply as registerSkillContext } from './skill-context.js'
 import { reconcileOwnTools } from './reconcile.js'
@@ -283,8 +284,7 @@ export async function apply(ctx, rawConfig = {}) {
   const executor = new PiExecutor(ctx, config, loadout)
   const ownTools = new Map()
   reconcileOwnTools(ownTools, createTools(ctx, config, executor), {
-    register: (tool, options) => ctx.tools.register(tool, options),
-    optionsOf: tool => ({ when: ({ agent }) => loadout.enabled(tool.name, agent) }),
+    register: tool => ctx.tools.register(tool),
     logger: ctx.logger,
   })
   ctx.effect(() => () => {
@@ -293,7 +293,36 @@ export async function apply(ctx, rawConfig = {}) {
     }
     ownTools.clear()
   }, 'pi-tools: own tool registrations')
-  ctx.tools.setExecutor(executor)
+  ctx.tools.setRoot(executor)
+  loadout.sync()
+  ctx.effect(() => {
+    const tools = ctx.tools
+    if (typeof tools?.execute !== 'function') return () => {}
+    const original = tools.execute
+    const hadOwn = Object.hasOwn(tools, 'execute')
+    let hooked = true
+    const wrapped = function piExecute(input) {
+      if (hooked && input?.agent && loadout.contains(input.agent) && Array.isArray(input.calls)) {
+        const available = (aliasName, target) => !executor.get(aliasName, input.agent)
+          && loadout.enabled(target, input.agent) && executor.get(target, input.agent) !== undefined
+        const calls = input.calls.map(block => aliasToolCall(block, available))
+        const changed = calls.some((block, index) => block !== input.calls[index])
+        const nextInput = changed || input.maxParallelToolCalls === undefined
+          ? { ...input, ...(changed ? { calls } : {}), maxParallelToolCalls: input.maxParallelToolCalls ?? config.maxParallel }
+          : input
+        return original.call(this, nextInput)
+      }
+      return original.call(this, input)
+    }
+    tools.execute = wrapped
+    return () => {
+      hooked = false
+      if (tools.execute === wrapped) {
+        if (hadOwn) tools.execute = original
+        else delete tools.execute
+      }
+    }
+  }, 'pi-tools: execute compatibility')
   ctx.systemPrompt.section({
     name: 'pi-tools:persona',
     order: 0,
@@ -309,9 +338,8 @@ export async function apply(ctx, rawConfig = {}) {
     order: 215,
     interpolate: false,
     text: ({ scope }) => {
-      const servers = [...new Set([...loadout.bridges.keys()]
-        .filter(toolName => loadout.enabled(toolName, scope))
-        .map(toolName => loadout.serverOf(toolName))
+      const servers = [...new Set(loadout.callableDefinitions(scope)
+        .map(tool => loadout.serverOf(tool.name))
         .filter(server => server !== undefined))].toSorted()
       return mcpServersContext(servers, config.mcpExposure)
     },

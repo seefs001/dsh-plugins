@@ -150,7 +150,11 @@ test('apply uses real DSH locale and theme client APIs during boot and render', 
   assert.ok(tabTitle.component())
 
   const panelSlot = slotEntries.get('sidebar.right.pane.tab:dsh-canvas')
-  const workspaceEl = panelSlot.component({ sessionId: '', useTabInfo: () => ({ tab: null }) })
+  const workspaceEl = panelSlot.component({
+    sessionId: '',
+    useTabInfo: () => ({ tab: null }),
+    useTheme: selector => selector(theme.getTheme()),
+  })
   assert.ok(workspaceEl.type(workspaceEl.props))
 
   const toolCard = slotEntries.get('tool.call.toolview:canvas_write')

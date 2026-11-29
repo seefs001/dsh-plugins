@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const {
       Button, DisclosureRow, ReferenceChip, TextShimmer,
       IconCheckOutlineRegular, IconChevronRightOutlineRegular,
-      IconInspectOutlineRegular,
+      InspectButton,
       IconUsersOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -521,10 +521,6 @@ window.__ModuleLoader__.load({
 .rl-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .rl-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .rl-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-.rl-tv-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.rl-tv-inspect:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (hover:hover){.rl-tv:hover .rl-tv-inspect{opacity:1}.rl-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media (hover:none){.rl-tv-inspect{opacity:1}}
 `
 
     const svg = (size, children) => h('svg', {
@@ -976,7 +972,7 @@ window.__ModuleLoader__.load({
           const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
           const expandable = state !== 'preparing' && Boolean(inputText || outputText)
           const open = expanded && expandable
-          return h('div', { className: 'rl-tv', 'data-tool': 'roles', 'data-state': state },
+          return h('div', { className: 'rl-tv', 'data-inspect-scope': '', 'data-tool': 'roles', 'data-state': state },
             h(DisclosureRow, {
               rowClassName: 'rl-tv-row',
               icon: h(IconUsersOutlineRegular, { size: 14 }),
@@ -1001,8 +997,7 @@ window.__ModuleLoader__.load({
                 outputText ? h('div', { className: 'rl-tv-io-sec' },
                   h('span', { className: 'rl-tv-io-label' }, t('tvOutput')),
                   h('span', { className: 'rl-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
-              inspect ? h('button', { type: 'button', className: 'rl-tv-inspect', onClick: inspect },
-                h(IconInspectOutlineRegular), t('tvInspect')) : null) : null))
+              inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
         }
 
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({

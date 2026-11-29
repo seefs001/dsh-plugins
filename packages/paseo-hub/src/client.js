@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const {
       DisclosureRow, TextShimmer,
-      IconApiOutlineRegular, IconInspectOutlineRegular, IconPlayOutlineRegular,
+      IconApiOutlineRegular, InspectButton, IconPlayOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'paseo-hub'
@@ -50,10 +50,6 @@ window.__ModuleLoader__.load({
 .ph-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .ph-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .ph-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-.ph-tv-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.ph-tv-inspect:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (hover:hover){.ph-tv:hover .ph-tv-inspect{opacity:1}.ph-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media (hover:none){.ph-tv-inspect{opacity:1}}
 `
 
     const IconHub = ({ size = 16 }) => h('svg', {
@@ -140,7 +136,7 @@ window.__ModuleLoader__.load({
           const outputText = parsed.payload !== null ? JSON.stringify(parsed.payload, null, 2) : parsed.text
           const expandable = parsed.state !== 'preparing' && Boolean(inputText || outputText)
           const open = expanded && expandable
-          return h('div', { className: 'ph-tv', 'data-tool': toolName, 'data-state': parsed.state },
+          return h('div', { className: 'ph-tv', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': parsed.state },
             h(DisclosureRow, {
               rowClassName: 'ph-tv-row',
               icon: write ? h(IconPlayOutlineRegular, { size: 14 }) : h(IconApiOutlineRegular, { size: 14 }),
@@ -165,8 +161,7 @@ window.__ModuleLoader__.load({
                 outputText ? h('div', { className: 'ph-tv-io-sec' },
                   h('span', { className: 'ph-tv-io-label' }, t('tvOutput')),
                   h('span', { className: 'ph-tv-io-text', 'data-error': parsed.state === 'error' || undefined }, outputText)) : null),
-              inspect ? h('button', { type: 'button', className: 'ph-tv-inspect', onClick: inspect },
-                h(IconInspectOutlineRegular), t('tvInspect')) : null) : null))
+              inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
         }
 
         let PageComp = null

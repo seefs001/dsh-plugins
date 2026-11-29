@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({
   id: 'dsh-auto-review-model',
   factory(require) {
     const React = require('react')
-    const ReactDOM = require('react-dom')
     const { Button, Modal } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const MAX_LOG = 200
@@ -408,7 +407,7 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
               entry.args ? h('pre', { className: 'arm-log-args' }, entry.args) : null) : null)
         }
 
-        function ReviewPanel({ anchor, log, sessionId, onClose }) {
+        function ReviewPanel({ anchor, log, sessionId, onClose, Portal }) {
           const ref = React.useRef(null)
           const [pos, setPos] = React.useState(null)
           const [clearing, setClearing] = React.useState(false)
@@ -466,7 +465,7 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
             finally { setClearing(false) }
           }
           if (pos === null) return null
-          return h(React.Fragment, null, ReactDOM.createPortal(h('div', {
+          const panel = h('div', {
             ref, className: 'arm-pop', role: 'dialog', 'aria-label': t('logTitle'),
             style: { left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.width, maxHeight: pos.maxHeight },
           },
@@ -484,7 +483,8 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
                 visible.map(e => h(ReviewRow, { key: e.id, entry: e, onJump: id => { const ok = jumpToCall(id); if (ok) onClose(); return ok } })),
                 hidden === 0 ? null : h('li', { className: 'arm-log-more' },
                   h('button', { type: 'button', className: 'arm-pop-btn', onClick: () => setShown(n => n + PAGE_SIZE) }, t('logMore', { n: hidden })))),
-            h('div', { className: 'arm-pop-foot' }, t('logLimit', { n: MAX_LOG }))), document.body),
+            h('div', { className: 'arm-pop-foot' }, t('logLimit', { n: MAX_LOG })))
+          return h(React.Fragment, null, Portal ? h(Portal, null, panel) : panel,
           confirmClear ? h(Modal, {
             open: true,
             onClose: () => setConfirmClear(false),
@@ -497,7 +497,8 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
           }) : null)
         }
 
-        function ReviewChip({ useProjection, sessionId, useSession }) {
+        function ReviewChip({ useProjection, sessionId, useSession, useDocumentPortal }) {
+          const Portal = useDocumentPortal?.()
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
           const data = React.useSyncExternalStore(subscribe, () => shared)
           const permissions = useProjection('permissions')
@@ -527,7 +528,7 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
               h('span', null, t('chipPrefix')),
               h('b', null, name),
               total === 0 ? null : h('span', { className: denied > 0 ? 'arm-chip-count err' : 'arm-chip-count' }, denied > 0 ? `${denied}/${total}` : String(total))),
-            open ? h(ReviewPanel, { anchor, log, sessionId, onClose: close }) : null)
+            open ? h(ReviewPanel, { anchor, log, sessionId, onClose: close, Portal }) : null)
         }
 
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({

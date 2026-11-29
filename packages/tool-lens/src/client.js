@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
       IconEditOutlineRegular,
       IconGlobeOutlineRegular,
       IconGoalOutlineRegular,
-      IconInspectOutlineRegular,
+      InspectButton,
       IconSearchOutlineRegular,
       IconSkillOutlineRegular,
       IconSparkleRegular,
@@ -75,12 +75,6 @@ window.__ModuleLoader__.load({
 .dtl-pre::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}
 .dtl-pre::-webkit-scrollbar-track{margin:6px 0}
 .dtl-pre[data-error]{color:var(--dsw-alias-state-error-primary)}
-.dtl-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;
-  border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);
-  color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.dtl-inspect:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (hover:hover){.dtl-card:hover .dtl-inspect{opacity:1}.dtl-inspect:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media (hover:none){.dtl-inspect{opacity:1}}
 .dtl-wrap{position:relative}
 .dtl-float{position:absolute;top:0;right:0;display:flex;align-items:center;gap:4px;height:calc(24px + var(--dsh-content-font-delta,0px));
   padding-left:20px;background:linear-gradient(to right,transparent,var(--dsw-alias-bg-base) 18px);opacity:0;transition:opacity 100ms ease}
@@ -107,7 +101,7 @@ window.__ModuleLoader__.load({
 .dtl-line-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media (hover:hover){.dtl-line-btn:hover{border-color:var(--dsw-alias-border-l4);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}}
 .dtl-item-more{padding:3px 8px;color:var(--dsw-alias-label-caption);font-size:11px}
-@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-link-icon,.dtl-inspect{transition:none}}
+@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-link-icon{transition:none}}
 `
 
     const svg = (viewBox, children, extra) => h('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox, fill: 'none', strokeWidth: 1, 'aria-hidden': true, ...extra }, ...children)
@@ -227,7 +221,7 @@ window.__ModuleLoader__.load({
         summary = h('span', { className: 'dtl-summary', title: name }, h(TextShimmer, null, name))
       }
 
-      return h('div', { className: 'dtl-card', 'data-tool': 'skill', 'data-state': state },
+      return h('div', { className: 'dtl-card', 'data-inspect-scope': '', 'data-tool': 'skill', 'data-state': state },
         h(DisclosureRow, {
           rowClassName: 'dtl-row',
           icon: h(IconSkillOutlineRegular, { size: 14 }),
@@ -252,8 +246,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dtl-panel-label' }, t('skill.instructions')),
               canOpen ? h('button', { type: 'button', className: 'dtl-btn dtl-panel-action', ...contextProps, onClick: openFile }, h(IconSidePanel), t('skill.openShort')) : null),
             h('pre', { className: 'dtl-pre', 'data-error': state === 'error' || undefined }, output)),
-          inspect === undefined ? null : h('button', { type: 'button', className: 'dtl-inspect', onClick: inspect },
-            h(IconInspectOutlineRegular), t('skill.inspect'))) : null))
+          inspect === undefined ? null : h(InspectButton, { label: t('skill.inspect'), onClick: inspect })) : null))
     }
 
     function createSkillResolver(ctx) {
@@ -277,11 +270,13 @@ window.__ModuleLoader__.load({
 
     const FILE_INJECT_TOOLS = new Set([
       'read', 'write', 'edit', 'apply_patch',
+      'document_render', 'document_convert', 'document_recalculate',
       'office_render', 'office_convert', 'office_recalculate',
     ])
 
     const AUGMENTED = [
       'read', 'write', 'edit', 'apply_patch',
+      'document_render', 'document_convert', 'document_recalculate',
       'office_render', 'office_convert', 'office_recalculate',
       'bash', 'pwsh', 'grep', 'glob', 'web_search', 'web_fetch', 'grok_search', 'openai_search',
       'subagent', 'subagent_fork', 'spawn_teammate', 'wait_agent', 'send_message', 'session_send_message', 'interrupt_agent', 'list_agents', 'list_subagent_models',
@@ -300,6 +295,9 @@ window.__ModuleLoader__.load({
       write: 'tool.title.write',
       edit: 'tool.title.edit',
       apply_patch: 'tool.title.applyPatch',
+      document_render: 'tool.title.officeRender',
+      document_convert: 'tool.title.officeConvert',
+      document_recalculate: 'tool.title.officeRecalculate',
       office_render: 'tool.title.officeRender',
       office_convert: 'tool.title.officeConvert',
       office_recalculate: 'tool.title.officeRecalculate',
@@ -446,7 +444,7 @@ window.__ModuleLoader__.load({
         if (endLine !== undefined) return `${base}:1-${endLine}`
         return base
       }
-      if (toolName === 'write' || toolName === 'edit' || toolName.startsWith('office_')) {
+      if (toolName === 'write' || toolName === 'edit' || toolName.startsWith('document_') || toolName.startsWith('office_')) {
         const rawPath = nonEmptyText(obj?.file_path, obj?.path, obj?.input_path, fallbackArgText(block, ['file_path', 'path', 'input_path']))
         return rawPath ? displayPath(rawPath, cwd, home) : ''
       }
@@ -509,7 +507,7 @@ window.__ModuleLoader__.load({
     }
 
     function nativeToolIcon(toolName) {
-      if (toolName === 'read' || toolName === 'web_fetch' || toolName.startsWith('office_')) return h(IconBrowseOutlineRegular, { size: 14 })
+      if (toolName === 'read' || toolName === 'web_fetch' || toolName.startsWith('document_') || toolName.startsWith('office_')) return h(IconBrowseOutlineRegular, { size: 14 })
       if (toolName === 'write' || toolName === 'edit' || toolName === 'apply_patch') return h(IconEditOutlineRegular, { size: 14 })
       if (toolName === 'bash' || toolName === 'pwsh') return h(IconApiOutlineRegular, { size: 14 })
       if (toolName === 'grep' || toolName === 'glob' || toolName === 'lsp' || toolName.startsWith('session_')) return h(IconSearchOutlineRegular, { size: 14 })
@@ -881,7 +879,7 @@ window.__ModuleLoader__.load({
         const open = expanded && expandable
         const title = t(nativeToolTitleKey(toolName, args))
 
-        return h('div', { className: 'dtl-card', 'data-tool': toolName, 'data-state': 'error' },
+        return h('div', { className: 'dtl-card', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': 'error' },
           h(DisclosureRow, {
             rowClassName: 'dtl-row',
             icon: nativeToolIcon(toolName),
@@ -908,8 +906,7 @@ window.__ModuleLoader__.load({
               output !== null ? h('div', { className: 'dtl-io-sec' },
                 h('span', { className: 'dtl-io-label' }, t('row.output')),
                 h('span', { className: 'dtl-io-text', 'data-error': true }, output)) : null) : null,
-            inspect === undefined ? null : h('button', { type: 'button', className: 'dtl-inspect', onClick: inspect },
-              h(IconInspectOutlineRegular), t('row.inspect'))) : null))
+            inspect === undefined ? null : h(InspectButton, { label: t('row.inspect'), onClick: inspect })) : null))
       }
 
       function AugmentedRow(props) {

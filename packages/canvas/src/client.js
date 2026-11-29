@@ -293,16 +293,14 @@ window.__ModuleLoader__.load({
 .cv-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .cv-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .cv-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-.cv-tv-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.cv-tv-inspect:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .cv-toolcard-actions{position:absolute;top:0;right:0;display:inline-flex;align-items:center;gap:4px;height:calc(24px + var(--dsh-content-font-delta,0px));padding-left:20px;background:linear-gradient(to right,transparent,var(--dsw-alias-bg-base) 18px);opacity:0;transition:opacity 100ms ease}
 .cv-tv:hover>.cv-toolcard-actions,.cv-tv:focus-within>.cv-toolcard-actions{opacity:1}
 .cv-tv-open{display:inline-flex;align-items:center;height:20px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer}
 .cv-tv-open:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (hover:hover){.cv-tv:hover .cv-tv-inspect{opacity:1}.cv-tv-inspect:hover,.cv-tv-open:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media (hover:none){.cv-tv-inspect{opacity:1}.cv-toolcard-actions{position:static;align-self:flex-start;height:auto;margin:2px 0 2px 4px;padding-left:0;background:none;opacity:1}}
+@media (hover:hover){.cv-tv-open:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
+@media (hover:none){.cv-toolcard-actions{position:static;align-self:flex-start;height:auto;margin:2px 0 2px 4px;padding-left:0;background:none;opacity:1}}
 @media (pointer:coarse){.cv-select,.cv-iterate-input,.cv-textarea{font-size:16px}.cv-select,.cv-iterate-input,.cv-btn{min-height:34px;height:auto;padding-block:4px}}
-@media (prefers-reduced-motion:reduce){.cv-tv-inspect,.cv-toolcard-actions{transition:none}}
+@media (prefers-reduced-motion:reduce){.cv-toolcard-actions{transition:none}}
 `
 
     function CanvasIcon({ size = 14, className }) {
@@ -744,9 +742,6 @@ window.__ModuleLoader__.load({
           React.useSyncExternalStore(subscribeLocale, localeSnapshot)
           return translate
         }
-        const subscribeTheme = fn => ctx.on('theme/change', fn)
-        const getScheme = () => ctx.theme.getTheme()?.active?.colorScheme ?? 'dark'
-        const useScheme = () => React.useSyncExternalStore(subscribeTheme, getScheme)
         const openSidebar = params => ctx.sidebarRight.openTab(KEY, params ? { params } : undefined)
 
         function SandboxFrame({ canvas, scheme, dataTick, queryData, onSetState, onAction, onRuntimeError, onLiveData, t }) {
@@ -1015,7 +1010,7 @@ window.__ModuleLoader__.load({
 
           const DisclosureRow = primitives?.DisclosureRow
           const TextShimmer = primitives?.TextShimmer
-          const IconInspect = primitives?.IconInspectOutlineRegular
+          const InspectButton = primitives?.InspectButton
           const shimmer = (content, props) => (TextShimmer ? h(TextShimmer, props ?? null, content) : h('span', props ?? null, content))
 
           const row = DisclosureRow
@@ -1041,21 +1036,19 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'cv-tv-io-sec' },
                   h('span', { className: 'cv-tv-io-label' }, t('tvOutput')),
                   h('span', { className: 'cv-tv-io-text', 'data-error': state === 'error' || undefined }, formattedOutput))),
-              inspect ? h('button', { type: 'button', className: 'cv-tv-inspect', onClick: inspect },
-                IconInspect ? h(IconInspect) : null, t('tvInspect')) : null) : null)
+              inspect && InspectButton ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null)
             : h('div', { className: 'cv-tv-row' }, t('title'), summary ? ` · ${summary}` : '')
 
-          return h('div', { className: 'cv-tv', 'data-tool': 'canvas_write', 'data-state': state },
+          return h('div', { className: 'cv-tv', 'data-inspect-scope': '', 'data-tool': 'canvas_write', 'data-state': state },
             row,
             !running && h('div', { className: 'cv-toolcard-actions' },
               h('button', { type: 'button', className: 'cv-tv-open', onClick: openCard }, t('openInCanvas'))))
         }
 
-        function CanvasWorkspace({ sessionId, cwd, tab, inputActions }) {
+        function CanvasWorkspace({ sessionId, cwd, tab, inputActions, scheme }) {
           const useStyleEffect = React.useLayoutEffect ?? React.useEffect
           useStyleEffect(ensureDetailStyles, [])
           const t = useLocale()
-          const scheme = useScheme()
           const { snapshot, op } = useCanvasSession(sessionId, cwd)
 
           const [view, setView] = React.useState('preview')
@@ -1496,10 +1489,11 @@ window.__ModuleLoader__.load({
             renderModals())
         }
 
-        function CanvasPanel({ sessionId, useSessions, useTabInfo, inputActions }) {
+        function CanvasPanel({ sessionId, useSessions, useTabInfo, useTheme, inputActions }) {
           const cwd = useSessions ? (useSessions(s => s.byId?.[sessionId]?.cwd ?? '') ?? '') : ''
+          const scheme = useTheme ? useTheme(s => s.active.colorScheme) : (ctx.theme.getTheme()?.active?.colorScheme ?? 'dark')
           const { tab } = useTabInfo()
-          return h(CanvasWorkspace, { sessionId, cwd, tab, inputActions })
+          return h(CanvasWorkspace, { sessionId, cwd, tab, inputActions, scheme })
         }
 
         ctx.inject(['commandUi'], scope => scope.effect(() => scope.commandUi.register({

@@ -64,13 +64,20 @@ export function unusable(b) {
 
 export function piAiProviders(editor) {
   if (editor === undefined) return {}
+  const out = {}
   try {
     for (const { entry, inherited, override } of editor.configuration()) {
+      if (entry?.options?.disabled === true) continue
       const pkg = entry?.options?.name ?? entry?.name
-      if (pkg === PI_AI_PACKAGE) return { ...inherited?.providers, ...override?.providers }
+      if (pkg === PI_AI_PACKAGE) Object.assign(out, inherited?.providers, override?.providers)
+      else if (pkg === `${PI_AI_PACKAGE}/provider`) {
+        const merged = { ...inherited, ...override }
+        const key = str(merged.provider)
+        if (key !== '') out[key] = merged
+      }
     }
   } catch {}
-  return {}
+  return out
 }
 
 const isResponsesProvider = (id, p) => isRecord(p) && (p.api === RESPONSES_API || (p.api === undefined && id === 'openai'))
@@ -274,15 +281,25 @@ async function modelSeesImages(ctx, exec) {
 
 export async function saveImages(ctx, exec, b, images, outputDir) {
   const cwd = await cwdOf(ctx, exec)
-  const dir = resolve(cwd, outputDir)
-  await mkdir(dir, { recursive: true })
+  const fs = ctx.get('fs')
+  const useHostFs = typeof fs?.resolve === 'function' && typeof fs?.writeBytes === 'function'
+  const policy = useHostFs ? ctx.get('sandboxPolicy')?.resolve({ session: exec?.agent?.session }) : undefined
+  const dir = useHostFs ? null : resolve(cwd, outputDir)
+  if (!useHostFs) await mkdir(dir, { recursive: true })
   const base = `${b.kind}-${stamp()}-${Math.random().toString(36).slice(2, 6)}`
   const attachments = ctx.get('attachments')
   const out = []
   for (const [i, image] of images.entries()) {
     const file = `${base}${images.length > 1 ? `-${i + 1}` : ''}.${EXT[image.mediaType]}`
-    const path = join(dir, file)
-    await writeFile(path, image.bytes, { flag: 'wx' })
+    let path
+    if (useHostFs) {
+      const target = await fs.resolve(join(outputDir, file), { cwd, signal: exec?.signal })
+      await fs.writeBytes(target, image.bytes, { kind: 'createIfAbsent' }, exec?.signal, policy)
+      path = target.displayPath ?? join(resolve(cwd, outputDir), file)
+    } else {
+      path = join(dir, file)
+      await writeFile(path, image.bytes, { flag: 'wx' })
+    }
     let attachment
     try {
       attachment = await attachments?.saveImage({ data: image.bytes, mediaType: image.mediaType, name: file })
@@ -457,11 +474,81 @@ export function parseSettings(body) {
 
 export function apply(ctx, config) {
   const settings = settingsOf(config)
+  const configured = []
+  const definitions = new Map()
   for (const kind of Object.keys(KINDS)) {
     const b = settings[kind]
     if (unusable(b) !== undefined) continue
-    ctx.tools.register(toolOf(ctx, b, settings), { when: () => ready(ctx, b) })
+    const definition = toolOf(ctx, b, settings)
+    definitions.set(definition.name, definition)
+    configured.push({ backend: b, definition })
   }
+
+  const added = new WeakMap()
+  const disposedAgents = new WeakSet()
+  const agentTails = new WeakMap()
+  let cachedReady = new Set()
+  let disposed = false
+  const registry = {
+    get(toolName, scope) {
+      if (scope !== undefined && !added.get(scope)?.has(toolName)) return undefined
+      return definitions.get(toolName)
+    },
+    getAll(scope) {
+      if (scope === undefined) return [...definitions.values()]
+      const names = added.get(scope)
+      if (!names || names.size === 0) return []
+      return [...definitions.values()].filter(definition => names.has(definition.name))
+    },
+  }
+  if (definitions.size > 0) ctx.tools.include(registry)
+  ctx.effect(() => () => {
+    disposed = true
+  }, 'image-gen: cleanup')
+  ctx.on('agent/disposed', ({ agent }) => {
+    disposedAgents.add(agent)
+    added.delete(agent)
+  })
+  const computeReady = async () => {
+    const readyNames = new Set()
+    for (const { backend, definition } of configured) {
+      if (await ready(ctx, backend)) readyNames.add(definition.name)
+    }
+    return readyNames
+  }
+  const syncAgent = ({ agent, signal }) => {
+    if (!agent || disposed || disposedAgents.has(agent)) return Promise.resolve()
+    if (!added.has(agent) && cachedReady.size > 0) added.set(agent, new Set(cachedReady))
+    const prev = agentTails.get(agent) ?? Promise.resolve()
+    const run = async () => {
+      if (disposed || disposedAgents.has(agent)) return
+      const readyNames = await computeReady()
+      signal?.throwIfAborted()
+      if (disposed || disposedAgents.has(agent)) return
+      cachedReady = readyNames
+      added.set(agent, new Set(readyNames))
+    }
+    const nextTask = prev.then(run, run)
+    agentTails.set(agent, nextTask.catch(() => {}))
+    return nextTask
+  }
+  const syncAll = () => {
+    const list = ctx.get('agents')?.list?.() ?? []
+    if (list.length === 0) {
+      void computeReady().then(readyNames => {
+        if (!disposed) cachedReady = readyNames
+      }, () => {})
+      return
+    }
+    for (const agent of list) void syncAgent({ agent })
+  }
+  syncAll()
+  ctx.on('agent/created', syncAgent)
+  ctx.on('agent-preset/selected', syncAgent)
+  ctx.on('agent/pre-step', async (payload, next) => {
+    await syncAgent(payload)
+    return next()
+  })
 
   const rejected = (res, peer) => {
     if (peer?.principal?.kind === 'owner') return false

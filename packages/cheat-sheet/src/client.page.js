@@ -3,7 +3,6 @@ window.__ModuleLoader__.load({
   chunk: 'client.page.js',
   factory(require) {
     const React = require('react')
-    const ReactDOM = require('react-dom')
     const h = React.createElement
     const NS = 'cheat-sheet-page'
     const STATE_PATH = 'cheat-sheet/state'
@@ -306,7 +305,8 @@ window.__ModuleLoader__.load({
         styleRef.dialog.textContent = CSS
         document.head.append(styleRef.dialog)
       }
-      function Sheet({ sessionId, listSkills, inputActions, onDismiss }) {
+      function Sheet({ sessionId, listSkills, inputActions, onDismiss, useDocumentPortal }) {
+        const Portal = useDocumentPortal?.()
         const t = pageT
         const useStyleEffect = React.useLayoutEffect ?? React.useEffect
         useStyleEffect(ensureDialogStyles, [])
@@ -573,7 +573,7 @@ window.__ModuleLoader__.load({
         }, t(label))
         const refreshBusy = catalog.phase === 'loading' || saving !== null
   
-        return ReactDOM.createPortal(h('dialog', {
+        const dialogEl = h('dialog', {
           ref: dialog, className: 'dcs-dialog', 'aria-labelledby': ids.title, 'aria-describedby': ids.intro,
           onCancel: event => { event.preventDefault(); onDismiss() },
           onPointerDown: event => { backdropPress.current = event.target === dialog.current },
@@ -627,7 +627,8 @@ window.__ModuleLoader__.load({
           usageReady ? h('p', null, t('countsNote')) : null,
           h('p', { className: 'dcs-hint' }, t('keyHint')),
           h('p', { className: 'dcs-feedback', role: 'status' }, feedback && !feedback.error ? t(feedback.key, feedback.params) : null),
-          h('p', { className: 'dcs-feedback', role: 'alert', 'data-error': true }, feedback?.error ? t(feedback.key, feedback.params) : null))), document.body)
+          h('p', { className: 'dcs-feedback', role: 'alert', 'data-error': true }, feedback?.error ? t(feedback.key, feedback.params) : null)))
+        return Portal ? h(Portal, null, dialogEl) : dialogEl
       }
       return {
         Sheet,

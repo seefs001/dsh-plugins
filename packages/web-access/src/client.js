@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const {
       DisclosureRow,
       IconGlobeOutlineRegular,
-      IconInspectOutlineRegular,
+      InspectButton,
       Switch,
       Tag,
       TextShimmer,
@@ -125,10 +125,6 @@ window.__ModuleLoader__.load({
 .wa-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .wa-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .wa-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-.wa-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.wa-inspect:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (hover:hover){.wa-card:hover .wa-inspect{opacity:1}.wa-inspect:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media (hover:none){.wa-inspect{opacity:1}}
 `
 
     async function getJson(path, init) {
@@ -249,7 +245,7 @@ window.__ModuleLoader__.load({
             parsed.state === 'ok' ? t('searchSources', { n: parsed.sources.length }) : '',
           ].filter(Boolean).join(' · ')
 
-          return h('div', { className: 'wa-card', 'data-tool': toolName, 'data-state': parsed.state },
+          return h('div', { className: 'wa-card', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': parsed.state },
             h(DisclosureRow, {
               rowClassName: 'wa-tool-row',
               icon: h(IconGlobeOutlineRegular, { size: 14 }),
@@ -289,8 +285,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'wa-io-sec' },
                   h('span', { className: 'wa-io-label' }, ct('row.output')),
                   h('span', { className: 'wa-io-text', 'data-error': true }, parsed.text))) : null,
-              inspect ? h('button', { type: 'button', className: 'wa-inspect', onClick: inspect },
-                h(IconInspectOutlineRegular), t('searchInspect')) : null) : null))
+              inspect ? h(InspectButton, { label: t('searchInspect'), onClick: inspect }) : null) : null))
         }
 
         for (const key of ['grok_search', 'openai_search']) {

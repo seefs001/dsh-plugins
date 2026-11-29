@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
       IconChevronDownOutlineRegular,
       IconChevronRightOutlineRegular,
       IconChevronUpOutlineRegular,
-      IconInspectOutlineRegular,
+      InspectButton,
       IconTrashOutlineRegular,
     } = primitives
     const h = React.createElement
@@ -151,10 +151,6 @@ window.__ModuleLoader__.load({
 .mf-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .mf-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .mf-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-.mf-tv-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.mf-tv-inspect:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (hover:hover){.mf-tv:hover .mf-tv-inspect{opacity:1}.mf-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media (hover:none){.mf-tv-inspect{opacity:1}}
 `
 
     const favoriteKey = (provider, model) => `${provider}\0${model}`
@@ -1071,11 +1067,9 @@ window.__ModuleLoader__.load({
               outputText ? h('div', { className: 'mf-tv-io-sec' },
                 h('span', { className: 'mf-tv-io-label' }, t('tvOutput')),
                 h('span', { className: 'mf-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
-            inspect ? h('button', { type: 'button', className: 'mf-tv-inspect', onClick: inspect },
-              IconInspectOutlineRegular ? h(IconInspectOutlineRegular, { size: 12 }) : null,
-              t('tvInspect')) : null) : null
+            inspect && InspectButton ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null
 
-          return h('div', { className: 'mf-tv', 'data-tool': 'model_favorites', 'data-state': state },
+          return h('div', { className: 'mf-tv', 'data-inspect-scope': '', 'data-tool': 'model_favorites', 'data-state': state },
             h(DisclosureRow, {
               rowClassName: 'mf-tv-row',
               icon: h(StarIcon, { filled: true, size: 14 }),

@@ -54,8 +54,8 @@
               searchTimeoutMs: 60000
           - id: pi-present
             name: '@deepseek-ai/dsh-tool-present'
-          - id: pi-office
-            name: '@deepseek-ai/dsh-tool-office'
+          - id: pi-document
+            name: '@deepseek-ai/dsh-tool-document'
           - id: pi-plugin-manager
             name: '@deepseek-ai/dsh-plugin-manager/tools'
             disabled: !!js "!ctx.get('profileContext')"
@@ -123,9 +123,9 @@
                 - web_fetch
                 - web_search
                 - present
-                - office_render
-                - office_convert
-                - office_recalculate
+                - document_render
+                - document_convert
+                - document_recalculate
                 - exit_plan_mode
                 - workflow
                 - plugin_manager
@@ -135,9 +135,9 @@
               # Mounted and listed in the picker, but off until the session selects them.
               optInTools:
                 - present
-                - office_render
-                - office_convert
-                - office_recalculate
+                - document_render
+                - document_convert
+                - document_recalculate
                 - plugin_manager
                 - plugin_market
                 - cordis_inspect

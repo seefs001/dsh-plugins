@@ -7,6 +7,7 @@ const ALLOWED_LINE = /^ (?:external: \S|https?:\/\/\S)/
 const LEGACY_COMPAT = /\b(?:dsh[-_]inbox|llm-pi-ai\/model-defaults|legacyHost|legacyReview)\b/
 
 const FORBIDDEN_DIALOG_METHODS = new Set(['prompt', 'confirm', 'alert'])
+const REMOVED_TOOLS_METHODS = new Set(['setExecutor', 'selectExecutor', 'definitions', 'executable', 'schemas'])
 const MODEL_SELECTION_FLAT_FIELDS = new Set(['provider', 'model', 'reasoningEffort'])
 const SYNC_FS_METHODS = new Set([
   'existsSync',
@@ -293,10 +294,38 @@ const noRemovedHostApis = {
           return
         }
 
+        if (REMOVED_TOOLS_METHODS.has(prop) && (
+          (obj?.type === 'Identifier' && obj.name === 'tools')
+          || (obj?.type === 'MemberExpression' && !obj.computed && propName(obj.property) === 'tools')
+        )) {
+          context.report({
+            node,
+            message: `DSH 0.2.3-alpha.3 removed tools.${prop}(). Use ToolRegistry root/include APIs (setRoot, include, get, getAll) instead.`,
+          })
+          return
+        }
+
         if (FORBIDDEN_DIALOG_METHODS.has(prop) && obj?.type === 'Identifier' && (obj.name === 'window' || obj.name === 'globalThis')) {
           context.report({
             node,
             message: `Do not use ${obj.name}.${prop}() (unavailable in Electron). Use Modal from @deepseek-ai/dsh-client-ui-primitives.`,
+          })
+        }
+      },
+      CallExpression(node) {
+        const callee = unwrapChain(node.callee)
+        if (callee?.type !== 'MemberExpression' || callee.computed || propName(callee.property) !== 'register') return
+        const target = unwrapChain(callee.object)
+        const isTools = (target?.type === 'Identifier' && target.name === 'tools')
+          || (target?.type === 'MemberExpression' && !target.computed && propName(target.property) === 'tools')
+        if (!isTools || (node.arguments?.length ?? 0) < 2) return
+        const secondArg = node.arguments[1]
+        if (secondArg?.type === 'ObjectExpression' && secondArg.properties.some(
+          p => p.type === 'Property' && !p.computed && propName(p.key) === 'when',
+        )) {
+          context.report({
+            node: secondArg,
+            message: 'DSH 0.2.3-alpha.3 removed tools.register(tool, { when }). Use ctx.tools.include() with an AgentToolRegistry instead.',
           })
         }
       },

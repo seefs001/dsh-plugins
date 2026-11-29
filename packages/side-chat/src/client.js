@@ -165,11 +165,20 @@ window.__ModuleLoader__.load({
       quote && quote.split('\n').map(line => `> ${line}`).join('\n'),
       question.trim(),
     ].filter(Boolean).join('\n\n')
+    const buildForkPrompt = (quote, question) => [
+      quote && quote.split('\n').map(line => `> ${line}`).join('\n'),
+      question.trim(),
+    ].filter(Boolean).join('\n\n')
+    const isChildSideChat = (item, row, scope, parentId) => Boolean(row) && !row.blank && (
+      (row.origin === 'side' && row.parentId === parentId)
+      || item.startsWith(scope)
+    )
+    const isForkUnavailable = error => error?.name === 'SessionForkError' && error?.rpcError?.code === 'session/fork-unavailable'
     const listSideChats = (ids, byId, archived, parentId) => {
       const scope = prefix(parentId)
       const hidden = new Set(archived)
       return ids
-        .filter(item => item.startsWith(scope) && !hidden.has(item) && Boolean(byId[item]) && !byId[item].blank)
+        .filter(item => !hidden.has(item) && isChildSideChat(item, byId[item], scope, parentId))
         .toSorted((a, b) => (byId[b]?.updatedAt ?? 0) - (byId[a]?.updatedAt ?? 0))
     }
     const fixedView = props => props.renderSlot('conversation.session', { view: 'chat' })
@@ -188,7 +197,9 @@ window.__ModuleLoader__.load({
         }, 'side-chat: styles')
 
         const translate = ctx.locale.bind(NS)
-        const canOpen = id => !isSide(id) && !ctx.sessions.subagentAddress(id)
+        const canOpen = id => !isSide(id)
+          && ctx.sessions.list.getSnapshot()?.byId?.[id]?.origin !== 'side'
+          && !ctx.sessions.subagentAddress(id)
         const open = params => ctx.sidebarRight.openTab(KIND, { params })
         const formatAgo = (timestamp, t) => {
           if (!timestamp) return ''
@@ -260,9 +271,9 @@ window.__ModuleLoader__.load({
             let count = 0
             let running = false
             for (const item of s.ids) {
-              if (!item.startsWith(scope) || hidden.has(item)) continue
+              if (hidden.has(item)) continue
               const row = s.byId[item]
-              if (!row || row.blank) continue
+              if (!isChildSideChat(item, row, scope, sessionId)) continue
               count += 1
               if (row.running) running = true
             }
@@ -393,15 +404,37 @@ window.__ModuleLoader__.load({
             try {
               const parentWorkspace = workspaces.find(item => item.sessionIds.includes(sessionId))
               if (!pending.current) {
-                if (!preset) throw new Error(t('missingPreset'))
-                pending.current = await ctx.sessions.create({
-                  sessionId: scope + nonce(),
-                  agentPreset: preset,
-                  ...(parentWorkspace ? { workspaceId: parentWorkspace.workspaceId } : parentCwd ? { cwd: parentCwd } : {}),
-                })
+                let childId
+                let forked = false
+                if (typeof ctx.sessions.fork === 'function') {
+                  try {
+                    childId = await ctx.sessions.fork({
+                      sessionId,
+                      origin: 'side',
+                      increaseTitle: true,
+                      onCreated: createdId => { childId = createdId },
+                    })
+                    forked = true
+                  } catch (forkError) {
+                    if (childId !== undefined) {
+                      forked = true
+                    } else if (!isForkUnavailable(forkError)) {
+                      throw forkError
+                    }
+                  }
+                }
+                if (childId === undefined) {
+                  if (!preset) throw new Error(t('missingPreset'))
+                  childId = await ctx.sessions.create({
+                    sessionId: scope + nonce(),
+                    agentPreset: preset,
+                    ...(parentWorkspace ? { workspaceId: parentWorkspace.workspaceId } : parentCwd ? { cwd: parentCwd } : {}),
+                  })
+                }
+                pending.current = { id: childId, forked }
               }
-              const child = pending.current
-              const prompt = buildPrompt(sessionId, t('main'), quote, trimmed)
+              const { id: child, forked } = pending.current
+              const prompt = forked ? buildForkPrompt(quote, trimmed) : buildPrompt(sessionId, t('main'), quote, trimmed)
               await ctx.sessions.using(child, { source: KIND }, async ref => {
                 const result = await ref.binding.session.prompt([{ type: 'text', text: prompt }], 'queue')
                 if (!result.ok) throw new Error(result.error.message)
@@ -548,11 +581,20 @@ window.__ModuleLoader__.load({
                     : h('div', { className: 'sc-empty' }, h(SideChatIcon, { size: 20 }), h('p', null, t(ready ? 'empty' : 'workspace'))))))
         }
 
-        ctx.inject(['commandUi'], scope => scope.effect(() => scope.commandUi.register({
-          name: 'side', label: () => translate('title'), description: () => translate('ask'),
-          available: session => canOpen(session.sessionId),
-          ui: { kind: 'action', run: () => open({}) },
-        })))
+        ctx.inject(['commandUi'], scope => scope.effect(() => {
+          const spec = {
+            label: () => translate('title'),
+            description: () => translate('ask'),
+            available: session => canOpen(session.sessionId),
+            ui: { kind: 'action', run: () => open({}) },
+          }
+          try {
+            return scope.commandUi.register({ name: 'side', ...spec })
+          } catch (error) {
+            if (!String(error?.message ?? error).includes('duplicate contribution')) throw error
+            return scope.commandUi.register({ name: 'side-chat', ...spec })
+          }
+        }))
         ctx.effect(() => ctx.sidebarRightTabs.register({ id: KIND, kind: KIND, keepMounted: true, title: () => translate('title') }))
         ctx.effect(() => ctx.uiConversation.interactions.register({
           id: KIND,

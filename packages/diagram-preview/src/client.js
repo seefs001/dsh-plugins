@@ -405,8 +405,6 @@ window.__ModuleLoader__.load({
         })
         const pool = createRendererPool()
         ctx.effect(() => () => pool.dispose(), 'diagram-preview: renderer pool')
-        const subscribe = fn => ctx.on('theme/change', fn)
-        const getScheme = () => ctx.theme.getTheme().active.colorScheme
         const toDataUrl = svg => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 
         function Diagram({ lang, code, children, t, scheme }) {
@@ -464,7 +462,7 @@ window.__ModuleLoader__.load({
         }
 
         function Fence(props) {
-          const scheme = React.useSyncExternalStore(subscribe, getScheme)
+          const scheme = props.useTheme(s => s.active.colorScheme)
           if (props.streaming) return props.children
           return h(Diagram, { ...props, scheme, key: `${props.lang}:${props.code}` })
         }

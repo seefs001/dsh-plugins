@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
       Button, Checkbox, DisclosureRow, Input, Menu, Modal, StateDot, Tag, TextShimmer,
       IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
       IconCloseOutlineRegular, IconEditOutlineRegular, IconFolderCloseRegular, IconFolderOpenRegular,
-      IconInspectOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconPlusOutlineRegular, IconSearchOutlineRegular,
+      InspectButton, IconPinFillRegular, IconPinOutlineRegular, IconPlusOutlineRegular, IconSearchOutlineRegular,
       IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -393,10 +393,6 @@ window.__ModuleLoader__.load({
 .sg-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .sg-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .sg-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-.sg-tv-inspect{display:inline-flex;align-self:flex-start;align-items:center;gap:4px;margin:4px 0 2px 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.sg-tv-inspect:focus-visible{opacity:1;outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (hover:hover){.sg-tv:hover .sg-tv-inspect{opacity:1}.sg-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
-@media (hover:none){.sg-tv-inspect{opacity:1}}
 `
 
     return {
@@ -1646,7 +1642,7 @@ window.__ModuleLoader__.load({
           const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
           const expandable = state !== 'preparing' && Boolean(inputText || outputText)
           const open = expanded && expandable
-          return h('div', { className: 'sg-tv', 'data-tool': 'session_groups', 'data-state': state },
+          return h('div', { className: 'sg-tv', 'data-inspect-scope': '', 'data-tool': 'session_groups', 'data-state': state },
             h(DisclosureRow, {
               rowClassName: 'sg-tv-row',
               icon: h(IconFolderOpenRegular, { size: 14 }),
@@ -1671,8 +1667,7 @@ window.__ModuleLoader__.load({
                 outputText ? h('div', { className: 'sg-tv-io-sec' },
                   h('span', { className: 'sg-tv-io-label' }, t('tvOutput')),
                   h('span', { className: 'sg-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
-              inspect ? h('button', { type: 'button', className: 'sg-tv-inspect', onClick: inspect },
-                h(IconInspectOutlineRegular), t('tvInspect')) : null) : null))
+              inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
         }
 
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({

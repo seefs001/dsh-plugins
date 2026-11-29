@@ -2,7 +2,6 @@ window.__ModuleLoader__.load({
   id: 'dsh-open-in-default',
   factory(require) {
     const React = require('react')
-    const ReactDOM = require('react-dom')
     const {
       IconChevronDownOutlineRegular, IconRightUpOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -246,7 +245,8 @@ window.__ModuleLoader__.load({
           }
         }
 
-        function OpenInDefaultButton({ sessionId }) {
+        function OpenInDefaultButton({ sessionId, useDocumentPortal }) {
+          const Portal = useDocumentPortal?.()
           const localeSnap = useSource(ctx.locale)
           const path = React.useSyncExternalStore(
             subscribePathSources,
@@ -325,7 +325,7 @@ window.__ModuleLoader__.load({
                 'aria-expanded': menuOpen,
                 onClick: toggleMenu,
               }, h(IconChevronDownOutlineRegular, { size: 11 }))),
-            menuOpen && ReactDOM.createPortal(
+            menuOpen && (Portal ? h(Portal, null,
               h('div', {
                 ref: menuRef,
                 className: 'oid-menu',
@@ -363,8 +363,7 @@ window.__ModuleLoader__.load({
                 h(AppIcon, { appId, size: 14 }),
                 h('span', { className: 'oid-item-name' }, name),
                 isDefault && h('span', { className: 'oid-item-tag' }, t('selected')))
-              })),
-              document.body))
+              }))) : null))
         }
 
         ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
