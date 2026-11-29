@@ -552,6 +552,20 @@ function createToolResultMessage(callId, content, isError) {
   }
 }
 
+function waitPromiseOrAbort(promise, signal) {
+  if (!promise) return Promise.resolve()
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Native request canceled'))
+  if (!signal) return promise
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error('Native request canceled'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    Promise.resolve(promise).then(
+      value => { signal.removeEventListener('abort', onAbort); resolve(value) },
+      error => { signal.removeEventListener('abort', onAbort); reject(error) },
+    )
+  })
+}
+
 class AcpTurn {
   constructor(native, { agent, turn, turnId, provider, model, effort }) {
     this.native = native
@@ -567,8 +581,12 @@ class AcpTurn {
     this.run = null
     this.replyHead = ''
     this.controller = new AbortController()
+    this.readyDeferred = Promise.withResolvers()
+    this.ready = this.readyDeferred.promise
     this.doneDeferred = Promise.withResolvers()
     this.done = this.doneDeferred.promise
+    this.steeredMessageIds = new Set()
+    this.steerChain = Promise.resolve()
     this.bridge = null
     this.unsubscribe = null
     this.removeCancel = null
@@ -1082,6 +1100,7 @@ class AcpTurn {
     const completion = runtime?.completion
     if (!completion) throw new Error('External prompt did not establish a completion handle')
     this.started = true
+    this.readyDeferred.resolve(true)
     void completion.then(
       completed => { this.result = completed; this.settled = true; this.wake() },
       error => { this.failure = error; this.settled = true; this.wake() },
@@ -1157,7 +1176,7 @@ class AcpTurn {
   async finalizeTurn() {
     if (this.finalized) return
     this.finalized = true
-    this.native.noteFinishedTurn(this.agent.id, this.turn, this.provider)
+    this.native.noteFinishedTurn(this.agent.id, this.turn, this.provider, this.steeredMessageIds, this.session?.id)
     this.settleOpenSubCalls({ interrupted: this.result?.stopReason === 'cancelled' })
     if (this.run && this.session) {
       delete this.run.currentTool
@@ -1191,7 +1210,13 @@ class AcpTurn {
   async cleanup() {
     if (this.cleaned) return
     this.cleaned = true
+    this.readyDeferred.resolve(false)
     this.settleOpenSubCalls({ aborted: this.controller.signal.aborted })
+    if (this.controller.signal.aborted && this.steeredMessageIds.size > 0 && this.agent?.inbox?.remove) {
+      for (const id of this.steeredMessageIds) {
+        if (this.agent.inbox.nextStep?.some(item => item.id === id)) this.agent.inbox.remove(id)
+      }
+    }
     this.unsubscribe?.()
     this.unsubscribe = null
     this.removeCancel?.()
@@ -1618,15 +1643,65 @@ export class NativeAcp {
     }
   }
 
-  noteFinishedTurn(sessionId, turn, provider) {
+  noteFinishedTurn(sessionId, turn, provider, steeredIds, acpSessionId) {
     if (!sessionId || !Number.isInteger(turn) || !provider) return
-    this.finishedTurns.set(sessionId, { turn, provider })
+    this.finishedTurns.set(sessionId, {
+      turn,
+      provider,
+      steeredIds: steeredIds?.size ? new Set(steeredIds) : null,
+      acpSessionId: acpSessionId ?? null,
+    })
     if (this.finishedTurns.size > 128) this.finishedTurns.delete(this.finishedTurns.keys().next().value)
   }
 
   isFinishedTurn(sessionId, turn, provider) {
     const entry = this.finishedTurns.get(sessionId)
     return !!entry && entry.turn === turn && entry.provider === provider
+  }
+
+  consumeSteeredTurnMessage(sessionId, turn, provider, messageId) {
+    const entry = this.finishedTurns.get(sessionId)
+    if (!entry || entry.turn !== turn || entry.provider !== provider || !entry.steeredIds?.has(messageId)) return null
+    entry.steeredIds.delete(messageId)
+    return {
+      acpSession: entry.acpSessionId ? this.manager.store.sessions.get(entry.acpSessionId) ?? null : null,
+    }
+  }
+
+  noteSteeredMessageLogged(session, messageId) {
+    if (!session?.native || !messageId || session.native.lastMessageId === messageId) return
+    session.native.lastMessageId = messageId
+    void this.manager.store.saveSession(session).catch(error => this.manager.log?.(`ACP steer checkpoint: ${error.message}`))
+  }
+
+  async steerActiveMessage(active, message, signal) {
+    if (!active || !active.started || active.cleaned || active.finalized || active.settled || active.controller.signal.aborted) return false
+    const session = active.session
+    if (!session?.agentMeta?.steering) return false
+    const runtime = this.manager.runtimes.get(session.id)
+    if (!runtime || runtime.closing || !runtime.turnId || runtime.canceling) return false
+    const policy = this.contextPolicyFor(active.provider)
+    const prompt = []
+    for (const block of message?.content ?? []) {
+      signal?.throwIfAborted()
+      if (block.type === 'text') {
+        const sanitized = block.text ? sanitizeAcpTextDetailed(block.text, policy) : { text: '' }
+        if (sanitized.text) prompt.push({ type: 'text', text: sanitized.text })
+      } else if (block.type === 'image') {
+        if (!session.capabilities?.promptCapabilities?.image) throw new Error('This ACP provider does not advertise image input')
+        const image = await this.ctx.attachments.readImage(block.attachment, signal)
+        prompt.push({ type: 'image', mimeType: image.ref.mediaType, data: Buffer.from(image.data).toString('base64') })
+      } else if (block.type === 'file') {
+        prompt.push(await this.buildFilePromptBlock(block.attachment, session, signal))
+      } else {
+        throw new Error(`Unsupported native input block: ${block.type}`)
+      }
+    }
+    if (!prompt.length) return false
+    const text = prompt.filter(part => part.type === 'text').map(part => part.text).join('\n\n')
+    await this.manager.steer(session, text || '[Attached input]', { content: prompt })
+    active.steeredMessageIds.add(message.id)
+    return true
   }
 
   clearFinishedTurn(sessionId, turn) {
@@ -1913,6 +1988,13 @@ export class NativeAcp {
         this.clearFinishedTurn(dshSession.id, event.data.turn)
         const current = this.active.get(dshSession.id)
         if (current && current.turn === event.data.turn) void current.cleanup()
+        return
+      }
+      if (event.type === 'user/message') {
+        const current = this.active.get(dshSession.id)
+        if (current && current.steeredMessageIds?.has(event.data.id)) {
+          this.noteSteeredMessageLogged(current.session, event.data.id)
+        }
         return
       }
       if (event.type !== 'assistant/message' || !isRoute(event.data.message.source?.provider)) return
@@ -2983,7 +3065,12 @@ export class NativeAcp {
     }
     if (this.ctx.get('workspaceRegistry')?.archivedSessionIds.includes(agent.id)) throw new Error('Restore the archived DSH conversation before sending input')
 
-    const existing = this.active.get(agent.id)
+    let existing = this.active.get(agent.id)
+    if (existing && existing.turn !== position.turn && (existing.cleaned || existing.controller.signal.aborted)) {
+      await waitPromiseOrAbort(existing.done, options.signal)
+      options.signal?.throwIfAborted()
+      existing = this.active.get(agent.id)
+    }
     if (existing) {
       if (existing.turn === position.turn && existing.provider === options.provider && existing.started && !existing.cleaned) {
         yield* existing.streamStep(options)

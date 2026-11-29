@@ -44,6 +44,33 @@ function isDeferrableNextStep(message) {
   return typeof kind === 'string' && DEFERRABLE_NEXT_STEP_KINDS.has(kind)
 }
 
+function isUserSteer(message) {
+  return message?.source?.kind === 'user'
+}
+
+function supportsActiveSteering(native, active) {
+  if (!active) return false
+  if (active.session) return Boolean(active.session.agentMeta?.steering)
+  const providerId = typeof active.provider === 'string' && active.provider.startsWith('acp-')
+    ? active.provider.slice(4)
+    : ''
+  return Boolean(providerId && native.manager?.store?.providers?.get(providerId)?.advertised?.meta?.steering)
+}
+
+function waitSignalOrPromise(promise, signal) {
+  if (!promise) return Promise.resolve()
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Native request canceled'))
+  if (!signal) return promise
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error('Native request canceled'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    Promise.resolve(promise).then(
+      value => { signal.removeEventListener('abort', onAbort); resolve(value) },
+      error => { signal.removeEventListener('abort', onAbort); reject(error) },
+    )
+  })
+}
+
 function filterContextDecision(native, agent, turn, provider, decision) {
   if (!Array.isArray(decision.messages) || decision.messages.length === 0) return decision
   const policy = typeof native.contextPolicyFor === 'function'
@@ -157,6 +184,164 @@ export function installContinuations(native, isRoute) {
   const coalescedIds = new Set()
   const pendingCleanups = new Set()
   const following = new Map()
+  const pendingInterrupts = new Map()
+  const internalInboxIds = new Set()
+
+  const prependNextTurn = (agent, list) => {
+    const nextTurn = agent.inbox?.nextTurn ?? []
+    const toPrepend = list.filter(msg => !nextTurn.some(item => item.id === msg.id))
+    if (!toPrepend.length) return
+    if (typeof agent.inbox?.splice === 'function') {
+      for (const msg of toPrepend) internalInboxIds.add(msg.id)
+      try {
+        agent.inbox.splice('next-turn', 0, 0, toPrepend)
+      } finally {
+        for (const msg of toPrepend) internalInboxIds.delete(msg.id)
+      }
+      return
+    }
+    for (const msg of toPrepend) agent.followup(msg)
+  }
+
+  const interruptForSteer = (agent, active, rawMessages, { alreadyClaimed = false } = {}) => {
+    const list = (Array.isArray(rawMessages) ? rawMessages : [rawMessages]).filter(Boolean)
+    if (!list.length || !agent || typeof agent.cancel !== 'function' || !agent.inbox || typeof agent.inbox.remove !== 'function') {
+      return false
+    }
+    const existing = pendingInterrupts.get(agent.id)
+    if (existing && existing.active === active) {
+      for (const msg of list) {
+        existing.steerIds.add(msg.id)
+        if (alreadyClaimed && !agent.inbox.nextStep.some(item => item.id === msg.id) && !agent.inbox.nextTurn.some(item => item.id === msg.id)) {
+          internalInboxIds.add(msg.id)
+          try { agent.inbox.append('next-step', msg) } finally { internalInboxIds.delete(msg.id) }
+        }
+      }
+      return true
+    }
+
+    const entry = {
+      active,
+      steerIds: new Set(list.map(msg => msg.id)),
+      stopStatus: () => {},
+      stopDisposed: () => {},
+    }
+    const cleanupEntry = () => {
+      pendingCleanups.delete(cleanupEntry)
+      entry.stopStatus()
+      entry.stopDisposed()
+      if (pendingInterrupts.get(agent.id) === entry) pendingInterrupts.delete(agent.id)
+    }
+    entry.stopDisposed = ctx.on('agent/disposed', ({ agent: target }) => {
+      if (target === agent) cleanupEntry()
+    })
+    entry.stopStatus = ctx.on('agent/status', ({ agent: target, status }) => {
+      if (target !== agent || status !== 'idle') return
+      cleanupEntry()
+      const promoted = []
+      const seen = new Set()
+      for (const msg of agent.inbox?.nextStep ?? []) {
+        if ((entry.steerIds.has(msg.id) || isUserSteer(msg)) && !seen.has(msg.id)) {
+          seen.add(msg.id)
+          promoted.push(msg)
+        }
+      }
+      if (!promoted.length) return
+      for (const msg of promoted) {
+        if (agent.inbox.nextStep.some(item => item.id === msg.id)) agent.inbox.remove(msg.id)
+      }
+      prependNextTurn(agent, promoted)
+      queueMicrotask(() => {
+        if (native.closing || ctx.agents.get(agent.id) !== agent) return
+        if (agent.status !== 'idle' || !agent.inbox?.nextTurn?.length) return
+        const first = agent.inbox.nextTurn[0]
+        if (!first || !seen.has(first.id)) return
+        if (agent.inbox.nextTurn.length === 1 && typeof agent.followup === 'function') {
+          internalInboxIds.add(first.id)
+          try {
+            agent.inbox.remove(first.id)
+            agent.followup(first)
+          } finally {
+            internalInboxIds.delete(first.id)
+          }
+        }
+      })
+    })
+    pendingInterrupts.set(agent.id, entry)
+    pendingCleanups.add(cleanupEntry)
+
+    agent.cancel({ kind: 'user' }, { keepInbox: true })
+    if (pendingInterrupts.get(agent.id) !== entry) return true
+
+    // external: latch ReactLoopAgent's wakeRequested flag via wakingAfterAbort while keeping steered messages in next-step until cancel settles.
+    const anchor = list[0]
+    if (anchor && typeof agent.followup === 'function') {
+      internalInboxIds.add(anchor.id)
+      try {
+        if (!alreadyClaimed && agent.inbox.nextStep.some(item => item.id === anchor.id)) {
+          agent.inbox.remove(anchor.id)
+        }
+        if (!agent.inbox.nextTurn.some(item => item.id === anchor.id)) {
+          agent.followup(anchor)
+          if (agent.inbox.nextTurn.some(item => item.id === anchor.id)) {
+            agent.inbox.remove(anchor.id)
+          }
+        }
+        if (!agent.inbox.nextStep.some(item => item.id === anchor.id) && !agent.inbox.nextTurn.some(item => item.id === anchor.id)) {
+          agent.inbox.append('next-step', anchor)
+        }
+      } finally {
+        internalInboxIds.delete(anchor.id)
+      }
+    }
+    if (alreadyClaimed) {
+      for (const msg of list.slice(1)) {
+        if (!agent.inbox.nextStep.some(item => item.id === msg.id) && !agent.inbox.nextTurn.some(item => item.id === msg.id)) {
+          internalInboxIds.add(msg.id)
+          try { agent.inbox.append('next-step', msg) } finally { internalInboxIds.delete(msg.id) }
+        }
+      }
+    }
+    return true
+  }
+
+  const handleLiveUserSteer = async (agent, message) => {
+    if (native.closing || ctx.agents.get(agent.id) !== agent) return
+    if (!agent.inbox?.nextStep?.some(item => item.id === message.id)) return
+    const active = native.active.get(agent.id)
+    if (!active || active.cleaned || active.finalized || active.settled) return
+    if (active.controller.signal.aborted) {
+      const pending = pendingInterrupts.get(agent.id)
+      if (pending && pending.active === active) pending.steerIds.add(message.id)
+      return
+    }
+    if (!supportsActiveSteering(native, active)) {
+      interruptForSteer(agent, active, [message])
+      return
+    }
+    const runSteer = async () => {
+      if (!active.started && active.ready) await active.ready
+      if (native.closing || ctx.agents.get(agent.id) !== agent) return
+      if (!agent.inbox?.nextStep?.some(item => item.id === message.id)) return
+      if (active.cleaned || active.finalized || active.settled || active.controller.signal.aborted) return
+      if (active.steeredMessageIds?.has(message.id)) return
+      if (!active.session?.agentMeta?.steering) {
+        interruptForSteer(agent, active, [message])
+        return
+      }
+      try {
+        const steered = await native.steerActiveMessage?.(active, message, active.controller.signal)
+        if (steered) return
+      } catch (error) {
+        native.manager?.log?.(`ACP steer fallback: ${error.message}`)
+      }
+      if (!active.cleaned && !active.finalized && !active.settled && !active.controller.signal.aborted) {
+        interruptForSteer(agent, active, [message])
+      }
+    }
+    active.steerChain = (active.steerChain ?? Promise.resolve()).then(runSteer, runSteer)
+    await active.steerChain
+  }
 
   const stopFollowing = childId => {
     const entry = following.get(childId)
@@ -295,6 +480,15 @@ export function installContinuations(native, isRoute) {
     return decision
   }))
 
+  disposers.push(ctx.on('agent/inbox/inserted', ({ agent, message }) => {
+    if (native.closing || !agent || !message || internalInboxIds.has(message.id)) return
+    if (!isUserSteer(message) || !isRoute(agent.model?.current?.()?.provider)) return
+    if (!agent.inbox?.nextStep?.some(item => item.id === message.id)) return
+    queueMicrotask(() => {
+      void handleLiveUserSteer(agent, message)
+    })
+  }))
+
   // external: DSH steering, send_message, and subagent settlements target the next step, while an open or just-settled ACP turn cannot send new input there; prepend runs outermost after built-in context plugins so deferring a post-turn step leaves decision.messages truly empty.
   disposers.push(ctx.on('agent/pre-step', async ({ agent, turn, modelSelection, signal, messages }, next) => {
     const decision = await next()
@@ -302,14 +496,53 @@ export function installContinuations(native, isRoute) {
 
     const active = native.active.get(agent.id)
     if (active && active.turn === turn && active.provider === modelSelection.provider) {
-      const claimed = new Set((messages ?? []).filter(isDeferrableNextStep).map(message => message.id))
-      if (!claimed.size) return filterContextDecision(native, agent, turn, modelSelection.provider, decision)
-      signal.throwIfAborted()
-      const current = []
-      for (const message of decision.messages) {
-        if (claimed.has(message.id)) agent.followup(message)
-        else current.push(message)
+      const claimedList = (messages ?? []).filter(isDeferrableNextStep)
+      if (!claimedList.length) return filterContextDecision(native, agent, turn, modelSelection.provider, decision)
+      if (claimedList.some(isUserSteer) && active.steerChain) {
+        await waitSignalOrPromise(active.steerChain, signal)
       }
+      signal.throwIfAborted()
+      const claimed = new Set(claimedList.map(message => message.id))
+      const current = []
+      const unsteeredHuman = []
+      const deferredNonHuman = []
+      for (const message of decision.messages) {
+        if (!claimed.has(message.id)) {
+          current.push(message)
+          continue
+        }
+        if (isUserSteer(message)) {
+          if (active.steeredMessageIds?.has(message.id)) {
+            current.push(message)
+            continue
+          }
+          if (supportsActiveSteering(native, active) && active.started && !active.cleaned && !active.finalized && !active.settled) {
+            try {
+              const steered = await native.steerActiveMessage?.(active, message, signal)
+              if (steered) {
+                current.push(message)
+                continue
+              }
+            } catch (error) {
+              if (signal.aborted) throw error
+              native.manager?.log?.(`ACP steer fallback: ${error.message}`)
+            }
+          }
+          unsteeredHuman.push(message)
+        } else {
+          deferredNonHuman.push(message)
+        }
+      }
+      if (unsteeredHuman.length) {
+        for (const message of deferredNonHuman) agent.followup(message)
+        if (interruptForSteer(agent, active, unsteeredHuman, { alreadyClaimed: true })) {
+          signal.throwIfAborted()
+        } else {
+          prependNextTurn(agent, unsteeredHuman)
+        }
+        return filterContextDecision(native, agent, turn, modelSelection.provider, { ...decision, messages: current })
+      }
+      for (const message of deferredNonHuman) agent.followup(message)
       return filterContextDecision(native, agent, turn, modelSelection.provider, { ...decision, messages: current })
     }
 
@@ -317,9 +550,23 @@ export function installContinuations(native, isRoute) {
       const claimed = new Set((messages ?? []).filter(isDeferrableNextStep).map(message => message.id))
       if (claimed.size) {
         signal.throwIfAborted()
+        const deferredHuman = []
+        const deferredOther = []
         for (const message of decision.messages) {
-          if (claimed.has(message.id)) agent.followup(message)
+          if (!claimed.has(message.id)) continue
+          const steeredInfo = isUserSteer(message)
+            ? native.consumeSteeredTurnMessage?.(agent.id, turn, modelSelection.provider, message.id)
+            : null
+          if (steeredInfo) {
+            agent.session?.append?.('user/message', message, { surfaceOp: 'append' })
+            native.noteSteeredMessageLogged?.(steeredInfo.acpSession, message.id)
+            continue
+          }
+          if (isUserSteer(message)) deferredHuman.push(message)
+          else deferredOther.push(message)
         }
+        if (deferredHuman.length) prependNextTurn(agent, deferredHuman)
+        for (const message of deferredOther) agent.followup(message)
         return { ...decision, messages: [] }
       }
     }
