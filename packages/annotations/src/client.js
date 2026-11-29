@@ -757,14 +757,14 @@ window.__ModuleLoader__.load({
           return React.useMemo(() => bindT(), [rev])
         }
 
-        const useSessionAnnotations = sessionId => {
+        const useSessionAnnotations = (sessionId, shouldLoad = true) => {
           const snap = React.useSyncExternalStore(
             React.useCallback(fn => store.subscribe(sessionId, fn), [sessionId]),
             () => store.get(sessionId),
           )
           React.useEffect(() => {
-            if (sessionId) void store.load(sessionId)
-          }, [sessionId])
+            if (sessionId && shouldLoad) void store.load(sessionId)
+          }, [sessionId, shouldLoad])
           return snap
         }
 
@@ -991,9 +991,10 @@ window.__ModuleLoader__.load({
             }, h(IconPin, { size: 13 }), t('annotate')))
         }
 
-        function InputDock({ sessionId, inputState, inputActions }) {
+        function InputDock({ sessionId, session, inputState, inputActions, useSession }) {
           const t = useLocaleT()
-          const snap = useSessionAnnotations(sessionId)
+          const blank = Boolean(session?.blank ?? (typeof useSession === 'function' ? useSession(s => s?.blank) : false))
+          const snap = useSessionAnnotations(sessionId, !blank)
           const activeComposer = React.useSyncExternalStore(uiBus.subscribe, uiBus.get)
           const revealSeq = React.useSyncExternalStore(uiBus.subscribe, uiBus.getReveal)
           const [expanded, setExpanded] = React.useState(false)

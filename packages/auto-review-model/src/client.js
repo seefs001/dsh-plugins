@@ -497,13 +497,14 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
           }) : null)
         }
 
-        function ReviewChip({ useProjection, sessionId }) {
+        function ReviewChip({ useProjection, sessionId, useSession }) {
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
           const data = React.useSyncExternalStore(subscribe, () => shared)
           const permissions = useProjection('permissions')
           const auto = permissions?.currentValue === 'auto'
+          const blank = typeof useSession === 'function' ? Boolean(useSession(s => s?.blank)) : false
           const [open, setOpen] = React.useState(false)
-          const log = useReviewLog(sessionId, auto, open)
+          const log = useReviewLog(sessionId, auto && (!blank || open), open)
           const anchor = React.useRef(null)
           const close = React.useCallback(() => setOpen(false), [])
           if (!auto || data.config === null) return null

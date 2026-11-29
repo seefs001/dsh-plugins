@@ -1318,7 +1318,7 @@ window.__ModuleLoader__.load({
                 if (root !== watchedRoot) {
                   detachRoot()
                   watchedRoot = root
-                  rootObserver = new MutationObserver(schedule)
+                  rootObserver = new MutationObserver(onRootMutation)
                   rootObserver.observe(root, { childList: true, subtree: root !== document.body })
                 }
               } else {
@@ -1329,6 +1329,10 @@ window.__ModuleLoader__.load({
               setFound(prev => prev.area === area && prev.searching === searching ? prev : { area, searching })
             }
             const schedule = () => { if (!frame) frame = requestAnimationFrame(check) }
+            const onRootMutation = records => {
+              if (watchedArea?.isConnected && (watchedInput?.isConnected || records.every(r => watchedArea.contains(r.target)))) return
+              schedule()
+            }
             const onPanelChange = () => {
               if (watchedArea?.isConnected && watchedInput?.isConnected) return
               schedule()
