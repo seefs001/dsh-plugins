@@ -8,8 +8,8 @@ const SIDE_CHAT_GUIDANCE = [
   '- Do not modify workspace files or run mutating commands unless the user explicitly asks you to make changes in this side chat.',
 ].join('\n')
 
-export function isSideChatSession(sessionId) {
-  return typeof sessionId === 'string' && sessionId.startsWith(SIDE_CHAT_PREFIX)
+export function isSideChatSession(sessionId, header) {
+  return header?.origin === 'side' || (typeof sessionId === 'string' && sessionId.startsWith(SIDE_CHAT_PREFIX))
 }
 
 export function apply(ctx) {
@@ -20,8 +20,8 @@ export function apply(ctx) {
     replacement: '',
     retirement: 'This session is no longer constrained by side-chat rules.',
     text: ({ agent, scope }) => {
-      const sessionId = (agent ?? scope)?.session?.id
-      return isSideChatSession(sessionId) ? SIDE_CHAT_GUIDANCE : ''
+      const session = (agent ?? scope)?.session
+      return isSideChatSession(session?.id, session?.header) ? SIDE_CHAT_GUIDANCE : ''
     },
   })
 }

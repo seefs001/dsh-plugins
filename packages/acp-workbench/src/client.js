@@ -221,7 +221,7 @@ window.__ModuleLoader__.load({
       ctxReceiptTitle: 'Context receipt', ctxSummarySent: '{n} sent', ctxSummaryCompacted: '{n} compacted', ctxSummarySkipped: '{n} skipped', ctxSummaryMcp: 'MCP {n}',
       ctxActionSent: 'Forwarded', ctxActionCompacted: 'Compacted', ctxActionDropped: 'Skipped', ctxActionIgnored: 'CLI-owned',
       ctxReasonHostOnly: 'DSH host only', ctxReasonCliOwned: 'Owned by external CLI', ctxReasonPolicyOff: 'Disabled in settings', ctxReasonEmpty: 'Empty snapshot',
-      ctxReasonMarkdownOnly: 'Folded JSON to Markdown', ctxReasonHandoff: 'Initial handoff', ctxReasonDelta: 'Incremental sync', ctxReasonSystemPromptAppend: 'Appended via ACP _meta', ctxReasonDedupWorkspace: 'Deduplicated CLI-owned root file',
+      ctxReasonMarkdownOnly: 'Folded JSON to Markdown', ctxReasonHandoff: 'Initial handoff', ctxReasonDelta: 'Incremental sync', ctxReasonSystemPromptAppend: 'Appended via ACP _meta', ctxReasonDedupWorkspace: 'Deduplicated CLI-owned root file', ctxReasonBudgetTrim: 'Trimmed to fit ACP handoff budget',
       ctxKindSystemPrompt: 'DSH system prompt', ctxKindHostBridge: 'DSH ACP bridge instructions', ctxKindRuntimeContext: 'Runtime context', ctxKindSkillCatalog: 'DSH skill catalog',
       ctxKindAgentInstructions: 'Workspace instructions', ctxKindTimeContext: 'Time & time zone', ctxKindNowledge: 'DSH Nowledge bundle',
       ctxKindDshHistory: 'DSH conversation history', ctxKindSkillInvocation: 'Invoked DSH skill', ctxKindSessionReference: 'Referenced session', ctxKindDeveloper: 'DSH developer notice',
@@ -436,7 +436,7 @@ window.__ModuleLoader__.load({
       ctxReceiptTitle: '上下文回执', ctxSummarySent: '已转发 {n}', ctxSummaryCompacted: '已裁剪 {n}', ctxSummarySkipped: '未转发 {n}', ctxSummaryMcp: 'MCP {n}',
       ctxActionSent: '已转发', ctxActionCompacted: '已裁剪', ctxActionDropped: '未转发', ctxActionIgnored: 'CLI 接管',
       ctxReasonHostOnly: '仅 DSH 宿主有效', ctxReasonCliOwned: '由外部 CLI 接管', ctxReasonPolicyOff: '已在设置中关闭', ctxReasonEmpty: '空快照',
-      ctxReasonMarkdownOnly: '已折叠 JSON 为 Markdown', ctxReasonHandoff: '首次交接', ctxReasonDelta: '增量同步', ctxReasonSystemPromptAppend: '通过 ACP _meta 追加', ctxReasonDedupWorkspace: '已去重 CLI 原生加载的根目录规则',
+      ctxReasonMarkdownOnly: '已折叠 JSON 为 Markdown', ctxReasonHandoff: '首次交接', ctxReasonDelta: '增量同步', ctxReasonSystemPromptAppend: '通过 ACP _meta 追加', ctxReasonDedupWorkspace: '已去重 CLI 原生加载的根目录规则', ctxReasonBudgetTrim: '已裁剪以适配 ACP 交接上限',
       ctxKindSystemPrompt: 'DSH 系统提示词', ctxKindHostBridge: 'DSH ACP 桥接指令', ctxKindRuntimeContext: '运行时上下文', ctxKindSkillCatalog: 'DSH 技能目录',
       ctxKindAgentInstructions: '工作区指令', ctxKindTimeContext: '时间与时区', ctxKindNowledge: 'DSH Nowledge 上下文',
       ctxKindDshHistory: '跨引擎历史交接', ctxKindSkillInvocation: '手动调用的技能', ctxKindSessionReference: '引用的会话', ctxKindDeveloper: 'DSH 开发者消息',
@@ -3678,6 +3678,7 @@ button.aw-child-trigger:focus-visible{outline:none}
             case 'delta': return tt('ctxReasonDelta')
             case 'system-prompt-append': return tt('ctxReasonSystemPromptAppend')
             case 'dedup-workspace': return tt('ctxReasonDedupWorkspace')
+            case 'budget-trim': return tt('ctxReasonBudgetTrim')
             default: return reason || ''
           }
         }
