@@ -104,9 +104,9 @@ export async function apiKeyOf(ctx, apiKeyEnv) {
   return typeof env === 'string' && env !== '' ? env : undefined
 }
 
-export async function ready(ctx, b) {
+export async function ready(ctx, b, providers = piAiProviders(ctx.get('configEditor'))) {
   try {
-    const route = routeOf(piAiProviders(ctx.get('configEditor')), b.provider)
+    const route = routeOf(providers, b.provider)
     return (await apiKeyOf(ctx, route.apiKeyEnv)) !== undefined
   } catch {
     return false
@@ -509,23 +509,49 @@ export function apply(ctx, config) {
     disposedAgents.add(agent)
     added.delete(agent)
   })
+  let readyState = null
+  let readyDirty = true
+  let readyInFlight = null
   const computeReady = async () => {
+    const providers = piAiProviders(ctx.get('configEditor'))
     const readyNames = new Set()
     for (const { backend, definition } of configured) {
-      if (await ready(ctx, backend)) readyNames.add(definition.name)
+      if (await ready(ctx, backend, providers)) readyNames.add(definition.name)
     }
     return readyNames
   }
+  const ensureReady = () => {
+    if (!readyDirty && readyState !== null) return Promise.resolve(readyState)
+    if (readyInFlight) return readyInFlight
+    readyDirty = false
+    const task = computeReady().then(readyNames => {
+      if (!disposed) {
+        readyState = readyNames
+        cachedReady = readyNames
+      }
+      return readyNames
+    }, error => {
+      readyDirty = true
+      throw error
+    }).finally(() => {
+      if (readyInFlight === task) readyInFlight = null
+    })
+    readyInFlight = task
+    return task
+  }
   const syncAgent = ({ agent, signal }) => {
     if (!agent || disposed || disposedAgents.has(agent)) return Promise.resolve()
+    if (!readyDirty && readyState !== null) {
+      added.set(agent, new Set(readyState))
+      return Promise.resolve()
+    }
     if (!added.has(agent) && cachedReady.size > 0) added.set(agent, new Set(cachedReady))
     const prev = agentTails.get(agent) ?? Promise.resolve()
     const run = async () => {
       if (disposed || disposedAgents.has(agent)) return
-      const readyNames = await computeReady()
+      const readyNames = await ensureReady()
       signal?.throwIfAborted()
       if (disposed || disposedAgents.has(agent)) return
-      cachedReady = readyNames
       added.set(agent, new Set(readyNames))
     }
     const nextTask = prev.then(run, run)
@@ -533,20 +559,30 @@ export function apply(ctx, config) {
     return nextTask
   }
   const syncAll = () => {
+    readyDirty = true
     const list = ctx.get('agents')?.list?.() ?? []
     if (list.length === 0) {
-      void computeReady().then(readyNames => {
-        if (!disposed) cachedReady = readyNames
-      }, () => {})
+      void ensureReady().catch(() => {})
       return
     }
-    for (const agent of list) void syncAgent({ agent })
+    void ensureReady().then(readyNames => {
+      if (disposed) return
+      for (const agent of ctx.get('agents')?.list?.() ?? []) {
+        if (!disposedAgents.has(agent)) added.set(agent, new Set(readyNames))
+      }
+    }, () => {})
   }
   syncAll()
+  ctx.on('credentials/reference-updated', syncAll)
+  ctx.on('credentials/record-updated', syncAll)
+  ctx.on('llm/models-updated', syncAll)
   ctx.on('agent/created', syncAgent)
   ctx.on('agent-preset/selected', syncAgent)
   ctx.on('agent/pre-step', async (payload, next) => {
-    await syncAgent(payload)
+    const provider = payload?.modelSelection?.provider
+    if (!(typeof provider === 'string' && provider.startsWith('acp-')) && (readyDirty || !added.has(payload?.agent))) {
+      await syncAgent(payload)
+    }
     return next()
   })
 
@@ -562,7 +598,7 @@ export function apply(ctx, config) {
     const status = {}
     for (const kind of Object.keys(KINDS)) {
       const b = selected[kind]
-      status[kind] = unusable(b) ?? ((await ready(ctx, b)) ? 'ready' : 'route or key missing')
+      status[kind] = unusable(b) ?? ((await ready(ctx, b, providers)) ? 'ready' : 'route or key missing')
     }
     return { outputDir: selected.outputDir, openai: strip(selected.openai), grok: strip(selected.grok), responsesProviders: responsesProviders(providers), status }
   }

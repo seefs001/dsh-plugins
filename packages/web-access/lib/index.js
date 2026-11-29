@@ -92,9 +92,9 @@ export async function apiKeyOf(ctx, apiKeyEnv) {
   return typeof env === 'string' && env !== '' ? env : undefined
 }
 
-export async function ready(ctx, b) {
+export async function ready(ctx, b, providers = piAiProviders(ctx.get('configEditor'))) {
   try {
-    const route = routeOf(piAiProviders(ctx.get('configEditor')), b.provider)
+    const route = routeOf(providers, b.provider)
     return (await apiKeyOf(ctx, route.apiKeyEnv)) !== undefined
   } catch {
     return false
@@ -508,16 +508,39 @@ export function apply(ctx, config) {
     added.delete(agent)
     restore(agent)
   })
+  let readyState = null
+  let readyDirty = true
+  let readyInFlight = null
   const computeReady = async () => {
+    const providers = piAiProviders(ctx.get('configEditor'))
     const readyNames = new Set()
     let replacesSearch = false
     for (const { backend, definition, replacesSearch: isSearch } of configured) {
-      if (await ready(ctx, backend)) {
+      if (await ready(ctx, backend, providers)) {
         readyNames.add(definition.name)
         if (isSearch) replacesSearch = true
       }
     }
     return { readyNames, replacesSearch }
+  }
+  const ensureReady = () => {
+    if (!readyDirty && readyState !== null) return Promise.resolve(readyState)
+    if (readyInFlight) return readyInFlight
+    readyDirty = false
+    const task = computeReady().then(result => {
+      if (!disposed) {
+        readyState = result
+        cachedReady = result.readyNames
+      }
+      return result
+    }, error => {
+      readyDirty = true
+      throw error
+    }).finally(() => {
+      if (readyInFlight === task) readyInFlight = null
+    })
+    readyInFlight = task
+    return task
   }
   const applyRestriction = (agent, replacesSearch) => {
     if (!replacesSearch) restore(agent)
@@ -525,8 +548,16 @@ export function apply(ctx, config) {
       restrictions.set(agent, agent.ctx.tools.restrict({ deny: ['web_search'] }))
     }
   }
+  const applyReadyToAgent = (agent, result) => {
+    added.set(agent, new Set(result.readyNames))
+    applyRestriction(agent, result.replacesSearch)
+  }
   const syncAgent = ({ agent, signal }) => {
     if (!agent || disposed || disposedAgents.has(agent)) return Promise.resolve()
+    if (!readyDirty && readyState !== null) {
+      applyReadyToAgent(agent, readyState)
+      return Promise.resolve()
+    }
     if (!added.has(agent) && cachedReady.size > 0) {
       added.set(agent, new Set(cachedReady))
       const replaces = configured.some(item => item.replacesSearch && cachedReady.has(item.definition.name))
@@ -535,32 +566,40 @@ export function apply(ctx, config) {
     const prev = agentTails.get(agent) ?? Promise.resolve()
     const run = async () => {
       if (disposed || disposedAgents.has(agent)) return
-      const { readyNames, replacesSearch } = await computeReady()
+      const result = await ensureReady()
       signal?.throwIfAborted()
       if (disposed || disposedAgents.has(agent)) return
-      cachedReady = readyNames
-      added.set(agent, new Set(readyNames))
-      applyRestriction(agent, replacesSearch)
+      applyReadyToAgent(agent, result)
     }
     const nextTask = prev.then(run, run)
     agentTails.set(agent, nextTask.catch(() => {}))
     return nextTask
   }
   const syncAll = () => {
+    readyDirty = true
     const list = ctx.get('agents')?.list?.() ?? []
     if (list.length === 0) {
-      void computeReady().then(({ readyNames }) => {
-        if (!disposed) cachedReady = readyNames
-      }, () => {})
+      void ensureReady().catch(() => {})
       return
     }
-    for (const agent of list) void syncAgent({ agent })
+    void ensureReady().then(result => {
+      if (disposed) return
+      for (const agent of ctx.get('agents')?.list?.() ?? []) {
+        if (!disposedAgents.has(agent)) applyReadyToAgent(agent, result)
+      }
+    }, () => {})
   }
   syncAll()
+  ctx.on('credentials/reference-updated', syncAll)
+  ctx.on('credentials/record-updated', syncAll)
+  ctx.on('llm/models-updated', syncAll)
   ctx.on('agent/created', syncAgent)
   ctx.on('agent-preset/selected', syncAgent)
   ctx.on('agent/pre-step', async (payload, next) => {
-    await syncAgent(payload)
+    const provider = payload?.modelSelection?.provider
+    if (!(typeof provider === 'string' && provider.startsWith('acp-')) && (readyDirty || !added.has(payload?.agent))) {
+      await syncAgent(payload)
+    }
     return next()
   })
 
@@ -576,7 +615,7 @@ export function apply(ctx, config) {
     for (const kind of Object.keys(KINDS)) {
       const b = selected[kind]
       const reason = unusable(b)
-      status[kind] = reason ?? ((await ready(ctx, b)) ? 'ready' : 'route or key missing')
+      status[kind] = reason ?? ((await ready(ctx, b, providers)) ? 'ready' : 'route or key missing')
     }
     const strip = ({ kind: _k, ...rest }) => rest
     return { grok: strip(selected.grok), openai: strip(selected.openai), responsesProviders: responsesProviders(providers), status }

@@ -71,7 +71,7 @@ function waitSignalOrPromise(promise, signal) {
   })
 }
 
-function filterContextDecision(native, agent, turn, provider, decision) {
+function filterContextDecision(native, agent, turn, step, provider, decision) {
   if (!Array.isArray(decision.messages) || decision.messages.length === 0) return decision
   const policy = typeof native.contextPolicyFor === 'function'
     ? native.contextPolicyFor(provider)
@@ -95,7 +95,7 @@ function filterContextDecision(native, agent, turn, provider, decision) {
     }
     kept.push(message)
   }
-  if (!dropped.length || !kept.length) return decision
+  if (!dropped.length || (step === 1 && !kept.length)) return decision
   native.noteSuppressedContext?.(agent.id, turn, dropped)
   return { ...decision, messages: kept }
 }
@@ -490,14 +490,14 @@ export function installContinuations(native, isRoute) {
   }))
 
   // external: DSH steering, send_message, and subagent settlements target the next step, while an open or just-settled ACP turn cannot send new input there; prepend runs outermost after built-in context plugins so deferring a post-turn step leaves decision.messages truly empty.
-  disposers.push(ctx.on('agent/pre-step', async ({ agent, turn, modelSelection, signal, messages }, next) => {
+  disposers.push(ctx.on('agent/pre-step', async ({ agent, turn, step, modelSelection, signal, messages }, next) => {
     const decision = await next()
     if (decision.kind !== 'enter' || !isRoute(modelSelection.provider)) return decision
 
     const active = native.active.get(agent.id)
     if (active && active.turn === turn && active.provider === modelSelection.provider) {
       const claimedList = (messages ?? []).filter(isDeferrableNextStep)
-      if (!claimedList.length) return filterContextDecision(native, agent, turn, modelSelection.provider, decision)
+      if (!claimedList.length) return filterContextDecision(native, agent, turn, step, modelSelection.provider, decision)
       if (claimedList.some(isUserSteer) && active.steerChain) {
         await waitSignalOrPromise(active.steerChain, signal)
       }
@@ -540,10 +540,10 @@ export function installContinuations(native, isRoute) {
         } else {
           prependNextTurn(agent, unsteeredHuman)
         }
-        return filterContextDecision(native, agent, turn, modelSelection.provider, { ...decision, messages: current })
+        return filterContextDecision(native, agent, turn, step, modelSelection.provider, { ...decision, messages: current })
       }
       for (const message of deferredNonHuman) agent.followup(message)
-      return filterContextDecision(native, agent, turn, modelSelection.provider, { ...decision, messages: current })
+      return filterContextDecision(native, agent, turn, step, modelSelection.provider, { ...decision, messages: current })
     }
 
     if (!active && native.isFinishedTurn?.(agent.id, turn, modelSelection.provider)) {
@@ -571,7 +571,7 @@ export function installContinuations(native, isRoute) {
       }
     }
 
-    return filterContextDecision(native, agent, turn, modelSelection.provider, decision)
+    return filterContextDecision(native, agent, turn, step, modelSelection.provider, decision)
   }, { prepend: true }))
 
   const receipts = new WeakMap()

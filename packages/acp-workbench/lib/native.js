@@ -2004,9 +2004,14 @@ export class NativeAcp {
         if (!run || run.messageId === event.data.message.id) continue
         run.lastStep = event.data.step
         run.messageId = event.data.message.id
-        void this.manager.store.saveSession(session)
-          .catch(error => this.manager.log?.(`ACP trace reference: ${error.message}`))
-          .finally(() => this.manager.changed(session.id))
+        if (typeof this.manager.store.scheduleSaveSession === 'function') {
+          this.manager.store.scheduleSaveSession(session)
+          this.manager.changed(session.id)
+        } else {
+          void this.manager.store.saveSession(session)
+            .catch(error => this.manager.log?.(`ACP trace reference: ${error.message}`))
+            .finally(() => this.manager.changed(session.id))
+        }
       }
     }))
     this.disposers.push(this.ctx.on('workspace/session-activity', async ({ sessionId }, next) => {

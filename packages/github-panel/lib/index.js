@@ -240,7 +240,8 @@ export function apply(ctx, config = {}) {
     if (decision.messages.some(message => message?.source?.kind === GITHUB_REF_SOURCE_KIND)) return decision
     const session = agent?.session
     const cwd = session ? (ctx.workingDirectory.get(session) ?? session.header?.cwd ?? '') : ''
-    let target = cwd ? detectCache.get(cwd) : null
+    const cachedTarget = cwd ? detectCache.get(cwd) : null
+    let target = cachedTarget ?? null
     const userMessages = decision.messages.filter(message => message?.source?.kind === 'user')
     const hasLinkOrRef = userMessages.some(message =>
       (message.content ?? []).some(block =>
@@ -249,7 +250,7 @@ export function apply(ctx, config = {}) {
           || /[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}#[1-9]\d{0,6}\b/.test(block.text)
           || /\b(?:PR|pull\s+request|issue)s?\s+#?[1-9]\d{0,6}\b/i.test(block.text))))
 
-    if (!target && cwd && (step === 1 || hasLinkOrRef)) {
+    if (cachedTarget === undefined && cwd && (step === 1 || hasLinkOrRef)) {
       const detectSignal = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : []), AbortSignal.timeout(PRE_STEP_TIMEOUT_MS)])
       try { target = await resolveRepoForCwd(cwd, false, detectSignal) } catch { target = null }
     }

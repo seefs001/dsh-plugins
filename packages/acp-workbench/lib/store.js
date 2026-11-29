@@ -7,9 +7,9 @@ const MAX_TOOL_TEXT_CHARS = 16 * 1024
 const MAX_TOOL_FIELD_CHARS = 16 * 1024
 const MAX_COMPACT_DEPTH = 6
 const DIFF_CONTEXT_LINES = 5
-const DEFAULT_CHUNK_RETENTION_DAYS = 30
+const DEFAULT_CHUNK_RETENTION_DAYS = 14
 const DEFAULT_ARCHIVED_CHUNK_RETENTION_DAYS = 7
-const DEFAULT_MAX_CHUNK_BYTES = 50 * 1024 * 1024
+const DEFAULT_MAX_CHUNK_BYTES = 16 * 1024 * 1024
 const DAY_MS = 24 * 60 * 60 * 1000
 
 function truncateText(text, limit) {
@@ -185,6 +185,7 @@ export class WorkbenchStore {
     this.nativeBySession = new Map()
     this.nativeByRoot = new Map()
     this.dirty = new Map()
+    this.dirtySessions = new Set()
     this.chunks = new Map()
     this.chunkBytes = new Map()
     this.tail = Promise.resolve()
@@ -284,10 +285,18 @@ export class WorkbenchStore {
   }
 
   async saveSession(session) {
+    this.dirtySessions.delete(session.id)
     const copy = structuredClone(session)
     await this.enqueue(() => this.domain.table('sessions').put(copy.id, copy))
     this.sessions.set(session.id, session)
     this.indexNativeSession(session)
+  }
+
+  scheduleSaveSession(session) {
+    this.sessions.set(session.id, session)
+    this.indexNativeSession(session)
+    this.dirtySessions.add(session.id)
+    if (!this.timer) this.timer = setTimeout(() => { this.flush().catch(() => {}) }, FLUSH_DEBOUNCE_MS)
   }
 
   append(session, type, data) {
@@ -324,11 +333,14 @@ export class WorkbenchStore {
   async flush() {
     clearTimeout(this.timer)
     this.timer = undefined
-    if (this.dirty.size === 0) return this.tail
+    if (this.dirty.size === 0 && this.dirtySessions.size === 0) return this.tail
     const pendingDirty = [...this.dirty]
+    const pendingSessionIds = [...this.dirtySessions]
     const chunks = pendingDirty.map(([key, chunk]) => [key, { sessionId: chunk.sessionId, events: chunk.events.slice() }])
     this.dirty.clear()
-    const sessions = [...new Set(chunks.map(([, c]) => c.sessionId))].map(id => structuredClone(this.sessions.get(id))).filter(Boolean)
+    this.dirtySessions.clear()
+    const sessionIds = new Set([...chunks.map(([, c]) => c.sessionId), ...pendingSessionIds])
+    const sessions = [...sessionIds].map(id => structuredClone(this.sessions.get(id))).filter(Boolean)
     return this.enqueue(async () => {
       try {
         for (const [key, chunk] of chunks) {
@@ -344,6 +356,7 @@ export class WorkbenchStore {
         for (const [key, chunk] of pendingDirty) {
           if (!this.dirty.has(key)) this.dirty.set(key, chunk)
         }
+        for (const id of pendingSessionIds) this.dirtySessions.add(id)
         throw error
       }
       for (const [key, chunk] of chunks) {

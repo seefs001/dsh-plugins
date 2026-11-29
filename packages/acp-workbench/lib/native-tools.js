@@ -246,9 +246,57 @@ function pathFromTool(tool, input) {
   return location?.path
 }
 
+const MAX_NATIVE_DIFF_PAIR_CHARS = 4 * 1024
+const MAX_NATIVE_DIFF_SIDE_CHARS = 32 * 1024
+const MAX_NATIVE_SINGLE_SIDE_CHARS = 64 * 1024
+const NATIVE_DIFF_CONTEXT_LINES = 5
+
+function truncateDiffText(text, limit) {
+  if (typeof text !== 'string' || text.length <= limit) return text
+  const omitted = text.length - limit
+  return `${text.slice(0, limit)}\n… [truncated ${omitted} chars]`
+}
+
+function compactDiffEntry(diff) {
+  if (!diff || typeof diff !== 'object') return diff
+  const oldText = diff.oldText ?? null
+  const newText = diff.newText
+  const hasOld = typeof oldText === 'string'
+  const hasNew = typeof newText === 'string'
+  if (hasOld && hasNew && oldText.length + newText.length > MAX_NATIVE_DIFF_PAIR_CHARS) {
+    const oldLines = oldText.split('\n')
+    const newLines = newText.split('\n')
+    const minLen = Math.min(oldLines.length, newLines.length)
+    let prefix = 0
+    while (prefix < minLen && oldLines[prefix] === newLines[prefix]) prefix++
+    let suffix = 0
+    while (
+      suffix < minLen - prefix
+      && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+    ) suffix++
+    const start = Math.max(0, prefix - NATIVE_DIFF_CONTEXT_LINES)
+    const oldEnd = Math.min(oldLines.length, oldLines.length - suffix + NATIVE_DIFF_CONTEXT_LINES)
+    const newEnd = Math.min(newLines.length, newLines.length - suffix + NATIVE_DIFF_CONTEXT_LINES)
+    const trimmedOld = oldLines.slice(start, oldEnd).join('\n')
+    const trimmedNew = newLines.slice(start, newEnd).join('\n')
+    return {
+      path: diff.path,
+      oldText: truncateDiffText(trimmedOld, MAX_NATIVE_DIFF_SIDE_CHARS),
+      newText: truncateDiffText(trimmedNew, MAX_NATIVE_DIFF_SIDE_CHARS),
+    }
+  }
+  if (!hasOld && hasNew && newText.length > MAX_NATIVE_SINGLE_SIDE_CHARS) {
+    return { path: diff.path, oldText: null, newText: truncateDiffText(newText, MAX_NATIVE_SINGLE_SIDE_CHARS) }
+  }
+  if (hasOld && !hasNew && oldText.length > MAX_NATIVE_SINGLE_SIDE_CHARS) {
+    return { path: diff.path, oldText: truncateDiffText(oldText, MAX_NATIVE_SINGLE_SIDE_CHARS), newText: '' }
+  }
+  return { path: diff.path, oldText, newText }
+}
+
 function diffsFromTool(tool) {
   const blocks = Array.isArray(tool.content) ? tool.content.filter(validDiff) : []
-  return blocks.map(block => ({ path: block.path, oldText: block.oldText ?? null, newText: block.newText }))
+  return blocks.map(compactDiffEntry)
 }
 
 const EXT_LANG = {
@@ -960,12 +1008,13 @@ export function mapToolResult(mappedCall, tool, terminal, { cwd, aborted = false
             oldText: typeof chunk.TargetContent === 'string' && chunk.TargetContent ? chunk.TargetContent : null,
             newText: chunk.ReplacementContent,
           }))
-      } else if (name === 'edit' && typeof argumentsObj.new_string === 'string') {
-        diffs = [{ path: filePath, oldText: argumentsObj.old_string || null, newText: argumentsObj.new_string }]
       } else if (name === 'write' && typeof argumentsObj.content === 'string') {
-        diffs = [{ path: filePath, oldText: argumentsObj.append === true ? '' : null, newText: argumentsObj.content }]
+        diffs = [compactDiffEntry({ path: filePath, oldText: argumentsObj.append === true ? '' : null, newText: argumentsObj.content })]
+      } else if (name === 'edit' && typeof argumentsObj.new_string === 'string') {
+        diffs = [compactDiffEntry({ path: filePath, oldText: argumentsObj.old_string || null, newText: argumentsObj.new_string })]
       }
     }
+    diffs = diffs.map(compactDiffEntry)
     const meta = {
       ...(filePath ? { path: filePath } : {}),
       ...(diffs.length > 0 ? { diffs } : {}),

@@ -66,12 +66,13 @@ export class PiLoadout {
         if (isSelectionEvent(event)) this.sync()
       }, { global: true })
     }
-    ctx.on('agent/pre-step', async ({ agent }, next) => {
+    ctx.on('agent/pre-step', async ({ agent, modelSelection }, next) => {
       const decision = await next()
+      if (typeof modelSelection?.provider === 'string' && modelSelection.provider.startsWith('acp-')) return decision
       const current = agent.session ? this.selection.stateOf(agent.session) : undefined
       if (decision.kind !== 'reject' && current?.tools === null && current.agentPreset && this.contains(agent)
         && savedDefaultsOf(current.agentPreset)) {
-        appendSelection(agent.session, current.agentPreset, this.catalog(current.agentPreset).defaults.toSorted())
+        appendSelection(agent.session, current.agentPreset, this.catalog(current.agentPreset, agent).defaults.toSorted())
       }
       return decision
     })
@@ -115,7 +116,7 @@ export class PiLoadout {
     const selected = state?.tools ?? null
     if (selected !== null) {
       if (selected.includes(name)) return true
-      return this.agentScoped(name) && !this.knownCatalogNames().has(name)
+      return this.agentScoped(name) && !this.knownCatalogNames(agent).has(name)
     }
     return this.defaultEnabled(name, state?.agentPreset)
   }
@@ -127,9 +128,9 @@ export class PiLoadout {
     return this.configuredDefault(name)
   }
 
-  defaultChanges(tools) {
-    const selected = new Set(this.parseSelection({ tools }).tools)
-    const configured = new Set(this.catalog().configuredDefaults)
+  defaultChanges(tools, scope) {
+    const selected = new Set(this.parseSelection({ tools }, scope).tools)
+    const configured = new Set(this.catalog(undefined, scope).configuredDefaults)
     return {
       include: [...selected].filter(name => !configured.has(name)).toSorted(),
       exclude: [...configured].filter(name => !selected.has(name)).toSorted(),
@@ -226,7 +227,7 @@ export class PiLoadout {
     )
   }
 
-  knownCatalogTools() {
+  knownCatalogTools(scope) {
     const byName = new Map()
     for (const tool of this.sourceDefinitions(undefined)) {
       if (!this.ownNames.has(tool.name) && (this.globalNames.has(tool.name) || (this.isMcp(tool.name) && this.acceptsMcp(tool.name)))) {
@@ -241,19 +242,27 @@ export class PiLoadout {
         }
       }
     }
+    if (scope !== undefined && scope !== this.scope) {
+      for (const tool of this.sourceDefinitions(scope)) {
+        if (!this.ownNames.has(tool.name) && (this.scopedNames.has(tool.name) || this.globalNames.has(tool.name)
+          || (this.isMcp(tool.name) && this.acceptsMcp(tool.name)))) {
+          byName.set(tool.name, tool)
+        }
+      }
+    }
     return [...byName.values()]
   }
 
-  knownCatalogNames() {
+  knownCatalogNames(scope) {
     const names = new Set(this.ownNames)
-    for (const tool of this.knownCatalogTools()) names.add(tool.name)
+    for (const tool of this.knownCatalogTools(scope)) names.add(tool.name)
     return names
   }
 
-  catalog(agentPreset) {
+  catalog(agentPreset, scope) {
     const tools = [
       ...this.nativeCatalog,
-      ...this.knownCatalogTools().map(tool => ({
+      ...this.knownCatalogTools(scope).map(tool => ({
         name: tool.name,
         description: tool.description,
         group: this.isMcp(tool.name) ? 'mcp' : 'dsh',
@@ -274,11 +283,11 @@ export class PiLoadout {
     }
   }
 
-  parseSelection(value) {
+  parseSelection(value, scope) {
     if (!value || !Array.isArray(value.tools) || !value.tools.every(name => typeof name === 'string')) {
       throw new Error('Pi tool selection must contain a tools array of tool names')
     }
-    const available = new Set(this.catalog().tools.map(tool => tool.name))
+    const available = new Set(this.catalog(undefined, scope).tools.map(tool => tool.name))
     for (const name of value.tools) {
       if (!available.has(name)) throw new Error(`Pi tool is no longer available: ${name}`)
     }
@@ -376,7 +385,7 @@ export class PiLoadout {
     const candidates = new Set([
       ...this.scopedNames,
       ...this.globalNames,
-      ...this.knownCatalogTools().map(tool => tool.name),
+      ...this.knownCatalogTools(agent).map(tool => tool.name),
     ])
     const deny = [...candidates]
       .filter(name => name !== RESERVED_ROOT_NAME && !this.enabled(name, agent))

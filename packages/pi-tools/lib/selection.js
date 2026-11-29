@@ -80,23 +80,23 @@ export function registerOptionsRoute(ctx) {
           const editable = boundary.openTurnStartSeq === null && boundary.lastTurn === 0
           const state = loadout.selection.stateOf(agent.session)
           if (!post) {
-            return send(res, 200, { applicable: true, editable, catalog: loadout.catalog(state.agentPreset), tools: state.tools })
+            return send(res, 200, { applicable: true, editable, catalog: loadout.catalog(state.agentPreset, agent), tools: state.tools })
           }
           if (body?.action === 'refresh-mcp') {
             const servers = await loadout.refreshMcp(scope.get('mcpManager'))
-            return send(res, 200, { ok: true, servers, catalog: loadout.catalog(state.agentPreset) })
+            return send(res, 200, { ok: true, servers, catalog: loadout.catalog(state.agentPreset, agent) })
           }
           if (body?.action === 'save-defaults') {
             if (!state.agentPreset) return send(res, 409, { message: 'The session has no Agent preset' })
-            await writeDefaults(state.agentPreset, body.tools === null ? null : loadout.defaultChanges(body.tools))
+            await writeDefaults(state.agentPreset, body.tools === null ? null : loadout.defaultChanges(body.tools, agent))
             syncAll()
-            return send(res, 200, { ok: true, catalog: loadout.catalog(state.agentPreset) })
+            return send(res, 200, { ok: true, catalog: loadout.catalog(state.agentPreset, agent) })
           }
           if (body?.action !== undefined) return send(res, 400, { message: `Unknown action: ${body.action}` })
           if (!editable) return send(res, 409, { message: 'This session has already started' })
           const agentPreset = state.agentPreset
           if (!agentPreset) return send(res, 409, { message: 'The session has no Agent preset' })
-          const tools = body.tools === null ? null : loadout.parseSelection(body).tools
+          const tools = body.tools === null ? null : loadout.parseSelection(body, agent).tools
           if (JSON.stringify(state.tools) !== JSON.stringify(tools)) appendSelection(agent.session, agentPreset, tools)
           send(res, 200, { ok: true, tools })
         } catch (error) {
