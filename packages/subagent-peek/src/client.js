@@ -331,6 +331,7 @@ window.__ModuleLoader__.load({
 
           React.useEffect(() => {
             if (!menuOpen) return undefined
+            menuRef.current?.querySelector('[role=menuitem]:not(:disabled)')?.focus?.()
             const onDown = e => {
               if (menuRef.current?.contains(e.target) || btnRef.current?.contains(e.target)) return
               setMenuRect(null)
