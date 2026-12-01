@@ -10,6 +10,15 @@ export const RESOURCE_TOOLS = new Set(['list_mcp_resources', 'list_mcp_resource_
 const PI_NAMES = new Set(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls', 'codemode', 'tool_search'])
 const RESERVED_ROOT_NAME = 'run_code'
 
+function isContextActive(ctx) {
+  const fiber = ctx?.fiber
+  return fiber === undefined || (fiber.uid !== null && fiber.state !== 5)
+}
+
+function isInactiveEffectError(error) {
+  return error?.code === 'INACTIVE_EFFECT'
+}
+
 export class PiLoadout {
   constructor(ctx, config, state, definitions, selection) {
     this.ctx = ctx
@@ -330,7 +339,7 @@ export class PiLoadout {
   }
 
   sync() {
-    if (this.disposed || this.sources.size === 0) return
+    if (this.disposed || this.sources.size === 0 || !isContextActive(this.ctx)) return
     if (this.updating) {
       this.syncPending = true
       return
@@ -342,15 +351,16 @@ export class PiLoadout {
     } finally {
       this.updating = false
     }
-    if (this.syncPending && !this.disposed) {
+    if (this.syncPending && !this.disposed && isContextActive(this.ctx)) {
       this.syncPending = false
       this.sync()
     }
   }
 
   reconcileMasks() {
+    if (this.disposed || !isContextActive(this.ctx)) return
     for (const agent of this.agentBindings.keys()) {
-      if (!this.contains(agent)) this.releaseAgent(agent)
+      if (!this.contains(agent) || !isContextActive(agent?.ctx)) this.releaseAgent(agent)
     }
     if (this.scope !== undefined) {
       const globals = this.sourceDefinitions(undefined)
@@ -359,7 +369,15 @@ export class PiLoadout {
         .map(tool => tool.name).toSorted()
       const key = JSON.stringify(deny)
       if (key !== this.maskKey) {
-        const next = deny.length ? this.ctx.tools.restrict({ deny }) : undefined
+        let next
+        if (deny.length) {
+          try {
+            next = this.ctx.tools.restrict({ deny })
+          } catch (error) {
+            if (isInactiveEffectError(error)) return
+            throw error
+          }
+        }
         const previous = this.releaseMask
         this.releaseMask = next
         this.maskKey = key
@@ -375,13 +393,17 @@ export class PiLoadout {
   }
 
   bindAgent(agent) {
-    if (this.disposed || this.agentBindings.has(agent) || !this.contains(agent)) return
+    if (this.disposed || this.agentBindings.has(agent) || !this.contains(agent) || !isContextActive(agent?.ctx)) return
     this.agentBindings.set(agent, { maskKey: undefined, releaseMask: undefined })
   }
 
   syncAgentMask(agent) {
     const record = this.agentBindings.get(agent)
     if (!record) return false
+    if (!isContextActive(agent?.ctx)) {
+      this.releaseAgent(agent)
+      return false
+    }
     const candidates = new Set([
       ...this.scopedNames,
       ...this.globalNames,
@@ -392,7 +414,18 @@ export class PiLoadout {
       .toSorted()
     const key = JSON.stringify(deny)
     if (record.maskKey === key) return false
-    const next = deny.length ? agent.ctx.tools.restrict({ deny }) : undefined
+    let next
+    if (deny.length) {
+      try {
+        next = agent.ctx.tools.restrict({ deny })
+      } catch (error) {
+        if (isInactiveEffectError(error)) {
+          this.releaseAgent(agent)
+          return false
+        }
+        throw error
+      }
+    }
     const previous = record.releaseMask
     record.releaseMask = next
     record.maskKey = key

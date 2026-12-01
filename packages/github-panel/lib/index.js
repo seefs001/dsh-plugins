@@ -14,7 +14,7 @@ export const OVERVIEW_PATH = '/github-panel/overview'
 export const CONFIG_PATH = '/github-panel/config'
 export const GITHUB_REF_SOURCE_KIND = 'github-reference'
 
-const DETECT_TTL_MS = 60_000
+const DETECT_TTL_MS = 5 * 60_000
 const OVERVIEW_TTL_MS = 60_000
 const MENTIONS_TTL_MS = 45_000
 const PRE_STEP_TIMEOUT_MS = 4_000
@@ -97,12 +97,16 @@ class TtlCache {
     const entry = this.entries.get(key)
     if (!entry) return undefined
     if (Date.now() > entry.expiresAt) {
-      this.entries.delete(key)
       return undefined
     }
     this.entries.delete(key)
     this.entries.set(key, entry)
     return entry.value
+  }
+
+  peek(key) {
+    const entry = this.entries.get(key)
+    return entry ? entry.value : undefined
   }
 
   set(key, value, ttlMs) {
@@ -226,7 +230,7 @@ export function apply(ctx, config = {}) {
       if (!session) return ''
       const cwd = ctx.workingDirectory.get(session) ?? session.header?.cwd ?? ''
       if (!cwd) return ''
-      const target = detectCache.get(cwd)
+      const target = detectCache.peek(cwd)
       if (!target?.fullName) return ''
       const hostNote = target.host && target.host !== 'github.com' ? `, host: ${target.host}` : ''
       return `GitHub repository: ${target.fullName}${hostNote} (${target.url}).`
@@ -240,8 +244,9 @@ export function apply(ctx, config = {}) {
     if (decision.messages.some(message => message?.source?.kind === GITHUB_REF_SOURCE_KIND)) return decision
     const session = agent?.session
     const cwd = session ? (ctx.workingDirectory.get(session) ?? session.header?.cwd ?? '') : ''
-    const cachedTarget = cwd ? detectCache.get(cwd) : null
-    let target = cachedTarget ?? null
+    const freshTarget = cwd ? detectCache.get(cwd) : null
+    const knownTarget = freshTarget !== undefined ? freshTarget : (cwd ? detectCache.peek(cwd) : null)
+    let target = knownTarget ?? null
     const userMessages = decision.messages.filter(message => message?.source?.kind === 'user')
     const hasLinkOrRef = userMessages.some(message =>
       (message.content ?? []).some(block =>
@@ -250,9 +255,10 @@ export function apply(ctx, config = {}) {
           || /[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}#[1-9]\d{0,6}\b/.test(block.text)
           || /\b(?:PR|pull\s+request|issue)s?\s+#?[1-9]\d{0,6}\b/i.test(block.text))))
 
-    if (cachedTarget === undefined && cwd && (step === 1 || hasLinkOrRef)) {
+    const needsDetect = cwd && ((step === 1 && knownTarget === undefined) || (hasLinkOrRef && freshTarget === undefined))
+    if (needsDetect) {
       const detectSignal = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : []), AbortSignal.timeout(PRE_STEP_TIMEOUT_MS)])
-      try { target = await resolveRepoForCwd(cwd, false, detectSignal) } catch { target = null }
+      try { target = await resolveRepoForCwd(cwd, false, detectSignal) } catch { target = knownTarget ?? null }
     }
     if (!hasLinkOrRef || signal?.aborted) return decision
 

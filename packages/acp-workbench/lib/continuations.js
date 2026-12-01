@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
-const COALESCE_QUIET_MS = 2_000
-const COALESCE_MAX_MS = 4_000
+const COALESCE_QUIET_MS = 300
+const COALESCE_MAX_MS = 1_200
 const FOLLOW_LIMIT_MS = 30 * 60_000
 const FOLLOW_REPLY_MAX_CHARS = 1_600
 

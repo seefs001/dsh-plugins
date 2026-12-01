@@ -284,6 +284,8 @@ function writeJson(res, status, payload, extraHeaders = {}) {
   res.end(JSON.stringify(payload))
 }
 
+const DSH_MODELS_CACHE_TTL_MS = 30_000
+
 export class DelegationHub {
   constructor(native, isRoute) {
     this.native = native
@@ -292,6 +294,8 @@ export class DelegationHub {
     this.isRoute = isRoute
     this.tokens = new Map()
     this.sessionTokens = new Map()
+    this.dshModelsCache = new Map()
+    this.dshModelsInflight = new Map()
   }
 
   endpointUrl(serverName = MCP_SERVER_NAME) {
@@ -429,6 +433,27 @@ export class DelegationHub {
   clearTokens() {
     this.tokens.clear()
     this.sessionTokens.clear()
+    this.dshModelsCache.clear()
+    this.dshModelsInflight.clear()
+  }
+
+  async listDshModels(providerId) {
+    const cached = this.dshModelsCache.get(providerId)
+    if (cached && Date.now() < cached.expiresAt) return cached.models
+    const inflight = this.dshModelsInflight.get(providerId)
+    if (inflight) return inflight
+    const pending = Promise.resolve().then(async () => {
+      const models = await this.ctx.llm.listModels(providerId)
+      const list = Array.isArray(models) ? models : []
+      this.dshModelsCache.set(providerId, { models: list, expiresAt: Date.now() + DSH_MODELS_CACHE_TTL_MS })
+      return list
+    }).finally(() => {
+      if (this.dshModelsInflight.get(providerId) === pending) {
+        this.dshModelsInflight.delete(providerId)
+      }
+    })
+    this.dshModelsInflight.set(providerId, pending)
+    return pending
   }
 
   mcpServersFor(session, adapter) {
@@ -469,7 +494,7 @@ export class DelegationHub {
     const providers = (this.ctx.llm?.listProviders?.() ?? []).filter(p => !this.isRoute(p.id))
     for (const provider of providers) {
       try {
-        const models = await this.ctx.llm.listModels(provider.id)
+        const models = await this.listDshModels(provider.id)
         if (models.length) return { provider: provider.id, model: models[0].id }
       } catch {}
     }
@@ -534,7 +559,7 @@ export class DelegationHub {
       }
       let model = requestedModel
       if (!model) {
-        const models = await this.ctx.llm.listModels(matchedLlm.id)
+        const models = await this.listDshModels(matchedLlm.id)
         model = models[0]?.id
       }
       if (!model) throw new Error(`Provider "${matchedLlm.id}" has no available models; specify model explicitly`)
@@ -555,21 +580,20 @@ export class DelegationHub {
   }
 
   async listProviders(caller, { includeModels = true } = {}) {
-    const dshProviders = []
-    for (const provider of (this.ctx.llm?.listProviders?.() ?? [])) {
-      if (this.isRoute(provider.id)) continue
+    const rawDshProviders = (this.ctx.llm?.listProviders?.() ?? []).filter(provider => !this.isRoute(provider.id))
+    const dshProviders = await Promise.all(rawDshProviders.map(async provider => {
       let models = []
       if (includeModels) {
         try {
-          models = (await this.ctx.llm.listModels(provider.id)).slice(0, 40).map(item => ({
+          models = (await this.listDshModels(provider.id)).slice(0, 40).map(item => ({
             id: item.id,
             name: item.name ?? item.id,
             ...(item.reasoning?.efforts?.length ? { reasoningEfforts: item.reasoning.efforts.map(e => e.id ?? e) } : {}),
           }))
         } catch {}
       }
-      dshProviders.push({ id: provider.id, name: provider.name ?? provider.id, kind: 'dsh', models })
-    }
+      return { id: provider.id, name: provider.name ?? provider.id, kind: 'dsh', models }
+    }))
 
     const acpProviders = [...this.manager.store.providers.values()].map(provider => ({
       id: provider.id,
