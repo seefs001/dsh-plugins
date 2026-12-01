@@ -128,6 +128,8 @@ window.__ModuleLoader__.load({
     const CSS = `
 .dsh-mascot{position:fixed;right:var(--mascot-right);bottom:max(22px,env(safe-area-inset-bottom));width:156px;z-index:20;pointer-events:none;font-family:inherit;color:var(--dsw-alias-label-primary);--mascot-accent:#9580be;--mascot-scale:1;--mascot-right:max(20px,env(safe-area-inset-right))}
 .dsh-mascot[data-compact=true][data-size]{width:40px}
+.dsh-mascot{opacity:.72;transition:opacity .2s}
+.dsh-mascot:hover,.dsh-mascot:focus-within,.dsh-mascot[data-dragging=true],.dsh-mascot:not([data-activity=idle]){opacity:1}
 .dsh-mascot[data-dragging=true] .dsh-mascot-stage,.dsh-mascot[data-dragging=true] .dsh-mascot-mini{cursor:grabbing}
 .dsh-mascot-stage,.dsh-mascot .dsh-mascot-mini{touch-action:none;user-select:none;cursor:grab}
 .dsh-mascot-stage:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:3px;border-radius:var(--dsw-radius-sm,8px)}
@@ -251,10 +253,10 @@ window.__ModuleLoader__.load({
         const saved = JSON.parse(localStorage.getItem(PREF_KEY))
         const position = saved?.position
         return {
-          compact: saved?.compact === true, motion: saved?.motion !== false, size: saved?.size === 'small' ? 'small' : 'normal',
+          compact: saved?.compact !== false, motion: saved?.motion !== false, size: saved?.size === 'small' ? 'small' : 'normal',
           position: Number.isFinite(position?.right) && Number.isFinite(position?.bottom) ? position : null,
         }
-      } catch { return { compact: false, motion: true, size: 'normal', position: null } }
+      } catch { return { compact: true, motion: true, size: 'normal', position: null } }
     }
 
     return {
@@ -305,6 +307,15 @@ window.__ModuleLoader__.load({
           const [images, setImages] = React.useState({})
           const [position, setPosition] = React.useState(preferences.position)
           const [dragging, setDragging] = React.useState(false)
+          const [narrow, setNarrow] = React.useState(() => window.matchMedia?.('(max-width:600px)').matches === true)
+          React.useEffect(() => {
+            const query = window.matchMedia?.('(max-width:600px)')
+            if (!query) return undefined
+            const sync = () => setNarrow(query.matches)
+            sync()
+            query.addEventListener('change', sync)
+            return () => query.removeEventListener('change', sync)
+          }, [])
           const element = React.useRef(null)
           const drag = React.useRef(null)
           const suppressClick = React.useRef(false)
@@ -412,7 +423,7 @@ window.__ModuleLoader__.load({
           const root = {
             ref: element, className: 'dsh-mascot', 'data-character': character, 'data-activity': activity,
             'data-size': preferences.size, 'data-motion': preferences.motion ? 'on' : 'off',
-            'data-compact': preferences.compact, 'data-dragging': dragging,
+            'data-compact': preferences.compact || narrow, 'data-dragging': dragging,
             style: position ? { right: position.right, bottom: position.bottom, '--mascot-right': `${position.right}px`, '--mascot-bottom': `${position.bottom}px` } : undefined,
             onPointerDownCapture: () => { suppressClick.current = false },
             onClickCapture: event => {
@@ -423,10 +434,10 @@ window.__ModuleLoader__.load({
             },
           }
           const button = (label, content, onClick, extra = {}) => h('button', { type: 'button', className: 'dsh-mascot-control', title: label, 'aria-label': label, onClick, ...extra }, content)
-          if (preferences.compact) return h('aside', root,
-            h('button', { ...movable, type: 'button', className: 'dsh-mascot-mini', title: message ? `${message} · ${t('move')}` : t('move'), 'aria-label': t('expand'), onClick: () => change({ compact: false }) }, SIGNS[activity]))
+          if (preferences.compact || narrow) return h('aside', root,
+            h('button', { ...movable, type: 'button', className: 'dsh-mascot-mini', title: message ? `${message} · ${t('move')}` : t('move'), 'aria-label': narrow ? `${name} · ${message || t('label')}` : t('expand'), onClick: narrow ? undefined : () => change({ compact: false }) }, SIGNS[activity]))
           return h('aside', { ...root, 'aria-label': `${name} · ${t('label')}` },
-            h('div', { className: message ? 'dsh-mascot-bubble' : undefined, role: 'status', 'aria-live': 'polite', 'aria-atomic': true }, message),
+            h('div', { className: message ? 'dsh-mascot-bubble' : undefined, role: 'status', 'aria-live': ['waiting', 'done', 'error'].includes(activity) ? 'polite' : 'off', 'aria-atomic': true }, message),
             h('div', { ...movable, className: 'dsh-mascot-stage', role: 'group', tabIndex: 0, 'aria-label': t('move'), title: t('move') },
               h('div', { className: 'dsh-mascot-sticker', 'aria-hidden': true },
                 h('div', { className: 'dsh-mascot-portrait' },
