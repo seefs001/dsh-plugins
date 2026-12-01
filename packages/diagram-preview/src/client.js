@@ -1213,8 +1213,10 @@ window.__ModuleLoader__.load({
         }
         const toDataUrl = svg => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 
-        function Diagram({ lang, code, children, t, scheme, themeRevision }) {
+        function Diagram({ lang, code, children, t, scheme, themeRevision, reserveHeight }) {
           const engine = engines[lang]
+          const reserve = reserveHeight > 0 ? Math.min(440, Math.max(112, Math.round(reserveHeight))) : undefined
+          const [loaded, setLoaded] = React.useState(false)
           const font = React.useMemo(() => resolveHostFont(), [scheme, themeRevision])
           const [source, setSource] = React.useState(false)
           const [openNatural, setOpenNatural] = React.useState(null)
@@ -1366,7 +1368,7 @@ window.__ModuleLoader__.load({
             showCode
               ? h('div', { className: 'dsh-diagram-code' }, children)
               : picture
-                ? h('div', { className: 'dsh-diagram-body' },
+                ? h('div', { className: 'dsh-diagram-body', style: loaded || !reserve ? undefined : { minHeight: reserve, boxSizing: 'border-box' } },
                   h('button', {
                     type: 'button',
                     className: 'dsh-diagram-canvas',
@@ -1374,8 +1376,8 @@ window.__ModuleLoader__.load({
                     'aria-label': `${title} · ${t('enlarge')}`,
                     'aria-haspopup': 'dialog',
                     onClick: openLightbox,
-                  }, h('img', { ref: image, src: picture, alt: title, onError: () => setError(t('invalid')) })))
-                : h('div', { className: 'dsh-diagram-loading', role: 'status' },
+                  }, h('img', { ref: image, src: picture, alt: title, onLoad: () => setLoaded(true), onError: () => setError(t('invalid')) })))
+                : h('div', { className: 'dsh-diagram-loading', role: 'status', style: reserve ? { minHeight: reserve, boxSizing: 'border-box' } : undefined },
                   h('span', { className: 'dsh-diagram-spin' },
                     h(Glyph, { Comp: primitives?.IconLoadingOutlineRegular, fallback: '◌', size: 14 })),
                   h('span', null, t('loading'))),
@@ -1395,11 +1397,18 @@ window.__ModuleLoader__.load({
           const themeKey = typeof props.useTheme === 'function'
             ? props.useTheme(s => `${s.active.colorScheme}\0${s.revision ?? 0}`)
             : `${ctx.theme.getTheme()?.active?.colorScheme ?? 'light'}\0${ctx.theme.getTheme()?.revision ?? 0}`
-          if (props.streaming) return props.children
+          const streamRef = React.useRef(null)
+          const heightRef = React.useRef(0)
+          const useMeasureEffect = React.useLayoutEffect ?? React.useEffect
+          useMeasureEffect(() => {
+            const height = streamRef.current?.offsetHeight
+            if (props.streaming && height > 0) heightRef.current = height
+          })
+          if (props.streaming) return h('div', { ref: streamRef, className: 'dsh-diagram-stream' }, props.children)
           const sep = themeKey.indexOf('\0')
           const scheme = sep > 0 ? themeKey.slice(0, sep) : 'light'
           const themeRevision = sep > 0 ? themeKey.slice(sep + 1) : '0'
-          return h(Diagram, { ...props, scheme, themeRevision, key: `${props.lang}:${props.code}` })
+          return h(Diagram, { ...props, scheme, themeRevision, reserveHeight: heightRef.current, key: `${props.lang}:${props.code}` })
         }
 
         function FoldableFence({ lang, code, streaming, children, t }) {
