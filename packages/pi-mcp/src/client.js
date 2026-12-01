@@ -20,8 +20,10 @@ window.__ModuleLoader__.load({
         empty: 'No MCP servers configured in mcp.json.',
         active: 'Active',
         disabled: 'Disabled',
-        disabledEnv: 'Disabled by env',
+        disabledEnv: 'Disabled by environment variable',
         disabledFile: 'Disabled in mcp.json',
+        lockedEnv: 'Turned off by the DSH_PI_MCP_DISABLED_SERVERS environment variable. Remove it there to turn this server on.',
+        lockedFile: 'Turned off by "enabled": false in mcp.json. Change it there to turn this server on.',
         skipped: 'Skipped',
       },
       zh: {
@@ -37,7 +39,9 @@ window.__ModuleLoader__.load({
         active: '已启用',
         disabled: '已禁用',
         disabledEnv: '由环境变量禁用',
-        disabledFile: 'mcp.json 中已关闭',
+        disabledFile: '在 mcp.json 中已禁用',
+        lockedEnv: '已被环境变量 DSH_PI_MCP_DISABLED_SERVERS 关闭，需在该变量中移除后才能开启。',
+        lockedFile: '已在 mcp.json 中设置 "enabled": false，需在该文件中修改后才能开启。',
         skipped: '已跳过',
       },
     }
@@ -53,6 +57,8 @@ window.__ModuleLoader__.load({
 .pm-row-main{display:flex;flex-direction:column;gap:3px;min-width:0}
 .pm-row-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .pm-name{font-weight:500}
+.pm-transport{font-size:11px;color:var(--dsw-alias-label-tertiary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
+.pm-lock{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .pm-reason{font-size:12px;color:var(--dsw-alias-state-warn-primary)}
 .pm-error{font-size:12px;color:var(--dsw-alias-state-error-primary)}
 `
@@ -137,12 +143,14 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'pm-row-main' },
                   h('div', { className: 'pm-row-top' },
                     h('span', { className: 'pm-name' }, server.name),
-                    server.transport && h(Tag, { tone: 'quiet' }, server.transport),
+                    server.transport && h('span', { className: 'pm-transport' }, server.transport),
                     server.active && h(Tag, { tone: 'success' }, t('active')),
                     server.disabledByEnv && h(Tag, { tone: 'quiet' }, t('disabledEnv')),
                     server.disabledInFile && h(Tag, { tone: 'quiet' }, t('disabledFile')),
                     !server.active && server.disabledByConfig && h(Tag, { tone: 'quiet' }, t('disabled')),
                     server.skippedReason && h(Tag, { tone: 'danger' }, t('skipped'))),
+                  server.disabledByEnv && h('div', { className: 'pm-lock' }, t('lockedEnv')),
+                  !server.disabledByEnv && server.disabledInFile && h('div', { className: 'pm-lock' }, t('lockedFile')),
                   server.skippedReason && h('div', { className: 'pm-reason' }, server.skippedReason)),
                 h(Switch, {
                   checked,
