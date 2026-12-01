@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
           if (!r.ok) throw new Error(d.message ?? `HTTP ${r.status}`)
           store.set({ tiers: d.tiers })
         } catch (error) {
-          store.set({ failure: { provider, model, message: error.message } })
+          if (!store.report?.(error.message)) store.set({ failure: { provider, model, message: error.message } })
         } finally { store.set({ saving: false }) }
       },
     }
@@ -41,7 +41,8 @@ window.__ModuleLoader__.load({
     const CSS = `
 .st-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:background-color .15s,color .15s}
 .st-btn:disabled{opacity:.6;cursor:wait}
-.st-error{max-width:22em;font-size:12px;overflow-wrap:anywhere;color:var(--dsw-alias-state-error-primary)}
+.st-wrap{position:relative;display:inline-flex}
+.st-error{position:absolute;right:0;bottom:calc(100% + 6px);z-index:10;box-sizing:border-box;width:max-content;max-width:min(22em,calc(100vw - 24px));padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;overflow-wrap:anywhere;color:var(--dsw-alias-state-error-primary)}
 .st-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .st-btn[data-active=true]{color:var(--dsw-alias-state-warn-primary)}
 .st-pop{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(168px,calc(100vw - 16px));padding:4px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);color:var(--dsw-alias-label-primary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:13px;overflow:auto}
@@ -124,8 +125,8 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'modelDirectories'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, 'en', { label: 'Fast', speed: 'Service tier', default: 'Default speed', ultrafast: 'Ultrafast', saving: 'Saving service tier…', failed: 'Could not save service tier: ' }), 'service-tier: en')
-        ctx.effect(() => ctx.locale.register(NS, 'zh', { label: '快速', speed: '服务档位', default: '默认速度', ultrafast: '超快', saving: '正在保存服务档位…', failed: '服务档位保存失败：' }), 'service-tier: zh')
+        ctx.effect(() => ctx.locale.register(NS, 'en', { label: 'Fast', fastOn: 'Fast: On ({model})', fastOff: 'Fast: Off ({model})', speed: 'Service tier', default: 'Default speed', ultrafast: 'Ultrafast', saving: 'Saving service tier…', failed: 'Could not save service tier: ' }), 'service-tier: en')
+        ctx.effect(() => ctx.locale.register(NS, 'zh', { label: '快速', fastOn: '快速模式：已开启（{model}）', fastOff: '快速模式：已关闭（{model}）', speed: '服务档位', default: '默认速度', ultrafast: '超快', saving: '正在保存服务档位…', failed: '服务档位保存失败：' }), 'service-tier: zh')
         ctx.effect(() => {
           const style = document.createElement('style')
           style.textContent = CSS
@@ -133,6 +134,15 @@ window.__ModuleLoader__.load({
           return () => style.remove()
         }, 'service-tier: styles')
         const t = ctx.locale.bind(NS)
+        ctx.effect(() => {
+          store.report = message => {
+            const menus = ctx.get('contextMenus')
+            if (typeof menus?.notify !== 'function') return false
+            menus.notify(t('failed') + message, false)
+            return true
+          }
+          return () => { store.report = null }
+        }, 'service-tier: notify')
 
         function FastToggle({ directory }) {
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
@@ -150,12 +160,13 @@ window.__ModuleLoader__.load({
           const tier = tiers[route]
           const on = tier !== undefined
           const setTier = value => store.setTier(current.provider, current.model, value)
-          return h(React.Fragment, null,
+          const stateLabel = t(on ? 'fastOn' : 'fastOff', { model: current.model })
+          return h('span', { className: 'st-wrap' },
             ultrafastModels.includes(current.model)
               ? h(TierPicker, { key: route, tier, saving, setTier, t })
               : h('button', {
                   type: 'button', className: 'st-btn', disabled: saving, 'aria-busy': saving,
-                  'data-active': on, 'aria-pressed': on, 'aria-label': t('label'), title: t(saving ? 'saving' : 'label'),
+                  'data-active': on, 'aria-pressed': on, 'aria-label': stateLabel, title: saving ? t('saving') : stateLabel,
                   onClick: () => setTier(on ? null : 'priority'),
                 }, h(Bolt, { on })),
             failure?.provider === current.provider && failure.model === current.model
