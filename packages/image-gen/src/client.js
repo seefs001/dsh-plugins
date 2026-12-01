@@ -27,6 +27,8 @@ window.__ModuleLoader__.load({
       output: 'OUT',
       revisedPrompt: 'Prompt used',
       openFile: 'Open image file',
+      copyPath: 'Copy path',
+      copiedPath: 'Copied',
       generatedHeading: 'Generated images',
       title: 'Image generation',
       hint: 'Each image tool calls the hosted image_generation tool through one of your local Responses models. The endpoint and key come from that model\'s provider.',
@@ -43,10 +45,13 @@ window.__ModuleLoader__.load({
       none: 'Not set',
       unavailable: '(unavailable)',
       ready: 'Ready',
-      notReady: 'Not offered: ',
+      notReady: 'Not available to the model yet. Check the selected model and its provider.',
+      notReadyNoModel: 'Not available yet: pick a model above.',
+      notReadyRoute: 'Not available yet: the selected model or its provider API key could not be found.',
+      noResponses: 'Add a model on an OpenAI-Responses provider first.',
       save: 'Save',
       saving: 'Saving…',
-      saved: 'Saved. The tools are re-registered.',
+      saved: 'Saved. Takes effect on the next message.',
       saveFailed: 'Save failed: ',
     }
     const zh = {
@@ -59,6 +64,8 @@ window.__ModuleLoader__.load({
       output: '输出',
       revisedPrompt: '实际提示词',
       openFile: '打开图片文件',
+      copyPath: '复制路径',
+      copiedPath: '已复制',
       generatedHeading: '生成的图片',
       title: '画图',
       hint: '每个画图工具都通过一个本地 Responses 模型调用托管的 image_generation 工具。地址和 key 取自该模型所在的 provider。',
@@ -75,10 +82,13 @@ window.__ModuleLoader__.load({
       none: '未设置',
       unavailable: '（不可用）',
       ready: '可用',
-      notReady: '未提供给模型：',
+      notReady: '暂未提供给模型，请检查所选模型及其供应商。',
+      notReadyNoModel: '暂不可用：请在上方选择模型。',
+      notReadyRoute: '暂不可用：找不到所选模型或其供应商的 API Key。',
+      noResponses: '请先在 OpenAI-Responses 供应商中添加模型。',
       save: '保存',
       saving: '保存中…',
-      saved: '已保存，工具已重新注册。',
+      saved: '已保存，下一条消息生效。',
       saveFailed: '保存失败：',
     }
 
@@ -116,6 +126,11 @@ window.__ModuleLoader__.load({
 .ig-image-body{margin:4px 0 4px 4px}
 .ig-meta-list{margin-top:4px;display:flex;flex-direction:column;gap:4px;font:var(--dsw-font-markdown-code-block-small);color:var(--dsw-alias-label-tertiary)}
 .ig-meta-item{display:flex;flex-direction:column;gap:2px}
+.ig-meta-line{display:flex;align-items:center;gap:8px;min-width:0}
+.ig-meta-line .ig-file-link{min-width:0}
+.ig-copy{flex:none;height:20px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:18px;cursor:pointer}
+.ig-copy:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+@media (hover:hover){.ig-copy:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .ig-file-link{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:0;border:0;border-radius:4px;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}
 .ig-file-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .ig-file-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -176,7 +191,11 @@ window.__ModuleLoader__.load({
       const index = text.indexOf('\n')
       return index === -1 ? text : text.slice(0, index)
     }
-    const shortPath = (path, cwd, home) => {
+    const slash = value => typeof value === 'string' ? value.replace(/\\/g, '/').replace(/\/+$/, '') : ''
+    const shortPath = (rawPath, rawCwd, rawHome) => {
+      const path = slash(rawPath)
+      const cwd = slash(rawCwd)
+      const home = slash(rawHome)
       if (cwd && path.startsWith(`${cwd}/`)) return path.slice(cwd.length + 1)
       if (home && path.startsWith(`${home}/`)) return `~/${path.slice(home.length + 1)}`
       return path
@@ -302,6 +321,8 @@ window.__ModuleLoader__.load({
     }
     const pickDraft = s => ({ outputDir: s.outputDir, openai: s.openai, grok: s.grok })
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+    const NOT_READY = { 'no model selected': 'notReadyNoModel', 'route or key missing': 'notReadyRoute' }
+    const notReadyKey = status => NOT_READY[status] ?? 'notReady'
 
     return {
       inject: ['slots', 'locale', 'remote', 'remote.session', 'uiConversation'],
@@ -324,6 +345,18 @@ window.__ModuleLoader__.load({
           const gallery = parsed.images.filter(image => isRecord(image.attachment)).map(image => ({ attachment: image.attachment }))
           const hasBody = (parsed.state === 'ok' && parsed.images.length > 0) || (parsed.state === 'error' && parsed.text.length > 0)
           const open = expanded && hasBody
+          const sawPending = React.useRef(parsed.state !== 'ok')
+          const [copied, setCopied] = React.useState(-1)
+          const autoOpen = sawPending.current && parsed.state === 'ok' && parsed.images.length > 0
+          React.useEffect(() => {
+            if (!autoOpen) return
+            sawPending.current = false
+            if (!expanded) toggle()
+          }, [autoOpen])
+          const copyPath = (path, index) => {
+            const done = navigator.clipboard?.writeText?.(path)
+            if (done) done.then(() => setCopied(index), () => {})
+          }
 
           let summary = firstLine(parsed.prompt)
           if (parsed.state === 'stopped') summary = t('stopped')
@@ -359,7 +392,7 @@ window.__ModuleLoader__.load({
                   parsed.images.map((image, index) => {
                     const dims = formatDimensions(image)
                     return h('div', { key: `${image.path}:${index}`, className: 'ig-meta-item' },
-                      h('button', {
+                      h('div', { className: 'ig-meta-line' }, h('button', {
                         type: 'button',
                         className: 'ig-file-link',
                         title: `${t('openFile')}: ${image.path}`,
@@ -369,6 +402,12 @@ window.__ModuleLoader__.load({
                       h(FileTypeIcon, { path: image.path, size: 14 }),
                       h('span', { className: 'ig-file-path' }, shortPath(image.path, cwd, home)),
                       dims ? h('span', { className: 'ig-file-size' }, dims) : null),
+                      h('button', {
+                        type: 'button',
+                        className: 'ig-copy',
+                        title: image.path,
+                        onClick: event => { event.stopPropagation(); copyPath(image.path, index) },
+                      }, copied === index ? t('copiedPath') : t('copyPath'))),
                       image.revisedPrompt ? h('div', { className: 'ig-revised' },
                         h('span', { className: 'ig-revised-label' }, t('revisedPrompt')),
                         image.revisedPrompt) : null)
@@ -499,7 +538,7 @@ window.__ModuleLoader__.load({
                 h('span', null, t('model')),
                 h('select', { value: key, disabled: busy || !value.enabled, onChange: onModel }, options)),
               unchanged && st && st !== 'disabled'
-                ? h('div', { className: `ig-note ${st === 'ready' ? 'ok' : 'warn'}` }, st === 'ready' ? t('ready') : t('notReady') + st)
+                ? h('div', { className: `ig-note ${st === 'ready' ? 'ok' : 'warn'}` }, st === 'ready' ? t('ready') : t(notReadyKey(st)))
                 : null)
           }
 
@@ -509,6 +548,7 @@ window.__ModuleLoader__.load({
             catalog.status === 'loading' ? h('div', { className: 'ig-note' }, t('loading')) : null,
             catalog.status === 'error' ? h('div', { className: 'ig-note err', role: 'alert' }, t('loadFailed'), ' ',
               h('button', { type: 'button', className: 'ig-btn', onClick: loadCatalog }, t('retry'))) : null,
+            catalog.status === 'ready' && saved !== null && groups.length === 0 ? h('div', { className: 'ig-note warn', role: 'status' }, t('noResponses')) : null,
             h('label', { className: 'ig-row' },
               h('span', null, t('outputDir')),
               h('input', { type: 'text', value: draft?.outputDir ?? '', spellCheck: false, disabled: busy, onChange: e => patch({ outputDir: e.target.value }) })),
