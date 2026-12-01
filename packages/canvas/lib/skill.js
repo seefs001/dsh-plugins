@@ -238,10 +238,41 @@ export const HTML_PROTOTYPE_TEMPLATE = `<!doctype html>
 </html>
 `
 
+export const SVG_STARTER_TEMPLATE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 320" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+  <title>System Flow Diagram</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#8b95a7" />
+    </marker>
+  </defs>
+  <rect width="640" height="320" rx="16" fill="#111318" />
+  <text x="32" y="48" font-size="20" font-weight="600" fill="#eceff4">System Flow</text>
+  <text x="32" y="72" font-size="13" fill="#8b95a7">Edit this .canvas.svg file to sketch offline vector diagrams.</text>
+  <g font-size="14" font-weight="600" text-anchor="middle">
+    <rect x="40" y="140" width="140" height="64" rx="10" fill="#171a21" stroke="#4f8ff7" stroke-width="1.5" />
+    <text x="110" y="177" fill="#eceff4">Client</text>
+    <rect x="250" y="140" width="140" height="64" rx="10" fill="#171a21" stroke="#3fb950" stroke-width="1.5" />
+    <text x="320" y="177" fill="#eceff4">API Server</text>
+    <rect x="460" y="140" width="140" height="64" rx="10" fill="#171a21" stroke="#d29922" stroke-width="1.5" />
+    <text x="530" y="177" fill="#eceff4">Database</text>
+  </g>
+  <g stroke="#8b95a7" stroke-width="1.5" fill="none">
+    <line x1="180" y1="172" x2="246" y2="172" marker-end="url(#arrow)" />
+    <line x1="390" y1="172" x2="456" y2="172" marker-end="url(#arrow)" />
+  </g>
+  <g font-size="12" fill="#8b95a7" text-anchor="middle">
+    <text x="215" y="160">HTTPS</text>
+    <text x="425" y="160">SQL</text>
+  </g>
+  <text x="32" y="288" font-size="12" fill="#5c6575">Nodes, arrows, and labels are plain SVG elements.</text>
+</svg>
+`
+
 export const CANVAS_TEMPLATES = [
   { id: 'starter', title: 'Workspace Metrics', kind: 'react', slug: 'overview', description: 'Starter dashboard with charts, stats, and persistent state.', source: STARTER_TEMPLATE },
   { id: 'repo-radar', title: 'Repository Radar', kind: 'react', slug: 'repo-radar', description: 'Live Git status, worktrees, and DSH schedules for the current repo.', source: REPO_RADAR_TEMPLATE },
   { id: 'html-prototype', title: 'HTML Artifact Prototype', kind: 'html', slug: 'prototype', description: 'Self-contained offline .canvas.html interactive prototype.', source: HTML_PROTOTYPE_TEMPLATE },
+  { id: 'svg-starter', title: 'Vector Diagram', kind: 'svg', slug: 'diagram', description: 'Standalone offline .canvas.svg vector diagram.', source: SVG_STARTER_TEMPLATE },
 ]
 
 export const SKILL_CONTENT = `# DSH Canvas Authoring Guide

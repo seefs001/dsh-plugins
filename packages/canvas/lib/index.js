@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { compileArtifact, formatDiagnosticsSummary, getSdkDeclarations } from './compiler.js'
 import {
   createDataDirectoryWatcher,
@@ -16,22 +16,28 @@ import {
 import {
   buildSystemPromptSection,
   CANVAS_TEMPLATES,
+  HTML_PROTOTYPE_TEMPLATE,
   SKILL_CONTENT,
   SKILL_DESCRIPTION,
   SKILL_NAME,
   SKILL_WHEN_TO_USE,
   STARTER_TEMPLATE,
+  SVG_STARTER_TEMPLATE,
 } from './skill.js'
 import { appendRevision, DOMAIN_SPEC, MAX_STATE_JSON_BYTES, MAX_STATE_KEYS, storageKeyOf } from './store.js'
 import {
+  canvasFileExists,
   computeLineDiff,
   createWorkspaceWatcher,
   deleteCanvasFile,
   discoverCanvasFiles,
   getArtifactKind,
-  normalizeSlug,
+  inferKindFromPath,
   readCanvasFile,
+  renameCanvasFile,
   resolveCanvasPath,
+  stripCanvasExtension,
+  uniqueCanvasPath,
   writeCanvasFile,
 } from './workspace.js'
 
@@ -52,6 +58,22 @@ const MAX_SESSIONS = 200
 const MAX_STATES = 200
 const MAX_REVISIONS = 120
 const MAX_DIFF_CACHE = 128
+const MAX_BATCH_ITEMS = 50
+
+function defaultSourceForKind(kind) {
+  if (kind === 'html') return HTML_PROTOTYPE_TEMPLATE
+  if (kind === 'svg') return SVG_STARTER_TEMPLATE
+  return STARTER_TEMPLATE
+}
+
+async function asOpError(fn) {
+  try {
+    return await fn()
+  } catch (error) {
+    if (error instanceof OpError) throw error
+    throw new OpError(error?.message ?? String(error))
+  }
+}
 
 async function deleteTableKeys(table, keys) {
   if (keys.length === 0) return
@@ -395,6 +417,7 @@ export function apply(ctx) {
         canvases.push(await buildCanvasRecord(cwd, filePath))
       } catch {}
     }
+    canvases.sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0) || a.relativePath.localeCompare(b.relativePath))
 
     const activePath = canvases.some(c => c.path === entry.activePath)
       ? entry.activePath
@@ -437,15 +460,37 @@ export function apply(ctx) {
     }
   }
 
-  async function broadcastForCwd(cwd) {
+  async function broadcastForCwd(cwd, precomputedSessionId = '', precomputedSnap = null) {
     const seen = new Set()
+    if (precomputedSessionId) {
+      seen.add(precomputedSessionId)
+      await broadcastSession(precomputedSessionId, precomputedSnap)
+    }
     for (const stream of streams) {
+      if (seen.has(stream.sessionId)) continue
       const streamCwd = resolveSessionCwd(stream.sessionId, stream.cwd)
       if (streamCwd !== cwd) continue
-      if (seen.has(stream.sessionId)) continue
       seen.add(stream.sessionId)
       await broadcastSession(stream.sessionId)
     }
+  }
+
+  async function retargetSessions(fromPath, toPath) {
+    const matched = []
+    for (const [sid, entry] of sessionMap) {
+      if (entry?.activePath === fromPath) matched.push(sid)
+    }
+    for (const sid of matched) await saveSessionEntry(sid, { activePath: toPath })
+  }
+
+  async function migrateEntry(table, map, fromPath, toPath) {
+    const entry = map.get(fromPath)
+    if (!entry) return
+    const next = { ...entry, path: toPath }
+    await table.put(storageKeyOf(toPath), next)
+    await table.delete(storageKeyOf(fromPath))
+    map.set(toPath, next)
+    map.delete(fromPath)
   }
 
   async function queryHostSource(source, params, cwd) {
@@ -932,17 +977,29 @@ export function apply(ctx) {
         const tpl = typeof op.template === 'string'
           ? CANVAS_TEMPLATES.find(item => item.id === op.template)
           : null
-        const kind = op.kind ?? tpl?.kind ?? 'react'
-        const slug = normalizeSlug(op.name || tpl?.slug || 'overview')
+        const rawName = typeof op.name === 'string' ? op.name.trim() : ''
+        const explicitKind = op.kind === 'react' || op.kind === 'html' || op.kind === 'svg' ? op.kind : undefined
+        const kind = explicitKind ?? inferKindFromPath(rawName, tpl?.kind ?? 'react')
+        const matchingTpl = tpl && tpl.kind === kind ? tpl : null
         const source = typeof op.source === 'string' && op.source.trim()
           ? op.source
-          : tpl?.source ?? STARTER_TEMPLATE
-        const saved = await writeCanvasFile(cwd, slug, source, kind)
+          : matchingTpl?.source ?? defaultSourceForKind(kind)
+        const targetPath = await asOpError(async () => {
+          if (typeof op.path === 'string' && op.path.trim()) return resolveCanvasPath(cwd, op.path, kind)
+          const baseInput = rawName || tpl?.slug || 'overview'
+          return op.unique === true
+            ? await uniqueCanvasPath(cwd, baseInput, kind)
+            : resolveCanvasPath(cwd, baseInput, kind)
+        })
+        if (op.overwrite !== true && await canvasFileExists(cwd, targetPath)) {
+          throw new OpError(`Canvas "${basename(targetPath)}" already exists.`)
+        }
+        const saved = await writeCanvasFile(cwd, targetPath, source, kind)
         clearCompileCache(saved.path)
         const record = await buildCanvasRecord(cwd, saved.path, 'Created')
         await saveSessionEntry(sessionId, { cwd, activePath: saved.path })
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastSession(sessionId, snap)
+        await broadcastForCwd(cwd, sessionId, snap)
         return { ...snap, created: record.path }
       }
 
@@ -985,20 +1042,101 @@ export function apply(ctx) {
 
       if (op.action === 'delete') {
         if (!cwd) throw new OpError('Session workspace directory (cwd) is unavailable.')
-        const full = await deleteCanvasFile(cwd, op.path)
-        clearCompileCache(full)
-        clearDiffCache(full)
+        const inputs = Array.isArray(op.paths)
+          ? op.paths.filter(item => typeof item === 'string' && item.trim())
+          : typeof op.path === 'string' && op.path.trim() ? [op.path] : []
+        if (inputs.length > MAX_BATCH_ITEMS) throw new OpError(`Cannot delete more than ${MAX_BATCH_ITEMS} canvases at once.`)
+        const targets = [...new Set(inputs.map(item => {
+          try {
+            return resolveCanvasPath(cwd, item)
+          } catch (error) {
+            throw new OpError(error?.message ?? String(error))
+          }
+        }))]
+        if (targets.length === 0) throw new OpError('Canvas path is required.')
         const domain = await ready
-        await domain.table('states').delete(storageKeyOf(full))
-        await domain.table('revisions').delete(storageKeyOf(full))
-        stateMap.delete(full)
-        revisionMap.delete(full)
-        if (sessionMap.get(sessionId)?.activePath === full) {
-          await saveSessionEntry(sessionId, { activePath: '' })
+        const deleted = []
+        for (const target of targets) {
+          const full = await asOpError(() => deleteCanvasFile(cwd, target))
+          clearCompileCache(full)
+          clearDiffCache(full)
+          await domain.table('states').delete(storageKeyOf(full))
+          await domain.table('revisions').delete(storageKeyOf(full))
+          stateMap.delete(full)
+          revisionMap.delete(full)
+          await retargetSessions(full, '')
+          deleted.push(full)
         }
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastSession(sessionId, snap)
-        return snap
+        await broadcastForCwd(cwd, sessionId, snap)
+        return { ...snap, deleted }
+      }
+
+      if (op.action === 'restoreDeleted') {
+        if (!cwd) throw new OpError('Session workspace directory (cwd) is unavailable.')
+        if (!Array.isArray(op.items) || op.items.length === 0 || op.items.length > MAX_BATCH_ITEMS) {
+          throw new OpError(`items must be an array of 1 to ${MAX_BATCH_ITEMS} canvases.`)
+        }
+        const restored = []
+        for (const item of op.items) {
+          if (!item || typeof item !== 'object') continue
+          if (typeof item.path !== 'string' || !item.path.trim() || typeof item.source !== 'string') continue
+          try {
+            resolveCanvasPath(cwd, item.path)
+          } catch {
+            continue
+          }
+          const saved = await asOpError(() => writeCanvasFile(cwd, item.path, item.source))
+          clearCompileCache(saved.path)
+          await buildCanvasRecord(cwd, saved.path, 'Restored after delete')
+          if (item.state && typeof item.state === 'object' && !Array.isArray(item.state) && Object.keys(item.state).length > 0) {
+            await saveStateEntry(saved.path, item.state)
+          }
+          restored.push(saved.path)
+        }
+        if (restored.length === 0) throw new OpError('No valid canvas items to restore.')
+        await saveSessionEntry(sessionId, { cwd, activePath: restored[0] })
+        const snap = await snapshotForSession(sessionId, cwd)
+        await broadcastForCwd(cwd, sessionId, snap)
+        return { ...snap, restored }
+      }
+
+      if (op.action === 'rename') {
+        if (!cwd) throw new OpError('Session workspace directory (cwd) is unavailable.')
+        if (typeof op.path !== 'string' || !op.path.trim()) throw new OpError('Canvas path is required.')
+        if (typeof op.name !== 'string' || !op.name.trim()) throw new OpError('New canvas name is required.')
+        const { oldPath, newPath, changed } = await asOpError(() => renameCanvasFile(cwd, op.path, op.name))
+        if (changed) {
+          const domain = await ready
+          await migrateEntry(domain.table('states'), stateMap, oldPath, newPath)
+          await migrateEntry(domain.table('revisions'), revisionMap, oldPath, newPath)
+          clearCompileCache(oldPath)
+          clearCompileCache(newPath)
+          clearDiffCache(oldPath)
+          clearDiffCache(newPath)
+          await retargetSessions(oldPath, newPath)
+          await buildCanvasRecord(cwd, newPath, 'Renamed')
+        }
+        const snap = await snapshotForSession(sessionId, cwd)
+        await broadcastForCwd(cwd, sessionId, snap)
+        return { ...snap, renamed: { from: oldPath, to: newPath } }
+      }
+
+      if (op.action === 'duplicate') {
+        if (!cwd) throw new OpError('Session workspace directory (cwd) is unavailable.')
+        if (typeof op.path !== 'string' || !op.path.trim()) throw new OpError('Canvas path is required.')
+        const file = await asOpError(() => readCanvasFile(cwd, op.path))
+        const copyName = typeof op.name === 'string' && op.name.trim()
+          ? op.name.trim()
+          : `${stripCanvasExtension(file.name)}-copy`
+        const targetPath = await asOpError(() => uniqueCanvasPath(cwd, copyName, file.kind, { dir: dirname(file.path) }))
+        const saved = await writeCanvasFile(cwd, targetPath, file.source, file.kind)
+        clearCompileCache(saved.path)
+        await buildCanvasRecord(cwd, saved.path, `Duplicated from ${file.name}`)
+        await saveSessionEntry(sessionId, { cwd, activePath: saved.path })
+        const snap = await snapshotForSession(sessionId, cwd)
+        await broadcastForCwd(cwd, sessionId, snap)
+        return { ...snap, duplicated: saved.path }
       }
 
       if (op.action === 'setState') {

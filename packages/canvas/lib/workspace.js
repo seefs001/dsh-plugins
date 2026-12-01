@@ -1,5 +1,5 @@
 import { watch } from 'node:fs'
-import { lstat, mkdir, readdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 export const CANVAS_EXT = '.canvas.tsx'
@@ -31,6 +31,15 @@ export function getArtifactKind(filePath) {
   if (filePath.endsWith(HTML_EXT)) return 'html'
   if (filePath.endsWith(SVG_EXT)) return 'svg'
   return 'react'
+}
+
+export function inferKindFromPath(inputPath, fallbackKind = 'react') {
+  if (typeof inputPath === 'string') {
+    if (inputPath.endsWith(HTML_EXT)) return 'html'
+    if (inputPath.endsWith(SVG_EXT)) return 'svg'
+    if (inputPath.endsWith(CANVAS_EXT)) return 'react'
+  }
+  return fallbackKind
 }
 
 export function isCanvasFileName(name) {
@@ -233,8 +242,64 @@ export async function writeCanvasFile(cwd, inputPath, source, kind) {
 export async function deleteCanvasFile(cwd, inputPath) {
   const full = resolveCanvasPath(cwd, inputPath)
   await assertRealpathWithin(cwd, dirname(full), { allowEqual: true })
-  await unlink(full)
+  try {
+    await unlink(full)
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
   return full
+}
+
+export async function canvasFileExists(cwd, targetPath) {
+  try {
+    await lstat(targetPath)
+    return true
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false
+    throw error
+  }
+}
+
+export async function uniqueCanvasPath(cwd, inputPath, kind, { dir } = {}) {
+  const base = dir
+    ? resolveCanvasPath(cwd, join(dir, `${normalizeSlug(inputPath)}${extFromKind(kind)}`), kind)
+    : resolveCanvasPath(cwd, inputPath, kind)
+  if (!await canvasFileExists(cwd, base)) return base
+  const stem = stripCanvasExtension(basename(base))
+  const ext = CANVAS_EXTENSIONS.find(e => base.endsWith(e)) ?? extFromKind(kind)
+  const parent = dirname(base)
+  for (let index = 2; index <= 99; index++) {
+    const candidate = join(parent, `${stem}-${index}${ext}`)
+    if (!isWithinDirectory(cwd, candidate)) {
+      throw new Error('Canvas path must stay within the session workspace directory.')
+    }
+    if (!await canvasFileExists(cwd, candidate)) return candidate
+  }
+  throw new Error(`Could not find a free name for "${basename(base)}".`)
+}
+
+export async function renameCanvasFile(cwd, oldInputPath, newInputName) {
+  const oldFull = resolveCanvasPath(cwd, oldInputPath)
+  await assertRealpathWithin(cwd, oldFull)
+  const raw = typeof newInputName === 'string' ? newInputName.trim() : ''
+  if (!raw || raw.includes('\0')) throw new Error('New canvas name is required.')
+  const oldExt = CANVAS_EXTENSIONS.find(e => oldFull.endsWith(e)) ?? CANVAS_EXT
+  const newExt = CANVAS_EXTENSIONS.find(e => raw.endsWith(e)) ?? oldExt
+  const newFull = raw.includes('/') || raw.includes('\\')
+    ? resolveCanvasPath(cwd, isCanvasFileName(raw) ? raw : `${raw}${newExt}`)
+    : resolve(dirname(oldFull), `${normalizeSlug(raw)}${newExt}`)
+  if (!isCanvasFileName(newFull) || !isWithinDirectory(cwd, newFull)) {
+    throw new Error('Canvas path must stay within the session workspace directory.')
+  }
+  await assertRealpathWithin(cwd, newFull, { allowMissingLeaf: true })
+  if (newFull === oldFull) return { oldPath: oldFull, newPath: newFull, changed: false }
+  if (await canvasFileExists(cwd, newFull)) {
+    throw new Error(`Canvas "${basename(newFull)}" already exists.`)
+  }
+  await mkdir(dirname(newFull), { recursive: true })
+  await assertRealpathWithin(cwd, dirname(newFull), { allowEqual: true })
+  await rename(oldFull, newFull)
+  return { oldPath: oldFull, newPath: newFull, changed: true }
 }
 
 export function createWorkspaceWatcher(cwd, onChange) {
