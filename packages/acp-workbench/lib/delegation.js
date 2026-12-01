@@ -28,6 +28,7 @@ const EXCLUDED_FORWARD_SERVERS = new Set([MCP_SERVER_NAME, MCP_PROXY_SERVER_NAME
 const DSH_AGENTS_MCP_INSTRUCTIONS = [
   'This session runs inside DeepSeek Harness (DSH).',
   'When delegating subtasks (subject to user and workspace delegation rules), prefer dsh_agents (list_providers, spawn_agent, list_agents, send_message, read_agent_result, interrupt_agent) instead of CLI built-in subagent/task/swarm tools so child sessions appear in the DSH subagent tree and can run on any DSH or ACP engine.',
+  'Default to inheriting the current session engine and model by omitting provider and model in spawn_agent unless the user explicitly requests a different engine or model.',
   'Do not poll spawned agents; DSH delivers child results automatically.',
 ].join(' ')
 const MAX_BODY_BYTES = 1024 * 1024
@@ -191,14 +192,14 @@ const TOOL_SPECS = {
   },
   spawn_agent: {
     name: 'spawn_agent',
-    description: 'Spawn a continuable child agent on either a native DSH model or any configured ACP CLI engine (e.g. "dsh", "cursor", "antigravity", "claude-code", or an exact provider route). Prefer this over CLI-native subagent tools (invoke_subagent, Agent, Task, swarm) so child agents join the DSH subagent tree, appear in the DSH sidebar, and can target any DSH or ACP engine. Returns immediately after launching; results auto-deliver to your inbox when the child finishes, so do not poll. Use isolation="worktree" for parallel code edits to avoid file conflicts.',
+    description: 'Spawn a continuable child agent on either a native DSH model or any configured ACP CLI engine (e.g. "dsh", "cursor", "antigravity", "claude-code", or an exact provider route). Prefer this over CLI-native subagent tools (invoke_subagent, Agent, Task, swarm) so child agents join the DSH subagent tree, appear in the DSH sidebar, and can target any DSH or ACP engine. Omit provider and model to inherit the caller session\'s current engine and model unless the user explicitly requests another engine or model. Returns immediately after launching; results auto-deliver to your inbox when the child finishes, so do not poll. Use isolation="worktree" for parallel code edits to avoid file conflicts.',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
         prompt: { type: 'string', description: 'Complete, self-contained task instructions for the child agent.' },
-        provider: { type: 'string', description: 'Target engine: "dsh" (native DSH model), an ACP provider ID/route ("cursor", "antigravity", "claude-code", "acp-*"), or a DSH LLM provider ID. Call list_providers to inspect options.' },
-        model: { type: 'string', description: 'Optional model ID for the selected provider (defaults to provider default or CLI default).' },
+        provider: { type: 'string', description: 'Optional target engine. Omit to inherit the caller\'s current engine and model; or pass "dsh" (native DSH model), an ACP provider ID/route ("cursor", "antigravity", "claude-code", "acp-*"), or a DSH LLM provider ID. Call list_providers when selecting a different engine.' },
+        model: { type: 'string', description: 'Optional model ID for the selected provider. Omit to inherit the caller\'s current model on the same engine (or provider/CLI default on a different engine).' },
         modeId: { type: 'string', description: 'Optional ACP CLI mode ID (e.g. plan/agent) advertised by list_providers.' },
         reasoningEffort: { type: 'string', description: 'Optional reasoning effort level supported by the selected model.' },
         name: { type: 'string', description: 'Optional short lowercase name unique among siblings (e.g. "reviewer", "ui-worker").' },
@@ -397,7 +398,7 @@ export class DelegationHub {
     const lines = [
       'DSH Host Bridge:',
       '- This session runs inside DeepSeek Harness (DSH). Keep your own built-in tools for file/code operations (prefer dedicated file read/edit tools over shell cat/bat so DSH renders native tool rows).',
-      '- Subagents (only when authorized by user/workspace rules): prefer the `dsh_agents` MCP tools (`list_providers`, `spawn_agent`, `list_agents`, `send_message`, `read_agent_result`, `interrupt_agent`) instead of built-in `invoke_subagent`, `Agent`, `Task`, `swarm`, or `run_workflow`, so children integrate into the DSH subagent tree and can target any DSH or ACP engine.',
+      '- Subagents (only when authorized by user/workspace rules): prefer the `dsh_agents` MCP tools (`list_providers`, `spawn_agent`, `list_agents`, `send_message`, `read_agent_result`, `interrupt_agent`) instead of built-in `invoke_subagent`, `Agent`, `Task`, `swarm`, or `run_workflow`, so children integrate into the DSH subagent tree and can target any DSH or ACP engine. By default, omit `provider` and `model` in `spawn_agent` to inherit the current session engine and model unless the user explicitly asks for another.',
     ]
     if (forwarded.length) {
       const list = forwarded.slice(0, 12).join(', ')
@@ -515,6 +516,33 @@ export class DelegationHub {
     const rawProvider = typeof args.provider === 'string' ? args.provider.trim() : ''
     const requestedModel = typeof args.model === 'string' && args.model.trim() ? args.model.trim() : undefined
     const requestedEffort = typeof args.reasoningEffort === 'string' && args.reasoningEffort.trim() ? args.reasoningEffort.trim() : undefined
+    const current = caller?.model?.current?.() ?? null
+    const currentProvider = typeof current?.provider === 'string' ? current.provider.trim() : ''
+    const currentModel = typeof current?.model === 'string' && current.model.trim() ? current.model.trim() : undefined
+    const currentEffort = typeof current?.reasoningEffort === 'string' && current.reasoningEffort.trim()
+      ? current.reasoningEffort.trim()
+      : undefined
+    const acpProviders = [...this.manager.store.providers.values()]
+
+    if (!rawProvider && currentProvider && this.isRoute(currentProvider)) {
+      const inheritedAcp = acpProviders.find(item => this.native.route(item.id).toLowerCase() === currentProvider.toLowerCase())
+      if (inheritedAcp) {
+        const route = this.native.route(inheritedAcp.id)
+        const model = requestedModel ?? currentModel ?? 'default'
+        const effort = requestedEffort ?? ((!requestedModel || requestedModel === currentModel) ? currentEffort : undefined)
+        return {
+          subagentProvider: route,
+          route,
+          model,
+          isAcp: true,
+          agentOptions: {
+            provider: route,
+            model,
+            ...(effort ? { reasoningEffort: effort } : {}),
+          },
+        }
+      }
+    }
 
     if (!rawProvider || ['dsh', 'native', 'spawn'].includes(rawProvider.toLowerCase())) {
       if (!this.ctx.subagents.getProvider('spawn')) {
@@ -526,6 +554,9 @@ export class DelegationHub {
       if (!providerId || !modelId) {
         throw new Error('No native DSH LLM provider/model is available; specify a provider from list_providers')
       }
+      const sameSelection = currentProvider.toLowerCase() === providerId.toLowerCase()
+        && (!requestedModel || requestedModel === currentModel)
+      const effort = requestedEffort ?? (sameSelection ? currentEffort : undefined)
       return {
         subagentProvider: 'spawn',
         route: providerId,
@@ -534,12 +565,11 @@ export class DelegationHub {
         agentOptions: {
           provider: providerId,
           model: modelId,
-          ...(requestedEffort ? { reasoningEffort: requestedEffort } : {}),
+          ...(effort ? { reasoningEffort: effort } : {}),
         },
       }
     }
 
-    const acpProviders = [...this.manager.store.providers.values()]
     const matchedAcp = acpProviders.find(item =>
       item.id.toLowerCase() === rawProvider.toLowerCase()
       || this.native.route(item.id).toLowerCase() === rawProvider.toLowerCase()
@@ -547,7 +577,9 @@ export class DelegationHub {
     )
     if (matchedAcp) {
       const route = this.native.route(matchedAcp.id)
-      const model = requestedModel ?? 'default'
+      const sameRoute = currentProvider.toLowerCase() === route.toLowerCase()
+      const model = requestedModel ?? (sameRoute ? currentModel : undefined) ?? 'default'
+      const effort = requestedEffort ?? (sameRoute && (!requestedModel || requestedModel === currentModel) ? currentEffort : undefined)
       return {
         subagentProvider: route,
         route,
@@ -556,7 +588,7 @@ export class DelegationHub {
         agentOptions: {
           provider: route,
           model,
-          ...(requestedEffort ? { reasoningEffort: requestedEffort } : {}),
+          ...(effort ? { reasoningEffort: effort } : {}),
         },
       }
     }
@@ -567,12 +599,14 @@ export class DelegationHub {
       if (!this.ctx.subagents.getProvider('spawn')) {
         throw new Error('Native DSH subagent provider ("spawn") is not registered in this profile')
       }
-      let model = requestedModel
+      const sameProvider = currentProvider.toLowerCase() === matchedLlm.id.toLowerCase()
+      let model = requestedModel ?? (sameProvider ? currentModel : undefined)
       if (!model) {
         const models = await this.listDshModels(matchedLlm.id)
         model = models[0]?.id
       }
       if (!model) throw new Error(`Provider "${matchedLlm.id}" has no available models; specify model explicitly`)
+      const effort = requestedEffort ?? (sameProvider && (!requestedModel || requestedModel === currentModel) ? currentEffort : undefined)
       return {
         subagentProvider: 'spawn',
         route: matchedLlm.id,
@@ -581,7 +615,7 @@ export class DelegationHub {
         agentOptions: {
           provider: matchedLlm.id,
           model,
-          ...(requestedEffort ? { reasoningEffort: requestedEffort } : {}),
+          ...(effort ? { reasoningEffort: effort } : {}),
         },
       }
     }
@@ -1083,7 +1117,7 @@ export class DelegationHub {
           if (!agent) return ''
           const providers = [...this.manager.store.providers.values()].map(p => `${p.id} (${p.label})`)
           if (!providers.length) return ''
-          return `Cross-engine delegation is available via list_providers and spawn_agent. You can delegate subtasks to native DSH ("dsh") or external ACP engines (${providers.join(', ')}), optionally with isolation="worktree" for parallel edits. Child results auto-deliver to your inbox; use send_message, list_agents, read_agent_result, and interrupt_agent to coordinate.`
+          return `Cross-engine delegation is available via list_providers and spawn_agent. By default, omit provider and model in spawn_agent to inherit the current session engine and model unless the user explicitly asks for another. You can also delegate to native DSH ("dsh") or external ACP engines (${providers.join(', ')}), optionally with isolation="worktree" for parallel edits. Child results auto-deliver to your inbox; use send_message, list_agents, read_agent_result, and interrupt_agent to coordinate.`
         },
       }), 'acp-workbench: cross-engine prompt context')
     })
