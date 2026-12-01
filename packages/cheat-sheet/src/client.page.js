@@ -299,6 +299,17 @@ window.__ModuleLoader__.load({
     function createSheet(ctx, styleRef) {
       const disposes = Object.entries(DICTS).map(([lang, dict]) => ctx.locale.register(NS, lang, dict))
       const pageT = ctx.locale.bind(NS)
+      const focusComposer = sessionId => {
+        try {
+          const actx = ctx.get?.('sessions')?.scope(sessionId)
+          const input = actx ? ctx.get?.('conversation')?.input?.for(actx) : null
+          if (!input) return false
+          input.focus()
+          return true
+        } catch {
+          return false
+        }
+      }
       const ensureDialogStyles = () => {
         if (styleRef.dialog || typeof document === 'undefined' || !document.head) return
         styleRef.dialog = document.createElement('style')
@@ -316,6 +327,7 @@ window.__ModuleLoader__.load({
         const tRef = React.useRef(t)
         tRef.current = t
         const backdropPress = React.useRef(false)
+        const inserted = React.useRef(false)
         const ids = { title: React.useId(), intro: React.useId(), detail: React.useId(), loads: React.useId(), filter: React.useId() }
         const [query, setQuery] = React.useState('')
         const [showAutomatic, setShowAutomatic] = React.useState(false)
@@ -338,6 +350,7 @@ window.__ModuleLoader__.load({
           return () => {
             for (const controller of controllers) controller.abort()
             if (node.open) node.close()
+            if (inserted.current && focusComposer(sessionId)) return
             if (opener instanceof HTMLElement && opener.isConnected && document.activeElement !== opener) opener.focus()
           }
         }, [])
@@ -395,6 +408,7 @@ window.__ModuleLoader__.load({
             setFeedback({ key: 'writeFailed', error: true })
             return
           }
+          inserted.current = true
           onDismiss()
         }
   

@@ -123,7 +123,8 @@ window.__ModuleLoader__.load({
 .dcs-trigger svg{flex:none;width:14px;height:14px}
 .dcs-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media(hover:hover){.dcs-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-@media(max-width:480px){.dcs-trigger span{display:none}}
+@media(max-width:768px){.dcs-trigger{padding:0 6px}.dcs-trigger span{display:none}}
+@container (max-width:460px){.dcs-trigger{padding:0 6px}.dcs-trigger span{display:none}}
 `
 
     const TV_CSS = `
@@ -212,7 +213,7 @@ window.__ModuleLoader__.load({
           const [open, setOpen] = React.useState(false)
           return h(React.Fragment, null,
             h('button', {
-              type: 'button', className: 'dcs-trigger', title: props.t('title'), 'aria-haspopup': 'dialog',
+              type: 'button', className: 'dcs-trigger', title: props.t('title'), 'aria-label': props.t('title'), 'aria-haspopup': 'dialog',
               onClick: () => setOpen(true),
             }, h(SheetIcon), h('span', null, props.t('title'))),
             open ? (SheetComp ? h(SheetComp, { ...props, key: props.sessionId, onDismiss: () => setOpen(false) }) : h(SheetLoader, { ...props, key: props.sessionId, onDismiss: () => setOpen(false) })) : null)
