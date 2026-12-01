@@ -495,6 +495,30 @@ export class Workbench {
     return { ...summary(session, runtime), interactions, backgroundTasks: this.backgroundTasksOf(session) }
   }
 
+  pendingInteractionsSnapshot() {
+    const pendingInteractions = []
+    let activeCount = 0
+    for (const [sessionId, runtime] of this.runtimes) {
+      if (!runtime || runtime.closing) continue
+      const session = this.store.sessions.get(sessionId)
+      if (!session || session.archived) continue
+      const dshSessionId = session.native?.sessionId
+      const isWorking = Boolean(runtime.turnId || runtime.interactions.size > 0 || session.state === 'running' || session.state === 'waiting' || session.state === 'starting')
+      if (isWorking && dshSessionId) activeCount += 1
+      if (runtime.canceling || !dshSessionId || !runtime.interactions.size) continue
+      for (const item of runtime.interactions.values()) {
+        if (item.responding) continue
+        pendingInteractions.push({
+          dshSessionId,
+          externalId: session.id,
+          id: item.public.id,
+          kind: item.public.kind,
+        })
+      }
+    }
+    return { pendingInteractions, activeCount }
+  }
+
   // external: ACP session/new may emit available_commands_update before returning its sessionId
   commandReport(session) {
     const rt = this.runtimes.get(session.id)

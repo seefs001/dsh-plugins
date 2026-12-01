@@ -39,11 +39,17 @@ export async function apply(ctx, config = {}) {
   let revision = 0
   let changeTimer
   let closed = false
+  let lastPendingSig = ''
   const streams = new Set()
   const changedRecords = new Set()
   let globalChange = false
   let workbenchChange = false
   const changedConversations = new Set()
+  const pendingStateOf = () => {
+    const state = manager.pendingInteractionsSnapshot()
+    const sig = `${state.activeCount}|${state.pendingInteractions.map(item => `${item.dshSessionId}:${item.id}:${item.kind}`).join(',')}`
+    return { state, sig }
+  }
   const changed = (recordId, conversationId, options) => {
     if (closed) return
     if (typeof recordId === 'string') {
@@ -64,7 +70,16 @@ export async function apply(ctx, config = {}) {
         const binding = manager.store.sessions.get(id)?.native
         if (binding) { conversations.add(binding.sessionId); if (binding.rootSessionId) conversations.add(binding.rootSessionId) }
       }
-      const frame = `data: ${JSON.stringify({ revision, ...(globalChange ? { global: true, activityChanged: true } : { conversations: [...conversations], activityChanged: workbenchChange }) })}\n\n`
+      const payload = { revision, ...(globalChange ? { global: true, activityChanged: true } : { conversations: [...conversations], activityChanged: workbenchChange }) }
+      if (streams.size > 0) {
+        const { state, sig } = pendingStateOf()
+        if (sig !== lastPendingSig) {
+          lastPendingSig = sig
+          payload.pendingInteractions = state.pendingInteractions
+          payload.activeCount = state.activeCount
+        }
+      }
+      const frame = `data: ${JSON.stringify(payload)}\n\n`
       globalChange = false
       workbenchChange = false
       changedRecords.clear()
@@ -110,6 +125,11 @@ export async function apply(ctx, config = {}) {
     if (req.method !== 'GET') return send(res, 405, { message: 'GET only' })
     send(res, 200, manager.snapshot())
   })
+  register('/pending', async (req, res, peer) => {
+    if (!admit(res, peer)) return
+    if (req.method !== 'GET') return send(res, 405, { message: 'GET only' })
+    send(res, 200, manager.pendingInteractionsSnapshot())
+  })
   register('/op', async (req, res, peer) => {
     if (!admit(res, peer)) return
     if (req.method !== 'POST') return send(res, 405, { message: 'POST only' })
@@ -146,7 +166,9 @@ export async function apply(ctx, config = {}) {
     if (!admit(res, peer)) return
     if (req.method !== 'GET') return send(res, 405, { message: 'GET only' })
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' })
-    res.write(`retry: 2000\ndata: ${JSON.stringify({ revision })}\n\n`)
+    const { state, sig } = pendingStateOf()
+    lastPendingSig = sig
+    res.write(`retry: 2000\ndata: ${JSON.stringify({ revision, pendingInteractions: state.pendingInteractions, activeCount: state.activeCount })}\n\n`)
     streams.add(res)
     const heartbeat = setInterval(() => {
       if (res.destroyed || res.writableEnded) { clearInterval(heartbeat); streams.delete(res); return }

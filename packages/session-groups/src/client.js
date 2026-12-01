@@ -54,6 +54,10 @@ window.__ModuleLoader__.load({
       unpin: 'Unpin in group',
       pinnedBadge: '{n} pinned',
       runningBadge: '{n} running',
+      waitingBadge: '{n} waiting',
+      pendingApproval: 'Approval',
+      pendingPlanReview: 'Plan review',
+      pendingQuestion: 'Answer',
       remove: 'Remove from group',
       addTo: 'Add to group',
       moveTo: 'Move to group',
@@ -77,6 +81,7 @@ window.__ModuleLoader__.load({
       filterAll: 'All',
       filterPinned: 'Pinned',
       filterRunning: 'Running',
+      filterWaiting: 'Waiting',
       selectShown: 'Select shown',
       clearSelection: 'Clear',
       selectedCount: '{n} selected',
@@ -135,6 +140,10 @@ window.__ModuleLoader__.load({
       unpin: '取消组内置顶',
       pinnedBadge: '{n} 置顶',
       runningBadge: '{n} 运行中',
+      waitingBadge: '{n} 待处理',
+      pendingApproval: '待审批',
+      pendingPlanReview: '计划待审',
+      pendingQuestion: '待回答',
       remove: '移出分组',
       addTo: '加入分组',
       moveTo: '移到分组',
@@ -158,6 +167,7 @@ window.__ModuleLoader__.load({
       filterAll: '全部',
       filterPinned: '已置顶',
       filterRunning: '运行中',
+      filterWaiting: '待处理',
       selectShown: '全选当前',
       clearSelection: '取消选择',
       selectedCount: '已选 {n} 个会话',
@@ -257,91 +267,92 @@ window.__ModuleLoader__.load({
       { style: { transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 120ms' } })
 
     const CSS = `
-.sg-page{container-type:inline-size;height:100%;overflow-y:auto;overscroll-behavior:contain;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.sg-page,.sgs-root,.sg-tv{--sg-t1:var(--dsw-alias-label-primary);--sg-t2:var(--dsw-alias-label-secondary);--sg-t3:var(--dsw-alias-label-tertiary);--sg-hv:var(--dsw-alias-interactive-bg-hover);--sg-b1:var(--dsw-alias-border-l1);--sg-b2:var(--dsw-alias-border-l2);--sg-ac:var(--dsw-alias-state-business-primary);--sg-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));--sg-er:var(--dsw-alias-state-error-primary);--sg-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--sg-mp:var(--dsw-alias-bg-module-platform);--sg-cf:var(--dsw-alias-card-fill);--sg-act:var(--dsw-specific-sidebar-nav-item-active);--sg-rs:var(--dsw-radius-sm,8px);--sg-rm:var(--dsw-radius-md,8px);--sg-rx:var(--dsw-radius-xl,16px)}
+.sg-page{container-type:inline-size;height:100%;overflow-y:auto;overscroll-behavior:contain;background:var(--dsw-alias-bg-base);color:var(--sg-t1);font-size:13px;line-height:20px}
 .sg-page *,.sg-page *::before,.sg-page *::after{box-sizing:border-box}
-.sg-page :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
+.sg-page :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--sg-ring);outline-offset:-2px}
 .sg-inner{display:flex;flex-direction:column;gap:20px;width:100%;max-width:calc(960px + 2 * clamp(24px,4vw,48px));margin:0 auto;padding:28px clamp(24px,4vw,48px) 48px}
 [data-platform=darwin] .sg-inner{padding-top:calc(28px + var(--dsh-frame-top-clearance,0px))}
 @media (max-width:767px){.sg-inner{padding:20px 20px 48px}[data-platform=darwin] .sg-inner{padding-top:calc(20px + var(--dsh-frame-top-clearance,0px))}}
 .sg-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .sg-head-copy{display:flex;flex-direction:column;gap:4px;flex:1 1 280px;min-width:0}
 .sg-title{margin:0;font-size:20px;line-height:28px;font-weight:500}
-.sg-note{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.sg-note{margin:0;font-size:13px;line-height:20px;color:var(--sg-t2);overflow-wrap:anywhere}
 .sg-head-actions{display:flex;align-items:center;gap:10px;flex:none}
-.sg-live{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
-.sg-banner{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.sg-banner[data-tone=error]{color:var(--dsw-alias-state-error-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 28%,transparent);background:var(--dsw-alias-interactive-bg-hover-danger)}
+.sg-live{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--sg-t3);white-space:nowrap}
+.sg-banner{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--sg-mp);border:.5px solid var(--sg-b1);font-size:12px;line-height:18px;color:var(--sg-t2)}
+.sg-banner[data-tone=error]{color:var(--sg-er);border-color:color-mix(in srgb,var(--sg-er) 28%,transparent);background:var(--dsw-alias-interactive-bg-hover-danger)}
 .sg-banner>svg{flex:none}
 .sg-banner-text{flex:1;min-width:0}
 .sg-hub{display:grid;grid-template-columns:minmax(220px,260px) minmax(0,1fr);gap:20px;align-items:start}
 @container (max-width:740px){.sg-hub{grid-template-columns:minmax(0,1fr)}}
 .sg-rail{display:flex;flex-direction:column;gap:6px;min-width:0;position:sticky;top:16px}
 @container (max-width:740px){.sg-rail{position:static}}
-.sg-rail-label{display:flex;align-items:center;justify-content:space-between;padding:0 8px 2px;font-size:11px;line-height:16px;font-weight:500;color:var(--dsw-alias-label-tertiary);letter-spacing:.02em;text-transform:uppercase}
-.sg-rail-sep{height:.5px;margin:6px 4px;background:var(--dsw-alias-border-l1)}
+.sg-rail-label{display:flex;align-items:center;justify-content:space-between;padding:0 8px 2px;font-size:11px;line-height:16px;font-weight:500;color:var(--sg-t3);letter-spacing:.02em;text-transform:uppercase}
+.sg-rail-sep{height:.5px;margin:6px 4px;background:var(--sg-b1)}
 .sg-rail-item{display:flex;flex-direction:column;gap:4px;width:100%;padding:9px 11px;border:.5px solid transparent;border-radius:var(--dsw-radius-md,12px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;min-width:0;transition:background-color .15s,border-color .15s,box-shadow .15s}
-@media (hover:hover){.sg-rail-item:hover{background:var(--dsw-alias-interactive-bg-hover)}}
-.sg-rail-item[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active)}
-.sg-rail-item.sg-dropping{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 0 0 0 1.5px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+@media (hover:hover){.sg-rail-item:hover{background:var(--sg-hv)}}
+.sg-rail-item[aria-current=true]{background:var(--sg-act)}
+.sg-rail-item.sg-dropping{background:var(--sg-hv);box-shadow:inset 0 0 0 1.5px var(--sg-ring)}
 .sg-rail-top{display:flex;align-items:center;gap:7px;min-width:0}
-.sg-rail-icon{display:inline-flex;flex:none;color:var(--dsw-alias-label-tertiary)}
-.sg-rail-item[aria-current=true] .sg-rail-icon{color:var(--dsw-alias-label-primary)}
+.sg-rail-icon{display:inline-flex;flex:none;color:var(--sg-t3)}
+.sg-rail-item[aria-current=true] .sg-rail-icon{color:var(--sg-t1)}
 .sg-rail-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;font-size:13px;line-height:18px}
-.sg-rail-count{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-.sg-rail-meta{display:flex;align-items:center;gap:6px;padding-left:22px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.sg-rail-count{flex:none;font-size:11px;line-height:16px;color:var(--sg-t3);font-variant-numeric:tabular-nums}
+.sg-rail-meta{display:flex;align-items:center;gap:6px;padding-left:22px;font-size:11px;line-height:16px;color:var(--sg-t3)}
 .sg-stack{display:flex;flex-direction:column;gap:14px;min-width:0}
-.sg-hero{display:flex;flex-direction:column;gap:10px;padding:16px 18px;border-radius:var(--dsw-radius-xl,16px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);min-width:0}
+.sg-hero{display:flex;flex-direction:column;gap:10px;padding:16px 18px;border-radius:var(--sg-rx);border:.5px solid var(--sg-b2);background:var(--sg-cf);min-width:0}
 .sg-hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .sg-hero-title{display:flex;flex-direction:column;gap:4px;flex:1 1 220px;min-width:0}
 .sg-hero-title h2{margin:0;font-size:16px;line-height:22px;font-weight:500;overflow-wrap:anywhere}
 .sg-hero-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:none}
 .sg-pills{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.sg-rename{width:100%;max-width:360px;height:30px;padding:0 8px;border:.5px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:15px;font-weight:500;outline:none}
+.sg-rename{width:100%;max-width:360px;height:30px;padding:0 8px;border:.5px solid var(--sg-ring);border-radius:var(--sg-rs);background:var(--dsw-alias-bg-base);color:var(--sg-t1);font:inherit;font-size:15px;font-weight:500;outline:none}
 .sg-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .sg-bar-search{flex:1 1 220px;min-width:0}
 .sg-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.sg-chip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s}
-@media (hover:hover){.sg-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-.sg-chip[aria-pressed=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary);font-weight:500}
-.sg-chip-n{color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-.sg-batch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-state-business-tertiary);border:.5px solid color-mix(in srgb,var(--dsw-alias-state-business-primary) 26%,transparent);font-size:12px}
+.sg-chip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border:.5px solid var(--sg-b2);border-radius:999px;background:transparent;color:var(--sg-t2);font:inherit;font-size:12px;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s}
+@media (hover:hover){.sg-chip:hover{background:var(--sg-hv);color:var(--sg-t1)}}
+.sg-chip[aria-pressed=true]{background:var(--sg-act);border-color:var(--dsw-alias-border-l3);color:var(--sg-t1);font-weight:500}
+.sg-chip-n{color:var(--sg-t3);font-variant-numeric:tabular-nums}
+.sg-batch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-state-business-tertiary);border:.5px solid color-mix(in srgb,var(--sg-ac) 26%,transparent);font-size:12px}
 .sg-batch-count{flex:1 1 auto;font-weight:500}
-.sg-select{height:28px;max-width:190px;min-width:0;padding:0 24px 0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 6px center/12px 12px;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer;appearance:none}
-.sg-list{display:flex;flex-direction:column;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);overflow:hidden;min-width:0}
-.sg-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:.5px solid var(--dsw-alias-border-l1);cursor:pointer;min-width:0;transition:background-color .12s}
+.sg-select{height:28px;max-width:190px;min-width:0;padding:0 24px 0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--sg-rs);background:var(--sg-mp) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 6px center/12px 12px;color:var(--sg-t1);font:inherit;font-size:12px;cursor:pointer;appearance:none}
+.sg-list{display:flex;flex-direction:column;border:.5px solid var(--sg-b2);border-radius:var(--sg-rx);background:var(--sg-cf);overflow:hidden;min-width:0}
+.sg-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:.5px solid var(--sg-b1);cursor:pointer;min-width:0;transition:background-color .12s}
 .sg-row:first-child{border-top:0}
 .sg-row[draggable=true]{cursor:grab}
-@media (hover:hover){.sg-row:hover{background:var(--dsw-alias-interactive-bg-hover)}}
-.sg-row[data-selected=true]{background:var(--dsw-specific-sidebar-nav-item-active)}
-.sg-lead{display:inline-flex;align-items:center;justify-content:center;width:16px;flex:none;color:var(--dsw-alias-label-tertiary)}
-.sg-lead[data-pinned=true]{color:var(--dsw-alias-label-primary)}
+@media (hover:hover){.sg-row:hover{background:var(--sg-hv)}}
+.sg-row[data-selected=true]{background:var(--sg-act)}
+.sg-lead{display:inline-flex;align-items:center;justify-content:center;width:16px;flex:none;color:var(--sg-t3)}
+.sg-lead[data-pinned=true]{color:var(--sg-t1)}
 .sg-row-body{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
 .sg-row-top{display:flex;align-items:center;gap:6px;min-width:0}
 .sg-rtitle{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;line-height:20px;font-weight:500}
-.sg-rtitle.sg-missing{color:var(--dsw-alias-label-tertiary);font-weight:400}
-.sg-row-sub{display:flex;align-items:center;gap:6px;min-width:0;font-size:11.5px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.sg-rtitle.sg-missing{color:var(--sg-t3);font-weight:400}
+.sg-row-sub{display:flex;align-items:center;gap:6px;min-width:0;font-size:11.5px;line-height:16px;color:var(--sg-t3)}
 .sg-row-end{display:flex;align-items:center;gap:4px;flex:none}
 .sg-ractions{display:flex;align-items:center;gap:4px;flex:none}
-.sg-danger-text{color:var(--dsw-alias-state-error-primary)}
+.sg-danger-text{color:var(--sg-er)}
 .sg-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
-.sg-sp{display:flex;flex-direction:column;gap:8px;padding:12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);animation:sg-in .14s ease}
+.sg-sp{display:flex;flex-direction:column;gap:8px;padding:12px;border:.5px solid var(--sg-b2);border-radius:var(--sg-rx);background:var(--sg-cf);animation:sg-in .14s ease}
 @keyframes sg-in{from{opacity:0;transform:translateY(-3px)}}
 .sg-sp-results{display:flex;flex-direction:column;gap:2px;max-height:260px;overflow-y:auto;scrollbar-width:thin}
-.sg-result{display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 8px 0 10px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
-.sg-result[aria-selected=true]{background:var(--dsw-alias-interactive-bg-hover)}
-.sg-result-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.sg-result-title mark{background:none;color:var(--dsw-alias-label-primary);font-weight:500}
-.sg-result-title.sg-plain{color:var(--dsw-alias-label-primary)}
-.sg-result-meta{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}
-.sg-result-add{display:inline-flex;flex:none;color:var(--dsw-alias-label-tertiary);opacity:0;transition:opacity .12s}
+.sg-result{display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 8px 0 10px;border:0;border-radius:var(--sg-rs);background:transparent;color:var(--sg-t1);font:inherit;text-align:left;cursor:pointer}
+.sg-result[aria-selected=true]{background:var(--sg-hv)}
+.sg-result-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;color:var(--sg-t2)}
+.sg-result-title mark{background:none;color:var(--sg-t1);font-weight:500}
+.sg-result-title.sg-plain{color:var(--sg-t1)}
+.sg-result-meta{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--sg-t3)}
+.sg-result-add{display:inline-flex;flex:none;color:var(--sg-t3);opacity:0;transition:opacity .12s}
 .sg-result[aria-selected=true] .sg-result-add{opacity:1}
-.sg-spfoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.sg-hint{display:flex;gap:10px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);white-space:nowrap;overflow:hidden}
-.sg-hint kbd{display:inline-block;min-width:16px;margin-right:4px;padding:0 3px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xs,4px);font:inherit;font-size:10px;line-height:14px;text-align:center;color:var(--dsw-alias-label-secondary)}
-.sg-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:48px 20px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:14px}
+.sg-spfoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:.5px solid var(--sg-b1)}
+.sg-hint{display:flex;gap:10px;font-size:11px;line-height:16px;color:var(--sg-t3);white-space:nowrap;overflow:hidden}
+.sg-hint kbd{display:inline-block;min-width:16px;margin-right:4px;padding:0 3px;border:.5px solid var(--sg-b2);border-radius:var(--dsw-radius-xs,4px);font:inherit;font-size:10px;line-height:14px;text-align:center;color:var(--sg-t2)}
+.sg-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:48px 20px;text-align:center;color:var(--sg-t3);font-size:14px}
 .sg-empty p{margin:0}
-.sg-dropzone{display:flex;align-items:center;justify-content:center;gap:6px;padding:10px 12px;border:.5px dashed var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-md,10px);color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;transition:border-color .12s,background-color .12s,color .12s}
-.sg-dropzone.sg-dropping{border-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.sg-dropzone{display:flex;align-items:center;justify-content:center;gap:6px;padding:10px 12px;border:.5px dashed var(--dsw-alias-border-l3,var(--sg-b2));border-radius:var(--dsw-radius-md,10px);color:var(--sg-t3);font-size:12px;line-height:18px;transition:border-color .12s,background-color .12s,color .12s}
+.sg-dropzone.sg-dropping{border-color:var(--sg-ring);background:var(--sg-hv);color:var(--sg-t1)}
 @container (max-width:560px){.sg-row{flex-wrap:wrap;align-items:flex-start;row-gap:8px}.sg-row-body{flex:1 1 calc(100% - 36px)}.sg-row-end{width:100%;justify-content:flex-end;flex-wrap:wrap;gap:6px}.sg-ractions{width:100%;justify-content:flex-end;padding-top:4px}.sg-select{max-width:none;flex:1 1 120px}}
 .sg-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 @media (hover:none){.sg-hint{display:none}}
@@ -351,66 +362,68 @@ window.__ModuleLoader__.load({
 
     const SIDEBAR_CSS = `
 .sgs-host:only-child{display:none}
-.sgs-root{margin-bottom:10px;padding-bottom:8px;border-bottom:.5px solid var(--dsw-alias-border-l1,transparent)}
+.sgs-root{margin-bottom:10px;padding-bottom:8px;border-bottom:.5px solid var(--sg-b1,transparent)}
 .sgs-root>*+*,.sgs-folder>*+*{margin-top:2px}
-.sgs-folder{border-radius:var(--dsw-radius-md,8px);transition:box-shadow .12s var(--ds-ease-in-out,ease)}
-.sgs-folder.sgs-dropping{box-shadow:inset 0 0 0 1.5px var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary))}
-.sgs-row{position:relative;display:flex;align-items:center;height:32px;border-radius:var(--dsw-radius-md,8px);border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background-clip:padding-box;box-sizing:border-box;padding:0 8px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));cursor:pointer;user-select:none;-webkit-user-select:none;color:var(--dsw-alias-label-primary);outline:none}
-.sgs-row:focus-visible{box-shadow:inset 0 0 0 1.5px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
-.sgs-row.sgs-selected{background-color:var(--dsw-alias-interactive-bg-hover)}
-.sgs-row.sgs-bulk-selected{background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,var(--dsw-alias-interactive-bg-hover));box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary)}
-.sgs-bulk{display:flex;align-items:center;gap:4px;height:32px;border-radius:var(--dsw-radius-md,8px);border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background-clip:padding-box;box-sizing:border-box;padding:0 6px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));background-color:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.sgs-folder{border-radius:var(--sg-rm);transition:box-shadow .12s var(--ds-ease-in-out,ease)}
+.sgs-folder.sgs-dropping{box-shadow:inset 0 0 0 1.5px var(--sg-ac)}
+.sgs-row,.sgs-bulk{position:relative;display:flex;align-items:center;height:32px;border-radius:var(--sg-rm);border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background-clip:padding-box;box-sizing:border-box}
+.sgs-row{padding:0 8px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));cursor:pointer;user-select:none;-webkit-user-select:none;color:var(--sg-t1);outline:none}
+.sgs-row:focus-visible{box-shadow:inset 0 0 0 1.5px var(--sg-ring)}
+.sgs-row.sgs-selected{background-color:var(--sg-hv)}
+.sgs-row.sgs-bulk-selected{background-color:color-mix(in srgb,var(--sg-ac) 10%,var(--sg-hv));box-shadow:inset 2px 0 0 var(--sg-ac)}
+.sgs-bulk{gap:4px;padding:0 6px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));background-color:var(--sg-mp);color:var(--sg-t2);font-size:12px;line-height:18px}
 .sgs-bulk-count{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;font-variant-numeric:tabular-nums}
 .sgs-bulk-actions{flex:none;display:inline-flex;align-items:center;gap:2px}
-@media (hover:hover){.sgs-row:hover{background-color:var(--dsw-alias-interactive-bg-hover)}}
-.sgs-slot{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:var(--dsw-alias-label-tertiary)}
-.sgs-folder-icon.sgs-active{color:var(--dsw-alias-state-business-primary)}
+@media (hover:hover){.sgs-row:hover{background-color:var(--sg-hv)}}
+.sgs-slot{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:var(--sg-t3)}
+.sgs-folder-icon.sgs-active{color:var(--sg-ac)}
 .sgs-chev{display:none;align-items:center}
 @media (hover:hover){.sgs-head:hover .sgs-chev{display:inline-flex}.sgs-head:hover .sgs-glyph{display:none}}
 .sgs-glyph{display:inline-flex}
 .sgs-title{flex:1;min-width:0;margin:0 6px 0 var(--dsh-sidebar-label-gap,6px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px}
-.sgs-member .sgs-title{color:var(--dsw-alias-label-primary)}
+.sgs-member .sgs-title{color:var(--sg-t1)}
 .sgs-rest{flex:none;display:inline-flex;align-items:center;gap:4px}
-.sgs-time,.sgs-count{font-size:10px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.sgs-time,.sgs-count{font-size:10px;line-height:16px;color:var(--sg-t3)}
+.sgs-pending{color:var(--sg-wn);font-weight:500}
 .sgs-count{font-size:12px;line-height:20px}
-.sgs-pinmark{display:inline-flex;color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary))}
+.sgs-pinmark{display:inline-flex;color:var(--dsw-alias-label-caption,var(--sg-t3))}
 .sgs-actions{flex:none;display:none;align-items:center;gap:2px;margin-right:-4px}
 @media (hover:hover){.sgs-row:hover .sgs-actions,.sgs-row:focus-within .sgs-actions{display:inline-flex}.sgs-row:hover .sgs-rest,.sgs-row:focus-within .sgs-rest{display:none}}
 @media (hover:none){.sgs-row .sgs-actions{display:inline-flex}.sgs-row .sgs-rest{display:none}}
-.sgs-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.sgs-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--sg-t3);cursor:pointer}
 .sgs-btn:disabled{opacity:.4;cursor:default}
-.sgs-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.sgs-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--sg-ring);outline-offset:1px}
 @media (pointer:coarse){.sgs-row{min-height:38px;height:auto;padding-block:4px}.sgs-btn{width:30px;height:30px}.sgs-rename{font-size:16px}}
-@media (hover:hover){.sgs-btn:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.sgs-btn.sgs-danger:hover{color:var(--dsw-alias-state-error-primary)}}
-.sgs-btn[aria-pressed=true]{color:var(--dsw-alias-label-primary)}
-.sgs-running{width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));animation:sgs-pulse 1.4s ease-in-out infinite}
+@media (hover:hover){.sgs-btn:hover{color:var(--sg-t1);background:var(--sg-hv)}.sgs-btn.sgs-danger:hover{color:var(--sg-er)}}
+.sgs-btn[aria-pressed=true]{color:var(--sg-t1)}
+.sgs-running{width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--sg-ac);animation:sgs-pulse 1.4s ease-in-out infinite}
 @keyframes sgs-pulse{50%{opacity:.35}}
-.sgs-rename{flex:1;min-width:0;height:24px;margin:0 0 0 var(--dsh-sidebar-label-gap,6px);padding:0 6px;border:.5px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:20px;outline:none}
-.sgs-hint{height:28px;padding-inline-start:calc(var(--dsh-sidebar-row-padding,12px) + 16px + var(--dsh-sidebar-label-gap,6px));font-size:12px;line-height:28px;color:var(--dsw-alias-label-tertiary)}
-.sgs-dropnew{border:.5px dashed var(--dsw-alias-border-l4,var(--dsw-alias-border-l2));color:var(--dsw-alias-label-tertiary)}
+.sgs-rename{flex:1;min-width:0;height:24px;margin:0 0 0 var(--dsh-sidebar-label-gap,6px);padding:0 6px;border:.5px solid var(--sg-ring);border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-base);color:var(--sg-t1);font:inherit;font-size:14px;line-height:20px;outline:none}
+.sgs-hint{height:28px;padding-inline-start:calc(var(--dsh-sidebar-row-padding,12px) + 16px + var(--dsh-sidebar-label-gap,6px));font-size:12px;line-height:28px;color:var(--sg-t3)}
+.sgs-dropnew{border:.5px dashed var(--dsw-alias-border-l4,var(--sg-b2));color:var(--sg-t3)}
 .sgs-dropnew .sgs-title{color:inherit;font-size:13px}
-.sgs-dropnew.sgs-dropping{border-color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
+.sgs-dropnew.sgs-dropping{border-color:var(--sg-ac);color:var(--sg-t1);background:var(--sg-hv)}
 [data-sidebar-list-area] [data-row-key^="session:"]::after{flex:0 1 auto;max-width:40%;margin-inline:6px 2px;padding:0 6px;border-radius:999px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
 @media (prefers-reduced-motion:reduce){.sgs-running{animation:none}.sgs-folder{transition:none}}
 .sg-tv{display:flex;flex-direction:column}
 .sg-tv-row{min-width:0}
 .sg-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
 .sg-tv-summary{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
-.sg-tv-summary.is-err{color:var(--dsw-alias-state-error-primary)}
-.sg-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.sg-tv-summary.is-err{color:var(--sg-er)}
+.sg-tv-summary.is-stop{color:var(--sg-wn)}
 .sg-tv-body{display:flex;flex-direction:column;min-width:0}
-.sg-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
+.sg-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--sg-b1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
 .sg-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
 .sg-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}
 .sg-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}
-.sg-tv-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}
+.sg-tv-io-div{grid-column:1/-1;height:.5px;background:var(--sg-b2)}
 .sg-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
-.sg-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
-.sg-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
+.sg-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--sg-t2)}
+.sg-tv-io-text[data-error]{color:var(--sg-er)}
 `
 
     return {
-      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'contextMenus', 'layout'],
+      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'contextMenus', 'layout', 'uiSession', 'uiSession.sessionStatus'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'session-groups: en')
         ctx.effect(() => ctx.locale.register(NS, 'zh', ZH), 'session-groups: zh')
@@ -605,16 +618,31 @@ window.__ModuleLoader__.load({
           ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({ name: 'contextMenu.icon', key }, () => h(Icon, { size: 16 })))
         }
 
+        const PENDING_KEYS = { approval: 'pendingApproval', 'plan-review': 'pendingPlanReview', question: 'pendingQuestion' }
+        const pendingKindOf = status => {
+          const live = status?.pendingInteraction
+          return live && live.review === undefined && PENDING_KEYS[live.kind] ? live.kind : null
+        }
+        const pendingLabelOf = kind => (PENDING_KEYS[kind] ? t(PENDING_KEYS[kind]) : '')
+        const EMPTY_STATUS_MAP = new Map()
         const subscribeLocale = fn => ctx.locale.subscribe(fn)
         const getLocaleSnapshot = () => ctx.locale.getSnapshot()
         const subscribeSessionList = fn => ctx.sessions.list.subscribe(fn)
         const getSessionListSnapshot = () => ctx.sessions.list.getSnapshot()
+        const subscribeSessionStatus = fn => ctx.uiSession?.sessionStatus?.subscribe?.(fn) ?? (() => {})
+        const getSessionStatusSnapshot = () => ctx.uiSession?.sessionStatus?.getSnapshot?.() ?? EMPTY_STATUS_MAP
+        const subscribeSidebarSources = fn => {
+          const offList = subscribeSessionList(fn)
+          const offStatus = subscribeSessionStatus(fn)
+          return () => { offList(); offStatus() }
+        }
         const subscribePanelInfo = fn => ctx.layout.panelInfo.subscribe(fn)
         const getConversationActiveSnapshot = () => ctx.layout.panelInfo.getSnapshot().activePanelId == null
 
         const useLocale = () => React.useSyncExternalStore(subscribeLocale, getLocaleSnapshot)
         const useGroups = () => React.useSyncExternalStore(store.subscribe, store.getSnapshot)
         const useSessions = () => React.useSyncExternalStore(subscribeSessionList, getSessionListSnapshot)
+        const useSessionStatuses = () => React.useSyncExternalStore(subscribeSessionStatus, getSessionStatusSnapshot)
         const useSidebarSessions = (groups, showCurrent) => {
           const tracked = React.useMemo(() => {
             const ids = []
@@ -632,6 +660,7 @@ window.__ModuleLoader__.load({
           const getSnapshot = React.useCallback(() => {
             const raw = ctx.sessions.list.getSnapshot()
             const rawById = raw?.byId ?? {}
+            const statuses = getSessionStatusSnapshot()
             const prev = cacheRef.current
             let currentId
             if (showCurrent) {
@@ -652,11 +681,15 @@ window.__ModuleLoader__.load({
                 if (prevEntry !== undefined) changed = true
                 continue
               }
+              const st = statuses.get(id)
+              const running = Boolean(st?.running ?? s.running)
+              const pendingKind = pendingKindOf(st)
               if (
                 prevEntry
                 && prevEntry.displayTitle === s.displayTitle
                 && prevEntry.title === s.title
-                && prevEntry.running === s.running
+                && prevEntry.running === running
+                && prevEntry.pendingKind === pendingKind
                 && prevEntry.updatedAt === s.updatedAt
                 && prevEntry.origin === s.origin
               ) {
@@ -667,7 +700,8 @@ window.__ModuleLoader__.load({
                   id: s.id,
                   displayTitle: s.displayTitle,
                   title: s.title,
-                  running: s.running,
+                  running,
+                  pendingKind,
                   updatedAt: s.updatedAt,
                   origin: s.origin,
                 }
@@ -678,7 +712,7 @@ window.__ModuleLoader__.load({
             cacheRef.current = next
             return next
           }, [tracked, showCurrent])
-          return React.useSyncExternalStore(subscribeSessionList, getSnapshot)
+          return React.useSyncExternalStore(subscribeSidebarSources, getSnapshot)
         }
 
         const MEMBER_MIME = 'application/x-dsh-session-group-member'
@@ -843,10 +877,11 @@ window.__ModuleLoader__.load({
               h(Button, { size: 'sm', variant: 'ghost', onClick: onClose }, t('done'))))
         }
 
-        function RailGroupItem({ group, index, groups, list, selected, onSelect }) {
+        function RailGroupItem({ group, index, groups, list, statuses, selected, onSelect }) {
           const [over, setOver] = React.useState(false)
           const depth = React.useRef(0)
-          const runningCount = group.sessionIds.filter(id => list.byId[id]?.running).length
+          const waitingCount = group.sessionIds.filter(id => Boolean(pendingKindOf(statuses.get(id)))).length
+          const runningCount = group.sessionIds.filter(id => Boolean(statuses.get(id)?.running ?? list.byId[id]?.running)).length
           const accepts = e => hasType(e, GROUP_MIME) || hasType(e, 'text/plain')
           const dropProps = {
             onDragEnter: e => { if (!accepts(e)) return; e.preventDefault(); depth.current += 1; setOver(true) },
@@ -872,6 +907,7 @@ window.__ModuleLoader__.load({
             },
           }
           const meta = [
+            waitingCount ? tf('waitingBadge', { n: waitingCount }) : null,
             group.pinned.length ? tf('pinnedBadge', { n: group.pinned.length }) : null,
             runningCount ? tf('runningBadge', { n: runningCount }) : null,
           ].filter(Boolean).join(' · ')
@@ -890,17 +926,19 @@ window.__ModuleLoader__.load({
           h('span', { className: 'sg-rail-top' },
             h('span', { className: 'sg-rail-icon' }, h(selected ? IconFolderOpenRegular : IconFolderCloseRegular, { size: 15 })),
             h('span', { className: 'sg-rail-name' }, group.name),
-            runningCount > 0 ? h(StateDot, { state: 'ongoing', size: 10 }) : null,
+            waitingCount > 0 ? h(StateDot, { state: 'warning', size: 10 }) : runningCount > 0 ? h(StateDot, { state: 'ongoing', size: 10 }) : null,
             h('span', { className: 'sg-rail-count' }, group.sessionIds.length)),
           meta ? h('span', { className: 'sg-rail-meta' }, meta) : null)
         }
 
-        function MemberRow({ id, summary, group, groups, pinned, locale }) {
+        function MemberRow({ id, summary, status, group, groups, pinned, locale }) {
           const title = summary?.displayTitle || summary?.title
           const open = () => { if (summary) ctx.uiWorkspace.openSession(id) }
           const stop = fn => e => { e.stopPropagation(); fn() }
           const otherGroups = groups.filter(g => g.id !== group.id)
           const dir = dirName(summary?.cwd)
+          const pendingKind = pendingKindOf(status)
+          const running = Boolean(status?.running ?? summary?.running)
           return h('div', {
             className: 'sg-row', role: 'button', tabIndex: 0, title: title ?? id,
             draggable: Boolean(summary),
@@ -912,12 +950,15 @@ window.__ModuleLoader__.load({
             onKeyDown: e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open() } },
           },
           h('span', { className: 'sg-lead', 'data-pinned': pinned || undefined },
-            summary?.running
-              ? h(StateDot, { state: 'ongoing', size: 11 })
-              : pinned ? h(IconPinFillRegular, { size: 13 }) : null),
+            pendingKind
+              ? h(StateDot, { state: 'warning', size: 11 })
+              : running
+                ? h(StateDot, { state: 'ongoing', size: 11 })
+                : pinned ? h(IconPinFillRegular, { size: 13 }) : null),
           h('div', { className: 'sg-row-body' },
             h('div', { className: 'sg-row-top' },
               h('span', { className: `sg-rtitle${summary ? '' : ' sg-missing'}` }, title ?? `${t('unknownSession')} · ${id.slice(0, 8)}`),
+              pendingKind ? h(Tag, { tone: 'warning' }, pendingLabelOf(pendingKind)) : null,
               dir ? h(Tag, { tone: 'quiet' }, dir) : null),
             summary?.updatedAt ? h('div', { className: 'sg-row-sub' }, relativeTime(summary.updatedAt, locale)) : null),
           h('div', { className: 'sg-ractions', onClick: e => e.stopPropagation() },
@@ -950,7 +991,7 @@ window.__ModuleLoader__.load({
             })))
         }
 
-        function GroupWorkspace({ group, index, groups, list, locale, view }) {
+        function GroupWorkspace({ group, index, groups, list, statuses, locale, view }) {
           const [picking, setPicking] = React.useState(false)
           const [query, setQuery] = React.useState('')
           const [filter, setFilter] = React.useState('all')
@@ -959,21 +1000,25 @@ window.__ModuleLoader__.load({
           const editing = view.editing === `page:${group.id}`
           const members = React.useMemo(() => orderedMembers(group, list.byId), [group, list.byId])
           const pinnedSet = React.useMemo(() => new Set(group.pinned), [group.pinned])
-          const runningCount = members.filter(id => list.byId[id]?.running).length
+          const waitingCount = members.filter(id => Boolean(pendingKindOf(statuses.get(id)))).length
+          const runningCount = members.filter(id => Boolean(statuses.get(id)?.running ?? list.byId[id]?.running)).length
 
           const q = query.trim().toLowerCase()
           const filtered = React.useMemo(() => members.filter(id => {
             const s = list.byId[id]
+            const st = statuses.get(id)
             if (filter === 'pinned' && !pinnedSet.has(id)) return false
-            if (filter === 'running' && !s?.running) return false
+            if (filter === 'waiting' && !pendingKindOf(st)) return false
+            if (filter === 'running' && !(st?.running ?? s?.running)) return false
             if (!q) return true
             const hay = `${s?.displayTitle ?? ''} ${s?.title ?? ''} ${dirName(s?.cwd)} ${id}`.toLowerCase()
             return hay.includes(q)
-          }), [members, list.byId, pinnedSet, filter, q])
+          }), [members, list.byId, statuses, pinnedSet, filter, q])
 
           const hasFilters = Boolean(q) || filter !== 'all'
           const filterChips = [
             ['all', t('filterAll'), members.length],
+            ...(waitingCount ? [['waiting', t('filterWaiting'), waitingCount]] : []),
             ...(group.pinned.length ? [['pinned', t('filterPinned'), group.pinned.length]] : []),
             ...(runningCount ? [['running', t('filterRunning'), runningCount]] : []),
           ]
@@ -987,6 +1032,7 @@ window.__ModuleLoader__.load({
                     : h('h2', { onDoubleClick: () => store.setView({ editing: `page:${group.id}` }) }, group.name),
                   h('div', { className: 'sg-pills' },
                     h(Tag, { tone: 'neutral' }, countLabel(members.length)),
+                    waitingCount ? h(Tag, { tone: 'warning' }, tf('waitingBadge', { n: waitingCount })) : null,
                     group.pinned.length ? h(Tag, { tone: 'outline' }, tf('pinnedBadge', { n: group.pinned.length })) : null,
                     runningCount ? h(Tag, { tone: 'info' }, tf('runningBadge', { n: runningCount })) : null)),
                 h('div', { className: 'sg-hero-actions' },
@@ -1052,7 +1098,7 @@ window.__ModuleLoader__.load({
                   hasFilters ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setQuery(''); setFilter('all') } }, t('resetFilters')) : null)
                 : h('div', { className: 'sg-list' },
                   filtered.map(id => h(MemberRow, {
-                    key: id, id, summary: list.byId[id], group, groups, pinned: pinnedSet.has(id), locale,
+                    key: id, id, summary: list.byId[id], status: statuses.get(id), group, groups, pinned: pinnedSet.has(id), locale,
                   }))))
         }
 
@@ -1091,7 +1137,7 @@ window.__ModuleLoader__.load({
           return { ids, set, toggle, clear, selectAll }
         }
 
-        function UngroupedWorkspace({ sessions, groups, locale, onCreateWith }) {
+        function UngroupedWorkspace({ sessions, groups, statuses, locale, onCreateWith }) {
           const [query, setQuery] = React.useState('')
           const [targetGroup, setTargetGroup] = React.useState(groups[0]?.id ?? '')
           const [busy, setBusy] = React.useState(false)
@@ -1191,8 +1237,16 @@ window.__ModuleLoader__.load({
                     })),
                     h('div', { className: 'sg-row-body' },
                       h('div', { className: 'sg-row-top' },
-                        s.running ? h(StateDot, { state: 'ongoing', size: 10 }) : null,
-                        h('span', { className: 'sg-rtitle' }, title),
+                        (() => {
+                          const pendingKind = pendingKindOf(statuses.get(s.id))
+                          const running = Boolean(statuses.get(s.id)?.running ?? s.running)
+                          return h(React.Fragment, null,
+                            pendingKind
+                              ? h(StateDot, { state: 'warning', size: 10 })
+                              : running ? h(StateDot, { state: 'ongoing', size: 10 }) : null,
+                            h('span', { className: 'sg-rtitle' }, title),
+                            pendingKind ? h(Tag, { tone: 'warning' }, pendingLabelOf(pendingKind)) : null)
+                        })(),
                         dir ? h(Tag, { tone: 'quiet' }, dir) : null),
                       s.updatedAt ? h('div', { className: 'sg-row-sub' }, relativeTime(s.updatedAt, locale)) : null),
                     h('div', { className: 'sg-ractions', onClick: e => e.stopPropagation() },
@@ -1218,6 +1272,7 @@ window.__ModuleLoader__.load({
           const loc = useLocale()
           const { groups, status } = useGroups()
           const list = useSessions()
+          const statuses = useSessionStatuses()
           const view = store.view()
           const dragging = useDocumentDragging()
 
@@ -1287,7 +1342,7 @@ window.__ModuleLoader__.load({
                     groups.length === 0
                       ? h('p', { className: 'sg-note', style: { padding: '6px 8px' } }, t('empty'))
                       : groups.map((group, index) => h(RailGroupItem, {
-                        key: group.id, group, index, groups, list,
+                        key: group.id, group, index, groups, list, statuses,
                         selected: activeKey === group.id,
                         onSelect: () => store.setView({ selected: group.id, editing: null }),
                       })),
@@ -1308,14 +1363,14 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'sg-rail-count' }, ungrouped.length)))),
 
                   selectedGroup
-                    ? h(GroupWorkspace, { group: selectedGroup, index: selectedIndex, groups, list, locale: loc.active, view })
+                    ? h(GroupWorkspace, { group: selectedGroup, index: selectedIndex, groups, list, statuses, locale: loc.active, view })
                     : groups.length === 0 && ungrouped.length === 0
                       ? h('div', { className: 'sg-empty' },
                         h(IconGroups, { size: 26 }),
                         h('p', null, t('empty')),
                         h('p', { className: 'sg-note' }, t('emptyHint')),
                         h(Button, { size: 'sm', variant: 'primary', icon: h(IconPlusOutlineRegular, { size: 14 }), onClick: () => void create() }, t('newGroup')))
-                      : h(UngroupedWorkspace, { sessions: ungrouped, groups, locale: loc.active, onCreateWith: create }))))
+                      : h(UngroupedWorkspace, { sessions: ungrouped, groups, statuses, locale: loc.active, onCreateWith: create }))))
         }
 
         const useConversationActive = () => React.useSyncExternalStore(
@@ -1432,10 +1487,15 @@ window.__ModuleLoader__.load({
               ctx.contextMenus.open({ kind: 'session', value: { sessionId: id, displayTitle: summary.title ?? '' } }, { x: e.clientX, y: e.clientY })
             },
           },
-          h('span', { className: 'sgs-slot' }, summary.running ? h('span', { className: 'sgs-running', 'aria-hidden': true }) : null),
+          h('span', { className: 'sgs-slot' },
+            summary.pendingKind
+              ? h(StateDot, { state: 'warning', size: 8 })
+              : summary.running ? h('span', { className: 'sgs-running', 'aria-hidden': true }) : null),
           h('span', { className: 'sgs-title' }, title),
           h('span', { className: 'sgs-rest' },
-            h('span', { className: 'sgs-time' }, relativeTime(summary.updatedAt, locale)),
+            summary.pendingKind
+              ? h('span', { className: 'sgs-time sgs-pending' }, pendingLabelOf(summary.pendingKind))
+              : h('span', { className: 'sgs-time' }, relativeTime(summary.updatedAt, locale)),
             pinned ? h('span', { className: 'sgs-pinmark', title: t('unpin') }, h(IconPinFillRegular, { size: 12 })) : null),
           h('span', { className: 'sgs-actions' },
             h('button', {
@@ -1464,6 +1524,7 @@ window.__ModuleLoader__.load({
             .filter(id => byId[id] && byId[id].origin !== 'subagent')
           const pinned = new Set(group.pinned)
           const containsCurrent = currentId !== undefined && group.sessionIds.includes(currentId)
+          const waitingCount = members.filter(id => Boolean(byId[id]?.pendingKind)).length
           const accepts = e => hasType(e, GROUP_MIME) || hasType(e, 'text/plain')
           const dropProps = {
             onDragEnter: e => { if (!accepts(e)) return; e.preventDefault(); depth.current += 1; setOver(true) },
@@ -1513,7 +1574,9 @@ window.__ModuleLoader__.load({
             editing
               ? h(GroupName, { group, className: 'sgs-rename' })
               : h('span', { className: 'sgs-title sgs-gname' }, group.name),
-            editing ? null : h('span', { className: 'sgs-rest' }, h('span', { className: 'sgs-count' }, members.length)),
+            editing ? null : h('span', { className: 'sgs-rest' },
+              collapsed && waitingCount > 0 ? h(StateDot, { state: 'warning', size: 8 }) : null,
+              h('span', { className: 'sgs-count' }, members.length)),
             editing ? null : h('span', { className: 'sgs-actions' },
               h('button', {
                 type: 'button', className: 'sgs-btn', title: t('rename'), 'aria-label': t('rename'),
