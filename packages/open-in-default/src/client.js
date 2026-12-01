@@ -183,11 +183,12 @@ window.__ModuleLoader__.load({
           appsRequested = true
           try {
             const res = await fetch(APPS_ROUTE, { headers: { accept: 'application/json' }, signal: controller.signal })
-            if (!res.ok) { update({ apps: [] }); return }
+            if (!res.ok) { appsRequested = false; update({ apps: [] }); return }
             const body = await res.json().catch(() => null)
             const apps = Array.isArray(body?.apps) ? body.apps.filter(id => typeof id === 'string') : []
             if (alive) update({ apps })
           } catch {
+            appsRequested = false
             if (alive) update({ apps: [] })
           }
         }
@@ -226,10 +227,15 @@ window.__ModuleLoader__.load({
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ app: appId, path }),
             })
-            if (!res.ok) throw new Error(`HTTP ${res.status}`)
-          } catch {
+            if (!res.ok) {
+              const body = await res.json().catch(() => null)
+              throw new Error(body?.message || `HTTP ${res.status}`)
+            }
+          } catch (error) {
             const lang = ctx.locale.getSnapshot().active
-            notify(tf('openFailed', { app: resolveAppName(appId, lang) }), false)
+            const base = tf('openFailed', { app: resolveAppName(appId, lang) })
+            const detail = error?.message ? String(error.message) : ''
+            notify(detail ? `${base}: ${detail}` : base, false)
           } finally {
             if (alive) update({ busy: false })
           }
@@ -266,6 +272,7 @@ window.__ModuleLoader__.load({
 
           React.useEffect(() => {
             if (!menuRect) return undefined
+            menuRef.current?.querySelector('[role=menuitemradio]:not(:disabled)')?.focus?.()
             const onDown = e => {
               if (menuRef.current?.contains(e.target) || anchorRef.current?.contains(e.target)) return
               setMenuRect(null)
