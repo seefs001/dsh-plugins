@@ -46,6 +46,8 @@ window.__ModuleLoader__.load({
       chipMissing: 'Provider "{provider}" is unavailable; falling back to the session model.',
       chipPrompt: 'Review prompt: {mode}',
       chipOpenLog: 'Click to inspect this session\'s reviews.',
+      chipCount: '{denied} of {total} reviews blocked (denied or failed)',
+      chipCountAll: '{total} reviews, all allowed',
       logTitle: 'Auto reviews in this session',
       logSummary: '{allow} allowed · {deny} denied · {fail} failed',
       logSettings: 'Review settings',
@@ -105,6 +107,8 @@ window.__ModuleLoader__.load({
       chipMissing: 'Provider「{provider}」不可用，已回退到会话模型。',
       chipPrompt: '审查提示词：{mode}',
       chipOpenLog: '点击查看本会话的审查记录。',
+      chipCount: '{total} 次审查中拦截 {denied} 次（拒绝或失败）',
+      chipCountAll: '{total} 次审查，全部放行',
       logTitle: '本会话的自动审查',
       logSummary: '放行 {allow} · 拒绝 {deny} · 失败 {fail}',
       logSettings: '审查设置',
@@ -180,7 +184,10 @@ window.__ModuleLoader__.load({
 .arm-chip{display:inline-flex;align-items:center;gap:5px;max-width:220px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:default;user-select:none}
 button.arm-chip{background:transparent;font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background-color .15s,color .15s}
 button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.arm-chip b{font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis}
+.arm-chip b{min-width:0;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis}
+.arm-chip-count{flex:none}
+@media (max-width:768px){.arm-chip{max-width:120px}.arm-chip-prefix{display:none}}
+@container (max-width:460px){.arm-chip{max-width:120px}.arm-chip-prefix{display:none}}
 .arm-chip.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .arm-chip.warn b{color:inherit}
 .arm-chip-count{min-width:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-module-platform);font-size:11px;line-height:16px;text-align:center}
@@ -517,17 +524,19 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
           const lines = [provider === '' ? t('chipTitleSession') : t('chipTitle', { model: `${group?.name ?? provider} / ${found?.name ?? model}${reasoningEffort ? ` (${reasoningEffort})` : ''}` })]
           if (missing) lines.push(t('chipMissing', { provider }))
           if (promptMode !== 'default') lines.push(t('chipPrompt', { mode: t(promptMode === 'append' ? 'modeAppend' : 'modeReplace') }))
-          lines.push(t('chipOpenLog'))
           const total = log.entries.length
           const denied = log.entries.filter(e => e.status !== 'ok' || e.decision === 'deny').length
+          const countLabel = total === 0 ? '' : denied > 0 ? t('chipCount', { denied, total }) : t('chipCountAll', { total })
+          if (countLabel) lines.push(countLabel)
+          lines.push(t('chipOpenLog'))
           return h(React.Fragment, null,
             h('button', {
               ref: anchor, type: 'button', onClick: () => setOpen(!open), 'aria-expanded': open, 'aria-haspopup': 'dialog',
               className: missing ? 'arm-chip warn' : 'arm-chip', title: lines.join('\n'), 'aria-label': lines.join(' '),
             },
-              h('span', null, t('chipPrefix')),
+              h('span', { className: 'arm-chip-prefix' }, t('chipPrefix')),
               h('b', null, name),
-              total === 0 ? null : h('span', { className: denied > 0 ? 'arm-chip-count err' : 'arm-chip-count' }, denied > 0 ? `${denied}/${total}` : String(total))),
+              total === 0 ? null : h('span', { className: denied > 0 ? 'arm-chip-count err' : 'arm-chip-count', title: countLabel }, denied > 0 ? `${denied}/${total}` : String(total))),
             open ? h(ReviewPanel, { anchor, log, sessionId, onClose: close, Portal }) : null)
         }
 
