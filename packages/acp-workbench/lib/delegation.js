@@ -464,18 +464,28 @@ export class DelegationHub {
     const token = this.issueToken(dshSessionId, session?.providerId ?? '')
     const supportsHttp = session.capabilities?.mcpCapabilities?.http === true
     const caller = this.ctx.agents?.get?.(dshSessionId)
-    const forwarded = this.forwardedServerNames(caller, session?.providerId)
     const entries = [this.mcpEntry(MCP_SERVER_NAME, delegationUrl, token, supportsHttp)]
-    if (!forwarded.length) return entries
     const resolvedAdapter = adapter ?? resolveAdapter({
       providerId: session?.providerId,
       capabilities: session?.capabilities,
     })
+    const resuming = Boolean(session?.remoteId)
     if (resolvedAdapter?.compactMcpBridge) {
-      const proxyUrl = this.endpointUrl(MCP_PROXY_SERVER_NAME)
-      if (proxyUrl) entries.push(this.mcpEntry(MCP_PROXY_SERVER_NAME, proxyUrl, token, supportsHttp))
+      const hadProxy = resuming && Array.isArray(session.injectedMcp)
+        ? session.injectedMcp.some(item => item?.name === MCP_PROXY_SERVER_NAME)
+        : null
+      const needsProxy = hadProxy !== null
+        ? hadProxy
+        : this.forwardedServerNames(caller, session?.providerId).length > 0
+      if (needsProxy) {
+        const proxyUrl = this.endpointUrl(MCP_PROXY_SERVER_NAME)
+        if (proxyUrl) entries.push(this.mcpEntry(MCP_PROXY_SERVER_NAME, proxyUrl, token, supportsHttp))
+      }
       return entries
     }
+    const forwarded = resuming && Array.isArray(session.frozenForwardedMcpServers)
+      ? session.frozenForwardedMcpServers
+      : this.forwardedServerNames(caller, session?.providerId)
     for (const serverName of forwarded) {
       const serverUrl = this.endpointUrl(serverName)
       if (!serverUrl) continue

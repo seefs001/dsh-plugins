@@ -24,7 +24,7 @@ import {
   withBypassMode,
 } from './models.js'
 import { allocateSubagentName, extractToolImages, hasToolInput, isToolTerminal, makeCallId, mapPlanTodos, mapToolCall, mapToolResult } from './native-tools.js'
-import { booleanSelectValues, isInteractivePermission, resolveAdapter } from './adapters.js'
+import { booleanSelectValues, compactContextPolicy, isInteractivePermission, normalizeContextPolicy, resolveAdapter } from './adapters.js'
 
 function compactPreview(raw, max = 140) {
   if (typeof raw !== 'string') return ''
@@ -114,12 +114,6 @@ function tally(run, update, tools) {
 const NOWLEDGE_BUNDLE_PREFIX = 'Nowledge Mem Context Bundle for this DSH session.'
 const SKILL_CATALOG_REMINDER_RE = /<system-reminder>[\s\S]*?<available_skills>[\s\S]*?call the `skill` tool[\s\S]*?<\/system-reminder>/gu
 const AGENT_INSTRUCTION_HEADER_RE = /^(?:Instructions from|Additional instructions from|Updated instructions from|Instructions removed):\s*(.+)$/gmu
-const DEFAULT_CONTEXT_POLICY = Object.freeze({
-  agentInstructions: true,
-  timeContext: true,
-  nowledgeContext: true,
-  systemPromptAppend: false,
-})
 const MAX_CONTEXT_ITEMS = 32
 const MAX_EMBEDDED_RESOURCE_BYTES = 256 * 1024
 const TEXT_FILE_EXTS = new Set([
@@ -130,15 +124,6 @@ const TEXT_FILE_EXTS = new Set([
   '.r', '.dart', '.scala', '.ex', '.exs', '.erl', '.clj', '.hs', '.vue', '.svelte', '.astro', '.mdx', '.diff', '.patch',
 ])
 const HUMAN_SOURCE_KINDS = new Set(['user', 'retry'])
-
-function normalizeContextPolicy(raw) {
-  return {
-    agentInstructions: raw?.agentInstructions !== false,
-    timeContext: raw?.timeContext !== false,
-    nowledgeContext: raw?.nowledgeContext !== false,
-    systemPromptAppend: raw?.systemPromptAppend === true,
-  }
-}
 
 function inferTextMimeType(attachment) {
   const rawMime = typeof attachment?.mediaType === 'string' && attachment.mediaType.trim()
@@ -1714,11 +1699,22 @@ export class NativeAcp {
     if (entry && entry.turn === turn) this.finishedTurns.delete(sessionId)
   }
 
-  contextPolicyFor(routeOrProviderId) {
-    if (typeof routeOrProviderId !== 'string' || !routeOrProviderId) return { ...DEFAULT_CONTEXT_POLICY }
+  adapterForProvider(routeOrProviderId) {
+    if (typeof routeOrProviderId !== 'string' || !routeOrProviderId) return resolveAdapter({})
     const providerId = isRoute(routeOrProviderId) ? routeOrProviderId.slice(ACP_ROUTE_PREFIX.length) : routeOrProviderId
     const providerRecord = this.manager.store.providers.get(providerId)
-    return normalizeContextPolicy(providerRecord?.contextPolicy)
+    return resolveAdapter({
+      providerId,
+      command: providerRecord?.command,
+      capabilities: providerRecord?.advertised?.capabilities,
+    })
+  }
+
+  contextPolicyFor(routeOrProviderId) {
+    if (typeof routeOrProviderId !== 'string' || !routeOrProviderId) return normalizeContextPolicy(null)
+    const providerId = isRoute(routeOrProviderId) ? routeOrProviderId.slice(ACP_ROUTE_PREFIX.length) : routeOrProviderId
+    const providerRecord = this.manager.store.providers.get(providerId)
+    return normalizeContextPolicy(providerRecord?.contextPolicy, this.adapterForProvider(providerId))
   }
 
   noteSuppressedContext(sessionId, turn, items) {
@@ -2247,7 +2243,7 @@ export class NativeAcp {
       contextReport: !binding?.archived && report && report.remoteId === binding.remoteId ? { externalId: binding.id, at: report.at, window: report.window } : null,
       commandStamp: binding?.state === 'idle' && !binding.archived ? this.manager.commandReport(binding)?.stamp ?? null : null,
       noticeFeed: connectionNotices(binding, runtime),
-      providers: [...this.manager.store.providers.values()].map(p => ({ id: p.id, label: p.label, route: this.route(p.id), contextPolicy: normalizeContextPolicy(p.contextPolicy) })),
+      providers: [...this.manager.store.providers.values()].map(p => ({ id: p.id, label: p.label, route: this.route(p.id), contextPolicy: this.contextPolicyFor(p.id) })),
       sessions: sessions.map(s => {
         const providerRecord = this.manager.store.providers.get(s.providerId)
         const liveModel = this.ctx.agents.get(s.native.sessionId)?.model.current()?.model
@@ -2517,7 +2513,8 @@ export class NativeAcp {
     const { dshSessionId, route, patch } = op ?? {}
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Context policy patch must be an object')
     const providerRecord = this.provider(route)
-    const next = normalizeContextPolicy(providerRecord.contextPolicy)
+    const adapter = this.adapterForProvider(providerRecord.id)
+    const next = normalizeContextPolicy(providerRecord.contextPolicy, adapter)
     let touched = false
     for (const key of ['agentInstructions', 'timeContext', 'nowledgeContext', 'systemPromptAppend']) {
       if (patch[key] !== undefined) {
@@ -2527,11 +2524,7 @@ export class NativeAcp {
       }
     }
     if (!touched) throw new Error('Specify a context policy field to update')
-    const compact = {}
-    for (const key of ['agentInstructions', 'timeContext', 'nowledgeContext']) {
-      if (next[key] === false) compact[key] = false
-    }
-    if (next.systemPromptAppend === true) compact.systemPromptAppend = true
+    const compact = compactContextPolicy(next, adapter)
     const updated = { ...providerRecord }
     if (Object.keys(compact).length) updated.contextPolicy = compact
     else delete updated.contextPolicy
@@ -2783,11 +2776,11 @@ export class NativeAcp {
   }
 
   async input(session, messages, signal, messageIds, meta = {}) {
-    const policy = normalizeContextPolicy(meta.policy ?? this.contextPolicyFor(session?.native?.route))
     const adapter = resolveAdapter({
       providerId: session?.providerId,
       capabilities: session?.capabilities,
     })
+    const policy = normalizeContextPolicy(meta.policy ?? this.contextPolicyFor(session?.native?.route), adapter)
     const last = session.native.lastMessageId
     const previousIndex = last ? messages.findIndex(message => message.id === last) : -1
     const fresh = previousIndex < 0
@@ -2945,6 +2938,7 @@ export class NativeAcp {
       if (message.role === 'user') {
         const kind = message.source?.kind
         if (kind === 'time-context') continue
+        if (!fresh && kind === 'agent-instructions') continue
         if (kind === 'nowledge-context' && (currentKinds.has('nowledge-context') || i !== lastNowledgeHistoryIndex)) continue
       }
       const formatted = messageText(message, policy, adapter)

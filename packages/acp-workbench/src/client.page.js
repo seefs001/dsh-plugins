@@ -71,16 +71,22 @@ window.__ModuleLoader__.load({
           return { data, ready, error, refresh: () => kick.current?.() }
         }
 
-        const normalizePolicyDraft = policy => ({
+        const defaultTimeContextFor = (providerId, command) => {
+          const id = String(providerId ?? '').trim().toLowerCase()
+          const cmd = String(command ?? '').trim().toLowerCase()
+          const bin = cmd.split(/[\\/]/u).pop() ?? ''
+          return !(id === 'antigravity' || bin === 'agy')
+        }
+        const normalizePolicyDraft = (policy, providerId, command) => ({
           agentInstructions: policy?.agentInstructions !== false,
-          timeContext: policy?.timeContext !== false,
+          timeContext: typeof policy?.timeContext === 'boolean' ? policy.timeContext : defaultTimeContextFor(providerId, command),
           nowledgeContext: policy?.nowledgeContext !== false,
           systemPromptAppend: policy?.systemPromptAppend === true,
         })
         const providerToDraft = provider => provider ? ({
           ...provider,
           args: JSON.stringify(provider.args),
-          contextPolicy: normalizePolicyDraft(provider.contextPolicy),
+          contextPolicy: normalizePolicyDraft(provider.contextPolicy, provider.id, provider.command),
           additionalDirectoriesText: Array.isArray(provider.additionalDirectories) ? provider.additionalDirectories.join('\n') : '',
           excludedMcpServersText: Array.isArray(provider.excludedMcpServers) ? provider.excludedMcpServers.join(', ') : '',
           systemPromptAppend: typeof provider.systemPromptAppend === 'string' ? provider.systemPromptAppend : '',
@@ -388,7 +394,7 @@ window.__ModuleLoader__.load({
         function ProviderForm({ saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd, onApplyTemplate, onResetBlank, onChange, onPolicyChange, onProbeCwd, onSave, onRemove, onCancel }) {
           const tt = useT()
           const isBlank = !draft.id && !draft.label && !draft.command && draft.args === '["acp"]'
-          const policy = normalizePolicyDraft(draft.contextPolicy)
+          const policy = normalizePolicyDraft(draft.contextPolicy, draft.id, draft.command)
           return h('form', { className: 'aw-box', onSubmit: onSave },
             h('div', { className: 'aw-box-head' },
               h('h3', { className: 'aw-grow' }, saved ? tt('editProvider') : tt('newProviderTitle')),
@@ -557,7 +563,7 @@ window.__ModuleLoader__.load({
 
           const changeField = key => event => { setDraft(old => ({ ...old, [key]: event.target.value })); setNotice('') }
           const changePolicy = (key, checked) => {
-            setDraft(old => ({ ...old, contextPolicy: { ...normalizePolicyDraft(old.contextPolicy), [key]: checked } }))
+            setDraft(old => ({ ...old, contextPolicy: { ...normalizePolicyDraft(old.contextPolicy, old.id, old.command), [key]: checked } }))
             setNotice('')
           }
           const applyTemplate = template => {
@@ -565,7 +571,7 @@ window.__ModuleLoader__.load({
               setDraft(old => ({ ...old, command: template.command, args: JSON.stringify(template.args) }))
             } else {
               const { id, label } = nextTemplateIdentity(template, existingIds)
-              setDraft({ ...blankProvider(), id, label, command: template.command, args: JSON.stringify(template.args) })
+              setDraft({ ...blankProvider(), id, label, command: template.command, args: JSON.stringify(template.args), contextPolicy: normalizePolicyDraft(null, id, template.command) })
             }
             setNotice('')
           }
@@ -600,7 +606,7 @@ window.__ModuleLoader__.load({
                 args,
                 models: saved?.models ?? [],
                 hiddenModels: saved?.hiddenModels ?? [],
-                contextPolicy: normalizePolicyDraft(draft.contextPolicy),
+                contextPolicy: normalizePolicyDraft(draft.contextPolicy, draft.id, draft.command),
                 additionalDirectories: extraDirs,
                 excludedMcpServers: excludedMcp,
                 systemPromptAppend: String(draft.systemPromptAppend ?? '').trim(),

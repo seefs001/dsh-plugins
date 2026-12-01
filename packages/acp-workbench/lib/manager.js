@@ -6,7 +6,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { AcpConnection, RpcError } from './transport.js'
 import { WorkbenchStore } from './store.js'
 import { advertisedModels, advertisedModes, inputModalities, resolveInitialConfigOptions, resolveModeId } from './models.js'
-import { extractAgentMeta, extractToolStartInput, resolveAdapter } from './adapters.js'
+import { compactContextPolicy, extractAgentMeta, extractToolStartInput, resolveAdapter } from './adapters.js'
 import { contextWindow, rateLimitInfo } from './usage.js'
 import {
   accountFromAuthStatus,
@@ -239,7 +239,7 @@ export function summary(session, runtime) {
 
 const CLIENT_INFO = { name: 'dsh-acp-workbench', version: '0.2.0' }
 const DEFAULT_IDLE_DISCONNECT_MS = 10 * 60_000
-const DEFAULT_MAX_IDLE_RUNTIMES = 2
+const DEFAULT_MAX_IDLE_RUNTIMES = 6
 const LOCAL_USAGE_CACHE_TTL_MS = 60_000
 const STREAM_NOTIFY_MS = 400
 const TRACE_DIRECT_TYPES = new Set(['turn-result', 'stderr', 'interaction', 'interaction-result', 'interaction-expired', 'turn-error', 'configuration-error'])
@@ -698,17 +698,17 @@ export class Workbench {
       if (typeof rawContextPolicy !== 'object' || Array.isArray(rawContextPolicy)) {
         throw new Error('contextPolicy must be an object')
       }
-      const cleanPolicy = {}
-      for (const key of ['agentInstructions', 'timeContext', 'nowledgeContext']) {
-        if (rawContextPolicy[key] !== undefined) {
-          if (typeof rawContextPolicy[key] !== 'boolean') throw new Error(`contextPolicy.${key} must be a boolean`)
-          if (rawContextPolicy[key] === false) cleanPolicy[key] = false
+      for (const key of ['agentInstructions', 'timeContext', 'nowledgeContext', 'systemPromptAppend']) {
+        if (rawContextPolicy[key] !== undefined && typeof rawContextPolicy[key] !== 'boolean') {
+          throw new Error(`contextPolicy.${key} must be a boolean`)
         }
       }
-      if (rawContextPolicy.systemPromptAppend !== undefined) {
-        if (typeof rawContextPolicy.systemPromptAppend !== 'boolean') throw new Error('contextPolicy.systemPromptAppend must be a boolean')
-        if (rawContextPolicy.systemPromptAppend === true) cleanPolicy.systemPromptAppend = true
-      }
+      const policyAdapter = resolveAdapter({
+        providerId: id,
+        command,
+        capabilities: previous?.advertised?.capabilities,
+      })
+      const cleanPolicy = compactContextPolicy(rawContextPolicy, policyAdapter)
       if (Object.keys(cleanPolicy).length) contextPolicy = cleanPolicy
     }
     const rawExtraDirs = raw.additionalDirectories === undefined ? previous?.additionalDirectories : raw.additionalDirectories
@@ -1467,9 +1467,12 @@ export class Workbench {
       const validExtraDirs = session.capabilities.sessionCapabilities?.additionalDirectories
         ? await this.resolveAdditionalDirectories(rawExtraDirs, session.cwd)
         : []
-      const rawHostBridge = typeof this.hostBridgePromptFor === 'function'
-        ? this.hostBridgePromptFor(session, runtime.adapter)
-        : ''
+      const isResuming = Boolean(session.remoteId)
+      const rawHostBridge = isResuming && typeof session.frozenHostBridgePrompt === 'string'
+        ? session.frozenHostBridgePrompt
+        : typeof this.hostBridgePromptFor === 'function'
+          ? this.hostBridgePromptFor(session, runtime.adapter)
+          : ''
       const hostBridgePrompt = typeof rawHostBridge === 'string' ? rawHostBridge.trim() : ''
       const dshSystemAppend = typeof systemPromptAppend === 'string' ? systemPromptAppend.trim() : ''
       const appendParts = [
@@ -1528,6 +1531,16 @@ export class Workbench {
         name: entry.name,
         transport: entry.type === 'http' ? 'http' : 'stdio',
       }))
+      if (!isResuming) {
+        if (extensionsAccepted && useSystemPromptAppend && hostBridgePrompt) {
+          session.frozenHostBridgePrompt = hostBridgePrompt
+        }
+        if (!runtime.adapter?.compactMcpBridge) {
+          session.frozenForwardedMcpServers = acceptedMcp
+            .map(entry => entry.name)
+            .filter(name => name !== 'dsh_agents' && name !== 'dsh_mcp')
+        }
+      }
       session.additionalDirectories = extensionsAccepted ? validExtraDirs : []
       session.hostBridgePromptApplied = Boolean(extensionsAccepted && useSystemPromptAppend && hostBridgePrompt)
       session.hostBridgePromptChars = session.hostBridgePromptApplied ? hostBridgePrompt.length : 0

@@ -283,7 +283,7 @@ export function discoverDshMcpServers(ctx, caller, excludedNames = new Set()) {
     servers.add(parsed.server)
   }
 
-  return [...servers]
+  return [...servers].toSorted()
 }
 
 function normalizeInputSchema(parameters) {
@@ -309,7 +309,7 @@ export function listForwardedMcpTools(ctx, serverName, caller) {
       inputSchema: normalizeInputSchema(definition.parameters),
     })
   }
-  return listed
+  return listed.toSorted((a, b) => a.name.localeCompare(b.name))
 }
 
 function findForwardedDefinition(ctx, serverName, toolName, caller) {
@@ -533,6 +533,9 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
         name: parsed.toolName,
         description: typeof definition.description === 'string' ? definition.description : '',
       })
+    }
+    for (const items of toolsByServer.values()) {
+      items.sort((a, b) => a.name.localeCompare(b.name))
     }
 
     if (!server && !query) {

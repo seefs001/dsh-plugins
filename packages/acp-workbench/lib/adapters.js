@@ -22,6 +22,7 @@ const ADAPTERS = {
     catalogMode: 'cursor-extension',
     mapDefaultToAuto: true,
     probePerModelConfig: false,
+    compactMcpBridge: true,
     nativeInstructionFiles: ['AGENTS.md', 'CLAUDE.md'],
   },
   antigravity: {
@@ -34,6 +35,7 @@ const ADAPTERS = {
     compactMcpBridge: true,
     promptUsageScope: 'turn',
     stepUsageFromWindow: true,
+    defaultContextPolicy: { timeContext: false },
     nativeInstructionFiles: ['AGENTS.md'],
   },
   'claude-code': {
@@ -42,6 +44,7 @@ const ADAPTERS = {
     catalogMode: 'probe-models',
     mapDefaultToAuto: false,
     probePerModelConfig: true,
+    compactMcpBridge: true,
     nativeInstructionFiles: ['CLAUDE.md', 'CLAUDE.local.md'],
   },
   codex: {
@@ -321,4 +324,41 @@ export function isInteractivePermission(params) {
   const name = tool.name ?? tool._meta?.claudeCode?.toolName
   if (typeof name === 'string' && INTERACTIVE_TOOLS.has(name)) return true
   return false
+}
+
+export const DEFAULT_CONTEXT_POLICY = Object.freeze({
+  agentInstructions: true,
+  timeContext: true,
+  nowledgeContext: true,
+  systemPromptAppend: false,
+})
+
+const CONTEXT_POLICY_KEYS = ['agentInstructions', 'timeContext', 'nowledgeContext', 'systemPromptAppend']
+
+export function defaultContextPolicyFor(adapter) {
+  return {
+    ...DEFAULT_CONTEXT_POLICY,
+    ...adapter?.defaultContextPolicy,
+  }
+}
+
+export function normalizeContextPolicy(raw, adapter) {
+  const base = defaultContextPolicyFor(adapter)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base
+  return {
+    agentInstructions: typeof raw.agentInstructions === 'boolean' ? raw.agentInstructions : base.agentInstructions,
+    timeContext: typeof raw.timeContext === 'boolean' ? raw.timeContext : base.timeContext,
+    nowledgeContext: typeof raw.nowledgeContext === 'boolean' ? raw.nowledgeContext : base.nowledgeContext,
+    systemPromptAppend: typeof raw.systemPromptAppend === 'boolean' ? raw.systemPromptAppend : base.systemPromptAppend,
+  }
+}
+
+export function compactContextPolicy(policy, adapter) {
+  const base = defaultContextPolicyFor(adapter)
+  const resolved = normalizeContextPolicy(policy, adapter)
+  const compact = {}
+  for (const key of CONTEXT_POLICY_KEYS) {
+    if (resolved[key] !== base[key]) compact[key] = resolved[key]
+  }
+  return compact
 }
