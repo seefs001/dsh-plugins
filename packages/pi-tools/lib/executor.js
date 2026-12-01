@@ -169,7 +169,9 @@ export class PiExecutor {
     const prepared = createCodemodeToolDefinition({ models: false }).prepareLoadout({
       callable,
       declared: visible.map(tool => scriptTools.get(tool.name) ?? tool),
-      getExposure: name => this.loadout.exposure(name),
+      getExposure: name => (this.config.mcpExposure === 'codemode' && this.loadout.isMcp(name)
+        ? 'deferred'
+        : this.loadout.exposure(name)),
       getNamespace: name => this.loadout.namespace(name, scope),
       getPromptGuidelines: name => this.loadout.guidelines.get(name) ?? [],
     })
@@ -330,6 +332,22 @@ export class PiExecutor {
       setActiveTools: () => {},
     } })
     const result = await invoke(definition, args, exec)
-    return { ...result, state: { version: 1, kind: 'loaded', names: result.details.loaded } }
+    const matchedNames = Array.isArray(result.details?.loaded) ? result.details.loaded : []
+    if (this.config.mcpExposure === 'codemode') {
+      if (matchedNames.length === 0) return result
+      const byName = new Map(callable.map(tool => [tool.name, tool]))
+      const lines = matchedNames.map(name => {
+        const tool = byName.get(name)
+        const summary = typeof tool?.description === 'string'
+          ? tool.description.trim().split(/\r?\n/u)[0]
+          : ''
+        const schema = tool?.parameters ? JSON.stringify(tool.parameters) : ''
+        const compactSchema = schema.length > 600 ? `${schema.slice(0, 597)}...` : schema
+        return `- ${name}: ${summary}\n  codemode: await tools.${name}(args)${compactSchema ? `\n  parameters: ${compactSchema}` : ''}`
+      })
+      const text = `Found ${matchedNames.length} tool${matchedNames.length === 1 ? '' : 's'} (callable inside codemode without changing top-level tool declarations; use await describeTool("<name>") inside codemode for full schemas):\n${lines.join('\n')}`
+      return { ...result, content: [{ type: 'text', text }] }
+    }
+    return { ...result, state: { version: 1, kind: 'loaded', names: matchedNames } }
   }
 }

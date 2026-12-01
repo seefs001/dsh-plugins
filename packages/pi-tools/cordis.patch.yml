@@ -174,10 +174,7 @@
             group: true
             isolate:
               compaction: true
-              toolResultPruner: true
             config:
-              - id: pi-tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
               - id: pi-compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
                 config:
@@ -186,12 +183,12 @@
                   modelPolicies:
                     - provider: openai
                       model: gpt-6.2-astra
-                      headroomTokens: 60000
+                      headroomTokens: 36000
                       # Keep the summary output cap independent of pressure headroom.
                       maxTokens: 65536
                     - provider: openai
                       model: gpt-6.2-sol
-                      headroomTokens: 60000
+                      headroomTokens: 36000
                       maxTokens: 65536
                     - provider: messages
                       model: claude-opus-5-5

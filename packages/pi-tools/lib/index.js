@@ -32,12 +32,19 @@ async function convertContent(ctx, content) {
 }
 
 export function piDefinitions(cwd, config) {
+  const searchTool = config.toolSearch
+    ? createToolSearchToolDefinition({ tools: {
+      getAllTools: () => [], getActiveTools: () => [], setActiveTools: () => {},
+    } })
+    : null
+  if (searchTool && config.codemode && config.mcpExposure === 'codemode') {
+    searchTool.description = '# Tool discovery\n\nSearches over unlisted tool metadata (such as MCP server tools) with BM25 and returns matching tool names, descriptions, and parameters for use inside `codemode` (`await tools.<name>(args)`). Does not mutate top-level tool declarations.'
+    searchTool.promptSnippet = 'Search unlisted MCP tools and inspect parameters for codemode calls'
+  }
   return [
     ...createDefinitions(cwd, undefined, config.tools),
     ...config.codemode ? [createCodemodeToolDefinition({ models: false })] : [],
-    ...config.toolSearch ? [createToolSearchToolDefinition({ tools: {
-      getAllTools: () => [], getActiveTools: () => [], setActiveTools: () => {},
-    } })] : [],
+    ...searchTool ? [searchTool] : [],
   ]
 }
 

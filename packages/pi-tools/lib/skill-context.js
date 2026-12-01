@@ -116,6 +116,7 @@ export async function apply(ctx) {
       const state = index.stateOf(session)
       // external: DSH calls systemPrompt.context with toolSet during initial assembly before compaction/routing
       if (toolSet) return state.lastText
+      if ((session.surface?.replaceGeneration ?? 0) === 0 && !state.lastText) return ''
       const generation = session.surface.contentGeneration
       let hit = cache.get(session)
       if (!hit || hit.proofs !== state.proofs || generation !== hit.generation) {

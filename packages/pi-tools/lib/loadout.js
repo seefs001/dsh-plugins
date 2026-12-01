@@ -87,7 +87,12 @@ export class PiLoadout {
     })
     ctx.on('tools/change', () => this.sync())
     ctx.tools.guard(exec => {
-      if (this.enabled(exec.name, exec.agent)) return undefined
+      if (this.enabled(exec.name, exec.agent)) {
+        if (this.config.mcpExposure === 'codemode' && this.isMcp(exec.name) && !exec.parent) {
+          return `MCP tool "${exec.name}" is exposed via codemode (call tools.${exec.name}(args) inside codemode), not as a direct top-level tool.`
+        }
+        return undefined
+      }
       const lowercase = exec.name.toLowerCase()
       if (lowercase !== exec.name && this.enabled(lowercase, exec.agent)
         && this.directDefinitions(exec.agent).some(tool => tool.name === lowercase)) {
@@ -225,7 +230,9 @@ export class PiLoadout {
   directDefinitions(scope) {
     return this.rawDefinitions(scope).filter(tool => {
       if (!this.enabled(tool.name, scope)) return false
-      if (!this.isMcp(tool.name) || this.isMcpLoader(tool.name)) return true
+      if (!this.isMcp(tool.name)) return true
+      if (this.config.mcpExposure === 'codemode') return false
+      if (this.isMcpLoader(tool.name)) return true
       return this.config.mcpExposure === 'direct' || this.stateOf(scope).loaded.includes(tool.name)
     })
   }
@@ -466,7 +473,7 @@ export class PiLoadout {
   }
 
   exposure(name) {
-    if (this.isMcpLoader(name)) return 'direct'
+    if (this.isMcpLoader(name)) return this.config.mcpExposure === 'codemode' ? 'deferred' : 'direct'
     return this.isMcp(name) ? toToolExposure(this.config.mcpExposure) : 'direct'
   }
 
