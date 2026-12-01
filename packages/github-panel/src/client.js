@@ -17,6 +17,7 @@ window.__ModuleLoader__.load({
     const HIGHLIGHT_NAME = 'dsh-github-mention'
     const HIGHLIGHT_MS = 2400
     const REFRESH_THROTTLE_MS = 60_000
+    const GH_CLI_URL = 'https://cli.github.com'
     const MENTION_DEBOUNCE_MS = 900
     const MAX_SESSIONS = 24
     const MENTION_FOLD_LIMIT = 4
@@ -75,6 +76,25 @@ window.__ModuleLoader__.load({
 .ghp-notice-title{flex:1 1 auto;min-width:0;overflow:hidden;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500;text-overflow:ellipsis;white-space:nowrap}
 .ghp-notice-cmd{margin:0;padding:4px 7px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;line-height:16px;overflow-x:auto;white-space:nowrap}
 .ghp-notice-desc{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);line-height:16px;overflow-wrap:anywhere}
+.ghp-notice-desc a{color:var(--dsw-alias-state-business-primary);text-decoration:underline;text-underline-offset:2px}
+.ghp-notice-actions{display:inline-flex;align-items:center;gap:6px;flex:none}
+.ghp-ci{display:flex;flex-direction:column;gap:6px;min-width:0;margin:0 0 6px 24px;padding:6px 8px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);line-height:16px}
+.ghp-ci-head{display:flex;align-items:center;gap:4px;min-width:0}
+.ghp-ci-sum{flex:1 1 auto;min-width:0;overflow:hidden;font-variant-numeric:tabular-nums;text-overflow:ellipsis;white-space:nowrap}
+.ghp-ci-list{display:flex;flex-direction:column;gap:6px;min-width:0;margin:0;padding:0;list-style:none}
+.ghp-ci-item{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ghp-ci-name{display:flex;align-items:baseline;gap:6px;min-width:0}
+.ghp-ci-link{flex:0 1 auto;min-width:0;overflow:hidden;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-weight:500;text-align:left;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.ghp-ci-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px;border-radius:var(--dsw-radius-xs)}
+@media (hover:hover){.ghp-ci-link:hover{text-decoration:underline}}
+.ghp-ci-concl{flex:none;color:var(--dsw-alias-state-error-primary)}
+.ghp-ci-note{color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
+.ghp-ci-ann{display:flex;flex-direction:column;gap:2px;margin:0;padding:0 0 0 8px;list-style:none;border-left:2px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);overflow-wrap:anywhere}
+.ghp-ci-path,.ghp-ci-log{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
+.ghp-ci-path{color:var(--dsw-alias-label-tertiary)}
+.ghp-ci summary{color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.ghp-ci-log{max-height:240px;margin:4px 0 0;padding:6px 8px;overflow:auto;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-layer-1,transparent);font-size:11px;line-height:15px;white-space:pre}
+@media (max-width:600px){.ghp-ci{margin-left:6px}}
 .ghp-quiet{padding:6px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}
 .ghp-cfg{display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}
 .ghp-cfg h4{margin:0;font:var(--dsw-font-sm-14);font-weight:500}
@@ -110,6 +130,9 @@ window.__ModuleLoader__.load({
         loadFailed: 'Could not load GitHub data',
         signInTitle: 'Sign in to {host}',
         ghUnavailable: 'GitHub CLI (gh) unavailable',
+        signedInRetry: 'I\'ve signed in · Retry',
+        installGh: 'Install GitHub CLI (cli.github.com)',
+        installGhHint: 'GitHub CLI is required to load pull requests and issues.',
         rateLimited: 'GitHub API rate limit reached',
         repoNotFound: 'GitHub repository not found',
         progressSignIn: 'Sign in',
@@ -163,6 +186,20 @@ window.__ModuleLoader__.load({
         askAgentIssue: 'Ask Agent to investigate',
         promptPr: 'Please review PR {ref} ({title}) for key changes, risks, and suggestions:\n{url}',
         promptIssue: 'Please analyze Issue {ref} ({title}) and propose a fix:\n{url}',
+        showChecks: 'Show CI checks',
+        hideChecks: 'Hide CI checks',
+        checksLoading: 'Loading checks…',
+        checksFailed: 'Could not load checks',
+        checksSummary: '{failed} failed · {pending} running · {passed} passed',
+        checksNone: 'No failing checks',
+        checksRefresh: 'Refresh checks',
+        checksLog: 'Log tail',
+        checksMore: 'More failing checks on GitHub',
+        ciTimedOut: 'Timed out',
+        ciCancelled: 'Cancelled',
+        ciActionRequired: 'Action required',
+        askAgentCi: 'Ask Agent to fix CI',
+        promptCi: 'Please investigate the failing CI checks on PR {ref} ({title}) and propose a fix:\n{url}\nFailing checks: {checks}',
         cfgTitle: 'GitHub hosts',
         cfgHint: 'Enter allowed GitHub hostnames (one per line or comma-separated). Applies immediately.',
         cfgSave: 'Save hosts',
@@ -189,6 +226,9 @@ window.__ModuleLoader__.load({
         loadFailed: '读取 GitHub 数据失败',
         signInTitle: '登录 {host}',
         ghUnavailable: '宿主未安装 GitHub CLI (gh)',
+        signedInRetry: '已登录，重试',
+        installGh: '安装 GitHub CLI (cli.github.com)',
+        installGhHint: '读取 PR 和 Issue 需要 GitHub CLI。',
         rateLimited: '已触发 GitHub API 速率限制',
         repoNotFound: '未找到对应的 GitHub 仓库',
         progressSignIn: '需登录',
@@ -242,6 +282,20 @@ window.__ModuleLoader__.load({
         askAgentIssue: '让 Agent 排查',
         promptPr: '请帮我审查 PR {ref}（{title}）的关键改动、风险点与改进建议：\n{url}',
         promptIssue: '请帮我分析 Issue {ref}（{title}）的原因并给出修复方案：\n{url}',
+        showChecks: '查看 CI 检查',
+        hideChecks: '收起 CI 检查',
+        checksLoading: '正在读取检查…',
+        checksFailed: '读取检查失败',
+        checksSummary: '{failed} 失败 · {pending} 运行中 · {passed} 通过',
+        checksNone: '没有失败的检查',
+        checksRefresh: '刷新检查',
+        checksLog: '日志末尾',
+        checksMore: '在 GitHub 查看更多失败检查',
+        ciTimedOut: '已超时',
+        ciCancelled: '已取消',
+        ciActionRequired: '需要操作',
+        askAgentCi: '让 Agent 修复 CI',
+        promptCi: '请帮我排查 PR {ref}（{title}）失败的 CI 检查并给出修复方案：\n{url}\n失败检查：{checks}',
         cfgTitle: 'GitHub 主机列表',
         cfgHint: '填写允许的 GitHub 主机名（每行一个或逗号分隔），保存后立即生效。',
         cfgSave: '保存主机',
@@ -292,6 +346,12 @@ window.__ModuleLoader__.load({
     h('circle', { cx: 8, cy: 8, r: 4.25 }),
     h('circle', { cx: 8, cy: 8, r: 1.1, fill: 'currentColor', stroke: 'none' }),
     h('path', { d: 'M8 1.75v1.75M8 12.5v1.75M1.75 8H3.5M12.5 8h1.75' }))
+
+    const IconChecks = ({ size = 14 }) => h('svg', {
+      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+      strokeWidth: 1.35, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    },
+    h('path', { d: 'M2.25 4.25 3.5 5.5 5.75 3.25M2.25 10.75 3.5 12 5.75 9.75M8.25 4.5h5.5M8.25 11h5.5' }))
 
     const isSpace = c => c === 32 || c === 160 || (c >= 9 && c <= 13) || c === 0x2028 || c === 0x2029 || c === 0x3000 || c === 0xFEFF || (c >= 0x2000 && c <= 0x200B)
 
@@ -654,8 +714,10 @@ window.__ModuleLoader__.load({
           maybeRefreshStale() {
             if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
             if (!snapshot.loaded || snapshot.loading) return
-            if (Date.now() - snapshot.fetchedAt >= REFRESH_THROTTLE_MS) {
-              void fetchOverview(false, lastCwdKey ?? undefined)
+            const authState = snapshot.data?.authState
+            const recovering = Boolean(snapshot.error) || (Boolean(authState) && authState !== 'ready' && authState !== 'rate-limited')
+            if (recovering || Date.now() - snapshot.fetchedAt >= REFRESH_THROTTLE_MS) {
+              void fetchOverview(recovering, lastCwdKey ?? undefined)
             }
           },
         }
@@ -981,6 +1043,92 @@ window.__ModuleLoader__.load({
           notify(t(ok ? 'cited' : 'citeBusy'), ok)
         }
 
+        function conclusionLabel(conclusion, t) {
+          if (conclusion === 'timed_out') return t('ciTimedOut')
+          if (conclusion === 'cancelled') return t('ciCancelled')
+          if (conclusion === 'action_required') return t('ciActionRequired')
+          return t('statusFailure')
+        }
+
+        function ChecksDrawer({ sessionId, pr, inputActions, t }) {
+          const [state, setState] = React.useState({ loading: true, data: null, error: null })
+          const ctrlRef = React.useRef(null)
+          const { host, owner, repo, number } = pr
+          const load = React.useCallback(force => {
+            ctrlRef.current?.abort()
+            const ctrl = new AbortController()
+            ctrlRef.current = ctrl
+            setState(prev => ({ ...prev, loading: true, error: null }))
+            const qs = new URLSearchParams({ pr: String(number) })
+            if (sessionId) qs.set('sessionId', sessionId)
+            if (host && owner && repo) {
+              qs.set('host', host)
+              qs.set('owner', owner)
+              qs.set('repo', repo)
+            }
+            if (force) qs.set('refresh', '1')
+            fetch(`github-panel/pr-checks?${qs.toString()}`, { cache: 'no-store', signal: ctrl.signal })
+              .then(async res => {
+                const json = await res.json().catch(() => null)
+                if (!res.ok || !json?.ok) throw new Error(json?.message || `HTTP ${res.status}`)
+                return json.value
+              })
+              .then(value => {
+                if (!ctrl.signal.aborted) setState({ loading: false, data: value, error: null })
+              })
+              .catch(err => {
+                if (!ctrl.signal.aborted) setState(prev => ({ ...prev, loading: false, error: err instanceof Error ? err.message : String(err) }))
+              })
+          }, [sessionId, host, owner, repo, number])
+          React.useEffect(() => {
+            load(false)
+            return () => ctrlRef.current?.abort()
+          }, [load])
+
+          const data = state.data
+          const checks = data?.checks ?? []
+          const summary = data?.summary
+          const refLabel = `${pr.fullName || `${owner}/${repo}`}#${number}`
+          const askCi = inputActions && checks.length > 0
+            ? () => insertReference(inputActions, fmt(t('promptCi'), {
+              ref: refLabel,
+              title: pr.title,
+              url: pr.url,
+              checks: checks.slice(0, 5).map(check => check.name).join(', '),
+            }), t)
+            : null
+          const headText = state.error ? `${t('checksFailed')}: ${state.error}`
+            : summary ? fmt(t('checksSummary'), summary)
+              : t('checksLoading')
+
+          return h('div', { className: 'ghp-ci', role: 'region', 'aria-label': t('showChecks'), 'aria-busy': state.loading },
+            h('div', { className: 'ghp-ci-head' },
+              h('span', { className: state.error ? 'ghp-ci-sum ghp-detail-err' : 'ghp-ci-sum' }, headText),
+              askCi && h(Tooltip, { label: t('askAgentCi'), side: 'bottom', align: 'end', delayMs: 500, portal: true },
+                h('button', { type: 'button', className: 'ghp-icon-btn', 'aria-label': t('askAgentCi'), onClick: askCi },
+                  h(IconSparkleRegular, { size: 14 }))),
+              h(Tooltip, { label: t('checksRefresh'), side: 'bottom', align: 'end', delayMs: 500, portal: true },
+                h('button', { type: 'button', className: 'ghp-icon-btn', 'aria-label': t('checksRefresh'), disabled: state.loading, onClick: () => load(true) },
+                  h(IconRefreshOutlineRegular, { size: 14, className: state.loading ? 'ghp-spin' : undefined })))),
+            data && checks.length === 0 && h('div', { className: 'ghp-ci-note' }, t('checksNone')),
+            checks.length > 0 && h('ul', { className: 'ghp-ci-list' },
+              ...checks.map((check, idx) => h('li', { key: `${check.kind}-${check.id ?? check.name}-${idx}`, className: 'ghp-ci-item' },
+                h('div', { className: 'ghp-ci-name' },
+                  check.detailsUrl
+                    ? h('button', { type: 'button', className: 'ghp-ci-link', title: check.name, onClick: () => openExternal(check.detailsUrl) }, check.name)
+                    : h('span', { className: 'ghp-ci-link' }, check.name),
+                  h('span', { className: 'ghp-ci-concl' }, conclusionLabel(check.conclusion, t))),
+                check.title && h('div', { className: 'ghp-ci-note' }, check.title),
+                check.annotations?.length > 0 && h('ul', { className: 'ghp-ci-ann' },
+                  ...check.annotations.map((ann, i) => h('li', { key: i },
+                    ann.path && h('span', { className: 'ghp-ci-path' }, ann.line ? `${ann.path}:${ann.line} ` : `${ann.path} `),
+                    ann.title && ann.title !== ann.message ? `${ann.title}: ${ann.message}` : ann.message))),
+                check.logTail && h('details', null,
+                  h('summary', null, t('checksLog')),
+                  h('pre', { className: 'ghp-ci-log' }, check.logTail))))),
+            data?.truncated && h('button', { type: 'button', className: 'ghp-ci-link', onClick: () => openExternal(`${pr.url}/checks`) }, t('checksMore')))
+        }
+
         function GitHubSection({ sessionId, useProjection, useConversation, useSession, inputActions, dismissOverlay, renderFactorySlot, t }) {
           const useStyleEffect = React.useLayoutEffect ?? React.useEffect
           useStyleEffect(ensureStyles, [])
@@ -995,12 +1143,35 @@ window.__ModuleLoader__.load({
           const [prsExpanded, setPrsExpanded] = React.useState(false)
           const [issuesExpanded, setIssuesExpanded] = React.useState(false)
           const mentionCursorRef = React.useRef(new Map())
+          const [checksKey, setChecksKey] = React.useState(null)
 
           React.useEffect(() => {
             setHiddenKeys(readHiddenMentions(sessionId))
             setIssuesOpenChoice(null)
+            setChecksKey(null)
             mentionCursorRef.current.clear()
           }, [sessionId])
+
+          const toggleChecks = key => setChecksKey(current => current === key ? null : key)
+          const checksButton = key => {
+            const open = checksKey === key
+            const label = t(open ? 'hideChecks' : 'showChecks')
+            return h(Tooltip, { label, side: 'bottom', align: 'end', delayMs: 500, portal: true },
+              h('button', {
+                type: 'button',
+                className: 'ghp-icon-btn',
+                'aria-label': label,
+                'aria-expanded': open,
+                onClick: event => {
+                  event.stopPropagation()
+                  toggleChecks(key)
+                },
+              }, h(IconChecks, { size: 14 })))
+          }
+          const checksMenuEntry = key => ({
+            item: { id: 'checks', label: t(checksKey === key ? 'hideChecks' : 'showChecks'), icon: h(IconChecks, { size: 14 }) },
+            run: () => toggleChecks(key),
+          })
 
           const locateMention = (key, item) => {
             const occurrences = Array.isArray(item?.occurrences) ? item.occurrences : []
@@ -1034,7 +1205,17 @@ window.__ModuleLoader__.load({
 
           const data = snap.data
           const mentions = (data?.mentions ?? []).filter(item => !hiddenKeys.has(mentionKeyOf(item)))
-          if (!snap.loaded || (!data?.linked && mentions.length === 0)) return null
+          if (!snap.loaded) return null
+          if (!data?.linked && mentions.length === 0) {
+            if (!snap.error) return null
+            return h('div', { className: 'ghp-section', 'data-github-panel': '' },
+              h('div', { role: 'status', className: 'ghp-notice ghp-notice-err' },
+                h('div', { className: 'ghp-notice-top' },
+                  h(IconWarningTriangleOutlineRegular, { size: 14, className: 'ghp-icon-err' }),
+                  h('span', { className: 'ghp-notice-title' }, t('loadFailed')),
+                  h(Button, { size: 'sm', variant: 'outline', disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('retry'))),
+                h('div', { className: 'ghp-notice-desc' }, snap.error)))
+          }
 
           const linked = Boolean(data?.linked)
           const ready = linked && data.authState === 'ready'
@@ -1129,11 +1310,20 @@ window.__ModuleLoader__.load({
                 h(IconWarningTriangleOutlineRegular, { size: 14, className: authIsError ? 'ghp-icon-err' : 'ghp-icon-warn' }),
                 h('span', { className: 'ghp-notice-title' }, authTitle),
                 data.loginCommand
-                  ? h(Button, { size: 'sm', variant: 'outline', onClick: () => void copyText(data.loginCommand, t) }, t('copyCommand'))
-                  : h(Button, { size: 'sm', variant: 'outline', onClick: () => void store?.refresh(true) }, t('retry'))),
+                  ? h('span', { className: 'ghp-notice-actions' },
+                    h(Button, { size: 'sm', variant: 'outline', onClick: () => void copyText(data.loginCommand, t) }, t('copyCommand')),
+                    h(Button, { size: 'sm', variant: 'outline', disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('signedInRetry')))
+                  : h(Button, { size: 'sm', variant: 'outline', disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('retry'))),
               data.loginCommand
                 ? h('pre', { className: 'ghp-notice-cmd' }, data.loginCommand)
-                : (data.error ? h('div', { className: 'ghp-notice-desc' }, data.error) : null))
+                : (data.error ? h('div', { className: 'ghp-notice-desc' }, data.error) : null),
+              data.authState === 'unavailable'
+                ? h('div', { className: 'ghp-notice-desc' }, t('installGhHint'), ' ',
+                  h('a', {
+                    href: GH_CLI_URL, target: '_blank', rel: 'noopener noreferrer',
+                    onClick: event => { event.preventDefault(); openExternal(GH_CLI_URL) },
+                  }, t('installGh')))
+                : null)
             : null
 
           const issuesOpen = issuesOpenChoice ?? (mentions.length === 0 && prs.length === 0)
@@ -1171,6 +1361,7 @@ window.__ModuleLoader__.load({
                       : h(IconIssue, { size: 14, closed: item.state === 'CLOSED', className: issueIconClassFor(item) })
                     const statusInfo = item.unresolved ? null : itemStatusInfo(item, t)
                     const checkDot = item.kind === 'pr' && item.state === 'OPEN' && item.checksState ? dotStateForCheck(item.checksState) : null
+                    const ciKey = checkDot && !item.unresolved ? `ci-${item.host}/${item.fullName}#${item.number}` : null
                     const refLabel = crossRepo ? `${item.fullName}#${item.number}` : `${item.kind === 'pr' ? 'PR' : 'Issue'} #${item.number}`
                     const detailParts = [refLabel]
                     if (statusInfo && statusInfo.label !== t('open')) detailParts.push(statusInfo.label)
@@ -1216,21 +1407,24 @@ window.__ModuleLoader__.load({
                         detailClass,
                         meta: metaEl,
                         onClick: () => openExternal(item.url),
-                        actions: occurrences.length > 0
-                          ? h(Tooltip, { label: locateLabel, side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                            h('button', {
-                              type: 'button',
-                              className: 'ghp-icon-btn',
-                              'aria-label': locateLabel,
-                              onClick: event => {
-                                event.stopPropagation()
-                                locateMention(key, item)
-                              },
-                            }, h(IconLocate, { size: 14 })))
+                        actions: (ciKey || occurrences.length > 0)
+                          ? h(React.Fragment, null,
+                            ciKey && checksButton(ciKey),
+                            occurrences.length > 0 && h(Tooltip, { label: locateLabel, side: 'bottom', align: 'end', delayMs: 500, portal: true },
+                              h('button', {
+                                type: 'button',
+                                className: 'ghp-icon-btn',
+                                'aria-label': locateLabel,
+                                onClick: event => {
+                                  event.stopPropagation()
+                                  locateMention(key, item)
+                                },
+                              }, h(IconLocate, { size: 14 }))))
                           : null,
                         menuLabel: fmt(t('moreActions'), { name: title }),
                         menuEntries: [
                           ...(occurrences.length > 0 ? [{ item: { id: 'locate', label: locateLabel, icon: h(IconLocate, { size: 14 }) }, run: () => locateMention(key, item) }] : []),
+                          ...(ciKey ? [checksMenuEntry(ciKey)] : []),
                           ...(item.url ? [{ item: { id: 'open', label: t('openOnGitHub'), icon: h(IconRightUpOutlineRegular, { size: 14 }) }, run: () => openExternal(item.url) }] : []),
                           ...(prompt && inputActions ? [{ item: { id: 'ask', label: prompt.label, icon: h(IconSparkleRegular, { size: 14 }) }, run: () => insertReference(inputActions, prompt.text, t) }] : []),
                           ...(inputActions ? [{ item: { id: 'cite', label: t('cite'), icon: h(IconLinkOutlineRegular, { size: 14 }) }, run: () => insertReference(inputActions, citeTextForMention(item), t) }] : []),
@@ -1244,7 +1438,8 @@ window.__ModuleLoader__.load({
                           status: statusInfo ?? undefined,
                           facts: ago ? [{ kind: 'duration', label: ago }] : [],
                         }),
-                      }))
+                      }),
+                      ciKey && checksKey === ciKey && h(ChecksDrawer, { sessionId, pr: item, inputActions, t }))
                   }),
                   mentionFoldable && h('li', { key: 'mentions-fold' }, renderFactorySlot('conversation.session.panel.fold', {
                     expanded: mentionsExpanded,
@@ -1271,6 +1466,7 @@ window.__ModuleLoader__.load({
                     const state = prDotState(pr)
                     const prompt = agentPromptFor('pr', pr, fullName, t)
                     const ago = formatAgo(pr.updatedAt, t)
+                    const ciKey = checkDot ? `ci-${remote.host}/${fullName}#${pr.number}` : null
                     const detailParts = [`#${pr.number}`]
                     if (pr.isDraft) detailParts.push(t('draft'))
                     else if (checkDot === 'error' || checkDot === 'ongoing') detailParts.push(labelForCheck(pr.checksState, t))
@@ -1291,21 +1487,24 @@ window.__ModuleLoader__.load({
                         detailClass,
                         meta: ago || null,
                         onClick: () => openExternal(pr.url),
-                        actions: prompt && inputActions
-                          ? h(Tooltip, { label: prompt.label, side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                            h('button', {
-                              type: 'button',
-                              className: 'ghp-icon-btn',
-                              'aria-label': prompt.label,
-                              onClick: event => {
-                                event.stopPropagation()
-                                insertReference(inputActions, prompt.text, t)
-                              },
-                            }, h(IconSparkleRegular, { size: 14 })))
+                        actions: (ciKey || (prompt && inputActions))
+                          ? h(React.Fragment, null,
+                            ciKey && checksButton(ciKey),
+                            prompt && inputActions && h(Tooltip, { label: prompt.label, side: 'bottom', align: 'end', delayMs: 500, portal: true },
+                              h('button', {
+                                type: 'button',
+                                className: 'ghp-icon-btn',
+                                'aria-label': prompt.label,
+                                onClick: event => {
+                                  event.stopPropagation()
+                                  insertReference(inputActions, prompt.text, t)
+                                },
+                              }, h(IconSparkleRegular, { size: 14 }))))
                           : null,
                         menuLabel: fmt(t('moreActions'), { name: `#${pr.number}` }),
                         menuEntries: [
                           { item: { id: 'open', label: t('openOnGitHub'), icon: h(IconRightUpOutlineRegular, { size: 14 }) }, run: () => openExternal(pr.url) },
+                          ...(ciKey ? [checksMenuEntry(ciKey)] : []),
                           ...(prompt && inputActions ? [{ item: { id: 'ask', label: prompt.label, icon: h(IconSparkleRegular, { size: 14 }) }, run: () => insertReference(inputActions, prompt.text, t) }] : []),
                           ...(inputActions ? [{ item: { id: 'cite', label: t('cite'), icon: h(IconLinkOutlineRegular, { size: 14 }) }, run: () => insertReference(inputActions, `PR #${pr.number}: ${pr.title} (${pr.url})`, t) }] : []),
                           { item: { id: 'copy', label: t('copyUrl'), icon: h(IconCopyOutlineRegular, { size: 14 }) }, run: () => void copyText(pr.url, t) },
@@ -1317,6 +1516,12 @@ window.__ModuleLoader__.load({
                             : checkDot ? { state: checkDot, label: labelForCheck(pr.checksState, t) } : { state: 'done', label: t('open') },
                           facts: ago ? [{ kind: 'duration', label: ago }] : [],
                         }),
+                      }),
+                      ciKey && checksKey === ciKey && h(ChecksDrawer, {
+                        sessionId,
+                        pr: { host: remote.host, owner: remote.owner, repo: remote.repo, fullName, number: pr.number, title: pr.title, url: pr.url },
+                        inputActions,
+                        t,
                       }))
                   }),
                   prFoldable && h('li', { key: 'prs-fold' }, renderFactorySlot('conversation.session.panel.fold', {

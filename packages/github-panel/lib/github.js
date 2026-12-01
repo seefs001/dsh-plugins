@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { constants as fsConstants } from 'node:fs'
 import { access, lstat, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -17,6 +17,19 @@ const DEFAULT_HOSTS = ['github.com']
 const VALID_SEGMENT = /^[A-Za-z0-9._-]+$/
 const RETRYABLE_EXEC_CODES = new Set(['ENOENT', 'EACCES', 'ENOEXEC', 'UNKNOWN'])
 const MAX_EXEC_CACHE = 32
+const GH_LOG_TIMEOUT_MS = 20_000
+const MAX_LOG_READ_BYTES = 256 * 1024
+const MAX_LOG_TAIL_BYTES = 6144
+const MAX_LOG_TAIL_LINES = 80
+const MAX_LOG_CACHE = 32
+const MAX_FAILING_CHECKS = 20
+const MAX_DETAILED_CHECKS = 5
+const MAX_ANNOTATIONS = 10
+const MAX_ANNOTATION_CHARS = 500
+const FAILING_CONCLUSIONS = new Set(['failure', 'action_required', 'timed_out', 'cancelled', 'startup_failure'])
+const PASSING_CONCLUSIONS = new Set(['success', 'neutral', 'skipped'])
+const ANSI_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g')
+const LOG_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?/
 const LOCAL_HEAD_PREFIX = 'refs/heads/'
 const REMOTE_REF_PREFIX = 'refs/remotes/'
 
@@ -32,6 +45,7 @@ const SECRET_ENV_PATTERN = /(?:^DSH_|TOKEN|SECRET|PASSWORD|KEY)/i
 
 const executableCache = new Map()
 const executableInflight = new Map()
+const jobLogTailCache = new Map()
 
 function readEnvKey(env, name, platform = process.platform) {
   if (!env || typeof env !== 'object') return undefined
@@ -160,15 +174,16 @@ export async function execResolvedCli(command, args, execOptions = {}, deps = {}
   const key = executableCacheKey(command, env, platform)
   const resolveOpts = { env, platform, isExecutableFile, cache, inflight, signal: execOptions.signal }
   const resolved = await resolveExecutable(command, resolveOpts)
+  const options = { ...execOptions, killSignal: execOptions.killSignal ?? 'SIGKILL' }
   try {
-    return await execFileFn(resolved, args, execOptions)
+    return await execFileFn(resolved, args, options)
   } catch (error) {
     const code = error?.code ?? error?.cause?.code
     if (!RETRYABLE_EXEC_CODES.has(code) || execOptions.signal?.aborted) throw error
     cache.delete(key)
     inflight.delete(key)
     const retried = await resolveExecutable(command, resolveOpts)
-    return await execFileFn(retried, args, execOptions)
+    return await execFileFn(retried, args, options)
   }
 }
 
@@ -1112,5 +1127,202 @@ export async function fetchGitHubOverview(target, signal) {
     issues,
     issuesTotal: repoNode.openIssues?.totalCount ?? issues.length,
     latestRelease: repoNode.latestRelease ?? null,
+  }
+}
+
+async function runGhTail(args, signal, timeoutMs = GH_LOG_TIMEOUT_MS) {
+  const combined = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
+  const env = buildGhEnv()
+  const command = await resolveCliExecutable('gh', { env, signal: combined })
+  return await new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    let stderr = ''
+    let settled = false
+    const finish = (error, value) => {
+      if (settled) return
+      settled = true
+      if (error) reject(error)
+      else resolve(value)
+    }
+    const child = spawn(command, args, {
+      env,
+      signal: combined,
+      killSignal: 'SIGKILL',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    child.stdout.on('data', chunk => {
+      chunks.push(chunk)
+      size += chunk.length
+      while (chunks.length > 1 && size - chunks[0].length >= MAX_LOG_READ_BYTES) {
+        size -= chunks.shift().length
+      }
+    })
+    child.stderr.on('data', chunk => {
+      if (stderr.length < 4096) stderr += chunk.toString('utf8')
+    })
+    child.once('error', error => finish(error))
+    child.once('close', code => {
+      if (code === 0) finish(null, Buffer.concat(chunks).toString('utf8'))
+      else finish(Object.assign(new Error(`gh exited with code ${code}`), { code, stderr }))
+    })
+  })
+}
+
+function tailJobLog(raw) {
+  const lines = String(raw || '').replace(ANSI_PATTERN, '').split(/\r?\n/)
+    .map(line => line.replace(LOG_TIMESTAMP_PATTERN, '').trimEnd())
+  while (lines.length > 0 && !lines.at(-1)) lines.pop()
+  const kept = []
+  let bytes = 0
+  for (let i = lines.length - 1; i >= 0 && kept.length < MAX_LOG_TAIL_LINES; i--) {
+    const lineBytes = Buffer.byteLength(lines[i], 'utf8') + 1
+    if (bytes + lineBytes > MAX_LOG_TAIL_BYTES) {
+      if (kept.length === 0) kept.push(Buffer.from(lines[i], 'utf8').subarray(-(MAX_LOG_TAIL_BYTES - 1)).toString('utf8'))
+      break
+    }
+    bytes += lineBytes
+    kept.push(lines[i])
+  }
+  return kept.toReversed().join('\n')
+}
+
+function rememberJobLogTail(key, value) {
+  jobLogTailCache.delete(key)
+  jobLogTailCache.set(key, value)
+  while (jobLogTailCache.size > MAX_LOG_CACHE) {
+    const oldest = jobLogTailCache.keys().next().value
+    if (oldest === undefined) break
+    jobLogTailCache.delete(oldest)
+  }
+}
+
+async function fetchJobLogTail(target, check, signal) {
+  const cacheKey = check.completedAt ? `${target.host}/${target.fullName}:${check.id}:${check.completedAt}` : null
+  if (cacheKey && jobLogTailCache.has(cacheKey)) {
+    const cached = jobLogTailCache.get(cacheKey)
+    rememberJobLogTail(cacheKey, cached)
+    return cached
+  }
+  const raw = await runGhTail([
+    'api', '--hostname', target.host,
+    `repos/${target.owner}/${target.repo}/actions/jobs/${check.id}/logs`,
+  ], signal)
+  const tail = tailJobLog(raw)
+  if (cacheKey && tail) rememberJobLogTail(cacheKey, tail)
+  return tail || undefined
+}
+
+async function fetchCheckAnnotations(target, check, signal) {
+  const list = await runGhJson([
+    'api', '--hostname', target.host,
+    `repos/${target.owner}/${target.repo}/check-runs/${check.id}/annotations?per_page=${MAX_ANNOTATIONS}`,
+  ], signal)
+  if (!Array.isArray(list)) return []
+  return list.slice(0, MAX_ANNOTATIONS).map(item => ({
+    path: typeof item?.path === 'string' ? item.path : '',
+    line: Number.isSafeInteger(item?.start_line) ? item.start_line : null,
+    level: typeof item?.annotation_level === 'string' ? item.annotation_level : 'failure',
+    title: typeof item?.title === 'string' ? item.title.slice(0, 200) : '',
+    message: String(item?.message ?? '').slice(0, MAX_ANNOTATION_CHARS),
+  }))
+}
+
+function classifyCheckRun(run) {
+  if (run?.status !== 'completed') return 'pending'
+  if (FAILING_CONCLUSIONS.has(run.conclusion)) return 'failed'
+  if (PASSING_CONCLUSIONS.has(run.conclusion)) return 'passed'
+  return 'other'
+}
+
+function classifyStatus(status) {
+  if (status?.state === 'failure' || status?.state === 'error') return 'failed'
+  if (status?.state === 'pending') return 'pending'
+  if (status?.state === 'success') return 'passed'
+  return 'other'
+}
+
+export async function fetchGitHubPrChecks(target, prNumber, signal) {
+  const base = `repos/${target.owner}/${target.repo}`
+  const api = apiPath => runGhJson(['api', '--hostname', target.host, apiPath], signal)
+  const pr = await api(`${base}/pulls/${prNumber}`)
+  const sha = typeof pr?.head?.sha === 'string' ? pr.head.sha : ''
+  if (!/^[0-9a-f]{7,64}$/i.test(sha)) throw new Error('Pull request head commit not found.')
+
+  const [runsRes, statusRes] = await Promise.allSettled([
+    api(`${base}/commits/${sha}/check-runs?per_page=100`),
+    api(`${base}/commits/${sha}/status?per_page=100`),
+  ])
+  if (runsRes.status === 'rejected' && statusRes.status === 'rejected') throw runsRes.reason
+  const runs = runsRes.status === 'fulfilled' && Array.isArray(runsRes.value?.check_runs) ? runsRes.value.check_runs : []
+  const statuses = statusRes.status === 'fulfilled' && Array.isArray(statusRes.value?.statuses) ? statusRes.value.statuses : []
+
+  const summary = { total: runs.length + statuses.length, failed: 0, pending: 0, passed: 0 }
+  const failing = []
+  for (const run of runs) {
+    const state = classifyCheckRun(run)
+    if (state in summary) summary[state]++
+    if (state !== 'failed') continue
+    failing.push({
+      kind: 'check',
+      id: Number.isSafeInteger(run.id) ? run.id : null,
+      name: String(run.name ?? ''),
+      conclusion: run.conclusion ?? null,
+      detailsUrl: run.html_url || run.details_url || null,
+      completedAt: run.completed_at ?? null,
+      title: typeof run.output?.title === 'string' ? run.output.title.slice(0, 200) : '',
+      actions: run.app?.slug === undefined || run.app?.slug === 'github-actions',
+      annotationsCount: Number.isSafeInteger(run.output?.annotations_count) ? run.output.annotations_count : null,
+    })
+  }
+  for (const status of statuses) {
+    const state = classifyStatus(status)
+    if (state in summary) summary[state]++
+    if (state !== 'failed') continue
+    failing.push({
+      kind: 'status',
+      id: null,
+      name: String(status.context ?? ''),
+      conclusion: status.state ?? null,
+      detailsUrl: status.target_url || null,
+      completedAt: status.updated_at ?? null,
+      title: typeof status.description === 'string' ? status.description.slice(0, 200) : '',
+      actions: false,
+      annotationsCount: 0,
+    })
+  }
+
+  const shown = failing.slice(0, MAX_FAILING_CHECKS)
+  const detailed = shown.filter(check => check.kind === 'check' && check.id !== null && check.actions).slice(0, MAX_DETAILED_CHECKS)
+  await Promise.all(detailed.map(async check => {
+    const [annotations, logTail] = await Promise.all([
+      check.annotationsCount === 0 ? Promise.resolve(undefined) : fetchCheckAnnotations(target, check, signal).catch(() => undefined),
+      fetchJobLogTail(target, check, signal).catch(() => undefined),
+    ])
+    if (annotations?.length) check.annotations = annotations
+    if (logTail) check.logTail = logTail
+  }))
+
+  return {
+    number: prNumber,
+    title: typeof pr?.title === 'string' ? pr.title : '',
+    url: typeof pr?.html_url === 'string' ? pr.html_url : `${target.url}/pull/${prNumber}`,
+    sha,
+    remote: { host: target.host, owner: target.owner, repo: target.repo, fullName: target.fullName },
+    summary,
+    checks: shown.map(check => ({
+      kind: check.kind,
+      id: check.id,
+      name: check.name,
+      conclusion: check.conclusion,
+      detailsUrl: check.detailsUrl,
+      completedAt: check.completedAt,
+      title: check.title,
+      ...(check.annotations ? { annotations: check.annotations } : {}),
+      ...(check.logTail ? { logTail: check.logTail } : {}),
+    })),
+    truncated: failing.length > shown.length,
+    fetchedAt: Date.now(),
   }
 }

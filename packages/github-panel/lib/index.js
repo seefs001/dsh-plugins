@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import {
+  classifyGhError,
   detectGitHubRepo,
   extractGitHubMentions,
   fetchGitHubOverview,
+  fetchGitHubPrChecks,
   normalizeHosts,
   resolveGitHubMentions,
+  validateRepoTarget,
 } from './github.js'
 
 export const name = 'github-panel'
@@ -12,11 +15,15 @@ export const inject = ['webServer', 'sessionController', 'workingDirectory']
 
 export const OVERVIEW_PATH = '/github-panel/overview'
 export const CONFIG_PATH = '/github-panel/config'
+export const PR_CHECKS_PATH = '/github-panel/pr-checks'
 export const GITHUB_REF_SOURCE_KIND = 'github-reference'
 
 const DETECT_TTL_MS = 5 * 60_000
 const OVERVIEW_TTL_MS = 60_000
 const MENTIONS_TTL_MS = 45_000
+const CHECKS_TTL_MS = 30_000
+const CHECKS_LOAD_TIMEOUT_MS = 45_000
+const MAX_CHECKS_CACHE_ENTRIES = 32
 const PRE_STEP_TIMEOUT_MS = 4_000
 const SHARED_LOAD_TIMEOUT_MS = 30_000
 const MAX_CACHE_ENTRIES = 48
@@ -190,6 +197,7 @@ export function apply(ctx, config = {}) {
   const detectCache = new TtlCache(MAX_CACHE_ENTRIES)
   const overviewCache = new TtlCache(MAX_CACHE_ENTRIES)
   const mentionsCache = new TtlCache(MAX_CACHE_ENTRIES)
+  const checksCache = new TtlCache(MAX_CHECKS_CACHE_ENTRIES)
   const extractCache = new Map()
   const sharedSignal = () => AbortSignal.any([lifetime.signal, AbortSignal.timeout(SHARED_LOAD_TIMEOUT_MS)])
 
@@ -198,6 +206,7 @@ export function apply(ctx, config = {}) {
     detectCache.clear()
     overviewCache.clear()
     mentionsCache.clear()
+    checksCache.clear()
     extractCache.clear()
   }, 'github-panel: cache and lifetime')
 
@@ -365,6 +374,58 @@ export function apply(ctx, config = {}) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    path: PR_CHECKS_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') {
+        res.writeHead(405, { allow: 'GET' })
+        res.end()
+        return
+      }
+      const { signal, cleanup } = makeSignal(res)
+      let target = null
+      try {
+        const params = parseQuery(req)
+        const rawPr = params.get('pr') ?? ''
+        const prNumber = /^[1-9]\d{0,9}$/.test(rawPr) ? Number(rawPr) : 0
+        if (!Number.isSafeInteger(prNumber) || prNumber <= 0) {
+          sendJson(res, 400, { ok: false, message: 'Invalid pull request number.' })
+          return
+        }
+        const force = params.get('refresh') === '1'
+        const host = params.get('host')
+        const owner = params.get('owner')
+        const repo = params.get('repo')
+        if (host || owner || repo) {
+          target = validateRepoTarget(host ?? '', owner ?? '', repo ?? '', allowedHosts)
+        } else {
+          const { cwd } = await resolveSessionContext(params.get('sessionId') ?? '')
+          target = await resolveRepoForCwd(cwd, false, signal)
+        }
+        if (!target) {
+          sendJson(res, 400, { ok: false, message: 'Repository is not an allowed GitHub target.' })
+          return
+        }
+        const resolved = target
+        const value = await checksCache.load(
+          `${resolved.host}/${resolved.fullName}#${prNumber}`,
+          CHECKS_TTL_MS,
+          force,
+          () => fetchGitHubPrChecks(resolved, prNumber, AbortSignal.any([lifetime.signal, AbortSignal.timeout(CHECKS_LOAD_TIMEOUT_MS)])),
+          signal,
+        )
+        sendJson(res, 200, { ok: true, value })
+      } catch (error) {
+        const failure = classifyGhError(error, target?.host ?? 'github.com')
+        sendJson(res, 502, { ok: false, authState: failure.authState, message: failure.message })
+      } finally {
+        cleanup()
+      }
+    },
+  }), 'github-panel: pr checks route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
     path: CONFIG_PATH,
     handler: async (req, res, peer) => {
       if (!requireOwner(res, peer)) return
@@ -390,6 +451,7 @@ export function apply(ctx, config = {}) {
         detectCache.clear()
         overviewCache.clear()
         mentionsCache.clear()
+        checksCache.clear()
         extractCache.clear()
         sendJson(res, 200, { ok: true, value: { hosts: nextHosts } })
       } catch (error) {
