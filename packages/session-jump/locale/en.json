@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session jump",
+    "description": "Click any @session chip in messages or the composer to open it in the right sidebar, a floating window, or the main window."
+  }
+}
