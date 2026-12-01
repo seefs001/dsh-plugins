@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     const WRAPPED_KEYS = ['edit', 'write', 'read', 'grep', 'bash']
     const KILOBYTE = 1024
     const en = {
-      tools: 'Tools', chooseTools: 'Tools for this conversation',
+      tools: 'Tools', chooseTools: 'Tools for this conversation', customTools: 'Tools: {selected} of {total} enabled (customized)',
       toolsHint: 'Applies only to this conversation. The selection locks when its first turn starts.',
       defaults: 'Restore defaults', all: 'Select all', none: 'Clear', cancel: 'Cancel', save: 'Save', saving: 'Saving…',
       searchTools: 'Filter tools', noMatches: 'No matching tools', unavailable: 'Tool options are unavailable.',
@@ -42,7 +42,7 @@ window.__ModuleLoader__.load({
       ok: 'Succeeded', error: 'Failed', running: 'Running', stopped: 'Stopped',
     }
     const zh = {
-      tools: '工具', chooseTools: '本对话保留的工具',
+      tools: '工具', chooseTools: '本对话保留的工具', customTools: '工具：已启用 {selected}/{total}（已自定义）',
       toolsHint: '仅影响当前新对话。第一轮开始后，工具选择会锁定。',
       defaults: '恢复默认', all: '全选', none: '清空', cancel: '取消', save: '保存', saving: '保存中…',
       searchTools: '筛选工具', noMatches: '没有匹配的工具', unavailable: '工具选项暂不可用。',
@@ -97,6 +97,7 @@ window.__ModuleLoader__.load({
 .pi-tools-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
 .pi-tools-loaded{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 4px 4px;padding:0;list-style:none}
 .pi-tools-note{margin:4px 0 4px 4px;font:var(--dsw-font-xs-13);overflow-wrap:anywhere;color:var(--dsw-alias-label-tertiary)}
+.pi-tools-trigger-count{margin-left:6px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
 .pi-tools-picker{width:min(720px,100%);max-height:100%}
 .pi-tools-picker .pi-tools-error{margin:10px 0 0;font-size:13px}
 .pi-tools-picker .pi-tools-notice{margin:10px 0 0;font-size:13px;color:var(--dsw-alias-label-secondary)}
@@ -583,6 +584,11 @@ window.__ModuleLoader__.load({
       const selected = draft ?? committed ?? (ready ? catalog.defaults : [])
       const selectedSet = new Set(selected)
       const defaults = new Set(ready ? catalog.defaults : [])
+      const committedSet = Array.isArray(committed) ? new Set(committed) : null
+      const customized = ready && committedSet !== null
+        && (committedSet.size !== defaults.size || [...defaults].some(name => !committedSet.has(name)))
+      const activeCount = customized ? tools.filter(tool => committedSet.has(tool.name)).length : 0
+      const customLabel = customized ? t('customTools', { selected: activeCount, total: tools.length }) : undefined
       const filter = query.trim().toLowerCase()
       const filtering = filter !== '' || selectedOnly
       const sections = buildSections(tools, t)
@@ -701,9 +707,10 @@ window.__ModuleLoader__.load({
             })))
       }
       return h(React.Fragment, null,
-        h(Button, { variant: 'ghost', onClick: () => {
+        h(Button, { variant: 'ghost', title: customLabel, 'aria-label': customLabel, onClick: () => {
           setDraft(undefined); setQuery(''); setSelectedOnly(false); setError(undefined); setNotice(undefined); setOpen(true); void reload()
-        } }, t('tools')),
+        } }, t('tools'), customized
+          ? h('span', { className: 'pi-tools-trigger-count', 'aria-hidden': true }, `${activeCount}/${tools.length}`) : null),
         h(Modal, {
           open, onClose: close, title: t('chooseTools'), closeLabel: t('cancel'),
           description: t('toolsHint'), className: 'pi-tools-picker',
