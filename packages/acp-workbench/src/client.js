@@ -110,9 +110,9 @@ window.__ModuleLoader__.load({
       providerTemplatesEditHint: 'Click a template to apply its default command and arguments while keeping this provider’s ID and name.',
       templateAdded: 'Added', templateBlank: 'Blank',
       fieldId: 'ID', fieldLabel: 'Display name', fieldCommand: 'Executable', fieldCommandHint: 'Absolute path or a name on PATH.',
-      fieldArgs: 'Arguments', fieldArgsHint: 'JSON array of strings, for example ["acp"]. Do not put secrets here.',
+      fieldArgs: 'Arguments', fieldArgsHint: 'One argument per line, for example acp. Pasting a JSON array also works. Do not put secrets here.',
       save: 'Save', saved: 'Saved', remove: 'Remove', removeConfirm: 'Remove this provider configuration? Its records are kept.',
-      argsInvalid: 'Arguments must be a JSON array of strings.',
+      argsInvalid: 'Enter one argument per line, or paste a JSON array of strings.',
       providerHint: 'Sign in with the CLI in a terminal first. Changes take effect on the next connection.',
       check: 'Check this provider', checkHint: 'Runs ACP initialize in this directory to inspect capabilities.',
       cwd: 'Working directory', cwdPlaceholder: '/absolute/path/to/project',
@@ -132,7 +132,7 @@ window.__ModuleLoader__.load({
       activeConnected: '{n} active', activeWorking: '{n} running', activeWaiting: '{n} waiting',
       noModelsYet: 'No models loaded for this provider yet.', fetchModelsNow: 'Fetch models from CLI',
       noMatchingModels: 'No models match the current search or filter.', resetFilters: 'Reset filters',
-      probeDirLabel: 'Probe directory (optional)', probeDirHint: 'Defaults automatically to your active workspace or home directory.',
+      probeDirLabel: 'Test in folder (optional)', probeDirHint: 'Folder used when refreshing models or checking this CLI. Defaults to your active workspace or home folder.',
       modelsBadgeCount: '{shown}/{total} models', modelsNotFetched: 'Not fetched', cancelNew: 'Cancel',
       modelContext: 'Context: {n} tokens', modelOutput: 'Output limit: {n} tokens', modelInput: 'Input: {types}',
       modelEfforts: 'Reasoning: {levels}', modelInfoUnknown: 'No model details advertised', modalityText: 'text', modalityImage: 'image',
@@ -146,8 +146,8 @@ window.__ModuleLoader__.load({
       fieldExtraDirsPlaceholder: '/path/to/another-repo',
       extraDirsInvalid: 'Each additional directory must be an absolute path.',
       fieldExcludedMcp: 'Excluded DSH MCP servers (optional)',
-      fieldExcludedMcpHint: 'Comma or newline separated server names to skip when forwarding DSH MCP tools (e.g. nowledge_mem if the CLI already mounts it natively).',
-      fieldExcludedMcpPlaceholder: 'nowledge_mem',
+      fieldExcludedMcpHint: 'Checked servers are not forwarded to this CLI (e.g. nowledge_mem if the CLI already mounts it natively).',
+      fieldExcludedMcpPlaceholder: 'Other server name', excludedMcpAdd: 'Add', advancedOptions: 'Advanced',
       excludedMcpInvalid: 'Excluded MCP server names may only contain letters, digits, hyphens, and underscores.',
       fieldSystemAppend: 'Appended system instructions (optional)',
       fieldSystemAppendHint: 'Sent via _meta.antigravity.systemPrompt.append when advertised by the CLI (takes effect on new/resumed sessions).',
@@ -181,6 +181,8 @@ window.__ModuleLoader__.load({
       storageError: 'History could not be saved: {message}',
       confirmTitle: 'Confirm action', confirmAction: 'Confirm', cancelAction: 'Cancel',
       turnTrace: 'ACP trace', turnTraceHide: 'Hide ACP trace', turnTraceHint: 'Inspect ACP execution trace, MCP payloads, compactions, and CLI logs',
+      turnShowTrace: 'Show trace', turnHideTrace: 'Hide trace', turnFailed: 'This turn failed.', turnInterrupted: 'This turn was interrupted.',
+      stopMaxTokens: 'Reached the output length limit', stopMaxTurnRequests: 'Reached the step limit for one turn', stopRefusal: 'The agent declined to continue', stopCancelled: 'Stopped before finishing', stopEndTurn: 'Finished',
       'tool.grepPaths': 'Search', 'tool.enterPlanMode': 'Enter plan mode', 'tool.exitPlanMode': 'Exit plan mode', 'tool.memoryRecall': 'Memory recall',
       'tool.semanticSearch': 'Semantic search', 'tool.workflow': 'Workflow', 'tool.task': 'Task', 'tool.schedule': 'Schedule',
       'tool.swarm': 'Swarm', 'tool.subagents': 'Subagents', 'tool.defineSubagent': 'Define subagent', 'tool.monitor': 'Monitor',
@@ -217,7 +219,7 @@ window.__ModuleLoader__.load({
       bgTaskKindSchedule: 'Schedule', bgTaskKindWorkflow: 'Workflow', bgTaskKindTask: 'Task',
       bgTaskRunningHint: 'Running in external CLI. Output will appear here when it completes.',
       bgTaskTruncated: 'Earlier output was truncated (showing last 16 KiB).',
-      engineConnected: '{n} connected', engineReady: 'Ready', engineConfigured: 'Standby', engineUnchecked: 'Unchecked', engineError: 'Unavailable', probeLatency: 'Probe latency',
+      engineConnected: '{n} connected', engineReady: 'Ready', engineConfigured: 'Standby', engineUnchecked: 'Unchecked', engineError: 'Unavailable', probeLatency: 'Probe latency', probeRetry: 'Retry',
       ctxReceiptTitle: 'Context receipt', ctxSummarySent: '{n} sent', ctxSummaryCompacted: '{n} compacted', ctxSummarySkipped: '{n} skipped', ctxSummaryMcp: 'MCP {n}',
       ctxActionSent: 'Forwarded', ctxActionCompacted: 'Compacted', ctxActionDropped: 'Skipped', ctxActionIgnored: 'CLI-owned',
       ctxReasonHostOnly: 'DSH host only', ctxReasonCliOwned: 'Owned by external CLI', ctxReasonPolicyOff: 'Disabled in settings', ctxReasonEmpty: 'Empty snapshot',
@@ -326,9 +328,9 @@ window.__ModuleLoader__.load({
       providerTemplatesEditHint: '点击模板可套用默认命令与参数（保留当前 ID 与显示名称）。',
       templateAdded: '已添加', templateBlank: '空白配置',
       fieldId: 'ID', fieldLabel: '显示名称', fieldCommand: '可执行文件', fieldCommandHint: '绝对路径或 PATH 中的名称。',
-      fieldArgs: '参数', fieldArgsHint: 'JSON 字符串数组，例如 ["acp"]。请勿填写密钥。',
+      fieldArgs: '参数', fieldArgsHint: '每行一个参数，例如 acp。也可直接粘贴 JSON 数组。请勿填写密钥。',
       save: '保存', saved: '已保存', remove: '删除', removeConfirm: '删除此提供方配置？其执行记录仍然保留。',
-      argsInvalid: '参数必须是 JSON 字符串数组。',
+      argsInvalid: '请每行填写一个参数，或粘贴 JSON 字符串数组。',
       providerHint: '先在终端完成 CLI 登录。修改在下次连接时生效。',
       check: '检查提供方', checkHint: '在该目录运行 ACP initialize 检查能力。',
       cwd: '工作目录', cwdPlaceholder: '/项目/的/绝对路径',
@@ -348,7 +350,7 @@ window.__ModuleLoader__.load({
       activeConnected: '{n} 个已连接', activeWorking: '{n} 个运行中', activeWaiting: '{n} 个待审批',
       noModelsYet: '还没有为这个提供方拉取模型目录。', fetchModelsNow: '从 CLI 拉取模型列表',
       noMatchingModels: '没有符合当前搜索或筛选条件的模型。', resetFilters: '重置筛选',
-      probeDirLabel: '探测工作目录（可选）', probeDirHint: '留空时自动使用当前工作区或用户主目录。',
+      probeDirLabel: '测试目录（可选）', probeDirHint: '刷新模型或检测此 CLI 时使用的目录。留空时自动使用当前工作区或用户主目录。',
       modelsBadgeCount: '{shown}/{total} 模型', modelsNotFetched: '未拉取', cancelNew: '取消',
       modelContext: '上下文：{n} tokens', modelOutput: '输出上限：{n} tokens', modelInput: '输入：{types}',
       modelEfforts: '思考强度：{levels}', modelInfoUnknown: 'CLI 未公布模型信息', modalityText: '文本', modalityImage: '图片',
@@ -362,8 +364,8 @@ window.__ModuleLoader__.load({
       fieldExtraDirsPlaceholder: '/path/to/another-repo',
       extraDirsInvalid: '每条附加目录都必须是绝对路径。',
       fieldExcludedMcp: '排除转发的 DSH MCP 服务器（可选）',
-      fieldExcludedMcpHint: '用逗号或换行分隔要跳过转发的 DSH MCP 名称（如 CLI 已原生挂载 nowledge_mem 时填写以防重复暴露）。',
-      fieldExcludedMcpPlaceholder: 'nowledge_mem',
+      fieldExcludedMcpHint: '勾选的服务器不会转发给此 CLI（如 CLI 已原生挂载 nowledge_mem 时勾选以防重复暴露）。',
+      fieldExcludedMcpPlaceholder: '其他服务器名称', excludedMcpAdd: '添加', advancedOptions: '高级选项',
       excludedMcpInvalid: '排除的 MCP 名称只能包含字母、数字、连字符和下划线。',
       fieldSystemAppend: '追加系统指令（可选）',
       fieldSystemAppendHint: '当 CLI 公布 _meta.antigravity.systemPrompt.append 时随会话创建/恢复传入（对新建或重连会话生效）。',
@@ -396,6 +398,8 @@ window.__ModuleLoader__.load({
       nativeReadOnly: '这条记录属于 DSH 会话，请在该会话中发送消息。',
       storageError: '历史记录无法保存：{message}',
       turnTrace: 'ACP 轨迹', turnTraceHide: '收起 ACP 轨迹', turnTraceHint: '查看完整 ACP 执行轨迹、MCP 结构化输出、压缩记录与 CLI 日志',
+      turnShowTrace: '查看轨迹', turnHideTrace: '收起轨迹', turnFailed: '本轮执行失败。', turnInterrupted: '本轮执行已中断。',
+      stopMaxTokens: '已达到输出长度上限', stopMaxTurnRequests: '已达到单轮步骤上限', stopRefusal: 'Agent 拒绝继续执行', stopCancelled: '未完成即已停止', stopEndTurn: '已完成',
       'tool.grepPaths': '搜索', 'tool.enterPlanMode': '进入计划模式', 'tool.exitPlanMode': '退出计划模式', 'tool.memoryRecall': '召回记忆',
       'tool.semanticSearch': '语义搜索', 'tool.workflow': '工作流', 'tool.task': '任务', 'tool.schedule': '定时任务',
       'tool.swarm': '多代理协作', 'tool.subagents': '子代理管理', 'tool.defineSubagent': '定义子代理', 'tool.monitor': '监控',
@@ -432,7 +436,7 @@ window.__ModuleLoader__.load({
       bgTaskKindSchedule: '定时任务', bgTaskKindWorkflow: '工作流', bgTaskKindTask: '后台任务',
       bgTaskRunningHint: '正在外部 CLI 后台运行，完成后将在此展示输出。',
       bgTaskTruncated: '较早输出已截断（仅保留末尾 16 KiB）。',
-      engineConnected: '已连接 {n}', engineReady: '就绪', engineConfigured: '待命', engineUnchecked: '未检测', engineError: '不可用', probeLatency: '探测延迟',
+      engineConnected: '已连接 {n}', engineReady: '就绪', engineConfigured: '待命', engineUnchecked: '未检测', engineError: '不可用', probeLatency: '探测延迟', probeRetry: '重新检测',
       ctxReceiptTitle: '上下文回执', ctxSummarySent: '已转发 {n}', ctxSummaryCompacted: '已裁剪 {n}', ctxSummarySkipped: '未转发 {n}', ctxSummaryMcp: 'MCP {n}',
       ctxActionSent: '已转发', ctxActionCompacted: '已裁剪', ctxActionDropped: '未转发', ctxActionIgnored: 'CLI 接管',
       ctxReasonHostOnly: '仅 DSH 宿主有效', ctxReasonCliOwned: '由外部 CLI 接管', ctxReasonPolicyOff: '已在设置中关闭', ctxReasonEmpty: '空快照',
@@ -793,6 +797,14 @@ button.aw-child-trigger:focus-visible{outline:none}
 .aw-engine-latency{margin-left:auto;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap;flex:none}
 .aw-prov-sub{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-left:20px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .aw-hero-status{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:var(--dsw-radius-md,8px);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);min-width:0}
+.aw-engine-error{min-width:0;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}
+.aw-engine-error-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:12px;line-height:18px}
+.aw-advanced{min-width:0}
+.aw-advanced>summary{cursor:pointer;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.aw-advanced[open]>summary{margin-bottom:12px}
+.aw-checklist{display:flex;flex-wrap:wrap;gap:6px 14px;min-width:0}
+.aw-check{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.aw-check-add{display:flex;align-items:center;gap:6px;min-width:0}
 .aw-item-sub{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .aw-hero{display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:var(--dsw-radius-xl,16px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);min-width:0}
 .aw-hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -930,6 +942,11 @@ button.aw-child-trigger:focus-visible{outline:none}
 .aw-v2-trace-btn{display:inline-flex;align-items:center;align-self:flex-start;gap:6px;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l1);border-radius:999px;background:var(--dsw-alias-turn-trigger-bg);color:var(--dsw-alias-label-tertiary);font:inherit;font-size:11px;line-height:16px;cursor:pointer;transition:background-color 120ms ease,color 120ms ease,border-color 120ms ease}
 @media (hover:hover){.aw-v2-trace-btn:hover{background:var(--dsw-alias-turn-trigger-bg-hover);border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}}
 .aw-v2-trace-btn[aria-expanded=true]{background:var(--dsw-alias-turn-trigger-bg-hover);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l2)}
+.aw-v2-alert{display:flex;align-items:baseline;gap:8px;min-width:0;padding-left:2px;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary)}
+.aw-v2-alert[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}
+.aw-v2-alert-text{min-width:0;overflow-wrap:anywhere}
+.aw-link-btn{flex:none;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+@media (hover:hover){.aw-link-btn:hover{color:var(--dsw-alias-label-primary)}}
 .aw-tv-card{display:flex;flex-direction:column;min-width:0}
 .aw-tv-row{min-width:0}
 .aw-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
@@ -1676,6 +1693,12 @@ button.aw-child-trigger:focus-visible{outline:none}
       ? { ...item, name: t('bypassModeName'), description: t('bypassModeDesc') }
       : item
 
+    const STOP_REASON_KEYS = { max_tokens: 'stopMaxTokens', max_turn_requests: 'stopMaxTurnRequests', refusal: 'stopRefusal', cancelled: 'stopCancelled', canceled: 'stopCancelled', end_turn: 'stopEndTurn' }
+    const stopReasonText = (reason, t) => {
+      const key = STOP_REASON_KEYS[String(reason ?? '').toLowerCase()]
+      return key ? t(key) : String(reason ?? '').replace(/_/gu, ' ')
+    }
+
     function configEntries(session, t) {
       const entries = []
       for (const option of session.configOptions ?? []) {
@@ -1998,10 +2021,18 @@ button.aw-child-trigger:focus-visible{outline:none}
           return cached
         }
         const nativeSources = new Map()
+        const seenMcpServers = new Set()
+        const noteMcpServers = data => {
+          const context = data?.controls?.context
+          for (const name of [...(context?.forwardedMcpServers ?? EMPTY), ...(context?.excludedMcpServers ?? EMPTY)]) {
+            if (typeof name === 'string' && seenMcpServers.size < 64) seenMcpServers.add(name)
+          }
+        }
         function nativeSource(sessionId) {
           const existing = nativeSources.get(sessionId)
           if (existing) return existing
           const cached = readNativeCache(sessionId)
+          noteMcpServers(cached?.data)
           const listeners = new Set()
           let current = { data: cached?.data ?? null, error: '' }
           let controller = null
@@ -2047,6 +2078,7 @@ button.aw-child-trigger:focus-visible{outline:none}
                   if (!own.signal.aborted) {
                     lastFetchedAt = Date.now()
                     rememberNative(sessionId, { data, at: lastFetchedAt, modelKey: lastModelKey })
+                    noteMcpServers(data)
                     if (needsNativeLive(data)) ensureLive()
                     else dropLive()
                     publish({ data, error: '', optionsRoute: current.optionsRoute === data.selected?.provider ? current.optionsRoute : null })
@@ -4020,31 +4052,14 @@ button.aw-child-trigger:focus-visible{outline:none}
           const enabled = !blocked && binding?.state === 'idle' && !binding.archived
           const controls = view.data?.controls
           const modeOptions = (controls?.modes?.options ?? EMPTY).map(item => localizeModeOption(item, tt))
-          const draftEntries = !enabled && controls ? [
-            ...(modeOptions.length > 1 ? [{
-              id: '__draft_mode', label: tt('mode'), category: 'mode', kind: 'select',
-              value: controls.mode ?? modeOptions[0].value,
-              options: modeOptions.map(item => ({ value: item.value, label: item.name ?? item.value, description: item.description ?? '' })),
-              op: value => ({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, modeId: value }),
-            }] : []),
-            ...(controls.options ?? []).map(option => option.type === 'boolean'
+          const composerMode = modeOptions.length > 1 || (controls?.options ?? EMPTY).some(option => option.category === 'mode' && option.type === 'select' && option.choices?.length > 1)
+          const draftEntries = !enabled && controls ? (controls.options ?? []).filter(option => !composerMode || option.category !== 'mode').map(option => option.type === 'boolean'
               ? { id: `__draft_${option.id}`, label: option.name ?? option.id, description: option.description ?? '', category: option.category, kind: 'boolean', value: Boolean(controls.values?.[option.id]),
                   op: value => ({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: option.id, value }) }
               : { id: `__draft_${option.id}`, label: option.name ?? option.id, description: option.description ?? '', category: option.category, kind: 'select', value: controls.values?.[option.id] ?? option.defaultValue ?? '',
                   options: (option.choices ?? []).map(item => ({ value: item.value, label: item.name ?? item.value, description: item.description ?? '' })),
-                  op: value => ({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: option.id, value }) }),
-          ] : []
-          const rawEntries = info ? configEntries(info, tt).filter(e => e.category !== 'model' && (e.category !== 'thought_level' || view.data.selected?.model === 'default')) : []
-          const entries = controls && modeOptions.length > 1
-            ? rawEntries.map(entry => entry.category === 'mode'
-              ? {
-                ...entry,
-                value: controls.mode ?? entry.value,
-                options: modeOptions.map(item => ({ value: item.value, label: item.name ?? item.value, description: item.description ?? '' })),
-                op: value => ({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, modeId: value }),
-              }
-              : entry)
-            : rawEntries
+                  op: value => ({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: option.id, value }) }) : []
+          const entries = info ? configEntries(info, tt).filter(e => e.category !== 'model' && (!composerMode || e.category !== 'mode') && (e.category !== 'thought_level' || view.data.selected?.model === 'default')) : []
           const title = `${provider.label} · ${tt('cliOptions')}`
           return h(React.Fragment, null, h('div', { style: { anchorName }, 'aria-hidden': true }),
             h('section', { ref: popup, className: 'acpw aw-options aw-section', style: { positionAnchor: anchorName },
@@ -5442,6 +5457,10 @@ button.aw-child-trigger:focus-visible{outline:none}
             const dotState = active ? 'ongoing' : turnMeta.runState === 'failed' || turnMeta.runError ? 'error' : turnMeta.runState === 'interrupted' ? 'warning' : null
             const toolCount = turnMeta.runTools > 0 ? (turnMeta.runTools === 1 ? tt('traceTool') : tt('traceTools', { n: turnMeta.runTools })) : null
             const resolvedOpenFile = openFile ?? makeOpenFile(sessionId, turnMeta.cwd)
+            const stopText = turnMeta.runStopReason && turnMeta.runStopReason !== 'end_turn' ? stopReasonText(turnMeta.runStopReason, tt) : ''
+            const errorFull = typeof turnMeta.runError === 'string' ? turnMeta.runError : String(turnMeta.runError?.message ?? '')
+            const errorLine = errorFull.split(/\r?\n/u).find(line => line.trim())?.trim() ?? ''
+            const alertText = hasAlert && !active ? errorLine || stopText || tt(turnMeta.runState === 'interrupted' ? 'turnInterrupted' : 'turnFailed') : ''
             return h('div', { className: 'acpw aw-v2-trace' },
               h('button', {
                 type: 'button',
@@ -5453,8 +5472,11 @@ button.aw-child-trigger:focus-visible{outline:none}
               dotState ? h(StateDot, { state: settle(dotState, active), size: 7 }) : null,
               h('span', null, tt(traceOpen ? 'turnTraceHide' : 'turnTrace')),
               toolCount ? h('span', { className: 'aw-muted' }, `· ${toolCount}`) : null,
-              hasAlert && !traceOpen && turnMeta.runStopReason && turnMeta.runStopReason !== 'end_turn' ? h('span', { className: 'aw-muted' }, `· ${turnMeta.runStopReason}`) : null,
+              hasAlert && !traceOpen && stopText && errorLine ? h('span', { className: 'aw-muted' }, `· ${stopText}`) : null,
               h(traceOpen ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 12 })),
+              alertText ? h('div', { className: 'aw-v2-alert', 'data-tone': turnMeta.runState === 'interrupted' && !errorLine ? 'warn' : undefined, role: 'status' },
+                h('span', { className: 'aw-v2-alert-text', title: errorFull || undefined }, alertText),
+                h('button', { type: 'button', className: 'aw-link-btn', 'aria-expanded': traceOpen, onClick: () => setTraceOpen(v => !v) }, tt(traceOpen ? 'turnHideTrace' : 'turnShowTrace'))) : null,
               traceOpen ? h(NativeTrace, {
                 sessionId,
                 openFile: resolvedOpenFile,
@@ -5581,10 +5603,11 @@ button.aw-child-trigger:focus-visible{outline:none}
           const options = controls.options ?? EMPTY
           const contextOpt = options.find(item => item.id === 'context' && item.type === 'select' && item.choices?.length > 1)
           const fastOpt = options.find(item => item.id === 'fast')
-          const extraOptions = options.filter(item => item.id !== 'context' && item.id !== 'fast' && (item.type === 'boolean' || item.choices?.length > 1))
-          if (!modes && !contextOpt && !fastOpt && !extraOptions.length) return null
+          const modeOpt = modes ? null : options.find(item => item.category === 'mode' && item.type === 'select' && item.choices?.length > 1)
+          const extraOptions = options.filter(item => item !== modeOpt && item.id !== 'context' && item.id !== 'fast' && (item.type === 'boolean' || item.choices?.length > 1))
+          if (!modes && !modeOpt && !contextOpt && !fastOpt && !extraOptions.length) return null
 
-          const currentMode = modes ? (controls.mode ?? modes.options[0].value) : null
+          const currentMode = modes ? (controls.mode ?? modes.options[0].value) : modeOpt ? (controls.values?.[modeOpt.id] ?? modeOpt.defaultValue ?? modeOpt.choices[0].value) : null
           const isPlanMode = typeof currentMode === 'string' && currentMode.toLowerCase() === 'plan'
 
           const renderToggle = (opt, iconOnly) => {
@@ -5617,6 +5640,15 @@ button.aw-child-trigger:focus-visible{outline:none}
               tone: isPlanMode ? 'plan' : undefined,
               icon: h(ModeGlyph, { plan: isPlanMode }),
               onSelect: modeId => view.run({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, modeId }),
+            }) : modeOpt ? h(ToolbarSelect, {
+              label: tt('mode'),
+              description: modeOpt.description,
+              value: currentMode,
+              options: modeOpt.choices,
+              disabled,
+              tone: isPlanMode ? 'plan' : undefined,
+              icon: h(ModeGlyph, { plan: isPlanMode }),
+              onSelect: value => view.run({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: modeOpt.id, value }),
             }) : null,
             contextOpt ? h(ToolbarSelect, {
               label: contextOpt.name || tt('context'),
@@ -6115,7 +6147,7 @@ button.aw-child-trigger:focus-visible{outline:none}
         const initPage = mod => {
           if (!PageComp) {
             PageComp = mod.createPage({
-              ctx, EMPTY, useT, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json,
+              ctx, EMPTY, useT, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, knownMcpServers: () => [...seenMcpServers],
             }).Page
           }
           return PageComp

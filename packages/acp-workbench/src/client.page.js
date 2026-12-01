@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
       IconPlusOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
 
-    function createPage({ ctx, EMPTY, useT, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json }) {
+    function createPage({ ctx, EMPTY, useT, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, knownMcpServers }) {
         function useWorkbench() {
           const [data, setData] = React.useState({ providers: EMPTY, providerTemplates: EMPTY, activeByProvider: {}, authByProvider: {}, probeByProvider: {}, localUsageByProvider: {}, defaultCwd: '', storageError: null })
           const [ready, setReady] = React.useState(false)
@@ -83,15 +83,27 @@ window.__ModuleLoader__.load({
           nowledgeContext: policy?.nowledgeContext !== false,
           systemPromptAppend: policy?.systemPromptAppend === true,
         })
+        const argsToText = args => (Array.isArray(args) ? args : []).join('\n')
+        const parseArgsText = text => {
+          const raw = String(text ?? '').trim()
+          if (raw.startsWith('[')) {
+            try {
+              const parsed = JSON.parse(raw)
+              if (Array.isArray(parsed)) return parsed.every(item => typeof item === 'string') ? parsed : null
+            } catch {}
+          }
+          return raw.split(/\r?\n/u).map(line => line.trim()).filter(Boolean)
+        }
+        const MCP_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/u
         const providerToDraft = provider => provider ? ({
           ...provider,
-          args: JSON.stringify(provider.args),
+          args: argsToText(provider.args),
           contextPolicy: normalizePolicyDraft(provider.contextPolicy, provider.id, provider.command),
           additionalDirectoriesText: Array.isArray(provider.additionalDirectories) ? provider.additionalDirectories.join('\n') : '',
-          excludedMcpServersText: Array.isArray(provider.excludedMcpServers) ? provider.excludedMcpServers.join(', ') : '',
+          excludedMcpServers: Array.isArray(provider.excludedMcpServers) ? provider.excludedMcpServers : [],
           systemPromptAppend: typeof provider.systemPromptAppend === 'string' ? provider.systemPromptAppend : '',
         }) : blankProvider()
-        const blankProvider = () => ({ id: '', label: '', command: '', args: '["acp"]', contextPolicy: normalizePolicyDraft(null), additionalDirectoriesText: '', excludedMcpServersText: '', systemPromptAppend: '' })
+        const blankProvider = () => ({ id: '', label: '', command: '', args: 'acp', contextPolicy: normalizePolicyDraft(null), additionalDirectoriesText: '', excludedMcpServers: [], systemPromptAppend: '' })
         const FALLBACK_PROVIDER_TEMPLATES = [
           { id: 'cursor', label: 'Cursor', bin: 'cursor-agent', command: 'cursor-agent', args: ['acp'] },
           { id: 'antigravity', label: 'Antigravity', bin: 'agy', command: 'agy', args: ['acp'] },
@@ -108,9 +120,8 @@ window.__ModuleLoader__.load({
           return { id: `${template.id}-${suffix}`, label: `${template.label} ${suffix}` }
         }
         const templateMatchesDraft = (template, draft) => {
-          let args
-          try { args = JSON.parse(draft.args) } catch { return false }
-          if (!Array.isArray(args)) return false
+          const args = parseArgsText(draft.args)
+          if (!args) return false
           const cmd = draft.command.trim()
           const cmdBase = cmd.split(/[\\/]/u).at(-1)
           const sameCmd = cmd === template.command || (template.bin && cmdBase === template.bin)
@@ -355,6 +366,8 @@ window.__ModuleLoader__.load({
           if (provider?.advertised?.models?.length > 0) return { dotState: 'idle', label: tt('engineConfigured'), tone: 'muted' }
           return { dotState: 'idle', label: tt('engineUnchecked'), tone: 'muted' }
         }
+        const probeErrorLine = (active, probe) => active?.connected > 0 || probe?.status !== 'error' || typeof probe.error !== 'string' ? ''
+          : probe.error.split(/\r?\n/u).find(line => line.trim())?.trim() ?? ''
         function EngineStatusRow({ provider, active, probe, showId = false }) {
           const tt = useT()
           const family = engineFamilyOf(provider)
@@ -391,9 +404,16 @@ window.__ModuleLoader__.load({
             h(Json, { label: tt('rawResult'), payload: info }))
         }
 
-        function ProviderForm({ saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd, onApplyTemplate, onResetBlank, onChange, onPolicyChange, onProbeCwd, onSave, onRemove, onCancel }) {
+        function ProviderForm({ saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd, knownMcp = EMPTY, onToggleMcp, onApplyTemplate, onResetBlank, onChange, onPolicyChange, onProbeCwd, onSave, onRemove, onCancel }) {
           const tt = useT()
-          const isBlank = !draft.id && !draft.label && !draft.command && draft.args === '["acp"]'
+          const [mcpName, setMcpName] = React.useState('')
+          const isBlank = !draft.id && !draft.label && !draft.command && draft.args === 'acp'
+          const excluded = Array.isArray(draft.excludedMcpServers) ? draft.excludedMcpServers : EMPTY
+          const mcpChoices = [...new Set([...knownMcp, ...excluded])]
+          const addMcp = () => {
+            const name = mcpName.trim()
+            if (name && onToggleMcp?.(name, true)) setMcpName('')
+          }
           const policy = normalizePolicyDraft(draft.contextPolicy, draft.id, draft.command)
           return h('form', { className: 'aw-box', onSubmit: onSave },
             h('div', { className: 'aw-box-head' },
@@ -426,20 +446,29 @@ window.__ModuleLoader__.load({
               h('label', { className: 'aw-field' }, h('span', null, tt('fieldId')), h(Input, { className: 'aw-input aw-mono', value: draft.id, required: true, pattern: '[a-z][a-z0-9-]*', disabled: !!saved, onChange: onChange('id') })),
               h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldCommand')), h(Input, { className: 'aw-input aw-mono', value: draft.command, required: true, onChange: onChange('command') }),
                 h('span', { className: 'aw-note' }, tt('fieldCommandHint'))),
-              h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldArgs')), h('textarea', { className: 'aw-textarea', value: draft.args, rows: 2, required: true, spellCheck: false, onChange: onChange('args') }),
+              h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldArgs')), h('textarea', { className: 'aw-textarea aw-mono', value: draft.args, rows: 3, spellCheck: false, onChange: onChange('args') }),
                 h('span', { className: 'aw-note' }, tt('fieldArgsHint'))),
               saved ? h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('probeDirLabel')),
                 h(Input, { className: 'aw-input aw-mono', value: probeCwd, disabled: busy, placeholder: defaultCwd || tt('cwdPlaceholder'), onChange: event => onProbeCwd(event.target.value) }),
-                h('span', { className: 'aw-note' }, tt('probeDirHint'))) : null,
+                h('span', { className: 'aw-note' }, tt('probeDirHint'))) : null),
+            h('details', { className: 'aw-advanced' },
+              h('summary', null, tt('advancedOptions')),
+              h('div', { className: 'aw-form' },
               h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldExtraDirs')),
                 h('textarea', { className: 'aw-textarea aw-mono', value: draft.additionalDirectoriesText ?? '', rows: 2, spellCheck: false, placeholder: tt('fieldExtraDirsPlaceholder'), disabled: busy, onChange: onChange('additionalDirectoriesText') }),
                 h('span', { className: 'aw-note' }, tt('fieldExtraDirsHint'))),
-              h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldExcludedMcp')),
-                h(Input, { className: 'aw-input aw-mono', value: draft.excludedMcpServersText ?? '', spellCheck: false, placeholder: tt('fieldExcludedMcpPlaceholder'), disabled: busy, onChange: onChange('excludedMcpServersText') }),
+              h('div', { className: 'aw-field aw-wide', role: 'group', 'aria-label': tt('fieldExcludedMcp') }, h('span', null, tt('fieldExcludedMcp')),
+                mcpChoices.length ? h('div', { className: 'aw-checklist' },
+                  mcpChoices.map(name => h('label', { key: name, className: 'aw-check' },
+                    h('input', { type: 'checkbox', checked: excluded.includes(name), disabled: busy, onChange: event => onToggleMcp?.(name, event.target.checked) }),
+                    h('span', { className: 'aw-mono aw-ellipsis' }, name)))) : null,
+                h('div', { className: 'aw-check-add' },
+                  h(Input, { className: 'aw-input aw-mono', value: mcpName, spellCheck: false, placeholder: tt('fieldExcludedMcpPlaceholder'), 'aria-label': tt('fieldExcludedMcpPlaceholder'), disabled: busy, onChange: event => setMcpName(event.target.value), onKeyDown: event => { if (event.key === 'Enter') { event.preventDefault(); addMcp() } } }),
+                  h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !mcpName.trim(), onClick: addMcp }, tt('excludedMcpAdd'))),
                 h('span', { className: 'aw-note' }, tt('fieldExcludedMcpHint'))),
               h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldSystemAppend')),
                 h('textarea', { className: 'aw-textarea', value: draft.systemPromptAppend ?? '', rows: 2, placeholder: tt('fieldSystemAppendPlaceholder'), disabled: busy, onChange: onChange('systemPromptAppend') }),
-                h('span', { className: 'aw-note' }, tt('fieldSystemAppendHint')))),
+                h('span', { className: 'aw-note' }, tt('fieldSystemAppendHint'))))),
             onPolicyChange ? h('div', { className: 'aw-ctx-scope' },
               h('strong', null, tt('ctxScopeTitle')),
               h('p', { className: 'aw-note' }, tt('ctxScopeOwned')),
@@ -568,19 +597,27 @@ window.__ModuleLoader__.load({
           }
           const applyTemplate = template => {
             if (saved) {
-              setDraft(old => ({ ...old, command: template.command, args: JSON.stringify(template.args) }))
+              setDraft(old => ({ ...old, command: template.command, args: argsToText(template.args) }))
             } else {
               const { id, label } = nextTemplateIdentity(template, existingIds)
-              setDraft({ ...blankProvider(), id, label, command: template.command, args: JSON.stringify(template.args), contextPolicy: normalizePolicyDraft(null, id, template.command) })
+              setDraft({ ...blankProvider(), id, label, command: template.command, args: argsToText(template.args), contextPolicy: normalizePolicyDraft(null, id, template.command) })
             }
             setNotice('')
           }
           const resetBlank = () => { setDraft(blankProvider()); setNotice('') }
+          const toggleExcludedMcp = (name, checked) => {
+            if (!MCP_NAME_RE.test(name)) { setNotice(tt('excludedMcpInvalid')); return false }
+            setDraft(old => {
+              const current = Array.isArray(old.excludedMcpServers) ? old.excludedMcpServers : []
+              return { ...old, excludedMcpServers: checked ? [...new Set([...current, name])] : current.filter(item => item !== name) }
+            })
+            setNotice('')
+            return true
+          }
           const saveProvider = async event => {
             event.preventDefault()
-            let args
-            try { args = JSON.parse(draft.args) } catch { args = null }
-            if (!Array.isArray(args) || args.some(item => typeof item !== 'string')) { setNotice(tt('argsInvalid')); return }
+            const args = parseArgsText(draft.args)
+            if (!args) { setNotice(tt('argsInvalid')); return }
             const extraDirs = String(draft.additionalDirectoriesText ?? '')
               .split(/\r?\n/u)
               .map(line => line.trim())
@@ -589,11 +626,8 @@ window.__ModuleLoader__.load({
               setNotice(tt('extraDirsInvalid'))
               return
             }
-            const excludedMcp = String(draft.excludedMcpServersText ?? '')
-              .split(/[\r\n,\s]+/u)
-              .map(item => item.trim())
-              .filter(Boolean)
-            if (excludedMcp.some(name => !/^[A-Za-z0-9_-]{1,64}$/u.test(name))) {
+            const excludedMcp = Array.isArray(draft.excludedMcpServers) ? draft.excludedMcpServers : []
+            if (excludedMcp.some(name => !MCP_NAME_RE.test(name))) {
               setNotice(tt('excludedMcpInvalid'))
               return
             }
@@ -684,6 +718,9 @@ window.__ModuleLoader__.load({
             setHiddenModels(old => shown ? old.filter(item => item !== id) : [...new Set([...old, id])])
           }
           const modes = saved?.advertised?.modes?.options ?? EMPTY
+          const heroProbeError = saved ? probeErrorLine(activeByProvider?.[saved.id], probeByProvider?.[saved.id]) : ''
+          const retryProbe = () => saved ? run({ action: 'diagnose', providerId: saved.id, cwd: effectiveCwd }) : null
+          const knownMcp = [...new Set([...(knownMcpServers?.() ?? EMPTY), ...providers.flatMap(provider => provider.excludedMcpServers ?? EMPTY)])].filter(name => MCP_NAME_RE.test(name)).toSorted()
           const accountInfo = saved ? effectiveAccount(saved, authByProvider?.[saved.id]) : null
           const tierName = accountInfo?.plan || saved?.advertised?.meta?.tier?.name || ''
           const authText = authSummary(saved ? authByProvider?.[saved.id] : null, tt)
@@ -715,6 +752,7 @@ window.__ModuleLoader__.load({
                   onClick: () => selectProvider(provider),
                 },
                 h(EngineStatusRow, { provider, active, probe }),
+                probeErrorLine(active, probe) ? h('span', { className: 'aw-prov-sub aw-engine-error', title: probe.error }, probeErrorLine(active, probe)) : null,
                 h('span', { className: 'aw-prov-sub' },
                   h('span', null, total ? tt('modelsBadgeCount', { shown, total }) : tt('modelsNotFetched')),
                   railPlan ? h('span', null, `· ${railPlan}`) : null,
@@ -724,7 +762,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'aw-stack' },
               creating || !saved
                 ? h(ProviderForm, {
-                  saved: null, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd: activeWorkspacePath || defaultCwd,
+                  saved: null, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd: activeWorkspacePath || defaultCwd, knownMcp, onToggleMcp: toggleExcludedMcp,
                   onApplyTemplate: applyTemplate, onResetBlank: resetBlank,
                   onChange: changeField, onPolicyChange: changePolicy, onProbeCwd: setProbeCwd, onSave: saveProvider,
                   onCancel: providers.length ? () => selectProvider(providers.find(p => p.id === editing) ?? providers[0]) : null,
@@ -741,6 +779,9 @@ window.__ModuleLoader__.load({
                         h(Button, { size: 'sm', variant: showConfig ? 'outline' : 'ghost', 'aria-expanded': showConfig, disabled: busy, onClick: () => setShowConfig(v => !v) }, tt(showConfig ? 'hideConfig' : 'providerConfig')))),
                     h('div', { className: 'aw-hero-status' },
                       h(EngineStatusRow, { provider: saved, active: activeByProvider?.[saved.id], probe: probeByProvider?.[saved.id], showId: true })),
+                    heroProbeError ? h('div', { className: 'aw-engine-error-row', role: 'status' },
+                      h('span', { className: 'aw-engine-error', title: probeByProvider?.[saved.id]?.error }, heroProbeError),
+                      h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: retryProbe }, tt('probeRetry'))) : null,
                     (tierName || authText || saved.advertised?.meta?.steering) ? h('div', { className: 'aw-pills' },
                       tierName ? h('span', { className: 'aw-pill', 'data-tone': 'accent' }, tierName) : null,
                       authText ? h('span', { className: 'aw-pill' }, `${tt('authLabel')}: ${authText}`) : null,
@@ -763,7 +804,7 @@ window.__ModuleLoader__.load({
                     onLogout: logoutProvider,
                   }),
                   showConfig ? h(ProviderForm, {
-                    saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd: activeWorkspacePath || defaultCwd,
+                    saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd: activeWorkspacePath || defaultCwd, knownMcp, onToggleMcp: toggleExcludedMcp,
                     onApplyTemplate: applyTemplate, onResetBlank: resetBlank,
                     onChange: changeField, onPolicyChange: changePolicy, onProbeCwd: setProbeCwd, onSave: saveProvider, onRemove: removeProvider,
                     onCancel: () => setShowConfig(false),
