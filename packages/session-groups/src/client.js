@@ -90,6 +90,11 @@ window.__ModuleLoader__.load({
       tvGroupsCount: '{n} groups',
       tvPinned: 'Pinned',
       tvUnpinned: 'Unpinned',
+      undo: 'Undo',
+      undoFailed: 'Could not undo',
+      ungroupedToast: 'Removed from “{name}”',
+      removedManyToast: 'Removed {n} sessions from groups',
+      deletedToast: 'Deleted group “{name}”',
     }
     const ZH = {
       panel: '会话分组',
@@ -166,6 +171,11 @@ window.__ModuleLoader__.load({
       tvGroupsCount: '{n} 个分组',
       tvPinned: '已置顶',
       tvUnpinned: '已取消置顶',
+      undo: '撤销',
+      undoFailed: '撤销失败',
+      ungroupedToast: '已移出“{name}”',
+      removedManyToast: '已将 {n} 个会话移出分组',
+      deletedToast: '已删除分组“{name}”',
     }
 
     const COLLAPSED_KEY = 'dsh-session-groups.collapsed'
@@ -238,6 +248,10 @@ window.__ModuleLoader__.load({
     const IconGroups = ({ size = 16 }) => svg(size, [
       h('path', { key: 'a', d: 'M2 4.5h4l1.2 1.3H14v6.7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z' }),
       h('path', { key: 'b', d: 'M2 4.5v-1a1 1 0 0 1 1-1h2.6l1.2 1.3' }),
+    ])
+    const IconUngroup = ({ size = 16 }) => svg(size, [
+      h('path', { key: 'a', d: 'M2 4.5h4l1.2 1.3H14v6.7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z' }),
+      h('path', { key: 'b', d: 'M6 9.6h4' }),
     ])
     const IconChevron = ({ size = 12, open }) => svg(size, h('path', { d: 'M6 4l4 4-4 4' }),
       { style: { transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 120ms' } })
@@ -366,7 +380,7 @@ window.__ModuleLoader__.load({
 .sgs-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
 .sgs-btn:disabled{opacity:.4;cursor:default}
 .sgs-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (pointer:coarse){.sgs-row{min-height:38px;height:auto;padding-block:4px}.sgs-btn{width:30px;height:30px}}
+@media (pointer:coarse){.sgs-row{min-height:38px;height:auto;padding-block:4px}.sgs-btn{width:30px;height:30px}.sgs-rename{font-size:16px}}
 @media (hover:hover){.sgs-btn:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.sgs-btn.sgs-danger:hover{color:var(--dsw-alias-state-error-primary)}}
 .sgs-btn[aria-pressed=true]{color:var(--dsw-alias-label-primary)}
 .sgs-running{width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));animation:sgs-pulse 1.4s ease-in-out infinite}
@@ -376,7 +390,7 @@ window.__ModuleLoader__.load({
 .sgs-dropnew{border:.5px dashed var(--dsw-alias-border-l4,var(--dsw-alias-border-l2));color:var(--dsw-alias-label-tertiary)}
 .sgs-dropnew .sgs-title{color:inherit;font-size:13px}
 .sgs-dropnew.sgs-dropping{border-color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
-@media (pointer:coarse){.sgs-rename{font-size:16px}}
+[data-sidebar-list-area] [data-row-key^="session:"]::after{flex:0 1 auto;max-width:40%;margin-inline:6px 2px;padding:0 6px;border-radius:999px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
 @media (prefers-reduced-motion:reduce){.sgs-running{animation:none}.sgs-folder{transition:none}}
 .sg-tv{display:flex;flex-direction:column}
 .sg-tv-row{min-width:0}
@@ -489,6 +503,49 @@ window.__ModuleLoader__.load({
               await op({ action: 'add', groupId, sessionId })
             }
           }
+        }
+
+        const notifyUndo = (text, run) => {
+          const menus = ctx.get?.('contextMenus')
+          if (typeof menus?.notify === 'function') menus.notify(text, true, { label: t('undo'), failureLabel: t('undoFailed'), run })
+        }
+
+        const restoreMembership = async prior => {
+          const byGroup = new Map()
+          for (const e of prior) byGroup.set(e.groupId, [...(byGroup.get(e.groupId) ?? []), e.sessionId])
+          for (const [groupId, sessionIds] of byGroup) {
+            if (store.getSnapshot().groups.some(g => g.id === groupId)) await addMany(groupId, sessionIds)
+          }
+          for (const e of prior.toReversed()) {
+            if (e.pinned) await op({ action: 'pin', sessionId: e.sessionId, pinned: true })
+          }
+        }
+
+        const removeWithUndo = async sessionIds => {
+          const groups = store.getSnapshot().groups
+          const prior = sessionIds.flatMap(sessionId => {
+            const g = groupOf(groups, sessionId)
+            return g ? [{ sessionId, groupId: g.id, name: g.name, pinned: g.pinned.includes(sessionId) }] : []
+          })
+          for (const sessionId of sessionIds) await op({ action: 'remove', sessionId })
+          if (!prior.length) return
+          notifyUndo(prior.length === 1 ? tf('ungroupedToast', { name: prior[0].name }) : tf('removedManyToast', { n: prior.length }), () => restoreMembership(prior))
+        }
+
+        const deleteWithUndo = async target => {
+          const groups = store.getSnapshot().groups
+          const idx = groups.findIndex(g => g.id === target.id)
+          const live = groups[idx] ?? target
+          const { name, sessionIds, pinned } = live
+          const beforeGroupId = idx >= 0 ? groups[idx + 1]?.id : undefined
+          await op({ action: 'delete', groupId: live.id })
+          notifyUndo(tf('deletedToast', { name }), async () => {
+            const { groupId } = await op(sessionIds.length ? { action: 'create', name, sessionIds: [...sessionIds] } : { action: 'create', name })
+            for (const sessionId of pinned.toReversed()) await op({ action: 'pin', sessionId, pinned: true })
+            if (beforeGroupId && store.getSnapshot().groups.some(g => g.id === beforeGroupId)) {
+              await op({ action: 'move_group', groupId, beforeGroupId })
+            }
+          })
         }
 
         ctx.effect(() => ctx.contextMenus.register({
@@ -1447,6 +1504,7 @@ window.__ModuleLoader__.load({
                 if (e.target !== e.currentTarget) return
                 if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setCollapsed(!collapsed) }
                 if (e.key === 'F2') { e.preventDefault(); store.setView({ editing: `sidebar:${group.id}` }) }
+                if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); store.setView({ pendingDelete: group }) }
               },
             },
             h('span', { className: `sgs-slot sgs-folder-icon${containsCurrent && collapsed ? ' sgs-active' : ''}` },
@@ -1458,11 +1516,11 @@ window.__ModuleLoader__.load({
             editing ? null : h('span', { className: 'sgs-rest' }, h('span', { className: 'sgs-count' }, members.length)),
             editing ? null : h('span', { className: 'sgs-actions' },
               h('button', {
-                type: 'button', className: 'sgs-btn', tabIndex: -1, title: t('rename'), 'aria-label': t('rename'),
+                type: 'button', className: 'sgs-btn', title: t('rename'), 'aria-label': t('rename'),
                 onClick: stop(() => store.setView({ editing: `sidebar:${group.id}` })),
               }, h(IconEditOutlineRegular, { size: 13 })),
               h('button', {
-                type: 'button', className: 'sgs-btn sgs-danger', tabIndex: -1, title: t('delete'), 'aria-label': t('delete'),
+                type: 'button', className: 'sgs-btn sgs-danger', title: t('delete'), 'aria-label': t('delete'),
                 onClick: stop(() => {
                   store.setView({ pendingDelete: group })
                 }),
@@ -1496,15 +1554,21 @@ window.__ModuleLoader__.load({
             try { await fn(); clearBulk() } catch {} finally { setBulkBusy(false) }
           }
           const moveBulkTo = target => { if (target) void runBulk(() => addMany(target, activeBulkIds)) }
-          const removeBulk = () => runBulk(async () => { for (const sessionId of activeBulkIds) await op({ action: 'remove', sessionId }) })
+          const removeBulk = () => runBulk(() => removeWithUndo(activeBulkIds))
           const host = React.useMemo(() => {
             const el = document.createElement('div')
             el.className = 'sgs-host'
             return el
           }, [])
           const hideCss = React.useMemo(() => {
-            if (searching) return ''
-            const hidden = groups.flatMap(g => g.sessionIds).filter(id => /^[\w.:-]+$/.test(id))
+            const safe = id => /^[\w.:-]+$/.test(id)
+            if (searching) {
+              return groups.filter(g => g.sessionIds.some(safe)).map(g => {
+                const label = `"${g.name.replace(/[\\"]/g, '\\$&').replace(/[\r\n]+/g, ' ')}"`
+                return `${g.sessionIds.filter(safe).map(id => `[data-sidebar-list-area] [data-row-key="session:${id}"]::after`).join(',')}{content:${label}}`
+              }).join('\n')
+            }
+            const hidden = groups.flatMap(g => g.sessionIds).filter(safe)
             return hidden.length === 0 ? ''
               : `${hidden.map(id => `[data-sidebar-list-area] [data-row-key="session:${id}"]`).join(',')}{display:none!important}`
           }, [searching, groups])
@@ -1543,7 +1607,7 @@ window.__ModuleLoader__.load({
               const id = e.dataTransfer.getData(MEMBER_MIME)
               e.preventDefault()
               e.stopPropagation()
-              if (id) void op({ action: 'remove', sessionId: id }).catch(() => {})
+              if (id) void removeWithUndo([id]).catch(() => {})
             }
             area.addEventListener('dragover', over)
             area.addEventListener('drop', drop)
@@ -1567,7 +1631,7 @@ window.__ModuleLoader__.load({
                 onClick: () => {
                   const target = view.pendingDelete
                   store.setView({ pendingDelete: null })
-                  if (target) void op({ action: 'delete', groupId: target.id }).catch(() => {})
+                  if (target) void deleteWithUndo(target).catch(() => {})
                 },
               }, t('delete'))),
           }) : null
@@ -1587,7 +1651,7 @@ window.__ModuleLoader__.load({
                     onSelect: moveBulkTo,
                     anchor: h('button', { type: 'button', className: 'sgs-btn', disabled: bulkBusy, title: t('moveTo'), 'aria-label': t('moveTo'), 'aria-haspopup': 'menu', 'aria-expanded': bulkMenu, onClick: () => setBulkMenu(v => !v) }, h(IconFolderOpenRegular, { size: 13 })),
                   }) : null,
-                  h('button', { type: 'button', className: 'sgs-btn sgs-danger', disabled: bulkBusy, title: t('remove'), 'aria-label': t('remove'), onClick: () => void removeBulk() }, h(IconTrashOutlineRegular, { size: 13 })),
+                  h('button', { type: 'button', className: 'sgs-btn', disabled: bulkBusy, title: t('remove'), 'aria-label': t('remove'), onClick: () => void removeBulk() }, h(IconUngroup, { size: 13 })),
                   h('button', { type: 'button', className: 'sgs-btn', disabled: bulkBusy, title: t('clearSelection'), 'aria-label': t('clearSelection'), onClick: () => onBulkToggle(null, false) }, h(IconCloseOutlineRegular, { size: 13 })))) : null,
               groups.map((group, index) => h(SidebarFolder, {
                 key: group.id, group, index, groups, byId, view, currentId,
