@@ -40,13 +40,17 @@ window.__ModuleLoader__.load({
       typeWebOnly: 'Web (web_search) only',
       onlyResponses: 'Only models on openai-responses providers are listed.',
       ready: 'Ready',
-      notReady: 'Not offered: ',
+      notReady: 'Not available to the model yet. Check the selected model and its provider.',
+      notReadyNoModel: 'Not available yet: pick a model above.',
+      notReadyNoTools: 'Not available yet: choose at least one search type.',
+      notReadyRoute: 'Not available yet: the selected model or its provider API key could not be found.',
+      noResponses: 'Add a model on an OpenAI-Responses provider first.',
       loading: 'Loading models…',
       loadFailed: 'Could not load the model list.',
       retry: 'Retry',
       save: 'Save',
       saving: 'Saving…',
-      saved: 'Saved. The tools are re-registered.',
+      saved: 'Saved. Takes effect on the next message.',
       saveFailed: 'Save failed: ',
     }
     const zh = {
@@ -73,13 +77,17 @@ window.__ModuleLoader__.load({
       typeWebOnly: '仅网页（web_search）',
       onlyResponses: '只列出 openai-responses 类型 provider 下的模型。',
       ready: '可用',
-      notReady: '未提供给模型：',
+      notReady: '暂未提供给模型，请检查所选模型及其供应商。',
+      notReadyNoModel: '暂不可用：请在上方选择模型。',
+      notReadyNoTools: '暂不可用：请至少选择一种搜索类型。',
+      notReadyRoute: '暂不可用：找不到所选模型或其供应商的 API Key。',
+      noResponses: '请先在 OpenAI-Responses 供应商中添加模型。',
       loading: '正在加载模型…',
       loadFailed: '无法加载模型列表。',
       retry: '重试',
       save: '保存',
       saving: '保存中…',
-      saved: '已保存，工具已重新注册。',
+      saved: '已保存，下一条消息生效。',
       saveFailed: '保存失败：',
     }
 
@@ -151,6 +159,8 @@ window.__ModuleLoader__.load({
       return out
     }
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+    const NOT_READY = { 'no model selected': 'notReadyNoModel', 'no hosted tools': 'notReadyNoTools', 'route or key missing': 'notReadyRoute' }
+    const notReadyKey = status => NOT_READY[status] ?? 'notReady'
 
     function firstLine(text) {
       if (typeof text !== 'string') return ''
@@ -383,7 +393,7 @@ window.__ModuleLoader__.load({
                     h('option', { value: 'both' }, t('typeBoth')))
                   : h('select', { value: 'web', disabled: true }, h('option', { value: 'web' }, t('typeWebOnly')))),
               unchanged && st && st !== 'disabled'
-                ? h('div', { className: `wa-note ${st === 'ready' ? 'ok' : 'warn'}` }, st === 'ready' ? t('ready') : t('notReady') + st)
+                ? h('div', { className: `wa-note ${st === 'ready' ? 'ok' : 'warn'}` }, st === 'ready' ? t('ready') : t(notReadyKey(st)))
                 : null)
           }
 
@@ -393,6 +403,7 @@ window.__ModuleLoader__.load({
             catalog.status === 'loading' ? h('div', { className: 'wa-note' }, t('loading')) : null,
             catalog.status === 'error' ? h('div', { className: 'wa-note err', role: 'alert' }, t('loadFailed'), ' ',
               h('button', { type: 'button', className: 'wa-btn', onClick: loadCatalog }, t('retry'))) : null,
+            catalog.status === 'ready' && saved !== null && groups.length === 0 ? h('div', { className: 'wa-note warn', role: 'status' }, t('noResponses')) : null,
             section('grok'),
             section('openai'),
             h('div', { className: 'wa-actions' },
