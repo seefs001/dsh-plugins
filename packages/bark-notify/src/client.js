@@ -31,14 +31,19 @@ window.__ModuleLoader__.load({
       methodGet: 'GET path template (/<key>/<title>/<content>)',
       methodPost: 'POST JSON (/<key>)',
       triggersTitle: 'Notify on',
-      notifyQuestions: 'Questions, plan reviews, and UI approvals (user-questions/request)',
-      notifyApprovals: 'Tool permission approvals (approval/request)',
-      notifyErrors: 'Agent turn errors (agent/error)',
-      notifyFinished: 'Top-level turn completions (turn/end)',
-      notifyAcp: 'External ACP CLI approvals and questions (dsh-acp-workbench)',
-      delayMs: 'Delay (ms)',
-      delayHint: '0 sends immediately. If > 0 and you answer or cancel before the timer fires, no notification is sent.',
+      notifyQuestions: 'Questions, plan reviews, and UI approvals',
+      notifyApprovals: 'Tool permission approvals',
+      notifyErrors: 'Agent turn errors',
+      notifyFinished: 'Top-level turn completions',
+      notifyAcp: 'External ACP CLI approvals and questions',
+      delay: 'Delay',
+      delayOff: 'Off',
+      delaySeconds: 'Delay in seconds',
+      seconds: 's',
+      delayHint: 'Off sends immediately. With a delay, nothing is sent if you answer or cancel before it ends.',
+      advanced: 'Advanced',
       sound: 'Sound',
+      soundDefault: 'Default',
       group: 'Group',
       includeContent: 'Include question/tool summary in body',
       openUrl: 'Click-through URL (optional)',
@@ -79,14 +84,19 @@ window.__ModuleLoader__.load({
       methodGet: 'GET 路径模板 (/<key>/<title>/<content>)',
       methodPost: 'POST JSON (/<key>)',
       triggersTitle: '触发场景',
-      notifyQuestions: '提问、计划审阅与界面授权（user-questions/request）',
-      notifyApprovals: '工具权限审批（approval/request）',
-      notifyErrors: 'Agent 运行出错（agent/error）',
-      notifyFinished: '主会话轮次完成（turn/end）',
-      notifyAcp: '外部 ACP CLI 审批与提问（dsh-acp-workbench）',
-      delayMs: '延迟推送（毫秒）',
-      delayHint: '0 表示立即推送；设为如 3000 时，若你在 3 秒内处理完或取消，则不发通知。',
-      sound: '铃声 (sound)',
+      notifyQuestions: '提问、计划审阅与界面授权',
+      notifyApprovals: '工具权限审批',
+      notifyErrors: 'Agent 运行出错',
+      notifyFinished: '主会话轮次完成',
+      notifyAcp: '外部 ACP CLI 审批与提问',
+      delay: '延迟推送',
+      delayOff: '关闭',
+      delaySeconds: '延迟秒数',
+      seconds: '秒',
+      delayHint: '关闭表示立即推送；设置延迟后，若你在延迟结束前处理完或取消，则不发通知。',
+      advanced: '高级选项',
+      sound: '铃声',
+      soundDefault: '默认',
       group: '分组 (group)',
       includeContent: '正文包含问题或审批摘要',
       openUrl: '点击通知跳转链接（可选）',
@@ -118,6 +128,11 @@ window.__ModuleLoader__.load({
 .bn-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:520px;min-height:28px;cursor:pointer}
 .bn-row:has([role=switch]){cursor:pointer}
 .bn-switch-row:has([role=switch]:disabled),.bn-row:has([role=switch]:disabled){cursor:default}
+.bn-delay{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.bn-delay .bn-btn{height:28px;padding:0 12px}
+.bn-delay .bn-btn[aria-pressed=true]{border-color:transparent;background:var(--dsw-alias-interactive-bg-selected,var(--dsw-alias-interactive-bg-hover))}
+.bn-delay input[type=number]{width:80px}
+.bn-advanced>summary{cursor:pointer;color:var(--dsw-alias-label-secondary);width:max-content}
 .bn-import{display:flex;gap:8px;align-items:center;max-width:520px}
 .bn-import input{flex:1;min-width:0}
 .bn-section{display:flex;flex-direction:column;gap:10px;padding-top:14px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
@@ -196,6 +211,10 @@ window.__ModuleLoader__.load({
         keySource: typeof s.keySource === 'string' ? s.keySource : 'none',
       }
     }
+
+    const SOUNDS = ['alarm', 'anticipate', 'bell', 'birdsong', 'bloom', 'calypso', 'chime', 'choo', 'descent', 'electronic', 'fanfare', 'glass', 'gotosleep', 'healthnotification', 'horn', 'ladder', 'mailsent', 'minuet', 'multiwayinvitation', 'newmail', 'newsflash', 'noir', 'paymentsuccess', 'shake', 'sherwoodforest', 'silence', 'spell', 'suspense', 'telegraph', 'tiptoes', 'typewriters', 'update']
+    const DELAY_PRESETS = [0, 3, 10, 30]
+    const MAX_DELAY_SECONDS = 600
 
     const FIELDS = ['enabled', 'serverUrl', 'method', 'notifyQuestions', 'notifyApprovals', 'notifyErrors', 'notifyFinished', 'notifyAcp', 'delayMs', 'sound', 'group', 'includeContent', 'openUrl']
 
@@ -348,12 +367,7 @@ window.__ModuleLoader__.load({
                       h('button', { type: 'button', className: 'bn-btn', disabled: busy, onClick: () => void clearKey() }, t('clearKeyConfirm')),
                       h('button', { type: 'button', className: 'bn-btn', disabled: busy, onClick: () => setConfirmingClear(false) }, t('cancel')))
                     : h('button', { type: 'button', className: 'bn-btn', disabled: busy, onClick: () => setConfirmingClear(true) }, t('clearKey')))
-                  : null),
-              h('label', { className: 'bn-row' },
-                h('span', null, t('method')),
-                h('select', { value: val.method, disabled: busy, onChange: e => patch({ method: e.target.value }) },
-                  h('option', { value: 'get' }, t('methodGet')),
-                  h('option', { value: 'post' }, t('methodPost'))))),
+                  : null)),
 
             h('div', { className: 'bn-section' },
               h('div', { className: 'bn-hint' }, t('triggersTitle')),
@@ -375,27 +389,49 @@ window.__ModuleLoader__.load({
               h('label', { className: 'bn-switch-row' },
                 h('span', null, t('includeContent')),
                 h(Switch, { checked: val.includeContent, disabled: busy, label: t('includeContent'), onChange: includeContent => patch({ includeContent }) })),
-              h('label', { className: 'bn-row' },
-                h('span', null, t('delayMs')),
-                h('input', {
-                  type: 'number',
-                  min: 0,
-                  max: 600000,
-                  step: 500,
-                  value: val.delayMs,
-                  disabled: busy,
-                  onChange: e => patch({ delayMs: Math.max(0, Math.min(600000, Math.trunc(Number(e.target.value) || 0))) }),
-                })),
+              h('div', { className: 'bn-row', role: 'group', 'aria-label': t('delay') },
+                h('span', null, t('delay')),
+                h('div', { className: 'bn-delay' },
+                  DELAY_PRESETS.map(sec => h('button', {
+                    key: sec,
+                    type: 'button',
+                    className: 'bn-btn',
+                    disabled: busy,
+                    'aria-pressed': val.delayMs === sec * 1000,
+                    onClick: () => patch({ delayMs: sec * 1000 }),
+                  }, sec === 0 ? t('delayOff') : `${sec}${t('seconds')}`)),
+                  h('input', {
+                    type: 'number',
+                    min: 0,
+                    max: MAX_DELAY_SECONDS,
+                    step: 1,
+                    value: val.delayMs / 1000,
+                    disabled: busy,
+                    'aria-label': t('delaySeconds'),
+                    onChange: e => patch({ delayMs: Math.round(Math.max(0, Math.min(MAX_DELAY_SECONDS, Number(e.target.value) || 0)) * 1000) }),
+                  }),
+                  h('span', { className: 'bn-hint' }, t('seconds')))),
               h('div', { className: 'bn-hint' }, t('delayHint')),
               h('label', { className: 'bn-row' },
                 h('span', null, t('sound')),
-                h('input', { type: 'text', value: val.sound, disabled: busy, onChange: e => patch({ sound: e.target.value }) })),
+                h('select', { value: val.sound, disabled: busy, onChange: e => patch({ sound: e.target.value }) },
+                  h('option', { value: '' }, t('soundDefault')),
+                  val.sound !== '' && !SOUNDS.includes(val.sound) ? h('option', { value: val.sound }, val.sound) : null,
+                  SOUNDS.map(sound => h('option', { key: sound, value: sound }, sound)))),
               h('label', { className: 'bn-row' },
                 h('span', null, t('group')),
                 h('input', { type: 'text', value: val.group, disabled: busy, onChange: e => patch({ group: e.target.value }) })),
               h('label', { className: 'bn-row' },
                 h('span', null, t('openUrl')),
                 h('input', { type: 'url', value: val.openUrl, disabled: busy, placeholder: t('openUrlPlaceholder'), onChange: e => patch({ openUrl: e.target.value }) }))),
+
+            h('details', { className: 'bn-section bn-advanced' },
+              h('summary', null, t('advanced')),
+              h('label', { className: 'bn-row' },
+                h('span', null, t('method')),
+                h('select', { value: val.method, disabled: busy, onChange: e => patch({ method: e.target.value }) },
+                  h('option', { value: 'get' }, t('methodGet')),
+                  h('option', { value: 'post' }, t('methodPost'))))),
 
             h('div', { className: 'bn-actions' },
               h('button', { type: 'button', className: 'bn-btn primary', disabled: busy || !dirty, onClick: save },
