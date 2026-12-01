@@ -9,6 +9,7 @@ import { computeTps, contextWindow as usageContextWindow, diffSessionTotals, est
 import {
   BYPASS_MODE_ID,
   advertisedModes,
+  cleanLabel,
   extractLegacyOverrides,
   isBypassModeId,
   modelConfigOptions,
@@ -1028,6 +1029,7 @@ class AcpTurn {
       startedAt: timestamp(),
       from: (this.session.eventSeq ?? 0) + 1,
       ...(this.model && this.model !== DEFAULT_MODEL ? { model: this.model } : {}),
+      ...(this.effort ? { reasoningEffort: this.effort } : {}),
     }
     this.session.native.runs.push(this.run)
     await this.native.manager.store.saveSession(this.session)
@@ -1055,6 +1057,10 @@ class AcpTurn {
     signal.throwIfAborted()
     await this.native.applyModel(this.session, this.model, this.effort)
     signal.throwIfAborted()
+    const appliedMeta = this.native.sessionModelMeta(this.session, this.model, this.effort)
+    if (appliedMeta.model && !this.run.model) this.run.model = appliedMeta.model
+    if (appliedMeta.reasoningEffort) this.run.reasoningEffort = appliedMeta.reasoningEffort
+    if (appliedMeta.modeId) this.run.mode = appliedMeta.modeId
     const suppressed = this.native.consumeSuppressedContext(this.agent.id, this.turn)
     const mcp = {
       servers: (this.session.injectedMcp ?? []).map(item => item.name),
@@ -2175,6 +2181,57 @@ export class NativeAcp {
       (s.native.sessionId === sessionId || (includeChildren && s.native.rootSessionId === sessionId)))
   }
 
+  sessionModelMeta(session, preferredModel, preferredEffort) {
+    const providerRecord = this.manager.store.providers.get(session.providerId)
+    const live = session.native?.sessionId ? this.ctx.agents.get(session.native.sessionId)?.model.current() : null
+    const liveSelection = live && (!session.native?.route || live.provider === session.native.route) ? live : null
+    const latestRun = session.native?.runs?.at(-1)
+    const modelOpt = session.configOptions?.find(item => item?.category === 'model' && item.type !== 'boolean')
+    const rawModel = (preferredModel && preferredModel !== DEFAULT_MODEL ? preferredModel : null)
+      ?? (liveSelection?.model && liveSelection.model !== DEFAULT_MODEL ? liveSelection.model : null)
+      ?? latestRun?.model
+      ?? modelOpt?.currentValue
+      ?? session.models?.currentModelId
+      ?? null
+    const legacy = rawModel && rawModel !== DEFAULT_MODEL
+      ? extractLegacyOverrides(rawModel, providerRecord)
+      : { baseId: '', effort: undefined }
+    const resolvedModel = (legacy.baseId && legacy.baseId !== DEFAULT_MODEL ? legacy.baseId : null)
+      ?? (rawModel && rawModel !== DEFAULT_MODEL ? rawModel : null)
+    const facts = resolvedModel && providerRecord ? modelDetails(providerRecord, resolvedModel) : null
+    const modelChoices = modelOpt ? (modelOpt.options ?? []).flatMap(group => group?.options ?? [group]) : []
+    const optMatch = resolvedModel ? modelChoices.find(item => item?.value === resolvedModel || item?.value === rawModel) : null
+    const availMatch = resolvedModel ? session.models?.availableModels?.find(item => item?.modelId === resolvedModel || item?.modelId === rawModel) : null
+    const modelName = cleanLabel(facts?.name) || cleanLabel(optMatch?.name) || cleanLabel(availMatch?.name) || null
+    const thoughtOpt = session.configOptions?.find(item => item?.category === 'thought_level' && item.type === 'select')
+    const thoughtChoices = thoughtOpt ? (thoughtOpt.options ?? []).flatMap(group => group?.options ?? [group]) : []
+    const rawEffort = preferredEffort
+      ?? liveSelection?.reasoningEffort
+      ?? latestRun?.reasoningEffort
+      ?? thoughtOpt?.currentValue
+      ?? legacy.effort
+      ?? facts?.reasoning?.defaultEffort
+      ?? null
+    const reasoningEffort = typeof rawEffort === 'string' && rawEffort.trim() ? rawEffort.trim() : null
+    const reasoningLabel = reasoningEffort
+      ? (cleanLabel(thoughtChoices.find(item => item?.value === reasoningEffort)?.name)
+        || cleanLabel(facts?.reasoning?.efforts?.find(item => item?.id === reasoningEffort)?.name)
+        || reasoningEffort)
+      : null
+    const prefs = session.native?.sessionId && session.native?.route
+      ? this.preferencesOf(session.native.sessionId, session.native.route, session, resolvedModel ?? DEFAULT_MODEL)
+      : { mode: undefined, options: {} }
+    const modeOpt = session.configOptions?.find(item => item?.category === 'mode' && item.type === 'select')
+    const rawMode = prefs.mode ?? latestRun?.mode ?? modeOpt?.currentValue ?? session.modes?.currentModeId ?? null
+    const modeId = typeof rawMode === 'string' && rawMode.trim() ? rawMode.trim() : null
+    const rawModes = (session.configOptions?.length || session.modes)
+      ? advertisedModes({ modes: session.modes, configOptions: session.configOptions })
+      : providerRecord?.advertised?.modes ?? null
+    const modeOptions = withBypassMode(rawModes)?.options ?? []
+    const modeName = modeId ? (cleanLabel(modeOptions.find(item => item?.value === modeId)?.name) || modeId) : null
+    return { model: resolvedModel, modelName, reasoningEffort, reasoningLabel, modeId, modeName }
+  }
+
   snapshot(sessionId) {
     const agent = this.ctx.agents.get(sessionId), selected = agent?.model.current() ?? null, sessions = this.sessions(sessionId)
     const binding = sessions.findLast(s => s.native.sessionId === sessionId && s.native.route === selected?.provider && !s.native.retired)
@@ -2246,17 +2303,16 @@ export class NativeAcp {
       providers: [...this.manager.store.providers.values()].map(p => ({ id: p.id, label: p.label, route: this.route(p.id), contextPolicy: this.contextPolicyFor(p.id) })),
       sessions: sessions.map(s => {
         const providerRecord = this.manager.store.providers.get(s.providerId)
-        const liveModel = this.ctx.agents.get(s.native.sessionId)?.model.current()?.model
-        const latestRun = s.native.runs.at(-1)
-        const model = (liveModel && liveModel !== DEFAULT_MODEL ? liveModel : null)
-          ?? latestRun?.model
-          ?? s.configOptions?.find(item => item?.category === 'model' && item.type !== 'boolean')?.currentValue
-          ?? s.models?.currentModelId
-          ?? null
+        const meta = this.sessionModelMeta(s)
         return {
           ...this.manager.overview(s),
           providerLabel: providerRecord?.label ?? s.providerId,
-          model: model && model !== DEFAULT_MODEL ? model : null,
+          model: meta.model,
+          modelName: meta.modelName,
+          reasoningEffort: meta.reasoningEffort,
+          reasoningLabel: meta.reasoningLabel,
+          modeId: meta.modeId,
+          modeName: meta.modeName,
           usage: s.lastContext?.window ? { used: s.lastContext.window.used, size: s.lastContext.window.size } : null,
           native: { ...s.native, runs: s.native.runs.slice(-128) },
         }

@@ -187,7 +187,7 @@ window.__ModuleLoader__.load({
       'tool.spawnAgent': 'Delegate agent', 'tool.listProviders': 'List engines', 'tool.readAgentResult': 'Read agent result',
       'tool.openPlanFile': 'Open plan file', 'tool.inspect': 'Inspect', 'tool.stopped': 'Stopped',
       openInSidebar: 'Open in sidebar', attentionIndicator: '{n} ACP subagents waiting for your response',
-      panelMore: 'Show {n} more', panelLess: 'Show less', panelFoldAria: '{label} (subagents)', panelOpenAsideAria: 'Open {name} in sidebar', panelTokens: '{value} tok',
+      panelMore: 'Show {n} more', panelLess: 'Show less', panelFoldAria: '{label} (subagents)', panelOpenAsideAria: 'Open {name} in sidebar', panelTokens: '{value} tok', panelContextUsage: '{used} / {size} ({pct}%)', panelReasoning: 'Reasoning {value}',
       panelExpandBranch: 'Expand {name}', panelCollapseBranch: 'Collapse {name}', panelLoadError: 'Could not load subagents',
       headerSubagents: 'Subagents', headerModeContinuable: 'Continuable', headerModeOneShot: 'One-shot', headerModeExternal: 'External', headerStatusRunning: 'Running', headerStatusDone: 'Completed', headerStatusIdle: 'Idle',
       childrenExternal: '{n} external', subagentsRunningIndicator: '{n} subagents running',
@@ -402,7 +402,7 @@ window.__ModuleLoader__.load({
       'tool.spawnAgent': '委派子智能体', 'tool.listProviders': '查询可用引擎', 'tool.readAgentResult': '读取子任务结果',
       'tool.openPlanFile': '打开计划文件', 'tool.inspect': '查看', 'tool.stopped': '已中止',
       openInSidebar: '右侧分屏打开', attentionIndicator: '{n} 个 ACP 子任务等待回应',
-      panelMore: '显示其余 {n} 个', panelLess: '收起', panelFoldAria: '{label}（子智能体）', panelOpenAsideAria: '在右侧分屏打开 {name}', panelTokens: '{value} tok',
+      panelMore: '显示其余 {n} 个', panelLess: '收起', panelFoldAria: '{label}（子智能体）', panelOpenAsideAria: '在右侧分屏打开 {name}', panelTokens: '{value} tok', panelContextUsage: '{used} / {size} ({pct}%)', panelReasoning: '思考 {value}',
       panelExpandBranch: '展开 {name}', panelCollapseBranch: '收起 {name}', panelLoadError: '无法读取子智能体列表',
       headerSubagents: '子智能体', headerModeContinuable: '可继续', headerModeOneShot: '一次性', headerModeExternal: '外部', headerStatusRunning: '运行中', headerStatusDone: '已完成', headerStatusIdle: '未运行',
       childrenExternal: '{n} 外部', subagentsRunningIndicator: '{n} 个子智能体运行中',
@@ -666,6 +666,12 @@ button.aw-child-trigger:focus-visible{outline:none}
 .aw-sp-progress{min-width:0;overflow:hidden;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;text-overflow:ellipsis;white-space:nowrap}
 .aw-sp-progress-warn{color:var(--dsw-alias-state-warn-primary)}
 .aw-sp-list{display:flex;flex-direction:column;min-width:0;margin:0;padding:0;list-style:none}
+.aw-sp-meta{display:flex;align-items:center;gap:4px;min-width:0;margin-top:1px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}
+.aw-sp-model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-sp-effort{display:inline-flex;flex:none;align-items:center;gap:2px;height:15px;padding:0 5px;border-radius:var(--dsw-radius-xs,4px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:10.5px;line-height:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.aw-sp-effort>svg{flex:none;opacity:.8}
+[data-subagent-row]>[data-row-part=body]:has(.aw-sp-meta){align-items:flex-start;height:auto;padding:4px 0}
+[data-subagent-row]>[data-row-part=body]:has(.aw-sp-meta)>[data-row-part=icon]{height:20px}
 .aw-sp-detail-warn{color:var(--dsw-alias-state-warn-primary)!important}
 .aw-sp-detail-error{color:var(--dsw-alias-state-error-primary)!important}
 .aw-sp-duration{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:20px;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -4164,17 +4170,73 @@ button.aw-child-trigger:focus-visible{outline:none}
           return `${(value / 1_000_000).toFixed(1)}M`
         }
 
-        function panelChildSummary(child, tt) {
+        function useModelCatalogGroups(sessionId) {
+          const directory = React.useMemo(() => {
+            if (!sessionId) return null
+            try { return ctx.get('modelDirectories')?.directoryFor?.(sessionId) ?? null } catch { return null }
+          }, [sessionId])
+          const store = directory?.store ?? null
+          const subscribe = React.useCallback(listener => (store ? store.subscribe(listener) : noopSubscribe(listener)), [store])
+          const getSnapshot = React.useCallback(() => store?.getSnapshot?.()?.groups ?? EMPTY, [store])
+          const groups = React.useSyncExternalStore(subscribe, getSnapshot, () => EMPTY)
+          React.useEffect(() => {
+            const snap = store?.getSnapshot?.()
+            if (directory && snap && (!Array.isArray(snap.groups) || snap.groups.length === 0) && snap.status !== 'loading') {
+              try { void directory.load?.().catch?.(() => {}) } catch {}
+            }
+          }, [directory, store])
+          return groups
+        }
+
+        function resolveSubagentMeta(item, catalogGroups) {
+          const acp = item.acp
+          const sel = projectedModelOf(item.modelSelection)
+          const route = acp?.native?.route || sel?.provider || ''
+          const rawModelId = (typeof acp?.model === 'string' && acp.model && acp.model !== 'default' ? acp.model : '')
+            || (typeof sel?.model === 'string' && sel.model && sel.model !== 'default' ? sel.model : '')
+          const group = route && Array.isArray(catalogGroups)
+            ? catalogGroups.find(entry => entry?.id === route) ?? null
+            : null
+          const catalogModel = rawModelId && Array.isArray(group?.models)
+            ? group.models.find(entry => entry?.id === rawModelId) ?? null
+            : null
+          const engine = acp
+            ? (acp.providerLabel || acp.providerId || group?.name || '')
+            : (group?.name || (route ? (route.startsWith('acp-') ? route.slice(4) : route) : ''))
+          const modelName = (typeof acp?.modelName === 'string' && acp.modelName ? acp.modelName : '')
+            || (typeof catalogModel?.name === 'string' && catalogModel.name ? catalogModel.name : '')
+            || rawModelId
+          const effortId = (typeof acp?.reasoningEffort === 'string' && acp.reasoningEffort ? acp.reasoningEffort : '')
+            || (typeof sel?.reasoningEffort === 'string' && sel.reasoningEffort ? sel.reasoningEffort : '')
+            || (typeof catalogModel?.reasoning?.defaultEffort === 'string' && catalogModel.reasoning.defaultEffort ? catalogModel.reasoning.defaultEffort : '')
+          const catalogEffortName = effortId && Array.isArray(catalogModel?.reasoning?.efforts)
+            ? catalogModel.reasoning.efforts.find(entry => entry?.id === effortId)?.name ?? ''
+            : ''
+          const effortLabel = (typeof acp?.reasoningLabel === 'string' && acp.reasoningLabel ? acp.reasoningLabel : '')
+            || catalogEffortName
+            || effortId
+          const modeName = typeof acp?.modeName === 'string' && acp.modeName ? acp.modeName : ''
+          const cwd = acp?.cwd || item.summary?.projectionValues?.workingDirectory || item.summary?.cwd || ''
+          const worktree = worktreeSlugOf(cwd)
+          const inlineModel = acp
+            ? (engine && modelName && !modelName.toLowerCase().includes(engine.toLowerCase()) ? `${engine} · ${modelName}` : (modelName || engine))
+            : (modelName || engine)
+          return { engine, modelId: rawModelId, modelName, inlineModel, effortId, effortLabel, modeName, cwd, worktree }
+        }
+
+        function panelChildSummary(child, tt, meta) {
           const run = child.native?.runs?.at(-1)
-          const engine = child.providerLabel || child.providerId
-          const model = typeof child.model === 'string' && child.model && child.model !== 'default' ? child.model : ''
-          const wt = worktreeSlugOf(child.cwd)
-          const engineHead = model ? `${engine} · ${model}` : engine
+          const engine = meta?.engine || child.providerLabel || child.providerId
+          const model = meta?.modelName || (typeof child.model === 'string' && child.model && child.model !== 'default' ? child.model : '')
+          const wt = meta?.worktree || worktreeSlugOf(child.cwd)
+          const engineHead = [engine, model, meta?.effortLabel ? tt('panelReasoning', { value: meta.effortLabel }) : ''].filter(Boolean).join(' · ')
+          const showEngineInDetail = !(meta?.inlineModel || meta?.effortLabel)
+          const lead = showEngineInDetail ? engine : ''
           if (child.interactions.length > 0) {
             const first = child.interactions[0]
             const reqTitle = first?.params?.title || first?.params?.toolCall?.title || tt(first?.kind === 'plan' ? 'kind.plan' : first?.kind === 'question' ? 'question' : 'permission')
             return {
-              line: [engine, reqTitle].filter(Boolean).join(' · '),
+              line: [lead, reqTitle].filter(Boolean).join(' · '),
               tone: 'warn',
               engineHead,
               wt,
@@ -4188,7 +4250,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           if (child.activity.group === 'working') {
             const liveText = run?.currentTool || run?.preview || metrics || childStatus(child, tt).text
             return {
-              line: [engine, wt, liveText].filter(Boolean).join(' · '),
+              line: [lead, wt, liveText].filter(Boolean).join(' · '),
               tone: null,
               engineHead,
               wt,
@@ -4199,7 +4261,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           if (child.activity.group === 'review') {
             const err = child.activity.issue || run?.error || childStatus(child, tt).text
             return {
-              line: [engine, err].filter(Boolean).join(' · '),
+              line: [lead, err].filter(Boolean).join(' · '),
               tone: child.state === 'error' || run?.state === 'failed' ? 'error' : 'warn',
               engineHead,
               wt,
@@ -4209,7 +4271,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           }
           const rough = run?.preview || metrics || childStatus(child, tt).text
           return {
-            line: [engine, wt, rough].filter(Boolean).join(' · '),
+            line: [lead, wt, rough].filter(Boolean).join(' · '),
             tone: null,
             engineHead,
             wt,
@@ -4281,23 +4343,32 @@ button.aw-child-trigger:focus-visible{outline:none}
 
         function selectSubagentStoreSlice(state, parentSessionId, acpSessions) {
           const rootProjection = state?.projectionsBySession?.[parentSessionId] ?? null
+          const parentCwd = rootProjection?.values?.workingDirectory
+            ?? state?.byId?.[parentSessionId]?.projectionValues?.workingDirectory
+            ?? state?.byId?.[parentSessionId]?.cwd
+            ?? ''
           const ids = collectSubagentChildIds(parentSessionId, rootProjection, acpSessions)
           const summaries = {}
           const nestedCounts = {}
+          const childModelSelections = {}
           for (const id of ids) {
-            summaries[id] = state?.byId?.[id] ?? null
+            const summary = state?.byId?.[id] ?? null
+            summaries[id] = summary
             nestedCounts[id] = state?.projectionsBySession?.[id]?.values?.subagentCatalog?.length ?? 0
+            childModelSelections[id] = summary?.projectionValues?.modelSelection
+              ?? state?.projectionsBySession?.[id]?.values?.modelSelection
+              ?? null
           }
-          return { rootProjection, ids, summaries, nestedCounts }
+          return { rootProjection, parentCwd, ids, summaries, nestedCounts, childModelSelections }
         }
 
         function equalSubagentStoreSlice(a, b) {
           if (a === b) return true
-          if (!a || !b || a.rootProjection !== b.rootProjection || a.ids.length !== b.ids.length) return false
+          if (!a || !b || a.rootProjection !== b.rootProjection || a.parentCwd !== b.parentCwd || a.ids.length !== b.ids.length) return false
           for (let i = 0; i < a.ids.length; i++) {
             const id = a.ids[i]
             if (id !== b.ids[i]) return false
-            if (a.summaries[id] !== b.summaries[id] || a.nestedCounts[id] !== b.nestedCounts[id]) return false
+            if (a.summaries[id] !== b.summaries[id] || a.nestedCounts[id] !== b.nestedCounts[id] || a.childModelSelections[id] !== b.childModelSelections[id]) return false
           }
           return true
         }
@@ -4314,7 +4385,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           return shallowEqual(a, b)
         }
 
-        function collectSubagentRows(parentSessionId, { rootProjection, summaries, runningMap, acpSessions, archivedIds }) {
+        function collectSubagentRows(parentSessionId, { rootProjection, summaries, runningMap, acpSessions, archivedIds, childModelSelections }) {
           const acpBySessionId = new Map()
           const directAcp = []
           for (const child of acpSessions ?? EMPTY) {
@@ -4332,6 +4403,7 @@ button.aw-child-trigger:focus-visible{outline:none}
             seen.add(entry.id)
             const acp = acpBySessionId.get(entry.id) ?? null
             const summary = summaries?.[entry.id]
+            const modelSelection = childModelSelections?.[entry.id] ?? summary?.projectionValues?.modelSelection ?? null
             const external = entry.mode === 'external'
             const archived = !external && archivedIds.has(entry.id)
             const waiting = !archived && (acp?.interactions?.length ?? 0) > 0
@@ -4363,6 +4435,7 @@ button.aw-child-trigger:focus-visible{outline:none}
               completed,
               acp,
               summary,
+              modelSelection,
               sortAt,
             })
           }
@@ -4371,6 +4444,7 @@ button.aw-child-trigger:focus-visible{outline:none}
             if (seen.has(sid)) continue
             seen.add(sid)
             const summary = summaries?.[sid]
+            const modelSelection = childModelSelections?.[sid] ?? summary?.projectionValues?.modelSelection ?? null
             const archived = archivedIds.has(sid)
             const waiting = !archived && acp.interactions.length > 0
             const running = !archived && (acp.activity.group === 'working' || (runningMap?.[sid] ?? summary?.running) === true)
@@ -4391,6 +4465,7 @@ button.aw-child-trigger:focus-visible{outline:none}
               completed,
               acp,
               summary,
+              modelSelection,
               sortAt,
             })
           }
@@ -4410,7 +4485,7 @@ button.aw-child-trigger:focus-visible{outline:none}
         function useSubagentSlice(parentSessionId, { useSessions, useSessionStatus, acpSessions }) {
           const storeSlice = typeof useSessions === 'function'
             ? useSessions(state => selectSubagentStoreSlice(state, parentSessionId, acpSessions), equalSubagentStoreSlice)
-            : { rootProjection: null, ids: EMPTY, summaries: {}, nestedCounts: {} }
+            : { rootProjection: null, parentCwd: '', ids: EMPTY, summaries: {}, nestedCounts: {}, childModelSelections: {} }
           const runningMap = typeof useSessionStatus === 'function'
             ? useSessionStatus(statuses => selectStatusMapSlice(statuses, storeSlice.ids), equalStatusMapSlice)
             : null
@@ -4478,10 +4553,10 @@ button.aw-child-trigger:focus-visible{outline:none}
           archivedIds,
           renderRow,
         }) {
-          const { rootProjection, summaries, runningMap, nestedCounts } = useSubagentSlice(parentId, { useSessions, useSessionStatus, acpSessions })
+          const { rootProjection, summaries, runningMap, nestedCounts, childModelSelections } = useSubagentSlice(parentId, { useSessions, useSessionStatus, acpSessions })
           const { active } = React.useMemo(
-            () => collectSubagentRows(parentId, { rootProjection, summaries, runningMap, acpSessions, archivedIds }),
-            [parentId, rootProjection, summaries, runningMap, acpSessions, archivedIds],
+            () => collectSubagentRows(parentId, { rootProjection, summaries, runningMap, acpSessions, archivedIds, childModelSelections }),
+            [parentId, rootProjection, summaries, runningMap, acpSessions, archivedIds, childModelSelections],
           )
           if (!active.length) return null
           return h('ul', { className: 'aw-sp-nested' }, active.map(child => renderRow(child, false, depth, nestedCounts)))
@@ -4493,7 +4568,8 @@ button.aw-child-trigger:focus-visible{outline:none}
           const archivedIds = useArchivedSessionIds()
           const view = useNative(sessionId)
           const acpSessions = view.data?.sessions ?? EMPTY
-          const { rootProjection, summaries, runningMap, nestedCounts } = useSubagentSlice(sessionId, { useSessions, useSessionStatus, acpSessions })
+          const catalogGroups = useModelCatalogGroups(sessionId)
+          const { rootProjection, parentCwd, summaries, runningMap, nestedCounts, childModelSelections } = useSubagentSlice(sessionId, { useSessions, useSessionStatus, acpSessions })
           const [unfolded, setUnfolded] = React.useState(false)
           const [archivedOpen, setArchivedOpen] = React.useState(false)
           const [expanded, setExpanded] = React.useState(() => new Set())
@@ -4501,8 +4577,8 @@ button.aw-child-trigger:focus-visible{outline:none}
           const [archiveError, setArchiveError] = React.useState('')
 
           const { active, archived } = React.useMemo(
-            () => collectSubagentRows(sessionId, { rootProjection, summaries, runningMap, acpSessions, archivedIds }),
-            [sessionId, rootProjection, summaries, runningMap, acpSessions, archivedIds],
+            () => collectSubagentRows(sessionId, { rootProjection, summaries, runningMap, acpSessions, archivedIds, childModelSelections }),
+            [sessionId, rootProjection, summaries, runningMap, acpSessions, archivedIds, childModelSelections],
           )
           const hasError = rootProjection?.state === 'error'
 
@@ -4561,7 +4637,8 @@ button.aw-child-trigger:focus-visible{outline:none}
           const renderRow = (item, isArchived, depth = 0, counts = nestedCounts) => {
             const primary = item.label || item.name
             const acp = item.acp
-            const rough = acp ? panelChildSummary(acp, tt) : null
+            const meta = resolveSubagentMeta(item, catalogGroups)
+            const rough = acp ? panelChildSummary(acp, tt, meta) : null
             const modeText = item.external ? tt('headerModeExternal') : item.mode === 'one-shot' ? tt('headerModeOneShot') : tt('headerModeContinuable')
             const statusText = isArchived
               ? tt('archivedTag')
@@ -4585,12 +4662,18 @@ button.aw-child-trigger:focus-visible{outline:none}
                     : 'idle'
             const timing = subagentTimingSpec(item, isArchived)
             const totalTokens = acp?.usage?.used || nativeTokenTotal(item.summary?.projectionValues?.tokenUsage)
-            const tokensText = totalTokens > 0 ? tt('panelTokens', { value: formatCompactTokens(totalTokens) }) : ''
+            const contextSize = acp?.usage?.size ?? 0
+            const tokensText = totalTokens > 0
+              ? (contextSize > 0
+                ? tt('panelContextUsage', { used: formatCompactTokens(totalTokens), size: formatCompactTokens(contextSize), pct: Math.min(999, Math.round((totalTokens / contextSize) * 100)) })
+                : tt('panelTokens', { value: formatCompactTokens(totalTokens) }))
+              : ''
+            const hasMetaRow = Boolean(!item.external && (meta.inlineModel || meta.effortLabel))
             const detailLine = isArchived
-              ? [acp ? (acp.providerLabel || acp.providerId) : modeText, tt('archivedTag')].filter(Boolean).join(' · ')
+              ? [item.name !== primary ? item.name : '', modeText, tt('archivedTag')].filter(Boolean).join(' · ')
               : rough
                 ? rough.line
-                : [item.name !== primary ? item.name : '', modeText, item.external ? '' : statusText].filter(Boolean).join(' · ')
+                : [item.name !== primary ? item.name : '', meta.worktree, modeText, item.external ? '' : statusText].filter(Boolean).join(' · ')
             const detailClass = !isArchived && rough?.tone === 'warn' ? 'aw-sp-detail-warn' : !isArchived && rough?.tone === 'error' ? 'aw-sp-detail-error' : undefined
             const interactive = !item.external && !isArchived
             const busyRow = archivingId === item.id
@@ -4637,6 +4720,15 @@ button.aw-child-trigger:focus-visible{outline:none}
               h('span', { 'data-row-part': 'icon', 'aria-hidden': true }, h(StateDot, { state: dot })),
               h('span', { 'data-row-part': 'lines' },
                 h('span', { 'data-row-part': 'content' }, primary),
+                hasMetaRow
+                  ? h('span', { className: 'aw-sp-meta', 'data-subagent-meta': '' },
+                    meta.inlineModel ? h('span', { className: 'aw-sp-model' }, meta.inlineModel) : null,
+                    meta.effortLabel
+                      ? h('span', { className: 'aw-sp-effort', title: tt('panelReasoning', { value: meta.effortLabel }) },
+                        h(IconSparkleRegular, { size: 10, 'aria-hidden': true }),
+                        meta.effortLabel)
+                      : null)
+                  : null,
                 detailLine ? h('span', { 'data-row-part': 'detail', className: detailClass }, detailLine) : null)),
             h('span', { 'data-row-part': 'trailing' },
               item.waiting
@@ -4663,14 +4755,26 @@ button.aw-child-trigger:focus-visible{outline:none}
                     h(UnarchiveGlyph, { size: 13 })))
                 : null))
 
-            const hoverLines = rough
-              ? [
-                rough.engineHead,
-                rough.wt ? `worktree: ${rough.wt}` : (acp?.cwd || ''),
-                rough.extra && rough.extra !== rough.metrics ? rough.extra : '',
-                rough.metrics || '',
-              ].filter(Boolean)
-              : [item.name !== primary ? item.name : '', modeText].filter(Boolean)
+            const modelLine = rough
+              ? rough.engineHead
+              : [
+                meta.engine,
+                meta.modelName || meta.modelId,
+                meta.effortLabel ? tt('panelReasoning', { value: meta.effortLabel }) : '',
+              ].filter(Boolean).join(' · ')
+            const identityLine = [item.name !== primary ? item.name : '', modeText, meta.modeName].filter(Boolean).join(' · ')
+            const locationLine = meta.worktree
+              ? `worktree: ${meta.worktree}`
+              : acp
+                ? (acp.cwd || '')
+                : (meta.cwd && meta.cwd !== parentCwd ? meta.cwd : '')
+            const hoverLines = [
+              modelLine,
+              identityLine,
+              locationLine,
+              rough?.extra && rough.extra !== rough.metrics ? rough.extra : '',
+              rough?.metrics || '',
+            ].filter(Boolean)
             const facts = [
               ...(tokensText ? [{ kind: 'tokens', label: tokensText }] : []),
               ...(timing ? [{ kind: 'duration', label: h(LiveDuration, timing) }] : []),
