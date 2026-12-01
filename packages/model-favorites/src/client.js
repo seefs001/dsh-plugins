@@ -24,7 +24,6 @@ window.__ModuleLoader__.load({
     const OP_PATH = 'model-favorites/op'
     const CHANNEL_NAME = 'dsh-model-favorites'
     const FAV_PREFIX = 'fav:'
-    const ROOT_QUICK_LIMIT = 5
     const WAKE_COOLDOWN_MS = 15_000
     const COMMAND_RETRY_MS = 500
     const COMMAND_MAX_RETRIES = 20
@@ -44,7 +43,6 @@ window.__ModuleLoader__.load({
         remove: 'Remove',
         unavailable: 'Unavailable',
         count: '{count}',
-        more: '+{count} more in Manage favorites',
         saveFailed: 'Could not update favorites: {message}',
         switchFailed: 'Could not switch model: {message}',
         sessionInUse: 'This session is currently in use by another DSH instance.',
@@ -69,7 +67,6 @@ window.__ModuleLoader__.load({
         remove: '移除',
         unavailable: '不可用',
         count: '{count}',
-        more: '另有 {count} 个，点上方管理全部',
         saveFailed: '更新收藏失败：{message}',
         switchFailed: '切换模型失败：{message}',
         sessionInUse: '当前会话已被其他 DSH 实例占用。',
@@ -98,7 +95,7 @@ window.__ModuleLoader__.load({
 @media (pointer:coarse){.mf-star{width:34px;height:34px;margin:-6px 0 -6px -7px}.mf-icon-btn{width:32px;height:32px}}
 .mf-group{padding-bottom:4px;margin-bottom:4px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .mf-group-title{display:flex;align-items:center;justify-content:space-between;padding:5px 7px 3px;font-size:11px;line-height:15px;font-weight:500;color:var(--dsw-alias-label-tertiary);user-select:none}
-.mf-opt{box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:5px 7px;border:0;border-radius:var(--dsw-radius-md,8px);outline:none;background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;line-height:18px;text-align:left;cursor:pointer}
+.mf-opt{flex:none;box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:5px 7px;border:0;border-radius:var(--dsw-radius-md,8px);outline:none;background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;line-height:18px;text-align:left;cursor:pointer}
 .mf-opt:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
 .mf-opt:focus-visible{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 0 0 0 1.5px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 @media (hover:hover){.mf-opt:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
@@ -107,8 +104,8 @@ window.__ModuleLoader__.load({
 .mf-opt-provider{flex:0 1 auto;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .mf-check{display:grid;place-items:center;flex:0 0 14px;color:var(--dsw-alias-label-primary)}
 .mf-check svg{width:14px;height:14px}
-.mf-divider{height:.5px;margin:4px 4px;background:var(--dsw-alias-border-l1)}
-.mf-cell{box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;height:34px;padding:0 8px;border:0;border-radius:var(--dsw-radius-md,8px);background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;text-align:left;cursor:pointer;outline:none}
+.mf-divider{flex:none;height:.5px;margin:4px 4px;background:var(--dsw-alias-border-l1)}
+.mf-cell{flex:none;box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;height:34px;padding:0 8px;border:0;border-radius:var(--dsw-radius-md,8px);background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;text-align:left;cursor:pointer;outline:none}
 .mf-cell:focus-visible{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 0 0 0 1.5px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 @media (hover:hover){.mf-cell:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
 .mf-cell:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
@@ -116,7 +113,7 @@ window.__ModuleLoader__.load({
 .mf-cell-value{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--dsw-alias-label-tertiary)}
 .mf-cell-chev{flex:0 0 auto;display:inline-flex;color:var(--dsw-alias-label-tertiary)}
 .mf-quick-star{flex:none;display:inline-flex;color:var(--dsw-alias-state-warn-primary)}
-.mf-quick-more{padding:3px 8px 4px;font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary)}
+.mf-quick-list{flex:0 1000 auto;min-height:0;display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto}
 .mf-pane{display:flex;flex-direction:column;gap:2px}
 .mf-pane-top{padding-bottom:4px;margin-bottom:2px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .mf-pane-row{display:flex;align-items:center;gap:2px;border-radius:var(--dsw-radius-md,8px)}
@@ -762,8 +759,6 @@ window.__ModuleLoader__.load({
             [favState.favorites, dir.groups, accountName],
           )
           const available = resolved.filter(item => item.available)
-          const quick = available.slice(0, ROOT_QUICK_LIMIT)
-          const overflow = available.length - quick.length
           const busy = locked || switchingKey !== null || dir.pending !== null
 
           const selectFavorite = async entry => {
@@ -804,33 +799,33 @@ window.__ModuleLoader__.load({
             h('span', { className: 'mf-cell-value' }, favState.favorites.length > 0 ? t('count', { count: favState.favorites.length }) : '0'),
             h('span', { className: 'mf-cell-chev' },
               IconChevronRightOutlineRegular ? h(IconChevronRightOutlineRegular, { size: 12 }) : '›')),
-            quick.map(entry => {
-              const key = favoriteKey(entry.provider.id, entry.model.id)
-              const selected = dir.current?.provider === entry.provider.id && dir.current?.model === entry.model.id
-              const pending = switchingKey === key
-                || (dir.pending?.provider === entry.provider.id && dir.pending?.model === entry.model.id)
-              return h('button', {
-                key,
-                type: 'button',
-                role: 'menuitemradio',
-                'aria-checked': selected,
-                className: 'mf-opt',
-                disabled: busy,
-                title: `${entry.model.name} · ${entry.provider.name}`,
-                onClick: () => { void selectFavorite(entry) },
-              },
-              h('span', { className: 'mf-quick-star', 'aria-hidden': true }, h(StarIcon, { filled: true, size: 12 })),
-              h('span', { className: 'mf-opt-copy' },
-                h('span', { className: 'mf-opt-name' }, entry.model.name)),
-              h('span', { className: 'mf-check' },
-                pending
-                  ? (StateDot ? h(StateDot, { state: 'ongoing' }) : '…')
-                  : selected
-                    ? (IconCheckOutlineRegular ? h(IconCheckOutlineRegular) : '✓')
-                    : null))
-            }),
-            overflow > 0
-              ? h('div', { className: 'mf-quick-more' }, t('more', { count: overflow }))
+            available.length > 0
+              ? h('div', { className: 'mf-quick-list scrollable' },
+                  available.map(entry => {
+                    const key = favoriteKey(entry.provider.id, entry.model.id)
+                    const selected = dir.current?.provider === entry.provider.id && dir.current?.model === entry.model.id
+                    const pending = switchingKey === key
+                      || (dir.pending?.provider === entry.provider.id && dir.pending?.model === entry.model.id)
+                    return h('button', {
+                      key,
+                      type: 'button',
+                      role: 'menuitemradio',
+                      'aria-checked': selected,
+                      className: 'mf-opt',
+                      disabled: busy,
+                      title: `${entry.model.name} · ${entry.provider.name}`,
+                      onClick: () => { void selectFavorite(entry) },
+                    },
+                    h('span', { className: 'mf-quick-star', 'aria-hidden': true }, h(StarIcon, { filled: true, size: 12 })),
+                    h('span', { className: 'mf-opt-copy' },
+                      h('span', { className: 'mf-opt-name' }, entry.model.name)),
+                    h('span', { className: 'mf-check' },
+                      pending
+                        ? (StateDot ? h(StateDot, { state: 'ongoing' }) : '…')
+                        : selected
+                          ? (IconCheckOutlineRegular ? h(IconCheckOutlineRegular) : '✓')
+                          : null))
+                  }))
               : null)
         }
 

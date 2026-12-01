@@ -6,7 +6,7 @@ Star models in the DSH model picker to pin a **Favorites** group at the top of t
 
 - **Star directly in the Model list**: Click the star next to any model row in the composer's Model list to favorite or unfavorite it without switching models or closing the menu.
 - **Pinned Favorites group**: Starred models appear in a dedicated **Favorites** section at the top of the Model list (filtered in sync with search) and at the top of the `/model` popup.
-- **One-click root menu switching**: Up to 5 favorite models appear directly in the composer's root model menu for faster switching.
+- **One-click root menu switching**: All available favorite models appear directly in the composer's root model menu (scrollable when long) for faster switching.
 - **Manage & reorder**: Open **Favorites** from the model menu to star/unstar the current model, reorder favorites with up/down controls, or clean up unavailable entries.
 - **Host persistence**: Stored in the `model_favorites` DSH storage domain and synchronized across tabs via `BroadcastChannel`.
 
