@@ -41,6 +41,7 @@ window.__ModuleLoader__.load({
 .sc-trigger{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);
   background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
 .sc-trigger svg{flex:none;width:14px;height:14px}
+.sc-trigger[data-compact]{padding:1px 4px}
 @media (max-width:600px){.sc-anchor{flex:none}.sc-trigger{min-height:22px;gap:4px;padding:1px 5px}.sc-label{display:none}}
 @media (hover:hover){.sc-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
 .sc-trigger:focus-visible,.sc-selection:focus-visible,.sc-page :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
@@ -283,10 +284,11 @@ window.__ModuleLoader__.load({
           const [countText, runningText] = summary.split(':')
           const count = Number(countText)
           const running = runningText === '1'
+          const label = count > 0 ? t('title') : t('newChat')
           return h('span', { className: 'sc-anchor', 'data-side-chat': '' },
-            h('button', { type: 'button', className: 'sc-trigger', title: t('title'), 'aria-label': t('title'), onClick: () => open({}) },
+            h('button', { type: 'button', className: 'sc-trigger', 'data-compact': count > 0 ? undefined : '', title: label, 'aria-label': label, onClick: () => open({}) },
               h(SideChatIcon, { size: 14 }),
-              h('span', { className: 'sc-label' }, t('title')),
+              count > 0 && h('span', { className: 'sc-label' }, t('title')),
               count > 0 && h('span', { className: 'sc-count' }, count),
               running && h('span', { className: 'sc-dot', 'aria-hidden': true })))
         }
@@ -608,6 +610,16 @@ window.__ModuleLoader__.load({
             request.open()
           },
         }))
+        ctx.effect(() => {
+          if (typeof window === 'undefined') return undefined
+          const bus = {
+            label: () => translate('ask'),
+            canAsk: sessionId => canOpen(sessionId),
+            ask: quote => open(quote ? { quote } : {}),
+          }
+          window.__DSH_SIDE_CHAT__ = bus
+          return () => { if (window.__DSH_SIDE_CHAT__ === bus) delete window.__DSH_SIDE_CHAT__ }
+        }, 'side-chat: selection bus')
         ctx.slots.inject('conversation.chat.text-interaction', () => ctx.slots.register({ name: 'conversation.chat.text-interaction', key: KIND, locale: NS }, Selection))
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({ name: 'conversation.composer.dock', id: KIND, order: 10, locale: NS }, Trigger))
         ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: KIND, locale: NS, children: { [BODY]: { kind: 'single', scope: 'session' } } }, Panel))
