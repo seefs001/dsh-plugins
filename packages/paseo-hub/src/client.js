@@ -20,6 +20,14 @@ window.__ModuleLoader__.load({
       tvInspect: 'Inspect',
       tvInput: 'IN',
       tvOutput: 'OUT',
+      tvCount_projects: '{n} projects',
+      tvCount_triggers: '{n} triggers',
+      tvCount_items: '{n} items',
+      tvRun: 'run {id}',
+      tvValid: 'valid',
+      tvInvalid: 'invalid',
+      tvConfigured: 'configured',
+      tvUnconfigured: 'not configured',
     }
 
     const ZH = {
@@ -32,6 +40,14 @@ window.__ModuleLoader__.load({
       tvInspect: '查看',
       tvInput: '输入',
       tvOutput: '输出',
+      tvCount_projects: '{n} 个项目',
+      tvCount_triggers: '{n} 个触发器',
+      tvCount_items: '{n} 项',
+      tvRun: '运行 {id}',
+      tvValid: '校验通过',
+      tvInvalid: '校验未通过',
+      tvConfigured: '已配置',
+      tvUnconfigured: '未配置',
     }
 
     const TV_CSS = `
@@ -108,17 +124,18 @@ window.__ModuleLoader__.load({
           if (parsed.state === 'error') {
             return parsed.payload?.message || parsed.payload?.error || parsed.text.split('\n')[0] || ''
           }
-          const { args, payload } = parsed
+          const { args, payload, action } = parsed
+          const count = n => t(`tvCount_${action === 'projects' || action === 'triggers' ? action : 'items'}`, { n })
           const parts = []
           const target = args.trigger || args.name || args.triggerId || args.projectSlug || args.query
           if (typeof target === 'string' && target) parts.push(target)
           if (payload && typeof payload === 'object') {
-            if (typeof payload.triggerRunId === 'string') parts.push(`run ${payload.triggerRunId.slice(0, 8)}`)
+            if (typeof payload.triggerRunId === 'string') parts.push(t('tvRun', { id: payload.triggerRunId.slice(0, 8) }))
             else if (typeof payload.path === 'string') parts.push(payload.path)
-            else if (typeof payload.total === 'number') parts.push(`${payload.total}`)
-            else if (Array.isArray(payload.items)) parts.push(`${payload.items.length}`)
-            else if (typeof payload.valid === 'boolean') parts.push(payload.valid ? 'valid' : 'invalid')
-            else if (typeof payload.configured === 'boolean') parts.push(payload.configured ? 'configured' : 'unconfigured')
+            else if (typeof payload.total === 'number') parts.push(count(payload.total))
+            else if (Array.isArray(payload.items)) parts.push(count(payload.items.length))
+            else if (typeof payload.valid === 'boolean') parts.push(t(payload.valid ? 'tvValid' : 'tvInvalid'))
+            else if (typeof payload.configured === 'boolean') parts.push(t(payload.configured ? 'tvConfigured' : 'tvUnconfigured'))
           }
           return parts.join(' · ')
         }

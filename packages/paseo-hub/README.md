@@ -50,7 +50,8 @@ run:
 ## 说明
 
 - Hub 的 `reply`、`finish_execution` MCP 工具及环境变量（`PASEO_*`、`GH_TOKEN`）仅挂载到对应 Hub 会话；所用预设需支持会话级 MCP 工具（如 `standard` 或 `pi`）。
-- 审批与提问信号：当 Hub 会话触发 DSH `approval/request` 或 `user-questions/request` 时，插件会向 Hub 上报 `permission_requested` / `attention_required` 与 `permission_resolved`，并在快照中同步 `requiresAttention`。
+- 无人值守自动拒绝（`autoDenyUnattended`，默认开启）：Hub 会话及其子代理会话触发 `approval/request` 时直接返回 `rejected`，触发 `user-questions/request` 时自动回答（审批型问题选拒绝项，其余问题附带“无人值守，按安全默认继续”的说明），并在活动中记录 `run.auto-denied`。
+- 审批与提问信号：关闭 `autoDenyUnattended` 后，Hub 会话（含子代理）触发上述请求时，插件会向 Hub 上报 `permission_requested` / `attention_required` 与 `permission_resolved`，并在快照中同步 `requiresAttention`。
 - 自定义会话链接：在插件配置中设置 `sessionUrlTemplate`（例如 `https://dsh.example.com/#/session/{agentId}`）后，插件会在 `server_info.features` 中通告给 Hub，Hub 打开会话页将直接跳转到 DSH Web 而非 `paseo://`。
 - 工作区标签：`workspace.label.assignment.set.request` 会持久化到本机运行记录并在快照中返回。
 - Hub 续聊支持 `queue`、`steer` 与 `interrupt`：当目标会话处于未加载、空闲或已归档状态时会自动恢复并唤醒启动新轮次；运行中会话收到 `steer` 会在最近步骤边界注入，收到 `interrupt` 会先取消当前轮次再排队启动新轮次。

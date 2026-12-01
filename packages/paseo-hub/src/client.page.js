@@ -58,7 +58,12 @@ window.__ModuleLoader__.load({
       apiRotateWebhookSecret: 'Rotate webhook secret',
       apiRotateWebhookSecretTitle: 'Rotate webhook secret?',
       apiRotateWebhookSecretText: 'Replaces the current Bearer secret immediately and shows the new secret once.',
-      apiWebhookSecretRotated: 'Webhook secret rotated. Copy it from the API response now.',
+      apiWebhookSecretRotated: 'Webhook secret rotated. Copy it now; it will not be shown again.',
+      apiSecretTitle: 'New webhook secret for {name}',
+      apiSecretHint: 'This secret is shown only once. Store it in your webhook sender before leaving this page.',
+      apiSecretSaved: 'I\'ve saved it',
+      apiTriggerPick: 'Choose a trigger',
+      apiTriggerEmpty: 'No manual triggers loaded. Type the trigger name.',
       apiDispatch: 'Dispatch run',
       apiDispatchTitle: 'Dispatch a Hub run?',
       apiDispatchText: 'Starts a real run on the target daemon. The actor must match trigger filters.',
@@ -292,7 +297,12 @@ window.__ModuleLoader__.load({
       apiRotateWebhookSecret: '轮换 Webhook Secret',
       apiRotateWebhookSecretTitle: '轮换 Webhook Secret？',
       apiRotateWebhookSecretText: '将立即替换当前 Bearer secret 并仅展示一次新 secret。',
-      apiWebhookSecretRotated: '已轮换 Webhook secret，请立即从下方 API 响应中复制保存。',
+      apiWebhookSecretRotated: '已轮换 Webhook secret，请立即复制保存，之后不会再显示。',
+      apiSecretTitle: '{name} 的新 Webhook secret',
+      apiSecretHint: '此 secret 仅显示一次，离开本页前请将其保存到发送 Webhook 的一方。',
+      apiSecretSaved: '我已保存',
+      apiTriggerPick: '选择触发器',
+      apiTriggerEmpty: '尚未加载到手动触发器，请直接输入触发器名称。',
       apiDispatch: '触发运行',
       apiDispatchTitle: '触发 Hub 运行？',
       apiDispatchText: '将在目标 daemon 上启动真实任务，actor 需符合触发器筛选条件。',
@@ -611,6 +621,8 @@ window.__ModuleLoader__.load({
 .ph-field{display:flex;flex-direction:column;gap:5px;min-width:0}
 .ph-field>label,.ph-field-label{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);font-weight:500}
 .ph-inline-row{display:flex;align-items:center;gap:8px;min-width:0}
+.ph-secret{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:var(--dsw-radius-lg,12px);border:.5px solid var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary)}
+.ph-secret-value{display:block;padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);font-family:var(--ph-mono);font-size:13px;overflow-wrap:anywhere;user-select:all}
 .ph-inline-row>:first-child{flex:1;min-width:0}
 .ph-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}
 .ph-switch-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
@@ -1292,6 +1304,8 @@ window.__ModuleLoader__.load({
         const [yaml, setYaml] = React.useState('')
         const [validated, setValidated] = React.useState(null)
         const [result, setResult] = React.useState(null)
+        const [secret, setSecret] = React.useState(null)
+        const [manualTriggers, setManualTriggers] = React.useState(null)
         const [resource, setResource] = React.useState(null)
         const [projects, setProjects] = React.useState([])
         const [projectSlug, setProjectSlug] = React.useState('default')
@@ -1381,7 +1395,10 @@ window.__ModuleLoader__.load({
             confirmLabel: t('apiRotateWebhookSecret'),
             destructive: true,
             onConfirm: () => job(async () => {
-              setResult(await apiRequest({ action: 'rotate-webhook-secret', triggerId: selectedTrigger.id }))
+              const rotated = await apiRequest({ action: 'rotate-webhook-secret', triggerId: selectedTrigger.id })
+              const key = Object.keys(rotated).find(k => /secret|token/i.test(k) && typeof rotated[k] === 'string' && rotated[k])
+              const rest = Object.fromEntries(Object.entries(rotated).filter(([k]) => k !== 'origin'))
+              setSecret({ name: selectedTrigger.name, value: key ? rotated[key] : JSON.stringify(rest, null, 2) })
               setNotice(t('apiWebhookSecretRotated'))
             }),
           })
@@ -1416,6 +1433,18 @@ window.__ModuleLoader__.load({
           if (action === 'projects') setProjects(value.items)
         })
         const check = () => job(async () => { setResult(await apiRequest({ action: 'check' })) })
+        React.useEffect(() => {
+          if (section !== 'dispatch' || !saved.configured) return
+          let alive = true
+          apiRequest({ action: 'triggers', page: 1, pageSize: 100 }).then(value => {
+            if (!alive) return
+            const items = (value.items ?? []).filter(item => item.enabled !== false)
+            const manual = items.filter(item => /manual/i.test(`${item.format ?? ''} ${item.name ?? ''}`))
+            setManualTriggers(manual.length > 0 ? manual : items)
+          }).catch(() => { if (alive) setManualTriggers([]) })
+          return () => { alive = false }
+        }, [section, saved, nonce])
+        const triggerOptions = manualTriggers ?? []
 
         const sectionItems = ['triggers', 'dispatch', 'resources', 'legacy'].map(key => ({
           id: `ph-api-tab-${key}`, panelId: 'ph-api-panel', value: key, label: t(`api_${key}`),
@@ -1471,6 +1500,14 @@ window.__ModuleLoader__.load({
             h(IconWarningTriangleOutlineRegular, { size: 14 }),
             h('pre', { className: 'ph-banner-body' }, error),
             h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), 'aria-label': t('cancel'), onClick: () => setError(null) })) : null,
+
+          secret ? h('section', { className: 'ph-secret', role: 'alert' },
+            h('strong', null, t('apiSecretTitle').replaceAll('{name}', secret.name)),
+            h('p', { className: 'ph-note' }, t('apiSecretHint')),
+            h('code', { className: 'ph-secret-value' }, secret.value),
+            h('div', { className: 'ph-actions' },
+              h(Button, { size: 'sm', variant: 'primary', icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => copy(secret.value) }, t('copy')),
+              h(Button, { size: 'sm', variant: 'outline', onClick: () => setSecret(null) }, t('apiSecretSaved')))) : null,
 
           notice ? h('div', { className: 'ph-banner', 'data-tone': 'ok', role: 'status' },
             h('p', { className: 'ph-banner-body' }, notice),
@@ -1541,7 +1578,12 @@ window.__ModuleLoader__.load({
                       h('datalist', { id: 'ph-api-projects' }, projects.map(p => h('option', { key: p.id, value: p.slug }, p.name)))),
                     h('div', { className: 'ph-field' },
                       h('label', { htmlFor: 'ph-disp-trig' }, t('apiTrigger')),
-                      h(Input, { id: 'ph-disp-trig', required: true, value: trigger, onChange: e => setTrigger(e.target.value) })),
+                      triggerOptions.length > 0
+                        ? h('select', { id: 'ph-disp-trig', className: 'ph-select', required: true, value: trigger, onChange: e => setTrigger(e.target.value) },
+                          h('option', { value: '', disabled: true }, t('apiTriggerPick')),
+                          trigger && !triggerOptions.some(item => item.name === trigger) ? h('option', { value: trigger }, trigger) : null,
+                          triggerOptions.map(item => h('option', { key: item.id ?? item.name, value: item.name }, item.name)))
+                        : h(Input, { id: 'ph-disp-trig', required: true, value: trigger, placeholder: manualTriggers ? t('apiTriggerEmpty') : '', onChange: e => setTrigger(e.target.value) })),
                     h('div', { className: 'ph-field' },
                       h('label', { htmlFor: 'ph-disp-actor' }, t('apiActor')),
                       h(Input, { id: 'ph-disp-actor', required: true, value: actor, onChange: e => setActor(e.target.value) })),

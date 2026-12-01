@@ -33,6 +33,8 @@ const RECONNECT_MIN_MS = 1_000
 const RECONNECT_MAX_MS = 60_000
 const CREDENTIAL_SCOPE = 'paseo-hub'
 const CREDENTIAL_ID = 'daemon'
+const ANCESTRY_DEPTH_MAX = 32
+export const UNATTENDED_DENY_MESSAGE = 'This is an unattended Paseo Hub run with no person present to answer questions or approve tool permissions. Do not wait for input: proceed with a safe default, or rewrite the command so it runs without requiring approval (for example, avoid wildcard deletes or interactive prompts), and continue.'
 
 export const Config = Schema.object({
   modes: Schema.dict(Schema.string()).default({})
@@ -47,6 +49,8 @@ export const Config = Schema.object({
     .description('Add each Hub run directory to the sidebar workspace list.'),
   sessionUrlTemplate: Schema.string().default('')
     .description('Optional DSH Web session URL template containing {agentId} (e.g. https://dsh.example.com/#/session/{agentId}), advertised to Hub so run links open directly in DSH Web.'),
+  autoDenyUnattended: Schema.boolean().default(true)
+    .description('Reject approval prompts and answer user questions automatically in Hub runs and their subagents, since no person is present. Disable to wait for an answer in DSH Web instead.'),
 })
 
 const validator = parse => ({
@@ -548,6 +552,30 @@ const matches = (query, ...fields) => {
   return needle === '' || fields.some(field => typeof field === 'string' && field.toLowerCase().includes(needle))
 }
 
+export function resolveHubRunSessionId(ctx, store, request) {
+  const sid = request?.agent?.session?.id ?? request?.agent?.id
+  if (store === undefined || typeof sid !== 'string') return undefined
+  if (store.bySession(sid) !== undefined) return sid
+  const visited = new Set([sid])
+  let header = request?.agent?.session?.header ?? ctx.agents.get(sid)?.session?.header
+  for (let depth = 0; depth < ANCESTRY_DEPTH_MAX && header?.origin === 'subagent'; depth++) {
+    const parentId = header.parentSession
+    if (typeof parentId !== 'string' || visited.has(parentId)) return undefined
+    if (store.bySession(parentId) !== undefined) return parentId
+    visited.add(parentId)
+    header = ctx.agents.get(parentId)?.session?.header
+  }
+  return undefined
+}
+
+export function unattendedAnswer(questions) {
+  return {
+    answers: (Array.isArray(questions) ? questions : []).map(question => question?.intent?.kind === 'approval'
+      ? { id: question.id, selected: [question.intent.reject] }
+      : { id: question.id, selected: [], custom: UNATTENDED_DENY_MESSAGE }),
+  }
+}
+
 // external: DSH reload can overlap storageDomain close and open
 async function openDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
@@ -695,9 +723,7 @@ export function apply(ctx, config) {
     return next()
   }, { prepend: true })
 
-  const forwardAttention = (kind, request, next) => {
-    const sid = request?.agent?.session?.id ?? request?.agent?.id
-    if (closing || typeof sid !== 'string' || store?.bySession(sid) === undefined) return next()
+  const forwardAttention = (sid, kind, request, next) => {
     const requestId = request?.callId ?? request?.wait?.callId ?? randomUUID()
     const toolName = typeof request?.toolName === 'string' ? request.toolName : typeof request?.name === 'string' ? request.name : undefined
     const title = typeof request?.title === 'string' ? request.title : typeof request?.question === 'string' ? request.question : toolName
@@ -721,8 +747,29 @@ export function apply(ctx, config) {
     return outcome
   }
 
-  ctx.on('approval/request', (request, next) => forwardAttention('approval', request, next), { prepend: true })
-  ctx.on('user-questions/request', (request, next) => forwardAttention('question', request, next), { prepend: true })
+  const describeRequest = (kind, request) => {
+    const toolName = typeof request?.toolName === 'string' ? request.toolName : undefined
+    const questions = Array.isArray(request?.questions) ? request.questions : []
+    return kind === 'approval'
+      ? { callId: request?.callId ?? null, toolName: toolName ?? null, reason: typeof request?.reason === 'string' ? request.reason : null }
+      : { callId: request?.wait?.callId ?? null, questions: questions.map(question => String(question?.question ?? '').slice(0, 200)).slice(0, 10) }
+  }
+
+  const handleAttention = (kind, request, next, deny) => {
+    if (closing) return next()
+    const sid = resolveHubRunSessionId(ctx, store, request)
+    if (sid === undefined) return next()
+    if (config.autoDenyUnattended === false) return forwardAttention(sid, kind, request, next)
+    const childId = request?.agent?.id
+    const detail = { ...describeRequest(kind, request), agentId: typeof childId === 'string' ? childId : null }
+    const subject = kind === 'approval' ? `approval for ${detail.toolName ?? 'a tool'}` : 'a user question'
+    const via = detail.agentId !== null && detail.agentId !== sid ? ` from subagent ${detail.agentId}` : ''
+    journal?.add({ kind: 'run.auto-denied', level: 'warn', message: `Auto-denied ${subject}${via}: no person is present in an unattended Hub run`, sessionId: sid, detail })
+    return deny()
+  }
+
+  ctx.on('approval/request', (request, next) => handleAttention('approval', request, next, () => Promise.resolve('rejected')), { prepend: true })
+  ctx.on('user-questions/request', (request, next) => handleAttention('question', request, next, () => Promise.resolve(unattendedAnswer(request?.questions))), { prepend: true })
 
   ctx.effect(() => {
     let disposed = false
