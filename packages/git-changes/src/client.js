@@ -44,6 +44,7 @@ window.__ModuleLoader__.load({
         detached: 'Detached',
         open: 'Open changes in the side panel',
         scope: 'Uncommitted, including untracked files',
+        openFailed: 'Could not open changes:',
       },
       zh: {
         files: '{n} 个文件',
@@ -55,6 +56,7 @@ window.__ModuleLoader__.load({
         detached: '游离 HEAD',
         open: '在右侧打开变更',
         scope: '未提交，含未跟踪文件',
+        openFailed: '无法打开变更：',
       },
     }
 
@@ -179,11 +181,15 @@ window.__ModuleLoader__.load({
 
         const usePanel = createFollower(ctx)
         const useUncommitted = createUncommitted(ctx)
-        const open = sessionId => {
-          try {
-            ctx.sidebarRight.openResource(localAddress(sessionId))
-          } catch (error) {
+        const open = (sessionId, t) => {
+          const fail = error => {
             console.error('[dsh-git-changes] open changes failed:', error)
+            ctx.get('contextMenus')?.notify?.(`${t('openFailed')} ${error?.message ?? error}`, false)
+          }
+          try {
+            Promise.resolve(ctx.sidebarRight.openResource(localAddress(sessionId))).catch(fail)
+          } catch (error) {
+            fail(error)
           }
         }
 
@@ -213,7 +219,7 @@ window.__ModuleLoader__.load({
               className: 'dgc-pill',
               title: `${branch} · ${t('open')} (${t('scope')})`,
               'aria-label': `${branch} · ${t('open')} (${t('scope')})`,
-              onClick: () => open(sessionId),
+              onClick: () => open(sessionId, t),
             },
             h(IconBranch),
             h('span', { className: 'dgc-branch' }, branch),
