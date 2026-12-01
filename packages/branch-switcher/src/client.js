@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
       current: 'Current', detached: 'Detached HEAD', empty: 'No matching local branches.', retry: 'Retry', close: 'Close',
       hint: 'Switches the branch in this working directory (other sessions sharing it also change). Git blocks switches with conflicting uncommitted changes.',
       local: 'Existing local branches only.',
-      worktree: 'New worktree', worktreeHint: 'Create an isolated checkout when the first message is sent.',
+      worktree: 'New worktree', worktreeBusy: 'Creating worktree…', worktreeHint: 'Create an isolated checkout when the first message is sent.',
       readonly: 'Branch switching is unavailable in read-only mode.',
       refreshFailed: 'Switched branches, though the panel failed to refresh:', changed: 'Switched to {branch}', choose: 'Switch to {branch}',
       tvTitle: 'Branch switcher', tvStopped: 'Stopped', tvInspect: 'Inspect', tvInput: 'IN', tvOutput: 'OUT', tvCount: '{n} branches',
@@ -25,7 +25,7 @@ window.__ModuleLoader__.load({
       current: '当前', detached: '游离 HEAD', empty: '没有匹配的本地分支。', retry: '重试', close: '关闭',
       hint: '会切换当前目录的分支，共用同一目录的其他会话也会同步变更。未提交改动有冲突时 Git 会阻止切换。',
       local: '仅切换已有本地分支。',
-      worktree: '新建工作树', worktreeHint: '发送首条消息时创建独立工作目录。',
+      worktree: '新建工作树', worktreeBusy: '正在创建工作树…', worktreeHint: '发送首条消息时创建独立工作目录。',
       readonly: '只读模式下不能切换分支。',
       refreshFailed: '分支已切换，但面板刷新失败：', changed: '已切换到 {branch}', choose: '切换到 {branch}',
       tvTitle: '切换分支', tvStopped: '已中止', tvInspect: '查看', tvInput: '输入', tvOutput: '输出', tvCount: '{n} 个分支',
@@ -34,10 +34,8 @@ window.__ModuleLoader__.load({
 .dbs-root{display:inline-flex;flex:none;align-items:center;gap:2px;min-width:0}
 .dbs-chip,.dbs-toggle{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;font-weight:500;line-height:20px;white-space:nowrap;cursor:pointer}
 .dbs-chip{max-width:200px}.dbs-chip svg{width:14px;height:14px;flex:none}.dbs-label{overflow:hidden;text-overflow:ellipsis;min-width:0}
-.dbs-toggle input{width:14px;height:14px;flex:none;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:inherit}
-.dbs-chip:disabled,.dbs-toggle:has(input:disabled){color:var(--dsw-alias-label-dimmed);cursor:default}
-.dbs-chip:focus-visible,.dbs-toggle:has(input:focus-visible),.dbs-pop button:focus-visible,.dbs-search:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.dbs-toggle input:focus-visible{outline:none}
+.dbs-chip:disabled,.dbs-toggle:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
+.dbs-chip:focus-visible,.dbs-toggle:focus-visible,.dbs-pop button:focus-visible,.dbs-search:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .dbs-pop{box-sizing:border-box;position:fixed;inset:auto;margin:0;width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:8px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);color:var(--dsw-alias-label-primary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font:inherit;font-size:13px;text-align:left;overflow:auto}
 @media (max-width:768px),(pointer:coarse){.dbs-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
 .dbs-pop::backdrop{background:transparent}
@@ -56,7 +54,8 @@ window.__ModuleLoader__.load({
 .dbs-close{width:26px;height:26px;padding:0;border:0;color:var(--dsw-alias-label-secondary)}
 .dbs-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);border-color:transparent}.dbs-btn:disabled{opacity:.45;cursor:default}
 .dbs-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-@media(hover:hover){.dbs-chip:hover:not(:disabled),.dbs-toggle:hover:not(:has(input:disabled)),.dbs-row:hover:not(:disabled),.dbs-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.dbs-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}
+.dbs-done{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-state-success-primary);font-size:12px}
+@media(hover:hover){.dbs-chip:hover:not(:disabled),.dbs-toggle:hover:not(:disabled),.dbs-row:hover:not(:disabled),.dbs-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.dbs-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}
 @media(pointer:coarse){.dbs-search{font-size:16px}}
 @media(max-width:600px){.dbs-root{flex-wrap:wrap;align-items:center;gap:2px 6px}.dbs-chip{max-width:120px}}
 .dbs-tv{display:flex;flex-direction:column}
@@ -117,6 +116,7 @@ window.__ModuleLoader__.load({
           const panel = props.usePanel(snapshot => snapshot.state)
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
           const [pending, setPending] = React.useState(false)
+          const [creating, setCreating] = React.useState(false)
           const [loading, setLoading] = React.useState(false)
           const [listed, setListed] = React.useState(null)
           const [query, setQuery] = React.useState('')
@@ -144,6 +144,11 @@ window.__ModuleLoader__.load({
           const label = branch ?? t('detached')
           const rows = (listed?.branches ?? []).filter(name => name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
           const close = () => { popup.current?.hidePopover(); button.current?.focus() }
+          React.useEffect(() => {
+            if (!message) return undefined
+            const timer = setTimeout(() => { if (mounted.current) setMessage('') }, 4000)
+            return () => clearTimeout(timer)
+          }, [message])
           async function load() {
             const id = ++latestList.current
             const active = () => mounted.current && latestList.current === id
@@ -173,11 +178,11 @@ window.__ModuleLoader__.load({
             setQuery(''); setMessage('')
             void load()
           }
-          async function switchBranch() {
-            if (!candidate || !listed || pending) return
+          async function switchBranch(target = candidate) {
+            if (!target || !listed || target === listed.current || pending || readonly) return
             setPending(true); setError(null)
             try {
-              const result = await request(props.sessionId, { action: 'switch', branch: candidate, root: listed.root, current: listed.current })
+              const result = await request(props.sessionId, { action: 'switch', branch: target, root: listed.root, current: listed.current })
               if (mounted.current) { setListed(null); setCandidate(null) }
               try {
                 const refreshed = await ctx.remote.forgePanel.refresh(props.sessionId)
@@ -188,13 +193,13 @@ window.__ModuleLoader__.load({
             finally { if (mounted.current) setPending(false) }
           }
           async function worktree() {
-            setPending(true); setWorktreeError(null)
+            setPending(true); setCreating(true); setWorktreeError(null)
             try {
               const from = branch && state?.checkout?.commit ? `refs/heads/${branch}` : null
               const result = await props.request(from, null)
               if (result && result !== 'accepted' && result !== 'failed') throw new Error(`Worktree request rejected (${result})`)
             } catch (failure) { if (mounted.current) setWorktreeError(failure.message) }
-            finally { if (mounted.current) setPending(false) }
+            finally { if (mounted.current) { setPending(false); setCreating(false) } }
           }
           function keys(event) {
             if (event.nativeEvent.isComposing || event.keyCode === 229 || !['ArrowDown', 'ArrowUp'].includes(event.key)) return
@@ -215,10 +220,11 @@ window.__ModuleLoader__.load({
             h('button', { ref: button, type: 'button', className: 'dbs-chip', disabled: pending || readonly,
               'aria-label': `${t('switch')}: ${label}`, title: readonly ? t('readonly') : `${t('switch')}: ${label}`, 'aria-haspopup': 'dialog', 'aria-expanded': open, onClick: show },
             h(BranchIcon), h('span', { className: 'dbs-label' }, label), h(ChevronDownIcon)),
-            h('label', { className: 'dbs-toggle', title: worktreeBlocked ? props.t(`worktree.blocked.${panel.worktree.blocker}`) : t('worktreeHint') },
-              h('input', { type: 'checkbox', checked: false, disabled: pending || worktreeBlocked, onChange: () => void worktree() }), t('worktree')),
+            h('button', { type: 'button', className: 'dbs-toggle', disabled: pending || worktreeBlocked, 'aria-busy': creating,
+              title: worktreeBlocked ? props.t(`worktree.blocked.${panel.worktree.blocker}`) : t('worktreeHint'), onClick: () => void worktree() },
+            creating ? t('worktreeBusy') : t('worktree')),
             worktreeError ? h('span', { role: 'alert', className: 'dbs-error' }, worktreeError) : null,
-            h('span', { role: 'status', className: 'dbs-status' }, message),
+            h('span', { role: 'status', className: message ? 'dbs-done' : 'dbs-status' }, message),
             h('div', {
               ref: popup, popover: 'auto', role: 'dialog', 'aria-label': t('switch'), className: 'dbs-pop', onKeyDown: keys,
               onToggle: event => {
@@ -234,11 +240,11 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dbs-heading' }, t('switch'), h('button', { type: 'button', className: 'dbs-btn dbs-close', 'aria-label': t('close'), onClick: close }, h(CloseIcon))),
               h('input', { ref: search, type: 'search', className: 'dbs-search', placeholder: t('search'), 'aria-label': t('search'), value: query, disabled: pending,
                 onChange: event => { setQuery(event.target.value); setCandidate(null) },
-                onKeyDown: event => { if (!event.nativeEvent.isComposing && event.keyCode !== 229 && event.key === 'Enter' && rows[0]) { event.preventDefault(); setCandidate(rows[0]) } } }),
+                onKeyDown: event => { if (!event.nativeEvent.isComposing && event.keyCode !== 229 && event.key === 'Enter' && rows[0]) { event.preventDefault(); setCandidate(rows[0]); if (rows[0] !== listed?.current) void switchBranch(rows[0]) } } }),
               h('div', { className: 'dbs-list', 'aria-busy': loading || pending },
                 loading ? h('p', { className: 'dbs-hint', role: 'status' }, t('loading')) : rows.map(name => h('button', {
                   key: name, type: 'button', className: 'dbs-row', title: name, 'data-dbs-branch': '', 'aria-pressed': candidate === name,
-                  disabled: pending, onClick: () => setCandidate(name),
+                  disabled: pending, onClick: () => setCandidate(name), onDoubleClick: () => void switchBranch(name),
                 }, h('span', { className: 'dbs-name' }, name), name === listed.current ? h('span', { className: 'dbs-note' }, t('current')) : null)),
                 !loading && listed && !rows.length ? h('p', { className: 'dbs-hint' }, t('empty')) : null),
               error ? h('p', { className: 'dbs-error', role: 'alert' }, error) : null,
