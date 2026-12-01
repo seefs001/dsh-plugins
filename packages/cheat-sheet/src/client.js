@@ -8,6 +8,89 @@ window.__ModuleLoader__.load({
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'cheat-sheet'
+    const SKILL_SOURCE = 'skill'
+    const MANUAL_COUNTS_PATH = 'cheat-sheet/manual-counts'
+    const MANUAL_CACHE_TTL_MS = 5000
+    const SKILL_PATCH_RETRY_MS = 500
+    const SKILL_PATCH_MAX_RETRIES = 60
+
+    function matchTier(name, terms) {
+      if (terms.length === 0) return 0
+      const lower = typeof name === 'string' ? name.toLowerCase() : ''
+      if (terms.length === 1 && lower === terms[0]) return 4
+      let score = 0
+      for (const term of terms) {
+        score += lower.startsWith(term) ? 3 : lower.includes(term) ? 2 : 1
+      }
+      return score
+    }
+
+    function countOf(manualCounts, name) {
+      if (!manualCounts || typeof name !== 'string' || !Object.hasOwn(manualCounts, name)) return 0
+      const value = manualCounts[name]
+      return Number.isFinite(value) && value > 0 ? value : 0
+    }
+
+    function sortSkillCandidates(rows, query, manualCounts) {
+      if (!Array.isArray(rows) || rows.length <= 1 || !manualCounts) return rows
+      let hasPositive = false
+      for (const key in manualCounts) {
+        if (Object.hasOwn(manualCounts, key) && manualCounts[key] > 0) {
+          hasPositive = true
+          break
+        }
+      }
+      if (!hasPositive) return rows
+      const terms = typeof query === 'string' ? query.trim().toLowerCase().split(/\s+/u).filter(Boolean) : []
+      return rows
+        .map((row, index) => ({
+          row,
+          index,
+          tier: matchTier(row?.name, terms),
+          count: countOf(manualCounts, row?.name),
+        }))
+        .toSorted((a, b) => b.tier - a.tier || b.count - a.count || a.index - b.index)
+        .map(item => item.row)
+    }
+
+    function createManualCountsCache() {
+      let counts = {}
+      let fetchedAt = 0
+      let dirty = true
+      let inflight = null
+      const load = () => {
+        if (!dirty && fetchedAt > 0 && Date.now() - fetchedAt < MANUAL_CACHE_TTL_MS) {
+          return Promise.resolve(counts)
+        }
+        if (inflight) return inflight
+        inflight = fetch(MANUAL_COUNTS_PATH, {
+          cache: 'no-store',
+          headers: { accept: 'application/json' },
+        })
+          .then(res => (res.ok ? res.json() : null))
+          .then(body => {
+            const next = body?.manualCounts
+            if (next && typeof next === 'object' && !Array.isArray(next)) counts = next
+            fetchedAt = Date.now()
+            dirty = false
+            return counts
+          })
+          .catch(() => {
+            fetchedAt = Date.now()
+            return counts
+          })
+          .finally(() => {
+            inflight = null
+          })
+        return inflight
+      }
+      return {
+        load,
+        markDirty() {
+          dirty = true
+        },
+      }
+    }
     const DICTS = {
       en: {
         title: 'Skill cheat sheet',
@@ -63,7 +146,7 @@ window.__ModuleLoader__.load({
     const SheetIcon = () => svg([h('rect', { key: 'r', x: 3.5, y: 2.5, width: 13, height: 15, rx: 2 }), h('path', { key: 'p', d: 'M7 6.5h6M7 10h6M7 13.5h3' })])
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.skills'],
+      inject: ['slots', 'locale', 'remote', 'remote.skills', 'inputTriggers'],
       apply(ctx) {
         for (const [lang, dict] of Object.entries(DICTS)) {
           ctx.effect(() => ctx.locale.register(NS, lang, dict), `cheat-sheet: ${lang}`)
@@ -206,7 +289,62 @@ window.__ModuleLoader__.load({
           name: 'conversation.input.left', id: 'cheat-sheet', order: 80, locale: NS,
           inject: () => ({ listSkills }),
         }, Trigger))
+
+        const manualCache = createManualCountsCache()
+        ctx.effect(() => {
+          if (typeof window === 'undefined' || typeof document === 'undefined') return undefined
+          const onWake = () => {
+            if (!document.hidden) manualCache.markDirty()
+          }
+          window.addEventListener('focus', onWake)
+          document.addEventListener('visibilitychange', onWake)
+          return () => {
+            window.removeEventListener('focus', onWake)
+            document.removeEventListener('visibilitychange', onWake)
+          }
+        }, 'cheat-sheet: manual counts wake refresh')
+
+        // external: DSH skill trigger registers asynchronously on inputTriggers.live.sources
+        ctx.effect(() => {
+          let patched = null
+          const tryPatch = () => {
+            if (patched) return true
+            const src = ctx.inputTriggers.live?.sources?.find(s => s.trigger === '/' && s.name === SKILL_SOURCE)
+            if (!src) return false
+            const originalCandidates = src.candidates
+            const originalOnPick = src.onPick
+            src.candidates = async function (session, req) {
+              const [rows, manualCounts] = await Promise.all([
+                originalCandidates.call(this, session, req),
+                manualCache.load(),
+              ])
+              if (req?.signal?.aborted || !Array.isArray(rows)) return rows
+              return sortSkillCandidates(rows, req?.query ?? '', manualCounts)
+            }
+            if (typeof originalOnPick === 'function') {
+              src.onPick = function (...args) {
+                manualCache.markDirty()
+                return originalOnPick.apply(this, args)
+              }
+            }
+            patched = { src, originalCandidates, originalOnPick }
+            return true
+          }
+          let tries = 0
+          const timer = tryPatch() ? null : setInterval(() => {
+            if (tryPatch() || ++tries >= SKILL_PATCH_MAX_RETRIES) clearInterval(timer)
+          }, SKILL_PATCH_RETRY_MS)
+          return () => {
+            if (timer) clearInterval(timer)
+            if (patched) {
+              patched.src.candidates = patched.originalCandidates
+              if (typeof patched.originalOnPick === 'function') patched.src.onPick = patched.originalOnPick
+              patched = null
+            }
+          }
+        }, 'cheat-sheet: / skill order')
       },
+      _internal: { sortSkillCandidates },
     }
   },
 })
