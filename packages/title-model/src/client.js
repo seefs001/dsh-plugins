@@ -130,7 +130,6 @@ window.__ModuleLoader__.load({
 
           return h('section', { className: 'dsh-title-model__form' },
             h('h4', null, t(generator.strategy === 'first-prompt' ? 'first' : 'all')),
-            h('p', null, generator.id),
             h('label', null, h('span', null, t('model')),
               h('select', { value, disabled: busy, onChange: event => { setValue(event.target.value); setStatus({ kind: 'idle' }) } }, options)),
             h('div', { className: 'dsh-title-model__actions' },
