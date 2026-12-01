@@ -63,13 +63,22 @@ window.__ModuleLoader__.load({
       return `#${data.name || data.id}`
     }
 
+    function tokenMatcher(query) {
+      const parts = query.toLowerCase().split(/[\s/]+/u).filter(Boolean)
+      return fields => {
+        if (parts.length === 0) return true
+        const keys = []
+        for (const field of fields) {
+          const s = String(field ?? '').toLowerCase()
+          for (const m of s.matchAll(/(?:^|[\s\-/._])([^\s\-/._])/gu)) keys.push(s.slice(m.index + m[0].length - m[1].length))
+        }
+        return parts.every(p => keys.some(k => k.startsWith(p)))
+      }
+    }
+
     function matchRoles(roles, query) {
-      const parts = query.toLowerCase().split(/[\s/]+/).filter(Boolean)
-      if (parts.length === 0) return roles
-      return roles.filter(r => {
-        const hay = `${r.name} ${r.id} ${r.description ?? ''}`.toLowerCase()
-        return parts.every(p => hay.includes(p))
-      })
+      const hits = tokenMatcher(query)
+      return roles.filter(r => hits([r.name, r.id, r.description]))
     }
 
     function detectHash(card) {
@@ -80,7 +89,8 @@ window.__ModuleLoader__.load({
       const text = node.textContent ?? ''
       if (!text.includes('#') || !card.contains(node)) return null
       const m = /(^|\s)#([^\s#]*)$/u.exec(text.slice(0, sel.anchorOffset))
-      return m ? { query: m[2], length: m[2].length + 1 } : null
+      if (!m || /^\d/u.test(m[2])) return null
+      return { query: m[2], length: m[2].length + 1 }
     }
 
     function hashMenuBus() {
@@ -92,6 +102,7 @@ window.__ModuleLoader__.load({
         let rev = 0
         const emit = () => { rev++; listeners.forEach(fn => fn()) }
         window.__DSH_HASH_MENU__ = {
+          version: 2,
           register(source) {
             sources.set(source.id, source)
             emit()
@@ -136,7 +147,7 @@ window.__ModuleLoader__.load({
       noneHint: 'Use default agent behavior.',
       manage: 'Manage roles…',
       switchFailed: 'Could not switch role: {message}',
-      chipTitle: 'Session role: {name}. Click to edit.',
+      chipTitle: 'Session role: {name}. Click to switch.',
       intro: 'Pair a system prompt with reusable skills and switch roles per session from the model menu.',
       configHint: 'Manage roles from the Roles panel in the sidebar.',
       openManager: 'Open Roles',
@@ -242,7 +253,8 @@ window.__ModuleLoader__.load({
       tvInput: 'IN',
       tvOutput: 'OUT',
       tvCount: '{n} roles',
-      hashTitle: 'Reference a role',
+      hashTitle: 'Mention role (this message)',
+      clearRole: 'No role / Clear',
       hashAria: 'Roles',
       fast: 'Fast',
       dismiss: 'Dismiss',
@@ -254,7 +266,7 @@ window.__ModuleLoader__.load({
       noneHint: '保持默认行为。',
       manage: '管理角色…',
       switchFailed: '切换角色失败：{message}',
-      chipTitle: '当前角色：{name}，点击编辑。',
+      chipTitle: '当前角色：{name}，点击切换。',
       intro: '给角色配好系统提示词与专属技能，在输入框的模型菜单里按会话切换。',
       configHint: '请在左侧栏的「角色」面板管理角色。',
       openManager: '打开角色管理',
@@ -360,7 +372,8 @@ window.__ModuleLoader__.load({
       tvInput: '输入',
       tvOutput: '输出',
       tvCount: '{n} 个角色',
-      hashTitle: '引用角色',
+      hashTitle: '本条消息引用角色',
+      clearRole: '无角色 / 清除',
       hashAria: '角色',
       fast: '快速',
       dismiss: '关闭',
@@ -484,10 +497,18 @@ window.__ModuleLoader__.load({
 .rl-opt-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rl-check{flex:0 0 auto;color:var(--dsw-alias-label-primary)}
 .rl-manage{color:var(--dsw-alias-label-secondary)}
-.rl-chip{display:inline-flex;align-items:center;gap:5px;max-width:200px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color .15s,color .15s}
+.rl-chip-wrap{position:relative;display:inline-flex;min-width:0}
+.rl-chip{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:200px;overflow:hidden;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background-color .15s,color .15s}
 @media (hover:hover){.rl-chip:hover{background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-label-primary)}}
 .rl-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.rl-chip b{font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis}
+.rl-chip b{min-width:0;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:768px){.rl-chip{max-width:120px}}
+@container (max-width:460px){.rl-chip{max-width:120px}}
+.rl-pop{position:fixed;z-index:1000;box-sizing:border-box;display:flex;flex-direction:column;width:max-content;min-width:200px;max-width:min(280px,calc(100vw - 16px));max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:12px;background:var(--dsw-specific-menu);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1)}
+@media (max-width:768px),(pointer:coarse){.rl-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
+.rl-pop .rl-cell{flex:none;width:100%;min-width:0}
+.rl-pop-sep{flex:none;height:.5px;margin:4px 6px;background:var(--dsw-alias-border-l1)}
+.rl-pop-err{margin:4px 8px;font-size:12px;line-height:16px;color:var(--dsw-alias-state-error-primary)}
 .mh-anchor{display:none}
 .mh-menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:100;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1)}
 @media (max-width:768px),(pointer:coarse){.mh-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
@@ -629,6 +650,7 @@ window.__ModuleLoader__.load({
           const openRef = React.useRef(false)
           openRef.current = hit !== null
           const [index, setIndex] = React.useState(0)
+          const navigated = React.useRef(false)
           const [sourceTick, setSourceTick] = React.useState(0)
           const dismissed = React.useRef(null)
 
@@ -701,7 +723,7 @@ window.__ModuleLoader__.load({
             return { sections: nextSections, flat: nextFlat }
           }, [open, sources, sessionId, hit, sourceTick, localeSnap])
 
-          React.useEffect(() => { setIndex(0) }, [hit?.query])
+          React.useEffect(() => { setIndex(0); navigated.current = false }, [hit?.query])
           const visible = open && flat.length > 0
           const activeIndex = visible ? Math.min(index, flat.length - 1) : 0
 
@@ -725,9 +747,10 @@ window.__ModuleLoader__.load({
               const c = card()
               if (!c || !(ev.target instanceof Node) || !c.contains(ev.target)) return
               let handled = true
-              if (ev.key === 'ArrowDown') setIndex(i => (i + 1) % flat.length)
-              else if (ev.key === 'ArrowUp') setIndex(i => (i - 1 + flat.length) % flat.length)
-              else if ((ev.key === 'Enter' || ev.key === 'Tab') && !ev.shiftKey) pick(flat[Math.min(index, flat.length - 1)])
+              if (ev.key === 'ArrowDown') { navigated.current = true; setIndex(i => (i + 1) % flat.length) }
+              else if (ev.key === 'ArrowUp') { navigated.current = true; setIndex(i => (i - 1 + flat.length) % flat.length) }
+              else if (ev.key === 'Tab' && !ev.shiftKey) pick(flat[Math.min(index, flat.length - 1)])
+              else if (ev.key === 'Enter' && !ev.shiftKey && navigated.current) pick(flat[Math.min(index, flat.length - 1)])
               else if (ev.key === 'Escape') dismiss()
               else handled = false
               if (handled) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation() }
@@ -859,15 +882,117 @@ window.__ModuleLoader__.load({
           locale: NS,
         }, RoleOption))
 
+        const focusComposer = sessionId => {
+          try { ctx.get?.('conversation')?.input?.for(ctx.sessions.scope(sessionId))?.focus() } catch {}
+        }
+
         function RoleChip({ sessionId }) {
           useLocale()
           const { roles, sessions } = useRoles()
-          const role = roles.find(r => r.id === sessions[sessionId])
+          const [open, setOpen] = React.useState(false)
+          const [pos, setPos] = React.useState(null)
+          const [pending, setPending] = React.useState(null)
+          const [failure, setFailure] = React.useState(null)
+          const wrapRef = React.useRef(null)
+          const chipRef = React.useRef(null)
+          const menuId = React.useId()
+          const currentId = sessions[sessionId] ?? null
+          const role = roles.find(r => r.id === currentId)
+          const close = React.useCallback(refocus => {
+            setOpen(false)
+            setFailure(null)
+            if (refocus) chipRef.current?.focus()
+          }, [])
+          React.useLayoutEffect(() => {
+            if (!open) return undefined
+            const place = () => {
+              const r = chipRef.current?.getBoundingClientRect()
+              if (!r) return
+              const maxW = Math.min(280, window.innerWidth - 16)
+              const left = Math.max(8, Math.min(r.left, window.innerWidth - maxW - 8))
+              const above = r.top - 12
+              const below = window.innerHeight - r.bottom - 12
+              const openBelow = above < 160 && below > above
+              setPos(openBelow
+                ? { left, top: r.bottom + 6, bottom: undefined, maxHeight: Math.min(320, Math.max(140, below)) }
+                : { left, top: undefined, bottom: window.innerHeight - r.top + 6, maxHeight: Math.min(320, Math.max(140, above)) })
+            }
+            place()
+            window.addEventListener('resize', place)
+            return () => window.removeEventListener('resize', place)
+          }, [open])
+          React.useEffect(() => {
+            if (!open) return undefined
+            const items = () => [...(wrapRef.current?.querySelectorAll('.rl-pop [role^=menuitem]') ?? [])]
+            const list = items()
+            const initial = list.find(el => el.getAttribute('aria-checked') === 'true') ?? list[0]
+            initial?.focus()
+            const onDown = ev => {
+              if (ev.target instanceof Node && !wrapRef.current?.contains(ev.target)) close(false)
+            }
+            const onKey = ev => {
+              if (!(ev.target instanceof Node) || !wrapRef.current?.contains(ev.target)) return
+              if (ev.key === 'Escape') close(true)
+              else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                const all = items()
+                const at = all.indexOf(document.activeElement)
+                const step = ev.key === 'ArrowDown' ? 1 : -1
+                all[(at + step + all.length) % all.length]?.focus()
+              } else return
+              ev.preventDefault()
+              ev.stopPropagation()
+            }
+            document.addEventListener('pointerdown', onDown, true)
+            document.addEventListener('keydown', onKey, true)
+            return () => {
+              document.removeEventListener('pointerdown', onDown, true)
+              document.removeEventListener('keydown', onKey, true)
+            }
+          }, [open, close])
           if (!role) return null
+          const select = async roleId => {
+            if (roleId === currentId) { close(true); return }
+            setPending(roleId ?? '')
+            setFailure(null)
+            try {
+              await op({ action: 'select', sessionId, roleId })
+              setOpen(false)
+              if (roleId === null) focusComposer(sessionId)
+              else chipRef.current?.focus()
+            } catch (error) {
+              setFailure(t('switchFailed', { message: error.message }))
+            } finally {
+              setPending(null)
+            }
+          }
+          const busy = pending !== null
+          const option = (id, icon, name, hint) => h('button', {
+            key: id ?? '', type: 'button', role: 'menuitemradio', 'aria-checked': id === currentId, className: 'rl-cell',
+            disabled: busy, title: hint, onClick: () => select(id),
+          },
+          h('span', { className: 'rl-opt-icon' }, icon),
+          h('span', { className: 'rl-opt-name' }, name),
+          id === currentId ? h('span', { className: 'rl-check' }, h(IconCheckOutlineRegular, { size: 14 })) : null)
           const title = t('chipTitle', { name: role.name })
-          return h('button', { type: 'button', className: 'rl-chip', title, 'aria-label': title, onClick: () => openManager(role.id) },
+          return h('span', { ref: wrapRef, className: 'rl-chip-wrap' },
+            h('button', {
+              ref: chipRef, type: 'button', className: 'rl-chip', title, 'aria-label': title,
+              'aria-haspopup': 'menu', 'aria-expanded': open, 'aria-controls': open ? menuId : undefined,
+              onClick: () => (open ? close(false) : setOpen(true)),
+            },
             role.icon ? h('span', { 'aria-hidden': true }, role.icon) : null,
-            h('b', null, role.name))
+            h('b', null, role.name)),
+            open ? h('div', { id: menuId, className: 'rl-pop', role: 'menu', 'aria-label': t('role'), style: pos ?? undefined },
+              roles.map(r => option(r.id, r.icon, r.name, r.description || r.name)),
+              h('div', { className: 'rl-pop-sep', role: 'separator' }),
+              option(null, null, t('clearRole'), t('noneHint')),
+              h('button', {
+                type: 'button', role: 'menuitem', className: 'rl-cell rl-manage',
+                onClick: () => { close(false); openManager(currentId) },
+              },
+              h('span', { className: 'rl-opt-icon' }),
+              h('span', { className: 'rl-opt-name' }, t('manage'))),
+              failure ? h('p', { className: 'rl-pop-err', role: 'alert' }, failure) : null) : null)
         }
 
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
