@@ -48,6 +48,16 @@ function isUserSteer(message) {
   return message?.source?.kind === 'user'
 }
 
+function isPassiveContext(message) {
+  const kind = message?.source?.kind
+  const form = message?.source?.form
+  return kind === 'runtime-context'
+    || kind === 'skill-catalog'
+    || form === 'catalog'
+    || kind === 'agent-instructions'
+    || kind === 'time-context'
+}
+
 function supportsActiveSteering(native, active) {
   if (!active) return false
   if (active.session) return Boolean(active.session.agentMeta?.steering)
@@ -80,8 +90,9 @@ function filterContextDecision(native, agent, turn, step, provider, decision) {
   const dropped = []
   for (const message of decision.messages) {
     const kind = message?.source?.kind
-    if (kind === 'skill-catalog') {
-      dropped.push({ kind, action: 'dropped', reason: 'host-only', chars: messageChars(message), stage: 'pre-step' })
+    const form = message?.source?.form
+    if (kind === 'skill-catalog' || form === 'catalog') {
+      dropped.push({ kind: kind || 'catalog', action: 'dropped', reason: 'host-only', chars: messageChars(message), stage: 'pre-step' })
       continue
     }
     if (kind === 'agent-instructions' && policy.agentInstructions === false) {
@@ -95,7 +106,10 @@ function filterContextDecision(native, agent, turn, step, provider, decision) {
     }
     kept.push(message)
   }
-  if (!dropped.length || (step === 1 && !kept.length)) return decision
+  if (step === 1 && !kept.some(message => message?.source?.kind !== 'runtime-context')) {
+    return { ...decision, messages: [] }
+  }
+  if (!dropped.length) return decision
   native.noteSuppressedContext?.(agent.id, turn, dropped)
   return { ...decision, messages: kept }
 }
@@ -429,57 +443,6 @@ export function installContinuations(native, isRoute) {
     }
   }))
 
-  // external: coalesce concurrent subagent settlements before starting a fresh ACP turn.
-  disposers.push(ctx.on('agent/pre-step', async ({ agent, turn, modelSelection, signal, messages }, next) => {
-    const decision = await next()
-    if (decision.kind !== 'enter' || !isRoute(modelSelection.provider)) return decision
-
-    const active = native.active.get(agent.id)
-    if (active && active.turn === turn && active.provider === modelSelection.provider) return decision
-    if (native.isFinishedTurn?.(agent.id, turn, modelSelection.provider)) return decision
-
-    if (!active && messages.length > 0 && messages.every(isSubagentDelivery) && !messages.some(m => coalescedIds.has(m.id)) && native.hasRunningChildren(agent)) {
-      const sawMore = await waitQuietBatch(ctx, native, agent, signal)
-      signal.throwIfAborted()
-      if (sawMore) {
-        const held = messages.slice()
-        for (const msg of held) coalescedIds.add(msg.id)
-        let stopStatus = () => {}
-        let stopDisposed = () => {}
-        const releaseHeld = () => {
-          pendingCleanups.delete(releaseHeld)
-          stopStatus()
-          stopDisposed()
-          for (const msg of held) coalescedIds.delete(msg.id)
-        }
-        stopStatus = ctx.on('agent/status', ({ agent: target, status }) => {
-          if (target !== agent || status !== 'idle') return
-          pendingCleanups.delete(releaseHeld)
-          stopStatus()
-          stopDisposed()
-          queueMicrotask(() => {
-            if (native.closing || ctx.agents.get(agent.id) !== agent) {
-              for (const msg of held) coalescedIds.delete(msg.id)
-              return
-            }
-            for (const msg of held) agent.followup(msg)
-            setTimeout(() => {
-              for (const msg of held) coalescedIds.delete(msg.id)
-            }, 10_000)
-          })
-        })
-        stopDisposed = ctx.on('agent/disposed', ({ agent: target }) => {
-          if (target !== agent) return
-          releaseHeld()
-        })
-        pendingCleanups.add(releaseHeld)
-        return { ...decision, messages: [] }
-      }
-    }
-
-    return decision
-  }))
-
   disposers.push(ctx.on('agent/inbox/inserted', ({ agent, message }) => {
     if (native.closing || !agent || !message || internalInboxIds.has(message.id)) return
     if (!isUserSteer(message) || !isRoute(agent.model?.current?.()?.provider)) return
@@ -489,7 +452,7 @@ export function installContinuations(native, isRoute) {
     })
   }))
 
-  // external: DSH steering, send_message, and subagent settlements target the next step, while an open or just-settled ACP turn cannot send new input there; prepend runs outermost after built-in context plugins so deferring a post-turn step leaves decision.messages truly empty.
+  // external: DSH steering, send_message, subagent coalescing, and post-turn continuations run outermost after built-in context plugins so deferring or coalescing a turn leaves decision.messages truly empty.
   disposers.push(ctx.on('agent/pre-step', async ({ agent, turn, step, modelSelection, signal, messages }, next) => {
     const decision = await next()
     if (decision.kind !== 'enter' || !isRoute(modelSelection.provider)) return decision
@@ -547,9 +510,9 @@ export function installContinuations(native, isRoute) {
     }
 
     if (!active && native.isFinishedTurn?.(agent.id, turn, modelSelection.provider)) {
-      const claimed = new Set((messages ?? []).filter(isDeferrableNextStep).map(message => message.id))
+      signal.throwIfAborted()
+      const claimed = new Set((messages ?? []).filter(message => !isPassiveContext(message)).map(message => message.id))
       if (claimed.size) {
-        signal.throwIfAborted()
         const deferredHuman = []
         const deferredOther = []
         for (const message of decision.messages) {
@@ -567,6 +530,54 @@ export function installContinuations(native, isRoute) {
         }
         if (deferredHuman.length) prependNextTurn(agent, deferredHuman)
         for (const message of deferredOther) agent.followup(message)
+      }
+      return { ...decision, messages: [] }
+    }
+
+    if (!active && step === 1 && messages.length > 0 && messages.every(isSubagentDelivery) && !messages.some(m => coalescedIds.has(m.id)) && native.hasRunningChildren(agent)) {
+      const sawMore = await waitQuietBatch(ctx, native, agent, signal)
+      signal.throwIfAborted()
+      if (sawMore) {
+        const claimedIds = new Set(messages.map(msg => msg.id))
+        if (typeof agent.inbox?.prepend === 'function') {
+          for (const msg of decision.messages) {
+            if (msg?.source?.kind !== 'agent-instructions' || claimedIds.has(msg.id)) continue
+            if (agent.inbox.nextStep?.some(item => item.id === msg.id)) continue
+            internalInboxIds.add(msg.id)
+            try { agent.inbox.prepend('next-step', msg) } finally { internalInboxIds.delete(msg.id) }
+          }
+        }
+        const held = messages.slice()
+        for (const msg of held) coalescedIds.add(msg.id)
+        let stopStatus = () => {}
+        let stopDisposed = () => {}
+        const releaseHeld = () => {
+          pendingCleanups.delete(releaseHeld)
+          stopStatus()
+          stopDisposed()
+          for (const msg of held) coalescedIds.delete(msg.id)
+        }
+        stopStatus = ctx.on('agent/status', ({ agent: target, status }) => {
+          if (target !== agent || status !== 'idle') return
+          pendingCleanups.delete(releaseHeld)
+          stopStatus()
+          stopDisposed()
+          queueMicrotask(() => {
+            if (native.closing || ctx.agents.get(agent.id) !== agent) {
+              for (const msg of held) coalescedIds.delete(msg.id)
+              return
+            }
+            for (const msg of held) agent.followup(msg)
+            setTimeout(() => {
+              for (const msg of held) coalescedIds.delete(msg.id)
+            }, 10_000).unref?.()
+          })
+        })
+        stopDisposed = ctx.on('agent/disposed', ({ agent: target }) => {
+          if (target !== agent) return
+          releaseHeld()
+        })
+        pendingCleanups.add(releaseHeld)
         return { ...decision, messages: [] }
       }
     }
