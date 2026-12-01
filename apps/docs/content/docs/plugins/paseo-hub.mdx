@@ -47,6 +47,7 @@ run:
 
 ## Agent 工具与边界
 
-- **工具**：`paseo_hub` 负责只读查询与校验（`status`、`check`、`projects`、`triggers`、`get-trigger`、`resources`、`setup-resources`、`validate-trigger`、`validate-configuration`）；`paseo_hub_write` 负责写入（`install-trigger`、`install-configuration`、`dispatch`），默认关闭，需在 **Hub API** 页显式开启。
+- **工具**：`paseo_hub` 负责只读查询与校验（`status`、`check`、`projects`、`triggers`、`get-trigger`、`run-journal`、`resources`、`setup-resources`、`validate-trigger`、`validate-configuration`）；`paseo_hub_write` 负责写入（`install-trigger` 支持 `expectedRevisionId` 乐观锁、`rotate-webhook-secret`、`install-configuration`、`dispatch`），默认关闭，需在 **Hub API** 页显式开启。
+- **审批与会话链接**：Hub 会话触发审批或提问时会上报 `permission_requested` / `attention_required` / `permission_resolved` 与 `requiresAttention`；在插件配置中填写 `sessionUrlTemplate`（含 `{agentId}`）后，Hub 的会话打开页会直接跳转 DSH Web；工作区标签（`run.labels`）会持久化并回传。
 - **会话隔离**：Hub 的 `reply`、`finish_execution` MCP 工具及环境变量（`PASEO_*`、`GH_TOKEN`）仅挂载到 Hub 触发的会话，不影响日常会话；所用预设需支持会话级 MCP 工具（如 `standard` 或 `pi`）。
 - **worktree 与凭据**：worktree 支持 `branch-off` 模式（需启用 worktree 服务）；一台 Host 同一时间接入一个 Hub。daemon 与组织 API 密钥分别保存在 DSH credentials 的 `paseo-hub/daemon` 与 `paseo-hub/api`，请求锁定已保存 origin。

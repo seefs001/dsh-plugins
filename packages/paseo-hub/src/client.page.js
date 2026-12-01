@@ -83,6 +83,12 @@ window.__ModuleLoader__.load({
       apiLegacyInstallText: 'Replaces the project’s entire active configuration without merging.',
       apiResult: 'API response',
       apiViewActivity: 'View activity',
+      apiDiffTitle: 'Validation diff',
+      apiDiffNone: 'No differences from active revision.',
+      apiRunJournal: 'Run journal',
+      apiRunJournalId: 'Trigger run ID',
+      apiRunJournalRead: 'Read journal',
+      apiRunJournalHint: 'Inspect durable step transitions, approval waits, finish claims, and unconfirmed outputs.',
       group_api: 'Organization API',
       panel: 'Paseo Hub',
       intro: 'Run Paseo Hub automations locally as DSH sessions.',
@@ -311,6 +317,12 @@ window.__ModuleLoader__.load({
       apiLegacyInstallText: '将整份替换目标项目的活动配置，不合并文件。',
       apiResult: 'API 响应',
       apiViewActivity: '查看活动',
+      apiDiffTitle: '校验变更预览',
+      apiDiffNone: '与当前生效版本无差异。',
+      apiRunJournal: '运行日志',
+      apiRunJournalId: '触发运行 ID',
+      apiRunJournalRead: '查询日志',
+      apiRunJournalHint: '查看触发运行的步骤状态、审批等待、完成声明与未确认输出。',
       group_api: '组织 API',
       panel: 'Paseo Hub',
       intro: '在本机把 Paseo Hub 自动化跑成 DSH 会话。',
@@ -1273,6 +1285,9 @@ window.__ModuleLoader__.load({
         const [page, setPage] = React.useState(1)
         const [pageSize, setPageSize] = React.useState(10)
         const [selectedTrigger, setSelectedTrigger] = React.useState(null)
+        const [triggerRevisionId, setTriggerRevisionId] = React.useState(null)
+        const [diffChanges, setDiffChanges] = React.useState(null)
+        const [journalRunId, setJournalRunId] = React.useState('')
         const [editor, setEditor] = React.useState(false)
         const [yaml, setYaml] = React.useState('')
         const [validated, setValidated] = React.useState(null)
@@ -1317,12 +1332,16 @@ window.__ModuleLoader__.load({
         const reloadList = async () => setList(await apiRequest({ action: 'triggers', query: search, page, pageSize }))
         const makeTemplate = () => {
           setSelectedTrigger(null)
+          setTriggerRevisionId(null)
+          setDiffChanges(null)
           setEditor(true); setValidated(null); setResult(null)
           setYaml(`name: manual-task\nenabled: true\non:\n  manual.run: {}\nrun:\n  target: { daemon: ${data.slug ?? 'my-daemon'}, cwd: /path/to/project }\n  agent:\n    provider: dsh\n    mode: ${data.defaultModeId ?? 'workspace-write'}\n  prompt: "Complete the task and call hub.finish_execution."\n  max_runtime: 1h\n  idle_timeout: 5m\n`)
         }
         const openTrigger = item => job(async () => {
           const value = await apiRequest({ action: 'get-trigger', name: item.id })
-          setSelectedTrigger(item)
+          setSelectedTrigger(value.trigger ?? item)
+          setTriggerRevisionId(value.trigger?.revisionId ?? item.revisionId ?? null)
+          setDiffChanges(null)
           setYaml(value.trigger.yaml)
           setValidated(null)
           setEditor(true)
@@ -1332,18 +1351,25 @@ window.__ModuleLoader__.load({
           e.preventDefault()
           void job(async () => {
             const value = await apiRequest({ action: 'configure', origin, apiKey, toolWrites })
-            setSaved(value); setApiKey(''); setResult(null); setResource(null); setProjects([]); setValidated(null); setValidatedBundle(null); setShowConfig(false); setNotice(t('apiSaved'))
+            setSaved(value); setApiKey(''); setResult(null); setResource(null); setProjects([]); setValidated(null); setDiffChanges(null); setValidatedBundle(null); setShowConfig(false); setNotice(t('apiSaved'))
           })
         }
         const validate = () => job(async () => {
           setValidated(null)
+          setDiffChanges(null)
           const value = await apiRequest({ action: 'validate-trigger', yaml })
+          if (value.currentRevisionId !== undefined) setTriggerRevisionId(value.currentRevisionId)
+          if (Array.isArray(value.changes)) setDiffChanges(value.changes)
           setValidated(yaml); setResult(value); setNotice(t('apiValid'))
         })
         const install = () => confirm({
           title: t('apiInstallTitle'), text: `${saved.origin}\n${t('apiInstallText')}`, confirmLabel: t('apiInstall'),
           onConfirm: () => job(async () => {
-            setResult(await apiRequest({ action: 'install-trigger', yaml }))
+            const payload = { action: 'install-trigger', yaml, ...(triggerRevisionId ? { expectedRevisionId: triggerRevisionId } : {}) }
+            const installed = await apiRequest(payload)
+            if (installed.revisionId) setTriggerRevisionId(installed.revisionId)
+            setDiffChanges(null)
+            setResult(installed)
             setNotice(t('apiInstalled')); await reloadList()
           }),
         })
@@ -1369,7 +1395,19 @@ window.__ModuleLoader__.load({
           const args = { action: 'dispatch', projectSlug, trigger, actor, deliveryKey, input: parsed, ...(expectedVersionId.trim() ? { expectedVersionId: expectedVersionId.trim() } : {}) }
           confirm({
             title: t('apiDispatchTitle'), text: `${saved.origin}\n${projectSlug} / ${trigger}\n${t('apiDispatchText')}`, confirmLabel: t('apiDispatch'),
-            onConfirm: () => job(async () => { setResult(await apiRequest(args)); setNotice(t('apiDispatched')) }),
+            onConfirm: () => job(async () => {
+              const dispatched = await apiRequest(args)
+              if (dispatched.triggerRunId) setJournalRunId(dispatched.triggerRunId)
+              setResult(dispatched)
+              setNotice(t('apiDispatched'))
+            }),
+          })
+        }
+        const readRunJournal = e => {
+          e?.preventDefault?.()
+          if (!journalRunId.trim()) return
+          void job(async () => {
+            setResult(await apiRequest({ action: 'run-journal', triggerRunId: journalRunId.trim() }))
           })
         }
         const readResource = action => job(async () => {
@@ -1473,8 +1511,14 @@ window.__ModuleLoader__.load({
                       h('h3', null, selectedTrigger ? selectedTrigger.name : t('apiYaml')),
                       validated === yaml && yaml.trim() ? h(Tag, { tone: 'success' }, t('apiValidated')) : null),
                     h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCopyOutlineRegular, { size: 13 }), disabled: busy, onClick: () => copy(yaml) }, t('copy'))),
-                  h('textarea', { className: 'ph-editor', 'aria-label': t('apiYaml'), value: yaml, spellCheck: false, disabled: busy, onChange: e => { setYaml(e.target.value); setValidated(null) } }),
+                  h('textarea', { className: 'ph-editor', 'aria-label': t('apiYaml'), value: yaml, spellCheck: false, disabled: busy, onChange: e => { setYaml(e.target.value); setValidated(null); setDiffChanges(null) } }),
                   h('p', { className: 'ph-note' }, t('apiYamlHint')),
+                  diffChanges !== null ? h('div', { className: 'ph-box ph-box-pad', style: { gap: 6 } },
+                    h('strong', null, t('apiDiffTitle')),
+                    diffChanges.length === 0
+                      ? h('p', { className: 'ph-note' }, t('apiDiffNone'))
+                      : h('ul', { className: 'ph-trig-list' }, diffChanges.slice(0, 20).map(change => h('li', { key: `${change.kind}:${change.path}` },
+                        h('span', { className: 'ph-mono' }, `${change.kind === 'added' ? '+' : change.kind === 'removed' ? '-' : '~'} ${change.path}`))))) : null,
                   h('div', { className: 'ph-actions' },
                     h(Button, { size: 'sm', variant: 'outline', disabled: busy || !yaml.trim(), onClick: () => void validate() }, t('apiValidate')),
                     h(Button, { size: 'sm', variant: 'primary', disabled: busy || validated !== yaml, onClick: install }, t('apiInstall')),
@@ -1517,7 +1561,13 @@ window.__ModuleLoader__.load({
                       h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => { setDeliveryKey(randomUuid()); setResult(null) } }, t('apiNewDeliveryKey'))),
                     h('p', { className: 'ph-note' }, t('apiDeliveryHint'))),
                   h('div', { className: 'ph-actions' },
-                    h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy }, t('apiDispatch'))))) : null,
+                    h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy }, t('apiDispatch')))),
+                h('form', { className: 'ph-form', onSubmit: readRunJournal, style: { paddingTop: 12, marginTop: 12, borderTop: '.5px solid var(--dsw-alias-border-l1)' } },
+                  h('strong', null, t('apiRunJournal')),
+                  h('p', { className: 'ph-note' }, t('apiRunJournalHint')),
+                  h('div', { className: 'ph-inline-row' },
+                    h(Input, { className: 'ph-mono-input', 'aria-label': t('apiRunJournalId'), placeholder: t('apiRunJournalId'), value: journalRunId, onChange: e => setJournalRunId(e.target.value) }),
+                    h(Button, { type: 'submit', size: 'sm', variant: 'outline', disabled: busy || !journalRunId.trim() }, t('apiRunJournalRead'))))) : null,
 
               section === 'resources' ? h('section', { className: 'ph-box ph-box-pad' },
                 h('div', { className: 'ph-actions' }, ['projects', 'resources', 'setup-resources'].map(action =>

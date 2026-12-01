@@ -44,12 +44,15 @@ run:
 
 侧栏 **Paseo Hub** 包含 5 个标签页：**概览**、**运行**、**活动**、**Hub API**（触发器 YAML 校验与安装、手动触发、组织资源查询、旧版配置 bundle）和**设置**。
 
-- **`paseo_hub`**（只读）：`status`、`check`、`projects`、`triggers`、`get-trigger`、`resources`、`setup-resources`、`validate-trigger`、`validate-configuration`。
-- **`paseo_hub_write`**（写入，默认关闭）：`install-trigger`、`install-configuration`、`dispatch`，需在 **Hub API** 页显式勾选开启。
+- **`paseo_hub`**（只读）：`status`、`check`（优先调用 `/api/v1/credential` 返回精确 scope，旧版 Hub 自动回退）、`projects`、`triggers`（支持服务端筛选与分页）、`get-trigger`（优先单条查询）、`run-journal`（查询 `POST /api/v1/runs/journal`）、`resources`、`setup-resources`、`validate-trigger`（新版 Hub 返回字段级变更 diff）、`validate-configuration`。
+- **`paseo_hub_write`**（写入，默认关闭）：`install-trigger`（支持 `expectedRevisionId` 乐观锁校验）、`rotate-webhook-secret`、`install-configuration`、`dispatch`，需在 **Hub API** 页显式勾选开启。
 
 ## 说明
 
 - Hub 的 `reply`、`finish_execution` MCP 工具及环境变量（`PASEO_*`、`GH_TOKEN`）仅挂载到对应 Hub 会话；所用预设需支持会话级 MCP 工具（如 `standard` 或 `pi`）。
+- 审批与提问信号：当 Hub 会话触发 DSH `approval/request` 或 `user-questions/request` 时，插件会向 Hub 上报 `permission_requested` / `attention_required` 与 `permission_resolved`，并在快照中同步 `requiresAttention`。
+- 自定义会话链接：在插件配置中设置 `sessionUrlTemplate`（例如 `https://dsh.example.com/#/session/{agentId}`）后，插件会在 `server_info.features` 中通告给 Hub，Hub 打开会话页将直接跳转到 DSH Web 而非 `paseo://`。
+- 工作区标签：`workspace.label.assignment.set.request` 会持久化到本机运行记录并在快照中返回。
 - Hub 续聊支持 `queue`、`steer` 与 `interrupt`：当目标会话处于未加载、空闲或已归档状态时会自动恢复并唤醒启动新轮次；运行中会话收到 `steer` 会在最近步骤边界注入，收到 `interrupt` 会先取消当前轮次再排队启动新轮次。
 - worktree 支持 `branch-off` 模式（需启用 worktree 服务）；一台 Host 同一时间接入一个 Hub。
 

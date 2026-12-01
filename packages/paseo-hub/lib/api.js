@@ -2,8 +2,9 @@ import { normalizeHubOrigin } from './hub.js'
 
 const CREDENTIAL_KEY = 'paseo-hub/api'
 const WRITE_ACTIONS = new Set(['install-trigger', 'install-configuration', 'dispatch', 'rotate-webhook-secret'])
-export const API_ACTIONS = ['status', 'check', 'projects', 'triggers', 'get-trigger', 'resources', 'setup-resources', 'validate-trigger', 'install-trigger', 'rotate-webhook-secret', 'validate-configuration', 'install-configuration', 'dispatch']
+export const API_ACTIONS = ['status', 'check', 'projects', 'triggers', 'get-trigger', 'resources', 'setup-resources', 'validate-trigger', 'install-trigger', 'rotate-webhook-secret', 'validate-configuration', 'install-configuration', 'dispatch', 'run-journal']
 const ENDPOINTS = {
+  credential: ['GET', '/api/v1/credential', null],
   projects: ['GET', '/api/v1/projects', 'projects:read'],
   triggers: ['GET', '/api/v1/triggers', 'configuration:validate'],
   resources: ['GET', '/api/v1/configuration-resources', 'configuration:validate'],
@@ -14,6 +15,7 @@ const ENDPOINTS = {
   'validate-configuration': ['POST', '/api/v1/configurations/validate', 'configuration:validate'],
   'install-configuration': ['POST', '/api/v1/configurations/install', 'configuration:install'],
   dispatch: ['POST', '/api/v1/manual-runs', 'runs:dispatch'],
+  'run-journal': ['POST', '/api/v1/runs/journal', 'projects:read'],
 }
 const text = (value, field, max = 200) => {
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error(`${field}: expected a non-empty string (max ${max} characters)`)
@@ -76,12 +78,14 @@ export class HubApi {
     return this.status()
   }
 
-  async request(saved, action, body, signal) {
-    const [method, path, scope] = ENDPOINTS[action]
+  async request(saved, action, body, signal, options = {}) {
+    const [method, basePath, scope] = ENDPOINTS[action]
+    const path = options.path ?? basePath
+    const url = options.query ? `${saved.origin}${path}?${options.query}` : `${saved.origin}${path}`
     let response
     let payload
     try {
-      response = await fetch(`${saved.origin}${path}`, {
+      response = await fetch(url, {
         method, redirect: 'error',
         headers: { accept: 'application/json', authorization: `Bearer ${saved.apiKey}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -94,7 +98,12 @@ export class HubApi {
     }
     payload = redact(payload, saved.apiKey)
     if (!response.ok) throw new ApiError(payload?.detail ?? payload?.title ?? `Hub HTTP ${response.status}`, response.status, {
-      code: payload?.code, requestId: payload?.requestId, issues: payload?.issues, requiredScope: scope,
+      code: payload?.code,
+      requestId: payload?.requestId,
+      issues: payload?.issues,
+      ...payload?.currentRevisionId !== undefined ? { currentRevisionId: payload.currentRevisionId } : {},
+      ...payload?.currentVersion !== undefined ? { currentVersion: payload.currentVersion } : {},
+      ...scope ? { requiredScope: scope } : {},
     })
     return payload
   }
@@ -107,6 +116,15 @@ export class HubApi {
     if (!saved) throw new Error('Configure an organization API key in Paseo Hub → Hub API first')
     if (source === 'agent' && WRITE_ACTIONS.has(action) && !saved.toolWrites) throw new ApiError('Agent writes are disabled; enable them in Paseo Hub → Hub API.', 403)
     if (action === 'check') {
+      let credential = null
+      try {
+        credential = await this.request(saved, 'credential', undefined, signal)
+      } catch (error) {
+        if (error?.status !== 404 && error?.status !== 405) throw error
+      }
+      if (credential !== null) {
+        return { origin: saved.origin, credential, scopes: credential.scopes }
+      }
       const results = await Promise.all(['projects', 'triggers', 'resources'].map(async op => {
         try {
           const result = await this.request(saved, op, undefined, signal)
@@ -116,9 +134,17 @@ export class HubApi {
       return { origin: saved.origin, results, note: 'Read checks only; write scopes are verified by Hub on use.' }
     }
     let body
-    if (action.endsWith('-trigger') && action !== 'get-trigger') {
+    if (action === 'validate-trigger') {
       text(args.yaml, 'yaml', 1_000_000)
       body = { yaml: args.yaml }
+    } else if (action === 'install-trigger') {
+      text(args.yaml, 'yaml', 1_000_000)
+      body = {
+        yaml: args.yaml,
+        ...(args.expectedRevisionId ? { expectedRevisionId: text(args.expectedRevisionId, 'expectedRevisionId', 100) } : {}),
+      }
+    } else if (action === 'run-journal') {
+      body = { triggerRunId: text(args.triggerRunId, 'triggerRunId', 100) }
     } else if (action.endsWith('-configuration')) {
       const projectSlug = text(args.projectSlug, 'projectSlug', 100)
       if (!Array.isArray(args.files) || args.files.length < 1 || args.files.length > 100) throw new Error('files: expected 1–100 configuration files')
@@ -138,20 +164,54 @@ export class HubApi {
       }
     }
     try {
-      const result = await this.request(saved, action === 'get-trigger' ? 'triggers' : action, body, signal)
-      if (action === 'triggers' || action === 'projects') {
-        const q = String(args.query ?? '').toLowerCase()
-        const list = result[action]
-        if (!Array.isArray(list)) throw new ApiError(`Invalid Hub response: missing ${action}`, 502)
-        const filtered = list.filter(item => !q || [item.name, item.slug, item.id].some(v => v?.toLowerCase().includes(q)))
-          .map(item => action === 'triggers' ? { id: item.id, name: item.name, enabled: item.enabled, format: item.format } : item)
-        return { origin: saved.origin, ...pageOf(filtered, args) }
-      }
       if (action === 'get-trigger') {
         const name = text(args.name, 'name')
-        const trigger = result.triggers?.find(item => item.name === name || item.id === name)
-        if (!trigger) throw new ApiError(`Trigger not found: ${name}`, 404)
-        return { origin: saved.origin, trigger }
+        try {
+          const trigger = await this.request(saved, 'triggers', undefined, signal, { path: `/api/v1/triggers/${encodeURIComponent(name)}` })
+          return { origin: saved.origin, trigger }
+        } catch (error) {
+          if (error?.status !== 404 && error?.status !== 405) throw error
+          const listed = await this.request(saved, 'triggers', undefined, signal)
+          const trigger = listed.triggers?.find(item => item.name === name || item.id === name)
+          if (!trigger) throw new ApiError(`Trigger not found: ${name}`, 404)
+          return { origin: saved.origin, trigger }
+        }
+      }
+      if (action === 'triggers') {
+        const pageSize = Math.max(1, Math.min(100, Number.parseInt(args.pageSize, 10) || 20))
+        const page = Math.max(1, Number.parseInt(args.page, 10) || 1)
+        const params = new URLSearchParams({ includeYaml: 'false', limit: String(pageSize) })
+        const q = String(args.query ?? '').trim()
+        if (q) params.set('query', q)
+        if (args.cursor) params.set('cursor', String(args.cursor))
+        else if (page > 1) params.set('cursor', Buffer.from(String((page - 1) * pageSize), 'utf8').toString('base64url'))
+        const result = await this.request(saved, 'triggers', undefined, signal, { query: params.toString() })
+        const list = result.triggers
+        if (!Array.isArray(list)) throw new ApiError('Invalid Hub response: missing triggers', 502)
+        if (typeof result.total === 'number') {
+          const pages = Math.max(1, Math.ceil(result.total / pageSize))
+          const items = list.map(item => ({
+            id: item.id,
+            name: item.name,
+            enabled: item.enabled,
+            format: item.format,
+            ...item.revisionId ? { revisionId: item.revisionId } : {},
+            ...item.version ? { version: item.version } : {},
+          }))
+          return { origin: saved.origin, items, total: result.total, page: Math.min(page, pages), pageSize, pages, nextCursor: result.nextCursor ?? null }
+        }
+        const lower = q.toLowerCase()
+        const filtered = list.filter(item => !lower || [item.name, item.id].some(v => v?.toLowerCase().includes(lower)))
+          .map(item => ({ id: item.id, name: item.name, enabled: item.enabled, format: item.format }))
+        return { origin: saved.origin, ...pageOf(filtered, args) }
+      }
+      const result = await this.request(saved, action, body, signal)
+      if (action === 'projects') {
+        const q = String(args.query ?? '').toLowerCase()
+        const list = result.projects
+        if (!Array.isArray(list)) throw new ApiError('Invalid Hub response: missing projects', 502)
+        const filtered = list.filter(item => !q || [item.name, item.slug, item.id].some(v => v?.toLowerCase().includes(q)))
+        return { origin: saved.origin, ...pageOf(filtered, args) }
       }
       if (WRITE_ACTIONS.has(action) || action.startsWith('validate-')) {
         const label = result.name ?? result.configuredTriggerName ?? result.projectSlug ?? (action === 'rotate-webhook-secret' ? body.triggerId : '')
@@ -169,10 +229,13 @@ export function registerApiTools(ctx, api, ready) {
   const properties = {
     action: { type: 'string' },
     query: { type: 'string', description: 'Case-insensitive list filter.' },
+    cursor: { type: 'string', description: 'Optional server-side pagination cursor for triggers.' },
     page: { type: 'integer', minimum: 1 }, pageSize: { type: 'integer', minimum: 1, maximum: 100 },
     name: { type: 'string', description: 'get-trigger: trigger name or ID.' },
     triggerId: { type: 'string', description: 'rotate-webhook-secret: webhook trigger UUID.' },
+    triggerRunId: { type: 'string', description: 'run-journal: trigger run UUID to inspect.' },
     yaml: { type: 'string', description: 'Complete trigger YAML to validate or install.' },
+    expectedRevisionId: { type: 'string', description: 'Optional active trigger revision UUID for optimistic concurrency on install-trigger.' },
     projectSlug: { type: 'string', description: 'Project slug for legacy configurations or manual dispatch.' },
     files: { type: 'array', description: 'Legacy configuration bundle (.paseo/hub.yml, workflows, partials).', items: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false } },
     trigger: { type: 'string', description: 'Configured manual.run trigger name.' },
@@ -183,12 +246,12 @@ export function registerApiTools(ctx, api, ready) {
   }
   for (const write of [false, true]) {
     const actions = API_ACTIONS.filter(a => WRITE_ACTIONS.has(a) === write)
-    const keys = write ? ['action', 'triggerId', 'yaml', 'projectSlug', 'files', 'trigger', 'actor', 'deliveryKey', 'expectedVersionId', 'input'] : ['action', 'query', 'page', 'pageSize', 'name', 'yaml', 'projectSlug', 'files']
+    const keys = write ? ['action', 'triggerId', 'yaml', 'expectedRevisionId', 'projectSlug', 'files', 'trigger', 'actor', 'deliveryKey', 'expectedVersionId', 'input'] : ['action', 'query', 'cursor', 'page', 'pageSize', 'name', 'triggerRunId', 'yaml', 'projectSlug', 'files']
     ctx.effect(() => ctx.tools.register({
       name: write ? 'paseo_hub_write' : 'paseo_hub',
       description: write
-        ? 'Install a Paseo Hub trigger or legacy configuration, rotate a webhook secret, or dispatch a manual run. Requires agent writes enabled in Paseo Hub → Hub API. Validate before installing; check Hub before retrying ambiguous writes.'
-        : 'Read-only Paseo Hub organization API queries and validation (status, check, projects, triggers, get-trigger, resources, setup-resources, validate-trigger, validate-configuration).',
+        ? 'Install a Paseo Hub trigger (supports expectedRevisionId) or legacy configuration, rotate a webhook secret, or dispatch a manual run. Requires agent writes enabled in Paseo Hub → Hub API. Validate before installing; check Hub before retrying ambiguous writes.'
+        : 'Read-only Paseo Hub organization API queries and validation (status, check, projects, triggers, get-trigger, run-journal, resources, setup-resources, validate-trigger, validate-configuration).',
       parameters: { type: 'object', properties: { ...Object.fromEntries(keys.map(k => [k, properties[k]])), action: { type: 'string', enum: actions } }, required: ['action'], additionalProperties: false },
       output: { schema: { type: 'object' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       timeoutMs: 45_000,

@@ -6,6 +6,8 @@ import { getCachedHostMachineKind, isHostMachineKindPrimed, resolveHostname, wai
 
 export const HUB_SERVER = 'hub'
 const MAX_AGENT_FILE_READ_BYTES = 10 * 1024 * 1024
+const MAX_WORKSPACE_LABELS = 32
+const SESSION_URL_PLACEHOLDER = '{agentId}'
 const PROTOCOL_FEATURES = {
   hubAgentRpc: true,
   agentRequestReceipts: true,
@@ -23,11 +25,28 @@ const MIME = {
   '.diff': 'text/x-diff', '.patch': 'text/x-diff',
 }
 
-class RpcError extends Error {}
+class RpcError extends Error {
+  constructor(message, code = 'rpc_error') {
+    super(message)
+    this.code = code
+  }
+}
+
+function normalizeSessionUrlTemplate(value) {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 1000 || !trimmed.includes(SESSION_URL_PLACEHOLDER)) return undefined
+  try {
+    const parsed = new URL(trimmed.replaceAll(SESSION_URL_PLACEHOLDER, 'sample'))
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : undefined
+  } catch {
+    return undefined
+  }
+}
 
 const textOf = content => (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('')
 
-export function agentSnapshot(ctx, sessionId, run) {
+export function agentSnapshot(ctx, sessionId, run, options = {}) {
   const agent = ctx.agents.get(sessionId)
   const session = agent?.session ?? ctx.get?.('sessions')?.get?.(sessionId)
   const archived = ctx.workspaceRegistry?.archivedSessionIds?.includes(sessionId) === true
@@ -48,10 +67,10 @@ export function agentSnapshot(ctx, sessionId, run) {
     updatedAt: now,
     ...archived ? { archivedAt: run?.archivedAt ?? now } : {},
     background: run?.background === true,
-    labels: {},
+    labels: run?.labels && typeof run.labels === 'object' ? { ...run.labels } : {},
     capabilities: { supportsStreaming: true, supportsSessionPersistence: true, supportsDynamicModes: false, supportsMcpServers: true },
     persistence: null,
-    requiresAttention: false,
+    requiresAttention: options.requiresAttention === true,
   }
 }
 
@@ -68,6 +87,7 @@ export class HubBridge {
     this.log = options.log
     this.journal = options.journal ?? { add() {} }
     this.watched = new Set()
+    this.pendingAttention = new Map()
     this.observingDirectory = false
     this.pendingCreates = new Map()
     this.closed = false
@@ -76,6 +96,7 @@ export class HubBridge {
   close() {
     this.closed = true
     this.watched.clear()
+    this.pendingAttention.clear()
   }
 
   emit(message) {
@@ -96,6 +117,8 @@ export class HubBridge {
   }
 
   serverInfo() {
+    const sessionUrlTemplate = normalizeSessionUrlTemplate(this.config?.sessionUrlTemplate)
+    const features = sessionUrlTemplate ? { ...PROTOCOL_FEATURES, sessionUrlTemplate } : PROTOCOL_FEATURES
     const emitInfo = machineKind => {
       this.emit({
         type: 'status',
@@ -106,7 +129,7 @@ export class HubBridge {
           version: 'dsh-paseo-hub',
           ...machineKind ? { machineKind } : {},
           permissions: this.permissions,
-          features: PROTOCOL_FEATURES,
+          features,
         },
       })
     }
@@ -143,7 +166,7 @@ export class HubBridge {
         case 'workspace.recovery.inspect.request': return this.inspectRecovery(message)
         case 'workspace.recovery.restore.request': return await this.restore(message)
         case 'workspace.title.set.request': return await this.setTitle(message)
-        case 'workspace.label.assignment.set.request': return this.reply('workspace.label.assignment.set.response', requestId, { label: message.label, workspaceLabels: [message.label?.name].filter(Boolean) })
+        case 'workspace.label.assignment.set.request': return await this.setLabel(message)
         case 'hub.agent.file.read.request': return await this.readFile(message)
         default:
           if (typeof requestId === 'string') this.rpcError(requestId, type, new Error(`${type} is not supported by DeepSeek Harness`))
@@ -157,7 +180,17 @@ export class HubBridge {
         message: `${type} failed: ${error?.message ?? error}`,
         sessionId: typeof message.agentId === 'string' ? message.agentId : typeof message.workspaceId === 'string' ? message.workspaceId : null,
       })
-      if (type === 'create_agent_request') return this.emit({ type: 'status', payload: { status: 'agent_create_failed', requestId, error: error?.message ?? String(error) } })
+      if (type === 'create_agent_request') {
+        return this.emit({
+          type: 'status',
+          payload: {
+            status: 'agent_create_failed',
+            requestId,
+            error: error?.message ?? String(error),
+            errorCode: typeof error?.code === 'string' ? error.code : 'create_failed',
+          },
+        })
+      }
       if (type === 'send_agent_message_request') return this.reply('send_agent_message_response', requestId, { agentId: message.agentId, accepted: false, error: error?.message ?? String(error) })
       this.rpcError(requestId, type, error)
     }
@@ -234,10 +267,14 @@ export class HubBridge {
     })
   }
 
+  hasPendingAttention(sessionId) {
+    return (this.pendingAttention.get(sessionId)?.size ?? 0) > 0
+  }
+
   fetchAgent(agentId) {
     const run = this.store.bySession(agentId)
     if (run === undefined && this.ctx.agents.get(agentId) === undefined) return null
-    return agentSnapshot(this.ctx, agentId, run)
+    return agentSnapshot(this.ctx, agentId, run, { requiresAttention: this.hasPendingAttention(agentId) })
   }
 
   fetchAgents(message) {
@@ -274,18 +311,23 @@ export class HubBridge {
   acknowledgeCreate(requestId, sessionId) {
     this.emit({
       type: 'status',
-      payload: { status: 'agent_created', requestId, agentId: sessionId, agent: agentSnapshot(this.ctx, sessionId, this.store.bySession(sessionId)) },
+      payload: {
+        status: 'agent_created',
+        requestId,
+        agentId: sessionId,
+        agent: agentSnapshot(this.ctx, sessionId, this.store.bySession(sessionId), { requiresAttention: this.hasPendingAttention(sessionId) }),
+      },
     })
   }
 
   async createSession(message, key) {
     const config = message.config ?? {}
-    if (config.provider !== HUB_PROVIDER) throw new RpcError(`This DeepSeek Harness host runs only provider '${HUB_PROVIDER}', not '${config.provider}'`)
+    if (config.provider !== HUB_PROVIDER) throw new RpcError(`This DeepSeek Harness host runs only provider '${HUB_PROVIDER}', not '${config.provider}'`, 'unsupported_provider')
     const existing = key === undefined ? undefined : this.store.byKey(key)
     if (existing !== undefined && (this.ctx.agents.get(existing.sessionId) !== undefined || await this.sessionExists(existing.sessionId))) {
       return existing.sessionId
     }
-    if (typeof config.cwd !== 'string' || !isAbsolute(config.cwd)) throw new RpcError('Hub agent cwd must be an absolute path')
+    if (typeof config.cwd !== 'string' || !isAbsolute(config.cwd)) throw new RpcError('Hub agent cwd must be an absolute path', 'invalid_cwd')
     const { catalog, modes } = await this.catalogs(config.cwd)
     const issues = validateAgent({
       provider: config.provider,
@@ -295,16 +337,16 @@ export class HubBridge {
       thinkingOptionId: config.thinkingOptionId,
       providerOptions: config.providerOptions,
     }, { catalog, modes })
-    if (issues.length > 0) throw new RpcError(issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; '))
+    if (issues.length > 0) throw new RpcError(issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; '), 'invalid_agent_config')
     const modeId = config.modeId ?? modes.defaultModeId
     const preset = modes.entries.find(entry => entry.id === modeId)?.preset
-    if (preset === undefined) throw new RpcError('No DSH permission preset is configured for Hub runs')
+    if (preset === undefined) throw new RpcError('No DSH permission preset is configured for Hub runs', 'missing_permission_preset')
 
     const hub = config.mcpServers?.[HUB_SERVER]
-    if (hub !== undefined && (hub.type !== 'http' || typeof hub.url !== 'string')) throw new RpcError('Hub MCP server must be an HTTP server')
+    if (hub !== undefined && (hub.type !== 'http' || typeof hub.url !== 'string')) throw new RpcError('Hub MCP server must be an HTTP server', 'invalid_mcp_server')
     const preapproved = (config.toolPolicy?.preapproved ?? []).filter(grant => grant?.kind === 'mcp' && grant.server === HUB_SERVER).map(grant => grant.tool)
     for (const name of Object.keys(config.mcpServers ?? {})) {
-      if (name !== HUB_SERVER) throw new RpcError(`MCP server '${name}' is not supported; only Hub's own server is mounted`)
+      if (name !== HUB_SERVER) throw new RpcError(`MCP server '${name}' is not supported; only Hub's own server is mounted`, 'unsupported_mcp_server')
     }
 
     let cwd = config.cwd
@@ -512,6 +554,78 @@ export class HubBridge {
     this.reply('workspace.title.set.response', message.requestId, { workspaceId: sessionId, accepted: run !== undefined, title: title || null, error: run === undefined ? 'unknown workspace' : null })
   }
 
+  async setLabel(message) {
+    const sessionId = message.workspaceId
+    const run = typeof sessionId === 'string' ? this.store.bySession(sessionId) : undefined
+    const rawName = typeof message.label?.name === 'string' ? message.label.name.trim().slice(0, 100) : ''
+    const assigned = message.assigned !== false
+    let workspaceLabels = []
+    if (run !== undefined && rawName) {
+      const nextLabels = { ...(run.labels && typeof run.labels === 'object' ? run.labels : {}) }
+      if (assigned) {
+        if (Object.keys(nextLabels).length < MAX_WORKSPACE_LABELS || rawName in nextLabels) {
+          nextLabels[rawName] = typeof message.label === 'object' && message.label !== null ? message.label : { name: rawName }
+        }
+      } else {
+        delete nextLabels[rawName]
+      }
+      await this.store.put({ ...run, labels: nextLabels })
+      workspaceLabels = Object.keys(nextLabels)
+      this.publishUpdate(sessionId)
+    } else if (rawName && assigned) {
+      workspaceLabels = [rawName]
+    }
+    this.reply('workspace.label.assignment.set.response', message.requestId, { label: message.label, workspaceLabels })
+  }
+
+  onAttentionOpen(sessionId, info) {
+    if (this.closed || typeof sessionId !== 'string' || this.store.bySession(sessionId) === undefined) return
+    const reqId = typeof info?.requestId === 'string' && info.requestId ? info.requestId : randomUUID()
+    let set = this.pendingAttention.get(sessionId)
+    if (set === undefined) {
+      set = new Set()
+      this.pendingAttention.set(sessionId, set)
+    }
+    set.add(reqId)
+    if (info?.kind === 'question') {
+      this.stream(sessionId, {
+        type: 'attention_required',
+        requestId: reqId,
+        ...info.title ? { title: info.title } : {},
+        ...info.reason ? { reason: info.reason } : {},
+      })
+    } else {
+      this.stream(sessionId, {
+        type: 'permission_requested',
+        request: {
+          id: reqId,
+          ...info?.toolName ? { toolName: info.toolName } : {},
+          ...info?.title ? { title: info.title } : {},
+          ...info?.reason ? { reason: info.reason } : {},
+        },
+      })
+    }
+    this.publishUpdate(sessionId)
+  }
+
+  onAttentionClose(sessionId, info) {
+    if (this.closed || typeof sessionId !== 'string') return
+    const reqId = typeof info?.requestId === 'string' ? info.requestId : ''
+    const set = this.pendingAttention.get(sessionId)
+    if (set !== undefined) {
+      if (reqId) set.delete(reqId)
+      else set.clear()
+      if (set.size === 0) this.pendingAttention.delete(sessionId)
+    }
+    if (this.store.bySession(sessionId) === undefined) return
+    this.stream(sessionId, {
+      type: 'permission_resolved',
+      ...reqId ? { requestId: reqId } : {},
+      ...info?.resolution ? { resolution: info.resolution } : {},
+    })
+    this.publishUpdate(sessionId)
+  }
+
   async readFile(message) {
     try {
       const run = this.store.bySession(message.agentId)
@@ -548,7 +662,13 @@ export class HubBridge {
 
   publishUpdate(sessionId) {
     if (!this.isRelevant(sessionId)) return
-    this.emit({ type: 'agent_update', payload: { kind: 'upsert', agent: agentSnapshot(this.ctx, sessionId, this.store.bySession(sessionId)) } })
+    this.emit({
+      type: 'agent_update',
+      payload: {
+        kind: 'upsert',
+        agent: agentSnapshot(this.ctx, sessionId, this.store.bySession(sessionId), { requiresAttention: this.hasPendingAttention(sessionId) }),
+      },
+    })
   }
 
   stream(sessionId, event) {

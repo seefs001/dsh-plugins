@@ -45,6 +45,8 @@ export const Config = Schema.object({
     .description('Absolute project directories to suggest to the connected Hub. Empty shares none; this does not restrict the run directory.'),
   listWorkspaces: Schema.boolean().default(true)
     .description('Add each Hub run directory to the sidebar workspace list.'),
+  sessionUrlTemplate: Schema.string().default('')
+    .description('Optional DSH Web session URL template containing {agentId} (e.g. https://dsh.example.com/#/session/{agentId}), advertised to Hub so run links open directly in DSH Web.'),
 })
 
 const validator = parse => ({
@@ -693,6 +695,35 @@ export function apply(ctx, config) {
     return next()
   }, { prepend: true })
 
+  const forwardAttention = (kind, request, next) => {
+    const sid = request?.agent?.session?.id ?? request?.agent?.id
+    if (closing || typeof sid !== 'string' || store?.bySession(sid) === undefined) return next()
+    const requestId = request?.callId ?? request?.wait?.callId ?? randomUUID()
+    const toolName = typeof request?.toolName === 'string' ? request.toolName : typeof request?.name === 'string' ? request.name : undefined
+    const title = typeof request?.title === 'string' ? request.title : typeof request?.question === 'string' ? request.question : toolName
+    const reason = typeof request?.reason === 'string' ? request.reason : typeof request?.description === 'string' ? request.description : undefined
+    connector?.bridge?.onAttentionOpen(sid, { kind, requestId, toolName, title, reason })
+    journal?.add({ kind: 'run.attention', level: 'warn', message: title ? `Waiting for approval: ${title}` : 'Run is waiting for approval', sessionId: sid })
+    let closed = false
+    const finish = resolution => {
+      if (closed) return
+      closed = true
+      request?.signal?.removeEventListener?.('abort', onAbort)
+      connector?.bridge?.onAttentionClose(sid, { requestId, resolution })
+    }
+    const onAbort = () => finish('aborted')
+    request?.signal?.addEventListener?.('abort', onAbort, { once: true })
+    const outcome = next()
+    void Promise.resolve(outcome).then(
+      value => finish(typeof value?.kind === 'string' ? value.kind : 'resolved'),
+      () => finish('error'),
+    )
+    return outcome
+  }
+
+  ctx.on('approval/request', (request, next) => forwardAttention('approval', request, next), { prepend: true })
+  ctx.on('user-questions/request', (request, next) => forwardAttention('question', request, next), { prepend: true })
+
   ctx.effect(() => {
     let disposed = false
     let restore = () => {}
@@ -731,7 +762,11 @@ export function apply(ctx, config) {
           stats: runStats(store.list().map(runView)),
           recent: store.list().slice(0, 5).map(runView),
           activity: journal.list().slice(0, 5),
-          config: { agentPreset: config.agentPreset || null, listWorkspaces: config.listWorkspaces !== false },
+          config: {
+            agentPreset: config.agentPreset || null,
+            listWorkspaces: config.listWorkspaces !== false,
+            sessionUrlTemplate: config.sessionUrlTemplate || null,
+          },
         })
       } catch (error) {
         sendJson(res, 503, { message: `Paseo Hub storage is unavailable: ${error?.message ?? error}` })
