@@ -18,7 +18,9 @@ window.__ModuleLoader__.load({
 
     const CSS_TEXT = `
 .dqj-wrap{display:inline-flex;align-items:center;gap:4px;max-width:100%;vertical-align:middle}
-.dqj-trigger{display:inline-flex;align-items:center;min-width:0;max-width:100%;border-radius:var(--dsw-radius-sm);cursor:pointer;transition:opacity .12s}
+.dqj-trigger{display:inline-flex;align-items:center;min-width:0;max-width:300px;border-radius:var(--dsw-radius-sm);cursor:pointer;transition:opacity .12s}
+.dqj-trigger>span{display:inline-flex;min-width:0;max-width:100%}
+.dqj-trigger [data-quote-preview]{max-width:100%}
 @media (hover:hover){.dqj-trigger:hover [data-quote-preview]{background:var(--dsw-alias-interactive-bg-hover)}}
 .dqj-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .dqj-copy{display:inline-flex;flex:none;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;opacity:0;transition:opacity .12s,background-color .12s,color .12s}
