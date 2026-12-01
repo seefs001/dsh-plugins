@@ -55,7 +55,7 @@ window.__ModuleLoader__.load({
         compileBlocked: 'Preview paused until blocking syntax or policy errors are fixed.',
         runtimeError: 'Runtime error',
         tsErrors: '{n} errors',
-        tsOk: 'OK',
+        dockIssues: '{n} issues',
         noDiagnostics: 'No TypeScript or policy diagnostics.',
         persistedState: 'Persisted useCanvasState',
         noState: 'No interactive state stored yet.',
@@ -69,7 +69,8 @@ window.__ModuleLoader__.load({
         dataPatched: 'Updated data file',
         sessionSent: 'Message sent to session',
         scheduleTriggered: 'Triggered scheduled task',
-        iteratePlaceholder: 'Ask agent to tweak this canvas… (Enter to send)',
+        iteratePlaceholder: 'Ask agent to tweak this canvas… (Enter to insert into chat)',
+        insertedToChat: 'Inserted into chat draft',
         iterateSend: 'Iterate',
         openInCanvas: 'Open',
         artifactBuilding: 'Writing artifact…',
@@ -124,7 +125,7 @@ window.__ModuleLoader__.load({
         compileBlocked: '存在语法或安全策略错误，修复后恢复预览。',
         runtimeError: '运行时错误',
         tsErrors: '{n} 处错误',
-        tsOk: '正常',
+        dockIssues: '有 {n} 处问题',
         noDiagnostics: '无 TypeScript 或策略诊断错误。',
         persistedState: '持久化的 useCanvasState',
         noState: '尚无已保存的交互状态。',
@@ -138,7 +139,8 @@ window.__ModuleLoader__.load({
         dataPatched: '已更新数据文件',
         sessionSent: '已发送消息到目标会话',
         scheduleTriggered: '已触发定时任务',
-        iteratePlaceholder: '微调这个画布…（按 Enter 发送给智能体）',
+        iteratePlaceholder: '微调这个画布…（按 Enter 填入主输入框）',
+        insertedToChat: '已填入主输入框',
         iterateSend: '发送调整',
         openInCanvas: '打开',
         artifactBuilding: '正在编写画布…',
@@ -178,6 +180,7 @@ window.__ModuleLoader__.load({
 .cv-trigger{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);
   background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
 .cv-trigger svg{flex:none;width:14px;height:14px}
+.cv-trigger[data-compact]{padding:1px 4px}
 @media (max-width:600px){.cv-anchor{flex:none}.cv-trigger{min-height:22px;gap:4px;padding:1px 5px}.cv-label{display:none}}
 @media (hover:hover){.cv-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
 .cv-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
@@ -916,18 +919,21 @@ window.__ModuleLoader__.load({
           const cwd = useSessions ? (useSessions(s => s.byId?.[sessionId]?.cwd ?? '') ?? '') : ''
           const { snapshot } = useCanvasSession(sessionId, cwd)
           if (!sessionId) return null
+          const compact = snapshot.canvases.length === 0
+          const mode = snapshot.enabled ? t('modeOn') : t('modeOff')
           return h('span', { className: 'cv-anchor', 'data-canvas': '' },
             h('button', {
               type: 'button',
               className: 'cv-trigger',
               'data-enabled': snapshot.enabled ? 'true' : undefined,
-              title: snapshot.enabled ? t('modeOn') : t('modeOff'),
+              'data-compact': compact ? '' : undefined,
+              title: compact ? `${t('title')}: ${mode}` : mode,
               'aria-label': t('title'),
               onClick: () => openSidebar(),
             },
             h(CanvasIcon, { size: 14 }),
-            h('span', { className: 'cv-label' }, t('title')),
-            snapshot.canvases.length > 0 && h('span', { className: 'cv-count' }, snapshot.canvases.length),
+            !compact && h('span', { className: 'cv-label' }, t('title')),
+            !compact && h('span', { className: 'cv-count' }, snapshot.canvases.length),
             snapshot.enabled && h('span', { className: 'cv-dot', 'aria-hidden': true })))
         }
 
@@ -951,8 +957,7 @@ window.__ModuleLoader__.load({
                 h(CanvasIcon, { size: 15 }),
                 h('span', { className: 'cv-dock-title cv-ellipsis' }, active.title),
                 h('span', { className: 'cv-dock-path cv-ellipsis' }, active.relativePath),
-                h('span', { className: 'cv-pill', 'data-tone': active.errorCount > 0 ? 'err' : 'ok' },
-                  active.errorCount > 0 ? t('tsErrors', { n: active.errorCount }) : t('tsOk')),
+                active.errorCount > 0 && h('span', { className: 'cv-pill', 'data-tone': 'err' }, t('dockIssues', { n: active.errorCount })),
                 snapshot.canvases.length > 1 && h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, t('activeCount', { n: snapshot.canvases.length })))))
         }
 
@@ -1194,7 +1199,12 @@ window.__ModuleLoader__.load({
             if (!text || !inputActions) return
             try {
               const span = inputActions.captureInsertion?.() ?? { start: 0, end: 0 }
-              inputActions.insertText(text, span)
+              if (inputActions.insertText(text, span) === false) return
+              flash(t('insertedToChat'))
+              requestAnimationFrame(() => {
+                const editor = document.querySelector('[data-composer-card] [contenteditable="true"]') ?? document.querySelector('[data-composer-card] textarea')
+                editor?.focus({ preventScroll: true })
+              })
             } catch {}
           }
 
