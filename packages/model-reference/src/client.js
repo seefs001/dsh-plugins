@@ -16,6 +16,7 @@ window.__ModuleLoader__.load({
         let rev = 0
         const emit = () => { rev++; listeners.forEach(fn => fn()) }
         window.__DSH_HASH_MENU__ = {
+          version: 2,
           register(source) {
             sources.set(source.id, source)
             emit()
@@ -58,15 +59,28 @@ window.__ModuleLoader__.load({
       const text = node.textContent ?? ''
       if (!text.includes('#') || !card.contains(node)) return null
       const m = /(^|\s)#([^\s#]*)$/u.exec(text.slice(0, sel.anchorOffset))
-      return m ? { query: m[2], length: m[2].length + 1 } : null
+      if (!m || /^\d/u.test(m[2])) return null
+      return { query: m[2], length: m[2].length + 1 }
+    }
+
+    function tokenMatcher(query) {
+      const parts = query.toLowerCase().split(/[\s/]+/u).filter(Boolean)
+      return fields => {
+        if (parts.length === 0) return true
+        const keys = []
+        for (const field of fields) {
+          const s = String(field ?? '').toLowerCase()
+          for (const m of s.matchAll(/(?:^|[\s\-/._])([^\s\-/._])/gu)) keys.push(s.slice(m.index + m[0].length - m[1].length))
+        }
+        return parts.every(p => keys.some(k => k.startsWith(p)))
+      }
     }
 
     function match(groups, query) {
-      const parts = query.toLowerCase().split(/[\s/]+/).filter(Boolean)
+      const hits = tokenMatcher(query)
       const out = []
       for (const g of groups) for (const m of g.models) {
-        const hay = `${m.name} ${m.id} ${g.name} ${g.id}`.toLowerCase()
-        if (parts.every(p => hay.includes(p))) out.push({ provider: g.id, providerName: g.name, model: m.id, name: m.name, reasoning: m.reasoning })
+        if (hits([m.name, m.id, g.name, g.id])) out.push({ provider: g.id, providerName: g.name, model: m.id, name: m.name, reasoning: m.reasoning })
       }
       return out
     }
@@ -304,6 +318,7 @@ window.__ModuleLoader__.load({
           const openRef = React.useRef(false)
           openRef.current = hit !== null
           const [index, setIndex] = React.useState(0)
+          const navigated = React.useRef(false)
           const [sourceTick, setSourceTick] = React.useState(0)
           const dismissed = React.useRef(null)
 
@@ -376,7 +391,7 @@ window.__ModuleLoader__.load({
             return { sections: nextSections, flat: nextFlat }
           }, [open, sources, sessionId, hit, sourceTick, localeSnap])
 
-          React.useEffect(() => { setIndex(0) }, [hit?.query])
+          React.useEffect(() => { setIndex(0); navigated.current = false }, [hit?.query])
           const visible = open && flat.length > 0
           const activeIndex = visible ? Math.min(index, flat.length - 1) : 0
 
@@ -400,9 +415,10 @@ window.__ModuleLoader__.load({
               const c = card()
               if (!c || !(ev.target instanceof Node) || !c.contains(ev.target)) return
               let handled = true
-              if (ev.key === 'ArrowDown') setIndex(i => (i + 1) % flat.length)
-              else if (ev.key === 'ArrowUp') setIndex(i => (i - 1 + flat.length) % flat.length)
-              else if ((ev.key === 'Enter' || ev.key === 'Tab') && !ev.shiftKey) pick(flat[Math.min(index, flat.length - 1)])
+              if (ev.key === 'ArrowDown') { navigated.current = true; setIndex(i => (i + 1) % flat.length) }
+              else if (ev.key === 'ArrowUp') { navigated.current = true; setIndex(i => (i - 1 + flat.length) % flat.length) }
+              else if (ev.key === 'Tab' && !ev.shiftKey) pick(flat[Math.min(index, flat.length - 1)])
+              else if (ev.key === 'Enter' && !ev.shiftKey && navigated.current) pick(flat[Math.min(index, flat.length - 1)])
               else if (ev.key === 'Escape') dismiss()
               else handled = false
               if (handled) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation() }
