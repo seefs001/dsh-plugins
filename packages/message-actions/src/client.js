@@ -20,7 +20,7 @@ const EN = {
   tvInspect: 'Inspect', tvInput: 'IN', tvOutput: 'OUT',
 }
 const ZH = {
-  action: 'Wait, what?', title: 'Wait, what?', close: '关闭', settings: '模型设置', hideSettings: '收起设置',
+  action: '没看懂？', title: 'Wait, what?', close: '关闭', settings: '模型设置', hideSettings: '收起设置',
   actionHint: '解释这条回复',
   source: '查看原回复', user: '上一条用户消息',
   generate: '解释', regenerate: '重新生成', stop: '停止', generating: '正在生成…', loading: '正在加载…', retry: '重试',
@@ -98,7 +98,8 @@ select.dma-input{padding:0 26px 0 10px;background:var(--dsw-alias-bg-module-plat
 .dma-source{margin:12px 0 0;padding:12px 14px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.7}
 .dma-source-label{margin-top:14px}
 .dma-footer{display:flex;align-items:center;justify-content:flex-end;gap:16px;flex:none;padding:14px 24px;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
-@media(hover:hover){.dma-entry:hover,.dma-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.dma-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}
+@media(hover:hover){.dma-entry{opacity:.45;transition:opacity 120ms ease}[data-turn-tail]:is(:hover,:focus-within) .dma-entry,.dma-entry:is(:hover,:focus-visible){opacity:1}.dma-entry:hover,.dma-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.dma-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}
+@media(hover:none){.dma-entry{opacity:1}}
 @media(pointer:coarse){.dma-input{font-size:16px}}
 @keyframes dma-spin{to{transform:rotate(360deg)}}@keyframes dma-pulse{50%{opacity:.4}}
 @media(prefers-reduced-motion:reduce){.dma-status-dot,.dma-skeleton span{animation:none}}
