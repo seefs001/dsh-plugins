@@ -68,8 +68,11 @@ window.__ModuleLoader__.load({
       cleanupScopeNote: 'Skips the active session and workspace. Actions apply immediately.',
       cleanupGroupInvalid: 'Invalid workspaces',
       cleanupGroupJobs: 'Left-behind background jobs',
-      cleanupGroupWorktrees: 'Clean linked worktrees',
+      cleanupGroupWorktrees: 'Unused worktrees (no uncommitted changes)',
       cleanupActionRemove: 'Remove',
+      cleanupActionDeleteWorktree: 'Delete worktree',
+      worktreeConfirmTitle: 'Delete worktree folders?',
+      worktreeConfirmBody: 'Deletes folder(s) from disk; Git branches are kept.',
       cleanupActionStop: 'Stop',
       cleanupAll: 'Clean up all ({n})',
       cleanupDone: 'Cleaned up {n} items.',
@@ -138,8 +141,11 @@ window.__ModuleLoader__.load({
       cleanupScopeNote: '已自动跳过当前会话与工作区；每项点击后立即执行。',
       cleanupGroupInvalid: '失效工作区',
       cleanupGroupJobs: '遗留后台任务',
-      cleanupGroupWorktrees: '干净的旧 Worktree',
+      cleanupGroupWorktrees: '无未提交改动的闲置 worktree',
       cleanupActionRemove: '移除',
+      cleanupActionDeleteWorktree: '删除 worktree',
+      worktreeConfirmTitle: '删除 worktree 目录？',
+      worktreeConfirmBody: '将从磁盘删除以下目录，Git 分支保留。',
       cleanupActionStop: '停止',
       cleanupAll: '全部清理 ({n})',
       cleanupDone: '已清理 {n} 项闲置资源。',
@@ -177,6 +183,11 @@ window.__ModuleLoader__.load({
 .wm-cu-cards{display:flex;flex-direction:column;gap:8px}
 .wm-cu-card{display:flex;align-items:center;gap:10px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-card-fill)}
 .wm-cu-note{margin:0;font-size:11.5px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.wm-cu-confirm{display:flex;flex-direction:column;gap:10px}
+.wm-cu-confirm p{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
+.wm-cu-confirm-paths{margin:0;padding:8px 10px;list-style:none;max-height:36vh;overflow:auto;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.wm-cu-confirm-paths li{overflow-wrap:anywhere}
+.wm-cu-confirm-paths li+li{margin-top:4px;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .wm-cu-err{margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary)}
 .wm-cu-toast-float{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);max-width:calc(100vw - 24px);z-index:10000;padding:6px 14px;border-radius:999px;background:var(--dsw-alias-toast-bg,var(--dsw-alias-label-primary));color:var(--dsw-alias-toast-label,var(--dsw-alias-bg-base));font-size:12px;line-height:18px;box-shadow:var(--dsw-elevation-panel);pointer-events:none}
 @container (max-width:560px){.wm-row{align-items:flex-start;flex-wrap:wrap}.wm-row-actions{width:100%;justify-content:flex-end;padding-top:4px}}
@@ -219,7 +230,7 @@ window.__ModuleLoader__.load({
         const tf = (key, vars) => t(key).replace(/\{(\w+)\}/g, (match, field) => String(vars[field] ?? match))
         const controller = new AbortController()
         let closed = false
-        let cleanupState = { open: false, loading: false, acting: false, error: null, notice: '', data: { invalidWorkspaces: [], idleJobs: [], cleanWorktrees: [] } }
+        let cleanupState = { open: false, loading: false, acting: false, error: null, notice: '', confirm: null, data: { invalidWorkspaces: [], idleJobs: [], cleanWorktrees: [] } }
         const cleanupListeners = new Set()
         const cleanupStore = {
           getSnapshot: () => cleanupState,
@@ -274,7 +285,7 @@ window.__ModuleLoader__.load({
               flashCleanupNotice(t('cleanupNothing'))
               return
             }
-            setCleanup({ open: true, loading: false, data, error: null })
+            setCleanup({ open: true, loading: false, data, error: null, confirm: null })
           } catch (error) {
             setCleanup({ loading: false, error: `${t('cleanupFailed')}: ${error?.message ?? error}` })
             flashCleanupNotice(`${t('cleanupFailed')}: ${error?.message ?? error}`)
@@ -362,6 +373,23 @@ window.__ModuleLoader__.load({
           })
           if (done > 0) flashCleanupNotice(tf('cleanupDone', { n: done }))
         }
+        const requestWorktreeDelete = item => {
+          if (closed || cleanupState.acting) return
+          setCleanup({ confirm: { item, paths: [item.path] } })
+        }
+        const requestCleanupAll = () => {
+          if (closed || cleanupState.acting) return
+          const worktrees = cleanupState.data.cleanWorktrees
+          if (worktrees.length === 0) { void executeCleanupAll(); return }
+          setCleanup({ confirm: { item: null, paths: worktrees.map(row => row.path) } })
+        }
+        const finishWorktreeConfirm = ok => {
+          const pending = cleanupState.confirm
+          setCleanup({ confirm: null })
+          if (!ok || !pending) return
+          if (pending.item) void executeCleanupItem('worktree', pending.item)
+          else void executeCleanupAll()
+        }
         ctx.effect(() => () => { closed = true; clearTimeout(noticeTimer); controller.abort(); cleanupListeners.clear() }, 'workspace-manager: close')
 
         let PageComp = null
@@ -434,16 +462,30 @@ window.__ModuleLoader__.load({
           const [openWorktrees, setOpenWorktrees] = React.useState(true)
           const { invalidWorkspaces, idleJobs, cleanWorktrees } = cu.data
           const total = invalidWorkspaces.length + idleJobs.length + cleanWorktrees.length
+          const pending = cu.confirm
           return h(React.Fragment, null,
             cu.notice ? h('div', { className: 'wm-cu-toast-float', role: 'status', 'aria-live': 'polite' }, cu.notice) : null,
-            cu.open ? h(Modal, {
+            cu.open && pending ? h(Modal, {
+              open: true,
+              onClose: () => finishWorktreeConfirm(false),
+              title: t('worktreeConfirmTitle'),
+              closeLabel: t('cancel'),
+              footer: h(React.Fragment, null,
+                h(Button, { variant: 'outline', 'data-modal-autofocus': true, onClick: () => finishWorktreeConfirm(false) }, t('cancel')),
+                h(Button, { variant: 'primary', className: 'wm-danger-fill', onClick: () => finishWorktreeConfirm(true) },
+                  pending.item ? t('cleanupActionDeleteWorktree') : tf('cleanupAll', { n: total }))),
+            }, h('div', { className: 'wm-cu-confirm' },
+              h('p', null, t('worktreeConfirmBody')),
+              h('ul', { className: 'wm-cu-confirm-paths' },
+                pending.paths.map(path => h('li', { key: path }, path))))) : null,
+            cu.open && !pending ? h(Modal, {
               open: true,
               onClose: () => { if (!cu.acting) setCleanup({ open: false }) },
               title: t('cleanupTitle'),
               closeLabel: t('close'),
               footer: h(React.Fragment, null,
                 h(Button, { variant: 'outline', disabled: cu.acting, onClick: () => setCleanup({ open: false }) }, t('close')),
-                total > 0 ? h(Button, { variant: 'primary', className: 'wm-danger-fill', disabled: cu.acting, onClick: () => void executeCleanupAll() }, tf('cleanupAll', { n: total })) : null),
+                total > 0 ? h(Button, { variant: 'primary', className: 'wm-danger-fill', disabled: cu.acting, onClick: requestCleanupAll }, tf('cleanupAll', { n: total })) : null),
             }, h('div', { className: 'wm-cu' },
               cu.error ? h('p', { className: 'wm-cu-err', role: 'alert' }, cu.error) : null,
               invalidWorkspaces.length > 0 ? h('div', { className: 'wm-cu-block' },
@@ -472,8 +514,8 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'wm-cu-sub' }, [item.branch ? tf('cleanupWorktreeBranch', { branch: item.branch }) : '', item.path].filter(Boolean).join(' · '))),
                   h('button', {
                     type: 'button', className: 'wm-cu-act', disabled: cu.acting,
-                    onClick: () => void executeCleanupItem('worktree', item),
-                  }, t('cleanupActionRemove'))))) : null) : null,
+                    onClick: () => requestWorktreeDelete(item),
+                  }, t('cleanupActionDeleteWorktree'))))) : null) : null,
               idleJobs.length > 0 ? h('div', { className: 'wm-cu-cards' },
                 h('div', { className: 'wm-cu-sub' }, `${t('cleanupGroupJobs')} (${idleJobs.length})`),
                 idleJobs.map(item => h('div', { key: item.jobId, className: 'wm-cu-card' },
