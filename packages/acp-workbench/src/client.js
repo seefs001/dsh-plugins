@@ -680,8 +680,6 @@ button.aw-child-trigger:focus-visible{outline:none}
 .aw-sp-list{display:flex;flex-direction:column;min-width:0;margin:0;padding:0;list-style:none}
 .aw-sp-meta{display:flex;align-items:center;gap:4px;min-width:0;margin-top:1px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}
 .aw-sp-model{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.aw-sp-effort{display:inline-flex;flex:none;align-items:center;gap:2px;height:15px;padding:0 5px;border-radius:var(--dsw-radius-xs,4px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:10.5px;line-height:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.aw-sp-effort>svg{flex:none;opacity:.8}
 [data-subagent-row]>[data-row-part=body]:has(.aw-sp-meta){align-items:flex-start;height:auto;padding:4px 0}
 [data-subagent-row]>[data-row-part=body]:has(.aw-sp-meta)>[data-row-part=icon]{height:20px}
 .aw-sp-detail-warn{color:var(--dsw-alias-state-warn-primary)!important}
@@ -4539,7 +4537,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           const model = meta?.modelName || (typeof child.model === 'string' && child.model && child.model !== 'default' ? child.model : '')
           const wt = meta?.worktree || worktreeSlugOf(child.cwd)
           const engineHead = [engine, model, meta?.effortLabel ? tt('panelReasoning', { value: meta.effortLabel }) : ''].filter(Boolean).join(' · ')
-          const showEngineInDetail = !(meta?.inlineModel || meta?.effortLabel)
+          const showEngineInDetail = !meta?.inlineModel
           const lead = showEngineInDetail ? engine : ''
           if (child.interactions.length > 0) {
             const first = child.interactions[0]
@@ -4977,7 +4975,7 @@ button.aw-child-trigger:focus-visible{outline:none}
                 ? tt('panelContextUsage', { used: formatCompactTokens(totalTokens), size: formatCompactTokens(contextSize), pct: Math.min(999, Math.round((totalTokens / contextSize) * 100)) })
                 : tt('panelTokens', { value: formatCompactTokens(totalTokens) }))
               : ''
-            const hasMetaRow = Boolean(!item.external && (meta.inlineModel || meta.effortLabel))
+            const hasMetaRow = Boolean(!item.external && meta.inlineModel)
             const detailLine = isArchived
               ? [item.name !== primary ? item.name : '', modeText, tt('archivedTag')].filter(Boolean).join(' · ')
               : rough
@@ -5031,12 +5029,7 @@ button.aw-child-trigger:focus-visible{outline:none}
                 h('span', { 'data-row-part': 'content' }, primary),
                 hasMetaRow
                   ? h('span', { className: 'aw-sp-meta', 'data-subagent-meta': '' },
-                    meta.inlineModel ? h('span', { className: 'aw-sp-model' }, meta.inlineModel) : null,
-                    meta.effortLabel
-                      ? h('span', { className: 'aw-sp-effort', title: tt('panelReasoning', { value: meta.effortLabel }) },
-                        h(IconSparkleRegular, { size: 10, 'aria-hidden': true }),
-                        meta.effortLabel)
-                      : null)
+                    h('span', { className: 'aw-sp-model' }, meta.inlineModel))
                   : null,
                 detailLine ? h('span', { 'data-row-part': 'detail', className: detailClass }, detailLine) : null)),
             h('span', { 'data-row-part': 'trailing' },
