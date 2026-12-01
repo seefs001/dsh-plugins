@@ -13,6 +13,9 @@ window.__ModuleLoader__.load({
     const ZOOM_MAX = 4
     const ZOOM_STEP = 0.25
     const MAX_SVG_CACHE = 64
+    const CODE_FOLD_THRESHOLD = 25
+    const CODE_FOLD_PREVIEW_LINES = 12
+    const FOLD_SKIP_LANGS = new Set(['math', 'action-card'])
 
     const css = `
 .dsh-diagram {
@@ -226,6 +229,72 @@ window.__ModuleLoader__.load({
 .dsh-diagram-code .md-code-block pre {
   border-radius: 0 !important;
   background: transparent !important;
+}
+.dsh-code-fold {
+  display: contents;
+}
+.dsh-code-fold[data-foldable=true] {
+  display: block;
+  position: relative;
+  margin: 16px 0;
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-markdown-code-block);
+}
+.dsh-code-fold[data-foldable=true] .md-code-block {
+  margin: 0 !important;
+  border-bottom-left-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+}
+.dsh-code-fold[data-foldable=true] .md-code-block :where(pre) {
+  border-bottom-left-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+}
+.dsh-code-fold[data-collapsed=true] [data-code-block-content] {
+  display: block;
+  position: relative;
+  max-height: calc(12 * var(--dsw-font-markdown-code-block-line-height, 19px) + 12px);
+  overflow: hidden;
+}
+.dsh-code-fold[data-collapsed=true] [data-code-block-content]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 44px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--dsw-alias-markdown-code-block));
+}
+.dsh-code-fold-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 0;
+  border-top: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l1);
+  border-radius: 0 0 var(--dsw-radius-lg, 12px) var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-markdown-code-block);
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: color .12s, background-color .12s;
+}
+@media (hover:hover) {
+  .dsh-code-fold-toggle:hover {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.dsh-code-fold-toggle:active {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+.dsh-code-fold-toggle:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
 }
 .dsh-diagram-lightbox {
   width: min(92vw, 1280px) !important;
@@ -475,6 +544,17 @@ window.__ModuleLoader__.load({
         return h(TooltipComp, { label, disabled, side: 'top', portal: true }, children)
       }
       return children
+    }
+
+    function countCodeLines(code) {
+      if (typeof code !== 'string' || !code) return 0
+      const end = code.endsWith('\n') ? code.length - 1 : code.length
+      if (end <= 0) return 0
+      let count = 1
+      for (let i = 0; i < end; i++) {
+        if (code.charCodeAt(i) === 10) count++
+      }
+      return count
     }
 
     function Glyph({ Comp, fallback, size = 14 }) {
@@ -1089,6 +1169,8 @@ window.__ModuleLoader__.load({
             copyFailed: 'Export failed',
             downloadSvg: 'Download SVG',
             downloadPng: 'Download PNG',
+            expandCode: 'Show {n} more lines',
+            collapseCode: 'Collapse code',
           },
           zh: {
             preview: '预览',
@@ -1112,6 +1194,8 @@ window.__ModuleLoader__.load({
             copyFailed: '导出失败',
             downloadSvg: '下载 SVG',
             downloadPng: '下载 PNG',
+            expandCode: '展开其余 {n} 行',
+            collapseCode: '收起代码',
           },
         }))
         ctx.effect(() => {
@@ -1318,13 +1402,64 @@ window.__ModuleLoader__.load({
           return h(Diagram, { ...props, scheme, themeRevision, key: `${props.lang}:${props.code}` })
         }
 
-        ctx.slots.inject(slot, () => Object.keys(engines).map(key => ctx.slots.register({
-          name: slot,
-          key,
-          id: 'dsh-diagram-preview',
-          locale: ns,
-          inject: () => ({ hooks: { theme: themeSource } }),
-        }, Fence)))
+        function FoldableFence({ lang, code, streaming, children, t }) {
+          const lowerLang = typeof lang === 'string' ? lang.trim().toLowerCase() : ''
+          const [expanded, setExpanded] = React.useState(false)
+          const rootRef = React.useRef(null)
+          const lineCount = React.useMemo(() => countCodeLines(code), [code])
+          if (FOLD_SKIP_LANGS.has(lowerLang) || Object.hasOwn(engines, lowerLang)) return children
+          const foldable = !streaming && lineCount > CODE_FOLD_THRESHOLD
+          const collapsed = foldable && !expanded
+          const hiddenLines = lineCount - CODE_FOLD_PREVIEW_LINES
+          const onToggle = () => {
+            if (expanded) {
+              const el = rootRef.current
+              if (el && typeof el.getBoundingClientRect === 'function') {
+                const rect = el.getBoundingClientRect()
+                if (rect.top < 0 && typeof el.scrollIntoView === 'function') {
+                  el.scrollIntoView({ block: 'nearest' })
+                }
+              }
+            }
+            setExpanded(v => !v)
+          }
+          return h('div', {
+            ref: rootRef,
+            className: 'dsh-code-fold',
+            'data-foldable': foldable ? 'true' : undefined,
+            'data-collapsed': collapsed ? 'true' : undefined,
+          },
+            children,
+            foldable && h('button', {
+              type: 'button',
+              className: 'dsh-code-fold-toggle',
+              'aria-expanded': expanded,
+              'data-text-interaction-exclude': '',
+              onClick: onToggle,
+            },
+              h(Glyph, {
+                Comp: expanded ? primitives?.IconChevronUpOutlineRegular : primitives?.IconChevronDownOutlineRegular,
+                fallback: expanded ? '▴' : '▾',
+                size: 14,
+              }),
+              h('span', null, expanded ? t('collapseCode') : t('expandCode', { n: hiddenLines }))))
+        }
+
+        ctx.slots.inject(slot, () => [
+          ctx.slots.register({
+            name: slot,
+            id: 'dsh-diagram-preview',
+            order: -10,
+            locale: ns,
+          }, FoldableFence),
+          ...Object.keys(engines).map(key => ctx.slots.register({
+            name: slot,
+            key,
+            id: 'dsh-diagram-preview',
+            locale: ns,
+            inject: () => ({ hooks: { theme: themeSource } }),
+          }, Fence)),
+        ])
       },
     }
   },
