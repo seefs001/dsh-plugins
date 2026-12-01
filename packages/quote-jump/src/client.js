@@ -32,6 +32,9 @@ window.__ModuleLoader__.load({
 ::highlight(${HIGHLIGHT}){background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 22%,transparent);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,transparent);text-decoration-thickness:1.5px;text-underline-offset:2px}
 [data-dqj-flash]{border-radius:var(--dsw-radius-xs,4px);animation:dqj-flash ${HIGHLIGHT_MS}ms cubic-bezier(.22,1,.36,1) forwards}
 @keyframes dqj-flash{0%,28%{background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}100%{background-color:transparent;box-shadow:0 0 0 6px transparent}}
+.dqj-return{position:fixed;z-index:40;display:inline-flex;align-items:center;height:28px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;box-shadow:var(--dsw-elevation-prominent);cursor:pointer}
+@media (hover:hover){.dqj-return:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.dqj-return:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media (prefers-reduced-motion:reduce){[data-dqj-flash]{animation:none;background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}}
 `
 
@@ -153,10 +156,56 @@ window.__ModuleLoader__.load({
       if (flashed !== null) { flashed.removeAttribute('data-dqj-flash'); flashed = null }
     }
 
-    function scrollAndHighlight(range) {
+    const RETURN_MS = 8000
+    const RETURN_SLOP = 48
+    let returnPill = null
+    function dismissReturn() {
+      if (returnPill === null) return
+      const pill = returnPill
+      returnPill = null
+      clearTimeout(pill.timer)
+      pill.scroller.removeEventListener('scroll', pill.onScroll)
+      removeEventListener('keydown', pill.onKey)
+      pill.el.remove()
+    }
+    function showReturn(scroller, origin) {
+      dismissReturn()
+      if (scroller === null || origin === undefined || Math.abs(scroller.scrollTop - origin.top) < RETURN_SLOP) return
+      const box = scroller.getBoundingClientRect()
+      const el = document.createElement('button')
+      el.type = 'button'
+      el.className = 'dqj-return'
+      el.textContent = origin.labels.text
+      el.title = origin.labels.hint
+      el.style.top = `${Math.max(8, box.top + 12)}px`
+      el.style.right = `${Math.max(8, innerWidth - box.right + 16)}px`
+      const back = () => {
+        dismissReturn()
+        if (scroller.isConnected) scroller.scrollTop = origin.top
+      }
+      const pill = {
+        el,
+        scroller,
+        timer: setTimeout(dismissReturn, RETURN_MS),
+        onScroll: () => { if (Math.abs(scroller.scrollTop - origin.top) < RETURN_SLOP) dismissReturn() },
+        onKey: event => {
+          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return
+          event.preventDefault()
+          back()
+        },
+      }
+      el.addEventListener('click', back)
+      scroller.addEventListener('scroll', pill.onScroll, { passive: true })
+      addEventListener('keydown', pill.onKey)
+      document.body.appendChild(el)
+      returnPill = pill
+    }
+
+    function scrollAndHighlight(range, origin) {
       const block = blockOf(range)
       if (block === null || !block.isConnected) return false
       const scroller = scrollToRange(range, block)
+      showReturn(scroller, origin)
       // external: re-land once if dsh chat tail-follow resets scrollTop
       reland = setTimeout(() => { if (range.startContainer.isConnected && !inView(range, scroller)) scrollToRange(range, block) }, 150)
       if (globalThis.Highlight && globalThis.CSS?.highlights) CSS.highlights.set(HIGHLIGHT, new Highlight(range))
@@ -168,21 +217,22 @@ window.__ModuleLoader__.load({
       return true
     }
 
-    function jumpTo(el, quote) {
+    function jumpTo(el, quote, labels) {
       clearHighlight()
       const found = findRange(el, quote)
       if (found === null) return false
+      const origin = labels ? { top: found.root.scrollTop, labels } : undefined
       if (reveal(found.range.startContainer, found.root)) {
         revealFrame = requestAnimationFrame(() => {
           revealFrame = requestAnimationFrame(() => {
             if (!el.isConnected) return
             const again = findRange(el, quote)
-            scrollAndHighlight(again?.range ?? found.range)
+            scrollAndHighlight(again?.range ?? found.range, origin)
           })
         })
         return true
       }
-      return scrollAndHighlight(found.range)
+      return scrollAndHighlight(found.range, origin)
     }
 
     const oneLine = text => text.replace(/\s+/gu, ' ').trim()
@@ -219,12 +269,16 @@ window.__ModuleLoader__.load({
           notFound: 'The quoted text is not in the loaded conversation',
           copy: 'Copy quote',
           copied: 'Copied',
+          back: '↩ Return',
+          backHint: 'Return to where you were (Esc)',
         }), 'quote-jump: en')
         ctx.effect(() => ctx.locale.register(NS, 'zh', {
           jump: '跳转到原文',
           notFound: '原文不在当前已加载的对话里',
           copy: '复制引用',
           copied: '已复制',
+          back: '↩ 回到刚才',
+          backHint: '回到跳转前的位置（Esc）',
         }), 'quote-jump: zh')
         const t = ctx.locale.bind(NS)
 
@@ -240,6 +294,7 @@ window.__ModuleLoader__.load({
           styleEl?.remove()
           styleEl = null
           clearHighlight()
+          dismissReturn()
         }, 'quote-jump: styles')
 
         const useStyleEffect = React.useLayoutEffect ?? React.useEffect
@@ -269,7 +324,7 @@ window.__ModuleLoader__.load({
             const selection = window.getSelection()
             if (selection && !selection.isCollapsed && ref.current?.contains(selection.anchorNode)) return
             if (ref.current === null) return
-            const ok = jumpTo(ref.current, text)
+            const ok = jumpTo(ref.current, text, { text: t('back'), hint: t('backHint') })
             if (!ok) {
               const menus = ctx.get?.('contextMenus')
               if (typeof menus?.notify === 'function') menus.notify(t('notFound'), false)
