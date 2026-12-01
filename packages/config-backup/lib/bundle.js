@@ -26,8 +26,10 @@ import {
   restorePreservedSecrets,
   stripSecretsBySchema,
 } from './diff.js'
+import { mergeCredentialFile, sha256Hex } from './merge-files.js'
 
 const SELF_ENTRY_ID = 'config-backup'
+const STALE_MESSAGE = 'Changed on disk since preview; re-preview before applying'
 const MAX_DOMAIN_EXPORT_BYTES = 2 * 1024 * 1024
 
 async function readOptionalUtf8(filePath) {
@@ -97,6 +99,23 @@ function readDomainSnapshot(domain, rule) {
 function formatStamp(date) {
   const pad = n => String(n).padStart(2, '0')
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`
+}
+
+function resolveCredentialMode(request, tableMode) {
+  if (request.credentialMode === 'replace') return 'replace'
+  if (request.credentialMode === 'merge') return 'merge'
+  return tableMode
+}
+
+function resolveCredentialTarget(spec, current, backupContent, mode) {
+  if (mode === 'replace' || current === null) return { content: backupContent, summary: null }
+  return mergeCredentialFile(spec.id, current, backupContent, spec.relPath)
+}
+
+function expectedHashOf(expectedHashes, group, id) {
+  const map = isPlainObject(expectedHashes) ? expectedHashes[group] : undefined
+  if (!isPlainObject(map) || !Object.hasOwn(map, id)) return { checked: false }
+  return { checked: true, value: map[id] ?? null }
 }
 
 function isEmptyHomePatch(content) {
@@ -349,6 +368,7 @@ function resolveDesiredConfig(item, current, inherited, expand) {
 export async function previewImport(ctx, request = {}) {
   const { payload, encrypted } = await unwrapBundle(request.bundle, request.passphrase)
   const tableMode = request.tableMode === 'replace' ? 'replace' : 'merge'
+  const credentialMode = resolveCredentialMode(request, tableMode)
   const shouldExpand = payload.options?.normalizeHome !== false
   const osHome = homedir()
   const expand = value => (shouldExpand ? expandHomePaths(value, osHome) : value)
@@ -495,6 +515,7 @@ export async function previewImport(ctx, request = {}) {
       id: spec.id,
       relPath: spec.relPath,
       status: unchanged ? 'unchanged' : current === null ? 'new' : 'modified',
+      baseSha256: sha256Hex(current),
       added: diff.added,
       removed: diff.removed,
       lines: diff.lines,
@@ -510,15 +531,31 @@ export async function previewImport(ctx, request = {}) {
     const spec = allowedCredMap.get(item.id)
     if (!spec) continue
     const current = await readOptionalUtf8(join(home, spec.relPath))
-    const unchanged = current === item.content
-    credentials.push({
+    const base = {
       id: spec.id,
       relPath: spec.relPath,
-      status: unchanged ? 'unchanged' : current === null ? 'new' : 'modified',
+      mode: credentialMode,
+      baseSha256: sha256Hex(current),
       currentLines: current ? current.split('\n').length : 0,
       backupLines: item.content.split('\n').length,
       defaultSelected: false,
-    })
+    }
+    try {
+      const target = resolveCredentialTarget(spec, current, item.content, credentialMode)
+      const unchanged = current === target.content
+      credentials.push({
+        ...base,
+        status: unchanged ? 'unchanged' : current === null ? 'new' : 'modified',
+        mergeSummary: target.summary,
+      })
+    } catch (error) {
+      credentials.push({
+        ...base,
+        status: 'incompatible',
+        reason: error?.message ?? String(error),
+        mergeSummary: null,
+      })
+    }
   }
 
   const allItems = [...configs, ...domains, ...homeFiles, ...credentials]
@@ -537,6 +574,7 @@ export async function previewImport(ctx, request = {}) {
       options: payload.options ?? {},
       encrypted,
       tableMode,
+      credentialMode,
     },
     summary,
     configs,
@@ -549,6 +587,8 @@ export async function previewImport(ctx, request = {}) {
 export async function applyImport(ctx, request = {}) {
   const { payload } = await unwrapBundle(request.bundle, request.passphrase)
   const tableMode = request.tableMode === 'replace' ? 'replace' : 'merge'
+  const credentialMode = resolveCredentialMode(request, tableMode)
+  const expectedHashes = request.expectedHashes
   const shouldExpand = payload.options?.normalizeHome !== false
   const osHome = homedir()
   const expand = value => (shouldExpand ? expandHomePaths(value, osHome) : value)
@@ -568,6 +608,11 @@ export async function applyImport(ctx, request = {}) {
     const spec = allowedHomeMap.get(item.id)
     if (!spec) continue
     try {
+      const expected = expectedHashOf(expectedHashes, 'homeFiles', spec.id)
+      if (expected.checked && sha256Hex(await readOptionalUtf8(join(home, spec.relPath))) !== expected.value) {
+        results.push({ kind: 'homeFile', id: spec.id, status: 'stale', message: STALE_MESSAGE })
+        continue
+      }
       await writeAtomic(join(home, spec.relPath), item.content, 0o644)
       results.push({ kind: 'homeFile', id: spec.id, status: 'applied' })
       if (spec.id === 'home-patch') restartItems.push(spec.relPath)
@@ -646,7 +691,15 @@ export async function applyImport(ctx, request = {}) {
     const spec = allowedCredMap.get(item.id)
     if (!spec) continue
     try {
-      await writeAtomic(join(home, spec.relPath), item.content, 0o600)
+      const filePath = join(home, spec.relPath)
+      const current = await readOptionalUtf8(filePath)
+      const expected = expectedHashOf(expectedHashes, 'credentials', spec.id)
+      if (expected.checked && sha256Hex(current) !== expected.value) {
+        results.push({ kind: 'credential', id: spec.id, status: 'stale', message: STALE_MESSAGE })
+        continue
+      }
+      const target = resolveCredentialTarget(spec, current, item.content, credentialMode)
+      if (target.content !== current) await writeAtomic(filePath, target.content, 0o600)
       results.push({ kind: 'credential', id: spec.id, status: 'applied' })
       restartItems.push(spec.relPath)
     } catch (error) {
@@ -658,6 +711,7 @@ export async function applyImport(ctx, request = {}) {
     applied: results.filter(r => r.status === 'applied').length,
     skipped: results.filter(r => r.status === 'skipped').length,
     failed: results.filter(r => r.status === 'failed').length,
+    stale: results.filter(r => r.status === 'stale').length,
     restartRecommended: restartItems.length > 0,
     restartItems: [...new Set(restartItems)],
     results,

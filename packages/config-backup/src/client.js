@@ -77,7 +77,7 @@ window.__ModuleLoader__.load({
           name: 'main', key: NS, locale: NS,
         }, LazyConfigBackupPage))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-          name: 'sidebar.panellist', id: NS, order: 48, locale: NS, label: () => t('panel'),
+          name: 'sidebar.panellist', id: NS, order: 90, locale: NS, label: () => t('panel'),
         }, IconArchive))
       },
     }

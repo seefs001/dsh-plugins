@@ -103,16 +103,23 @@ window.__ModuleLoader__.load({
       hideDiff: 'Hide diff',
       diffTruncated: '…and {n} more changes',
       credMeta: 'Local {local} lines → Backup {backup} lines (contents hidden)',
+      credMergeMeta: 'Key merge: +{added} new · ~{updated} updated · keeps {preserved} local-only (contents hidden)',
       applyBtn: 'Apply selected ({n})',
       applying: 'Applying…',
       confirmTitle: 'Apply backup to profile “{profile}”?',
       confirmBody: 'This will update {configs} config overrides, {domains} storage domains, {files} home files, and {creds} credential files on this Host.',
       confirmReplaceWarn: 'Replace mode is active: local table records not present in the backup will be deleted.',
-      confirmCredWarn: 'Credential files (.credentials.yaml / .env) will be overwritten.',
+      confirmCredWarn: 'Replace mode: credential files (.credentials.yaml / .env) will be overwritten entirely, and local-only keys will be removed.',
+      confirmCredMergeWarn: 'Credential files (.credentials.yaml / .env) will be merged by key: backup keys override matching local keys, and local-only keys are kept.',
       confirmApply: 'Apply restore',
+      confirmReplaceApply: 'Replace & overwrite {n} items',
+      confirmSnapshotNote: 'A safety backup of the affected local items will download before anything is replaced.',
+      snapshotSaved: 'Safety backup saved before replace: {filename}',
+      snapshotFailed: 'Safety backup failed, nothing was replaced',
       cancel: 'Cancel',
       applyDone: 'Restore finished: {applied} applied, {skipped} skipped, {failed} failed.',
       applyFailed: 'Restore failed',
+      applyStale: '{n} item(s) changed on disk after the preview and were skipped. The preview has been refreshed; review it and apply again.',
       restartNotice: 'Restart DSH Host to reload in-memory caches for: {items}',
       noDiffMatches: 'No items match the current filter.',
       linesCount: '{n} lines',
@@ -210,16 +217,23 @@ window.__ModuleLoader__.load({
       hideDiff: '收起差异',
       diffTruncated: '…其余 {n} 项变更已折叠',
       credMeta: '本机 {local} 行 → 备份 {backup} 行（敏感内容不回显）',
+      credMergeMeta: '按键合并：新增 {added} · 更新 {updated} · 保留本机独有 {preserved}（敏感内容不回显）',
       applyBtn: '应用所选恢复 ({n})',
       applying: '正在恢复…',
       confirmTitle: '确认将备份恢复到 “{profile}”？',
       confirmBody: '本次将写入 {configs} 项插件配置、{domains} 个数据域、{files} 个全局文件和 {creds} 个凭据文件。',
       confirmReplaceWarn: '当前为“完全替换”模式：数据表中未出现在备份里的本机记录将被删除。',
-      confirmCredWarn: '将覆盖本机凭据文件（.credentials.yaml / .env）。',
+      confirmCredWarn: '完全替换模式：将整体覆盖本机凭据文件（.credentials.yaml / .env），本机独有的键会被删除。',
+      confirmCredMergeWarn: '将按键合并凭据文件（.credentials.yaml / .env）：备份中的键覆盖本机同名键，本机独有的键会保留。',
       confirmApply: '确认恢复',
+      confirmReplaceApply: '覆盖并替换 {n} 项',
+      confirmSnapshotNote: '替换前会先自动下载受影响本机项目的安全备份。',
+      snapshotSaved: '替换前已保存安全备份：{filename}',
+      snapshotFailed: '安全备份失败，未替换任何内容',
       cancel: '取消',
       applyDone: '恢复完成：成功 {applied} 项，跳过 {skipped} 项，失败 {failed} 项。',
       applyFailed: '恢复失败',
+      applyStale: '{n} 项在预览后已被修改，已跳过写入。预览已刷新，请核对后重新恢复。',
       restartNotice: '以下项目存在内存缓存，建议重启 DSH Host 使全部状态同步：{items}',
       noDiffMatches: '当前筛选条件下没有匹配项。',
       linesCount: '{n} 行',
@@ -327,6 +341,8 @@ window.__ModuleLoader__.load({
 .cb-mode{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary)}
 .cb-select{height:30px;padding:0 24px 0 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 7px center/12px 12px;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer;appearance:none}
 @media (pointer:coarse){.cb-select{font-size:16px;height:36px;min-height:36px}}
+.cb-danger-btn.cb-danger-btn{background:var(--dsw-alias-state-error-primary);color:#fff}
+@media (hover:hover){.cb-danger-btn.cb-danger-btn:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,#000)}}
 .cb-diff-box{margin-left:26px;padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);border:.5px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column;gap:4px;max-height:260px;overflow:auto}
 @container (max-width:560px){.cb-diff-box{margin-left:0}}
 .cb-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
@@ -458,6 +474,18 @@ window.__ModuleLoader__.load({
 
         const selectedExportCount = selConfigs.size + selDomains.size + selHomeFiles.size + (includeCredentials ? selCredentials.size : 0)
 
+        const downloadBundle = data => {
+          const blob = new Blob([`${JSON.stringify(data.bundle, null, 2)}\n`], { type: 'application/json;charset=utf-8' })
+          const url = URL.createObjectURL(blob)
+          const link = document.createElement('a')
+          link.href = url
+          link.download = data.filename
+          document.body.appendChild(link)
+          link.click()
+          link.remove()
+          setTimeout(() => URL.revokeObjectURL(url), 1000)
+        }
+
         const runExport = async () => {
           setExportNotice(null)
           if (passphrase.length > 0 && passphrase.length < 4) {
@@ -483,15 +511,7 @@ window.__ModuleLoader__.load({
                 passphrase,
               }),
             })
-            const blob = new Blob([`${JSON.stringify(data.bundle, null, 2)}\n`], { type: 'application/json;charset=utf-8' })
-            const url = URL.createObjectURL(blob)
-            const link = document.createElement('a')
-            link.href = url
-            link.download = data.filename
-            document.body.appendChild(link)
-            link.click()
-            link.remove()
-            setTimeout(() => URL.revokeObjectURL(url), 1000)
+            downloadBundle(data)
             setExportNotice({
               tone: 'success',
               text: tf('exportDone', {
@@ -568,12 +588,44 @@ window.__ModuleLoader__.load({
         }
 
         const selectedImportCount = impConfigs.size + impDomains.size + impHomeFiles.size + impCredentials.size
+        const isReplace = tableMode === 'replace'
+        const replaceCount = !preview ? 0
+          : preview.configs.filter(i => impConfigs.has(i.id) && i.status === 'modified').length
+            + preview.homeFiles.filter(i => impHomeFiles.has(i.id) && i.status === 'modified').length
+            + (preview.credentials ?? []).filter(i => impCredentials.has(i.id) && i.status === 'modified').length
+            + preview.domains.filter(i => impDomains.has(i.name)).reduce((n, i) => n + (i.tableSummary
+              ? i.tableSummary.modified + i.tableSummary.removed
+              : i.status === 'modified' ? 1 : 0), 0)
 
         const runApply = async () => {
           if (!rawBundle) return
           setConfirmOpen(false)
           setApplying(true)
           setImportError('')
+          let safetyFile = null
+          if (isReplace) {
+            try {
+              const snapshot = await apiJson('config-backup/export', {
+                method: 'POST',
+                body: JSON.stringify({
+                  configIds: [...impConfigs],
+                  domainNames: [...impDomains],
+                  homeFileIds: [...impHomeFiles],
+                  credentialIds: [],
+                  includeSecrets: false,
+                  includeCredentials: false,
+                  normalizeHome: true,
+                  passphrase: '',
+                }),
+              })
+              downloadBundle(snapshot)
+              safetyFile = snapshot.filename
+            } catch (error) {
+              setImportError(`${t('snapshotFailed')}: ${error.message}`)
+              setApplying(false)
+              return
+            }
+          }
           try {
             const result = await apiJson('config-backup/apply', {
               method: 'POST',
@@ -585,9 +637,17 @@ window.__ModuleLoader__.load({
                 domainNames: [...impDomains],
                 homeFileIds: [...impHomeFiles],
                 credentialIds: [...impCredentials],
+                expectedHashes: {
+                  homeFiles: Object.fromEntries((preview?.homeFiles ?? [])
+                    .filter(i => impHomeFiles.has(i.id) && Object.hasOwn(i, 'baseSha256'))
+                    .map(i => [i.id, i.baseSha256])),
+                  credentials: Object.fromEntries((preview?.credentials ?? [])
+                    .filter(i => impCredentials.has(i.id) && Object.hasOwn(i, 'baseSha256'))
+                    .map(i => [i.id, i.baseSha256])),
+                },
               }),
             })
-            setApplyResult(result)
+            setApplyResult({ ...result, safetyFile })
             await Promise.all([
               loadInventory(),
               fetchPreview(rawBundle, unlockPass, tableMode, { keepApplyResult: true }),
@@ -905,8 +965,8 @@ window.__ModuleLoader__.load({
               : null,
 
             applyResult
-              ? h('div', { className: 'cb-banner', 'data-tone': applyResult.failed > 0 ? 'warn' : 'success', role: 'status' },
-                applyResult.failed > 0
+              ? h('div', { className: 'cb-banner', 'data-tone': applyResult.failed > 0 || applyResult.stale > 0 ? 'warn' : 'success', role: 'status' },
+                applyResult.failed > 0 || applyResult.stale > 0
                   ? h(IconWarningTriangleOutlineRegular, { size: 15 })
                   : h(IconCheckOutlineRegular, { size: 15 }),
                 h('div', { className: 'cb-banner-text' },
@@ -915,14 +975,20 @@ window.__ModuleLoader__.load({
                     skipped: applyResult.skipped,
                     failed: applyResult.failed,
                   })),
+                  applyResult.stale > 0
+                    ? h('div', { style: { marginTop: 4 } }, tf('applyStale', { n: applyResult.stale }))
+                    : null,
+                  applyResult.safetyFile
+                    ? h('div', { style: { marginTop: 4 } }, tf('snapshotSaved', { filename: applyResult.safetyFile }))
+                    : null,
                   applyResult.restartRecommended
                     ? h('div', { style: { marginTop: 4 } }, tf('restartNotice', { items: applyResult.restartItems.join(', ') }))
                     : null,
-                  applyResult.results.some(r => r.status === 'failed')
+                  applyResult.results.some(r => r.status === 'failed' || r.status === 'stale')
                     ? h('div', { className: 'cb-results' },
-                      applyResult.results.filter(r => r.status === 'failed').map(r =>
+                      applyResult.results.filter(r => r.status === 'failed' || r.status === 'stale').map(r =>
                         h('div', { key: `${r.kind}:${r.id}`, className: 'cb-result-line' },
-                          h(Tag, { tone: 'danger' }, r.id),
+                          h(Tag, { tone: r.status === 'stale' ? 'warning' : 'danger' }, r.id),
                           h('span', null, r.message))))
                     : null))
               : null,
@@ -1089,7 +1155,11 @@ window.__ModuleLoader__.load({
                             h('div', { className: 'cb-row-top' },
                               h('span', { className: 'cb-row-name cb-mono' }, `~/.dsh/${item.relPath}`),
                               h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status))),
-                            h('div', { className: 'cb-row-sub' }, tf('credMeta', { local: item.currentLines, backup: item.backupLines })))))
+                            h('div', { className: 'cb-row-sub' }, item.reason
+                              ? item.reason
+                              : item.mergeSummary
+                                ? tf('credMergeMeta', item.mergeSummary)
+                                : tf('credMeta', { local: item.currentLines, backup: item.backupLines })))))
                     })))
                   : null,
 
@@ -1155,7 +1225,7 @@ window.__ModuleLoader__.load({
               closeLabel: t('cancel'),
               footer: h(React.Fragment, null,
                 h(Button, { variant: 'outline', 'data-modal-autofocus': true, onClick: () => setConfirmOpen(false) }, t('cancel')),
-                h(Button, { variant: 'primary', onClick: () => void runApply() }, t('confirmApply'))),
+                h(Button, { variant: 'primary', className: isReplace ? 'cb-danger-btn' : undefined, onClick: () => void runApply() }, isReplace ? tf('confirmReplaceApply', { n: replaceCount }) : t('confirmApply'))),
             },
             h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
               h('p', { style: { margin: 0 } }, tf('confirmBody', {
@@ -1169,10 +1239,20 @@ window.__ModuleLoader__.load({
                   h(IconWarningTriangleOutlineRegular, { size: 15 }),
                   h('span', { className: 'cb-banner-text' }, t('confirmReplaceWarn')))
                 : null,
-              impCredentials.size > 0
+              isReplace
+                ? h('div', { className: 'cb-banner' },
+                  h(IconInfoOutlineRegular, { size: 15 }),
+                  h('span', { className: 'cb-banner-text' }, t('confirmSnapshotNote')))
+                : null,
+              impCredentials.size > 0 && isReplace
                 ? h('div', { className: 'cb-banner', 'data-tone': 'warn' },
                   h(IconWarningTriangleOutlineRegular, { size: 15 }),
                   h('span', { className: 'cb-banner-text' }, t('confirmCredWarn')))
+                : null,
+              impCredentials.size > 0 && !isReplace
+                ? h('div', { className: 'cb-banner' },
+                  h(IconInfoOutlineRegular, { size: 15 }),
+                  h('span', { className: 'cb-banner-text' }, t('confirmCredMergeWarn')))
                 : null))
             : null)
       }
