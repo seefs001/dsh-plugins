@@ -759,6 +759,8 @@ window.__ModuleLoader__.load({
             [favState.favorites, dir.groups, accountName],
           )
           const available = resolved.filter(item => item.available)
+          const nameCounts = new Map()
+          for (const item of available) nameCounts.set(item.model.name, (nameCounts.get(item.model.name) ?? 0) + 1)
           const busy = locked || switchingKey !== null || dir.pending !== null
 
           const selectFavorite = async entry => {
@@ -818,7 +820,8 @@ window.__ModuleLoader__.load({
                     },
                     h('span', { className: 'mf-quick-star', 'aria-hidden': true }, h(StarIcon, { filled: true, size: 12 })),
                     h('span', { className: 'mf-opt-copy' },
-                      h('span', { className: 'mf-opt-name' }, entry.model.name)),
+                      h('span', { className: 'mf-opt-name' }, entry.model.name),
+                      nameCounts.get(entry.model.name) > 1 ? h('span', { className: 'mf-opt-provider' }, entry.provider.name) : null),
                     h('span', { className: 'mf-check' },
                       pending
                         ? (StateDot ? h(StateDot, { state: 'ongoing' }) : '…')
