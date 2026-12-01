@@ -27,6 +27,301 @@ import {
 import { allocateSubagentName, extractToolImages, hasToolInput, isToolTerminal, makeCallId, mapPlanTodos, mapToolCall, mapToolResult } from './native-tools.js'
 import { booleanSelectValues, compactContextPolicy, isInteractivePermission, normalizeContextPolicy, resolveAdapter } from './adapters.js'
 
+const MAX_FILE_LINK_BUFFER = 2048
+
+function hasControlChar(text) {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+export function normalizeLocalFileUrl(raw) {
+  if (typeof raw !== 'string' || !/^file:/iu.test(raw)) return null
+  let url
+  try { url = new URL(raw) } catch { return null }
+  if (url.protocol !== 'file:') return null
+  const host = url.hostname.toLowerCase()
+  if (host !== '' && host !== 'localhost') return null
+  if (url.search) return null
+  let decoded
+  try { decoded = decodeURIComponent(url.pathname) } catch { return null }
+  if (!decoded || hasControlChar(decoded)) return null
+  let path = url.pathname
+  if (/^\/[A-Za-z]:\//u.test(path)) path = path.slice(1)
+  else if (!path.startsWith('/')) return null
+  let hash = url.hash
+  const shortRange = /^#L(\d+)-(\d+)$/iu.exec(hash)
+  if (shortRange) hash = `#L${shortRange[1]}-L${shortRange[2]}`
+  else if (/^#l(\d+)(?:-l(\d+))?$/u.test(hash)) hash = hash.toUpperCase()
+  return `${path}${hash}`
+}
+
+export function createMarkdownFileLinkNormalizer() {
+  let fence = null
+  let inlineTicks = 0
+  let atLineStart = true
+  let pending = ''
+
+  const step = final => {
+    const s = pending
+    let i = 0
+    let out = ''
+
+    while (i < s.length) {
+      if (atLineStart && inlineTicks === 0) {
+        let j = i
+        while (j < s.length && j - i < 3 && s[j] === ' ') j++
+        if (j === s.length) {
+          if (!final) {
+            pending = s.slice(i)
+            return out
+          }
+          out += s.slice(i)
+          i = s.length
+          break
+        }
+        if (s[j] === '`' || s[j] === '~') {
+          const ch = s[j]
+          let k = j
+          while (k < s.length && s[k] === ch) k++
+          if (k === s.length && !final) {
+            pending = s.slice(i)
+            return out
+          }
+          if (k - j >= 3) {
+            const nl = s.indexOf('\n', k)
+            if (nl === -1 && !final && s.length - i < 256) {
+              pending = s.slice(i)
+              return out
+            }
+            const lineEnd = nl === -1 ? s.length : nl
+            const rest = s.slice(k, lineEnd)
+            if (fence === null) {
+              if (ch === '~' || !rest.includes('`')) {
+                fence = { char: ch, len: k - j }
+                const nextIdx = nl === -1 ? s.length : nl + 1
+                out += s.slice(i, nextIdx)
+                i = nextIdx
+                atLineStart = nl !== -1
+                continue
+              }
+            } else if (ch === fence.char && k - j >= fence.len && /^[ \t]*\r?$/u.test(rest)) {
+              fence = null
+              const nextIdx = nl === -1 ? s.length : nl + 1
+              out += s.slice(i, nextIdx)
+              i = nextIdx
+              atLineStart = nl !== -1
+              continue
+            }
+          }
+        }
+        if (fence !== null) {
+          const nl = s.indexOf('\n', i)
+          if (nl === -1) {
+            out += s.slice(i)
+            i = s.length
+            atLineStart = false
+            break
+          }
+          out += s.slice(i, nl + 1)
+          i = nl + 1
+          atLineStart = true
+          continue
+        }
+      }
+
+      if (fence !== null) {
+        const nl = s.indexOf('\n', i)
+        if (nl === -1) {
+          out += s.slice(i)
+          i = s.length
+          break
+        }
+        out += s.slice(i, nl + 1)
+        i = nl + 1
+        atLineStart = true
+        continue
+      }
+
+      const ch = s[i]
+      if (ch === '\n') {
+        if (atLineStart && inlineTicks > 0) inlineTicks = 0
+        out += '\n'
+        i++
+        atLineStart = true
+        continue
+      }
+
+      if (ch === '`') {
+        let k = i
+        while (k < s.length && s[k] === '`') k++
+        if (k === s.length && !final) {
+          pending = s.slice(i)
+          return out
+        }
+        const len = k - i
+        if (inlineTicks === 0) inlineTicks = len
+        else if (inlineTicks === len) inlineTicks = 0
+        out += s.slice(i, k)
+        i = k
+        atLineStart = false
+        continue
+      }
+
+      if (inlineTicks > 0) {
+        let next = i + 1
+        while (next < s.length && s[next] !== '`' && s[next] !== '\n') next++
+        out += s.slice(i, next)
+        i = next
+        atLineStart = false
+        continue
+      }
+
+      if (ch === ']') {
+        if (i + 1 === s.length) {
+          if (!final) {
+            pending = s.slice(i)
+            return out
+          }
+          out += ']'
+          i++
+          atLineStart = false
+          continue
+        }
+        if (s[i + 1] === '(') {
+          let pos = i + 2
+          while (pos < s.length && (s[pos] === ' ' || s[pos] === '\t')) pos++
+          if (pos === s.length) {
+            if (!final && s.length - i < MAX_FILE_LINK_BUFFER) {
+              pending = s.slice(i)
+              return out
+            }
+            out += s.slice(i, pos)
+            i = pos
+            atLineStart = false
+            continue
+          }
+          const angled = s[pos] === '<'
+          if (angled) pos++
+          const rem = s.slice(pos)
+          if (rem.length < 7) {
+            if ('file://'.startsWith(rem.toLowerCase())) {
+              if (!final) {
+                pending = s.slice(i)
+                return out
+              }
+              out += ']('
+              i += 2
+              atLineStart = false
+              continue
+            }
+            out += ']('
+            i += 2
+            atLineStart = false
+            continue
+          }
+          if (/^file:\/\//iu.test(rem)) {
+            if (angled) {
+              let p = pos
+              while (p < s.length && s[p] !== '>' && s[p] !== '\n' && s[p] !== '\r') p++
+              if (p === s.length) {
+                if (!final && s.length - i < MAX_FILE_LINK_BUFFER) {
+                  pending = s.slice(i)
+                  return out
+                }
+                out += ']('
+                i += 2
+                atLineStart = false
+                continue
+              }
+              if (s[p] === '>') {
+                const normalized = normalizeLocalFileUrl(s.slice(pos, p))
+                out += normalized ? `${s.slice(i, pos)}${normalized}>` : s.slice(i, p + 1)
+                i = p + 1
+                atLineStart = false
+                continue
+              }
+              out += ']('
+              i += 2
+              atLineStart = false
+              continue
+            }
+            let p = pos
+            let depth = 0
+            let aborted = false
+            while (p < s.length) {
+              const c = s[p]
+              if (c === '\\' && p + 1 < s.length) { p += 2; continue }
+              if (c === '(') { depth++; p++; continue }
+              if (c === ')') {
+                if (depth === 0) break
+                depth--
+                p++
+                continue
+              }
+              if (c === ' ' || c === '\t') break
+              if (c === '\n' || c === '\r') { aborted = true; break }
+              p++
+            }
+            if (aborted) {
+              out += ']('
+              i += 2
+              atLineStart = false
+              continue
+            }
+            if (p === s.length) {
+              if (!final && s.length - i < MAX_FILE_LINK_BUFFER) {
+                pending = s.slice(i)
+                return out
+              }
+              out += ']('
+              i += 2
+              atLineStart = false
+              continue
+            }
+            const normalized = normalizeLocalFileUrl(s.slice(pos, p))
+            out += normalized ? `${s.slice(i, pos)}${normalized}` : s.slice(i, p)
+            i = p
+            atLineStart = false
+            continue
+          }
+          out += ']('
+          i += 2
+          atLineStart = false
+          continue
+        }
+        out += ']'
+        i++
+        atLineStart = false
+        continue
+      }
+
+      let next = i + 1
+      while (next < s.length && s[next] !== ']' && s[next] !== '`' && s[next] !== '\n') next++
+      out += s.slice(i, next)
+      i = next
+      atLineStart = false
+    }
+
+    pending = ''
+    return out
+  }
+
+  return {
+    push(chunk) {
+      if (typeof chunk !== 'string' || !chunk) return ''
+      pending += chunk
+      return step(false)
+    },
+    flush() {
+      if (!pending) return ''
+      return step(true)
+    },
+  }
+}
+
 function compactPreview(raw, max = 140) {
   if (typeof raw !== 'string') return ''
   for (const line of raw.split(/\r?\n/u)) {
@@ -1381,6 +1676,7 @@ class AcpTurn {
     let index = 0
     let openKind = null
     let openText = ''
+    let openNormalizer = null
     const pendingCalls = []
     let batchDeadline = null
     let batchMaxDeadline = null
@@ -1394,10 +1690,17 @@ class AcpTurn {
 
     const closeOpenBlock = function* () {
       if (openKind === null) return
+      const tail = openNormalizer ? openNormalizer.flush() : ''
+      if (tail) {
+        markDeltaTime()
+        openText += tail
+        yield { type: openKind === 'reasoning' ? 'reasoning-delta' : 'text-delta', index, text: tail }
+      }
       yield { type: 'block-end', index, block: { type: openKind, text: openText } }
       index++
       openKind = null
       openText = ''
+      openNormalizer = null
     }
 
     try {
@@ -1528,11 +1831,15 @@ class AcpTurn {
               yield* closeOpenBlock()
               openKind = 'text'
               openText = ''
+              openNormalizer = createMarkdownFileLinkNormalizer()
               yield { type: 'block-start', index, blockType: 'text' }
             }
-            markDeltaTime()
-            openText += fallbackText
-            yield { type: 'text-delta', index, text: fallbackText }
+            const normalized = openNormalizer.push(fallbackText)
+            if (normalized) {
+              markDeltaTime()
+              openText += normalized
+              yield { type: 'text-delta', index, text: normalized }
+            }
           }
           continue
         }
@@ -1543,11 +1850,15 @@ class AcpTurn {
           yield* closeOpenBlock()
           openKind = nextKind
           openText = ''
+          openNormalizer = createMarkdownFileLinkNormalizer()
           yield { type: 'block-start', index, blockType: openKind }
         }
-        markDeltaTime()
-        openText += next.text
-        yield { type: openKind === 'reasoning' ? 'reasoning-delta' : 'text-delta', index, text: next.text }
+        const normalized = openNormalizer.push(next.text)
+        if (normalized) {
+          markDeltaTime()
+          openText += normalized
+          yield { type: openKind === 'reasoning' ? 'reasoning-delta' : 'text-delta', index, text: normalized }
+        }
       }
 
       yield* closeOpenBlock()

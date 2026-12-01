@@ -3779,13 +3779,53 @@ button.aw-child-trigger:focus-visible{outline:none}
           const target = absolute ? normalized : joinCwd(cwd, normalized)
           return `dsh-resource://file/session/${encodeSegment(targetSessionId)}/${target.split('/').map(encodeSegment).join('/')}`
         }
+        function hasControlChar(text) {
+          for (let i = 0; i < text.length; i++) {
+            const code = text.charCodeAt(i)
+            if (code <= 0x1f || code === 0x7f) return true
+          }
+          return false
+        }
+        function parseLocalFileUrl(rawHref) {
+          if (typeof rawHref !== 'string' || !/^file:/iu.test(rawHref)) return null
+          let url
+          try { url = new URL(rawHref) } catch { return null }
+          if (url.protocol !== 'file:') return null
+          const host = url.hostname.toLowerCase()
+          if (host !== '' && host !== 'localhost') return null
+          if (url.search) return null
+          let path
+          try { path = decodeURIComponent(url.pathname) } catch { return null }
+          if (!path || hasControlChar(path)) return null
+          if (/^\/[A-Za-z]:\//u.test(path)) path = path.slice(1)
+          else if (!path.startsWith('/')) return null
+          let line
+          const hashMatch = /^#L?(\d+)(?:-L?(\d+))?$/iu.exec(url.hash)
+          if (hashMatch) {
+            const start = Number(hashMatch[1])
+            const end = hashMatch[2] === undefined ? start : Number(hashMatch[2])
+            if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start) line = start
+          } else if (!url.hash) {
+            const suffixMatch = /:(\d+)(?::\d+|-(\d+))?$/u.exec(path)
+            if (suffixMatch) {
+              const stripped = path.slice(0, -suffixMatch[0].length)
+              if (stripped) {
+                path = stripped
+                const start = Number(suffixMatch[1])
+                const end = suffixMatch[2] === undefined ? start : Number(suffixMatch[2])
+                if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 1 && end >= start) line = start
+              }
+            }
+          }
+          return line === undefined ? { path } : { path, line }
+        }
         function makeOpenFile(targetSessionId, cwd) {
           const sidebar = ctx.get('sidebarRight')
           if (!sidebar || !targetSessionId) return undefined
           return (path, opts) => {
             if (typeof path !== 'string' || !path.trim()) return
             const uri = fileAddressFor(targetSessionId, cwd, path)
-            try { sidebar.openResource(uri, Number.isInteger(opts?.line) && opts.line > 0 ? { line: opts.line } : undefined) } catch {}
+            try { sidebar.openResource(uri, Number.isInteger(opts?.line) && opts.line > 0 ? { params: { line: opts.line } } : undefined) } catch {}
           }
         }
 
@@ -6365,6 +6405,29 @@ button.aw-child-trigger:focus-visible{outline:none}
                   h('span', { className: 'aw-tv-io-text', 'data-error': state === 'error' || undefined }, output)) : null) : null,
               inspect ? h(InspectButton, { label: tt('tool.inspect'), onClick: inspect }) : null) : null))
         }
+
+        ctx.effect(() => {
+          if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+          const onLocalFileLinkClick = event => {
+            if (event.defaultPrevented || event.button !== 0) return
+            const target = event.target
+            if (!target || typeof target.closest !== 'function') return
+            const anchor = target.closest('a[href]')
+            if (!anchor) return
+            const rawHref = anchor.getAttribute('href')
+            if (!rawHref || !/^file:/iu.test(rawHref)) return
+            const parsed = parseLocalFileUrl(rawHref)
+            if (!parsed) return
+            event.preventDefault()
+            const sidebar = ctx.get('sidebarRight')
+            const sessionId = sidebar?.mounted?.getSnapshot?.()
+            if (!sidebar || typeof sidebar.openResource !== 'function' || !sessionId) return
+            const uri = fileAddressFor(sessionId, undefined, parsed.path)
+            try { sidebar.openResource(uri, parsed.line ? { params: { line: parsed.line } } : undefined) } catch {}
+          }
+          document.addEventListener('click', onLocalFileLinkClick)
+          return () => document.removeEventListener('click', onLocalFileLinkClick)
+        }, 'acp-workbench: local file links')
 
         ctx.slots.inject('conversation.input.model.options', () => ctx.slots.register({ name: 'conversation.input.model.options', id: 'acp-settings', order: 40 }, withStyles(CliMenuOption)))
         ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({ name: 'conversation.input.overlay', id: 'acp-settings', order: 40 }, withStyles(CliSettingsOverlay)))
