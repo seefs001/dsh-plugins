@@ -6121,6 +6121,51 @@ button.aw-child-trigger:focus-visible{outline:none}
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'acp-native', order: 40 }, withStyles(NativeDock)))
         ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({ name: 'conversation.session.header.actions', id: 'acp-child-archive', order: 6, locale: NS }, withStyles(ChildSubagentHeaderAction)))
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'acp-workbench.confirm', locale: NS }, withStyles(ConfirmModal)))
+        const FORGE_ENV_SLOT = 'conversation.session.panel.environment.row'
+        const FORGE_CONN_ID = 'forge.connection'
+        const isSubagentSessionId = sessionId => {
+          if (!sessionId) return false
+          if (ctx.sessions?.subagentAddress?.(sessionId) !== undefined) return true
+          return ctx.sessions?.list?.getSnapshot?.()?.byId?.[sessionId]?.origin === 'subagent'
+        }
+        function ForgeConnectionGuard(props) {
+          const { original, hidden, ...rest } = props
+          if (hidden || !original) return null
+          return h(original, rest)
+        }
+        ctx.slots.inject(FORGE_ENV_SLOT, () => {
+          let dispose
+          let base
+          const sync = () => {
+            const entries = ctx.slots.entries?.(FORGE_ENV_SLOT) ?? []
+            const next = entries.find(entry => entry.options?.id === FORGE_CONN_ID && entry.component !== ForgeConnectionGuard)
+            if (next === base) return
+            const prevDispose = dispose
+            dispose = undefined
+            base = next
+            prevDispose?.()
+            if (base !== next || !base) return
+            const original = base.component
+            dispose = ctx.slots.register({
+              name: FORGE_ENV_SLOT,
+              id: FORGE_CONN_ID,
+              priority: -10,
+              order: base.options?.order,
+              locale: base.locale ?? base.options?.locale,
+              inject: sessionId => (
+                isSubagentSessionId(sessionId)
+                  ? { hidden: true }
+                  : { ...base.inject?.(sessionId), original }
+              ),
+            }, ForgeConnectionGuard)
+          }
+          const unsubscribe = typeof ctx.slots.subscribe === 'function' ? ctx.slots.subscribe(FORGE_ENV_SLOT, sync) : () => {}
+          sync()
+          return () => {
+            unsubscribe()
+            dispose?.()
+          }
+        })
         ctx.slots.inject('conversation.session.panel.section', function* () {
           yield ctx.slots.register({ name: 'conversation.session.panel.section', id: 'subagents', priority: -10, order: 200, label: () => t('headerSubagents'), locale: NS }, withStyles(UnifiedSubagentsPanelSection))
           yield ctx.slots.register({ name: 'conversation.session.panel.section.actions', key: 'subagents', priority: -10, locale: NS }, withStyles(UnifiedSubagentsPanelProgress))

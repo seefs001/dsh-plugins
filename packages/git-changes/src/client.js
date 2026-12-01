@@ -83,6 +83,7 @@ window.__ModuleLoader__.load({
         React.useEffect(() => ctx.on('connection/reset', () => setGeneration(n => n + 1)), [])
         React.useEffect(() => {
           if (sessionId === undefined) return undefined
+          if (ctx.get?.('sessions')?.subagentAddress?.(sessionId) !== undefined) return undefined
           const controller = new AbortController()
           let stream
           try {

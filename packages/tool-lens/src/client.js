@@ -755,7 +755,7 @@ window.__ModuleLoader__.load({
         const key = `${sessionId}\n${cwd ?? ''}`
         if (cache.has(key)) return cache.get(key)
         const forgePanel = ctx.get?.('remote.forgePanel') ?? ctx.remote?.['forgePanel']
-        if (typeof forgePanel?.follow !== 'function') {
+        if (typeof forgePanel?.follow !== 'function' || ctx.get?.('sessions')?.subagentAddress?.(sessionId) !== undefined) {
           return cwd ? { ready: true, root: cwd } : { ready: false, root: null }
         }
         const controller = new AbortController()
