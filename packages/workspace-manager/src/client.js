@@ -200,6 +200,19 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.wm-foot-btn:hover{background-color:var(--dsw-alias-interactive-bg-hover)}}
 `
 
+    const sortWorkspacesBySessions = snapshot => {
+      if (!snapshot || !Array.isArray(snapshot.items) || snapshot.items.length <= 1) return snapshot
+      const archived = new Set(Array.isArray(snapshot.archivedSessionIds) ? snapshot.archivedSessionIds : [])
+      const ranked = snapshot.items.map((ws, i) => {
+        const total = Array.isArray(ws?.sessionIds) ? ws.sessionIds.length : 0
+        const active = archived.size > 0 && total > 0 ? ws.sessionIds.reduce((n, id) => n + (archived.has(id) ? 0 : 1), 0) : total
+        return { ws, i, total, active }
+      })
+      ranked.sort((a, b) => b.total - a.total || b.active - a.active || a.i - b.i)
+      if (ranked.every((entry, i) => entry.ws === snapshot.items[i])) return snapshot
+      return { ...snapshot, items: ranked.map(entry => entry.ws) }
+    }
+
     return {
       inject: ['slots', 'locale', 'workspaces'],
       apply(ctx) {
@@ -541,8 +554,123 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: `${NS}-cleanup-dialog`, order: 1020, locale: NS,
         }, CleanupOverlay))
+
+        const sortedCache = { raw: null, sorted: null }
+        const subscribeSortedWorkspaces = fn => ctx.workspaces.list.subscribe(fn)
+        const getSortedWorkspaces = () => {
+          const raw = ctx.workspaces.list.getSnapshot()
+          if (raw !== sortedCache.raw) {
+            sortedCache.raw = raw
+            sortedCache.sorted = sortWorkspacesBySessions(raw)
+          }
+          return sortedCache.sorted
+        }
+        const useSortedWorkspaces = selector => selector(React.useSyncExternalStore(subscribeSortedWorkspaces, getSortedWorkspaces))
+
+        if (typeof ctx.slots.entries === 'function' && typeof ctx.slots.subscribe === 'function') {
+          const HERO = 'conversation.hero.workspace'
+          const HERO_FLOW = `${HERO}.directoryFlow`
+          const injectCache = new WeakMap()
+          const hookCache = new WeakMap()
+          const observableHook = source => {
+            let hook = hookCache.get(source)
+            if (!hook) {
+              const subscribe = fn => source.subscribe(fn)
+              const getSnapshot = () => source.getSnapshot()
+              hook = selector => selector(React.useSyncExternalStore(subscribe, getSnapshot))
+              hookCache.set(source, hook)
+            }
+            return hook
+          }
+          const EMPTY_INJECT = { plain: {}, hookProps: {} }
+          const resolveInject = entry => {
+            if (!entry) return EMPTY_INJECT
+            let cached = injectCache.get(entry)
+            if (!cached) {
+              const { hooks, ...plain } = (typeof entry.inject === 'function' ? entry.inject?.() : entry.inject) ?? {}
+              const hookProps = {}
+              for (const [key, source] of Object.entries(hooks ?? {})) {
+                if (key && typeof source?.subscribe === 'function' && typeof source.getSnapshot === 'function') {
+                  hookProps[`use${key[0].toUpperCase()}${key.slice(1)}`] = observableHook(source)
+                }
+              }
+              cached = { plain, hookProps }
+              injectCache.set(entry, cached)
+            }
+            return cached
+          }
+          const useBoundT = ns => {
+            const localeSnap = useSource(ctx.locale)
+            return React.useMemo(() => (ns ? ctx.locale.bind(ns) : null), [ns, localeSnap?.revision, localeSnap?.active])
+          }
+          const heroFlowSource = {
+            getSnapshot: () => ctx.slots.entries(HERO_FLOW).length > 0,
+            subscribe: fn => ctx.slots.subscribe(HERO_FLOW, fn),
+          }
+          const useHeroFlowFallback = observableHook(heroFlowSource)
+          const createWorkspaceFallback = input => ctx.workspaces.create(input)
+          const getVersionOf = slotKey => ctx.slots.getVersion?.(slotKey) ?? 0
+          const flowSubscribers = new Map()
+          const subscribeFlow = slotKey => {
+            let fn = flowSubscribers.get(slotKey)
+            if (!fn) {
+              fn = listener => ctx.slots.subscribe(slotKey, listener)
+              flowSubscribers.set(slotKey, fn)
+            }
+            return fn
+          }
+          function DirectoryFlowOutlet({ slotKey, owner }) {
+            React.useSyncExternalStore(subscribeFlow(slotKey), () => getVersionOf(slotKey))
+            const entry = (typeof ctx.slots.entriesOfSlot === 'function' ? ctx.slots.entriesOfSlot(slotKey) : ctx.slots.entries(slotKey))[0]
+            const { plain: flowPlain, hookProps: flowHooks } = resolveInject(entry)
+            const flowT = useBoundT(typeof entry?.locale === 'string' ? entry.locale : null)
+            if (!entry?.component) return null
+            const FlowComp = entry.component
+            return h(FlowComp, { ...flowPlain, ...flowHooks, ...(flowT ? { t: flowT } : {}), ...owner })
+          }
+          const renderHeroChildSlot = (slotKey, owner) => h(DirectoryFlowOutlet, { slotKey, owner })
+          let base = null
+          function SortedWorkspacePicker(props) {
+            const current = base
+            const { plain: basePlain, hookProps } = resolveInject(current)
+            const baseLocale = typeof current?.locale === 'string' ? current.locale : null
+            const boundT = useBoundT(baseLocale)
+            if (!current?.component) return null
+            const BaseComp = current.component
+            const baseHookProps = { useDirectoryFlow: useHeroFlowFallback, ...hookProps }
+            return h(BaseComp, {
+              ...props,
+              createWorkspace: createWorkspaceFallback,
+              ...basePlain,
+              ...baseHookProps,
+              t: boundT ?? props.t,
+              useWorkspaces: useSortedWorkspaces,
+              renderSlot: renderHeroChildSlot,
+            })
+          }
+          ctx.slots.inject(HERO, () => {
+            let dispose = null
+            const sync = () => {
+              const next = ctx.slots.entries(HERO).find(entry => entry.component !== SortedWorkspacePicker) ?? null
+              if (next === base) return
+              dispose?.()
+              dispose = null
+              base = next
+              if (!base) return
+              dispose = ctx.slots.register({ name: HERO, priority: -10 }, SortedWorkspacePicker)
+            }
+            const unsubscribe = ctx.slots.subscribe(HERO, sync)
+            sync()
+            return () => {
+              unsubscribe?.()
+              dispose?.()
+              dispose = null
+              base = null
+            }
+          })
+        }
       },
-      _internal: { EN, ZH },
+      _internal: { EN, ZH, sortWorkspacesBySessions },
     }
   },
 })
