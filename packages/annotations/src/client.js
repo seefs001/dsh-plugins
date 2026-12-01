@@ -59,6 +59,14 @@ window.__ModuleLoader__.load({
         notFound: 'Target is not in the loaded view',
         toolbarLabel: 'Annotations ({n})',
         saveFailed: 'Could not save annotation',
+        annotateShortcut: 'Annotate ({keys})',
+        enterHint: 'Enter to save · Shift+Enter for a new line',
+        removed: 'Annotation deleted',
+        clearedMany: '{n} annotations cleared',
+        undo: 'Undo',
+        undoFailed: 'Could not restore annotations',
+        back: '↩ Return',
+        backHint: 'Return to where you were (Esc)',
       },
       zh: {
         quoteAdd: '引用文本',
@@ -96,6 +104,14 @@ window.__ModuleLoader__.load({
         notFound: '原文不在当前已加载视图中',
         toolbarLabel: '标注 ({n})',
         saveFailed: '保存标注失败',
+        annotateShortcut: '标注（{keys}）',
+        enterHint: 'Enter 保存 · Shift+Enter 换行',
+        removed: '已删除标注',
+        clearedMany: '已清空 {n} 条标注',
+        undo: '撤销',
+        undoFailed: '无法恢复标注',
+        back: '↩ 回到刚才',
+        backHint: '回到跳转前的位置（Esc）',
       },
     }
 
@@ -116,6 +132,10 @@ window.__ModuleLoader__.load({
 .dann-textarea:focus{border-color:var(--dsw-alias-state-business-primary)}
 .dann-pop-err{color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12);overflow-wrap:anywhere}
 .dann-pop-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:2px}
+.dann-pop-hint{margin:-2px 0 0;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}
+.dann-return{position:fixed;z-index:40;display:inline-flex;align-items:center;height:28px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;box-shadow:var(--dsw-elevation-prominent);cursor:pointer}
+@media (hover:hover){.dann-return:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.dann-return:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .dann-intent-group{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-module-platform,var(--dsw-alias-bg-base))}
 .dann-intent-pill{height:22px;padding:0 7px;border:none;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);cursor:pointer;transition:background-color .12s,color .12s}
 .dann-intent-pill:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
@@ -418,13 +438,61 @@ window.__ModuleLoader__.load({
       if (flashedEl) { flashedEl.removeAttribute('data-dann-flash'); flashedEl = null }
     }
 
-    function jumpToMessageAnchor(anchor) {
+    const RETURN_MS = 8000
+    const RETURN_SLOP = 48
+    let returnPill = null
+    function dismissReturn() {
+      if (returnPill === null) return
+      const pill = returnPill
+      returnPill = null
+      clearTimeout(pill.timer)
+      pill.scroller.removeEventListener('scroll', pill.onScroll)
+      removeEventListener('keydown', pill.onKey)
+      pill.el.remove()
+    }
+    function showReturn(scroller, top, labels) {
+      dismissReturn()
+      if (!labels || Math.abs(scroller.scrollTop - top) < RETURN_SLOP) return
+      const box = scroller.getBoundingClientRect()
+      const el = document.createElement('button')
+      el.type = 'button'
+      el.className = 'dann-return'
+      el.setAttribute('data-dann-ui', '')
+      el.textContent = labels.text
+      el.title = labels.hint
+      el.style.top = `${Math.max(8, box.top + 12)}px`
+      el.style.right = `${Math.max(8, innerWidth - box.right + 16)}px`
+      const back = () => {
+        dismissReturn()
+        if (scroller.isConnected) scroller.scrollTop = top
+      }
+      const pill = {
+        el,
+        scroller,
+        timer: setTimeout(dismissReturn, RETURN_MS),
+        onScroll: () => { if (Math.abs(scroller.scrollTop - top) < RETURN_SLOP) dismissReturn() },
+        onKey: event => {
+          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return
+          event.preventDefault()
+          back()
+        },
+      }
+      el.addEventListener('click', back)
+      scroller.addEventListener('scroll', pill.onScroll, { passive: true })
+      addEventListener('keydown', pill.onKey)
+      document.body.appendChild(el)
+      returnPill = pill
+    }
+
+    function jumpToMessageAnchor(anchor, labels) {
       clearJumpHighlight()
       const found = locateAnchorRange(anchor)
       if (!found) return false
+      const top = found.root.scrollTop
       revealAncestors(found.range.startContainer, found.root)
       const block = scrollRangeIntoView(found.range, found.root)
       if (!block) return false
+      showReturn(found.root, top, labels)
       if (globalThis.Highlight && globalThis.CSS?.highlights) {
         CSS.highlights.set(HL_JUMP, new Highlight(found.range))
       }
@@ -706,16 +774,27 @@ window.__ModuleLoader__.load({
       return { get, load, operate, subscribe, connect }
     }
 
+    const MAX_COMPOSER_DRAFTS = 32
+    const ANNOTATE_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '') ? '⌘⇧A' : 'Ctrl+Shift+A'
     function createUiBus() {
       let draft = null
       let revealSeq = 0
       let revealTarget = null
       const listeners = new Set()
+      const notes = new Map()
       const emit = () => { for (const fn of listeners) fn() }
       return {
         get: () => draft,
         getReveal: () => revealSeq,
         getRevealTarget: () => revealTarget,
+        getDraft: key => notes.get(key),
+        saveDraft: (key, text) => {
+          notes.delete(key)
+          notes.set(key, text)
+          if (notes.size > MAX_COMPOSER_DRAFTS) notes.delete(notes.keys().next().value)
+        },
+        dropDraft: key => { notes.delete(key) },
+        clearDrafts: () => { notes.clear() },
         subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) },
         open: next => { draft = next; emit() },
         close: () => { if (draft !== null) { draft = null; emit() } },
@@ -747,6 +826,8 @@ window.__ModuleLoader__.load({
           styleEl?.remove()
           styleEl = null
           clearChatHighlights()
+          dismissReturn()
+          uiBus.clearDrafts()
         }, 'annotations: styles')
 
         const useStyleEffect = React.useLayoutEffect ?? React.useEffect
@@ -786,6 +867,22 @@ window.__ModuleLoader__.load({
           return false
         }
 
+        const removeWithUndo = (sessionId, items, payload) => store.operate(payload).then(() => {
+          const menus = ctx.get?.('contextMenus')
+          if (typeof menus?.notify !== 'function' || items.length === 0) return
+          const t = bindT()
+          menus.notify(items.length > 1 ? t('clearedMany', { n: items.length }) : t('removed'), true, {
+            label: t('undo'),
+            failureLabel: t('undoFailed'),
+            run: async () => {
+              for (const item of items) {
+                await store.operate({ sessionId, action: 'add', anchor: item.anchor, note: item.note, intent: item.intent })
+              }
+            },
+          })
+        })
+        const removeItemWithUndo = (sessionId, item) => removeWithUndo(sessionId, [item], { sessionId, action: 'remove', id: item.id })
+
         const openDiffTarget = (sessionId, anchor) => {
           const forge = ctx.get('forgeChanges')
           if (!forge || anchor.kind !== 'git-diff') return false
@@ -803,7 +900,10 @@ window.__ModuleLoader__.load({
         function AnnotationComposer({ request, onClose, Portal }) {
           useStyleEffect(ensureStyles, [])
           const t = useLocaleT()
-          const [note, setNote] = React.useState(request.initialNote ?? '')
+          const draftKey = `${request.sessionId}:${request.itemId ? `id:${request.itemId}` : JSON.stringify(request.anchor)}`
+          const [note, setNote] = React.useState(() => uiBus.getDraft(draftKey) ?? request.initialNote ?? '')
+          const noteRef = React.useRef(note)
+          noteRef.current = note
           const [intent, setIntent] = React.useState(request.initialIntent ?? (
             request.anchor.kind === 'git-diff' ? 'fix' : 'note'
           ))
@@ -818,14 +918,20 @@ window.__ModuleLoader__.load({
 
           React.useEffect(() => {
             if (typeof document === 'undefined') return undefined
+            const dismiss = () => {
+              const value = noteRef.current
+              if (value.trim() && value !== (request.initialNote ?? '')) uiBus.saveDraft(draftKey, value)
+              else uiBus.dropDraft(draftKey)
+              onClose()
+            }
             const onKey = event => {
               if (event.key === 'Escape') {
                 event.preventDefault()
-                onClose()
+                dismiss()
               }
             }
             const onPointer = event => {
-              if (popRef.current && !popRef.current.contains(event.target)) onClose()
+              if (popRef.current && !popRef.current.contains(event.target)) dismiss()
             }
             document.addEventListener('keydown', onKey)
             document.addEventListener('pointerdown', onPointer)
@@ -833,7 +939,12 @@ window.__ModuleLoader__.load({
               document.removeEventListener('keydown', onKey)
               document.removeEventListener('pointerdown', onPointer)
             }
-          }, [onClose])
+          }, [onClose, draftKey])
+
+          const discard = () => {
+            uiBus.dropDraft(draftKey)
+            onClose()
+          }
 
           const submit = async () => {
             const clean = note.trim()
@@ -846,6 +957,7 @@ window.__ModuleLoader__.load({
               } else {
                 await store.operate({ sessionId: request.sessionId, action: 'add', anchor: request.anchor, note: clean, intent })
               }
+              uiBus.dropDraft(draftKey)
               onClose()
             } catch (error) {
               setErr(error?.message || t('saveFailed'))
@@ -857,7 +969,8 @@ window.__ModuleLoader__.load({
             if (!request.itemId || busy) return
             setBusy(true)
             try {
-              await store.operate({ sessionId: request.sessionId, action: 'remove', id: request.itemId })
+              await removeWithUndo(request.sessionId, [{ anchor: request.anchor, note: request.initialNote ?? note, intent: request.initialIntent ?? intent }], { sessionId: request.sessionId, action: 'remove', id: request.itemId })
+              uiBus.dropDraft(draftKey)
               onClose()
             } catch (error) {
               setErr(error?.message || t('saveFailed'))
@@ -884,7 +997,7 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               className: 'dann-icon-btn',
-              onClick: onClose,
+              onClick: discard,
               'aria-label': t('close'),
             }, h(IconClose, { size: 14 }))),
           h('textarea', {
@@ -893,6 +1006,7 @@ window.__ModuleLoader__.load({
             value: note,
             placeholder: t('notePlaceholder'),
             'aria-label': t('noteLabel'),
+            'aria-describedby': 'dann-enter-hint',
             disabled: busy,
             onChange: event => setNote(event.target.value),
             onKeyDown: event => {
@@ -902,6 +1016,7 @@ window.__ModuleLoader__.load({
               }
             },
           }),
+          h('p', { id: 'dann-enter-hint', className: 'dann-pop-hint' }, t('enterHint')),
           err ? h('div', { className: 'dann-pop-err', role: 'alert' }, err) : null,
           h('div', { className: 'dann-pop-foot' },
             h('div', { className: 'dann-intent-group', role: 'group' },
@@ -925,7 +1040,7 @@ window.__ModuleLoader__.load({
                     onClick: () => void removeItem(),
                   }, h(IconTrash, { size: 14 })))
                 : null,
-              h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: onClose }, t('cancel')),
+              h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: discard }, t('cancel')),
               h(Button, { size: 'sm', variant: 'primary', disabled: busy || !note.trim(), onClick: () => void submit() },
                 request.mode === 'edit' ? t('save') : t('add')))))
 
@@ -968,6 +1083,17 @@ window.__ModuleLoader__.load({
             })
           }
 
+          const sideChat = typeof window !== 'undefined' && sessionId ? window.__DSH_SIDE_CHAT__ : null
+          const canAsk = Boolean(sideChat?.canAsk?.(sessionId))
+          const onAsk = () => {
+            const text = readText()
+            if (text) {
+              sideChat.ask(text)
+              clearSelection()
+            }
+            dismiss()
+          }
+
           return h('div', { className: 'dann-selbar', 'data-dann-ui': '', role: 'toolbar' },
             h('button', {
               type: 'button',
@@ -982,9 +1108,19 @@ window.__ModuleLoader__.load({
               className: 'dann-selbtn',
               'data-accent': 'true',
               'aria-label': t('annotate'),
+              'aria-keyshortcuts': 'Meta+Shift+A Control+Shift+A',
+              title: t('annotateShortcut', { keys: ANNOTATE_KEYS }),
               onPointerDown: event => { event.preventDefault() },
               onClick: onAnnotate,
-            }, h(IconPin, { size: 13 }), t('annotate')))
+            }, h(IconPin, { size: 13 }), t('annotate')),
+            canAsk ? h('span', { className: 'dann-seldiv', 'aria-hidden': true }) : null,
+            canAsk ? h('button', {
+              type: 'button',
+              className: 'dann-selbtn',
+              'aria-label': sideChat.label(),
+              onPointerDown: event => { event.preventDefault() },
+              onClick: onAsk,
+            }, sideChat.label()) : null)
         }
 
         function InputDock({ sessionId, session, inputState, inputActions, useSession, useDocumentPortal }) {
@@ -1205,7 +1341,7 @@ window.__ModuleLoader__.load({
               if (!openDiffTarget(sessionId, item.anchor)) reportNotFound()
               return
             }
-            if (!jumpToMessageAnchor(item.anchor)) reportNotFound()
+            if (!jumpToMessageAnchor(item.anchor, { text: t('back'), hint: t('backHint') })) reportNotFound()
           }
 
           const openEdit = item => {
@@ -1287,7 +1423,7 @@ window.__ModuleLoader__.load({
                   onClick: () => {
                     overCardRef.current = false
                     updateHoverCard(null)
-                    void store.operate({ sessionId, action: 'remove', id: liveHovered.id })
+                    void removeItemWithUndo(sessionId, liveHovered)
                   },
                 }, h(IconTrash, { size: 13 })))))
             : null
@@ -1333,7 +1469,7 @@ window.__ModuleLoader__.load({
                           className: 'dann-icon-btn',
                           'data-danger': 'true',
                           'aria-label': t('remove'),
-                          onClick: () => void store.operate({ sessionId, action: 'remove', id: single.id }),
+                          onClick: () => void removeItemWithUndo(sessionId, single),
                         }, h(IconClose, { size: 14 })))))
                   : h(React.Fragment, null,
                     h('div', { className: 'dann-dock-bar' },
@@ -1392,14 +1528,14 @@ window.__ModuleLoader__.load({
                                   className: 'dann-icon-btn',
                                   'data-danger': 'true',
                                   'aria-label': t('remove'),
-                                  onClick: () => void store.operate({ sessionId, action: 'remove', id: item.id }),
+                                  onClick: () => void removeItemWithUndo(sessionId, item),
                                 }, h(IconTrash, { size: 14 }))))))),
                         h('div', { className: 'dann-drawer-foot' },
                           h(Button, {
                             size: 'sm',
                             variant: 'ghost',
                             disabled: snap.saving,
-                            onClick: () => void store.operate({ sessionId, action: 'clear', scope: 'draft' }),
+                            onClick: () => void removeWithUndo(sessionId, drafts, { sessionId, action: 'clear', scope: 'draft' }),
                           }, t('dockClear'))))
                       : null),
                 notice ? h('div', { className: 'dann-notice', role: 'status' }, notice) : null)))
@@ -1484,7 +1620,7 @@ window.__ModuleLoader__.load({
                     className: 'dann-icon-btn',
                     'data-danger': 'true',
                     'aria-label': t('remove'),
-                    onClick: () => void store.operate({ sessionId: target.sessionId, action: 'remove', id: item.id }),
+                    onClick: () => void removeItemWithUndo(target.sessionId, item),
                   }, h(IconTrash, { size: 14 }))))),
             h('div', { className: 'dann-forge-note' }, item.note))
         }
