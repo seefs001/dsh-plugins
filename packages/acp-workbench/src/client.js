@@ -1744,6 +1744,18 @@ button.aw-child-trigger:focus-visible{outline:none}
         entries.push({ id: '__model', label: t('model'), category: 'model', kind: 'select', value: session.models.currentModelId ?? '',
           options: session.models.availableModels.map(model => ({ value: model.modelId, label: model.name ?? model.modelId })), op: value => ({ modelId: value }) })
       }
+      if (!entries.some(entry => entry.id === 'context')) {
+        const modelId = session.configOptions?.find(o => o?.category === 'model' && o.type !== 'boolean')?.currentValue ?? session.models?.currentModelId
+        const meta = modelId ? session.models?.availableModels?.find(m => m?.modelId === modelId)?._meta : null
+        const fmt = n => !Number.isSafeInteger(n) || n <= 0 ? '' : n >= 1e6 && n % 1e6 === 0 ? `${n / 1e6}m` : n >= 1e6 && n % 1e5 === 0 ? `${Math.floor(n / 1e6)}.${(n % 1e6) / 1e5}m` : n % 1e3 === 0 ? `${n / 1e3}k` : ''
+        const sizes = Array.isArray(meta?.contextWindows) ? [...new Set(meta.contextWindows.filter(n => fmt(n)))].toSorted((a, b) => a - b) : []
+        if (sizes.length > 1) {
+          const options = sizes.map(n => { const v = fmt(n); return { value: v, label: v.toUpperCase(), description: '' } })
+          const live = fmt(meta.contextWindow) || fmt(meta.totalContextTokens)
+          const value = options.some(o => o.value === live) ? live : options[0].value
+          entries.push({ id: 'context', label: t('context'), description: '', category: 'model_config', kind: 'select', value, options, op: val => ({ configId: 'context', value: val }) })
+        }
+      }
       return entries
     }
 

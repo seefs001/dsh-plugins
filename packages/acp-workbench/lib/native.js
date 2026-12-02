@@ -11,8 +11,10 @@ import {
   BYPASS_MODE_ID,
   advertisedModes,
   cleanLabel,
+  contextOptionFromMeta,
   extractLegacyOverrides,
   isBypassModeId,
+  liveContextValueFromMeta,
   modelConfigOptions,
   modelContextWindow,
   modelDetails,
@@ -26,7 +28,7 @@ import {
   withBypassMode,
 } from './models.js'
 import { allocateSubagentName, extractToolImages, hasToolInput, isToolTerminal, makeCallId, mapPlanTodos, mapToolCall, mapToolResult } from './native-tools.js'
-import { acpToolNameOf, booleanSelectValues, compactContextPolicy, isInteractivePermission, normalizeContextPolicy, resolveAdapter } from './adapters.js'
+import { acpToolNameOf, booleanSelectValues, compactContextPolicy, isGrokBuildProtocol, isInteractivePermission, normalizeContextPolicy, resolveAdapter } from './adapters.js'
 
 const MAX_FILE_LINK_BUFFER = 2048
 
@@ -1319,13 +1321,15 @@ class AcpTurn {
     signal.throwIfAborted()
     const policy = this.native.contextPolicyFor(this.provider)
     if (!this.native.manager.runtimes.has(this.session.id)) {
+      const prefs = this.native.preferencesOf(this.session.native?.sessionId, this.session.native?.route, this.session, this.model)
       const initialConfigOptions = this.native.initialConfigOptionsFor(this.session, this.model, this.effort)
       const systemPromptAppend = policy.systemPromptAppend ? extractSystemPromptText(options.messages) : ''
       const connectOptions = {
         ...(initialConfigOptions.length ? { initialConfigOptions } : {}),
         ...(systemPromptAppend ? { systemPromptAppend } : {}),
+        yoloMode: prefs.mode === BYPASS_MODE_ID,
       }
-      await this.native.manager.connect(this.session, Object.keys(connectOptions).length ? connectOptions : undefined)
+      await this.native.manager.connect(this.session, connectOptions)
     }
     signal.throwIfAborted()
     await this.native.applyModel(this.session, this.model, this.effort)
@@ -2170,8 +2174,9 @@ export class NativeAcp {
       cursor = nextParent ?? (rootId && !seen.has(rootId) ? rootId : null)
     }
     const providerRecord = isRoute(route) ? this.manager.store.providers.get(route.slice(ACP_ROUTE_PREFIX.length)) : null
+    const targetModes = providerRecord?.advertised?.modes ?? this.adapterDefaultModes(providerRecord, binding)
     return {
-      mode: inheritedMode ?? providerDefaults.mode ?? (crossRouteBypass ? preferredBypassModeId(providerRecord?.advertised?.modes) : undefined),
+      mode: inheritedMode ?? providerDefaults.mode ?? (crossRouteBypass ? preferredBypassModeId(targetModes) : undefined),
       options: { ...providerDefaults.options, ...inheritedOptions },
     }
   }
@@ -2188,16 +2193,64 @@ export class NativeAcp {
     }
   }
 
+  adapterForRecord(providerRecord, session = null) {
+    return resolveAdapter({
+      providerId: session?.providerId ?? providerRecord?.id,
+      command: providerRecord?.command,
+      capabilities: session?.capabilities ?? providerRecord?.advertised?.capabilities,
+    })
+  }
+
+  adapterDefaultModes(providerRecord, session = null) {
+    return this.adapterForRecord(providerRecord, session)?.defaultModes ?? null
+  }
+
+  modesFor(providerRecord, binding = null, connected = true) {
+    if (connected && binding && (binding.configOptions?.length || binding.modes)) {
+      return advertisedModes({ modes: binding.modes, configOptions: binding.configOptions })
+    }
+    return providerRecord?.advertised?.modes ?? this.adapterDefaultModes(providerRecord, binding)
+  }
+
   wireModeFor(session, modeId) {
     if (!modeId) return undefined
     if (modeId !== BYPASS_MODE_ID) return modeId
     const provider = this.manager.store.providers.get(session.providerId)
-    const adapter = resolveAdapter({
-      providerId: session.providerId,
-      command: provider?.command,
-      capabilities: session.capabilities ?? provider?.advertised?.capabilities,
-    })
-    return underlyingModeForBypass(advertisedModes({ modes: session.modes, configOptions: session.configOptions }), adapter)
+    const adapter = this.adapterForRecord(provider, session)
+    const modes = advertisedModes({ modes: session.modes, configOptions: session.configOptions })
+      ?? provider?.advertised?.modes
+      ?? adapter?.defaultModes
+      ?? null
+    return underlyingModeForBypass(modes, adapter)
+  }
+
+  modeConfigurationFor(session, modeId) {
+    if (!session || !modeId) return null
+    const targetMode = this.wireModeFor(session, modeId)
+    const modeConfig = session.configOptions?.find(item => item?.category === 'mode' && item.type === 'select')
+    const modeChoices = (modeConfig?.options ?? []).flatMap(group => group.options ?? [group])
+    let modePatch = null
+    if (targetMode && modeConfig && modeChoices.some(item => item.value === targetMode) && modeConfig.currentValue !== targetMode) {
+      modePatch = { configId: modeConfig.id, value: targetMode }
+    } else if (targetMode && session.modes?.availableModes?.some(item => item.id === targetMode) && session.modes.currentModeId !== targetMode) {
+      modePatch = { modeId: targetMode }
+    }
+    const runtime = this.manager.runtimes.get(session.id)
+    const wantYolo = modeId === BYPASS_MODE_ID
+    const isGrokBuild = isGrokBuildProtocol(session.capabilities) || Boolean(session.agentMeta?.grokBuild)
+    const needsYolo = Boolean(
+      runtime
+      && isGrokBuild
+      && session.remoteId
+      && session.capabilities?.sessionCapabilities?.resume
+      && runtime.yoloMode !== wantYolo,
+    )
+    if (!modePatch && !needsYolo) return null
+    return {
+      sessionId: session.id,
+      ...modePatch,
+      ...(needsYolo ? { yoloMode: wantYolo } : {}),
+    }
   }
 
   autoApprove(session, params) {
@@ -2540,9 +2593,7 @@ export class NativeAcp {
     const modeOpt = session.configOptions?.find(item => item?.category === 'mode' && item.type === 'select')
     const rawMode = prefs.mode ?? latestRun?.mode ?? modeOpt?.currentValue ?? session.modes?.currentModeId ?? null
     const modeId = typeof rawMode === 'string' && rawMode.trim() ? rawMode.trim() : null
-    const rawModes = (session.configOptions?.length || session.modes)
-      ? advertisedModes({ modes: session.modes, configOptions: session.configOptions })
-      : providerRecord?.advertised?.modes ?? null
+    const rawModes = this.modesFor(providerRecord, session, true)
     const modeOptions = withBypassMode(rawModes)?.options ?? []
     const modeName = modeId ? (cleanLabel(modeOptions.find(item => item?.value === modeId)?.name) || modeId) : null
     return { model: resolvedModel, modelName, reasoningEffort, reasoningLabel, modeId, modeName }
@@ -2560,13 +2611,21 @@ export class NativeAcp {
       const connected = !!binding && !!runtime
       const liveModelOption = binding?.configOptions?.find(item => item?.category === 'model' && item.type !== 'boolean')
       const liveModelId = liveModelOption?.currentValue ?? binding?.models?.currentModelId ?? null
+      const liveModel = liveModelId
+        ? binding?.models?.availableModels?.find(item => item?.modelId === liveModelId) ?? null
+        : null
       const selectedFacts = selected.model && selected.model !== DEFAULT_MODEL
         ? modelDetails(providerRecord, selected.model)
         : liveModelId ? modelDetails(providerRecord, liveModelId === 'default' ? 'auto' : liveModelId) : null
       const liveMatches = connected && (selected.model === DEFAULT_MODEL || (selectedFacts && wireModelId(selectedFacts) === liveModelId))
       const options = liveMatches && binding.configOptions?.length
         ? modelConfigOptions(binding.configOptions)
-        : selectedFacts?.options ?? []
+        : [...(selectedFacts?.options ?? [])]
+      if (liveMatches && !options.some(item => item.id === 'context')) {
+        const contextOpt = contextOptionFromMeta(liveModel?._meta)
+          ?? selectedFacts?.options?.find(item => item.id === 'context')
+        if (contextOpt) options.unshift(contextOpt)
+      }
       const values = {}
       for (const option of options) {
         const preferred = coerceOptionValue(option, prefs.options?.[option.id])
@@ -2575,19 +2634,20 @@ export class NativeAcp {
           continue
         }
         const liveOpt = liveMatches ? binding.configOptions?.find(item => item?.id === option.id) : null
-        if (liveOpt?.currentValue !== undefined) values[option.id] = liveOpt.currentValue
-        else if (option.defaultValue !== undefined) values[option.id] = option.defaultValue
+        if (liveOpt?.currentValue !== undefined) {
+          values[option.id] = liveOpt.currentValue
+        } else if (option.id === 'context' && liveMatches) {
+          const liveCtx = coerceOptionValue(option, liveContextValueFromMeta(liveModel?._meta))
+          if (liveCtx !== undefined) values[option.id] = liveCtx
+          else if (option.defaultValue !== undefined) values[option.id] = option.defaultValue
+        } else if (option.defaultValue !== undefined) {
+          values[option.id] = option.defaultValue
+        }
       }
-      const rawModes = (connected && (binding.configOptions?.length || binding.modes))
-        ? advertisedModes({ modes: binding.modes, configOptions: binding.configOptions })
-        : providerRecord?.advertised?.modes ?? null
+      const rawModes = this.modesFor(providerRecord, binding, connected)
       const modes = withBypassMode(rawModes)
       const validMode = prefs.mode && modes?.options?.some(item => item.value === prefs.mode)
-      const adapter = resolveAdapter({
-        providerId: providerRecord?.id,
-        command: providerRecord?.command,
-        capabilities: binding?.capabilities ?? providerRecord?.advertised?.capabilities,
-      })
+      const adapter = this.adapterForRecord(providerRecord, binding)
       controls = {
         route: selected.provider,
         model: selected.model ?? DEFAULT_MODEL,
@@ -2784,16 +2844,18 @@ export class NativeAcp {
     const isModeConfig = op.configId !== undefined && session.configOptions?.find(item => item?.id === op.configId)?.category === 'mode'
     const requestedMode = op.modeId !== undefined ? op.modeId : isModeConfig ? op.value : undefined
     let forwarded = op
-    if (requestedMode === BYPASS_MODE_ID) {
-      const targetMode = this.wireModeFor(session, BYPASS_MODE_ID)
-      const modeConfig = session.configOptions?.find(item => item?.category === 'mode' && item.type === 'select')
-      const choices = (modeConfig?.options ?? []).flatMap(group => group.options ?? [group])
-      if (targetMode && modeConfig && choices.some(item => item.value === targetMode) && modeConfig.currentValue !== targetMode) {
-        forwarded = { sessionId: op.sessionId, configId: modeConfig.id, value: targetMode }
-      } else if (targetMode && session.modes?.availableModes?.some(item => item.id === targetMode) && session.modes.currentModeId !== targetMode) {
-        forwarded = { sessionId: op.sessionId, modeId: targetMode }
-      } else {
+    if (requestedMode !== undefined) {
+      const modeOp = this.modeConfigurationFor(session, requestedMode)
+      if (modeOp) {
+        forwarded = modeOp
+      } else if (requestedMode === BYPASS_MODE_ID) {
         forwarded = null
+      } else {
+        const modeConfig = session.configOptions?.find(item => item?.category === 'mode' && item.type === 'select')
+        const modeChoices = (modeConfig?.options ?? []).flatMap(group => group.options ?? [group])
+        const alreadyCurrent = (modeConfig && modeChoices.some(item => item.value === requestedMode) && modeConfig.currentValue === requestedMode)
+          || (session.modes?.availableModes?.some(item => item.id === requestedMode) && session.modes.currentModeId === requestedMode)
+        if (alreadyCurrent) forwarded = null
       }
     }
     const result = forwarded
@@ -2853,13 +2915,9 @@ export class NativeAcp {
 
     if (binding && !binding.archived && binding.state === 'idle' && this.manager.runtimes.has(binding.id)) {
       if (modeId !== undefined) {
-        const targetMode = this.wireModeFor(binding, prefs.mode)
-        const modeConfig = binding.configOptions?.find(item => item?.category === 'mode' && item.type === 'select')
-        const choices = (modeConfig?.options ?? []).flatMap(group => group.options ?? [group])
-        if (targetMode && modeConfig && choices.some(item => item.value === targetMode) && modeConfig.currentValue !== targetMode) {
-          await this.maintainConnection(dshSessionId, { configuration: { sessionId: binding.id, configId: modeConfig.id, value: targetMode } })
-        } else if (targetMode && binding.modes?.availableModes?.some(item => item.id === targetMode) && binding.modes.currentModeId !== targetMode) {
-          await this.maintainConnection(dshSessionId, { configuration: { sessionId: binding.id, modeId: targetMode } })
+        const modeOp = this.modeConfigurationFor(binding, prefs.mode)
+        if (modeOp) {
+          await this.maintainConnection(dshSessionId, { configuration: modeOp })
         }
       } else if (configId !== undefined) {
         const selected = agent?.model.current()
@@ -2870,9 +2928,21 @@ export class NativeAcp {
         const liveMatches = !selected || selected.model === DEFAULT_MODEL || (selectedFacts && wireModelId(selectedFacts) === liveModelId)
         if (liveMatches) {
           const liveOpt = binding.configOptions?.find(item => item?.id === configId)
-          const coerced = coerceOptionValue(liveOpt, value)
-          if (coerced !== undefined && liveOpt.currentValue !== coerced) {
-            await this.maintainConnection(dshSessionId, { configuration: { sessionId: binding.id, configId, value: coerced } })
+          if (liveOpt) {
+            const coerced = coerceOptionValue(liveOpt, value)
+            if (coerced !== undefined && liveOpt.currentValue !== coerced) {
+              await this.maintainConnection(dshSessionId, { configuration: { sessionId: binding.id, configId, value: coerced } })
+            }
+          } else if (configId === 'context') {
+            const liveModel = liveModelId
+              ? binding.models?.availableModels?.find(item => item?.modelId === liveModelId)
+              : null
+            const ctxOpt = contextOptionFromMeta(liveModel?._meta)
+            const coerced = coerceOptionValue(ctxOpt, value)
+            const currentContext = coerceOptionValue(ctxOpt, liveContextValueFromMeta(liveModel?._meta)) ?? ctxOpt?.defaultValue
+            if (coerced !== undefined && currentContext !== coerced) {
+              await this.maintainConnection(dshSessionId, { configuration: { sessionId: binding.id, configId: 'context', value: coerced } })
+            }
           }
         }
       }
@@ -2936,11 +3006,16 @@ export class NativeAcp {
           await this.manager.runtimes.get(session.id)?.shutdown
           signal.throwIfAborted()
           if (configuration) {
-            const configured = await this.manager.operate(configuration)
+            const configured = !configuration.action && typeof this.manager.configure === 'function'
+              ? await this.manager.configure(session, configuration)
+              : await this.manager.operate(configuration)
             signal.throwIfAborted()
             return configured
           }
-          if (!this.manager.runtimes.has(session.id)) await this.manager.connect(session)
+          if (!this.manager.runtimes.has(session.id)) {
+            const prefs = this.preferencesOf(sessionId, route, session, agent.model.current()?.model)
+            await this.manager.connect(session, { yoloMode: prefs.mode === BYPASS_MODE_ID })
+          }
           else if (session.state !== 'idle') throw new Error('The external connection is busy')
           signal.throwIfAborted()
         } finally {
@@ -3022,19 +3097,18 @@ export class NativeAcp {
         for (const update of selection.updates ?? []) entries.push({ configId: update.configId, value: update.value })
       } catch {}
     }
+    const adapter = this.adapterForRecord(provider, session)
     if (prefs.mode) {
-      const modeConfigId = provider.advertised?.modes?.configId ?? 'mode'
-      const adapter = resolveAdapter({
-        providerId: provider.id,
-        command: provider.command,
-        capabilities: session.capabilities ?? provider.advertised?.capabilities,
-      })
+      const fallbackModes = provider.advertised?.modes ?? adapter?.defaultModes ?? null
+      const modeConfigId = fallbackModes?.configId ?? 'mode'
       const wireMode = prefs.mode === BYPASS_MODE_ID
-        ? underlyingModeForBypass(provider.advertised?.modes, adapter)
+        ? underlyingModeForBypass(fallbackModes, adapter)
         : prefs.mode
       if (wireMode) entries.push({ configId: modeConfigId, value: wireMode })
     }
+    const skipSyntheticContext = isGrokBuildProtocol(session.capabilities) || Boolean(session.agentMeta?.grokBuild) || provider.id === 'grok-build'
     for (const [configId, rawValue] of Object.entries(mergedOptions)) {
+      if (configId === 'context' && skipSyntheticContext) continue
       const advertisedOpt = facts?.options?.find(item => item.id === configId)
       const value = advertisedOpt ? coerceOptionValue(advertisedOpt, rawValue) : rawValue
       if (value !== undefined) entries.push({ configId, value })
@@ -3050,13 +3124,11 @@ export class NativeAcp {
     const mergedOptions = { ...legacy.options, ...prefs.options }
 
     if (prefs.mode) {
-      const targetMode = this.wireModeFor(session, prefs.mode)
-      const modeConfig = session.configOptions?.find(item => item?.category === 'mode' && item.type === 'select')
-      const modeChoices = (modeConfig?.options ?? []).flatMap(group => group.options ?? [group])
-      if (targetMode && modeConfig && modeChoices.some(item => item.value === targetMode) && modeConfig.currentValue !== targetMode) {
-        await this.manager.configure(session, { configId: modeConfig.id, value: targetMode })
-      } else if (targetMode && session.modes?.availableModes?.some(item => item.id === targetMode) && session.modes.currentModeId !== targetMode) {
-        await this.manager.configure(session, { modeId: targetMode })
+      const modeOp = this.modeConfigurationFor(session, prefs.mode)
+      if (modeOp) {
+        const wireOp = { ...modeOp }
+        delete wireOp.sessionId
+        await this.manager.configure(session, wireOp)
       }
     }
 
@@ -3089,7 +3161,22 @@ export class NativeAcp {
 
     for (const [configId, rawValue] of Object.entries(mergedOptions)) {
       const liveOpt = session.configOptions?.find(item => item?.id === configId && item.category !== 'model' && item.category !== 'mode' && item.category !== 'thought_level')
-      if (!liveOpt) continue
+      if (!liveOpt) {
+        if (configId === 'context') {
+          const liveModelId = session.configOptions?.find(item => item?.category === 'model' && item.type !== 'boolean')?.currentValue
+            ?? session.models?.currentModelId
+          const liveModel = liveModelId
+            ? session.models?.availableModels?.find(item => item?.modelId === liveModelId)
+            : null
+          const ctxOpt = contextOptionFromMeta(liveModel?._meta)
+          const coerced = coerceOptionValue(ctxOpt, rawValue)
+          const currentContext = coerceOptionValue(ctxOpt, liveContextValueFromMeta(liveModel?._meta)) ?? ctxOpt?.defaultValue
+          if (coerced !== undefined && currentContext !== coerced) {
+            await this.manager.configure(session, { configId: 'context', value: coerced })
+          }
+        }
+        continue
+      }
       const coerced = coerceOptionValue(liveOpt, rawValue)
       if (coerced === undefined) continue
       if (liveOpt.type === 'boolean') {

@@ -58,6 +58,14 @@ const ADAPTERS = {
     compactMcpBridge: true,
     nativeInstructionFiles: ['AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md'],
     bypassModeOrder: ['default', 'auto'],
+    defaultModes: {
+      currentModeId: 'default',
+      options: [
+        { value: 'default', name: 'Agent' },
+        { value: 'plan', name: 'Plan' },
+        { value: 'ask', name: 'Ask' },
+      ],
+    },
   },
   antigravity: {
     id: 'antigravity',

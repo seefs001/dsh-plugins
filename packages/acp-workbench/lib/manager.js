@@ -5,7 +5,7 @@ import { basename, isAbsolute } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { AcpConnection, RpcError } from './transport.js'
 import { WorkbenchStore } from './store.js'
-import { advertisedModels, advertisedModes, inputModalities, modelContextWindow, modelDetails, resolveInitialConfigOptions, resolveModeId } from './models.js'
+import { advertisedModels, advertisedModes, inputModalities, modelContextWindow, modelDetails, parseContextSize, resolveInitialConfigOptions, resolveModeId } from './models.js'
 import { acpToolNameOf, compactContextPolicy, extractAgentMeta, extractToolStartInput, isGrokBuildProtocol, resolveAdapter } from './adapters.js'
 import { contextWindow, promptResultUsage, rateLimitInfo } from './usage.js'
 import { decodeByteText } from './native-tools.js'
@@ -1439,7 +1439,7 @@ export class Workbench {
 
   isCurrent(session, runtime) { return !this.closed && this.runtimes.get(session.id) === runtime && !runtime.closing }
 
-  async connect(session, { initialConfigOptions, systemPromptAppend, additionalDirectories } = {}) {
+  async connect(session, { initialConfigOptions, systemPromptAppend, additionalDirectories, yoloMode } = {}) {
     if (this.closed) throw new Error('ACP Workbench is unloading')
     this.store.assertWritable()
     if (session.native?.retired) throw new Error('This external context was retired; its history is read-only')
@@ -1505,7 +1505,7 @@ export class Workbench {
       const localHistory = session.native && !captureImport && (session.historyLoaded || session.native.runs.some(run => run.state === 'completed'))
       const method = !session.remoteId ? 'session/new' : canResume && (localHistory || !canLoad) ? 'session/resume' : 'session/load'
       const normalizedInitialConfig = resolveInitialConfigOptions(initialConfigOptions, {
-        modes: provider.advertised?.modes,
+        modes: provider.advertised?.modes ?? runtime.adapter?.defaultModes,
         adapter: runtime.adapter,
         provider,
       })
@@ -1536,10 +1536,18 @@ export class Workbench {
       const useAntigravityAppend = Boolean(
         combinedAppend && session.capabilities._meta?.antigravity?.systemPrompt?.append === true,
       )
+      const isGrokBuild = isGrokBuildProtocol(info)
       const useGrokRulesAppend = Boolean(
-        !useAntigravityAppend && combinedAppend && isGrokBuildProtocol(info),
+        !useAntigravityAppend && combinedAppend && isGrokBuild,
       )
       const useSystemPromptAppend = useAntigravityAppend || useGrokRulesAppend
+      const grokMeta = isGrokBuild
+        ? {
+            ...(useGrokRulesAppend ? { rules: combinedAppend } : {}),
+            ...(typeof yoloMode === 'boolean' ? { yoloMode } : {}),
+          }
+        : null
+      const hasGrokMeta = Boolean(grokMeta && Object.keys(grokMeta).length > 0)
       const injectedMcp = typeof this.mcpServersFor === 'function' ? (this.mcpServersFor(session, runtime.adapter) ?? []) : []
       const baseParams = { cwd: session.cwd, mcpServers: injectedMcp, ...(session.remoteId ? { sessionId: session.remoteId } : {}) }
       const plainBaseParams = injectedMcp.length ? { ...baseParams, mcpServers: [] } : baseParams
@@ -1548,12 +1556,12 @@ export class Workbench {
         ...(useInitialConfig ? { configOptions: normalizedInitialConfig } : {}),
         ...(validExtraDirs.length ? { additionalDirectories: validExtraDirs } : {}),
         ...(useAntigravityAppend
-          ? { _meta: { antigravity: { systemPrompt: { append: combinedAppend } } } }
-          : useGrokRulesAppend
-            ? { _meta: { rules: combinedAppend } }
+          ? { _meta: { antigravity: { systemPrompt: { append: combinedAppend } }, ...(hasGrokMeta ? grokMeta : {}) } }
+          : hasGrokMeta
+            ? { _meta: grokMeta }
             : {}),
       })
-      const hasExtensions = useInitialConfig || validExtraDirs.length > 0 || useSystemPromptAppend
+      const hasExtensions = useInitialConfig || validExtraDirs.length > 0 || useSystemPromptAppend || hasGrokMeta
       const params = hasExtensions ? withExtensions(baseParams) : baseParams
       const from = session.eventSeq + 1
       let extensionsAccepted = hasExtensions
@@ -1585,6 +1593,8 @@ export class Workbench {
         result = await openSession(plainParams, plainBaseParams)
       }
       if (!this.isCurrent(session, runtime)) throw new Error('Connection was canceled during startup')
+      runtime.acceptedMcp = acceptedMcp
+      runtime.yoloMode = Boolean(extensionsAccepted && isGrokBuild && yoloMode === true)
       session.injectedMcp = acceptedMcp.map(entry => ({
         name: entry.name,
         transport: entry.type === 'http' ? 'http' : 'stdio',
@@ -2184,12 +2194,15 @@ export class Workbench {
         const liveModel = activeModelId
           ? session.models?.availableModels?.find(m => m?.modelId === activeModelId)
           : null
-        const liveSize = Number.isFinite(liveModel?._meta?.totalContextTokens) && liveModel._meta.totalContextTokens > 0
+        const liveOverride = Number.isFinite(liveModel?._meta?.contextWindow) && liveModel._meta.contextWindow > 0
+          ? liveModel._meta.contextWindow
+          : undefined
+        const liveDefault = Number.isFinite(liveModel?._meta?.totalContextTokens) && liveModel._meta.totalContextTokens > 0
           ? liveModel._meta.totalContextTokens
           : undefined
-        const size = modelContextWindow(details, ctxOpt ? { context: ctxOpt } : undefined)
-          ?? liveSize
-          ?? session.lastContext?.window?.size
+        const size = ctxOpt
+          ? (modelContextWindow(details, { context: ctxOpt }) ?? liveOverride ?? liveDefault ?? session.lastContext?.window?.size)
+          : (liveOverride ?? modelContextWindow(details) ?? liveDefault ?? session.lastContext?.window?.size)
         if (Number.isFinite(size) && size > 0) {
           session.lastContext = {
             remoteId: session.remoteId,
@@ -2293,12 +2306,20 @@ export class Workbench {
   }
 
   async configure(session, op, { chosen = false } = {}) {
+    if (this.closed) throw new Error('ACP Workbench is unloading')
     const runtime = this.requireIdle(session)
     const provider = this.store.providers.get(session.providerId)
     const adapter = runtime.adapter ?? resolveAdapter({ providerId: session.providerId, command: provider?.command })
     const modeOption = session.configOptions?.find(o => o?.category === 'mode' && o.type === 'select')
     const modeOptionChoices = modeOption?.options?.flatMap(o => o.options ?? [o]) ?? []
-    let method, params, fallbackConfigParams = null
+    const isGrokBuild = isGrokBuildProtocol(session.capabilities) || Boolean(session.agentMeta?.grokBuild)
+    const needsYoloSync = typeof op.yoloMode === 'boolean'
+      && isGrokBuild
+      && Boolean(session.remoteId)
+      && Boolean(session.capabilities?.sessionCapabilities?.resume)
+      && runtime.yoloMode !== op.yoloMode
+    let method = null, params = null, fallbackConfigParams = null, contextTargetSize = null
+    let isModelConfigSwitch = false
     if (op.modeId !== undefined) {
       const directMode = session.modes?.availableModes?.some(m => m.id === op.modeId)
       if (directMode) {
@@ -2326,53 +2347,112 @@ export class Workbench {
       }
     } else if (op.configId !== undefined) {
       const option = session.configOptions?.find(o => o.id === op.configId) ?? (op.configId === 'mode' ? modeOption : undefined)
-      const choices = option?.options?.flatMap(o => o.options ?? [o]) ?? []
-      const targetValue = option?.category === 'mode' && option.type === 'select' && typeof op.value === 'string'
-        ? resolveModeId(op.value, choices, adapter, provider)
-        : op.value
-      const valid = option && (option.type === 'boolean' ? typeof targetValue === 'boolean'
-        : chosen && option.category === 'model' ? typeof targetValue === 'string' && targetValue.length > 0 : choices.some(o => o.value === targetValue))
-      if (!valid) throw new Error('Unknown configuration option or value')
-      method = 'session/set_config_option'
-      params = { configId: option.id, value: targetValue }
-    } else {
+      if (!option && op.configId === 'context') {
+        const activeModelId = session.configOptions?.find(o => o?.category === 'model' && o.type !== 'boolean')?.currentValue
+          ?? session.models?.currentModelId
+        const liveModel = activeModelId
+          ? session.models?.availableModels?.find(m => m?.modelId === activeModelId)
+          : null
+        const targetSize = parseContextSize(op.value)
+        if (!activeModelId || !targetSize || !Array.isArray(liveModel?._meta?.contextWindows) || !liveModel._meta.contextWindows.includes(targetSize)) {
+          throw new Error('Unknown configuration option or value')
+        }
+        method = 'session/set_model'
+        params = { modelId: activeModelId, _meta: { contextWindow: targetSize } }
+        contextTargetSize = targetSize
+      } else {
+        const choices = option?.options?.flatMap(o => o.options ?? [o]) ?? []
+        const targetValue = option?.category === 'mode' && option.type === 'select' && typeof op.value === 'string'
+          ? resolveModeId(op.value, choices, adapter, provider)
+          : op.value
+        const valid = option && (option.type === 'boolean' ? typeof targetValue === 'boolean'
+          : chosen && option.category === 'model' ? typeof targetValue === 'string' && targetValue.length > 0 : choices.some(o => o.value === targetValue))
+        if (!valid) throw new Error('Unknown configuration option or value')
+        method = 'session/set_config_option'
+        params = { configId: option.id, value: targetValue }
+        isModelConfigSwitch = option.category === 'model'
+      }
+    } else if (op.modelId !== undefined || typeof op.yoloMode !== 'boolean') {
       if (typeof op.modelId !== 'string' || !op.modelId || (!chosen && !session.models?.availableModels?.some(m => m.modelId === op.modelId))) throw new Error('Unknown model')
       method = 'session/set_model'
       params = { modelId: op.modelId }
     }
+    if (!method && !needsYoloSync) return this.detail(session)
     session.state = 'starting'
     this.changed(session.id)
+    let activeMethod = method
+    let activeParams = params
     try {
-      let result
-      try {
-        result = await runtime.connection.request(method, { sessionId: session.remoteId, ...params })
-      } catch (error) {
-        if (method === 'session/set_mode' && fallbackConfigParams && error instanceof RpcError && error.code === -32602 && this.isCurrent(session, runtime)) {
-          method = 'session/set_config_option'
-          params = fallbackConfigParams
+      if (method) {
+        let result
+        try {
           result = await runtime.connection.request(method, { sessionId: session.remoteId, ...params })
-        } else {
-          throw error
+        } catch (error) {
+          if (method === 'session/set_mode' && fallbackConfigParams && error instanceof RpcError && error.code === -32602 && this.isCurrent(session, runtime)) {
+            method = 'session/set_config_option'
+            params = fallbackConfigParams
+            activeMethod = method
+            activeParams = params
+            result = await runtime.connection.request(method, { sessionId: session.remoteId, ...params })
+          } else {
+            throw error
+          }
         }
+        if (!this.isCurrent(session, runtime)) throw new Error('Session disconnected during configuration')
+        if (method === 'session/set_model') {
+          if (result?._meta?.modelState?.availableModels) {
+            session.models = {
+              ...result._meta.modelState,
+              ...(result._meta.modelState.currentModelId ? {} : op.modelId !== undefined ? { currentModelId: op.modelId } : session.models?.currentModelId ? { currentModelId: session.models.currentModelId } : {}),
+            }
+          } else if (op.modelId !== undefined) {
+            session.models = { ...session.models, currentModelId: op.modelId }
+          }
+          if (contextTargetSize && session.lastContext?.remoteId === session.remoteId && session.lastContext?.window) {
+            session.lastContext = {
+              ...session.lastContext,
+              window: { ...session.lastContext.window, size: contextTargetSize },
+            }
+          }
+        }
+        if (isModelConfigSwitch && session.models) {
+          session.models = { ...session.models, currentModelId: params.value }
+        }
+        if (result?.configOptions) {
+          session.configOptions = result.configOptions
+          await this.noteAdvertised(session.providerId, advertisedModels({ ...result, models: result.models ?? session.models }, session.capabilities, null, runtime.adapter), undefined, {
+            modes: advertisedModes({ modes: result.modes ?? session.modes, configOptions: result.configOptions }, adapter, provider),
+          })
+        } else if (method === 'session/set_config_option') {
+          const option = session.configOptions.find(o => o.id === params.configId)
+          if (option) option.currentValue = params.value
+        }
+        if (method === 'session/set_mode' && session.modes) session.modes.currentModeId = params.modeId
+        this.record(session, 'configuration', { method, params, result })
       }
-      if (!this.isCurrent(session, runtime)) throw new Error('Session disconnected during configuration')
-      if (op.modelId !== undefined) session.models = { ...session.models, currentModelId: op.modelId }
-      if (result.configOptions) {
-        session.configOptions = result.configOptions
-        await this.noteAdvertised(session.providerId, advertisedModels({ ...result, models: result.models ?? session.models }, session.capabilities, null, runtime.adapter), undefined, {
-          modes: advertisedModes({ modes: result.modes ?? session.modes, configOptions: result.configOptions }, adapter, provider),
-        })
-      } else if (method === 'session/set_config_option') {
-        const option = session.configOptions.find(o => o.id === params.configId)
-        if (option) option.currentValue = params.value
+      if (needsYoloSync) {
+        const loggedParams = { cwd: session.cwd, _meta: { yoloMode: op.yoloMode } }
+        activeMethod = 'session/resume'
+        activeParams = loggedParams
+        const resumeResult = await runtime.connection.request(
+          'session/resume',
+          { sessionId: session.remoteId, cwd: session.cwd, mcpServers: runtime.acceptedMcp ?? [], _meta: { yoloMode: op.yoloMode } },
+          60_000,
+        )
+        if (!this.isCurrent(session, runtime)) throw new Error('Session disconnected during configuration')
+        runtime.yoloMode = op.yoloMode
+        if (resumeResult?.modes) session.modes = resumeResult.modes
+        if (resumeResult?.models) session.models = resumeResult.models
+        if (Array.isArray(resumeResult?.configOptions) && resumeResult.configOptions.length) {
+          session.configOptions = resumeResult.configOptions
+        }
+        this.record(session, 'configuration', { method: 'session/resume', params: loggedParams, result: resumeResult })
       }
-      if (method === 'session/set_mode' && session.modes) session.modes.currentModeId = params.modeId
-      this.record(session, 'configuration', { method, params, result })
       await this.transition(session, 'idle')
       return this.detail(session)
     } catch (error) {
       if (this.agentRejected(session, runtime, error)) {
-        this.record(session, 'configuration-error', { method, params, message: error.message, code: error.code })
+        this.record(session, 'configuration-error', { method: activeMethod, params: activeParams, message: error.message, code: error.code })
         try { await this.transition(session, 'idle') } catch (failure) { await this.failed(session, runtime, failure) }
         throw error
       }

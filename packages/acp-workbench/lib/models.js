@@ -81,6 +81,49 @@ export function parseContextSize(value) {
   return Math.round(amount * (match[2].toLowerCase() === 'm' ? 1_000_000 : 1_000))
 }
 
+export function formatContextTokenValue(tokens) {
+  if (!Number.isSafeInteger(tokens) || tokens <= 0) return undefined
+  let candidate
+  if (tokens >= 1_000_000 && tokens % 1_000_000 === 0) {
+    candidate = `${tokens / 1_000_000}m`
+  } else if (tokens >= 1_000_000 && tokens % 100_000 === 0) {
+    candidate = `${Math.floor(tokens / 1_000_000)}.${(tokens % 1_000_000) / 100_000}m`
+  } else if (tokens % 1_000 === 0) {
+    candidate = `${tokens / 1_000}k`
+  } else {
+    return undefined
+  }
+  return parseContextSize(candidate) === tokens ? candidate : undefined
+}
+
+export function contextOptionFromMeta(meta) {
+  if (!Array.isArray(meta?.contextWindows)) return null
+  const sortedDistinct = [...new Set(
+    meta.contextWindows.filter(tokens => formatContextTokenValue(tokens) !== undefined),
+  )].toSorted((a, b) => a - b)
+  if (sortedDistinct.length < 2) return null
+  const contextChoices = sortedDistinct.map(tokens => {
+    const value = formatContextTokenValue(tokens)
+    return { value, name: value.toUpperCase() }
+  })
+  const totalDefault = formatContextTokenValue(meta?.totalContextTokens)
+  const defaultValue = totalDefault && contextChoices.some(item => item.value === totalDefault)
+    ? totalDefault
+    : contextChoices[0].value
+  return {
+    id: 'context',
+    name: 'Context',
+    category: 'model_config',
+    type: 'select',
+    defaultValue,
+    choices: contextChoices,
+  }
+}
+
+export function liveContextValueFromMeta(meta) {
+  return formatContextTokenValue(meta?.contextWindow) ?? formatContextTokenValue(meta?.totalContextTokens)
+}
+
 export function parseParameterizedModelId(id) {
   if (typeof id !== 'string') return { baseId: '', params: {} }
   const trimmed = id.trim()
@@ -470,6 +513,10 @@ function buildAdvertisedEntry(raw, { configOptions, defaultThoughtConfigId, moda
     : configOptionsFromModelMeta(raw._meta)
   const reasoning = reasoningOption(effectiveConfigOptions, raw._meta, defaultThoughtConfigId)
   const options = modelConfigOptions(effectiveConfigOptions)
+  if (!options.some(item => item.id === 'context')) {
+    const contextOption = contextOptionFromMeta(raw._meta)
+    if (contextOption) options.unshift(contextOption)
+  }
   const inputs = Array.isArray(raw.inputModalities)
     ? raw.inputModalities.filter(item => (item === 'text' || item === 'image') && (!modalities || modalities.includes(item)))
     : modalities

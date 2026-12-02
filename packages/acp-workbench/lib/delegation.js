@@ -640,21 +640,29 @@ export class DelegationHub {
       return { id: provider.id, name: provider.name ?? provider.id, kind: 'dsh', models }
     }))
 
-    const acpProviders = [...this.manager.store.providers.values()].map(provider => ({
-      id: provider.id,
-      route: this.native.route(provider.id),
-      label: provider.label,
-      kind: 'acp',
-      modes: (withBypassMode(provider.advertised?.modes)?.options ?? []).map(m => ({ id: m.value, name: m.name ?? m.value })),
-      steering: !!provider.advertised?.meta?.steering,
-      models: includeModels
-        ? visibleModels(provider).slice(0, 40).map(m => ({
-            id: m.id,
-            name: m.name ?? m.id,
-            ...(m.efforts?.length ? { reasoningEfforts: m.efforts.map(e => e.value ?? e) } : {}),
-          }))
-        : [],
-    }))
+    const acpProviders = [...this.manager.store.providers.values()].map(provider => {
+      const adapter = resolveAdapter({
+        providerId: provider.id,
+        command: provider.command,
+        capabilities: provider.advertised?.capabilities,
+      })
+      const providerModes = provider.advertised?.modes ?? adapter?.defaultModes ?? null
+      return {
+        id: provider.id,
+        route: this.native.route(provider.id),
+        label: provider.label,
+        kind: 'acp',
+        modes: (withBypassMode(providerModes)?.options ?? []).map(m => ({ id: m.value, name: m.name ?? m.value })),
+        steering: !!provider.advertised?.meta?.steering,
+        models: includeModels
+          ? visibleModels(provider).slice(0, 40).map(m => ({
+              id: m.id,
+              name: m.name ?? m.id,
+              ...(m.efforts?.length ? { reasoningEfforts: m.efforts.map(e => e.value ?? e) } : {}),
+            }))
+          : [],
+      }
+    })
 
     let capacity = null
     let callerInfo = null
