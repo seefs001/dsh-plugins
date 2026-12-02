@@ -19,8 +19,8 @@ export const PR_CHECKS_PATH = '/github-panel/pr-checks'
 export const GITHUB_REF_SOURCE_KIND = 'github-reference'
 
 const DETECT_TTL_MS = 5 * 60_000
-const OVERVIEW_TTL_MS = 60_000
-const MENTIONS_TTL_MS = 45_000
+const OVERVIEW_TTL_MS = 5 * 60_000
+const MENTIONS_TTL_MS = 3 * 60_000
 const CHECKS_TTL_MS = 30_000
 const CHECKS_LOAD_TIMEOUT_MS = 45_000
 const MAX_CHECKS_CACHE_ENTRIES = 32
@@ -132,10 +132,25 @@ class TtlCache {
     }
   }
 
-  async load(key, ttlMs, force, loader, callerSignal) {
+  async load(key, ttlMs, force, loader, callerSignal, { staleWhileRevalidate = false } = {}) {
     if (!force) {
       const hit = this.get(key)
       if (hit !== undefined) return hit
+      if (staleWhileRevalidate) {
+        const stale = this.peek(key)
+        if (stale !== undefined) {
+          if (!this.inflight.has(key)) {
+            const bg = Promise.resolve().then(loader).then(value => {
+              this.set(key, value, ttlMs)
+              return value
+            }).catch(() => stale).finally(() => {
+              if (this.inflight.get(key) === bg) this.inflight.delete(key)
+            })
+            this.inflight.set(key, bg)
+          }
+          return stale
+        }
+      }
     }
     const existing = this.inflight.get(key)
     if (existing && !force) return raceWithSignal(existing, callerSignal)
@@ -227,7 +242,7 @@ export function apply(ctx, config = {}) {
 
   async function resolveRepoForCwd(cwd, force, signal) {
     if (!cwd) return null
-    return detectCache.load(cwd, DETECT_TTL_MS, force, () => detectGitHubRepo(cwd, allowedHosts, sharedSignal()), signal)
+    return detectCache.load(cwd, DETECT_TTL_MS, force, () => detectGitHubRepo(cwd, allowedHosts, sharedSignal()), signal, { staleWhileRevalidate: true })
   }
 
   ctx.get?.('systemPrompt')?.context?.({
@@ -354,6 +369,7 @@ export function apply(ctx, config = {}) {
               force,
               () => fetchGitHubOverview(target, sharedSignal()),
               signal,
+              { staleWhileRevalidate: true },
             )
             : Promise.resolve(null),
           resolveSessionMentions(session, target, force, signal),

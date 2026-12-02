@@ -750,7 +750,9 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function useOverview(registry, sessionId, cwdHint, activityKey) {
+    const DEFER_ENSURE_MS = 350
+
+    function useOverview(registry, sessionId, cwdHint, activityKey, passive = false) {
       const store = React.useMemo(
         () => (sessionId ? registry.ensureStore(sessionId) : null),
         [registry, sessionId],
@@ -761,20 +763,33 @@ window.__ModuleLoader__.load({
         getEmptyOverview,
       )
       React.useEffect(() => {
-        if (!store) return undefined
-        store.ensure(cwdHint)
-        const onWake = () => store.maybeRefreshStale()
+        if (!store || passive) return undefined
+        let timer = null
+        const kick = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+          store.ensure(cwdHint)
+        }
+        if (store.getSnapshot().loaded) {
+          kick()
+        } else {
+          timer = setTimeout(kick, DEFER_ENSURE_MS)
+        }
+        const onWake = () => {
+          if (store.getSnapshot().loaded) store.maybeRefreshStale()
+          else kick()
+        }
         window.addEventListener('focus', onWake)
         document.addEventListener('visibilitychange', onWake)
         return () => {
+          if (timer !== null) clearTimeout(timer)
           window.removeEventListener('focus', onWake)
           document.removeEventListener('visibilitychange', onWake)
         }
-      }, [store, cwdHint])
+      }, [store, cwdHint, passive])
 
       const prevActivity = React.useRef(activityKey)
       React.useEffect(() => {
-        if (!store || activityKey === undefined) return undefined
+        if (!store || passive || activityKey === undefined) return undefined
         if (prevActivity.current === activityKey) return undefined
         prevActivity.current = activityKey
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return undefined
@@ -783,7 +798,7 @@ window.__ModuleLoader__.load({
           void store.refresh(false)
         }, MENTION_DEBOUNCE_MS)
         return () => clearTimeout(timer)
-      }, [store, activityKey])
+      }, [store, activityKey, passive])
 
       return { snap, store }
     }
@@ -1625,7 +1640,7 @@ window.__ModuleLoader__.load({
         function GitHubSectionActions({ sessionId, t }) {
           const useStyleEffect = React.useLayoutEffect ?? React.useEffect
           useStyleEffect(ensureStyles, [])
-          const { snap } = useOverview(registry, sessionId)
+          const { snap } = useOverview(registry, sessionId, undefined, undefined, true)
           const data = snap.data
           if (!snap.loaded || !data) return null
           const mentionCount = data.mentions?.length ?? 0
