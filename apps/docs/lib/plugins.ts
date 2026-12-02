@@ -30,6 +30,7 @@ const entries: Entry[] = [
   { slug: 'roles', category: 'models', surface: 'Host + Web', summary: '在侧栏管理带系统提示词与专属技能的角色，按会话切换或通过 # 快捷引用。', requires: ['@deepseek-ai/dsh-storage-domain'] },
   { slug: 'recent-sessions', category: 'sessions', surface: 'Web', summary: '将 @ 菜单中的会话按最近活动时间倒序排列。' },
   { slug: 'session-groups', category: 'sessions', surface: 'Host + Web', summary: '自定义侧栏会话分组与组内置顶，通过 Host 跨浏览器同步。', requires: ['@deepseek-ai/dsh-storage-domain'] },
+  { slug: 'task-board', category: 'sessions', surface: 'Host + Web', summary: '借鉴 Orbit 设计的本地优先看板与列表任务台，支持自定义阶段与标签、子任务、对话双向绑定、上下文自动注入与 Agent 读写工具。', requires: ['@deepseek-ai/dsh-storage-domain'] },
   { slug: 'workspace-manager', category: 'sessions', surface: 'Host + Web', summary: '检查已保存的工作区目录，并提供一步式闲置清理框（失效工作区、遗留后台任务与干净旧 worktree）。' },
   { slug: 'open-in-default', category: 'sessions', surface: 'Web', summary: '在会话顶栏提供记忆默认编辑器的双半区按钮，点击主按钮直接打开目录，下拉箭头仅切换默认项。', requires: ['@deepseek-ai/dsh-host-open-in-app'] },
   { slug: 'branch-switcher', category: 'sessions', surface: 'Host + Web', summary: '在新会话发送第一条消息前直接切换已有本地 Git 分支。', requires: ['Change requests & worktrees'] },

@@ -1,0 +1,888 @@
+import { randomUUID } from 'node:crypto'
+import { createRuntimeTracker } from './runtime.js'
+import {
+  DOMAIN_SPEC,
+  MAX_BULK_ITEMS,
+  MAX_CONTEXT_REFS,
+  OpError,
+  PRIORITIES,
+  STAGE_CATEGORIES,
+  applyOp,
+  buildKickoffPrompt,
+  findTaskIds,
+  firstStartedStage,
+  formatPreStepContext,
+  isClosedCategory,
+  pruneState,
+  queryTasks,
+  resolveProject,
+  resolveTask,
+  reviewStageForProject,
+  taskIdentifier,
+} from './state.js'
+
+export const name = 'task-board'
+export const inject = ['storageDomain', 'webServer', 'connection', 'sessionController', 'workingDirectory']
+
+export const STATE_PATH = '/task-board/state'
+export const OP_PATH = '/task-board/op'
+export const START_SESSION_PATH = '/task-board/start-session'
+export const ACK_RUNTIME_PATH = '/task-board/ack'
+export const READ_TOOL = 'board_read'
+export const WRITE_TOOL = 'board_write'
+export const SOURCE_KIND = 'task-board'
+
+const READ_ACTIONS = ['schema', 'current', 'list', 'get']
+const WRITE_ACTIONS = [
+  'create',
+  'bulk_create',
+  'update',
+  'move',
+  'bulk_update',
+  'delete',
+  'add_subtask',
+  'add_note',
+  'link_session',
+  'unlink_session',
+  'create_stage',
+  'update_stage',
+  'reorder_stages',
+  'delete_stage',
+  'create_label',
+  'update_label',
+  'delete_label',
+  'create_project',
+  'update_project',
+]
+
+const MAX_BODY_BYTES = 128 * 1024
+const MAX_INJECTED_ENTRIES = 300
+const MAX_MENTION_CACHE_ENTRIES = 64
+const PRUNE_INTERVAL_MS = 10 * 60_000
+const PROMPT_TIMEOUT_MS = 30_000
+
+const NULLABLE_STRING = { oneOf: [{ type: 'string' }, { type: 'null' }] }
+
+const READ_TOOL_DESCRIPTION = [
+  'Inspect the local DSH Task Board (projects, custom stages, labels, tasks, subtasks, notes, and live session runtime status).',
+  'Actions: schema (projects, stages, labels, settings);',
+  'current (bound activeTask, linkedTasks, and open projectTasks for the current session/workspace);',
+  'list (filter tasks by project, stage, category, priority, label, query, sessionId, parentTaskId, runtime, includeClosed);',
+  'get (full detail for one task by id or identifier such as PROJ-12, including subtasks and runtime).',
+].join(' ')
+
+const WRITE_TOOL_DESCRIPTION = [
+  'Mutate the local DSH Task Board.',
+  'Tasks can be addressed by id or project identifier (e.g. PROJ-12). Pass expectedVersion for optimistic concurrency checks.',
+  'Actions: create, bulk_create, update, move, bulk_update, delete, add_subtask, add_note,',
+  'link_session, unlink_session, create_stage, update_stage, reorder_stages, delete_stage,',
+  'create_label, update_label, delete_label, create_project, update_project.',
+].join(' ')
+
+function deepFreeze(value) {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value
+  Object.freeze(value)
+  for (const child of Object.values(value)) deepFreeze(child)
+  return value
+}
+
+function sendJson(res, status, payload, headers = {}) {
+  if (res.writableEnded || res.destroyed) return
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.setHeader('cache-control', 'no-store')
+  for (const [k, v] of Object.entries(headers)) res.setHeader(k, v)
+  res.end(JSON.stringify(payload))
+}
+
+function requireOwner(res, peer) {
+  if (peer?.principal?.kind === 'owner') return true
+  res.statusCode = peer === undefined ? 401 : 403
+  res.end()
+  return false
+}
+
+async function readBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
+    size += buf.byteLength
+    if (size > MAX_BODY_BYTES) return null
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+async function readJsonObject(req, res) {
+  const raw = await readBody(req)
+  if (raw === null) {
+    sendJson(res, 413, { ok: false, code: 'payload_too_large', message: `Body exceeds ${MAX_BODY_BYTES} bytes` })
+    return null
+  }
+  let parsed = null
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    sendJson(res, 400, { ok: false, code: 'invalid_json', message: 'Request body must be valid JSON' })
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    sendJson(res, 400, { ok: false, code: 'invalid_json', message: 'Request body must be a JSON object' })
+    return null
+  }
+  return parsed
+}
+
+function parseQuery(req) {
+  return new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
+}
+
+function sendOpError(res, error, fallbackCode = 'internal_error') {
+  if (error instanceof OpError) {
+    sendJson(res, error.status ?? 400, {
+      ok: false,
+      code: error.code,
+      message: error.message,
+      ...error.details,
+    })
+    return
+  }
+  sendJson(res, 500, {
+    ok: false,
+    code: fallbackCode,
+    message: error?.message ?? String(error),
+  })
+}
+
+// external: DSH reload can overlap storageDomain close and open
+async function openDomain(ctx) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await ctx.storageDomain.open(DOMAIN_SPEC)
+    } catch (error) {
+      if (error?.code !== 'already-open' || attempt >= 20) throw error
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+  }
+}
+
+function sanitizeBranchName(raw, fallback) {
+  const base = typeof raw === 'string' && raw.trim() ? raw.trim() : fallback
+  const cleaned = base
+    .replace(/[^A-Za-z0-9._/-]+/g, '-')
+    .replace(/\.{2,}/g, '-')
+    .replace(/\/+/g, '/')
+    .replace(/-+/g, '-')
+    .replace(/^[-./]+|[-./]+$/g, '')
+    .slice(0, 80)
+  return cleaned || fallback
+}
+
+function collectRuntimeSessionIds(state, extraSessionIds = []) {
+  const ids = new Set()
+  for (const task of state.tasks) {
+    if (task.primarySessionId) ids.add(task.primarySessionId)
+    for (const sid of task.sessionIds) {
+      if (sid) ids.add(sid)
+    }
+  }
+  for (const sid of Object.keys(state.sessionLinks ?? {})) {
+    if (sid) ids.add(sid)
+  }
+  for (const sid of extraSessionIds) {
+    if (typeof sid === 'string' && sid) ids.add(sid)
+  }
+  return ids
+}
+
+function extractTextFromBlocks(blocks) {
+  if (typeof blocks === 'string') return blocks ? [blocks] : []
+  if (!Array.isArray(blocks)) return []
+  const out = []
+  for (const block of blocks) {
+    if (block?.type === 'text' && typeof block.text === 'string' && block.text) {
+      out.push(block.text)
+    }
+  }
+  return out
+}
+
+function extractEventIdentifiers(events, projectKeys) {
+  if (!Array.isArray(events) || events.length === 0 || projectKeys.length === 0) return []
+  const found = []
+  const seen = new Set()
+  for (const event of events) {
+    if (!event || typeof event !== 'object') continue
+    let texts = []
+    if (event.type === 'user/message') {
+      const sourceKind = event.data?.source?.kind
+      if (sourceKind !== undefined && sourceKind !== 'user' && sourceKind !== 'steering') continue
+      texts = extractTextFromBlocks(event.data?.content)
+    } else if (event.type === 'assistant/message') {
+      texts = extractTextFromBlocks(event.data?.message?.content ?? event.data?.content)
+    }
+    for (const text of texts) {
+      for (const match of findTaskIds(text, projectKeys)) {
+        if (!seen.has(match.identifier)) {
+          seen.add(match.identifier)
+          found.push(match.identifier)
+        }
+      }
+    }
+  }
+  return found
+}
+
+function isUserPreStepMessage(message) {
+  const kind = message?.source?.kind
+  if (kind !== undefined) return kind === 'user' || kind === 'steering'
+  return message?.role === 'user'
+}
+
+function summarizeSubtasks(state, parentTaskId) {
+  const stageById = new Map(state.stages.map(s => [s.id, s]))
+  return state.tasks
+    .filter(t => t.parentTaskId === parentTaskId)
+    .toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
+    .map(sub => {
+      const stage = stageById.get(sub.statusId)
+      return {
+        ...sub,
+        identifier: taskIdentifier(state, sub),
+        stageName: stage?.name ?? '',
+        stageCategory: stage?.category ?? 'unstarted',
+      }
+    })
+}
+
+function runtimeForTask(task, runtimeSnap) {
+  const out = {}
+  for (const sid of task.sessionIds) {
+    if (runtimeSnap[sid]) out[sid] = runtimeSnap[sid]
+  }
+  return out
+}
+
+function withAutoCreateLabels(item, explicitAutoCreate) {
+  if (!item || typeof item !== 'object') return item
+  if (item.autoCreateLabels !== undefined) return item
+  if (explicitAutoCreate !== undefined) return { ...item, autoCreateLabels: explicitAutoCreate }
+  if (item.labels !== undefined || item.addLabels !== undefined) {
+    return { ...item, autoCreateLabels: true }
+  }
+  return item
+}
+
+function normalizeWriteOp(args) {
+  const op = withAutoCreateLabels({ ...args }, args?.autoCreateLabels)
+  if ((op.action === 'bulk_create' || op.action === 'bulk_update') && Array.isArray(op.items)) {
+    op.items = op.items.map(item => withAutoCreateLabels(item, args?.autoCreateLabels))
+  }
+  return op
+}
+
+export function apply(ctx) {
+  let closed = false
+  let tail = Promise.resolve()
+  const injectedBySession = new Map()
+  const mentionCache = new Map()
+
+  const ready = openDomain(ctx)
+  ready.catch(error => ctx.logger?.warn?.(`task-board: cannot open storage: ${error?.message ?? error}`))
+
+  ctx.effect(() => async () => {
+    closed = true
+    injectedBySession.clear()
+    mentionCache.clear()
+    await tail
+    const domain = await ready.catch(() => null)
+    await domain?.close()
+  }, 'task-board: storage domain')
+
+  const readState = async () => {
+    const domain = await ready
+    return domain.global.get()
+  }
+
+  const mutate = fn => {
+    const task = tail.then(async () => {
+      if (closed) throw new OpError('Task board is unloading', 'unloading', 503)
+      const domain = await ready
+      const current = domain.global.get()
+      const outcome = await fn(current)
+      if (!outcome) return { state: current, result: {} }
+      const next = outcome.state ?? current
+      if (next !== current) {
+        await domain.global.set(next)
+      }
+      return { state: next, result: outcome.result ?? {} }
+    })
+    tail = task.catch(() => {})
+    return task
+  }
+
+  const runOp = (op, opCtx = {}) => mutate(current => applyOp(current, op, opCtx))
+
+  const handleTurnReady = async sessionId => {
+    try {
+      await mutate(current => {
+        if (current.settings?.autoMoveToReviewOnTurnEnd !== true) {
+          return { state: current, result: { moved: 0 } }
+        }
+        const updates = []
+        const activeTaskId = current.sessionLinks?.[sessionId]?.activeTaskId ?? null
+        for (const task of current.tasks) {
+          if (!task.sessionIds.includes(sessionId) && activeTaskId !== task.id) continue
+          const currentStage = current.stages.find(s => s.id === task.statusId)
+          if (!currentStage || isClosedCategory(currentStage.category)) continue
+          const started = firstStartedStage(current, task.projectId)
+          const review = reviewStageForProject(current, task.projectId)
+          if (!started || !review) continue
+          if (task.statusId !== started.id || task.statusId === review.id) continue
+          updates.push({ taskId: task.id, statusId: review.id })
+        }
+        if (updates.length === 0) return { state: current, result: { moved: 0 } }
+        return applyOp(current, { action: 'bulk_update', items: updates.slice(0, MAX_BULK_ITEMS) })
+      })
+    } catch (error) {
+      ctx.logger?.warn?.(`task-board: auto-move on turn end failed: ${error?.message ?? error}`)
+    }
+  }
+
+  const runtime = createRuntimeTracker(ctx, { onTurnReady: handleTurnReady })
+  ctx.effect(() => () => runtime.dispose(), 'task-board: runtime tracker')
+
+  ctx.effect(() => {
+    const timer = setInterval(() => {
+      void mutate(current => {
+        const pruned = pruneState(current)
+        if (pruned === current) return { state: current, result: {} }
+        return { state: { ...pruned, rev: current.rev + 1 }, result: {} }
+      }).catch(() => {})
+    }, PRUNE_INTERVAL_MS)
+    timer.unref?.()
+    return () => clearInterval(timer)
+  }, 'task-board: periodic prune')
+
+  async function resolveSessionInfo(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) {
+      return { cwd: '', session: null }
+    }
+    const agents = ctx.get?.('agents')
+    const liveSession = agents?.get?.(sessionId)?.session ?? null
+    let session = liveSession
+    if (!session) {
+      try {
+        const resolved = await ctx.sessionController.resolveAgent?.(sessionId)
+        if (resolved && !('error' in resolved) && resolved.agent?.session) {
+          session = resolved.agent.session
+        }
+      } catch {}
+    }
+    if (!session) {
+      session = ctx.get?.('sessions')?.get?.(sessionId) ?? null
+    }
+    const cwd = session ? (ctx.workingDirectory?.get?.(session) ?? session?.header?.cwd ?? '') : ''
+    return { cwd, session }
+  }
+
+  function extractMentionedTaskIds(state, session) {
+    if (!session || typeof session.snapshotEvents !== 'function') return []
+    const events = session.snapshotEvents()
+    if (!Array.isArray(events) || events.length === 0) return []
+    const projectKeys = state.projects.map(p => p.key)
+    const lastSeq = events[events.length - 1]?.seq
+    const cacheable = typeof lastSeq === 'number' && Number.isSafeInteger(lastSeq)
+    const cacheKey = cacheable ? `${session.id ?? ''}::${events.length}::${lastSeq}::${projectKeys.join(',')}` : ''
+    let identifiers = cacheable ? mentionCache.get(cacheKey) : undefined
+    if (identifiers === undefined) {
+      identifiers = extractEventIdentifiers(events, projectKeys)
+      if (cacheable) {
+        mentionCache.delete(cacheKey)
+        mentionCache.set(cacheKey, identifiers)
+        while (mentionCache.size > MAX_MENTION_CACHE_ENTRIES) {
+          const oldest = mentionCache.keys().next().value
+          if (oldest === undefined) break
+          mentionCache.delete(oldest)
+        }
+      }
+    }
+    const ids = []
+    const seen = new Set()
+    for (const identifier of identifiers) {
+      const task = resolveTask(state, identifier)
+      if (task && !seen.has(task.id)) {
+        seen.add(task.id)
+        ids.push(task.id)
+      }
+    }
+    return ids
+  }
+
+  function rememberInjected(sessionId, task) {
+    injectedBySession.delete(sessionId)
+    injectedBySession.set(sessionId, { taskId: task.id, version: task.version })
+    while (injectedBySession.size > MAX_INJECTED_ENTRIES) {
+      const oldest = injectedBySession.keys().next().value
+      if (oldest === undefined) break
+      injectedBySession.delete(oldest)
+    }
+  }
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: STATE_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'GET only' }, { allow: 'GET' })
+      }
+      let state
+      try {
+        state = await readState()
+      } catch (error) {
+        return sendJson(res, 503, { ok: false, code: 'storage_unavailable', message: `storage unavailable: ${error?.message ?? error}` })
+      }
+      const params = parseQuery(req)
+      const rawSinceRev = params.get('sinceRev')
+      const sinceRev = rawSinceRev !== null && /^\d+$/.test(rawSinceRev.trim())
+        ? Number.parseInt(rawSinceRev.trim(), 10)
+        : null
+      const sessionId = (params.get('sessionId') ?? '').trim()
+      const runtimeSnap = runtime.snapshotFor(collectRuntimeSessionIds(state, sessionId ? [sessionId] : []))
+      const capabilities = { worktrees: Boolean(ctx.get?.('worktrees')) }
+      let sessionContext = null
+      if (sessionId) {
+        const { cwd, session } = await resolveSessionInfo(sessionId)
+        sessionContext = {
+          sessionId,
+          cwd: cwd || null,
+          activeTaskId: state.sessionLinks?.[sessionId]?.activeTaskId ?? null,
+          mentionedTaskIds: extractMentionedTaskIds(state, session),
+        }
+      }
+      if (sinceRev !== null && sinceRev === state.rev) {
+        return sendJson(res, 200, {
+          ok: true,
+          rev: state.rev,
+          unchanged: true,
+          runtime: runtimeSnap,
+          capabilities,
+          sessionContext,
+        })
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        rev: state.rev,
+        unchanged: false,
+        state,
+        runtime: runtimeSnap,
+        capabilities,
+        sessionContext,
+      })
+    },
+  }), `task-board: GET ${STATE_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: OP_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'POST only' }, { allow: 'POST' })
+      }
+      const op = await readJsonObject(req, res)
+      if (!op) return
+      try {
+        const opCtx = {}
+        if (typeof op.sessionId === 'string' && op.sessionId.trim()) {
+          opCtx.sessionId = op.sessionId.trim()
+          if (!op.cwd) {
+            const { cwd } = await resolveSessionInfo(opCtx.sessionId)
+            if (cwd) opCtx.cwd = cwd
+          }
+        }
+        const { state, result } = await runOp(op, opCtx)
+        const runtimeSnap = runtime.snapshotFor(collectRuntimeSessionIds(state, opCtx.sessionId ? [opCtx.sessionId] : []))
+        sendJson(res, 200, { ok: true, rev: state.rev, result, state, runtime: runtimeSnap })
+      } catch (error) {
+        sendOpError(res, error)
+      }
+    },
+  }), `task-board: POST ${OP_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: START_SESSION_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'POST only' }, { allow: 'POST' })
+      }
+      const body = await readJsonObject(req, res)
+      if (!body) return
+      try {
+        const mode = body.mode ?? 'brief'
+        if (mode !== 'brief' && mode !== 'blank') {
+          throw new OpError('mode must be "brief" or "blank"')
+        }
+        const initialState = await readState()
+        const taskRef = body.taskId ?? body.task
+        const task = resolveTask(initialState, taskRef)
+        if (!task) throw new OpError(`Task "${taskRef ?? ''}" not found`, 'not_found', 404)
+        const project = initialState.projects.find(p => p.id === task.projectId) ?? null
+        const identifier = taskIdentifier(initialState, task)
+
+        let cwd = project?.cwd || (typeof body.cwd === 'string' && body.cwd.trim() ? body.cwd.trim() : '')
+        if (!cwd) {
+          const fallbackSid = body.sourceSessionId ?? body.sessionId ?? task.primarySessionId ?? task.sessionIds[0]
+          if (fallbackSid) {
+            const info = await resolveSessionInfo(fallbackSid)
+            cwd = info.cwd
+          }
+        }
+        if (!cwd) cwd = ctx.workingDirectory?.defaultDirectory || process.cwd()
+
+        let targetCwd = cwd
+        const worktrees = ctx.get?.('worktrees')
+        if (body.useWorktree === true && worktrees && cwd) {
+          const titleSlug = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
+          const fallbackBranch = titleSlug ? `${identifier.toLowerCase()}-${titleSlug}` : identifier.toLowerCase()
+          const safeBranchName = sanitizeBranchName(body.branchName, fallbackBranch)
+          // external: DSH worktrees.create requires a live Agent to resolve the repo, so open and archive a temporary session
+          const helper = await ctx.sessionController.create({ cwd })
+          let helperAgent = ctx.get?.('agents')?.get?.(helper.sessionId)
+          if (!helperAgent) {
+            const resolved = await ctx.sessionController.resolveAgent?.(helper.sessionId).catch(() => null)
+            if (resolved && !('error' in resolved)) helperAgent = resolved.agent
+          }
+          try {
+            if (!helperAgent) throw new OpError('Unable to resolve helper agent for worktree creation', 'worktree_error', 500)
+            const createdWorktree = await worktrees.create(helperAgent, { name: safeBranchName })
+            if (createdWorktree?.path) targetCwd = createdWorktree.path
+          } finally {
+            await Promise.resolve(
+              ctx.get?.('workspaceController')?.archiveSession?.({ sessionId: helper.sessionId, stopActivity: true }),
+            ).catch(() => {})
+          }
+        }
+
+        const requestedSessionId = `session-${randomUUID()}`
+        const created = await ctx.sessionController.create({ cwd: targetCwd, sessionId: requestedSessionId })
+        const sessionId = created?.sessionId || requestedSessionId
+        const title = `[${identifier}] ${task.title}`.slice(0, 200)
+        await Promise.resolve(ctx.sessionController.rename?.({ sessionId, title })).catch(() => {})
+        await Promise.resolve(ctx.get?.('workspaceController')?.create?.({ path: targetCwd })).catch(() => {})
+
+        const { state: nextState, result } = await mutate(current => {
+          const currentTask = resolveTask(current, task.id)
+          if (!currentTask) throw new OpError(`Task "${task.id}" not found`, 'not_found', 404)
+          let step = applyOp(current, { action: 'link_session', taskId: currentTask.id, sessionId, setActive: true })
+          if (mode !== 'blank') {
+            const currentStage = step.state.stages.find(s => s.id === step.result.task.statusId)
+            if (currentStage?.category === 'unstarted') {
+              const started = firstStartedStage(step.state, step.result.task.projectId)
+              if (started && started.id !== step.result.task.statusId) {
+                step = applyOp(step.state, { action: 'move_task', taskId: currentTask.id, statusId: started.id })
+              }
+            }
+          }
+          return { state: step.state, result: { task: step.result.task } }
+        })
+
+        if (mode !== 'blank') {
+          const promptText = typeof body.prompt === 'string' && body.prompt.trim()
+            ? body.prompt.trim()
+            : buildKickoffPrompt(nextState, result.task)
+          await ctx.sessionController.prompt({
+            requestId: randomUUID(),
+            sessionId,
+            mode: 'queue',
+            content: [{ type: 'text', text: promptText }],
+          }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+        }
+
+        const runtimeSnap = runtime.snapshotFor(collectRuntimeSessionIds(nextState, [sessionId]))
+        sendJson(res, 200, { ok: true, sessionId, rev: nextState.rev, state: nextState, runtime: runtimeSnap })
+      } catch (error) {
+        sendOpError(res, error, 'start_session_failed')
+      }
+    },
+  }), `task-board: POST ${START_SESSION_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: ACK_RUNTIME_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'POST only' }, { allow: 'POST' })
+      }
+      const body = await readJsonObject(req, res)
+      if (!body) return
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+      if (!sessionId) {
+        return sendJson(res, 400, { ok: false, code: 'invalid_op', message: 'sessionId is required' })
+      }
+      runtime.acknowledge(sessionId)
+      const state = await readState().catch(() => null)
+      const runtimeSnap = runtime.snapshotFor(state ? collectRuntimeSessionIds(state, [sessionId]) : [sessionId])
+      return sendJson(res, 200, { ok: true, runtime: runtimeSnap })
+    },
+  }), `task-board: POST ${ACK_RUNTIME_PATH}`)
+
+  ctx.on?.('agent/pre-step', async ({ agent, signal }, next) => {
+    const decision = await next()
+    if (decision.kind === 'reject' || signal?.aborted) return decision
+    if (!Array.isArray(decision.messages)) return decision
+    if (decision.messages.some(message => message?.source?.kind === SOURCE_KIND)) return decision
+
+    let state
+    try {
+      state = await readState()
+    } catch {
+      return decision
+    }
+    if (signal?.aborted) return decision
+
+    const sid = agent?.session?.id ?? ''
+    const activeTaskId = sid ? (state.sessionLinks?.[sid]?.activeTaskId ?? null) : null
+    const activeTask = activeTaskId ? (state.tasks.find(t => t.id === activeTaskId) ?? null) : null
+    if (sid && !activeTask) injectedBySession.delete(sid)
+
+    const prevInjected = sid ? injectedBySession.get(sid) : undefined
+    const sameAsLast = Boolean(activeTask && prevInjected && prevInjected.taskId === activeTask.id && prevInjected.version === activeTask.version)
+    const shouldInjectActive = Boolean(activeTask && !sameAsLast)
+
+    const projectKeys = state.projects.map(p => p.key)
+    const mentionedTasks = []
+    const seenMentionIds = new Set()
+    if (projectKeys.length > 0) {
+      for (const message of decision.messages) {
+        if (!isUserPreStepMessage(message)) continue
+        for (const text of extractTextFromBlocks(message.content)) {
+          for (const match of findTaskIds(text, projectKeys)) {
+            const resolved = resolveTask(state, match.identifier)
+            if (resolved && !seenMentionIds.has(resolved.id)) {
+              seenMentionIds.add(resolved.id)
+              mentionedTasks.push(resolved)
+              if (mentionedTasks.length >= MAX_CONTEXT_REFS) break
+            }
+          }
+          if (mentionedTasks.length >= MAX_CONTEXT_REFS) break
+        }
+        if (mentionedTasks.length >= MAX_CONTEXT_REFS) break
+      }
+    }
+
+    const text = formatPreStepContext(state, {
+      activeTask: shouldInjectActive ? activeTask : null,
+      mentionedTasks,
+    })
+    if (!text) return decision
+
+    if (shouldInjectActive && sid && activeTask) {
+      rememberInjected(sid, activeTask)
+    }
+
+    const injectedMessage = deepFreeze({
+      id: randomUUID(),
+      role: 'user',
+      content: [{ type: 'text', text }],
+      source: {
+        kind: SOURCE_KIND,
+        form: 'snapshot',
+        sections: [{ name: 'task-board', text }],
+      },
+    })
+    return {
+      ...decision,
+      messages: [...decision.messages, injectedMessage],
+    }
+  })
+
+  ctx.inject(['tools'], toolCtx => {
+    toolCtx.effect(() => toolCtx.tools.register({
+      name: READ_TOOL,
+      description: READ_TOOL_DESCRIPTION,
+      isConcurrencySafe: () => true,
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: READ_ACTIONS, description: 'Read operation to perform.' },
+          task: { type: 'string', description: 'get: task id or identifier (e.g. PROJ-12).' },
+          taskId: { type: 'string', description: 'get: alias for task.' },
+          project: { type: 'string', description: 'list: filter by project id, key, or name.' },
+          projectId: { type: 'string', description: 'list: alias for project.' },
+          stage: { type: 'string', description: 'list: filter by stage id or name.' },
+          statusId: { type: 'string', description: 'list: alias for stage.' },
+          category: { type: 'string', enum: STAGE_CATEGORIES, description: 'list: filter by stage category.' },
+          priority: { type: 'string', enum: PRIORITIES, description: 'list: filter by priority.' },
+          label: { type: 'string', description: 'list: filter by label id or name.' },
+          labelId: { type: 'string', description: 'list: alias for label.' },
+          query: { type: 'string', description: 'list: case-insensitive search across identifier, title, and description.' },
+          sessionId: { type: 'string', description: 'list: filter by linked session id.' },
+          parentTaskId: { ...NULLABLE_STRING, description: 'list: filter by parent task id (null for top-level tasks).' },
+          runtime: { type: 'string', enum: ['idle', 'running', 'ready', 'needs_attention'], description: 'list: filter by live session runtime state.' },
+          includeClosed: { type: 'boolean', description: 'list: include completed and cancelled tasks.' },
+          limit: { type: 'integer', description: 'list: maximum number of tasks to return.' },
+          offset: { type: 'integer', description: 'list: pagination offset.' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args, exec) {
+        const state = await readState()
+        const action = args?.action
+        const session = exec?.agent?.session ?? null
+        const sessionId = session?.id ?? (typeof args?.sessionId === 'string' && args.sessionId.trim() ? args.sessionId.trim() : null)
+        const cwd = session ? (ctx.workingDirectory?.get?.(session) ?? session?.header?.cwd ?? null) : null
+        const runtimeSnap = runtime.snapshotFor(collectRuntimeSessionIds(state, sessionId ? [sessionId] : []))
+
+        switch (action) {
+          case 'schema':
+            return {
+              projects: state.projects,
+              stages: state.stages,
+              labels: state.labels,
+              settings: state.settings,
+            }
+          case 'current': {
+            const activeTaskId = sessionId ? (state.sessionLinks?.[sessionId]?.activeTaskId ?? null) : null
+            const rawActive = activeTaskId ? (state.tasks.find(t => t.id === activeTaskId) ?? null) : null
+            const activeTask = rawActive
+              ? {
+                  ...rawActive,
+                  identifier: taskIdentifier(state, rawActive),
+                  stage: state.stages.find(s => s.id === rawActive.statusId) ?? null,
+                  project: state.projects.find(p => p.id === rawActive.projectId) ?? null,
+                  labels: rawActive.labelIds.map(id => state.labels.find(l => l.id === id)).filter(Boolean),
+                  subtasks: summarizeSubtasks(state, rawActive.id),
+                  notes: rawActive.notes,
+                  runtime: runtimeForTask(rawActive, runtimeSnap),
+                }
+              : null
+            const linkedTasks = sessionId ? queryTasks(state, { sessionId, includeClosed: true }, runtimeSnap) : []
+            const workspaceProject = cwd ? resolveProject(state, null, cwd) : null
+            const projectTasks = workspaceProject
+              ? queryTasks(state, { projectId: workspaceProject.id, includeClosed: false }, runtimeSnap)
+              : []
+            return {
+              sessionId,
+              cwd,
+              activeTask,
+              linkedTasks,
+              projectTasks,
+            }
+          }
+          case 'list': {
+            const matched = queryTasks(state, args ?? {}, runtimeSnap)
+            const offset = Number.isInteger(args?.offset) && args.offset > 0 ? args.offset : 0
+            const limit = Number.isInteger(args?.limit) && args.limit > 0 ? args.limit : matched.length
+            return {
+              total: matched.length,
+              tasks: matched.slice(offset, offset + limit),
+            }
+          }
+          case 'get': {
+            const ref = args?.task ?? args?.taskId
+            const task = resolveTask(state, ref)
+            if (!task) throw new OpError(`Task "${ref ?? ''}" not found`, 'not_found', 404)
+            return {
+              task,
+              identifier: taskIdentifier(state, task),
+              stage: state.stages.find(s => s.id === task.statusId) ?? null,
+              project: state.projects.find(p => p.id === task.projectId) ?? null,
+              labels: task.labelIds.map(id => state.labels.find(l => l.id === id)).filter(Boolean),
+              subtasks: summarizeSubtasks(state, task.id),
+              runtime: runtimeForTask(task, runtimeSnap),
+            }
+          }
+          default:
+            throw new OpError(`action must be one of ${READ_ACTIONS.join(', ')}`)
+        }
+      },
+    }), `task-board: ${READ_TOOL} tool`)
+
+    toolCtx.effect(() => toolCtx.tools.register({
+      name: WRITE_TOOL,
+      description: WRITE_TOOL_DESCRIPTION,
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: WRITE_ACTIONS, description: 'Mutation action to perform.' },
+          task: { type: 'string', description: 'Task id or identifier (e.g. PROJ-12).' },
+          taskId: { type: 'string', description: 'Alias for task.' },
+          id: { type: 'string', description: 'Entity id alias.' },
+          project: { type: 'string', description: 'Project id, key, or name.' },
+          projectId: { type: 'string', description: 'Alias for project.' },
+          stage: { type: 'string', description: 'Target stage id or name.' },
+          statusId: { type: 'string', description: 'Target stage id alias.' },
+          stageId: { type: 'string', description: 'Stage id for update_stage / delete_stage.' },
+          label: { type: 'string', description: 'Label name or id for delete_label.' },
+          labelId: { type: 'string', description: 'Label id for update_label / delete_label.' },
+          title: { type: 'string', description: 'Task title.' },
+          description: { type: 'string', description: 'Task description in Markdown.' },
+          priority: { type: 'string', enum: PRIORITIES, description: 'Task priority.' },
+          position: { type: 'integer', description: 'Zero-based position within stage or category.' },
+          dueAt: { ...NULLABLE_STRING, description: 'Due date in YYYY-MM-DD format or null.' },
+          labels: { type: 'array', items: { type: 'string' }, description: 'Replace labels by name or id (auto-creates missing label names by default).' },
+          labelIds: { type: 'array', items: { type: 'string' }, description: 'Replace labels by id.' },
+          addLabels: { type: 'array', items: { type: 'string' }, description: 'Labels to add by name or id.' },
+          removeLabels: { type: 'array', items: { type: 'string' }, description: 'Labels to remove by name or id.' },
+          autoCreateLabels: { type: 'boolean', description: 'Whether unknown label names are automatically created.' },
+          parent: { ...NULLABLE_STRING, description: 'Parent task id or identifier (null to detach).' },
+          parentTaskId: { ...NULLABLE_STRING, description: 'Alias for parent.' },
+          cwd: { ...NULLABLE_STRING, description: 'Workspace directory path.' },
+          sessionId: { type: 'string', description: 'Session id (defaults to current session when omitted).' },
+          linkCurrentSession: { type: 'boolean', description: 'create: link and activate the new task on the current session.' },
+          setActive: { type: 'boolean', description: 'link_session: mark linked task as active for the session.' },
+          setActiveSession: { type: 'boolean', description: 'create: whether to mark linked session active.' },
+          makePrimary: { type: 'boolean', description: 'link_session: set session as primarySessionId.' },
+          expectedVersion: { type: 'integer', description: 'Optimistic concurrency version check.' },
+          expected_version: { type: 'integer', description: 'Alias for expectedVersion.' },
+          cascade: { type: 'boolean', description: 'delete: also delete descendant subtasks.' },
+          body: { type: 'string', description: 'add_note: note body text.' },
+          text: { type: 'string', description: 'add_note: alias for body.' },
+          author: { type: 'string', enum: ['agent', 'user'], description: 'add_note: note author (defaults to agent).' },
+          items: { type: 'array', items: { type: 'object' }, description: 'bulk_create / bulk_update: batch payload items.' },
+          name: { type: 'string', description: 'Stage, label, or project name.' },
+          key: { type: 'string', description: 'Project identifier prefix (2-12 uppercase characters).' },
+          color: { type: 'string', description: 'Hex color (#rrggbb) for stage, label, or project.' },
+          category: { type: 'string', enum: STAGE_CATEGORIES, description: 'Stage semantic category.' },
+          collapsedByDefault: { type: 'boolean', description: 'Stage default collapsed state.' },
+          stageIds: { type: 'array', items: { type: 'string' }, description: 'reorder_stages: ordered stage ids.' },
+          moveToStageId: { type: 'string', description: 'delete_stage: destination stage id for tasks.' },
+          moveToStage: { type: 'string', description: 'delete_stage: destination stage id or name.' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args, exec) {
+        if (!WRITE_ACTIONS.includes(args?.action)) {
+          throw new OpError(`action must be one of ${WRITE_ACTIONS.join(', ')}`)
+        }
+        const session = exec?.agent?.session ?? null
+        const callerSessionId = session?.id ?? null
+        const callerCwd = session ? (ctx.workingDirectory?.get?.(session) ?? session?.header?.cwd ?? null) : null
+        const opCtx = {
+          author: 'agent',
+          ...(callerSessionId ? { sessionId: callerSessionId } : {}),
+          ...(callerCwd ? { cwd: callerCwd } : {}),
+        }
+        const op = normalizeWriteOp(args)
+        const { state, result } = await runOp(op, opCtx)
+        return { ok: true, rev: state.rev, ...result }
+      },
+    }), `task-board: ${WRITE_TOOL} tool`)
+  })
+}

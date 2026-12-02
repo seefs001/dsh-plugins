@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Task Board",
+    "description": "Orbit-inspired local Kanban and list task board with custom stages, labels, subtasks, session binding, context injection, and agent tools."
+  }
+}

@@ -1,0 +1,1232 @@
+import { basename } from 'node:path'
+
+export const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
+export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
+export const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
+export const STAGE_COLORS = ['#8b8f98', '#5e6ad2', '#26b5ce', '#4cb782', '#f2c94c', '#f2994a', '#eb5757', '#a78bfa', '#ec4899']
+export const LABEL_COLORS = ['#8b5cf6', '#6366f1', '#0ea5e9', '#10b981', '#eab308', '#f97316', '#ef4444', '#ec4899', '#64748b']
+
+export const MAX_PROJECTS = 64
+export const MAX_STAGES = 48
+export const MAX_LABELS = 100
+export const MAX_ACTIVE_TASKS = 500
+export const MAX_CLOSED_TASKS = 500
+export const MAX_TITLE_LEN = 200
+export const MAX_NAME_LEN = 64
+export const MAX_DESC_BYTES = 16 * 1024
+export const MAX_NOTES_PER_TASK = 20
+export const MAX_NOTE_BYTES = 4 * 1024
+export const MAX_SESSIONS_PER_TASK = 24
+export const MAX_SESSION_LINKS = 400
+export const MAX_BULK_ITEMS = 50
+export const MAX_CONTEXT_REFS = 5
+export const MAX_CONTEXT_BYTES = 6 * 1024
+
+export const DEFAULT_PROJECT_ID = 'prj_general'
+
+const DEFAULT_STAGES = [
+  { id: 'stg_todo', projectId: null, name: 'Todo', color: '#8b8f98', category: 'unstarted', position: 0, collapsedByDefault: false, version: 1 },
+  { id: 'stg_progress', projectId: null, name: 'In Progress', color: '#f2c94c', category: 'started', position: 1, collapsedByDefault: false, version: 1 },
+  { id: 'stg_review', projectId: null, name: 'Review', color: '#5e6ad2', category: 'started', position: 2, collapsedByDefault: false, version: 1 },
+  { id: 'stg_done', projectId: null, name: 'Done', color: '#4cb782', category: 'completed', position: 3, collapsedByDefault: false, version: 1 },
+  { id: 'stg_cancelled', projectId: null, name: 'Cancelled', color: '#8b8f98', category: 'cancelled', position: 4, collapsedByDefault: true, version: 1 },
+]
+
+const DEFAULT_PROJECTS = [
+  { id: DEFAULT_PROJECT_ID, key: 'TASK', name: 'General', cwd: null, nextNumber: 1, color: '#8b5cf6', version: 1 },
+]
+
+const DEFAULT_SETTINGS = {
+  autoMoveToReviewOnTurnEnd: false,
+}
+
+const COLOR_RE = /^#[0-9a-f]{6}$/i
+const KEY_RE = /^[A-Z][A-Z0-9_]{1,11}$/
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const TASK_ID_RE = /```[\s\S]*?(?:```|$)|`[^`\n]+`|!?\[[^\]\n]*\]\([^)\s]*\)|https?:\/\/[^\s<>]+|(?:(?<![\w\-/.#@\\:])(\\)|(?<![\w\-/.#@\\]))([A-Za-z0-9_]{1,20})-([1-9][0-9]{0,14})(?![\w\-/]|\.\w)/g
+
+export class OpError extends Error {
+  constructor(message, code = 'invalid_op', status = 400, details = undefined) {
+    super(message)
+    this.name = 'OpError'
+    this.code = code
+    this.status = status
+    if (details !== undefined) this.details = details
+  }
+}
+
+const isRecord = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+const isId = v => typeof v === 'string' && v.length > 0 && v.length <= 160
+const asciiLower = v => String(v ?? '').trim().replace(/[A-Z]+/g, m => m.toLowerCase())
+
+function makeId(prefix) {
+  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+}
+
+function clampBytes(text, maxBytes) {
+  const s = typeof text === 'string' ? text : ''
+  if (Buffer.byteLength(s, 'utf8') <= maxBytes) return s
+  let end = Math.min(s.length, maxBytes)
+  while (end > 0 && Buffer.byteLength(s.slice(0, end), 'utf8') > maxBytes) {
+    end -= Math.max(1, Math.floor((Buffer.byteLength(s.slice(0, end), 'utf8') - maxBytes) / 2))
+  }
+  return s.slice(0, Math.max(0, end))
+}
+
+function normalizeColor(value, fallback) {
+  if (typeof value === 'string' && COLOR_RE.test(value.trim())) return value.trim().toLowerCase()
+  return fallback
+}
+
+function normalizeCwd(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim().replace(/\/+$/, '')
+  return trimmed || null
+}
+
+function normalizeDueAt(value) {
+  if (value === null || value === undefined || value === '') return null
+  if (typeof value !== 'string') throw new OpError('dueAt must be YYYY-MM-DD or null')
+  const trimmed = value.trim()
+  if (!ISO_DATE_RE.test(trimmed)) throw new OpError('dueAt must use YYYY-MM-DD format')
+  return trimmed
+}
+
+function deriveProjectKey(name, existingKeys) {
+  const cleaned = String(name ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()
+  const words = cleaned.split(/\s+/).filter(Boolean)
+  let base = ''
+  if (words.length >= 2) {
+    base = words.map(w => w[0]).join('').slice(0, 6)
+    if (base.length < 2) base = words.join('').slice(0, 5)
+  } else if (words.length === 1) {
+    base = words[0].slice(0, 5)
+  }
+  base = base.replace(/^[^A-Z]+/, '')
+  if (base.length < 2) base = 'PRJ'
+  let candidate = base.slice(0, 10)
+  let suffix = 2
+  while (existingKeys.has(candidate)) {
+    candidate = `${base.slice(0, 8)}${suffix}`
+    suffix += 1
+  }
+  return candidate
+}
+
+function normalizeProjectKey(raw) {
+  if (typeof raw !== 'string') throw new OpError('project key must be a string')
+  const key = raw.trim().toUpperCase()
+  if (!KEY_RE.test(key)) throw new OpError('project key must be 2-12 uppercase letters, digits, or underscores starting with a letter')
+  return key
+}
+
+export function isClosedCategory(category) {
+  return category === 'completed' || category === 'cancelled'
+}
+
+export function stageKeyOf(stage) {
+  return `${stage.category}:${asciiLower(stage.name)}`
+}
+
+export function createInitialState() {
+  return {
+    version: 1,
+    rev: 1,
+    settings: { ...DEFAULT_SETTINGS },
+    projects: DEFAULT_PROJECTS.map(p => ({ ...p })),
+    stages: DEFAULT_STAGES.map(s => ({ ...s })),
+    labels: [],
+    tasks: [],
+    sessionLinks: {},
+  }
+}
+
+export function sortStages(stages) {
+  return stages.toSorted((a, b) => {
+    const catDiff = STAGE_CATEGORIES.indexOf(a.category) - STAGE_CATEGORIES.indexOf(b.category)
+    if (catDiff !== 0) return catDiff
+    return (a.position - b.position) || a.id.localeCompare(b.id)
+  })
+}
+
+export function stagesForProject(state, projectId) {
+  if (projectId) {
+    const own = state.stages.filter(s => s.projectId === projectId)
+    if (own.length > 0) return sortStages(own)
+  }
+  return sortStages(state.stages.filter(s => s.projectId === null))
+}
+
+export function labelsForProject(state, projectId) {
+  return state.labels.filter(l => l.projectId === null || (projectId && l.projectId === projectId))
+}
+
+export function defaultStageForProject(state, projectId) {
+  const list = stagesForProject(state, projectId)
+  return list.find(s => s.category === 'unstarted') ?? list[0]
+}
+
+export function firstStartedStage(state, projectId) {
+  const list = stagesForProject(state, projectId)
+  return list.find(s => s.category === 'started') ?? null
+}
+
+export function reviewStageForProject(state, projectId) {
+  const list = stagesForProject(state, projectId)
+  const started = list.filter(s => s.category === 'started')
+  return started.find(s => /review|验收|审查/i.test(s.name)) ?? (started.length >= 2 ? started[started.length - 1] : null)
+}
+
+export function taskIdentifier(state, task) {
+  const project = state.projects.find(p => p.id === task.projectId)
+  const key = project?.key ?? 'TASK'
+  return `${key}-${task.number}`
+}
+
+export function pruneState(state) {
+  const stageById = new Map(state.stages.map(s => [s.id, s]))
+  const active = []
+  const closed = []
+  for (const task of state.tasks) {
+    const stage = stageById.get(task.statusId)
+    if (stage && isClosedCategory(stage.category)) closed.push(task)
+    else active.push(task)
+  }
+  let tasks = state.tasks
+  if (closed.length > MAX_CLOSED_TASKS) {
+    const keepClosed = new Set(
+      closed.toSorted((a, b) => (b.completedAt ?? b.updatedAt) - (a.completedAt ?? a.updatedAt))
+        .slice(0, MAX_CLOSED_TASKS)
+        .map(t => t.id),
+    )
+    tasks = state.tasks.filter(t => !stageById.has(t.statusId) || !isClosedCategory(stageById.get(t.statusId).category) || keepClosed.has(t.id))
+  }
+  const taskIds = new Set(tasks.map(t => t.id))
+  const linkEntries = Object.entries(state.sessionLinks ?? {})
+  let sessionLinks = state.sessionLinks ?? {}
+  if (linkEntries.length > MAX_SESSION_LINKS || linkEntries.some(([, link]) => link.activeTaskId && !taskIds.has(link.activeTaskId))) {
+    const cleaned = linkEntries
+      .map(([sid, link]) => [sid, {
+        ...link,
+        activeTaskId: link.activeTaskId && taskIds.has(link.activeTaskId) ? link.activeTaskId : null,
+      }])
+      .filter(([, link]) => link.activeTaskId !== null)
+      .toSorted((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0))
+      .slice(0, MAX_SESSION_LINKS)
+    sessionLinks = Object.fromEntries(cleaned)
+  }
+  if (tasks === state.tasks && sessionLinks === state.sessionLinks) return state
+  return { ...state, tasks, sessionLinks }
+}
+
+export function normalizeState(raw) {
+  if (!isRecord(raw)) throw new TypeError('task board state must be an object')
+  const rev = Number.isInteger(raw.rev) && raw.rev >= 1 ? raw.rev : 1
+  const rawSettings = isRecord(raw.settings) ? raw.settings : {}
+  const settings = {
+    autoMoveToReviewOnTurnEnd: rawSettings.autoMoveToReviewOnTurnEnd === true,
+  }
+
+  const projects = []
+  const seenProjectIds = new Set()
+  const seenProjectKeys = new Set()
+  for (const item of Array.isArray(raw.projects) ? raw.projects : []) {
+    if (!isRecord(item) || !isId(item.id) || seenProjectIds.has(item.id)) continue
+    let key
+    try { key = normalizeProjectKey(item.key) } catch { continue }
+    if (seenProjectKeys.has(key)) continue
+    seenProjectIds.add(item.id)
+    seenProjectKeys.add(key)
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, MAX_NAME_LEN) : key
+    const nextNumber = Number.isInteger(item.nextNumber) && item.nextNumber >= 1 ? item.nextNumber : 1
+    const version = Number.isInteger(item.version) && item.version >= 1 ? item.version : 1
+    projects.push({
+      id: item.id,
+      key,
+      name,
+      cwd: normalizeCwd(item.cwd),
+      nextNumber,
+      color: normalizeColor(item.color, '#8b5cf6'),
+      version,
+    })
+    if (projects.length >= MAX_PROJECTS) break
+  }
+  if (projects.length === 0) {
+    projects.push({ ...DEFAULT_PROJECTS[0] })
+    seenProjectIds.add(DEFAULT_PROJECT_ID)
+    seenProjectKeys.add('TASK')
+  }
+
+  const stages = []
+  const seenStageIds = new Set()
+  for (const item of Array.isArray(raw.stages) ? raw.stages : []) {
+    if (!isRecord(item) || !isId(item.id) || seenStageIds.has(item.id)) continue
+    const projectId = item.projectId === null || item.projectId === undefined ? null : (seenProjectIds.has(item.projectId) ? item.projectId : null)
+    const category = STAGE_CATEGORIES.includes(item.category) ? item.category : 'unstarted'
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, MAX_NAME_LEN) : 'Stage'
+    seenStageIds.add(item.id)
+    stages.push({
+      id: item.id,
+      projectId,
+      name,
+      color: normalizeColor(item.color, '#8b8f98'),
+      category,
+      position: Number.isFinite(item.position) ? item.position : stages.length,
+      collapsedByDefault: item.collapsedByDefault === true,
+      version: Number.isInteger(item.version) && item.version >= 1 ? item.version : 1,
+    })
+    if (stages.length >= MAX_STAGES) break
+  }
+  if (!stages.some(s => s.projectId === null)) {
+    for (const def of DEFAULT_STAGES) {
+      if (!seenStageIds.has(def.id)) {
+        seenStageIds.add(def.id)
+        stages.push({ ...def })
+      }
+    }
+  }
+
+  const labels = []
+  const seenLabelIds = new Set()
+  for (const item of Array.isArray(raw.labels) ? raw.labels : []) {
+    if (!isRecord(item) || !isId(item.id) || seenLabelIds.has(item.id)) continue
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, MAX_NAME_LEN) : ''
+    if (!name) continue
+    const projectId = item.projectId === null || item.projectId === undefined ? null : (seenProjectIds.has(item.projectId) ? item.projectId : null)
+    seenLabelIds.add(item.id)
+    labels.push({
+      id: item.id,
+      projectId,
+      name,
+      color: normalizeColor(item.color, '#8b5cf6'),
+      version: Number.isInteger(item.version) && item.version >= 1 ? item.version : 1,
+    })
+    if (labels.length >= MAX_LABELS) break
+  }
+
+  const defaultProject = projects[0]
+  const fallbackStageByProject = pid => {
+    const own = stages.filter(s => s.projectId === pid)
+    const list = sortStages(own.length > 0 ? own : stages.filter(s => s.projectId === null))
+    return list[0]?.id ?? stages[0].id
+  }
+
+  const tasks = []
+  const seenTaskIds = new Set()
+  const maxNumberByProject = new Map(projects.map(p => [p.id, p.nextNumber]))
+  for (const item of Array.isArray(raw.tasks) ? raw.tasks : []) {
+    if (!isRecord(item) || !isId(item.id) || seenTaskIds.has(item.id)) continue
+    const projectId = seenProjectIds.has(item.projectId) ? item.projectId : defaultProject.id
+    const statusId = seenStageIds.has(item.statusId) ? item.statusId : fallbackStageByProject(projectId)
+    const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, MAX_TITLE_LEN) : 'Untitled'
+    const number = Number.isInteger(item.number) && item.number >= 1 ? item.number : (maxNumberByProject.get(projectId) ?? 1)
+    maxNumberByProject.set(projectId, Math.max(maxNumberByProject.get(projectId) ?? 1, number + 1))
+    const priority = PRIORITIES.includes(item.priority) ? item.priority : 'none'
+    const labelIds = [...new Set((Array.isArray(item.labelIds) ? item.labelIds : []).filter(id => seenLabelIds.has(id)))]
+    const sessionIds = [...new Set((Array.isArray(item.sessionIds) ? item.sessionIds : []).filter(isId))].slice(0, MAX_SESSIONS_PER_TASK)
+    const primarySessionId = isId(item.primarySessionId) && sessionIds.includes(item.primarySessionId)
+      ? item.primarySessionId
+      : (sessionIds[0] ?? null)
+    const notes = []
+    for (const note of Array.isArray(item.notes) ? item.notes : []) {
+      if (!isRecord(note) || !isId(note.id) || typeof note.body !== 'string' || !note.body.trim()) continue
+      notes.push({
+        id: note.id,
+        author: note.author === 'agent' ? 'agent' : 'user',
+        sessionId: isId(note.sessionId) ? note.sessionId : null,
+        body: clampBytes(note.body.trim(), MAX_NOTE_BYTES),
+        createdAt: Number.isFinite(note.createdAt) ? note.createdAt : Date.now(),
+      })
+      if (notes.length >= MAX_NOTES_PER_TASK) break
+    }
+    const createdAt = Number.isFinite(item.createdAt) ? item.createdAt : Date.now()
+    const updatedAt = Number.isFinite(item.updatedAt) ? item.updatedAt : createdAt
+    const completedAt = Number.isFinite(item.completedAt) ? item.completedAt : null
+    const dueAt = typeof item.dueAt === 'string' && ISO_DATE_RE.test(item.dueAt) ? item.dueAt : null
+    seenTaskIds.add(item.id)
+    tasks.push({
+      id: item.id,
+      projectId,
+      number,
+      title,
+      description: clampBytes(typeof item.description === 'string' ? item.description : '', MAX_DESC_BYTES),
+      statusId,
+      priority,
+      position: Number.isFinite(item.position) ? item.position : tasks.length,
+      labelIds,
+      parentTaskId: isId(item.parentTaskId) ? item.parentTaskId : null,
+      dueAt,
+      primarySessionId,
+      sessionIds,
+      notes,
+      version: Number.isInteger(item.version) && item.version >= 1 ? item.version : 1,
+      createdAt,
+      updatedAt,
+      completedAt,
+    })
+  }
+  for (const task of tasks) {
+    if (task.parentTaskId && (!seenTaskIds.has(task.parentTaskId) || task.parentTaskId === task.id)) {
+      task.parentTaskId = null
+    }
+  }
+  for (const project of projects) {
+    project.nextNumber = Math.max(project.nextNumber, maxNumberByProject.get(project.id) ?? 1)
+  }
+
+  const sessionLinks = {}
+  if (isRecord(raw.sessionLinks)) {
+    for (const [sid, link] of Object.entries(raw.sessionLinks)) {
+      if (!isId(sid) || !isRecord(link)) continue
+      const activeTaskId = isId(link.activeTaskId) && seenTaskIds.has(link.activeTaskId) ? link.activeTaskId : null
+      if (!activeTaskId) continue
+      sessionLinks[sid] = {
+        activeTaskId,
+        updatedAt: Number.isFinite(link.updatedAt) ? link.updatedAt : Date.now(),
+      }
+    }
+  }
+
+  return pruneState({
+    version: 1,
+    rev,
+    settings,
+    projects,
+    stages: sortStages(stages),
+    labels,
+    tasks,
+    sessionLinks,
+  })
+}
+
+export const STATE_SCHEMA = {
+  parse: normalizeState,
+  safeParse(value) {
+    try { return { success: true, data: normalizeState(value) } } catch (error) { return { success: false, error } }
+  },
+}
+
+export const DOMAIN_SPEC = {
+  name: 'task_board',
+  version: 1,
+  global: { schema: STATE_SCHEMA, initial: createInitialState() },
+  tables: {},
+}
+
+export function findTaskIds(text, keys) {
+  if (typeof text !== 'string' || !text || !Array.isArray(keys) || keys.length === 0) return []
+  const upperMap = new Map(keys.map(k => [String(k).toUpperCase(), String(k)]))
+  const matches = []
+  TASK_ID_RE.lastIndex = 0
+  for (const match of text.matchAll(TASK_ID_RE)) {
+    const rawKey = match[2]
+    const num = match[3]
+    if (!rawKey || !num) continue
+    const canonical = upperMap.get(rawKey.toUpperCase())
+    if (!canonical) continue
+    if (match[1] !== undefined) continue
+    const start = match.index ?? 0
+    matches.push({ start, end: start + match[0].length, identifier: `${canonical}-${num}` })
+  }
+  return matches
+}
+
+export function resolveTask(state, ref) {
+  if (!isId(ref)) return null
+  const byId = state.tasks.find(t => t.id === ref)
+  if (byId) return byId
+  const match = /^([A-Za-z0-9_]{1,20})-([1-9][0-9]{0,14})$/.exec(ref.trim())
+  if (!match) return null
+  const key = match[1].toUpperCase()
+  const num = Number(match[2])
+  const project = state.projects.find(p => p.key.toUpperCase() === key)
+  if (!project) return null
+  return state.tasks.find(t => t.projectId === project.id && t.number === num) ?? null
+}
+
+export function resolveProject(state, ref, cwd) {
+  if (isId(ref)) {
+    const hit = state.projects.find(p => p.id === ref || p.key.toUpperCase() === ref.trim().toUpperCase() || asciiLower(p.name) === asciiLower(ref))
+    if (hit) return hit
+  }
+  const normCwd = normalizeCwd(cwd)
+  if (normCwd) {
+    const byCwd = state.projects.find(p => p.cwd === normCwd)
+    if (byCwd) return byCwd
+  }
+  return null
+}
+
+export function resolveStage(state, projectId, ref) {
+  if (!isId(ref)) return null
+  const byId = state.stages.find(s => s.id === ref)
+  if (byId) return byId
+  const lower = asciiLower(ref)
+  const scoped = stagesForProject(state, projectId)
+  const inScope = scoped.find(s => asciiLower(s.name) === lower)
+  if (inScope) return inScope
+  return state.stages.find(s => asciiLower(s.name) === lower) ?? null
+}
+
+function checkExpectedVersion(entity, op) {
+  const expected = op?.expectedVersion ?? op?.expected_version
+  if (expected === undefined || expected === null) return
+  if (!Number.isInteger(expected)) throw new OpError('expectedVersion must be an integer')
+  if (entity.version !== expected) {
+    throw new OpError(`Version conflict: expected ${expected}, current is ${entity.version}`, 'version_conflict', 409, { currentVersion: entity.version })
+  }
+}
+
+function isAncestor(tasksById, candidateAncestorId, taskId) {
+  let cursor = candidateAncestorId
+  let depth = 0
+  while (cursor && depth < 64) {
+    if (cursor === taskId) return true
+    cursor = tasksById.get(cursor)?.parentTaskId ?? null
+    depth += 1
+  }
+  return false
+}
+
+function requireText(value, field, maxLen) {
+  if (typeof value !== 'string' || !value.trim()) throw new OpError(`${field} must be a non-empty string`)
+  return value.trim().slice(0, maxLen)
+}
+
+function resolveLabelIds(state, projectId, refs, autoCreate = false) {
+  if (!Array.isArray(refs)) return { labelIds: [], state }
+  let nextState = state
+  const out = []
+  for (const raw of refs) {
+    if (typeof raw !== 'string' || !raw.trim()) continue
+    const token = raw.trim()
+    const available = labelsForProject(nextState, projectId)
+    let hit = available.find(l => l.id === token) ?? available.find(l => asciiLower(l.name) === asciiLower(token))
+    if (!hit && autoCreate && nextState.labels.length < MAX_LABELS) {
+      hit = {
+        id: makeId('lbl'),
+        projectId: null,
+        name: token.slice(0, MAX_NAME_LEN),
+        color: LABEL_COLORS[nextState.labels.length % LABEL_COLORS.length],
+        version: 1,
+      }
+      nextState = { ...nextState, labels: [...nextState.labels, hit] }
+    }
+    if (!hit) throw new OpError(`Label "${token}" does not exist`)
+    if (!out.includes(hit.id)) out.push(hit.id)
+  }
+  return { labelIds: out, state: nextState }
+}
+
+function ensureWorkspaceProject(state, cwd, nameOverride) {
+  const norm = normalizeCwd(cwd)
+  if (!norm) return { state, project: state.projects[0] }
+  const existing = state.projects.find(p => p.cwd === norm)
+  if (existing) return { state, project: existing }
+  if (state.projects.length >= MAX_PROJECTS) return { state, project: state.projects[0] }
+  const folder = (typeof nameOverride === 'string' && nameOverride.trim() ? nameOverride.trim() : basename(norm)).slice(0, MAX_NAME_LEN)
+  const keys = new Set(state.projects.map(p => p.key))
+  const key = deriveProjectKey(folder, keys)
+  const project = {
+    id: makeId('prj'),
+    key,
+    name: folder || key,
+    cwd: norm,
+    nextNumber: 1,
+    color: LABEL_COLORS[state.projects.length % LABEL_COLORS.length],
+    version: 1,
+  }
+  return { state: { ...state, projects: [...state.projects, project] }, project }
+}
+
+function nextPositionInStage(tasks, statusId) {
+  let maxPos = -1
+  for (const t of tasks) {
+    if (t.statusId === statusId && t.position > maxPos) maxPos = t.position
+  }
+  return maxPos + 1
+}
+
+function reindexStageTasks(tasks, statusId, movedId, targetIndex) {
+  const inStage = tasks.filter(t => t.statusId === statusId && t.id !== movedId).toSorted((a, b) => a.position - b.position || a.createdAt - b.createdAt)
+  const moved = tasks.find(t => t.id === movedId)
+  if (!moved) return tasks
+  const clamped = Number.isInteger(targetIndex) ? Math.max(0, Math.min(targetIndex, inStage.length)) : inStage.length
+  inStage.splice(clamped, 0, moved)
+  const posById = new Map(inStage.map((t, idx) => [t.id, idx]))
+  return tasks.map(t => (posById.has(t.id) ? { ...t, position: posById.get(t.id) } : t))
+}
+
+function countActiveTasks(state) {
+  const stageById = new Map(state.stages.map(s => [s.id, s]))
+  let count = 0
+  for (const t of state.tasks) {
+    const s = stageById.get(t.statusId)
+    if (!s || !isClosedCategory(s.category)) count += 1
+  }
+  return count
+}
+
+function finalize(prevState, nextState, result) {
+  if (nextState === prevState) return { state: prevState, result }
+  const pruned = pruneState(nextState)
+  return { state: { ...pruned, rev: prevState.rev + 1 }, result }
+}
+
+function createSingleTask(state, op, ctx = {}) {
+  const now = ctx.now ?? Date.now()
+  let working = state
+  let project = resolveProject(working, op.projectId ?? op.project, op.cwd ?? ctx.cwd)
+  if (!project) {
+    if (op.cwd ?? ctx.cwd) {
+      const ensured = ensureWorkspaceProject(working, op.cwd ?? ctx.cwd)
+      working = ensured.state
+      project = ensured.project
+    } else {
+      project = working.projects[0]
+    }
+  }
+  let parent = null
+  if (op.parentTaskId || op.parent) {
+    parent = resolveTask(working, op.parentTaskId ?? op.parent)
+    if (!parent) throw new OpError(`Parent task "${op.parentTaskId ?? op.parent}" not found`)
+    project = working.projects.find(p => p.id === parent.projectId) ?? project
+  }
+  const stage = (op.statusId ?? op.stage)
+    ? resolveStage(working, project.id, op.statusId ?? op.stage)
+    : defaultStageForProject(working, project.id)
+  if (!stage) throw new OpError(`Stage "${op.statusId ?? op.stage}" not found`)
+  if (!isClosedCategory(stage.category) && countActiveTasks(working) >= MAX_ACTIVE_TASKS) {
+    throw new OpError(`At most ${MAX_ACTIVE_TASKS} active tasks allowed`)
+  }
+  const title = requireText(op.title, 'title', MAX_TITLE_LEN)
+  const description = op.description === undefined ? '' : clampBytes(String(op.description), MAX_DESC_BYTES)
+  const priority = op.priority === undefined ? 'none' : op.priority
+  if (!PRIORITIES.includes(priority)) throw new OpError(`Invalid priority "${priority}"`)
+  const dueAt = normalizeDueAt(op.dueAt)
+  const { labelIds, state: labeledState } = resolveLabelIds(working, project.id, op.labelIds ?? op.labels ?? [], op.autoCreateLabels === true)
+  working = labeledState
+  const sessionId = isId(op.sessionId) ? op.sessionId : (op.linkCurrentSession === true && isId(ctx.sessionId) ? ctx.sessionId : null)
+  const sessionIds = sessionId ? [sessionId] : []
+  const number = project.nextNumber
+  const task = {
+    id: makeId('tsk'),
+    projectId: project.id,
+    number,
+    title,
+    description,
+    statusId: stage.id,
+    priority,
+    position: nextPositionInStage(working.tasks, stage.id),
+    labelIds,
+    parentTaskId: parent ? parent.id : null,
+    dueAt,
+    primarySessionId: sessionId,
+    sessionIds,
+    notes: [],
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+    completedAt: isClosedCategory(stage.category) ? now : null,
+  }
+  const projects = working.projects.map(p => (p.id === project.id ? { ...p, nextNumber: number + 1 } : p))
+  let sessionLinks = working.sessionLinks
+  if (sessionId && op.setActiveSession !== false) {
+    sessionLinks = { ...sessionLinks, [sessionId]: { activeTaskId: task.id, updatedAt: now } }
+  }
+  const next = { ...working, projects, tasks: [...working.tasks, task], sessionLinks }
+  return { state: next, task, identifier: `${project.key}-${number}` }
+}
+
+function updateSingleTask(state, op, ctx = {}) {
+  const now = ctx.now ?? Date.now()
+  const ref = op.taskId ?? op.id ?? op.task
+  const existing = resolveTask(state, ref)
+  if (!existing) throw new OpError(`Task "${ref}" not found`, 'not_found', 404)
+  checkExpectedVersion(existing, op)
+
+  let working = state
+  let projectId = existing.projectId
+  let number = existing.number
+  let projects = working.projects
+  if (op.projectId !== undefined || op.project !== undefined) {
+    const targetProject = resolveProject(working, op.projectId ?? op.project)
+    if (!targetProject) throw new OpError(`Project "${op.projectId ?? op.project}" not found`)
+    if (targetProject.id !== existing.projectId) {
+      projectId = targetProject.id
+      number = targetProject.nextNumber
+      projects = projects.map(p => (p.id === targetProject.id ? { ...p, nextNumber: number + 1 } : p))
+    }
+  }
+
+  let statusId = existing.statusId
+  if (op.statusId !== undefined || op.stage !== undefined) {
+    const targetStage = resolveStage(working, projectId, op.statusId ?? op.stage)
+    if (!targetStage) throw new OpError(`Stage "${op.statusId ?? op.stage}" not found`)
+    statusId = targetStage.id
+  } else if (projectId !== existing.projectId) {
+    const currentStage = working.stages.find(s => s.id === existing.statusId)
+    const targetStages = stagesForProject(working, projectId)
+    const mapped = (currentStage && targetStages.find(s => stageKeyOf(s) === stageKeyOf(currentStage)))
+      ?? (currentStage && targetStages.find(s => s.category === currentStage.category))
+      ?? targetStages[0]
+    if (mapped) statusId = mapped.id
+  }
+
+  const title = op.title !== undefined ? requireText(op.title, 'title', MAX_TITLE_LEN) : existing.title
+  const description = op.description !== undefined ? clampBytes(String(op.description), MAX_DESC_BYTES) : existing.description
+  const priority = op.priority !== undefined ? op.priority : existing.priority
+  if (!PRIORITIES.includes(priority)) throw new OpError(`Invalid priority "${priority}"`)
+  const dueAt = op.dueAt !== undefined ? normalizeDueAt(op.dueAt) : existing.dueAt
+
+  let labelIds = existing.labelIds
+  if (op.labelIds !== undefined || op.labels !== undefined) {
+    const resolved = resolveLabelIds(working, projectId, op.labelIds ?? op.labels, op.autoCreateLabels === true)
+    working = resolved.state
+    labelIds = resolved.labelIds
+  }
+  if (op.addLabels !== undefined) {
+    const resolved = resolveLabelIds(working, projectId, op.addLabels, op.autoCreateLabels === true)
+    working = resolved.state
+    labelIds = [...new Set([...labelIds, ...resolved.labelIds])]
+  }
+  if (op.removeLabels !== undefined) {
+    const toRemove = new Set(resolveLabelIds(working, projectId, op.removeLabels, false).labelIds)
+    labelIds = labelIds.filter(id => !toRemove.has(id))
+  }
+
+  let parentTaskId = existing.parentTaskId
+  if (op.parentTaskId !== undefined || op.parent !== undefined) {
+    const rawParent = op.parentTaskId !== undefined ? op.parentTaskId : op.parent
+    if (rawParent === null || rawParent === '') {
+      parentTaskId = null
+    } else {
+      const targetParent = resolveTask(working, rawParent)
+      if (!targetParent) throw new OpError(`Parent task "${rawParent}" not found`)
+      if (targetParent.id === existing.id) throw new OpError('A task cannot be its own parent')
+      const tasksById = new Map(working.tasks.map(t => [t.id, t]))
+      if (isAncestor(tasksById, targetParent.id, existing.id)) {
+        throw new OpError('Cannot nest a task inside its own descendant')
+      }
+      parentTaskId = targetParent.id
+    }
+  }
+
+  const nextStage = working.stages.find(s => s.id === statusId)
+  const wasClosed = isClosedCategory(working.stages.find(s => s.id === existing.statusId)?.category)
+  const nowClosed = isClosedCategory(nextStage?.category)
+  const completedAt = nowClosed ? (wasClosed ? existing.completedAt ?? now : now) : null
+
+  const updated = {
+    ...existing,
+    projectId,
+    number,
+    title,
+    description,
+    statusId,
+    priority,
+    labelIds,
+    parentTaskId,
+    dueAt,
+    version: existing.version + 1,
+    updatedAt: now,
+    completedAt,
+  }
+
+  let tasks = working.tasks.map(t => (t.id === existing.id ? updated : t))
+  if (Number.isInteger(op.position)) {
+    tasks = reindexStageTasks(tasks, statusId, existing.id, op.position)
+  } else if (statusId !== existing.statusId) {
+    tasks = reindexStageTasks(tasks, statusId, existing.id, tasks.filter(t => t.statusId === statusId).length)
+  }
+
+  const finalTask = tasks.find(t => t.id === existing.id)
+  const next = { ...working, projects, tasks }
+  return { state: next, task: finalTask, identifier: taskIdentifier(next, finalTask) }
+}
+
+export function applyOp(state, op, ctx = {}) {
+  if (!isRecord(op) || typeof op.action !== 'string') throw new OpError('action must be a string')
+  const now = ctx.now ?? Date.now()
+  switch (op.action) {
+    case 'ensure_workspace_project': {
+      const { state: next, project } = ensureWorkspaceProject(state, op.cwd ?? ctx.cwd, op.name)
+      return finalize(state, next, { project })
+    }
+    case 'create_project': {
+      if (state.projects.length >= MAX_PROJECTS) throw new OpError(`At most ${MAX_PROJECTS} projects allowed`)
+      const name = requireText(op.name, 'name', MAX_NAME_LEN)
+      const keys = new Set(state.projects.map(p => p.key))
+      const key = op.key !== undefined ? normalizeProjectKey(op.key) : deriveProjectKey(name, keys)
+      if (keys.has(key)) throw new OpError(`Project key "${key}" already exists`)
+      const cwd = normalizeCwd(op.cwd)
+      if (cwd && state.projects.some(p => p.cwd === cwd)) throw new OpError(`A project already tracks "${cwd}"`)
+      const project = {
+        id: makeId('prj'),
+        key,
+        name,
+        cwd,
+        nextNumber: 1,
+        color: normalizeColor(op.color, LABEL_COLORS[state.projects.length % LABEL_COLORS.length]),
+        version: 1,
+      }
+      return finalize(state, { ...state, projects: [...state.projects, project] }, { project })
+    }
+    case 'update_project': {
+      const existing = resolveProject(state, op.projectId ?? op.id)
+      if (!existing) throw new OpError('Project not found', 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      const name = op.name !== undefined ? requireText(op.name, 'name', MAX_NAME_LEN) : existing.name
+      const key = op.key !== undefined ? normalizeProjectKey(op.key) : existing.key
+      if (key !== existing.key && state.projects.some(p => p.id !== existing.id && p.key === key)) {
+        throw new OpError(`Project key "${key}" already exists`)
+      }
+      const cwd = op.cwd !== undefined ? normalizeCwd(op.cwd) : existing.cwd
+      const color = op.color !== undefined ? normalizeColor(op.color, existing.color) : existing.color
+      const updated = { ...existing, name, key, cwd, color, version: existing.version + 1 }
+      return finalize(state, { ...state, projects: state.projects.map(p => (p.id === existing.id ? updated : p)) }, { project: updated })
+    }
+    case 'delete_project': {
+      if (state.projects.length <= 1) throw new OpError('Cannot delete the last project')
+      const existing = resolveProject(state, op.projectId ?? op.id)
+      if (!existing) throw new OpError('Project not found', 'not_found', 404)
+      const heldTasks = state.tasks.filter(t => t.projectId === existing.id)
+      let targetProject = null
+      if (heldTasks.length > 0) {
+        targetProject = resolveProject(state, op.moveToProjectId)
+        if (!targetProject || targetProject.id === existing.id) {
+          throw new OpError('Project still has tasks; pass moveToProjectId to migrate them')
+        }
+      }
+      let nextNumber = targetProject?.nextNumber ?? 1
+      const targetStage = targetProject ? defaultStageForProject(state, targetProject.id) : null
+      const tasks = heldTasks.length === 0
+        ? state.tasks
+        : state.tasks.map(t => {
+            if (t.projectId !== existing.id) return t
+            const num = nextNumber++
+            const ownsStage = state.stages.some(s => s.id === t.statusId && s.projectId === existing.id)
+            return { ...t, projectId: targetProject.id, number: num, statusId: ownsStage && targetStage ? targetStage.id : t.statusId, version: t.version + 1, updatedAt: now }
+          })
+      const projects = state.projects
+        .filter(p => p.id !== existing.id)
+        .map(p => (targetProject && p.id === targetProject.id ? { ...p, nextNumber } : p))
+      const stages = state.stages.filter(s => s.projectId !== existing.id)
+      const labels = state.labels.filter(l => l.projectId !== existing.id)
+      return finalize(state, { ...state, projects, stages, labels, tasks }, { deletedProjectId: existing.id })
+    }
+    case 'create_stage': {
+      if (state.stages.length >= MAX_STAGES) throw new OpError(`At most ${MAX_STAGES} stages allowed`)
+      const name = requireText(op.name, 'name', MAX_NAME_LEN)
+      const category = op.category ?? 'started'
+      if (!STAGE_CATEGORIES.includes(category)) throw new OpError(`Invalid stage category "${category}"`)
+      const projectId = op.projectId ? resolveProject(state, op.projectId)?.id : null
+      if (op.projectId && !projectId) throw new OpError(`Project "${op.projectId}" not found`)
+      const scopeStages = state.stages.filter(s => s.projectId === projectId)
+      if (scopeStages.some(s => asciiLower(s.name) === asciiLower(name))) {
+        throw new OpError(`Stage "${name}" already exists`)
+      }
+      let baseStages = state.stages
+      if (projectId && scopeStages.length === 0) {
+        const cloned = state.stages.filter(s => s.projectId === null).map(s => ({ ...s, id: makeId('stg'), projectId, version: 1 }))
+        const stageMap = new Map(state.stages.filter(s => s.projectId === null).map((s, idx) => [s.id, cloned[idx].id]))
+        baseStages = [...baseStages, ...cloned]
+        const tasks = state.tasks.map(t => (t.projectId === projectId && stageMap.has(t.statusId) ? { ...t, statusId: stageMap.get(t.statusId) } : t))
+        state = { ...state, stages: baseStages, tasks }
+      }
+      const inCat = state.stages.filter(s => s.projectId === projectId && s.category === category)
+      const maxPos = inCat.reduce((acc, s) => Math.max(acc, s.position), -1)
+      const position = Number.isInteger(op.position) ? op.position : maxPos + 1
+      const stage = {
+        id: makeId('stg'),
+        projectId,
+        name,
+        color: normalizeColor(op.color, STAGE_COLORS[state.stages.length % STAGE_COLORS.length]),
+        category,
+        position,
+        collapsedByDefault: op.collapsedByDefault === true || category === 'cancelled',
+        version: 1,
+      }
+      return finalize(state, { ...state, stages: sortStages([...state.stages, stage]) }, { stage })
+    }
+    case 'update_stage': {
+      const existing = state.stages.find(s => s.id === (op.stageId ?? op.id))
+      if (!existing) throw new OpError('Stage not found', 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      const name = op.name !== undefined ? requireText(op.name, 'name', MAX_NAME_LEN) : existing.name
+      if (state.stages.some(s => s.id !== existing.id && s.projectId === existing.projectId && asciiLower(s.name) === asciiLower(name))) {
+        throw new OpError(`Stage "${name}" already exists`)
+      }
+      const category = op.category !== undefined ? op.category : existing.category
+      if (!STAGE_CATEGORIES.includes(category)) throw new OpError(`Invalid stage category "${category}"`)
+      const color = op.color !== undefined ? normalizeColor(op.color, existing.color) : existing.color
+      const collapsedByDefault = op.collapsedByDefault !== undefined ? op.collapsedByDefault === true : existing.collapsedByDefault
+      const position = Number.isInteger(op.position) ? op.position : existing.position
+      const updated = { ...existing, name, category, color, collapsedByDefault, position, version: existing.version + 1 }
+      return finalize(state, { ...state, stages: sortStages(state.stages.map(s => (s.id === existing.id ? updated : s))) }, { stage: updated })
+    }
+    case 'reorder_stages': {
+      if (!Array.isArray(op.stageIds) || op.stageIds.length === 0) throw new OpError('stageIds must be a non-empty array')
+      const order = new Map(op.stageIds.map((id, idx) => [id, idx]))
+      const stages = sortStages(state.stages.map(s => (order.has(s.id) ? { ...s, position: order.get(s.id), version: s.version + 1 } : s)))
+      return finalize(state, { ...state, stages }, { stages })
+    }
+    case 'delete_stage': {
+      const existing = state.stages.find(s => s.id === (op.stageId ?? op.id)) ?? resolveStage(state, op.projectId, op.stageId ?? op.stage)
+      if (!existing) throw new OpError('Stage not found', 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      const peers = state.stages.filter(s => s.projectId === existing.projectId && s.id !== existing.id)
+      if (peers.length === 0) throw new OpError('Cannot delete the last stage')
+      const affected = state.tasks.filter(t => t.statusId === existing.id)
+      let migrateTo = null
+      if (affected.length > 0) {
+        migrateTo = peers.find(s => s.id === op.moveToStageId) ?? resolveStage(state, existing.projectId, op.moveToStageId ?? op.moveToStage)
+        if (!migrateTo || migrateTo.id === existing.id) {
+          throw new OpError(`Stage "${existing.name}" still has ${affected.length} task(s); pass moveToStageId to migrate them`)
+        }
+      }
+      const targetClosed = migrateTo ? isClosedCategory(migrateTo.category) : false
+      const tasks = affected.length === 0
+        ? state.tasks
+        : state.tasks.map(t => (t.statusId === existing.id
+            ? { ...t, statusId: migrateTo.id, completedAt: targetClosed ? (t.completedAt ?? now) : null, version: t.version + 1, updatedAt: now }
+            : t))
+      const stages = state.stages.filter(s => s.id !== existing.id)
+      return finalize(state, { ...state, stages, tasks }, { deletedStageId: existing.id, migratedCount: affected.length })
+    }
+    case 'create_label': {
+      if (state.labels.length >= MAX_LABELS) throw new OpError(`At most ${MAX_LABELS} labels allowed`)
+      const name = requireText(op.name, 'name', MAX_NAME_LEN)
+      const projectId = op.projectId ? resolveProject(state, op.projectId)?.id : null
+      if (op.projectId && !projectId) throw new OpError(`Project "${op.projectId}" not found`)
+      if (state.labels.some(l => l.projectId === projectId && asciiLower(l.name) === asciiLower(name))) {
+        throw new OpError(`Label "${name}" already exists`)
+      }
+      const label = {
+        id: makeId('lbl'),
+        projectId,
+        name,
+        color: normalizeColor(op.color, LABEL_COLORS[state.labels.length % LABEL_COLORS.length]),
+        version: 1,
+      }
+      return finalize(state, { ...state, labels: [...state.labels, label] }, { label })
+    }
+    case 'update_label': {
+      const existing = state.labels.find(l => l.id === (op.labelId ?? op.id))
+      if (!existing) throw new OpError('Label not found', 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      const name = op.name !== undefined ? requireText(op.name, 'name', MAX_NAME_LEN) : existing.name
+      if (state.labels.some(l => l.id !== existing.id && l.projectId === existing.projectId && asciiLower(l.name) === asciiLower(name))) {
+        throw new OpError(`Label "${name}" already exists`)
+      }
+      const color = op.color !== undefined ? normalizeColor(op.color, existing.color) : existing.color
+      const updated = { ...existing, name, color, version: existing.version + 1 }
+      return finalize(state, { ...state, labels: state.labels.map(l => (l.id === existing.id ? updated : l)) }, { label: updated })
+    }
+    case 'delete_label': {
+      const existing = state.labels.find(l => l.id === (op.labelId ?? op.id))
+        ?? state.labels.find(l => asciiLower(l.name) === asciiLower(op.label ?? op.name))
+      if (!existing) throw new OpError('Label not found', 'not_found', 404)
+      const labels = state.labels.filter(l => l.id !== existing.id)
+      const tasks = state.tasks.map(t => (t.labelIds.includes(existing.id)
+        ? { ...t, labelIds: t.labelIds.filter(id => id !== existing.id), version: t.version + 1, updatedAt: now }
+        : t))
+      return finalize(state, { ...state, labels, tasks }, { deletedLabelId: existing.id })
+    }
+    case 'create_task':
+    case 'create': {
+      const created = createSingleTask(state, op, ctx)
+      return finalize(state, created.state, { task: created.task, identifier: created.identifier })
+    }
+    case 'add_subtask': {
+      const parent = resolveTask(state, op.parentTaskId ?? op.parent ?? op.taskId)
+      if (!parent) throw new OpError('Parent task not found', 'not_found', 404)
+      const created = createSingleTask(state, { ...op, parentTaskId: parent.id, projectId: parent.projectId }, ctx)
+      return finalize(state, created.state, { task: created.task, identifier: created.identifier })
+    }
+    case 'bulk_create': {
+      const items = Array.isArray(op.items) ? op.items : []
+      if (items.length === 0 || items.length > MAX_BULK_ITEMS) {
+        throw new OpError(`items must contain 1-${MAX_BULK_ITEMS} tasks`)
+      }
+      let working = state
+      const created = []
+      for (const item of items) {
+        const res = createSingleTask(working, {
+          ...item,
+          projectId: item.projectId ?? op.projectId ?? op.project,
+          parentTaskId: item.parentTaskId ?? op.parentTaskId ?? op.parent,
+          sessionId: item.sessionId ?? op.sessionId,
+          autoCreateLabels: item.autoCreateLabels ?? op.autoCreateLabels,
+          setActiveSession: false,
+        }, ctx)
+        working = res.state
+        created.push({ id: res.task.id, identifier: res.identifier, title: res.task.title })
+      }
+      return finalize(state, working, { created })
+    }
+    case 'update_task':
+    case 'update':
+    case 'move_task':
+    case 'move': {
+      const updated = updateSingleTask(state, op, ctx)
+      return finalize(state, updated.state, { task: updated.task, identifier: updated.identifier })
+    }
+    case 'bulk_update': {
+      const items = Array.isArray(op.items) ? op.items : []
+      if (items.length === 0 || items.length > MAX_BULK_ITEMS) {
+        throw new OpError(`items must contain 1-${MAX_BULK_ITEMS} updates`)
+      }
+      let working = state
+      const updated = []
+      for (const item of items) {
+        const res = updateSingleTask(working, item, ctx)
+        working = res.state
+        updated.push({ id: res.task.id, identifier: res.identifier, version: res.task.version })
+      }
+      return finalize(state, working, { updated })
+    }
+    case 'delete_task':
+    case 'delete': {
+      const ref = op.taskId ?? op.id ?? op.task
+      const existing = resolveTask(state, ref)
+      if (!existing) throw new OpError(`Task "${ref}" not found`, 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      const toRemove = new Set([existing.id])
+      if (op.cascade === true) {
+        let added = true
+        while (added) {
+          added = false
+          for (const t of state.tasks) {
+            if (t.parentTaskId && toRemove.has(t.parentTaskId) && !toRemove.has(t.id)) {
+              toRemove.add(t.id)
+              added = true
+            }
+          }
+        }
+      }
+      const tasks = state.tasks
+        .filter(t => !toRemove.has(t.id))
+        .map(t => (t.parentTaskId === existing.id ? { ...t, parentTaskId: existing.parentTaskId, version: t.version + 1, updatedAt: now } : t))
+      const sessionLinks = { ...state.sessionLinks }
+      for (const [sid, link] of Object.entries(sessionLinks)) {
+        if (toRemove.has(link.activeTaskId)) delete sessionLinks[sid]
+      }
+      return finalize(state, { ...state, tasks, sessionLinks }, { deletedTaskIds: [...toRemove] })
+    }
+    case 'add_note': {
+      const ref = op.taskId ?? op.id ?? op.task
+      const existing = resolveTask(state, ref)
+      if (!existing) throw new OpError(`Task "${ref}" not found`, 'not_found', 404)
+      const body = clampBytes(requireText(op.body ?? op.text, 'body', MAX_NOTE_BYTES), MAX_NOTE_BYTES)
+      const note = {
+        id: makeId('nte'),
+        author: op.author === 'agent' || ctx.author === 'agent' ? 'agent' : 'user',
+        sessionId: isId(op.sessionId) ? op.sessionId : (isId(ctx.sessionId) ? ctx.sessionId : null),
+        body,
+        createdAt: now,
+      }
+      const notes = [...existing.notes, note].slice(-MAX_NOTES_PER_TASK)
+      const updated = { ...existing, notes, version: existing.version + 1, updatedAt: now }
+      const tasks = state.tasks.map(t => (t.id === existing.id ? updated : t))
+      return finalize(state, { ...state, tasks }, { task: updated, note, identifier: taskIdentifier(state, updated) })
+    }
+    case 'delete_note': {
+      const ref = op.taskId ?? op.id ?? op.task
+      const existing = resolveTask(state, ref)
+      if (!existing) throw new OpError(`Task "${ref}" not found`, 'not_found', 404)
+      if (!isId(op.noteId)) throw new OpError('noteId is required')
+      const notes = existing.notes.filter(n => n.id !== op.noteId)
+      if (notes.length === existing.notes.length) return { state, result: { task: existing } }
+      const updated = { ...existing, notes, version: existing.version + 1, updatedAt: now }
+      return finalize(state, { ...state, tasks: state.tasks.map(t => (t.id === existing.id ? updated : t)) }, { task: updated })
+    }
+    case 'link_session': {
+      const ref = op.taskId ?? op.id ?? op.task
+      const existing = resolveTask(state, ref)
+      if (!existing) throw new OpError(`Task "${ref}" not found`, 'not_found', 404)
+      const sessionId = isId(op.sessionId) ? op.sessionId : (isId(ctx.sessionId) ? ctx.sessionId : null)
+      if (!sessionId) throw new OpError('sessionId is required')
+      const sessionIds = [sessionId, ...existing.sessionIds.filter(id => id !== sessionId)].slice(0, MAX_SESSIONS_PER_TASK)
+      const primarySessionId = op.makePrimary === false && existing.primarySessionId ? existing.primarySessionId : sessionId
+      const updated = { ...existing, sessionIds, primarySessionId, version: existing.version + 1, updatedAt: now }
+      const tasks = state.tasks.map(t => (t.id === existing.id ? updated : t))
+      const sessionLinks = op.setActive === false
+        ? state.sessionLinks
+        : { ...state.sessionLinks, [sessionId]: { activeTaskId: existing.id, updatedAt: now } }
+      return finalize(state, { ...state, tasks, sessionLinks }, { task: updated, identifier: taskIdentifier(state, updated) })
+    }
+    case 'unlink_session': {
+      const sessionId = isId(op.sessionId) ? op.sessionId : (isId(ctx.sessionId) ? ctx.sessionId : null)
+      if (!sessionId) throw new OpError('sessionId is required')
+      const targetRef = op.taskId ?? op.id ?? op.task
+      const target = targetRef ? resolveTask(state, targetRef) : null
+      const tasks = state.tasks.map(t => {
+        if (target && t.id !== target.id) return t
+        if (!t.sessionIds.includes(sessionId)) return t
+        const nextIds = t.sessionIds.filter(id => id !== sessionId)
+        return {
+          ...t,
+          sessionIds: nextIds,
+          primarySessionId: t.primarySessionId === sessionId ? (nextIds[0] ?? null) : t.primarySessionId,
+          version: t.version + 1,
+          updatedAt: now,
+        }
+      })
+      const sessionLinks = { ...state.sessionLinks }
+      if (!target || sessionLinks[sessionId]?.activeTaskId === target.id) delete sessionLinks[sessionId]
+      return finalize(state, { ...state, tasks, sessionLinks }, { sessionId })
+    }
+    case 'set_session_active_task': {
+      const sessionId = isId(op.sessionId) ? op.sessionId : (isId(ctx.sessionId) ? ctx.sessionId : null)
+      if (!sessionId) throw new OpError('sessionId is required')
+      if (!op.taskId && !op.task) {
+        const sessionLinks = { ...state.sessionLinks }
+        delete sessionLinks[sessionId]
+        return finalize(state, { ...state, sessionLinks }, { sessionId, activeTaskId: null })
+      }
+      return applyOp(state, { action: 'link_session', taskId: op.taskId ?? op.task, sessionId, setActive: true }, ctx)
+    }
+    case 'update_settings': {
+      const nextSettings = {
+        ...state.settings,
+        ...(op.autoMoveToReviewOnTurnEnd !== undefined ? { autoMoveToReviewOnTurnEnd: op.autoMoveToReviewOnTurnEnd === true } : {}),
+      }
+      return finalize(state, { ...state, settings: nextSettings }, { settings: nextSettings })
+    }
+    default:
+      throw new OpError(`Unknown action "${op.action}"`)
+  }
+}
+
+export function queryTasks(state, filters = {}, runtimeMap = {}) {
+  const stageById = new Map(state.stages.map(s => [s.id, s]))
+  const project = filters.project || filters.projectId ? resolveProject(state, filters.projectId ?? filters.project) : null
+  const stageFilter = filters.stage || filters.statusId ? resolveStage(state, project?.id ?? null, filters.statusId ?? filters.stage) : null
+  const labelFilter = filters.label || filters.labelId
+    ? state.labels.find(l => l.id === (filters.labelId ?? filters.label) || asciiLower(l.name) === asciiLower(filters.label ?? filters.labelId))
+    : null
+  const query = typeof filters.query === 'string' ? filters.query.trim().toLowerCase() : ''
+  const includeClosed = filters.includeClosed === true || Boolean(stageFilter && isClosedCategory(stageFilter.category)) || filters.category === 'completed' || filters.category === 'cancelled'
+
+  const subtasksCount = new Map()
+  for (const t of state.tasks) {
+    if (!t.parentTaskId) continue
+    const st = stageById.get(t.statusId)
+    const entry = subtasksCount.get(t.parentTaskId) ?? { total: 0, done: 0 }
+    entry.total += 1
+    if (st?.category === 'completed') entry.done += 1
+    subtasksCount.set(t.parentTaskId, entry)
+  }
+
+  return state.tasks
+    .filter(task => {
+      const stage = stageById.get(task.statusId)
+      if (!includeClosed && stage && isClosedCategory(stage.category)) return false
+      if (project && task.projectId !== project.id) return false
+      if (stageFilter && task.statusId !== stageFilter.id) return false
+      if (filters.category && stage?.category !== filters.category) return false
+      if (filters.priority && task.priority !== filters.priority) return false
+      if (labelFilter && !task.labelIds.includes(labelFilter.id)) return false
+      if (filters.sessionId && !task.sessionIds.includes(filters.sessionId)) return false
+      if (filters.parentTaskId !== undefined && task.parentTaskId !== filters.parentTaskId) return false
+      if (filters.runtime) {
+        const hasMatch = task.sessionIds.some(sid => runtimeMap[sid]?.state === filters.runtime)
+        if (!hasMatch) return false
+      }
+      if (query) {
+        const idText = taskIdentifier(state, task).toLowerCase()
+        if (!idText.includes(query) && !task.title.toLowerCase().includes(query) && !task.description.toLowerCase().includes(query)) return false
+      }
+      return true
+    })
+    .toSorted((a, b) => (a.position - b.position) || (b.updatedAt - a.updatedAt))
+    .map(task => {
+      const stage = stageById.get(task.statusId)
+      const counts = subtasksCount.get(task.id) ?? { total: 0, done: 0 }
+      return {
+        ...task,
+        identifier: taskIdentifier(state, task),
+        stageName: stage?.name ?? '',
+        stageCategory: stage?.category ?? 'unstarted',
+        subtaskCount: counts.total,
+        subtaskDoneCount: counts.done,
+      }
+    })
+}
+
+export function formatTaskSnapshot(state, task, { heading } = {}) {
+  const stage = state.stages.find(s => s.id === task.statusId)
+  const project = state.projects.find(p => p.id === task.projectId)
+  const labelNames = task.labelIds.map(id => state.labels.find(l => l.id === id)?.name).filter(Boolean)
+  const subtasks = state.tasks.filter(t => t.parentTaskId === task.id)
+  const stageById = new Map(state.stages.map(s => [s.id, s]))
+  const lines = []
+  const prefix = heading ? `${heading}: ` : ''
+  const meta = [
+    `stage=${stage?.name ?? task.statusId}(${stage?.category ?? 'unstarted'})`,
+    task.priority !== 'none' ? `priority=${task.priority}` : null,
+    project ? `project=${project.name}` : null,
+    labelNames.length > 0 ? `labels=${labelNames.join(',')}` : null,
+    task.dueAt ? `due=${task.dueAt}` : null,
+    `version=${task.version}`,
+  ].filter(Boolean).join(' | ')
+  lines.push(`${prefix}[${taskIdentifier(state, task)}] ${task.title} (${meta})`)
+  if (task.description) {
+    lines.push(`Description: ${clampBytes(task.description, 1500)}`)
+  }
+  if (subtasks.length > 0) {
+    const items = subtasks.slice(0, 12).map(sub => {
+      const done = stageById.get(sub.statusId)?.category === 'completed'
+      return `  - [${done ? 'x' : ' '}] ${taskIdentifier(state, sub)} ${sub.title}`
+    })
+    lines.push(`Subtasks (${subtasks.filter(s => stageById.get(s.statusId)?.category === 'completed').length}/${subtasks.length}):\n${items.join('\n')}`)
+  }
+  if (task.notes.length > 0) {
+    const recent = task.notes.slice(-3).map(n => `  - (${n.author}) ${clampBytes(n.body, 300)}`)
+    lines.push(`Recent notes:\n${recent.join('\n')}`)
+  }
+  return lines.join('\n')
+}
+
+export function formatPreStepContext(state, { activeTask, mentionedTasks }) {
+  const sections = []
+  let bytes = 0
+  const header = 'Read-only DSH Task Board context for this session (use board_read / board_write to inspect or update):'
+  bytes += Buffer.byteLength(header, 'utf8')
+  const seen = new Set()
+  if (activeTask) {
+    seen.add(activeTask.id)
+    const block = formatTaskSnapshot(state, activeTask, { heading: 'Bound task' })
+    const b = Buffer.byteLength(`\n\n${block}`, 'utf8')
+    if (bytes + b <= MAX_CONTEXT_BYTES) {
+      sections.push(block)
+      bytes += b
+    }
+  }
+  for (const task of (mentionedTasks ?? []).slice(0, MAX_CONTEXT_REFS)) {
+    if (!task || seen.has(task.id)) continue
+    seen.add(task.id)
+    const block = formatTaskSnapshot(state, task, { heading: 'Referenced task' })
+    const b = Buffer.byteLength(`\n\n${block}`, 'utf8')
+    if (bytes + b > MAX_CONTEXT_BYTES && sections.length > 0) break
+    sections.push(block)
+    bytes += b
+  }
+  if (sections.length === 0) return null
+  return `${header}\n\n${sections.join('\n\n')}`
+}
+
+export function buildKickoffPrompt(state, task) {
+  const parts = [
+    `Work on board task [${taskIdentifier(state, task)}] ${task.title}.`,
+    task.description ? `\nTask details:\n${task.description}` : '',
+  ]
+  const subtasks = state.tasks.filter(t => t.parentTaskId === task.id)
+  if (subtasks.length > 0) {
+    const stageById = new Map(state.stages.map(s => [s.id, s]))
+    parts.push('\nSubtasks:\n' + subtasks.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${taskIdentifier(state, s)} ${s.title}`).join('\n'))
+  }
+  parts.push('\nKeep progress updated via board_write when milestones complete or blockers appear.')
+  return parts.filter(Boolean).join('\n')
+}
