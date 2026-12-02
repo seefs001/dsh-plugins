@@ -701,17 +701,17 @@ test('DSH full-access preset does not auto-approve ACP permission requests, whil
 
   const snapBypass = await h.native.setOption({ dshSessionId: 'dsh-1', route: 'acp-antigravity', modeId: BYPASS_MODE_ID })
   assert.equal(snapBypass.controls.mode, BYPASS_MODE_ID)
-  assert.deepEqual(configured, [{ sessionId: 'acp-ext-agy', configId: 'mode', value: 'auto' }])
+  assert.deepEqual(configured, [{ sessionId: 'acp-ext-agy', configId: 'mode', value: 'accept-edits' }])
   assert.equal(h.manager.store.providers.get('antigravity').defaults.mode, BYPASS_MODE_ID)
   assert.deepEqual(h.native.initialConfigOptionsFor(acpSession, 'gemini-4-neon', undefined), [
     { configId: 'model', value: 'gemini-4-neon' },
-    { configId: 'mode', value: 'auto' },
+    { configId: 'mode', value: 'accept-edits' },
   ])
 
   configured.length = 0
   acpSession.configOptions[0].currentValue = 'plan'
   await h.native.applyModel(acpSession, 'gemini-4-neon', undefined)
-  assert.deepEqual(configured, [{ configId: 'mode', value: 'auto' }])
+  assert.deepEqual(configured, [{ configId: 'mode', value: 'accept-edits' }])
 
   assert.equal(h.native.autoApprove(acpSession, permRequest), 'allow')
   assert.equal(h.native.autoApprove(acpSession, {

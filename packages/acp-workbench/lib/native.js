@@ -2192,7 +2192,13 @@ export class NativeAcp {
   wireModeFor(session, modeId) {
     if (!modeId) return undefined
     if (modeId !== BYPASS_MODE_ID) return modeId
-    return underlyingModeForBypass(advertisedModes({ modes: session.modes, configOptions: session.configOptions }))
+    const provider = this.manager.store.providers.get(session.providerId)
+    const adapter = resolveAdapter({
+      providerId: session.providerId,
+      command: provider?.command,
+      capabilities: session.capabilities ?? provider?.advertised?.capabilities,
+    })
+    return underlyingModeForBypass(advertisedModes({ modes: session.modes, configOptions: session.configOptions }), adapter)
   }
 
   autoApprove(session, params) {
@@ -3019,8 +3025,13 @@ export class NativeAcp {
     }
     if (prefs.mode) {
       const modeConfigId = provider.advertised?.modes?.configId ?? 'mode'
+      const adapter = resolveAdapter({
+        providerId: provider.id,
+        command: provider.command,
+        capabilities: session.capabilities ?? provider.advertised?.capabilities,
+      })
       const wireMode = prefs.mode === BYPASS_MODE_ID
-        ? underlyingModeForBypass(provider.advertised?.modes)
+        ? underlyingModeForBypass(provider.advertised?.modes, adapter)
         : prefs.mode
       if (wireMode) entries.push({ configId: modeConfigId, value: wireMode })
     }

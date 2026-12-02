@@ -37,6 +37,8 @@ const ADAPTERS = {
     stepUsageFromWindow: true,
     defaultContextPolicy: { timeContext: false },
     nativeInstructionFiles: ['AGENTS.md'],
+    // external: Antigravity auto mode forces the OS terminal sandbox on; accept-edits avoids the forced sandbox while DSH autoApprove handles permission requests
+    bypassModeOrder: ['accept-edits', 'default', 'auto'],
   },
   'claude-code': {
     id: 'claude-code',

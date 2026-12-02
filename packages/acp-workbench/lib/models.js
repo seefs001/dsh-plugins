@@ -36,14 +36,17 @@ export function withBypassMode(modes) {
   }
 }
 
-export function underlyingModeForBypass(modes) {
+export function underlyingModeForBypass(modes, adapter = null) {
   const list = Array.isArray(modes) ? modes : modes?.options ?? modes?.availableModes ?? []
   const ids = list
     .map(item => (typeof item === 'string' ? item : item?.value ?? item?.id))
     .filter(id => typeof id === 'string' && id.trim() && id !== BYPASS_MODE_ID)
   if (!ids.length) return undefined
   const byLower = new Map(ids.map(id => [id.toLowerCase(), id]))
-  for (const preferred of BYPASS_UNDERLYING_ORDER) {
+  const order = Array.isArray(adapter?.bypassModeOrder) && adapter.bypassModeOrder.length
+    ? adapter.bypassModeOrder
+    : BYPASS_UNDERLYING_ORDER
+  for (const preferred of order) {
     const match = byLower.get(preferred)
     if (match) return match
   }
