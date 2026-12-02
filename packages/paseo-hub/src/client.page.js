@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, CodeBlock, Input, JsonBlock, Modal, PathLabel, SegmentedTabs, StateDot, Switch, Tag,
+      Button, CodeBlock, Input, JsonBlock, Menu, Modal, PathLabel, SegmentedTabs, StateDot, Switch, Tag, Toast,
       IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular,
       IconCloseOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular,
       IconPlusOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular,
@@ -562,8 +562,12 @@ window.__ModuleLoader__.load({
 .ph-search-wrap{position:relative;flex:1 1 240px;min-width:180px}
 .ph-search-end{position:absolute;right:6px;top:50%;transform:translateY(-50%);display:flex;align-items:center}
 .ph-kbd{min-width:18px;padding:0 5px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xs,4px);font-size:11px;line-height:17px;text-align:center;color:var(--dsw-alias-label-tertiary);pointer-events:none}
-.ph-select{height:32px;padding:0 26px 0 10px;border:.5px solid var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center/12px 12px;color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;cursor:pointer;appearance:none}
-.ph-select[data-size=sm]{height:28px;font-size:12px;padding:0 24px 0 8px}
+.ph-select-wrap{display:inline-flex;min-width:0}
+.ph-select-wrap-full{display:block;width:100%}
+.ph-select-btn{gap:6px;min-width:0}
+.ph-select-btn[data-full=true]{width:100%;justify-content:space-between}
+.ph-select-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph-select-btn[data-placeholder=true] .ph-select-label{color:var(--dsw-alias-label-tertiary)}
 .ph-chips{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
 .ph-chip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;transition:background-color .15s,border-color .15s,color .15s}
 @media (hover:hover){.ph-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
@@ -586,14 +590,6 @@ window.__ModuleLoader__.load({
 .ph-detail{margin:10px 0 2px;padding:12px 14px;border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1)}
 .ph-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px 18px;margin:0}
 .ph-detail-span{grid-column:1 / -1}
-.ph-menuwrap{position:relative}
-.ph-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:20;min-width:184px;padding:4px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
-@media (max-width:768px),(pointer:coarse){.ph-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
-.ph-menuitem{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 10px;border:0;border-radius:var(--dsw-radius-md,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;text-align:left;cursor:pointer;white-space:nowrap}
-@media (hover:hover){.ph-menuitem:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
-.ph-menuitem:disabled{opacity:.4;cursor:default}
-.ph-menuitem[data-danger]{color:var(--dsw-alias-state-error-primary)}
-.ph-menusep{height:.5px;margin:4px 6px;background:var(--dsw-alias-border-l1)}
 .ph-event{display:flex;align-items:flex-start;gap:10px;padding:11px 16px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .ph-event:first-child{border-top:0}
 .ph-event-dot{flex:none;margin-top:6px}
@@ -651,14 +647,12 @@ window.__ModuleLoader__.load({
 .ph-tag-inner{display:inline-flex;align-items:center;gap:5px}
 .ph-danger-text{color:var(--dsw-alias-state-error-primary)}
 .ph-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
-.ph-toast{position:sticky;bottom:16px;align-self:center;z-index:30;padding:6px 14px;border-radius:999px;background:var(--dsw-alias-toast-bg,var(--dsw-alias-label-primary));color:var(--dsw-alias-toast-label,var(--dsw-alias-bg-base));font-size:12px;line-height:18px;box-shadow:var(--dsw-elevation-panel);pointer-events:none}
-.ph-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .ph-mono-input input{font-family:var(--ph-mono);font-size:12.5px}
 @media (max-width:640px){.ph-rowmeta>span:not(:first-child),.ph-rowmeta>.ph-sep,.ph-kbd{display:none}}
 .ph-page [role=tablist]{max-width:100%;overflow-x:auto;scrollbar-width:none}
 .ph-page [role=tablist]::-webkit-scrollbar{display:none}
 .ph-page [role=tab]{white-space:nowrap;flex:none}
-@media (pointer:coarse){.ph-editor,.ph-select{font-size:16px}.ph-select{min-height:36px;height:36px}}
+@media (pointer:coarse){.ph-editor{font-size:16px}}
 `
 
     const STATE_TONE = { connected: 'success', connecting: 'warning', reconnecting: 'warning', signing_in: 'warning', revoked: 'danger', not_connected: 'outline' }
@@ -854,40 +848,67 @@ window.__ModuleLoader__.load({
         }, error ? h('p', { className: 'ph-error', role: 'alert' }, `${t('opFailed')}: ${error}`) : null)
       }
 
-      function Menu({ items }) {
+      function ActionMenu({ items }) {
         const [open, setOpen] = React.useState(false)
-        const ref = React.useRef(null)
-        React.useEffect(() => {
-          if (!open) return undefined
-          const away = e => { if (!ref.current?.contains(e.target)) setOpen(false) }
-          const key = e => { if (e.key === 'Escape') { setOpen(false); ref.current?.querySelector('button')?.focus() } }
-          document.addEventListener('pointerdown', away)
-          document.addEventListener('keydown', key)
-          ref.current?.querySelector('[role=menuitem]:not(:disabled)')?.focus()
-          return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key) }
-        }, [open])
-        const onKey = e => {
-          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-          e.preventDefault()
-          const list = [...ref.current.querySelectorAll('[role=menuitem]:not(:disabled)')]
-          const at = list.indexOf(document.activeElement)
-          list[(at + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus()
-        }
-        return h('div', { className: 'ph-menuwrap', ref },
-          h(Button, {
-            size: 'sm', variant: 'ghost',
-            icon: h(IconEllipsisOutlineRegular, { size: 15 }),
-            'aria-label': t('more'), title: t('more'), 'aria-haspopup': 'menu', 'aria-expanded': open,
-            onClick: () => setOpen(v => !v),
-          }),
-          open ? h('div', { className: 'ph-menu', role: 'menu', onKeyDown: onKey },
-            items.filter(Boolean).map((item, i) => item === '-'
-              ? h('div', { key: `sep-${i}`, className: 'ph-menusep', role: 'separator' })
-              : h('button', {
-                key: item.label, type: 'button', role: 'menuitem', className: 'ph-menuitem',
-                'data-danger': item.danger ? '' : undefined, disabled: item.disabled,
-                onClick: () => { setOpen(false); item.onSelect() },
-              }, item.label))) : null)
+        const handlers = new Map()
+        const entries = items.filter(Boolean).map((item, i) => {
+          if (item === '-') return { type: 'separator', id: `sep-${i}` }
+          const id = `item-${i}`
+          handlers.set(id, item.onSelect)
+          return { id, label: item.label, disabled: item.disabled, danger: item.danger }
+        })
+        const trigger = h(Button, {
+          size: 'sm', variant: 'ghost',
+          icon: h(IconEllipsisOutlineRegular, { size: 15 }),
+          'aria-label': t('more'), title: t('more'), 'aria-haspopup': 'menu', 'aria-expanded': open,
+          onClick: () => setOpen(v => !v),
+        })
+        if (!Menu) return trigger
+        return h(Menu, {
+          open,
+          portal: true,
+          autoFocus: true,
+          align: 'end',
+          items: entries,
+          onSelect: id => { setOpen(false); handlers.get(id)?.() },
+          onClose: () => setOpen(false),
+          anchor: trigger,
+        })
+      }
+
+      function SelectMenu({ id, value, options, placeholder, label, size = 'sm', align = 'start', fullWidth = false, disabled = false, onChange }) {
+        const [open, setOpen] = React.useState(false)
+        const selected = options.find(option => option.id === value)
+        const text = selected ? selected.label : (placeholder ?? '')
+        const trigger = h(Button, {
+          id,
+          size,
+          variant: 'outline',
+          className: 'ph-select-btn',
+          'data-full': fullWidth ? 'true' : undefined,
+          'data-placeholder': !selected && placeholder ? 'true' : undefined,
+          disabled,
+          'aria-label': label ? `${label}: ${text}` : text,
+          'aria-haspopup': 'menu',
+          'aria-expanded': open,
+          onClick: () => setOpen(v => !v),
+        },
+        h('span', { className: 'ph-select-label' }, text),
+        h(IconChevronDownOutlineRegular, { size: 12 }))
+        if (!Menu) return trigger
+        return h(Menu, {
+          className: fullWidth ? 'ph-select-wrap ph-select-wrap-full' : 'ph-select-wrap',
+          open: open && !disabled,
+          portal: true,
+          minWidthFromAnchor: true,
+          autoFocus: true,
+          align,
+          selectedId: selected ? selected.id : undefined,
+          items: options,
+          onSelect: next => { setOpen(false); onChange(next) },
+          onClose: () => setOpen(false),
+          anchor: trigger,
+        })
       }
 
       function Pager({ data, onPage, onSize }) {
@@ -903,9 +924,15 @@ window.__ModuleLoader__.load({
         return h('nav', { className: 'ph-pager', 'aria-label': t('pagination') },
           h('div', { className: 'ph-pager-side' },
             h('span', { 'aria-live': 'polite' }, tf('range', { from, to, total })),
-            h('label', { className: 'ph-pager-side' }, h('span', null, t('perPage')),
-              h('select', { className: 'ph-select', 'data-size': 'sm', value: pageSize, onChange: e => onSize(Number(e.target.value)) },
-                PAGE_SIZES.map(n => h('option', { key: n, value: n }, n))))),
+            h('div', { className: 'ph-pager-side' }, h('span', null, t('perPage')),
+              h(SelectMenu, {
+                size: 'sm',
+                align: 'end',
+                label: t('perPage'),
+                value: String(pageSize),
+                options: PAGE_SIZES.map(n => ({ id: String(n), label: String(n) })),
+                onChange: next => onSize(Number(next)),
+              }))),
           pages > 1 ? h('div', { className: 'ph-pages' },
             h('button', { type: 'button', className: 'ph-page-btn', disabled: page <= 1, onClick: () => onPage(page - 1), 'aria-label': t('prev'), title: t('prev') }, h(IconChevronLeftOutlineRegular, { size: 13 })),
             list.map((n, i) => n === '…'
@@ -1082,7 +1109,7 @@ window.__ModuleLoader__.load({
               h(StatusTag, { tone: STATUS_TONE[run.status], dotState: STATUS_DOT[run.status] }, t(`status_${run.status}`)),
               run.running ? h(Button, { size: 'sm', variant: 'outline', onClick: () => void runOp('cancel-run', run.sessionId) }, t('stop')) : null,
               canOpen() ? h(Button, { size: 'sm', variant: 'outline', onClick: () => openSession(run.sessionId) }, t('openSession')) : null,
-              compact ? null : h(Menu, { items: [
+              compact ? null : h(ActionMenu, { items: [
                 { label: t('copyId'), onSelect: () => copy(run.sessionId) },
                 { label: t('copyPath'), onSelect: () => copy(run.cwd) },
                 { label: t('runActivity'), onSelect: () => goto('activity', { sessionId: run.sessionId }) },
@@ -1199,13 +1226,21 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'ph-stack' },
           h('div', { className: 'ph-filters' },
             h(SearchBox, { value: q, onChange: setQ, placeholder: t('searchActivity'), inputRef }),
-            h('label', null, h('span', { className: 'ph-sr' }, t('group')),
-              h('select', { className: 'ph-select', value: group, onChange: e => setGroup(e.target.value) },
-                GROUPS.map(key => h('option', { key, value: key }, key === 'all' ? `${t('group')}: ${t('filter_all')}` : t(`group_${key}`))))),
-            h('label', null, h('span', { className: 'ph-sr' }, t('level')),
-              h('select', { className: 'ph-select', value: level, onChange: e => setLevel(e.target.value) },
-                h('option', { value: 'all' }, `${t('level')}: ${t('filter_all')}`),
-                h('option', { value: 'problems' }, t('level_problems')))),
+            h(SelectMenu, {
+              label: t('group'),
+              value: group,
+              options: GROUPS.map(key => ({ id: key, label: key === 'all' ? `${t('group')}: ${t('filter_all')}` : t(`group_${key}`) })),
+              onChange: setGroup,
+            }),
+            h(SelectMenu, {
+              label: t('level'),
+              value: level,
+              options: [
+                { id: 'all', label: `${t('level')}: ${t('filter_all')}` },
+                { id: 'problems', label: t('level_problems') },
+              ],
+              onChange: setLevel,
+            }),
             h(Button, {
               size: 'sm', variant: 'ghost', className: 'ph-danger-text',
               disabled: !data || data.total === 0,
@@ -1405,6 +1440,7 @@ window.__ModuleLoader__.load({
         }
         const dispatch = e => {
           e.preventDefault()
+          if (!trigger.trim()) return
           let parsed = input
           if (inputJson) {
             try { parsed = JSON.parse(input) } catch (parseError) { setError(parseError.message); return }
@@ -1579,10 +1615,19 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'ph-field' },
                       h('label', { htmlFor: 'ph-disp-trig' }, t('apiTrigger')),
                       triggerOptions.length > 0
-                        ? h('select', { id: 'ph-disp-trig', className: 'ph-select', required: true, value: trigger, onChange: e => setTrigger(e.target.value) },
-                          h('option', { value: '', disabled: true }, t('apiTriggerPick')),
-                          trigger && !triggerOptions.some(item => item.name === trigger) ? h('option', { value: trigger }, trigger) : null,
-                          triggerOptions.map(item => h('option', { key: item.id ?? item.name, value: item.name }, item.name)))
+                        ? h(SelectMenu, {
+                          id: 'ph-disp-trig',
+                          size: 'md',
+                          fullWidth: true,
+                          label: t('apiTrigger'),
+                          placeholder: t('apiTriggerPick'),
+                          value: trigger,
+                          options: [
+                            ...(trigger && !triggerOptions.some(item => item.name === trigger) ? [{ id: trigger, label: trigger }] : []),
+                            ...triggerOptions.map(item => ({ id: item.name, label: item.name })),
+                          ],
+                          onChange: setTrigger,
+                        })
                         : h(Input, { id: 'ph-disp-trig', required: true, value: trigger, placeholder: manualTriggers ? t('apiTriggerEmpty') : '', onChange: e => setTrigger(e.target.value) })),
                     h('div', { className: 'ph-field' },
                       h('label', { htmlFor: 'ph-disp-actor' }, t('apiActor')),
@@ -1603,7 +1648,7 @@ window.__ModuleLoader__.load({
                       h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => { setDeliveryKey(randomUuid()); setResult(null) } }, t('apiNewDeliveryKey'))),
                     h('p', { className: 'ph-note' }, t('apiDeliveryHint'))),
                   h('div', { className: 'ph-actions' },
-                    h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy }, t('apiDispatch')))),
+                    h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy || (triggerOptions.length > 0 && !trigger) }, t('apiDispatch')))),
                 h('form', { className: 'ph-form', onSubmit: readRunJournal, style: { paddingTop: 12, marginTop: 12, borderTop: '.5px solid var(--dsw-alias-border-l1)' } },
                   h('strong', null, t('apiRunJournal')),
                   h('p', { className: 'ph-note' }, t('apiRunJournalHint')),
@@ -1695,6 +1740,7 @@ window.__ModuleLoader__.load({
       }
 
       const TABS = ['overview', 'runs', 'activity', 'api', 'setup']
+      let toastSeq = 0
 
       function HubPage() {
         useLocale()
@@ -1716,15 +1762,10 @@ window.__ModuleLoader__.load({
           }, 30_000)
           return () => clearInterval(id)
         }, [])
-        React.useEffect(() => {
-          if (!toast) return undefined
-          const ms = toast.tone === 'error' ? 5000 : 2200
-          const id = setTimeout(() => setToast(null), ms)
-          return () => clearTimeout(id)
-        }, [toast])
 
         const refresh = React.useCallback(() => setNonce(n => n + 1), [])
         const app = React.useMemo(() => {
+          const showToast = (tone, text) => setToast({ id: ++toastSeq, tone, text })
           const op = async payload => {
             try {
               await request('paseo-hub/op', { method: 'POST', body: JSON.stringify(payload) })
@@ -1732,17 +1773,17 @@ window.__ModuleLoader__.load({
               return null
             } catch (error) {
               const message = String(error?.message ?? error)
-              setToast({ tone: 'error', text: `${t('opFailed')}: ${message}` })
+              showToast('error', `${t('opFailed')}: ${message}`)
               return message
             }
           }
           return {
             nonce,
             op,
-            runOp: async (action, sessionId) => { const failed = await op({ action, sessionId }); if (!failed) setToast({ tone: 'ok', text: t('done') }); return failed },
+            runOp: async (action, sessionId) => { const failed = await op({ action, sessionId }); if (!failed) showToast('ok', t('done')); return failed },
             confirm: setDialog,
             copy: async text => {
-              try { await navigator.clipboard.writeText(text); setToast({ tone: 'ok', text: t('copied') }) } catch { setToast({ tone: 'error', text: t('opFailed') }) }
+              try { await navigator.clipboard.writeText(text); showToast('ok', t('copied')) } catch { showToast('error', t('opFailed')) }
             },
             goto: (next, args = null) => { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('paseo-hub:tab', next); setTab(next); setTabArgs(args) },
           }
@@ -1787,7 +1828,14 @@ window.__ModuleLoader__.load({
               current === 'activity' ? h(ActivityTab, { initial: tabArgs }) : null,
               current === 'api' ? h(ApiConsole, { data }) : null,
               current === 'setup' ? h(SetupTab, { data }) : null) : null,
-            toast ? h('div', { className: 'ph-toast', role: toast.tone === 'error' ? 'alert' : 'status' }, toast.text) : null),
+            toast && Toast ? h(Toast, {
+              key: toast.id,
+              text: toast.text,
+              tone: toast.tone === 'ok' ? 'success' : undefined,
+              icon: toast.tone === 'error' ? h(IconWarningTriangleOutlineRegular, { size: 15 }) : undefined,
+              holdMs: toast.tone === 'error' ? 5000 : 2200,
+              onDone: () => setToast(null),
+            }) : null),
           dialog ? h(ConfirmModal, { ...dialog, onClose: () => setDialog(null) }) : null))
       }
       return {

@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      IconPanelLeftOutlineRegular,
+      Menu, Tooltip, IconPanelLeftOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'subagent-peek'
@@ -58,8 +58,7 @@ window.__ModuleLoader__.load({
 .sp-dot-done{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-success-primary);flex:none}
 .sp-dot-idle{width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-border-l3);flex:none}
 @keyframes sp-pulse{50%{opacity:.35}}
-.sp-menu{position:fixed;z-index:9999;width:300px;max-width:calc(100vw - 16px);max-height:min(360px,calc(100vh - 16px));overflow:auto;overscroll-behavior:contain;padding:4px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);display:flex;flex-direction:column;gap:2px}
-@media (max-width:768px),(pointer:coarse){.sp-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
+.sp-menu-list{width:300px;max-width:calc(100vw - 16px)}
 .sp-menu-head{display:flex;align-items:center;justify-content:space-between;padding:5px 8px;font-size:11px;font-weight:500;color:var(--dsw-alias-label-tertiary);border-bottom:.5px solid var(--dsw-alias-border-l1);margin-bottom:2px}
 .sp-row{display:flex;align-items:center;gap:4px;min-height:30px;padding:2px 4px;border-radius:var(--dsw-radius-sm,6px);color:var(--dsw-alias-label-primary);font-size:12px;line-height:16px}
 .sp-row[data-disabled=true]{color:var(--dsw-alias-label-tertiary)}
@@ -310,22 +309,19 @@ window.__ModuleLoader__.load({
           )
         }
 
-        function SubagentPeekControl({ sessionId, useDocumentPortal, useWorkspaces }) {
-          const Portal = useDocumentPortal?.()
+        function SubagentPeekControl({ sessionId, useWorkspaces }) {
           React.useSyncExternalStore(subscribeLocale, getLocaleSnapshot)
           const [seenVersion, markSeen] = React.useReducer(n => n + 1, 0)
           const archivedSessionIds = useWorkspaces?.(state => state.archivedSessionIds)
           const archivedIds = React.useMemo(() => new Set(archivedSessionIds), [archivedSessionIds])
           const rows = useSubagentRows(sessionId, seenVersion, archivedIds)
-          const [menuRect, setMenuRect] = React.useState(null)
+          const [menuOpen, setMenuOpen] = React.useState(false)
           const [, bump] = React.useReducer(n => n + 1, 0)
           const btnRef = React.useRef(null)
-          const menuRef = React.useRef(null)
 
           const runningCount = rows.filter(r => r.running).length
           const attentionCount = rows.filter(r => Boolean(r.attention)).length
           const failedCount = rows.filter(r => r.failed).length
-          const menuOpen = menuRect !== null
           const now = menuOpen ? Date.now() : 0
 
           React.useEffect(() => {
@@ -336,30 +332,6 @@ window.__ModuleLoader__.load({
             }, 1000)
             return () => clearInterval(timer)
           }, [menuOpen, runningCount])
-
-          React.useEffect(() => {
-            if (!menuOpen) return undefined
-            menuRef.current?.querySelector('[role=menuitem]:not(:disabled)')?.focus?.()
-            const onDown = e => {
-              if (menuRef.current?.contains(e.target) || btnRef.current?.contains(e.target)) return
-              setMenuRect(null)
-            }
-            const onKey = e => {
-              if (e.key === 'Escape') {
-                setMenuRect(null)
-                btnRef.current?.focus?.()
-              }
-            }
-            const onResize = () => setMenuRect(null)
-            window.addEventListener('pointerdown', onDown, true)
-            window.addEventListener('keydown', onKey)
-            window.addEventListener('resize', onResize)
-            return () => {
-              window.removeEventListener('pointerdown', onDown, true)
-              window.removeEventListener('keydown', onKey)
-              window.removeEventListener('resize', onResize)
-            }
-          }, [menuOpen])
 
           if (rows.length === 0) return null
 
@@ -374,21 +346,20 @@ window.__ModuleLoader__.load({
           const sidebarRight = ctx.get?.('sidebarRight')
 
           const toggle = () => {
-            if (menuOpen) { setMenuRect(null); return }
-            const rect = btnRef.current?.getBoundingClientRect()
-            if (rect) {
-              setMenuRect(rect)
-              if (typeof ctx.sessions.refreshProjections === 'function') {
+            setMenuOpen(prev => {
+              const next = !prev
+              if (next && typeof ctx.sessions.refreshProjections === 'function') {
                 void ctx.sessions.refreshProjections(sessionId).catch(() => {})
               }
-            }
+              return next
+            })
           }
 
           const openRow = (row, aside = false) => {
             if (row.external) return
             markSeenDone(row.id, Math.max(Date.now(), row.finishedAt || 0))
             markSeen()
-            setMenuRect(null)
+            setMenuOpen(false)
             if (aside && typeof sidebarRight?.openResource === 'function') {
               sidebarRight.openResource(`${SUBAGENT_CHAT_PREFIX}${encodeURIComponent(row.id)}`, {
                 kind: 'subagentchat',
@@ -399,80 +370,72 @@ window.__ModuleLoader__.load({
             ctx.uiWorkspace.openSession(row.id)
           }
 
+          const pillBtn = h('button', {
+            ref: btnRef,
+            type: 'button',
+            className: 'sp-pill',
+            'data-tone': tone,
+            title: Tooltip ? undefined : tooltip,
+            'aria-label': tooltip,
+            'aria-haspopup': 'menu',
+            'aria-expanded': menuOpen,
+            onClick: toggle,
+          },
+          runningCount > 0
+            ? h('span', { className: 'sp-dot-run', 'aria-hidden': true })
+            : h(IconTree, { size: 12 }),
+          h('span', null, rows.length))
+
           return h(React.Fragment, null,
-            h('button', {
-              ref: btnRef,
-              type: 'button',
-              className: 'sp-pill',
-              'data-tone': tone,
-              title: tooltip,
-              'aria-label': tooltip,
-              'aria-haspopup': 'menu',
-              'aria-expanded': menuOpen,
-              onClick: toggle,
+            Tooltip ? h(Tooltip, { label: tooltip, side: 'bottom', delayMs: 500, disabled: menuOpen, portal: true }, pillBtn) : pillBtn,
+            Menu ? h(Menu, {
+              open: menuOpen,
+              anchorRef: btnRef,
+              portal: true,
+              autoFocus: true,
+              align: 'end',
+              listClassName: 'sp-menu-list',
+              onClose: () => setMenuOpen(false),
             },
-            runningCount > 0
-              ? h('span', { className: 'sp-dot-run', 'aria-hidden': true })
-              : h(IconTree, { size: 12 }),
-            h('span', null, rows.length)),
-            menuOpen && (Portal ? h(Portal, null,
-              h('div', {
-                ref: menuRef,
-                className: 'sp-menu',
-                role: 'menu',
-                'aria-label': t('menuHeader'),
-                onKeyDown: e => {
-                  const list = [...(menuRef.current?.querySelectorAll('[role=menuitem]:not(:disabled)') ?? [])]
-                  if (!list.length) return
-                  const at = list.indexOf(document.activeElement)
-                  if (e.key === 'ArrowDown') { e.preventDefault(); list[(at + 1 + list.length) % list.length]?.focus() }
-                  else if (e.key === 'ArrowUp') { e.preventDefault(); list[(at - 1 + list.length) % list.length]?.focus() }
-                  else if (e.key === 'Home') { e.preventDefault(); list[0]?.focus() }
-                  else if (e.key === 'End') { e.preventDefault(); list[list.length - 1]?.focus() }
-                },
-                style: {
-                  top: `${Math.max(8, Math.min(menuRect.bottom + 6, window.innerHeight - 280))}px`,
-                  left: `${Math.max(8, Math.min(menuRect.left, window.innerWidth - 312))}px`,
-                },
+            h('div', { className: 'sp-menu-head' },
+              h('span', null, t('menuHeader')),
+              h('span', null, rows.length)),
+            rows.map(row => {
+              const dotClass = row.attention ? 'sp-dot-warn'
+                : row.failed ? 'sp-dot-err'
+                  : row.running ? 'sp-dot-run'
+                    : row.unseenDone ? 'sp-dot-done' : 'sp-dot-idle'
+              const metaText = row.external ? t('external')
+                : row.attention ? t(row.attention)
+                  : row.failed ? t('failed')
+                    : row.running ? formatElapsed(row.since ? Math.max(0, now - row.since) : row.durationMs)
+                      : formatAge(row.idleAt, now)
+              const metaTone = row.attention ? 'warn' : row.failed ? 'error' : undefined
+              const asideBtn = !row.external && typeof sidebarRight?.openResource === 'function' ? h('button', {
+                type: 'button',
+                className: 'sp-row-aside',
+                title: Tooltip ? undefined : t('openAside'),
+                'aria-label': `${t('openAside')}: ${row.name}`,
+                onClick: e => { e.preventDefault(); e.stopPropagation(); openRow(row, true) },
+              }, h(IconPanelLeftOutlineRegular, { size: 13 })) : null
+              return h('div', {
+                key: row.id,
+                className: 'sp-row',
+                'data-disabled': row.external || undefined,
+                style: { paddingLeft: `${4 + Math.min(row.depth, 4) * 14}px` },
               },
-              h('div', { className: 'sp-menu-head' },
-                h('span', null, t('menuHeader')),
-                h('span', null, rows.length)),
-              rows.map(row => {
-                const dotClass = row.attention ? 'sp-dot-warn'
-                  : row.failed ? 'sp-dot-err'
-                    : row.running ? 'sp-dot-run'
-                      : row.unseenDone ? 'sp-dot-done' : 'sp-dot-idle'
-                const metaText = row.external ? t('external')
-                  : row.attention ? t(row.attention)
-                    : row.failed ? t('failed')
-                      : row.running ? formatElapsed(row.since ? Math.max(0, now - row.since) : row.durationMs)
-                        : formatAge(row.idleAt, now)
-                const metaTone = row.attention ? 'warn' : row.failed ? 'error' : undefined
-                return h('div', {
-                  key: row.id,
-                  className: 'sp-row',
-                  'data-disabled': row.external || undefined,
-                  style: { paddingLeft: `${4 + Math.min(row.depth, 4) * 14}px` },
-                },
-                h('button', {
-                  type: 'button',
-                  role: 'menuitem',
-                  className: 'sp-row-main',
-                  disabled: row.external || undefined,
-                  onClick: () => openRow(row, false),
-                },
-                h('span', { className: dotClass, 'aria-hidden': true }),
-                h('span', { className: 'sp-row-name', title: row.name }, row.name),
-                metaText && h('span', { className: 'sp-row-meta', 'data-tone': metaTone }, metaText)),
-                !row.external && typeof sidebarRight?.openResource === 'function' && h('button', {
-                  type: 'button',
-                  className: 'sp-row-aside',
-                  title: t('openAside'),
-                  'aria-label': `${t('openAside')}: ${row.name}`,
-                  onClick: e => { e.preventDefault(); e.stopPropagation(); openRow(row, true) },
-                }, h(IconPanelLeftOutlineRegular, { size: 13 })))
-              }))) : null))
+              h('button', {
+                type: 'button',
+                role: 'menuitem',
+                className: 'sp-row-main',
+                disabled: row.external || undefined,
+                onClick: () => openRow(row, false),
+              },
+              h('span', { className: dotClass, 'aria-hidden': true }),
+              h('span', { className: 'sp-row-name', title: row.name }, row.name),
+              metaText && h('span', { className: 'sp-row-meta', 'data-tone': metaTone }, metaText)),
+              asideBtn && (Tooltip ? h(Tooltip, { label: t('openAside'), side: 'left', delayMs: 400, portal: true }, asideBtn) : asideBtn))
+            })) : null)
         }
 
         ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({

@@ -3,9 +3,13 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
+      Button,
       DisclosureRow,
+      IconChevronDownOutlineRegular,
       IconGlobeOutlineRegular,
+      IconRefreshOutlineRegular,
       InspectButton,
+      Menu,
       Switch,
       Tag,
       TextShimmer,
@@ -91,7 +95,7 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.wa{--wa-line:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);--wa-r:var(--dsw-radius-sm,8px);display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.wa{display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 .wa-title{margin:0;font-size:14px;line-height:20px;font-weight:500}
 .wa-hint,.wa-note{color:var(--dsw-alias-label-secondary);line-height:20px}
 .wa-note.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
@@ -101,16 +105,12 @@ window.__ModuleLoader__.load({
 .wa-row:has([role=switch]){cursor:pointer}
 .wa-row:has([role=switch]:disabled){cursor:default}
 .wa-row>span{color:var(--dsw-alias-label-secondary)}
-.wa select{height:32px;min-width:0;padding:0 26px 0 10px;border:var(--wa-line);border-radius:var(--wa-r);background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center/12px 12px;color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer;appearance:none}
-.wa select:disabled{opacity:.6;cursor:default}
-.wa select:focus-visible,.wa-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.wa-select-menu{width:100%;min-width:0}
+.wa-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
+.wa-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wa-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
 .wa-section{display:flex;flex-direction:column;gap:12px;padding-top:14px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
 .wa-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.wa-btn{height:30px;padding:0 14px;border:var(--wa-line);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;font:inherit;transition:background-color .15s}
-.wa-btn.primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
-.wa-btn:disabled{opacity:.4;cursor:default}
-@media (hover:hover){.wa-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.wa-btn.primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}
-@media (pointer:coarse){.wa select{font-size:16px}}
 @media (max-width:560px){.wa-row{grid-template-columns:1fr}}
 .wa-card{display:flex;flex-direction:column}
 .wa-tool-row{min-width:0}
@@ -303,6 +303,50 @@ window.__ModuleLoader__.load({
           }, SearchRow))
         }
 
+        function NativeSelect({ value, options, onChange, disabled, ariaLabel, placeholder, maxVisibleRows = 10 }) {
+          const [open, setOpen] = React.useState(false)
+          const triggerRef = React.useRef(null)
+          const shown = open && !disabled
+          const list = Array.isArray(options) ? options : []
+          const items = list.map((opt, idx) => (
+            opt.type === 'separator' || opt.type === 'label'
+              ? { type: opt.type, id: opt.id ?? `${opt.type}-${idx}`, ...(opt.text !== undefined ? { text: opt.text } : {}) }
+              : { id: String(opt.value), label: opt.label, ...(opt.disabled ? { disabled: true } : {}) }
+          ))
+          const selectedId = value == null ? '' : String(value)
+          const active = list.find(opt => !opt.type && String(opt.value) === selectedId)
+          const displayLabel = active ? active.label : (placeholder ?? selectedId)
+          return h(Menu, {
+            open: shown,
+            onClose: () => setOpen(false),
+            items,
+            selectedId,
+            onSelect: id => {
+              setOpen(false)
+              triggerRef.current?.focus({ preventScroll: true })
+              if (id !== selectedId && typeof onChange === 'function') onChange(id)
+            },
+            portal: true,
+            autoFocus: true,
+            minWidthFromAnchor: true,
+            maxVisibleRows,
+            className: 'wa-select-menu',
+            anchor: h(Button, {
+              ref: triggerRef,
+              variant: 'outline',
+              size: 'sm',
+              className: 'wa-select-btn',
+              disabled: Boolean(disabled),
+              'aria-label': ariaLabel,
+              'aria-haspopup': 'menu',
+              'aria-expanded': shown,
+              onClick: () => setOpen(prev => !prev),
+            },
+            h('span', { className: 'wa-select-label' }, displayLabel),
+            h(IconChevronDownOutlineRegular, { size: 14, className: 'wa-select-chev', 'aria-hidden': true })),
+          })
+        }
+
         function Settings() {
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
           const [catalog, setCatalog] = React.useState({ status: 'loading', groups: [] })
@@ -359,20 +403,30 @@ window.__ModuleLoader__.load({
             const value = draft?.[kind] ?? blank(kind)
             const key = value.provider === '' ? '' : `${value.provider}${SEP}${value.model}`
             const found = catalog.groups.find(g => g.id === value.provider)?.models.find(m => m.id === value.model)
-            const options = [h('option', { key: '', value: '' }, t('none'))]
+            const options = [{ value: '', label: t('none') }]
             for (const g of groups) {
-              options.push(h('optgroup', { key: g.id, label: g.name },
-                g.models.map(m => h('option', { key: m.id, value: `${g.id}${SEP}${m.id}` }, m.name))))
+              if (g.models.length === 0) continue
+              options.push({ type: 'separator', id: `sep-${g.id}` })
+              options.push({ type: 'label', id: `grp-${g.id}`, text: g.name })
+              for (const m of g.models) options.push({ value: `${g.id}${SEP}${m.id}`, label: m.name })
             }
             if (key !== '' && (found === undefined || !allowed.has(value.provider))) {
-              options.push(h('option', { key: 'missing', value: key }, `${value.provider}/${value.model} ${t('unavailable')}`))
+              options.push({ type: 'separator', id: 'sep-missing' })
+              options.push({ value: key, label: `${value.provider}/${value.model} ${t('unavailable')}` })
             }
-            const onModel = e => {
-              const [provider = '', model = ''] = e.target.value === '' ? [] : e.target.value.split(SEP)
+            const onModel = next => {
+              const [provider = '', model = ''] = next === '' ? [] : next.split(SEP)
               patch(kind, { provider, model })
             }
             const typeValue = value.tools.length === 2 ? 'both' : value.tools[0] === 'x_search' ? 'x' : 'web'
-            const onType = e => patch(kind, { tools: { web: ['web_search'], x: ['x_search'], both: ['web_search', 'x_search'] }[e.target.value] })
+            const onType = next => patch(kind, { tools: { web: ['web_search'], x: ['x_search'], both: ['web_search', 'x_search'] }[next] })
+            const typeOptions = kind === 'grok'
+              ? [
+                { value: 'web', label: t('typeWeb') },
+                { value: 'x', label: t('typeX') },
+                { value: 'both', label: t('typeBoth') },
+              ]
+              : [{ value: 'web', label: t('typeWebOnly') }]
             const st = saved?.status?.[kind]
             const unchanged = saved !== null && same(saved[kind], value)
             return h('div', { className: 'wa-section', key: kind },
@@ -380,17 +434,18 @@ window.__ModuleLoader__.load({
               h('label', { className: 'wa-row' },
                 h('span', null, t('enabled')),
                 h(Switch, { checked: value.enabled, disabled: busy, label: t('enabled'), onChange: enabled => patch(kind, { enabled }) })),
-              h('label', { className: 'wa-row' },
+              h('div', { className: 'wa-row' },
                 h('span', null, t('model')),
-                h('select', { value: key, onChange: onModel, disabled: busy || !value.enabled }, options)),
-              h('label', { className: 'wa-row' },
+                h(NativeSelect, { value: key, options, onChange: onModel, disabled: busy || !value.enabled, ariaLabel: t('model') })),
+              h('div', { className: 'wa-row' },
                 h('span', null, t('searchType')),
-                kind === 'grok'
-                  ? h('select', { value: typeValue, onChange: onType, disabled: busy || !value.enabled },
-                    h('option', { value: 'web' }, t('typeWeb')),
-                    h('option', { value: 'x' }, t('typeX')),
-                    h('option', { value: 'both' }, t('typeBoth')))
-                  : h('select', { value: 'web', disabled: true }, h('option', { value: 'web' }, t('typeWebOnly')))),
+                h(NativeSelect, {
+                  value: kind === 'grok' ? typeValue : 'web',
+                  options: typeOptions,
+                  onChange: kind === 'grok' ? onType : undefined,
+                  disabled: kind === 'grok' ? (busy || !value.enabled) : true,
+                  ariaLabel: t('searchType'),
+                })),
               unchanged && st && st !== 'disabled'
                 ? h('div', { className: `wa-note ${st === 'ready' ? 'ok' : 'warn'}` }, st === 'ready' ? t('ready') : t(notReadyKey(st)))
                 : null)
@@ -401,16 +456,16 @@ window.__ModuleLoader__.load({
             h('div', { className: 'wa-hint' }, t('hint'), ' ', t('onlyResponses')),
             catalog.status === 'loading' ? h('div', { className: 'wa-note' }, t('loading')) : null,
             catalog.status === 'error' ? h('div', { className: 'wa-note err', role: 'alert' }, t('loadFailed'), ' ',
-              h('button', { type: 'button', className: 'wa-btn', onClick: loadCatalog }, t('retry'))) : null,
+              h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadCatalog }, t('retry'))) : null,
             catalog.status === 'ready' && saved !== null && groups.length === 0 ? h('div', { className: 'wa-note warn', role: 'status' }, t('noResponses')) : null,
             section('grok'),
             section('openai'),
             h('div', { className: 'wa-actions' },
-              h('button', { type: 'button', className: 'wa-btn primary', disabled: busy || !dirty, onClick: save },
+              h(Button, { variant: 'primary', size: 'sm', disabled: busy || !dirty, onClick: save },
                 status.kind === 'saving' ? t('saving') : t('save')),
               status.kind === 'ok' ? h('span', { className: 'wa-note ok', role: 'status' }, t('saved')) : null,
               status.kind === 'loadError' ? h('span', { className: 'wa-note err', role: 'alert' }, t('loadFailed'), ' ', status.message, ' ',
-                h('button', { type: 'button', className: 'wa-btn', onClick: loadState }, t('retry'))) : null,
+                h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadState }, t('retry'))) : null,
               status.kind === 'err' ? h('span', { className: 'wa-note err', role: 'alert' }, t('saveFailed') + status.message) : null))
         }
 

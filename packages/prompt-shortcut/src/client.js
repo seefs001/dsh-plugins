@@ -2,7 +2,25 @@ window.__ModuleLoader__.load({
   id: 'dsh-prompt-shortcut',
   factory(require) {
     const React = require('react')
-    const { createPortal } = require('react-dom')
+    let prim = {}
+    try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
+    const {
+      Modal,
+      Button,
+      Input,
+      Tooltip,
+      IconSearchOutlineRegular,
+      IconPlusOutlineRegular,
+      IconEditOutlineRegular,
+      IconTrashOutlineRegular,
+      IconCloseOutlineRegular,
+      IconEllipsisOutlineRegular,
+      IconPinOutlineRegular,
+      IconPinFillRegular,
+      IconListPenOutlineRegular,
+      IconUploadOutlineRegular,
+      IconDownloadOutlineRegular,
+    } = prim
     const { createElement: h, useState, useRef, useLayoutEffect, useEffect, useId } = React
     const NS = 'prompt-shortcut'
     const KEY = 'dsh-prompt-shortcut:library:v1'
@@ -49,32 +67,43 @@ window.__ModuleLoader__.load({
     }
 
     const css = `
-      .ps-trigger,.ps-panel{--ps-surface:var(--dsw-alias-bg-layer-1);--ps-ink:var(--dsw-alias-label-primary);--ps-muted:var(--dsw-alias-label-secondary);--ps-wash:var(--dsw-alias-interactive-bg-hover);--ps-line:var(--dsw-alias-border-l2)}
-      .ps-trigger,.ps-panel button,.ps-panel input,.ps-panel textarea{box-sizing:border-box;font:inherit;color:inherit}
-      .ps-trigger,.ps-panel button{border:0;background:transparent;cursor:pointer}
-      .ps-trigger{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;color:var(--ps-muted);transition:background-color .15s,color .15s}
-      .ps-trigger[aria-expanded=true]{color:var(--ps-ink);background:var(--ps-wash)}
-      .ps-glyph{width:14px;height:14px;flex:none;vertical-align:middle}
-      .ps-trigger:focus-visible,.ps-panel :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-      .ps-seat{position:absolute;inset:0 0 auto;height:0;min-width:0;z-index:1}
-      .ps-panel{position:absolute;inset:auto 0 calc(100% + 6px);box-sizing:border-box;width:100%;max-width:none;max-height:min(25rem,45dvh,var(--ps-headroom,100dvh));margin:0;padding:4px;overflow:auto;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);color:var(--ps-ink);font:inherit;font-size:12px;line-height:1.45;--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
-      @media (max-width:768px),(pointer:coarse){.ps-panel{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
-      .ps-panel[open]{display:flex;flex-direction:column}.ps-panel[data-below]{inset:var(--ps-drop) 0 auto}
-      @media(prefers-reduced-motion:no-preference){.ps-panel[open]{animation:ps-reveal 110ms ease-out}@keyframes ps-reveal{from{opacity:0;translate:0 3px}to{opacity:1;translate:0 0}}}
-      .ps-panel::backdrop{background:transparent}.ps-panel[data-sheet]{position:fixed;inset:auto 0 var(--ps-mobile-bottom,0px);width:100%;max-height:var(--ps-mobile-height,75dvh);border-radius:16px 16px 0 0;padding-bottom:max(4px,env(safe-area-inset-bottom))}
-      .ps-panel button{border-radius:var(--dsw-radius-sm,8px);padding:4px 7px}.ps-panel button:disabled{opacity:.45;cursor:default}
-      .ps-head,.ps-actions,.ps-foot,.ps-feedback,.ps-foot-tools{display:flex;gap:6px;align-items:center;flex:none}.ps-head{min-height:28px;padding:0 3px;color:var(--ps-muted)}.ps-head h2{flex:1;margin:0;font:inherit;font-weight:500}.ps-head .ps-mark,.ps-head .ps-count{min-width:24px;text-align:center}.ps-count{font-variant-numeric:tabular-nums}.ps-panel .ps-close,.ps-panel .ps-more{display:grid;place-items:center;width:26px;height:26px;padding:0;color:var(--ps-muted)}
-      .ps-searchbar{display:flex;align-items:center;gap:6px;margin:2px 4px;padding:0 6px;border-block:.5px solid var(--ps-line);color:var(--ps-muted)}.ps-panel .ps-search{width:100%;min-height:30px;min-width:0;padding:3px 2px;background:transparent;border:0;outline:none;color:var(--ps-ink)}.ps-searchbar:focus-within{border-bottom-color:var(--dsw-alias-state-business-primary)}
-      .ps-scroll,.ps-editor{overflow:auto;overscroll-behavior:contain;min-height:0}.ps-scroll{padding:2px}.ps-group{margin:5px 0 1px;padding-inline:28px;font-size:11px;font-weight:500;color:var(--ps-muted)}
-      .ps-item{display:flex;gap:2px;align-items:center;border-radius:var(--dsw-radius-sm,8px)}.ps-item[data-active]{background:var(--ps-wash)}.ps-panel .ps-row{flex:1;min-width:0;display:flex;align-items:center;gap:8px;min-height:28px;padding:3px 6px;text-align:start}.ps-row .ps-glyph{color:var(--ps-muted);width:13px}.ps-row strong,.ps-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ps-row strong{flex:0 1 auto;max-width:45%;font-size:12px;font-weight:500}.ps-row span{flex:1;min-width:0;color:var(--ps-muted)}
-      .ps-actions{padding:2px 6px 4px 26px;flex-wrap:wrap}.ps-panel .ps-danger,.ps-panel .ps-error{color:var(--dsw-alias-state-error-primary)}.ps-panel .ps-error{margin:4px 8px}
-      .ps-empty{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px;color:var(--ps-muted)}.ps-empty p{margin:0}.ps-panel .ps-primary{padding:4px 10px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:500}
-      .ps-foot,.ps-feedback{justify-content:space-between;gap:8px;flex-wrap:wrap;padding:5px 8px 1px;border-top:.5px solid var(--ps-line);color:var(--ps-muted);font-size:11px}.ps-feedback{overflow-wrap:anywhere}.ps-foot button,.ps-feedback button{font-size:12px}
-      .ps-editor{padding:8px 10px}.ps-editor label{display:block;margin:0 0 8px;color:var(--ps-muted)}.ps-editor input,.ps-editor textarea{display:block;width:100%;margin-top:3px;padding:6px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--ps-ink);font-size:13px}.ps-editor textarea{resize:vertical}.ps-editor .ps-actions{justify-content:flex-end;padding:4px 0 0}.ps-editor small{color:var(--ps-muted)}
-      @media(hover:hover){.ps-trigger:hover{color:var(--ps-ink);background:var(--ps-wash)}.ps-panel button:hover:not(:disabled){background:var(--ps-wash);color:var(--ps-ink)}.ps-panel .ps-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover);color:var(--dsw-alias-label-primary-foreground)}}
-      @media(max-width:768px){.ps-trigger{padding:0 6px}.ps-trigger span{display:none}}
-      @container (max-width:460px){.ps-trigger{padding:0 6px}.ps-trigger span{display:none}}
-      @media(max-width:600px){.ps-keys{display:none}.ps-panel button,.ps-panel .ps-row,.ps-panel .ps-more,.ps-panel .ps-close{min-height:44px}.ps-panel .ps-more,.ps-panel .ps-close{min-width:44px}.ps-panel .ps-search,.ps-editor input,.ps-editor textarea{font-size:16px}.ps-group{margin-top:6px}}
+      .ps-trigger{height:28px;padding:0 8px;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
+      .ps-trigger[aria-expanded=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
+      .ps-modal{width:min(560px,100%);max-height:calc(100dvh - 48px)}
+      .ps-modal-content{flex:1 1 auto;min-height:0;overflow:hidden}
+      .ps-body{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1 1 auto}
+      .ps-toolbar{display:flex;align-items:center;gap:8px;flex:none}
+      .ps-search-input{flex:1 1 auto;min-width:0}
+      .ps-scroll{flex:1 1 auto;min-height:0;max-height:50dvh;overflow:auto;overscroll-behavior:contain;padding:2px 0}
+      .ps-group{margin:8px 0 3px;padding-inline:8px;font-size:11px;font-weight:500;color:var(--dsw-alias-label-tertiary)}
+      .ps-group:first-child{margin-top:0}
+      .ps-item{display:flex;gap:4px;align-items:center;border-radius:var(--dsw-radius-sm,8px)}
+      .ps-item[data-active]{background:var(--dsw-alias-interactive-bg-hover)}
+      .ps-row{flex:1;min-width:0;display:flex;align-items:center;gap:8px;min-height:32px;padding:4px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;text-align:start;cursor:pointer}
+      .ps-row:focus-visible,.ps-editor textarea:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+      .ps-row-icon{flex:none;display:inline-flex;color:var(--dsw-alias-label-tertiary)}
+      .ps-row strong,.ps-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .ps-row strong{flex:0 1 auto;max-width:45%;font-size:13px;font-weight:500}
+      .ps-row span{flex:1;min-width:0;color:var(--dsw-alias-label-secondary);font-size:12px}
+      .ps-more{width:28px;height:28px;padding:0;flex:none;color:var(--dsw-alias-label-tertiary)}
+      .ps-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:2px 8px 6px 28px}
+      .ps-danger{color:var(--dsw-alias-state-error-primary)}
+      .ps-error{margin:4px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12px;overflow-wrap:anywhere}
+      .ps-empty{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 4px;color:var(--dsw-alias-label-secondary);font-size:13px}
+      .ps-empty p{margin:0}
+      .ps-feedback{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:12px;overflow-wrap:anywhere}
+      .ps-foot-note{margin-right:auto;min-width:0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.4}
+      .ps-foot-tools{display:flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap}
+      .ps-editor{display:flex;flex-direction:column;gap:10px}
+      .ps-editor label{display:flex;flex-direction:column;gap:4px;color:var(--dsw-alias-label-secondary);font-size:12px}
+      .ps-editor textarea{box-sizing:border-box;width:100%;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:1.5;resize:vertical}
+      .ps-name-input{width:100%}
+      .ps-editor small{color:var(--dsw-alias-label-tertiary);font-size:11px}
+      @media(hover:hover){.ps-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.ps-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}}
+      @media(max-width:768px){.ps-trigger{padding:0 6px}.ps-trigger-label{display:none}}
+      @container (max-width:460px){.ps-trigger{padding:0 6px}.ps-trigger-label{display:none}}
+      @media(pointer:coarse){.ps-editor textarea{font-size:16px}}
+      @media(max-width:600px){.ps-keys{display:none}.ps-row{min-height:40px}}
     `
 
     function readLocalLibrary() {
@@ -114,13 +143,62 @@ window.__ModuleLoader__.load({
       return Array.from(first || body.trim()).slice(0, 40).join('')
     }
 
-    function button(label, onClick, props = {}) {
-      return h('button', { type: 'button', onClick, ...props }, label)
+    function Tip({ label, side = 'top', disabled = false, children }) {
+      if (Tooltip) return h(Tooltip, { label, side, portal: true, disabled }, children)
+      return children
     }
 
-    function Icon({ name = 'bookmark' }) {
-      const paths = { bookmark: 'M5 3h10v14l-5-3-5 3z', file: 'M5 2.5h6l4 4V17H5zM11 2.5v4h4M7.5 10h5m-5 3h4', down: 'm5 8 5 5 5-5', search: 'M13 8.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-1 3.5 4 4', more: 'M4 10h.2M10 10h.2M16 10h.2' }
-      return h('svg', { className: 'ps-glyph', viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: name === 'more' ? 2.8 : 1.6, strokeLinejoin: 'round', strokeLinecap: 'round', 'aria-hidden': true }, h('path', { d: paths[name] }))
+    function renderBtn({ variant = 'ghost', size = 'sm', icon, ...rest }, ...children) {
+      if (Button) return h(Button, { variant, size, icon, ...rest }, ...children)
+      return h('button', { type: 'button', ...rest }, icon, ...children)
+    }
+
+    function renderInput({ icon, className, ...rest }) {
+      if (Input) return h(Input, { icon, className, ...rest })
+      return h('input', { className, ...rest })
+    }
+
+    function SnippetIcon({ size = 14 }) {
+      if (IconListPenOutlineRegular) return h(IconListPenOutlineRegular, { size })
+      return h('svg', { width: size, height: size, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinejoin: 'round', strokeLinecap: 'round', 'aria-hidden': true },
+        h('path', { d: 'M5 3h10v14l-5-3-5 3z' }))
+    }
+    function SearchIcon({ size = 14 }) {
+      if (IconSearchOutlineRegular) return h(IconSearchOutlineRegular, { size })
+      return null
+    }
+    function PlusIcon({ size = 14 }) {
+      if (IconPlusOutlineRegular) return h(IconPlusOutlineRegular, { size })
+      return null
+    }
+    function EditIcon({ size = 14 }) {
+      if (IconEditOutlineRegular) return h(IconEditOutlineRegular, { size })
+      return null
+    }
+    function TrashIcon({ size = 14 }) {
+      if (IconTrashOutlineRegular) return h(IconTrashOutlineRegular, { size })
+      return null
+    }
+    function CloseIcon({ size = 14 }) {
+      if (IconCloseOutlineRegular) return h(IconCloseOutlineRegular, { size })
+      return null
+    }
+    function MoreIcon({ size = 14 }) {
+      if (IconEllipsisOutlineRegular) return h(IconEllipsisOutlineRegular, { size })
+      return null
+    }
+    function PinIcon({ pinned = false, size = 13 }) {
+      if (pinned && IconPinFillRegular) return h(IconPinFillRegular, { size })
+      if (IconPinOutlineRegular) return h(IconPinOutlineRegular, { size })
+      return null
+    }
+    function ExportIcon({ size = 13 }) {
+      if (IconDownloadOutlineRegular) return h(IconDownloadOutlineRegular, { size })
+      return null
+    }
+    function ImportIcon({ size = 13 }) {
+      if (IconUploadOutlineRegular) return h(IconUploadOutlineRegular, { size })
+      return null
     }
 
     async function hostGetState() {
@@ -140,23 +218,16 @@ window.__ModuleLoader__.load({
       return data
     }
 
-    const seatId = sessionId => 'ps-stash-drawer-' + sessionId
-    function DrawerSeat({ sessionId }) {
-      return h('div', { id: seatId(sessionId), className: 'ps-seat' })
-    }
-
-    function Panel({ t, anchor, sessionId, span, useInput, inputActions, useDocumentPortal, dismiss }) {
-      const Portal = useDocumentPortal?.()
-      const dialog = useRef(null)
+    function Panel({ t, span, useInput, inputActions, dismiss }) {
       const primary = useRef(null)
       const bodyField = useRef(null)
       const fileInput = useRef(null)
       const rowRefs = useRef(new Map())
       const channelRef = useRef(null)
-      const headingId = useId()
-      const seat = document.getElementById(seatId(sessionId))
-      const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width:600px)').matches)
-      const sheet = narrow || !seat
+      const aliveRef = useRef(true)
+      const insertFrameRef = useRef(0)
+      const formId = useId()
+      const [modalOpen, setModalOpen] = useState(true)
       const [highlight, setHighlight] = useState(null)
       const draft = useInput(s => s.draft)
       const [rows, setRows] = useState(null)
@@ -188,18 +259,19 @@ window.__ModuleLoader__.load({
       const applySyncedState = (data, share = false) => {
         const nextItems = Array.isArray(data?.items) ? data.items : []
         const nextHidden = Boolean(data?.sampleHidden)
+        if (share) broadcastState(nextItems, nextHidden)
+        if (!aliveRef.current) return
         setRows(nextItems)
         setSampleHidden(nextHidden)
         setError('')
-        if (share) broadcastState(nextItems, nextHidden)
       }
 
       useLayoutEffect(() => {
-        let activeMount = true
+        aliveRef.current = true
         const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL_NAME) : null
         channelRef.current = channel
         const onMsg = event => {
-          if (!activeMount || !event?.data) return
+          if (!aliveRef.current || !event?.data) return
           applySyncedState(event.data, false)
         }
         channel?.addEventListener('message', onMsg)
@@ -207,7 +279,7 @@ window.__ModuleLoader__.load({
         async function load() {
           try {
             let state = await hostGetState()
-            if (!activeMount) return
+            if (!aliveRef.current) return
             const localItems = readLocalLibrary()
             const localHidden = localStorage.getItem(SAMPLE_HIDDEN_KEY) === '1'
             const alreadyMigrated = localStorage.getItem(MIGRATED_KEY) === '1'
@@ -217,24 +289,24 @@ window.__ModuleLoader__.load({
             } else if (!alreadyMigrated && (state.items?.length ?? 0) > 0) {
               try { localStorage.setItem(MIGRATED_KEY, '1') } catch {}
             }
-            if (!activeMount) return
+            if (!aliveRef.current) return
             setHostSynced(true)
             applySyncedState(state, false)
           } catch {
-            if (!activeMount) return
+            if (!aliveRef.current) return
             setHostSynced(false)
             setSampleHidden(localStorage.getItem(SAMPLE_HIDDEN_KEY) === '1')
             setRows(readLocalLibrary())
           }
         }
 
-        const media = window.matchMedia('(max-width:600px)')
-        function resize() { setNarrow(media.matches) }
         void load()
-        media.addEventListener('change', resize)
         return () => {
-          activeMount = false
-          media.removeEventListener('change', resize)
+          aliveRef.current = false
+          if (insertFrameRef.current) {
+            cancelAnimationFrame(insertFrameRef.current)
+            insertFrameRef.current = 0
+          }
           channel?.removeEventListener('message', onMsg)
           try { channel?.close() } catch {}
           channelRef.current = null
@@ -242,56 +314,8 @@ window.__ModuleLoader__.load({
       }, [])
 
       useLayoutEffect(() => {
-        const el = dialog.current
-        if (!sheet) {
-          function position() {
-            const top = seat.getBoundingClientRect().top
-            const viewport = window.visualViewport
-            const viewTop = viewport?.offsetTop ?? 0
-            const viewBottom = viewTop + (viewport?.height ?? window.innerHeight)
-            const above = top - viewTop - 12
-            const belowEdge = anchor.getBoundingClientRect().bottom + 8
-            const below = viewBottom - belowEdge - 6
-            const flip = above < 160 && below > above
-            el.toggleAttribute('data-below', flip)
-            el.style.setProperty('--ps-drop', (belowEdge - top) + 'px')
-            el.style.setProperty('--ps-headroom', Math.max(0, flip ? below : above) + 'px')
-          }
-          el.show(); position()
-          const resize = new ResizeObserver(position)
-          resize.observe(seat)
-          window.addEventListener('resize', position)
-          return () => { resize.disconnect(); window.removeEventListener('resize', position); if (el.open) el.close() }
-        }
-        function fitKeyboard() {
-          const viewport = window.visualViewport
-          const height = viewport?.height ?? window.innerHeight
-          el.style.setProperty('--ps-mobile-bottom', Math.max(0, window.innerHeight - (viewport?.offsetTop ?? 0) - height) + 'px')
-          el.style.setProperty('--ps-mobile-height', Math.min(height * .85, 560) + 'px')
-        }
-        el.showModal(); fitKeyboard()
-        window.visualViewport?.addEventListener('resize', fitKeyboard)
-        window.visualViewport?.addEventListener('scroll', fitKeyboard)
-        return () => {
-          window.visualViewport?.removeEventListener('resize', fitKeyboard)
-          window.visualViewport?.removeEventListener('scroll', fitKeyboard)
-          if (el.open) el.close()
-        }
-      }, [anchor, seat, sheet])
-
-      useLayoutEffect(() => {
-        if (sheet || editing) return
-        function outside(e) {
-          const path = e.composedPath()
-          if (!path.includes(dialog.current) && !path.includes(anchor)) dismiss()
-        }
-        document.addEventListener('pointerdown', outside, true)
-        return () => document.removeEventListener('pointerdown', outside, true)
-      }, [anchor, dismiss, editing, sheet])
-
-      useLayoutEffect(() => {
-        if (ready) (editing ? bodyField.current : primary.current)?.focus()
-      }, [editing, hasItems, ready, sheet])
+        if (ready && modalOpen) (editing ? bodyField.current : primary.current)?.focus()
+      }, [editing, hasItems, modalOpen, ready])
 
       useEffect(() => {
         if (!saved) return undefined
@@ -306,27 +330,29 @@ window.__ModuleLoader__.load({
       }, [statusMsg])
 
       async function mutate(payload, localTransform) {
-        setSaved('')
-        setStatusMsg('')
+        if (aliveRef.current) {
+          setSaved('')
+          setStatusMsg('')
+        }
         if (hostSynced) {
           try {
             const next = await hostOp(payload)
             applySyncedState(next, true)
             return true
           } catch {
-            setError('failed')
+            if (aliveRef.current) setError('failed')
             return false
           }
         }
         try {
           const current = rows ?? readLocalLibrary()
           const next = localTransform(current, sampleHidden)
-          if (!next) { setError('missing'); return false }
+          if (!next) { if (aliveRef.current) setError('missing'); return false }
           writeLocalLibrary(next.items, next.sampleHidden)
           applySyncedState(next, true)
           return true
         } catch {
-          setError('failed')
+          if (aliveRef.current) setError('failed')
           return false
         }
       }
@@ -337,7 +363,7 @@ window.__ModuleLoader__.load({
       }
 
       async function save(e) {
-        e.preventDefault()
+        e?.preventDefault?.()
         const title = form.title?.trim() || suggestTitle(form.body)
         if (!title || !form.body.trim()) return
         const body = form.body
@@ -356,20 +382,25 @@ window.__ModuleLoader__.load({
       }
 
       function insert(row) {
-        // external: close modal dialog before native editor sets selection, or top-layer focus traps it
-        const el = dialog.current
-        el.close()
-        if (!inputActions.insertText(row.body, span)) {
-          if (sheet) el.showModal(); else el.show()
-          setError('changed'); primary.current?.focus(); return
-        }
-        if (row.id) {
-          void mutate(
-            { action: 'touch', id: row.id },
-            (items, hidden) => ({ items: items.map(r => (r.id === row.id ? { ...r, usedAt: Date.now() } : r)), sampleHidden: hidden }),
-          )
-        }
-        dismiss()
+        // external: close modal before native editor sets selection, or modal focus layer traps it
+        setModalOpen(false)
+        if (insertFrameRef.current) cancelAnimationFrame(insertFrameRef.current)
+        insertFrameRef.current = requestAnimationFrame(() => {
+          insertFrameRef.current = 0
+          if (!aliveRef.current) return
+          if (!inputActions.insertText(row.body, span)) {
+            setModalOpen(true)
+            setError('changed')
+            return
+          }
+          if (row.id) {
+            void mutate(
+              { action: 'touch', id: row.id },
+              (items, hidden) => ({ items: items.map(r => (r.id === row.id ? { ...r, usedAt: Date.now() } : r)), sampleHidden: hidden }),
+            )
+          }
+          dismiss()
+        })
       }
 
       async function remove(row) {
@@ -462,50 +493,89 @@ window.__ModuleLoader__.load({
       }
 
       function renderRow(row, example = false) {
-        return h('div', { key: row.id || 'example' }, h('div', { className: 'ps-item', 'data-active': !example && row === active || undefined,
-          onPointerMove: e => { if (!example && e.pointerType === 'mouse' && row.id !== highlight) setHighlight(row.id) },
-          onFocus: () => { if (!example) setHighlight(row.id) },
-        }, button(h(React.Fragment, null, h(Icon, { name: 'file' }), h('strong', null, row.title), h('span', null, row.body)), () => insert(row), {
-            className: 'ps-row', title: `${insertLabel}\n${row.body}`, 'aria-label': `${insertLabel}: ${row.title}. ${row.body}`,
-            ref: el => { if (el) rowRefs.current.set(row.id, el); else rowRefs.current.delete(row.id) },
-            onKeyDown: example ? undefined : onListKey,
-          }),
-          example ? button(t('removeSample'), () => void hideSample(true)) : button(h(Icon, { name: 'more' }), () => setMore(more === row.id ? null : row.id), {
-            className: 'ps-more', 'aria-label': t('more', { title: row.title }), title: t('more', { title: row.title }), 'aria-expanded': more === row.id,
-          })),
+        return h('div', { key: row.id || 'example' },
+          h('div', {
+            className: 'ps-item',
+            'data-active': !example && row === active || undefined,
+            onPointerMove: e => { if (!example && e.pointerType === 'mouse' && row.id !== highlight) setHighlight(row.id) },
+            onFocus: () => { if (!example) setHighlight(row.id) },
+          },
+          h(Tip, { label: `${insertLabel}: ${row.title}`, side: 'top' },
+            h('button', {
+              type: 'button',
+              className: 'ps-row',
+              'aria-label': `${insertLabel}: ${row.title}. ${row.body}`,
+              ref: el => { if (el) rowRefs.current.set(row.id, el); else rowRefs.current.delete(row.id) },
+              onClick: () => insert(row),
+              onKeyDown: example ? undefined : onListKey,
+            },
+            h('span', { className: 'ps-row-icon', 'aria-hidden': true }, row.pinnedAt ? h(PinIcon, { pinned: true, size: 13 }) : h(SnippetIcon, { size: 13 })),
+            h('strong', null, row.title),
+            h('span', null, row.body))),
+          example
+            ? renderBtn({ variant: 'ghost', size: 'sm', icon: h(CloseIcon, { size: 13 }), onClick: () => void hideSample(true) }, t('removeSample'))
+            : h(Tip, { label: t('more', { title: row.title }), side: 'top' },
+              renderBtn({
+                variant: 'ghost', size: 'sm', className: 'ps-more',
+                'aria-label': t('more', { title: row.title }), 'aria-expanded': more === row.id,
+                onClick: () => setMore(more === row.id ? null : row.id),
+              }, h(MoreIcon, { size: 14 })))),
           !example && more === row.id && h('div', { className: 'ps-actions' },
-            button(t(row.pinnedAt ? 'unpin' : 'pin'), async () => {
-              const pinned = !row.pinnedAt
-              const ok = await mutate(
-                { action: 'pin', id: row.id, pinned },
-                (items, hidden) => ({ items: items.map(r => (r.id === row.id ? { ...r, pinnedAt: pinned ? Date.now() : 0 } : r)), sampleHidden: hidden }),
-              )
-              if (ok) { setMore(null); primary.current?.focus() }
-            }), button(t('edit'), () => begin(row)), button(t('remove'), () => void remove(row), { className: 'ps-danger' })))
+            renderBtn({
+              variant: 'ghost', size: 'sm', icon: h(PinIcon, { pinned: Boolean(row.pinnedAt), size: 13 }),
+              onClick: async () => {
+                const pinned = !row.pinnedAt
+                const ok = await mutate(
+                  { action: 'pin', id: row.id, pinned },
+                  (items, hidden) => ({ items: items.map(r => (r.id === row.id ? { ...r, pinnedAt: pinned ? Date.now() : 0 } : r)), sampleHidden: hidden }),
+                )
+                if (ok) { setMore(null); primary.current?.focus() }
+              },
+            }, t(row.pinnedAt ? 'unpin' : 'pin')),
+            renderBtn({ variant: 'ghost', size: 'sm', icon: h(EditIcon, { size: 13 }), onClick: () => begin(row) }, t('edit')),
+            renderBtn({ variant: 'ghost', size: 'sm', className: 'ps-danger', icon: h(TrashIcon, { size: 13 }), onClick: () => void remove(row) }, t('remove'))))
       }
 
       const list = rows === null
         ? h('div', { className: 'ps-empty', role: 'status' }, h('p', null, t('loading')))
-        : h(React.Fragment, null,
-          hasItems && h('div', { className: 'ps-searchbar' }, h(Icon, { name: 'search' }), h('input', { type: 'search', className: 'ps-search', ref: primary, value: query, placeholder: t('search'), 'aria-label': t('search'),
-            onChange: e => { setQuery(e.target.value); setMore(null); setHighlight(null) }, onKeyDown: onListKey })),
-          h('div', { className: 'ps-scroll' }, hasItems ? (visible.length ? groups.map(([name, items]) => h('section', { key: name },
-            h('h3', { className: 'ps-group' }, t(name)), items.map(r => renderRow(r)))) : h('div', { className: 'ps-empty' }, h('p', null, t('noMatches')),
-            button(t('clear'), () => { setQuery(''); primary.current?.focus() }))) : h(React.Fragment, null,
-            h('div', { className: 'ps-empty' }, h('p', null, t('empty')),
-              button(t(draft.trim() ? 'fromDraft' : 'first'), () => begin(null, draft), { className: 'ps-primary', ref: primary })),
-            !sampleHidden && h(React.Fragment, null, h('h3', { className: 'ps-group' }, t('sample')), renderRow(sample, true)))),
-          h('footer', { className: 'ps-foot' }, h('span', null, `${insertLabel} · ${t('noSend')}`),
-            h('div', { className: 'ps-foot-tools' },
-              hasItems && draft.trim() && button(t('fromDraftShort'), () => begin(null, draft)),
-              hasItems && button(t('exportBtn'), exportJson),
-              button(t('importBtn'), () => fileInput.current?.click()),
-              h('input', { ref: fileInput, type: 'file', accept: 'application/json,.json', style: { display: 'none' }, onChange: e => void handleImportFile(e) }),
-              hasItems && !draft.trim() && h('span', { className: 'ps-keys' }, t(replace ? 'replaceHint' : 'shortcutHint')))))
+        : h('div', { className: 'ps-body' },
+          hasItems && h('div', { className: 'ps-toolbar' },
+            renderInput({
+              ref: primary,
+              type: 'search',
+              icon: h(SearchIcon, { size: 14 }),
+              className: 'ps-search-input',
+              'data-modal-autofocus': '',
+              value: query,
+              placeholder: t('search'),
+              'aria-label': t('search'),
+              onChange: e => { setQuery(e.target.value); setMore(null); setHighlight(null) },
+              onKeyDown: onListKey,
+            }),
+            renderBtn({ variant: 'primary', size: 'sm', icon: h(PlusIcon, { size: 14 }), onClick: () => begin(null) }, t('new'))),
+          h('div', { className: 'ps-scroll' }, hasItems
+            ? (visible.length
+              ? groups.map(([name, items]) => h('section', { key: name },
+                h('h3', { className: 'ps-group' }, t(name)), items.map(r => renderRow(r))))
+              : h('div', { className: 'ps-empty' }, h('p', null, t('noMatches')),
+                renderBtn({ variant: 'outline', size: 'sm', onClick: () => { setQuery(''); primary.current?.focus() } }, t('clear'))))
+            : h(React.Fragment, null,
+              h('div', { className: 'ps-empty' }, h('p', null, t('empty')),
+                renderBtn({
+                  variant: 'primary', size: 'sm', icon: h(PlusIcon, { size: 14 }), ref: primary, 'data-modal-autofocus': '',
+                  onClick: () => begin(null, draft),
+                }, t(draft.trim() ? 'fromDraft' : 'first'))),
+              !sampleHidden && h(React.Fragment, null, h('h3', { className: 'ps-group' }, t('sample')), renderRow(sample, true)))),
+          error && h('p', { className: 'ps-error', role: 'alert' }, t(error)),
+          saved && h('div', { className: 'ps-feedback', role: 'status' }, t('saved', { title: saved })),
+          statusMsg && h('div', { className: 'ps-feedback', role: 'status' }, statusMsg),
+          deleted && h('div', { className: 'ps-feedback' },
+            h('span', { role: 'status' }, deleted.sample ? t('sampleRemoved') : t('removed', { title: deleted.row.title })),
+            renderBtn({ variant: 'outline', size: 'sm', onClick: () => void undoDelete() }, t('undo'))))
 
-      const editor = editing && h('form', { className: 'ps-editor', onSubmit: e => void save(e) },
+      const editor = editing && h('form', { id: formId, className: 'ps-editor', onSubmit: e => void save(e) },
         h('label', null, t('body'), h('textarea', {
-          ref: bodyField, rows: 4, value: form.body, required: true, placeholder: t('bodyHint'),
+          ref: bodyField, rows: 4, value: form.body, required: true, placeholder: t('bodyHint'), 'data-modal-autofocus': '',
           onChange: e => setForm({ ...form, body: e.target.value }),
           onKeyDown: e => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
@@ -513,34 +583,62 @@ window.__ModuleLoader__.load({
             }
           },
         })),
-        h('label', null, t('name'), h('input', { value: form.title ?? suggestTitle(form.body), placeholder: t('nameHint'), onChange: e => setForm({ ...form, title: e.target.value }) })),
-        h('small', null, t(hostSynced ? 'synced' : 'local')), h('div', { className: 'ps-actions' }, button(t('cancel'), () => { setForm(null); setError('') }),
-          h('button', { type: 'submit', className: 'ps-primary', disabled: !form.body.trim(), title: '⌘↵ / Ctrl+↵' }, t('save'))))
+        h('label', null, t('name'), renderInput({
+          className: 'ps-name-input',
+          value: form.title ?? suggestTitle(form.body),
+          placeholder: t('nameHint'),
+          onChange: e => setForm({ ...form, title: e.target.value }),
+        })),
+        h('small', null, t(hostSynced ? 'synced' : 'local')),
+        error && h('p', { className: 'ps-error', role: 'alert' }, t(error)))
 
-      const dialogEl = h('dialog', { ref: dialog, className: 'ps-panel', 'data-sheet': sheet || undefined, 'aria-labelledby': headingId,
-        onKeyDown: e => {
-          if (sheet || e.key !== 'Escape' || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
-          e.preventDefault(); e.stopPropagation()
-          if (editing) { setForm(null); setError('') } else dismiss()
-        },
-        onCancel: e => { e.preventDefault(); if (editing) { setForm(null); setError('') } else dismiss() },
-        onClick: e => {
-          if (sheet && !editing && e.target === dialog.current) {
-            const r = dialog.current.getBoundingClientRect()
-            if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dismiss()
+      const modalTitle = editing
+        ? t(form.id ? 'edit' : 'new')
+        : (ready && rows.length > 0 ? `${t('title')} (${rows.length})` : t('title'))
+
+      const modalFooter = editing
+        ? h(React.Fragment, null,
+          renderBtn({ variant: 'outline', size: 'sm', onClick: () => { setForm(null); setError('') } }, t('cancel')),
+          h(Tip, { label: '⌘↵ / Ctrl+↵', side: 'top' },
+            renderBtn({ type: 'submit', form: formId, variant: 'primary', size: 'sm', disabled: !form.body.trim() }, t('save'))))
+        : (ready
+          ? h(React.Fragment, null,
+            h('span', { className: 'ps-foot-note' }, `${insertLabel} · ${t('noSend')}`),
+            h('div', { className: 'ps-foot-tools' },
+              hasItems && draft.trim() && renderBtn({ variant: 'outline', size: 'sm', onClick: () => begin(null, draft) }, t('fromDraftShort')),
+              hasItems && renderBtn({ variant: 'ghost', size: 'sm', icon: h(ExportIcon, { size: 13 }), onClick: exportJson }, t('exportBtn')),
+              renderBtn({ variant: 'ghost', size: 'sm', icon: h(ImportIcon, { size: 13 }), onClick: () => fileInput.current?.click() }, t('importBtn')),
+              h('input', { ref: fileInput, type: 'file', accept: 'application/json,.json', style: { display: 'none' }, onChange: e => void handleImportFile(e) }),
+              hasItems && !draft.trim() && h('span', { className: 'ps-keys ps-foot-note' }, t(replace ? 'replaceHint' : 'shortcutHint'))))
+          : undefined)
+
+      const handleClose = () => {
+        if (editing) {
+          setForm(null)
+          setError('')
+        } else {
+          dismiss()
+        }
+      }
+
+      if (!Modal) {
+        return h('div', { className: 'ps-modal', role: 'dialog', 'aria-label': modalTitle }, editing ? editor : list, modalFooter)
+      }
+
+      return h(Modal, {
+        open: modalOpen,
+        onClose: handleClose,
+        title: modalTitle,
+        closeLabel: t('close'),
+        className: 'ps-modal',
+        contentClassName: 'ps-modal-content',
+        onKeyDownCapture: e => {
+          if (e.key === 'Escape' && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) {
+            e.stopPropagation()
           }
         },
-      }, h('header', { className: 'ps-head' }, h('span', { className: 'ps-mark' }, h(Icon)), h('h2', { id: headingId }, t(editing ? (form.id ? 'edit' : 'new') : 'title')),
-        !editing && hasItems && button(`＋ ${t('new')}`, () => begin(null)),
-        !editing && ready && h('span', { className: 'ps-count' }, rows.length),
-        !editing && button(h(Icon, { name: 'down' }), dismiss, { className: 'ps-close', title: t('close'), 'aria-label': t('close') })),
-      editing ? editor : list,
-      error && h('p', { className: 'ps-error', role: 'alert' }, t(error)),
-      !editing && saved && h('div', { className: 'ps-feedback', role: 'status' }, t('saved', { title: saved })),
-      !editing && statusMsg && h('div', { className: 'ps-feedback', role: 'status' }, statusMsg),
-      !editing && deleted && h('div', { className: 'ps-feedback' },
-        h('span', { role: 'status' }, deleted.sample ? t('sampleRemoved') : t('removed', { title: deleted.row.title })), button(t('undo'), () => void undoDelete())))
-      return sheet ? (Portal ? h(Portal, null, dialogEl) : createPortal(dialogEl, document.body)) : createPortal(dialogEl, seat)
+        footer: modalFooter,
+      }, editing ? editor : list)
     }
 
     function Launcher(props) {
@@ -555,13 +653,25 @@ window.__ModuleLoader__.load({
         window.addEventListener(OPEN_EVENT, onOpen)
         return () => window.removeEventListener(OPEN_EVENT, onOpen)
       }, [props.sessionId, props.inputActions])
-      return h(React.Fragment, null, button(h(React.Fragment, null,
-        h(Icon), h('span', null, props.t('title'))),
-      e => { setSpan(span ? null : (e.detail > 0 && pressed.current) || props.inputActions.captureInsertion()); pressed.current = null }, {
-        ref: anchor, className: 'ps-trigger', 'aria-haspopup': 'dialog', 'aria-expanded': Boolean(span), 'aria-label': props.t('title'), title: props.t('title'),
-        onPointerDown: () => { pressed.current = props.inputActions.captureInsertion() },
-        onMouseDown: e => e.preventDefault(),
-      }), span && h(Panel, { ...props, span, anchor: anchor.current, dismiss: () => setSpan(null) }))
+      return h(React.Fragment, null,
+        h(Tip, { label: props.t('title'), side: 'top', disabled: Boolean(span) },
+          renderBtn({
+            ref: anchor,
+            variant: 'ghost',
+            size: 'sm',
+            className: 'ps-trigger',
+            icon: h(SnippetIcon, { size: 14 }),
+            'aria-haspopup': 'dialog',
+            'aria-expanded': Boolean(span),
+            'aria-label': props.t('title'),
+            onPointerDown: () => { pressed.current = props.inputActions.captureInsertion() },
+            onMouseDown: e => e.preventDefault(),
+            onClick: e => {
+              setSpan(span ? null : (e.detail > 0 && pressed.current) || props.inputActions.captureInsertion())
+              pressed.current = null
+            },
+          }, h('span', { className: 'ps-trigger-label' }, props.t('title')))),
+        span && h(Panel, { ...props, span, dismiss: () => setSpan(null) }))
     }
 
     return {
@@ -587,9 +697,6 @@ window.__ModuleLoader__.load({
             },
           },
         })))
-        ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
-          name: 'conversation.input.overlay', id: `${NS}.drawer`,
-        }, DrawerSeat))
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left', id: NS, locale: NS, order: 81,
         }, props => h(Launcher, { ...props, key: props.sessionId })))

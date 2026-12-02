@@ -3,8 +3,8 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      DisclosureRow, InspectButton, TextShimmer,
-      IconSkillOutlineRegular,
+      DisclosureRow, TextShimmer, Tooltip,
+      IconInspectOutlineRegular, IconSkillOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'cheat-sheet'
@@ -128,6 +128,8 @@ window.__ModuleLoader__.load({
 `
 
     const TV_CSS = `
+.dcs-tv{display:flex;flex-direction:column}
+.dcs-tv-row{min-width:0}
 .dcs-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
 .dcs-tv-summary{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .dcs-tv-summary.is-err{color:var(--dsw-alias-state-error-primary)}
@@ -141,6 +143,10 @@ window.__ModuleLoader__.load({
 .dcs-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .dcs-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .dcs-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
+.dcs-tv-inspect{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;margin:2px 0 0 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
+.dcs-tv:hover .dcs-tv-inspect,.dcs-tv:focus-within .dcs-tv-inspect{opacity:1}
+@media (hover:none){.dcs-tv-inspect{opacity:1}}
+@media (hover:hover){.dcs-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 `
 
     const svg = (children, props) => h('svg', { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, ...props }, ...children)
@@ -211,11 +217,13 @@ window.__ModuleLoader__.load({
         }
         function Trigger(props) {
           const [open, setOpen] = React.useState(false)
+          const label = props.t('title')
+          const triggerBtn = h('button', {
+            type: 'button', className: 'dcs-trigger', title: Tooltip ? undefined : label, 'aria-label': label, 'aria-haspopup': 'dialog',
+            onClick: () => setOpen(true),
+          }, h(SheetIcon), h('span', null, label))
           return h(React.Fragment, null,
-            h('button', {
-              type: 'button', className: 'dcs-trigger', title: props.t('title'), 'aria-label': props.t('title'), 'aria-haspopup': 'dialog',
-              onClick: () => setOpen(true),
-            }, h(SheetIcon), h('span', null, props.t('title'))),
+            Tooltip ? h(Tooltip, { label, side: 'top', portal: true }, triggerBtn) : triggerBtn,
             open ? (SheetComp ? h(SheetComp, { ...props, key: props.sessionId, onDismiss: () => setOpen(false) }) : h(SheetLoader, { ...props, key: props.sessionId, onDismiss: () => setOpen(false) })) : null)
         }
 
@@ -278,7 +286,9 @@ window.__ModuleLoader__.load({
                 outputText ? h('div', { className: 'dcs-tv-io-sec' },
                   h('span', { className: 'dcs-tv-io-label' }, t('tvOutput')),
                   h('span', { className: 'dcs-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
-              inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
+              inspect ? h('button', { type: 'button', className: 'dcs-tv-inspect', onClick: inspect },
+                IconInspectOutlineRegular ? h(IconInspectOutlineRegular, { size: 12 }) : null,
+                t('tvInspect')) : null) : null))
         }
 
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({

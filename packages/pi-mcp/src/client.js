@@ -2,7 +2,14 @@ window.__ModuleLoader__.load({
   id: 'dsh-pi-mcp',
   factory(require) {
     const React = require('react')
-    const { Button, Switch, Tag } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const {
+      Button,
+      IconApiOutlineRegular,
+      IconRefreshOutlineRegular,
+      Switch,
+      Tag,
+      Tooltip,
+    } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'pi-mcp'
 
@@ -60,6 +67,7 @@ window.__ModuleLoader__.load({
 .pm-lock{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .pm-reason{font-size:12px;color:var(--dsw-alias-state-warn-primary)}
 .pm-error{font-size:12px;color:var(--dsw-alias-state-error-primary)}
+.pm-switch-wrap{display:inline-flex;flex:none}
 `
 
     async function fetchJson(url, init) {
@@ -127,7 +135,14 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'pm-wrap' },
             h('div', { className: 'pm-head' },
               h('h4', { className: 'pm-title' }, t('title')),
-              h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => void load(true) }, t('reload'))),
+              h(Tooltip, { label: t('reload'), side: 'bottom', portal: true },
+                h(Button, {
+                  size: 'sm',
+                  variant: 'outline',
+                  icon: h(IconRefreshOutlineRegular, { size: 14 }),
+                  disabled: busy,
+                  onClick: () => void load(true),
+                }, t('reload')))),
             h('div', { className: 'pm-hint' }, t('hint')),
             state?.file && h('div', { className: 'pm-file' }, `${t('sourceFile')}: ${state.file}`),
             error && h('div', { className: 'pm-error', role: 'alert' }, error),
@@ -151,25 +166,26 @@ window.__ModuleLoader__.load({
                   server.disabledByEnv && h('div', { className: 'pm-lock' }, t('lockedEnv')),
                   !server.disabledByEnv && server.disabledInFile && h('div', { className: 'pm-lock' }, t('lockedFile')),
                   server.skippedReason && h('div', { className: 'pm-reason' }, server.skippedReason)),
-                h(Switch, {
-                  checked,
-                  disabled: busy || locked,
-                  label: server.name,
-                  onChange: next => void toggleServer(server.name, next),
-                }))
+                h(Tooltip, {
+                  label: server.disabledByEnv ? t('disabledEnv') : t('disabledFile'),
+                  side: 'left',
+                  portal: true,
+                  disabled: !locked,
+                },
+                h('span', { className: 'pm-switch-wrap' },
+                  h(Switch, {
+                    checked,
+                    disabled: busy || locked,
+                    label: server.name,
+                    onChange: next => void toggleServer(server.name, next),
+                  }))))
             })))
         }
 
         const translate = ctx.locale.bind(NS)
 
         function SettingsIcon({ size = 16 }) {
-          return h('svg', {
-            width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-          },
-          h('rect', { x: 2, y: 2.5, width: 5.5, height: 4.25, rx: 1 }),
-          h('rect', { x: 2, y: 9.25, width: 5.5, height: 4.25, rx: 1 }),
-          h('path', { d: 'M7.5 4.6h2.25a1.5 1.5 0 0 1 1.5 1.5v3.8a1.5 1.5 0 0 1-1.5 1.5H7.5M11.25 8H14' }))
+          return h(IconApiOutlineRegular, { size })
         }
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({

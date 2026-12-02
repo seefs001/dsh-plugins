@@ -2,7 +2,20 @@ window.__ModuleLoader__.load({
   id: 'dsh-bark-notify',
   factory(require) {
     const React = require('react')
-    const { Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const {
+      Button,
+      DisclosureRow,
+      IconChevronDownOutlineRegular,
+      IconLinkOutlineRegular,
+      IconRefreshOutlineRegular,
+      IconSlidersTwoOutlineRegular,
+      Input,
+      Menu,
+      SettingsSecretField,
+      SettingsValueField,
+      Switch,
+      Tooltip,
+    } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'bark-notify'
 
@@ -113,7 +126,7 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.bn{--bn-line:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);--bn-r:var(--dsw-radius-sm,8px);display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.bn{display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 .bn-title{margin:0;font-size:14px;line-height:20px;font-weight:500}
 .bn-hint,.bn-note{color:var(--dsw-alias-label-secondary);line-height:20px}
 .bn-note.ok{color:var(--dsw-alias-state-success-primary)}
@@ -121,27 +134,22 @@ window.__ModuleLoader__.load({
 .bn-note.err{color:var(--dsw-alias-state-error-primary)}
 .bn-row{display:grid;grid-template-columns:132px minmax(0,380px);gap:8px;align-items:center}
 .bn-row>span{color:var(--dsw-alias-label-secondary)}
-.bn input[type=text],.bn input[type=password],.bn input[type=number],.bn input[type=url],.bn select{height:32px;min-width:0;padding:0 10px;border:var(--bn-line);border-radius:var(--bn-r);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit}
-.bn select{padding:0 26px 0 10px;background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center/12px 12px;cursor:pointer;appearance:none}
-.bn input:disabled,.bn select:disabled{opacity:.6;cursor:default}
+.bn-fields{max-width:520px}
 .bn-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:520px;min-height:28px;cursor:pointer}
 .bn-row:has([role=switch]){cursor:pointer}
 .bn-switch-row:has([role=switch]:disabled),.bn-row:has([role=switch]:disabled){cursor:default}
 .bn-delay{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
-.bn-delay .bn-btn{height:28px;padding:0 12px}
-.bn-delay .bn-btn[aria-pressed=true]{border-color:transparent;background:var(--dsw-alias-interactive-bg-selected,var(--dsw-alias-interactive-bg-hover))}
-.bn-delay input[type=number]{width:80px}
-.bn-advanced>summary{cursor:pointer;color:var(--dsw-alias-label-secondary);width:max-content}
+.bn-delay-input{width:84px}
+.bn-select-menu{width:100%;min-width:0}
+.bn-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
+.bn-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bn-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
+.bn-advanced-body{padding-top:10px}
 .bn-import{display:flex;gap:8px;align-items:center;max-width:520px}
-.bn-import input{flex:1;min-width:0}
+.bn-import-input{flex:1;min-width:0}
 .bn-section{display:flex;flex-direction:column;gap:10px;padding-top:14px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
 .bn-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.bn-btn{height:30px;padding:0 14px;border:var(--bn-line);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;font:inherit;transition:background-color .15s}
-.bn-btn.primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
-.bn-btn:disabled{opacity:.4;cursor:default}
-.bn input:focus-visible,.bn select:focus-visible,.bn-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (hover:hover){.bn-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.bn-btn.primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}
-@media (pointer:coarse){.bn input[type=text],.bn input[type=password],.bn input[type=number],.bn input[type=url],.bn select{font-size:16px}}
+.bn-tip-wrap{display:inline-flex}
 @media (max-width:580px){.bn-row{grid-template-columns:1fr}.bn-import{flex-direction:column;align-items:stretch}}
 `
 
@@ -229,6 +237,50 @@ window.__ModuleLoader__.load({
         }, 'bark-notify: styles')
         const t = ctx.locale.bind(NS)
 
+        function NativeSelect({ value, options, onChange, disabled, ariaLabel, placeholder, maxVisibleRows = 10 }) {
+          const [open, setOpen] = React.useState(false)
+          const triggerRef = React.useRef(null)
+          const shown = open && !disabled
+          const list = Array.isArray(options) ? options : []
+          const items = list.map((opt, idx) => (
+            opt.type === 'separator' || opt.type === 'label'
+              ? { type: opt.type, id: opt.id ?? `${opt.type}-${idx}`, ...(opt.text !== undefined ? { text: opt.text } : {}) }
+              : { id: String(opt.value), label: opt.label, ...(opt.disabled ? { disabled: true } : {}) }
+          ))
+          const selectedId = value == null ? '' : String(value)
+          const active = list.find(opt => !opt.type && String(opt.value) === selectedId)
+          const displayLabel = active ? active.label : (placeholder ?? selectedId)
+          return h(Menu, {
+            open: shown,
+            onClose: () => setOpen(false),
+            items,
+            selectedId,
+            onSelect: id => {
+              setOpen(false)
+              triggerRef.current?.focus({ preventScroll: true })
+              if (id !== selectedId && typeof onChange === 'function') onChange(id)
+            },
+            portal: true,
+            autoFocus: true,
+            minWidthFromAnchor: true,
+            maxVisibleRows,
+            className: 'bn-select-menu',
+            anchor: h(Button, {
+              ref: triggerRef,
+              variant: 'outline',
+              size: 'sm',
+              className: 'bn-select-btn',
+              disabled: Boolean(disabled),
+              'aria-label': ariaLabel,
+              'aria-haspopup': 'menu',
+              'aria-expanded': shown,
+              onClick: () => setOpen(prev => !prev),
+            },
+            h('span', { className: 'bn-select-label' }, displayLabel),
+            h(IconChevronDownOutlineRegular, { size: 14, className: 'bn-select-chev', 'aria-hidden': true })),
+          })
+        }
+
         function Settings() {
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
           const [saved, setSaved] = React.useState(null)
@@ -236,6 +288,7 @@ window.__ModuleLoader__.load({
           const [deviceKey, setDeviceKey] = React.useState('')
           const [importText, setImportText] = React.useState('')
           const [confirmingClear, setConfirmingClear] = React.useState(false)
+          const [advancedOpen, setAdvancedOpen] = React.useState(false)
           const [status, setStatus] = React.useState({ kind: 'idle' })
 
           const load = React.useCallback(() => {
@@ -318,6 +371,17 @@ window.__ModuleLoader__.load({
                 ? t('keyStatusEnv', { masked: saved.maskedKey })
                 : t('keyStatusNone')
 
+          const soundOptions = [
+            { value: '', label: t('soundDefault') },
+            ...(val.sound !== '' && !SOUNDS.includes(val.sound) ? [{ value: val.sound, label: val.sound }] : []),
+            ...SOUNDS.map(sound => ({ value: sound, label: sound })),
+          ]
+          const methodOptions = [
+            { value: 'get', label: t('methodGet') },
+            { value: 'post', label: t('methodPost') },
+          ]
+          const canTest = Boolean(saved?.hasKey || deviceKey.trim() !== '')
+
           return h('div', { className: 'bn' },
             h('h4', { className: 'bn-title' }, t('title')),
             h('div', { className: 'bn-hint' }, t('hint')),
@@ -325,7 +389,9 @@ window.__ModuleLoader__.load({
             h('div', { className: 'bn-section' },
               h('div', { className: 'bn-hint' }, t('importTitle')),
               h('div', { className: 'bn-import' },
-                h('input', {
+                h(Input, {
+                  icon: h(IconLinkOutlineRegular, { size: 14 }),
+                  className: 'bn-import-input',
                   type: 'text',
                   value: importText,
                   disabled: busy,
@@ -339,34 +405,38 @@ window.__ModuleLoader__.load({
                     }
                   },
                 }),
-                h('button', { type: 'button', className: 'bn-btn', disabled: busy || importText.trim() === '', onClick: applyImport }, t('importApply')))),
+                h(Button, { variant: 'outline', size: 'sm', disabled: busy || importText.trim() === '', onClick: applyImport }, t('importApply')))),
 
             h('div', { className: 'bn-section' },
               h('label', { className: 'bn-row' },
                 h('span', null, t('enabled')),
                 h(Switch, { checked: val.enabled, disabled: busy, label: t('enabled'), onChange: enabled => patch({ enabled }) })),
-              h('label', { className: 'bn-row' },
-                h('span', null, t('serverUrl')),
-                h('input', { type: 'url', value: val.serverUrl, disabled: busy, onChange: e => patch({ serverUrl: e.target.value }) })),
-              h('label', { className: 'bn-row' },
-                h('span', null, t('deviceKey')),
-                h('input', {
-                  type: 'password',
-                  value: deviceKey,
+              h('div', { className: 'bn-fields' },
+                h(SettingsValueField, {
+                  id: 'bn-server-url',
+                  label: t('serverUrl'),
+                  text: val.serverUrl,
                   disabled: busy,
-                  autoComplete: 'off',
-                  placeholder: saved?.hasKey ? t('keyPlaceholderSet') : t('keyPlaceholderEmpty'),
-                  onChange: e => { setDeviceKey(e.target.value); setStatus({ kind: 'idle' }) },
+                  onEdit: serverUrl => patch({ serverUrl }),
+                }),
+                h(SettingsSecretField, {
+                  id: 'bn-device-key',
+                  label: t('deviceKey'),
+                  text: deviceKey,
+                  disabled: busy,
+                  configured: Boolean(saved?.hasKey),
+                  stateLabel: keyStatus,
+                  hint: saved?.hasKey ? t('keyPlaceholderSet') : t('keyPlaceholderEmpty'),
+                  onEdit: next => { setDeviceKey(next); setStatus({ kind: 'idle' }) },
                 })),
-              h('div', { className: 'bn-actions' },
-                h('span', { className: `bn-note${saved === null ? '' : saved.hasKey ? ' ok' : ' warn'}` }, keyStatus),
-                saved?.keySource === 'credentials'
-                  ? (confirmingClear
+              saved?.keySource === 'credentials'
+                ? h('div', { className: 'bn-actions' },
+                  confirmingClear
                     ? h(React.Fragment, null,
-                      h('button', { type: 'button', className: 'bn-btn', disabled: busy, onClick: () => void clearKey() }, t('clearKeyConfirm')),
-                      h('button', { type: 'button', className: 'bn-btn', disabled: busy, onClick: () => setConfirmingClear(false) }, t('cancel')))
-                    : h('button', { type: 'button', className: 'bn-btn', disabled: busy, onClick: () => setConfirmingClear(true) }, t('clearKey')))
-                  : null)),
+                      h(Button, { variant: 'primary', size: 'sm', disabled: busy, onClick: () => void clearKey() }, t('clearKeyConfirm')),
+                      h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: () => setConfirmingClear(false) }, t('cancel')))
+                    : h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: () => setConfirmingClear(true) }, t('clearKey')))
+                : null),
 
             h('div', { className: 'bn-section' },
               h('div', { className: 'bn-hint' }, t('triggersTitle')),
@@ -391,15 +461,19 @@ window.__ModuleLoader__.load({
               h('div', { className: 'bn-row', role: 'group', 'aria-label': t('delay') },
                 h('span', null, t('delay')),
                 h('div', { className: 'bn-delay' },
-                  DELAY_PRESETS.map(sec => h('button', {
-                    key: sec,
-                    type: 'button',
-                    className: 'bn-btn',
-                    disabled: busy,
-                    'aria-pressed': val.delayMs === sec * 1000,
-                    onClick: () => patch({ delayMs: sec * 1000 }),
-                  }, sec === 0 ? t('delayOff') : `${sec}${t('seconds')}`)),
-                  h('input', {
+                  DELAY_PRESETS.map(sec => {
+                    const active = val.delayMs === sec * 1000
+                    return h(Button, {
+                      key: sec,
+                      variant: active ? 'primary' : 'outline',
+                      size: 'sm',
+                      disabled: busy,
+                      'aria-pressed': active,
+                      onClick: () => patch({ delayMs: sec * 1000 }),
+                    }, sec === 0 ? t('delayOff') : `${sec}${t('seconds')}`)
+                  }),
+                  h(Input, {
+                    className: 'bn-delay-input',
                     type: 'number',
                     min: 0,
                     max: MAX_DELAY_SECONDS,
@@ -411,36 +485,66 @@ window.__ModuleLoader__.load({
                   }),
                   h('span', { className: 'bn-hint' }, t('seconds')))),
               h('div', { className: 'bn-hint' }, t('delayHint')),
-              h('label', { className: 'bn-row' },
+              h('div', { className: 'bn-row' },
                 h('span', null, t('sound')),
-                h('select', { value: val.sound, disabled: busy, onChange: e => patch({ sound: e.target.value }) },
-                  h('option', { value: '' }, t('soundDefault')),
-                  val.sound !== '' && !SOUNDS.includes(val.sound) ? h('option', { value: val.sound }, val.sound) : null,
-                  SOUNDS.map(sound => h('option', { key: sound, value: sound }, sound)))),
-              h('label', { className: 'bn-row' },
-                h('span', null, t('group')),
-                h('input', { type: 'text', value: val.group, disabled: busy, onChange: e => patch({ group: e.target.value }) })),
-              h('label', { className: 'bn-row' },
-                h('span', null, t('openUrl')),
-                h('input', { type: 'url', value: val.openUrl, disabled: busy, placeholder: t('openUrlPlaceholder'), onChange: e => patch({ openUrl: e.target.value }) }))),
+                h(NativeSelect, {
+                  value: val.sound,
+                  options: soundOptions,
+                  disabled: busy,
+                  ariaLabel: t('sound'),
+                  onChange: sound => patch({ sound }),
+                })),
+              h('div', { className: 'bn-fields' },
+                h(SettingsValueField, {
+                  id: 'bn-group',
+                  label: t('group'),
+                  text: val.group,
+                  disabled: busy,
+                  onEdit: group => patch({ group }),
+                }),
+                h(SettingsValueField, {
+                  id: 'bn-open-url',
+                  label: t('openUrl'),
+                  text: val.openUrl,
+                  placeholder: t('openUrlPlaceholder'),
+                  disabled: busy,
+                  onEdit: openUrl => patch({ openUrl }),
+                }))),
 
-            h('details', { className: 'bn-section bn-advanced' },
-              h('summary', null, t('advanced')),
-              h('label', { className: 'bn-row' },
-                h('span', null, t('method')),
-                h('select', { value: val.method, disabled: busy, onChange: e => patch({ method: e.target.value }) },
-                  h('option', { value: 'get' }, t('methodGet')),
-                  h('option', { value: 'post' }, t('methodPost'))))),
+            h('div', { className: 'bn-section' },
+              h(DisclosureRow, {
+                icon: h(IconSlidersTwoOutlineRegular, { size: 14 }),
+                title: t('advanced'),
+                open: advancedOpen,
+                expandable: true,
+                expandOnRowClick: true,
+                keepContentWhenOpen: true,
+                onToggle: () => setAdvancedOpen(v => !v),
+              },
+              advancedOpen
+                ? h('div', { className: 'bn-advanced-body' },
+                  h('div', { className: 'bn-row' },
+                    h('span', null, t('method')),
+                    h(NativeSelect, {
+                      value: val.method,
+                      options: methodOptions,
+                      disabled: busy,
+                      ariaLabel: t('method'),
+                      onChange: method => patch({ method }),
+                    })))
+                : null)),
 
             h('div', { className: 'bn-actions' },
-              h('button', { type: 'button', className: 'bn-btn primary', disabled: busy || !dirty, onClick: save },
+              h(Button, { variant: 'primary', size: 'sm', disabled: busy || !dirty, onClick: save },
                 status.kind === 'saving' ? t('saving') : t('save')),
-              h('button', { type: 'button', className: 'bn-btn', disabled: busy || (!saved?.hasKey && deviceKey.trim() === ''), onClick: testPush },
-                status.kind === 'testing' ? t('testing') : t('test')),
+              h(Tooltip, { label: keyStatus, side: 'top', portal: true, disabled: canTest },
+                h('span', { className: 'bn-tip-wrap' },
+                  h(Button, { variant: 'outline', size: 'sm', disabled: busy || !canTest, onClick: testPush },
+                    status.kind === 'testing' ? t('testing') : t('test')))),
               status.kind === 'ok' ? h('span', { className: 'bn-note ok' }, status.message) : null,
               status.kind === 'info' ? h('span', { className: 'bn-note' }, status.message) : null,
               status.kind === 'loadError' ? h('span', { className: 'bn-note err', role: 'alert' }, t('loadFailed') + status.message, ' ',
-                h('button', { type: 'button', className: 'bn-btn', onClick: load }, t('retry'))) : null,
+                h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: load }, t('retry'))) : null,
               status.kind === 'err' ? h('span', { className: 'bn-note err', role: 'alert' }, status.message) : null))
         }
 

@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Modal, IconTrashOutlineRegular,
+      Button, Modal, Toast, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'workspace-manager'
@@ -189,9 +189,7 @@ window.__ModuleLoader__.load({
 .wm-cu-confirm-paths li{overflow-wrap:anywhere}
 .wm-cu-confirm-paths li+li{margin-top:4px;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .wm-cu-err{margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary)}
-.wm-cu-toast-float{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);max-width:calc(100vw - 24px);z-index:10000;padding:6px 14px;border-radius:999px;background:var(--dsw-alias-toast-bg,var(--dsw-alias-label-primary));color:var(--dsw-alias-toast-label,var(--dsw-alias-bg-base));font-size:12px;line-height:18px;box-shadow:var(--dsw-elevation-panel);pointer-events:none}
 @container (max-width:560px){.wm-row{align-items:flex-start;flex-wrap:wrap}.wm-row-actions{width:100%;justify-content:flex-end;padding-top:4px}}
-@media (pointer:coarse){.wm-select{font-size:16px;height:36px;min-height:36px}}
 `
     const FOOT_CSS = `
 .wm-foot-btn{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,8px);width:100%;min-height:32px;margin:0;padding:5px calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));box-sizing:border-box;border:0;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;border-radius:var(--dsw-radius-md,8px);background:transparent;background-clip:padding-box;color:var(--dsw-alias-label-primary);font:inherit;line-height:22px;cursor:pointer;text-align:left}
@@ -243,24 +241,20 @@ window.__ModuleLoader__.load({
         const tf = (key, vars) => t(key).replace(/\{(\w+)\}/g, (match, field) => String(vars[field] ?? match))
         const controller = new AbortController()
         let closed = false
-        let cleanupState = { open: false, loading: false, acting: false, error: null, notice: '', confirm: null, data: { invalidWorkspaces: [], idleJobs: [], cleanWorktrees: [] } }
+        let cleanupState = { open: false, loading: false, acting: false, error: null, notice: null, confirm: null, data: { invalidWorkspaces: [], idleJobs: [], cleanWorktrees: [] } }
         const cleanupListeners = new Set()
         const cleanupStore = {
           getSnapshot: () => cleanupState,
           subscribe(fn) { cleanupListeners.add(fn); return () => cleanupListeners.delete(fn) },
         }
-        let noticeTimer = null
+        let noticeSeq = 0
         const setCleanup = patch => {
           if (closed) return
           cleanupState = { ...cleanupState, ...patch }
           cleanupListeners.forEach(fn => fn())
         }
-        const flashCleanupNotice = text => {
-          const menus = ctx.get?.('contextMenus')
-          if (typeof menus?.notify === 'function') { menus.notify(text, true); return }
-          clearTimeout(noticeTimer)
-          setCleanup({ notice: text })
-          noticeTimer = setTimeout(() => setCleanup({ notice: '' }), 2400)
+        const flashCleanupNotice = (text, ok = true) => {
+          setCleanup({ notice: { id: ++noticeSeq, text, ok } })
         }
         const currentScope = () => {
           const sessionsApi = ctx.get?.('sessions')
@@ -301,7 +295,7 @@ window.__ModuleLoader__.load({
             setCleanup({ open: true, loading: false, data, error: null, confirm: null })
           } catch (error) {
             setCleanup({ loading: false, error: `${t('cleanupFailed')}: ${error?.message ?? error}` })
-            flashCleanupNotice(`${t('cleanupFailed')}: ${error?.message ?? error}`)
+            flashCleanupNotice(`${t('cleanupFailed')}: ${error?.message ?? error}`, false)
           }
         }
         async function postCleanupAction(payload) {
@@ -403,7 +397,7 @@ window.__ModuleLoader__.load({
           if (pending.item) void executeCleanupItem('worktree', pending.item)
           else void executeCleanupAll()
         }
-        ctx.effect(() => () => { closed = true; clearTimeout(noticeTimer); controller.abort(); cleanupListeners.clear() }, 'workspace-manager: close')
+        ctx.effect(() => () => { closed = true; controller.abort(); cleanupListeners.clear() }, 'workspace-manager: close')
 
         let PageComp = null
         let pagePromise = null
@@ -470,14 +464,21 @@ window.__ModuleLoader__.load({
           useSource(ctx.locale)
           const cu = useSource(cleanupStore)
           const useStyleEffect = React.useLayoutEffect ?? React.useEffect
-          useStyleEffect(() => { if (cu.open || cu.notice) ensureCleanupStyles() }, [cu.open, Boolean(cu.notice)])
+          useStyleEffect(() => { if (cu.open) ensureCleanupStyles() }, [cu.open])
           const [openInvalid, setOpenInvalid] = React.useState(true)
           const [openWorktrees, setOpenWorktrees] = React.useState(true)
           const { invalidWorkspaces, idleJobs, cleanWorktrees } = cu.data
           const total = invalidWorkspaces.length + idleJobs.length + cleanWorktrees.length
           const pending = cu.confirm
           return h(React.Fragment, null,
-            cu.notice ? h('div', { className: 'wm-cu-toast-float', role: 'status', 'aria-live': 'polite' }, cu.notice) : null,
+            cu.notice && Toast ? h(Toast, {
+              key: cu.notice.id,
+              text: cu.notice.text,
+              tone: cu.notice.ok ? 'success' : undefined,
+              icon: !cu.notice.ok && IconWarningTriangleOutlineRegular ? h(IconWarningTriangleOutlineRegular, { size: 15 }) : undefined,
+              holdMs: cu.notice.ok ? 2400 : 4000,
+              onDone: () => setCleanup({ notice: null }),
+            }) : null,
             cu.open && pending ? h(Modal, {
               open: true,
               onClose: () => finishWorktreeConfirm(false),

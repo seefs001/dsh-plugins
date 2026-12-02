@@ -2,8 +2,25 @@ window.__ModuleLoader__.load({
   id: 'dsh-annotations',
   factory(require) {
     const React = require('react')
-    let primitives = null
-    try { primitives = require('@deepseek-ai/dsh-client-ui-primitives') } catch {}
+    let prim = {}
+    try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
+    const {
+      Modal,
+      Button,
+      Tag: PrimTag,
+      Tooltip,
+      MenuItemButton: PrimMenuItemButton,
+      QuotePreview,
+      IconChevronDownOutlineRegular,
+      IconChevronUpOutlineRegular,
+      IconCloseOutlineRegular,
+      IconEditOutlineRegular,
+      IconRefreshOutlineRegular,
+      IconTrashOutlineRegular,
+      IconPlusOutlineRegular,
+      IconCheckOutlineRegular,
+      IconListPenOutlineRegular,
+    } = prim
     const h = React.createElement
 
     const NS = 'annotations'
@@ -117,31 +134,30 @@ window.__ModuleLoader__.load({
 
     const CSS_TEXT = `
 .dann-selbar{display:inline-flex;align-items:center;overflow:hidden;padding:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-button-floating-fill);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-panel)}
-.dann-selbtn{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border:none;background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);cursor:pointer;white-space:nowrap}
+.dann-selbtn{height:28px;padding:0 11px;border-radius:0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap}
 .dann-selbtn[data-accent="true"]{color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary))}
-.dann-selbtn:focus-visible{background:var(--dsw-alias-button-floating-hover);outline:none}
-@media (hover:hover){.dann-selbtn:hover{background:var(--dsw-alias-button-floating-hover)}}
 .dann-seldiv{width:.5px;height:14px;background:var(--dsw-alias-border-l2);flex:none}
 
+.dann-modal{width:min(440px,100%)}
+.dann-modal-body{display:flex;flex-direction:column;gap:10px}
+.dann-modal-danger-slot{margin-right:auto}
+.dann-quote-wrap{display:flex;min-width:0}
+.dann-quote-wrap [data-quote-preview]{max-width:100%}
 .dann-pop{position:fixed;z-index:10050;width:min(368px,calc(100vw - 24px));padding:10px 12px 12px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-lg);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-family:Inter,var(--dsw-font-family);box-shadow:var(--dsw-elevation-prominent);display:flex;flex-direction:column;gap:8px}
-.dann-pop-top{display:flex;align-items:flex-start;gap:8px}
 .dann-excerpt{flex:1 1 auto;min-width:0;margin:0;padding:4px 8px;border-left:2px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-bg-module-platform));color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere}
 .dann-excerpt[data-code="true"]{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:1.45}
-.dann-textarea{display:block;box-sizing:border-box;width:100%;min-height:72px;max-height:172px;padding:8px 10px;resize:vertical;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);outline:none;background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-family:Inter,var(--dsw-font-family)}
+.dann-textarea{display:block;box-sizing:border-box;width:100%;min-height:84px;max-height:200px;padding:8px 10px;resize:vertical;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);outline:none;background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-family:Inter,var(--dsw-font-family)}
 .dann-textarea::placeholder{color:var(--dsw-alias-label-dimmed)}
 .dann-textarea:focus{border-color:var(--dsw-alias-state-business-primary)}
 .dann-pop-err{color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12);overflow-wrap:anywhere}
-.dann-pop-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:2px}
-.dann-pop-hint{margin:-2px 0 0;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}
+.dann-pop-hint{margin:-4px 0 0;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}
 .dann-return{position:fixed;z-index:40;display:inline-flex;align-items:center;height:28px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;box-shadow:var(--dsw-elevation-prominent);cursor:pointer}
 @media (hover:hover){.dann-return:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .dann-return:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.dann-intent-group{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-module-platform,var(--dsw-alias-bg-base))}
-.dann-intent-pill{height:22px;padding:0 7px;border:none;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);cursor:pointer;transition:background-color .12s,color .12s}
-.dann-intent-pill:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
-@media (hover:hover){.dann-intent-pill:hover{color:var(--dsw-alias-label-primary)}}
-.dann-intent-pill[data-active="true"]{background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font-weight:500;box-shadow:0 .5px 1px rgba(0,0,0,.08)}
-.dann-pop-acts{display:inline-flex;align-items:center;gap:6px;flex:none;margin-left:auto}
+.dann-intent-group{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px}
+.dann-intent-pill{height:26px;padding:0 8px;font:var(--dsw-font-xxs-12)}
+.dann-intent-pill[data-active="true"]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary);font-weight:500}
+.dann-fb-foot{display:flex;align-items:center;justify-content:flex-end;gap:6px}
 
 .dann-hover{position:fixed;z-index:10040;max-width:min(320px,calc(100vw - 24px));min-width:140px;padding:8px 10px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-md);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-family:Inter,var(--dsw-font-family);box-shadow:var(--dsw-elevation-prominent);display:flex;align-items:flex-start;gap:8px;animation:dann-hover-in .12s ease-out}
 @keyframes dann-hover-in{from{opacity:0}to{opacity:1}}
@@ -164,10 +180,8 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.dann-single-note:hover{color:var(--dsw-alias-state-business-primary)}}
 .dann-single-note:focus-visible{border-radius:var(--dsw-radius-xs);outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .dann-dock-right{display:inline-flex;align-items:center;gap:4px;flex:none;margin-left:auto}
-.dann-icon-btn{display:grid;flex:none;place-items:center;width:26px;height:26px;padding:0;border:none;border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:background-color .12s,color .12s}
-@media (hover:hover){.dann-icon-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.dann-icon-btn[data-danger="true"]:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}}
-.dann-icon-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
-.dann-icon-btn:disabled{opacity:.45;cursor:default}
+.dann-icon-btn{width:26px;height:26px;padding:0;border-radius:999px;corner-shape:round;color:var(--dsw-alias-label-tertiary)}
+@media (hover:hover){.dann-icon-btn[data-danger="true"]:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}}
 
 .dann-drawer{border-top:.5px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column}
 .dann-list{max-height:208px;overflow-y:auto;margin:0;padding:0;list-style:none}
@@ -191,9 +205,7 @@ window.__ModuleLoader__.load({
 .dann-forge-note{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary)}
 .dann-forge-acts{display:inline-flex;align-items:center;gap:2px;flex:none;margin:-4px -4px 0 0}
 
-.dann-toolbar-btn{display:inline-flex;flex:none;align-items:center;gap:6px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap;cursor:pointer}
-@media (hover:hover){.dann-toolbar-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}}
-.dann-toolbar-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
+.dann-toolbar-btn{flex:none;gap:6px;height:28px;padding:0 8px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap}
 .dann-toolbar-count{padding:0 5px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
 
 .dann-fb-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);cursor:pointer;white-space:nowrap}
@@ -211,7 +223,7 @@ window.__ModuleLoader__.load({
 @media (max-width:600px){.dann-pop{left:12px!important;right:12px!important;bottom:max(12px,env(safe-area-inset-bottom))!important;top:auto!important;width:auto}.dann-dock-bar{padding:4px 6px 4px 10px;gap:6px}.dann-single-quote{max-width:42%}}
 `
 
-    const IconPin = ({ size = 14 }) => h('svg', { viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+    const FallbackAnnotate = ({ size = 14 }) => h('svg', { viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
       h('path', { d: 'M3.5 3.5h9v7.5H7l-3.5 2.5V3.5Z' }),
       h('path', { d: 'M6 6.5h4M6 8.8h2.5' }))
 
@@ -233,19 +245,26 @@ window.__ModuleLoader__.load({
     const FallbackTrash = ({ size = 14 }) => h('svg', { viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
       h('path', { d: 'M3.5 4.5h9M6 4.5V3.2h4v1.3M5 4.5l.5 8h5l.5-8' }))
 
-    const Button = primitives?.Button ?? function FallbackButton({ variant, icon, children, ...rest }) {
-      return h('button', { type: 'button', className: 'dann-fb-btn', 'data-variant': variant, ...rest }, icon, children)
+    function renderBtn({ variant = 'ghost', size = 'sm', icon, className, ...rest }, ...children) {
+      if (Button) return h(Button, { variant, size, icon, className, ...rest }, ...children)
+      return h('button', {
+        type: 'button',
+        className: className ? `dann-fb-btn ${className}` : 'dann-fb-btn',
+        'data-variant': variant,
+        ...rest,
+      }, icon, ...children)
     }
 
-    const Tag = primitives?.Tag ?? function FallbackTag({ children }) {
+    const Tag = PrimTag ?? function FallbackTag({ children }) {
       return h('span', { className: 'dann-fb-tag' }, children)
     }
 
-    const Tooltip = primitives?.Tooltip ?? function FallbackTooltip({ children }) {
+    function Tip({ label, side = 'top', delayMs = 400, disabled = false, children }) {
+      if (Tooltip) return h(Tooltip, { label, side, delayMs, portal: true, disabled }, children)
       return children
     }
 
-    const MenuItemButton = primitives?.MenuItemButton ?? function FallbackMenuItem({ icon, onSelect, children, ...rest }) {
+    const MenuItemButton = PrimMenuItemButton ?? function FallbackMenuItem({ icon, onSelect, children, ...rest }) {
       return h('button', {
         type: 'button',
         role: 'menuitem',
@@ -256,12 +275,13 @@ window.__ModuleLoader__.load({
       }, icon, children)
     }
 
-    const IconChevronDown = primitives?.IconChevronDownOutlineRegular ?? FallbackChevronDown
-    const IconChevronUp = primitives?.IconChevronUpOutlineRegular ?? FallbackChevronUp
-    const IconClose = primitives?.IconCloseOutlineRegular ?? FallbackClose
-    const IconEdit = primitives?.IconEditOutlineRegular ?? FallbackEdit
-    const IconRefresh = primitives?.IconRefreshOutlineRegular ?? FallbackRefresh
-    const IconTrash = primitives?.IconTrashOutlineRegular ?? FallbackTrash
+    const IconPin = IconListPenOutlineRegular ?? FallbackAnnotate
+    const IconChevronDown = IconChevronDownOutlineRegular ?? FallbackChevronDown
+    const IconChevronUp = IconChevronUpOutlineRegular ?? FallbackChevronUp
+    const IconClose = IconCloseOutlineRegular ?? FallbackClose
+    const IconEdit = IconEditOutlineRegular ?? FallbackEdit
+    const IconRefresh = IconRefreshOutlineRegular ?? FallbackRefresh
+    const IconTrash = IconTrashOutlineRegular ?? FallbackTrash
 
     const isSpace = c => c === 32 || c === 160 || (c >= 9 && c <= 13) || c === 0x2028 || c === 0x2029 || c === 0x3000 || c === 0xFEFF || (c >= 0x2000 && c <= 0x200B)
 
@@ -472,7 +492,7 @@ window.__ModuleLoader__.load({
         timer: setTimeout(dismissReturn, RETURN_MS),
         onScroll: () => { if (Math.abs(scroller.scrollTop - top) < RETURN_SLOP) dismissReturn() },
         onKey: event => {
-          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return
+          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open],[role="dialog"][aria-modal="true"]')) return
           event.preventDefault()
           back()
         },
@@ -912,20 +932,21 @@ window.__ModuleLoader__.load({
           const inputRef = React.useRef(null)
           const popRef = React.useRef(null)
 
+          const dismiss = React.useCallback(() => {
+            const value = noteRef.current
+            if (value.trim() && value !== (request.initialNote ?? '')) uiBus.saveDraft(draftKey, value)
+            else uiBus.dropDraft(draftKey)
+            onClose()
+          }, [draftKey, onClose, request.initialNote])
+
           React.useEffect(() => {
             inputRef.current?.focus?.()
           }, [])
 
           React.useEffect(() => {
-            if (typeof document === 'undefined') return undefined
-            const dismiss = () => {
-              const value = noteRef.current
-              if (value.trim() && value !== (request.initialNote ?? '')) uiBus.saveDraft(draftKey, value)
-              else uiBus.dropDraft(draftKey)
-              onClose()
-            }
+            if (Modal || typeof document === 'undefined') return undefined
             const onKey = event => {
-              if (event.key === 'Escape') {
+              if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
                 event.preventDefault()
                 dismiss()
               }
@@ -939,7 +960,7 @@ window.__ModuleLoader__.load({
               document.removeEventListener('keydown', onKey)
               document.removeEventListener('pointerdown', onPointer)
             }
-          }, [onClose, draftKey])
+          }, [dismiss])
 
           const discard = () => {
             uiBus.dropDraft(draftKey)
@@ -983,66 +1004,100 @@ window.__ModuleLoader__.load({
             : request.anchor.quote
           const pos = React.useMemo(() => computePopoverStyle(request.rect), [request.rect])
           const intentOptions = QUICK_INTENTS.includes(intent) ? QUICK_INTENTS : [...QUICK_INTENTS, intent]
+          const title = request.mode === 'edit' ? t('modalTitleEdit') : t('modalTitleNew')
+
+          const quoteNode = QuotePreview
+            ? h('div', { className: 'dann-quote-wrap' },
+              request.anchor.kind === 'git-diff'
+                ? h(QuotePreview, {
+                  text: excerpt,
+                  summary: {
+                    label: formatDiffPlace(request.anchor),
+                    title: formatDiffPlace(request.anchor),
+                    body: request.anchor.snippet || formatDiffPlace(request.anchor),
+                  },
+                })
+                : h(QuotePreview, { text: excerpt }))
+            : h('p', { className: 'dann-excerpt', 'data-code': request.anchor.kind === 'git-diff' ? 'true' : undefined }, excerpt)
+
+          const body = h('div', { className: 'dann-modal-body', 'data-dann-ui': '' },
+            quoteNode,
+            h('textarea', {
+              ref: inputRef,
+              className: 'dann-textarea',
+              'data-modal-autofocus': '',
+              value: note,
+              placeholder: t('notePlaceholder'),
+              'aria-label': t('noteLabel'),
+              'aria-describedby': 'dann-enter-hint',
+              disabled: busy,
+              onChange: event => setNote(event.target.value),
+              onKeyDown: event => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing && !event.isComposing && event.keyCode !== 229) {
+                  event.preventDefault()
+                  void submit()
+                }
+              },
+            }),
+            h('p', { id: 'dann-enter-hint', className: 'dann-pop-hint' }, t('enterHint')),
+            err ? h('div', { className: 'dann-pop-err', role: 'alert' }, err) : null,
+            h('div', { className: 'dann-intent-group', role: 'group' },
+              intentOptions.map(code => renderBtn({
+                key: code,
+                variant: intent === code ? 'outline' : 'ghost',
+                size: 'sm',
+                className: 'dann-intent-pill',
+                'aria-pressed': intent === code,
+                'data-active': intent === code ? 'true' : undefined,
+                onClick: () => setIntent(code),
+              }, intent === code && IconCheckOutlineRegular ? h(IconCheckOutlineRegular, { size: 12 }) : null, intentLabel(t, code)))))
+
+          const footer = h(React.Fragment, null,
+            request.mode === 'edit' && request.itemId
+              ? h('div', { className: 'dann-modal-danger-slot' },
+                h(Tip, { label: t('remove'), side: 'top', delayMs: 400 },
+                  renderBtn({
+                    variant: 'ghost',
+                    size: 'sm',
+                    className: 'dann-icon-btn',
+                    'data-danger': 'true',
+                    'aria-label': t('remove'),
+                    disabled: busy,
+                    onClick: () => void removeItem(),
+                  }, h(IconTrash, { size: 14 }))))
+              : null,
+            renderBtn({ size: 'sm', variant: 'ghost', disabled: busy, onClick: discard }, t('cancel')),
+            renderBtn({
+              size: 'sm',
+              variant: 'primary',
+              icon: request.mode === 'edit'
+                ? (IconCheckOutlineRegular ? h(IconCheckOutlineRegular, { size: 14 }) : undefined)
+                : (IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 14 }) : undefined),
+              disabled: busy || !note.trim(),
+              onClick: () => void submit(),
+            }, request.mode === 'edit' ? t('save') : t('add')))
+
+          if (Modal) {
+            return h(Modal, {
+              open: true,
+              onClose: dismiss,
+              title,
+              closeLabel: t('close'),
+              className: 'dann-modal',
+              footer,
+            }, body)
+          }
 
           const card = h('div', {
             ref: popRef,
             className: 'dann-pop',
             'data-dann-ui': '',
             role: 'dialog',
-            'aria-label': request.mode === 'edit' ? t('modalTitleEdit') : t('modalTitleNew'),
+            'aria-label': title,
             style: pos,
           },
-          h('div', { className: 'dann-pop-top' },
-            h('p', { className: 'dann-excerpt', 'data-code': request.anchor.kind === 'git-diff' ? 'true' : undefined }, excerpt),
-            h('button', {
-              type: 'button',
-              className: 'dann-icon-btn',
-              onClick: discard,
-              'aria-label': t('close'),
-            }, h(IconClose, { size: 14 }))),
-          h('textarea', {
-            ref: inputRef,
-            className: 'dann-textarea',
-            value: note,
-            placeholder: t('notePlaceholder'),
-            'aria-label': t('noteLabel'),
-            'aria-describedby': 'dann-enter-hint',
-            disabled: busy,
-            onChange: event => setNote(event.target.value),
-            onKeyDown: event => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-                event.preventDefault()
-                void submit()
-              }
-            },
-          }),
-          h('p', { id: 'dann-enter-hint', className: 'dann-pop-hint' }, t('enterHint')),
-          err ? h('div', { className: 'dann-pop-err', role: 'alert' }, err) : null,
-          h('div', { className: 'dann-pop-foot' },
-            h('div', { className: 'dann-intent-group', role: 'group' },
-              intentOptions.map(code => h('button', {
-                key: code,
-                type: 'button',
-                className: 'dann-intent-pill',
-                'aria-pressed': intent === code,
-                'data-active': intent === code ? 'true' : undefined,
-                onClick: () => setIntent(code),
-              }, intentLabel(t, code)))),
-            h('div', { className: 'dann-pop-acts' },
-              request.mode === 'edit' && request.itemId
-                ? h(Tooltip, { portal: true, label: t('remove'), side: 'top', delayMs: 500 },
-                  h('button', {
-                    type: 'button',
-                    className: 'dann-icon-btn',
-                    'data-danger': 'true',
-                    'aria-label': t('remove'),
-                    disabled: busy,
-                    onClick: () => void removeItem(),
-                  }, h(IconTrash, { size: 14 })))
-                : null,
-              h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: discard }, t('cancel')),
-              h(Button, { size: 'sm', variant: 'primary', disabled: busy || !note.trim(), onClick: () => void submit() },
-                request.mode === 'edit' ? t('save') : t('add')))))
+          body,
+          h('div', { className: 'dann-fb-foot' }, footer))
 
           return Portal ? h(Portal, null, card) : card
         }
@@ -1095,27 +1150,31 @@ window.__ModuleLoader__.load({
           }
 
           return h('div', { className: 'dann-selbar', 'data-dann-ui': '', role: 'toolbar' },
-            h('button', {
-              type: 'button',
+            renderBtn({
+              variant: 'ghost',
+              size: 'sm',
               className: 'dann-selbtn',
               'aria-label': t('quoteAdd'),
               onPointerDown: event => { event.preventDefault() },
               onClick: onQuote,
             }, t('quoteAdd')),
             h('span', { className: 'dann-seldiv', 'aria-hidden': true }),
-            h('button', {
-              type: 'button',
-              className: 'dann-selbtn',
-              'data-accent': 'true',
-              'aria-label': t('annotate'),
-              'aria-keyshortcuts': 'Meta+Shift+A Control+Shift+A',
-              title: t('annotateShortcut', { keys: ANNOTATE_KEYS }),
-              onPointerDown: event => { event.preventDefault() },
-              onClick: onAnnotate,
-            }, h(IconPin, { size: 13 }), t('annotate')),
+            h(Tip, { label: t('annotateShortcut', { keys: ANNOTATE_KEYS }), side: 'top', delayMs: 400 },
+              renderBtn({
+                variant: 'ghost',
+                size: 'sm',
+                className: 'dann-selbtn',
+                'data-accent': 'true',
+                icon: h(IconPin, { size: 13 }),
+                'aria-label': t('annotate'),
+                'aria-keyshortcuts': 'Meta+Shift+A Control+Shift+A',
+                onPointerDown: event => { event.preventDefault() },
+                onClick: onAnnotate,
+              }, t('annotate'))),
             canAsk ? h('span', { className: 'dann-seldiv', 'aria-hidden': true }) : null,
-            canAsk ? h('button', {
-              type: 'button',
+            canAsk ? renderBtn({
+              variant: 'ghost',
+              size: 'sm',
               className: 'dann-selbtn',
               'aria-label': sideChat.label(),
               onPointerDown: event => { event.preventDefault() },
@@ -1394,9 +1453,10 @@ window.__ModuleLoader__.load({
               liveHovered.intent !== 'note' ? h('div', null, h(Tag, { tone: 'neutral' }, intentLabel(t, liveHovered.intent))) : null,
               h('div', { className: 'dann-hover-note' }, liveHovered.note)),
             h('div', { className: 'dann-hover-acts' },
-              h(Tooltip, { portal: true, label: t('edit'), side: 'top', delayMs: 400 },
-                h('button', {
-                  type: 'button',
+              h(Tip, { label: t('edit'), side: 'top', delayMs: 400 },
+                renderBtn({
+                  variant: 'ghost',
+                  size: 'sm',
                   className: 'dann-icon-btn',
                   'aria-label': t('edit'),
                   onClick: () => {
@@ -1414,9 +1474,10 @@ window.__ModuleLoader__.load({
                     })
                   },
                 }, h(IconEdit, { size: 13 }))),
-              h(Tooltip, { portal: true, label: t('remove'), side: 'top', delayMs: 400 },
-                h('button', {
-                  type: 'button',
+              h(Tip, { label: t('remove'), side: 'top', delayMs: 400 },
+                renderBtn({
+                  variant: 'ghost',
+                  size: 'sm',
                   className: 'dann-icon-btn',
                   'data-danger': 'true',
                   'aria-label': t('remove'),
@@ -1438,34 +1499,36 @@ window.__ModuleLoader__.load({
                   ? h('div', { className: 'dann-dock-bar' },
                     h('span', { className: 'dann-lead', 'aria-hidden': true }, h(IconPin, { size: 15 })),
                     h('div', { className: 'dann-dock-single' },
-                      h('button', {
-                        type: 'button',
-                        className: 'dann-single-quote',
-                        title: t('jump'),
-                        onClick: () => handleJump(single),
-                      }, shortTargetText(single.anchor)),
-                      single.intent !== 'note' ? h(Tag, { tone: 'neutral' }, intentLabel(t, single.intent)) : null,
-                      h('button', {
-                        type: 'button',
-                        className: 'dann-single-note',
-                        title: t('edit'),
-                        onClick: () => openEdit(single),
-                      }, oneLine(single.note))),
-                    h('div', { className: 'dann-dock-right' },
-                      composerEmpty && inputActions
-                        ? h(Tooltip, { portal: true, label: t('dockSendHint'), side: 'top', delayMs: 500 },
-                          h(Button, { size: 'sm', variant: 'outline', onClick: handleSendNow }, t('dockSendNow')))
-                        : null,
-                      h(Tooltip, { portal: true, label: t('edit'), side: 'top', delayMs: 500 },
+                      h(Tip, { label: t('jump'), side: 'top', delayMs: 500 },
                         h('button', {
                           type: 'button',
+                          className: 'dann-single-quote',
+                          onClick: () => handleJump(single),
+                        }, shortTargetText(single.anchor))),
+                      single.intent !== 'note' ? h(Tag, { tone: 'neutral' }, intentLabel(t, single.intent)) : null,
+                      h(Tip, { label: t('edit'), side: 'top', delayMs: 500 },
+                        h('button', {
+                          type: 'button',
+                          className: 'dann-single-note',
+                          onClick: () => openEdit(single),
+                        }, oneLine(single.note)))),
+                    h('div', { className: 'dann-dock-right' },
+                      composerEmpty && inputActions
+                        ? h(Tip, { label: t('dockSendHint'), side: 'top', delayMs: 500 },
+                          renderBtn({ size: 'sm', variant: 'outline', onClick: handleSendNow }, t('dockSendNow')))
+                        : null,
+                      h(Tip, { label: t('edit'), side: 'top', delayMs: 500 },
+                        renderBtn({
+                          variant: 'ghost',
+                          size: 'sm',
                           className: 'dann-icon-btn',
                           'aria-label': t('edit'),
                           onClick: () => openEdit(single),
                         }, h(IconEdit, { size: 14 }))),
-                      h(Tooltip, { portal: true, label: t('remove'), side: 'top', delayMs: 500 },
-                        h('button', {
-                          type: 'button',
+                      h(Tip, { label: t('remove'), side: 'top', delayMs: 500 },
+                        renderBtn({
+                          variant: 'ghost',
+                          size: 'sm',
                           className: 'dann-icon-btn',
                           'data-danger': 'true',
                           'aria-label': t('remove'),
@@ -1484,12 +1547,13 @@ window.__ModuleLoader__.load({
                       h('span', null, t('dockPending', { n: drafts.length }))),
                       h('div', { className: 'dann-dock-right' },
                         composerEmpty && inputActions
-                          ? h(Tooltip, { portal: true, label: t('dockSendHint'), side: 'top', delayMs: 500 },
-                            h(Button, { size: 'sm', variant: 'outline', onClick: handleSendNow }, t('dockSendNow')))
+                          ? h(Tip, { label: t('dockSendHint'), side: 'top', delayMs: 500 },
+                            renderBtn({ size: 'sm', variant: 'outline', onClick: handleSendNow }, t('dockSendNow')))
                           : null,
-                        h(Tooltip, { portal: true, label: expanded ? t('dockCollapse') : t('dockExpand'), side: 'top', delayMs: 500 },
-                          h('button', {
-                            type: 'button',
+                        h(Tip, { label: expanded ? t('dockCollapse') : t('dockExpand'), side: 'top', delayMs: 500 },
+                          renderBtn({
+                            variant: 'ghost',
+                            size: 'sm',
                             className: 'dann-icon-btn',
                             'aria-expanded': expanded,
                             'aria-label': expanded ? t('dockCollapse') : t('dockExpand'),
@@ -1502,36 +1566,38 @@ window.__ModuleLoader__.load({
                             h('div', { className: 'dann-row-main' },
                               h('div', { className: 'dann-row-top' },
                                 item.intent !== 'note' ? h(Tag, { tone: 'neutral' }, intentLabel(t, item.intent)) : null,
+                                h(Tip, { label: t('jump'), side: 'top', delayMs: 500 },
+                                  h('button', {
+                                    type: 'button',
+                                    className: 'dann-row-target',
+                                    onClick: () => handleJump(item),
+                                  }, item.anchor.kind === 'git-diff' ? formatDiffPlace(item.anchor) : `“${oneLine(item.anchor.quote)}”`))),
+                              h(Tip, { label: t('edit'), side: 'top', delayMs: 500 },
                                 h('button', {
                                   type: 'button',
-                                  className: 'dann-row-target',
-                                  title: t('jump'),
-                                  onClick: () => handleJump(item),
-                                }, item.anchor.kind === 'git-diff' ? formatDiffPlace(item.anchor) : `“${oneLine(item.anchor.quote)}”`)),
-                              h('button', {
-                                type: 'button',
-                                className: 'dann-row-note',
-                                title: t('edit'),
-                                onClick: () => openEdit(item),
-                              }, item.note)),
+                                  className: 'dann-row-note',
+                                  onClick: () => openEdit(item),
+                                }, item.note))),
                             h('div', { className: 'dann-row-acts' },
-                              h(Tooltip, { portal: true, label: t('edit'), side: 'bottom', delayMs: 500 },
-                                h('button', {
-                                  type: 'button',
+                              h(Tip, { label: t('edit'), side: 'bottom', delayMs: 500 },
+                                renderBtn({
+                                  variant: 'ghost',
+                                  size: 'sm',
                                   className: 'dann-icon-btn',
                                   'aria-label': t('edit'),
                                   onClick: () => openEdit(item),
                                 }, h(IconEdit, { size: 14 }))),
-                              h(Tooltip, { portal: true, label: t('remove'), side: 'bottom', delayMs: 500 },
-                                h('button', {
-                                  type: 'button',
+                              h(Tip, { label: t('remove'), side: 'bottom', delayMs: 500 },
+                                renderBtn({
+                                  variant: 'ghost',
+                                  size: 'sm',
                                   className: 'dann-icon-btn',
                                   'data-danger': 'true',
                                   'aria-label': t('remove'),
                                   onClick: () => void removeItemWithUndo(sessionId, item),
                                 }, h(IconTrash, { size: 14 }))))))),
                         h('div', { className: 'dann-drawer-foot' },
-                          h(Button, {
+                          renderBtn({
                             size: 'sm',
                             variant: 'ghost',
                             disabled: snap.saving,
@@ -1570,7 +1636,7 @@ window.__ModuleLoader__.load({
               }
             })
           }
-          return h(Button, {
+          return renderBtn({
             size: 'sm',
             variant: 'outline',
             disabled: empty || busy,
@@ -1591,9 +1657,10 @@ window.__ModuleLoader__.load({
                 item.intent !== 'note' ? h(Tag, { tone: 'neutral' }, intentLabel(t, item.intent)) : null,
                 h(Tag, { tone: isDraft ? 'warning' : 'neutral' }, isDraft ? t('statusDraft') : (item.consumedAtTurn ? t('sentTurn', { n: item.consumedAtTurn }) : t('statusConsumed')))),
               h('div', { className: 'dann-forge-acts' },
-                h(Tooltip, { portal: true, label: t('edit'), side: 'bottom', delayMs: 500 },
-                  h('button', {
-                    type: 'button',
+                h(Tip, { label: t('edit'), side: 'bottom', delayMs: 500 },
+                  renderBtn({
+                    variant: 'ghost',
+                    size: 'sm',
                     className: 'dann-icon-btn',
                     'aria-label': t('edit'),
                     onClick: () => uiBus.open({
@@ -1606,17 +1673,19 @@ window.__ModuleLoader__.load({
                     }),
                   }, h(IconEdit, { size: 14 }))),
                 !isDraft
-                  ? h(Tooltip, { portal: true, label: t('requeue'), side: 'bottom', delayMs: 500 },
-                    h('button', {
-                      type: 'button',
+                  ? h(Tip, { label: t('requeue'), side: 'bottom', delayMs: 500 },
+                    renderBtn({
+                      variant: 'ghost',
+                      size: 'sm',
                       className: 'dann-icon-btn',
                       'aria-label': t('requeue'),
                       onClick: () => void store.operate({ sessionId: target.sessionId, action: 'requeue', id: item.id }),
                     }, h(IconRefresh, { size: 14 })))
                   : null,
-                h(Tooltip, { portal: true, label: t('remove'), side: 'bottom', delayMs: 500 },
-                  h('button', {
-                    type: 'button',
+                h(Tip, { label: t('remove'), side: 'bottom', delayMs: 500 },
+                  renderBtn({
+                    variant: 'ghost',
+                    size: 'sm',
                     className: 'dann-icon-btn',
                     'data-danger': 'true',
                     'aria-label': t('remove'),
@@ -1667,13 +1736,14 @@ window.__ModuleLoader__.load({
               onSelect: onReveal,
             }, t('toolbarLabel', { n: count }))
           }
-          return h('button', {
-            type: 'button',
+          return renderBtn({
+            variant: 'ghost',
+            size: 'sm',
             className: 'dann-toolbar-btn',
+            icon: h(IconPin, { size: 14 }),
             'aria-label': t('toolbarLabel', { n: count }),
             onClick: onReveal,
           },
-          h(IconPin, { size: 14 }),
           h('span', null, t('dockTitle')),
           h('span', { className: 'dann-toolbar-count' }, count))
         }

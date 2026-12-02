@@ -4,9 +4,10 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, Input, Modal, StateDot, Switch, Tag,
+      Button, Checkbox, Input, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag,
       IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
-      IconInfoOutlineRegular, IconRefreshOutlineRegular, IconWarningTriangleOutlineRegular,
+      IconDownloadOutlineRegular, IconInfoOutlineRegular, IconRefreshOutlineRegular,
+      IconUploadOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'config-backup-page'
@@ -243,18 +244,6 @@ window.__ModuleLoader__.load({
       fn => source.subscribe(fn), () => source.getSnapshot())
 
 
-    function IconDownload({ size = 14 }) {
-      return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-        h('path', { d: 'M12 3v12m0 0-4-4m4 4 4-4' }),
-        h('path', { d: 'M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2' }))
-    }
-
-    function IconUpload({ size = 14 }) {
-      return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-        h('path', { d: 'M12 15V3m0 0-4 4m4-4 4 4' }),
-        h('path', { d: 'M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2' }))
-    }
-
     function IconLock({ size = 14 }) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('rect', { x: 5, y: 11, width: 14, height: 10, rx: 2 }),
@@ -289,10 +278,9 @@ window.__ModuleLoader__.load({
 .cb-title{margin:0;font-size:20px;line-height:28px;font-weight:500}
 .cb-note{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .cb-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.cb-tabs{display:inline-flex;align-items:center;gap:4px;padding:3px;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l2);align-self:flex-start}
-.cb-tab{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border:none;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-weight:500;cursor:pointer;transition:background-color .15s,color .15s}
-@media (hover:hover){.cb-tab:hover:not([aria-selected=true]){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-.cb-tab[aria-selected=true]{background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}
+.cb-tabs{align-self:flex-start}
+.cb-tab-label{display:inline-flex;align-items:center;gap:6px}
+.cb-tabpanel{display:flex;flex-direction:column;gap:18px}
 .cb-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 @container (max-width:680px){.cb-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .cb-stat{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-card-fill)}
@@ -339,8 +327,6 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.cb-pill:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .cb-pill[aria-pressed=true]{background:var(--dsw-specific-sidebar-nav-item-active);color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));font-weight:500}
 .cb-mode{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary)}
-.cb-select{height:30px;padding:0 24px 0 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 7px center/12px 12px;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer;appearance:none}
-@media (pointer:coarse){.cb-select{font-size:16px;height:36px;min-height:36px}}
 .cb-danger-btn.cb-danger-btn{background:var(--dsw-alias-state-error-primary);color:#fff}
 @media (hover:hover){.cb-danger-btn.cb-danger-btn:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,#000)}}
 .cb-diff-box{margin-left:26px;padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);border:.5px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column;gap:4px;max-height:260px;overflow:auto}
@@ -429,6 +415,8 @@ window.__ModuleLoader__.load({
         const [needsUnlock, setNeedsUnlock] = React.useState(false)
         const [unlockPass, setUnlockPass] = React.useState('')
         const [tableMode, setTableMode] = React.useState('merge')
+        const [modeMenuOpen, setModeMenuOpen] = React.useState(false)
+        const modeBtnRef = React.useRef(null)
         const [preview, setPreview] = React.useState(null)
         const [previewLoading, setPreviewLoading] = React.useState(false)
         const [importError, setImportError] = React.useState('')
@@ -875,7 +863,7 @@ window.__ModuleLoader__.load({
               h(Button, {
                 variant: 'primary',
                 disabled: exporting || selectedExportCount === 0,
-                icon: h(IconDownload, { size: 14 }),
+                icon: IconDownloadOutlineRegular ? h(IconDownloadOutlineRegular, { size: 14 }) : null,
                 onClick: () => void runExport(),
               }, exporting ? t('exporting') : tf('exportBtn', { n: selectedExportCount }))))
         }
@@ -914,7 +902,7 @@ window.__ModuleLoader__.load({
                   void handleBackupFile(file)
                 },
               },
-              h(IconUpload, { size: 24 }),
+              IconUploadOutlineRegular ? h(IconUploadOutlineRegular, { size: 24 }) : null,
               h('div', { style: { fontWeight: 600 } }, t('dropTitle')),
               h('p', { className: 'cb-note', style: { maxWidth: 460 } }, t('dropHint')),
               h(Button, { variant: 'outline', size: 'sm', onClick: event => { event.stopPropagation(); fileInputRef.current?.click() } }, t('chooseFile')))
@@ -948,7 +936,9 @@ window.__ModuleLoader__.load({
                     'aria-label': t('unlockPlaceholder'),
                     onChange: event => setUnlockPass(event.target.value),
                     onKeyDown: event => {
-                      if (event.key === 'Enter' && unlockPass) void fetchPreview(rawBundle, unlockPass, tableMode)
+                      if (!event.nativeEvent?.isComposing && event.keyCode !== 229 && event.key === 'Enter' && unlockPass) {
+                        void fetchPreview(rawBundle, unlockPass, tableMode)
+                      }
                     },
                   }),
                   h(Button, {
@@ -1017,15 +1007,36 @@ window.__ModuleLoader__.load({
                     }, label))),
                   h('div', { className: 'cb-mode' },
                     h('span', null, t('tableModeLabel')),
-                    h('select', {
-                      className: 'cb-select',
-                      'aria-label': t('tableModeLabel'),
-                      value: tableMode,
+                    h(Button, {
+                      ref: modeBtnRef,
+                      size: 'sm',
+                      variant: 'outline',
                       disabled: previewLoading || applying,
-                      onChange: event => void handleTableModeChange(event.target.value),
+                      'aria-label': t('tableModeLabel'),
+                      'aria-haspopup': 'menu',
+                      'aria-expanded': modeMenuOpen,
+                      onClick: () => setModeMenuOpen(v => !v),
                     },
-                    h('option', { value: 'merge' }, t('tableModeMerge')),
-                    h('option', { value: 'replace' }, t('tableModeReplace'))),
+                    h('span', null, tableMode === 'replace' ? t('tableModeReplace') : t('tableModeMerge')),
+                    h(IconChevronDownOutlineRegular, { size: 12 })),
+                    Menu
+                      ? h(Menu, {
+                        open: modeMenuOpen,
+                        anchorRef: modeBtnRef,
+                        selectedId: tableMode,
+                        portal: true,
+                        minWidthFromAnchor: true,
+                        items: [
+                          { id: 'merge', label: t('tableModeMerge') },
+                          { id: 'replace', label: t('tableModeReplace') },
+                        ],
+                        onSelect: nextMode => {
+                          setModeMenuOpen(false)
+                          if (nextMode !== tableMode) void handleTableModeChange(nextMode)
+                        },
+                        onClose: () => setModeMenuOpen(false),
+                      })
+                      : null,
                     h(Button, {
                       size: 'sm',
                       variant: 'ghost',
@@ -1199,23 +1210,52 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'cb-banner-text' }, invError))
               : null,
 
-            h('div', { className: 'cb-tabs', role: 'tablist' },
-              h('button', {
-                type: 'button',
-                role: 'tab',
-                className: 'cb-tab',
-                'aria-selected': tab === 'export',
-                onClick: () => setTab('export'),
-              }, h(IconDownload, { size: 14 }), t('tabExport')),
-              h('button', {
-                type: 'button',
-                role: 'tab',
-                className: 'cb-tab',
-                'aria-selected': tab === 'import',
-                onClick: () => setTab('import'),
-              }, h(IconUpload, { size: 14 }), t('tabImport'))),
+            SegmentedTabs
+              ? h(SegmentedTabs, {
+                size: 'sm',
+                className: 'cb-tabs',
+                label: t('panel'),
+                value: tab,
+                onChange: setTab,
+                items: [
+                  {
+                    id: 'cb-tab-export',
+                    panelId: 'cb-panel-export',
+                    value: 'export',
+                    label: h('span', { className: 'cb-tab-label' }, IconDownloadOutlineRegular ? h(IconDownloadOutlineRegular, { size: 14 }) : null, t('tabExport')),
+                  },
+                  {
+                    id: 'cb-tab-import',
+                    panelId: 'cb-panel-import',
+                    value: 'import',
+                    label: h('span', { className: 'cb-tab-label' }, IconUploadOutlineRegular ? h(IconUploadOutlineRegular, { size: 14 }) : null, t('tabImport')),
+                  },
+                ],
+              })
+              : h('div', { className: 'cb-tabs', role: 'tablist', 'aria-label': t('panel') },
+                h('button', {
+                  id: 'cb-tab-export',
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': tab === 'export',
+                  'aria-controls': 'cb-panel-export',
+                  onClick: () => setTab('export'),
+                }, t('tabExport')),
+                h('button', {
+                  id: 'cb-tab-import',
+                  type: 'button',
+                  role: 'tab',
+                  'aria-selected': tab === 'import',
+                  'aria-controls': 'cb-panel-import',
+                  onClick: () => setTab('import'),
+                }, t('tabImport'))),
 
-            tab === 'export' ? renderExportTab() : renderImportTab()),
+            h('div', {
+              id: tab === 'export' ? 'cb-panel-export' : 'cb-panel-import',
+              role: 'tabpanel',
+              'aria-labelledby': tab === 'export' ? 'cb-tab-export' : 'cb-tab-import',
+              className: 'cb-tabpanel',
+            }, tab === 'export' ? renderExportTab() : renderImportTab())),
 
           confirmOpen
             ? h(Modal, {

@@ -1,7 +1,20 @@
 import React from 'react'
 import {
-  DisclosureRow, InspectButton, TextShimmer,
+  Button,
+  CodeBlock,
+  DisclosureRow,
+  IconCheckOutlineRegular,
+  IconChevronDownOutlineRegular,
+  IconCopyOutlineRegular,
+  IconRefreshOutlineRegular,
+  IconSlidersTwoOutlineRegular,
   IconSparkleRegular,
+  IconStopFillRegular,
+  InspectButton,
+  Menu,
+  Modal,
+  TextShimmer,
+  Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 
 const h = React.createElement
@@ -33,41 +46,28 @@ const ZH = {
   tvInspect: '查看', tvInput: '输入', tvOutput: '输出',
 }
 const CSS = `
-.dma-entry{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
-.dma-entry svg,.dma-btn svg{width:16px;height:16px;flex:none}
-.dma-dialog{box-sizing:border-box;width:min(780px,calc(100vw - 40px));max-height:min(800px,calc(100dvh - 48px));padding:0;overflow:hidden;border:0;border-radius:var(--dsw-radius-xl,20px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);font:inherit;font-size:14px;line-height:1.6;text-align:left}
-.dma-dialog[open]{display:flex;flex-direction:column}
-.dma-dialog::backdrop{background:var(--dsw-alias-bg-mask-1)}
+.dma-entry{height:28px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}
+.dma-dialog{width:min(780px,calc(100vw - 40px));max-height:min(800px,calc(100dvh - 48px));overflow:hidden;font-size:14px;line-height:1.6}
+.dma-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .dma-dialog *,.dma-settings,.dma-settings *{box-sizing:border-box}
 .dma-copy{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
-.dma-header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex:none;padding:20px 24px 18px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
-.dma-heading{display:flex;align-items:center;gap:12px;min-width:0}
-.dma-mark{display:flex;align-items:center;justify-content:center;flex:none;width:36px;height:36px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-module-platform)}
-.dma-mark svg{width:20px;height:20px}
-.dma-header h2{margin:0;font-size:16px;line-height:24px;font-weight:500}
+.dma-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.dma-toolbar-actions{display:flex;align-items:center;gap:4px;margin-left:auto}
+.dma-toggle-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}
 .dma-note{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
-.dma-header-actions{display:flex;align-items:center;gap:4px;flex:none}
-.dma-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
-.dma-output{display:flex;flex-direction:column;gap:18px;min-width:0;padding:22px 24px 24px}
+.dma-output{display:flex;flex-direction:column;gap:16px;min-width:0;padding:16px 0 4px}
 .dma-settings{display:flex;flex-direction:column;gap:12px;max-width:560px;min-width:0;color:var(--dsw-alias-label-primary)}
 .dma-settings h4{margin:0;font-size:14px;line-height:20px;font-weight:500}
-.dma-dialog .dma-settings{max-width:none;margin:18px 24px 0;padding:16px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-module-platform)}
+.dma-dialog .dma-settings{max-width:none;margin-top:14px;padding:16px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-module-platform)}
 .dma-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .dma-fields.has-effort{grid-template-columns:minmax(0,2fr) minmax(140px,1fr)}
 .dma-field{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:13px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-secondary)}
-.dma-input{width:100%;min-width:0;height:32px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);padding:0 10px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;text-overflow:ellipsis}
-select.dma-input{padding:0 26px 0 10px;background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center/12px 12px;cursor:pointer;appearance:none}
-.dma-input:disabled{opacity:.55}
+.dma-select-menu{width:100%;min-width:0}
+.dma-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
+.dma-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dma-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
 .dma-buttons{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.dma-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex-shrink:0;height:30px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;white-space:nowrap}
-.dma-btn:not(.dma-icon-btn){border-radius:999px;corner-shape:round}
-.dma-btn:disabled{opacity:.4;cursor:not-allowed}
-.dma-primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
-.dma-quiet{border-color:transparent;color:var(--dsw-alias-label-secondary)}
-.dma-quiet[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}
-.dma-icon-btn{width:30px;padding:0}
 .dma-error{margin:0;padding:10px 12px;border:.5px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 24%,transparent);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);font-size:12px;overflow-wrap:anywhere}
-.dma-btn:focus-visible,.dma-entry:focus-visible,.dma-input:focus-visible,.dma-dialog summary:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
 .dma-status{display:inline-flex;align-items:center;gap:7px;min-height:20px;margin:0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .dma-status-dot{width:6px;height:6px;flex:none;border-radius:50%;corner-shape:round;background:var(--dsw-alias-label-tertiary)}
 .dma-status.is-busy .dma-status-dot{width:12px;height:12px;border:1.5px solid var(--dsw-alias-border-l3);border-top-color:var(--dsw-alias-label-secondary);background:transparent;animation:dma-spin .8s linear infinite}
@@ -93,17 +93,16 @@ select.dma-input{padding:0 26px 0 10px;background:var(--dsw-alias-bg-module-plat
 .dma-skeleton{display:flex;flex-direction:column;gap:12px;min-height:120px;padding:12px 0}
 .dma-skeleton span{height:10px;width:100%;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-skeleton);animation:dma-pulse 1.6s ease-in-out infinite}
 .dma-skeleton span:nth-child(2){width:88%}.dma-skeleton span:nth-child(3){width:63%}
-.dma-source-details{padding-top:16px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.dma-source-details summary{width:fit-content;cursor:pointer;font-size:12px;color:var(--dsw-alias-label-secondary);line-height:24px}
-.dma-source{margin:12px 0 0;padding:12px 14px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.7}
-.dma-source-label{margin-top:14px}
-.dma-footer{display:flex;align-items:center;justify-content:flex-end;gap:16px;flex:none;padding:14px 24px;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
-@media(hover:hover){.dma-entry{opacity:.45;transition:opacity 120ms ease}[data-turn-tail]:is(:hover,:focus-within) .dma-entry,.dma-entry:is(:hover,:focus-visible){opacity:1}.dma-entry:hover,.dma-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.dma-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}
+.dma-source-details{padding-top:14px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.dma-source-body{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.dma-source-code{margin:0}
+.dma-source-code pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.dma-source-label{margin-top:4px}
+@media(hover:hover){.dma-entry{opacity:.45;transition:opacity 120ms ease}[data-turn-tail]:is(:hover,:focus-within) .dma-entry,.dma-entry:is(:hover,:focus-visible){opacity:1}}
 @media(hover:none){.dma-entry{opacity:1}}
-@media(pointer:coarse){.dma-input{font-size:16px}}
 @keyframes dma-spin{to{transform:rotate(360deg)}}@keyframes dma-pulse{50%{opacity:.4}}
 @media(prefers-reduced-motion:reduce){.dma-status-dot,.dma-skeleton span{animation:none}}
-@media(max-width:600px){.dma-dialog{width:calc(100vw - 24px);max-height:calc(100dvh - 24px);border-radius:16px}.dma-header{padding:18px 16px 16px;gap:12px;flex-wrap:wrap}.dma-heading{flex:1 1 200px}.dma-header-actions{margin-left:auto}.dma-mark{width:34px;height:34px;border-radius:10px}.dma-output{padding:18px 16px}.dma-dialog .dma-settings{margin:16px 16px 0;padding:14px}.dma-fields.has-effort{grid-template-columns:minmax(0,1fr)}.dma-footer{padding:14px 16px;gap:12px;align-items:stretch;flex-direction:column}.dma-footer>.dma-btn{align-self:stretch}.dma-header-actions .dma-btn{height:32px}}
+@media(max-width:600px){.dma-dialog{width:calc(100vw - 24px);max-height:calc(100dvh - 24px);border-radius:16px}.dma-dialog .dma-settings{padding:14px}.dma-fields.has-effort{grid-template-columns:minmax(0,1fr)}}
 .dma-tv{display:flex;flex-direction:column}
 .dma-tv-row{min-width:0}
 .dma-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
@@ -152,16 +151,48 @@ async function request(body, signal, onDelta = () => {}) {
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
 }
 
-function Icon({ name }) {
-  const paths = {
-    settings: 'M4 7h6m4 0h6M4 17h10m4 0h2M10 4v6m4 4v6',
-    close: 'm6 6 12 12M6 18 18 6',
-    copy: 'M9 9h11v11H9zM15 5V3H3v12h2',
-    refresh: 'M20 7v5h-5M4 17v-5h5M6.1 6.1A8 8 0 0 1 20 12M4 12a8 8 0 0 0 13.9 5.9',
-    stop: 'M7 7h10v10H7z',
-    check: 'm5 12 4 4L19 6',
-  }
-  return h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: paths[name] }))
+function NativeSelect({ value, options, onChange, disabled, ariaLabel, placeholder, maxVisibleRows = 10 }) {
+  const [open, setOpen] = React.useState(false)
+  const triggerRef = React.useRef(null)
+  const shown = open && !disabled
+  const list = Array.isArray(options) ? options : []
+  const items = list.map((opt, idx) => (
+    opt.type === 'separator' || opt.type === 'label'
+      ? { type: opt.type, id: opt.id ?? `${opt.type}-${idx}`, ...(opt.text !== undefined ? { text: opt.text } : {}) }
+      : { id: String(opt.value), label: opt.label, ...(opt.disabled ? { disabled: true } : {}) }
+  ))
+  const selectedId = value == null ? '' : String(value)
+  const active = list.find(opt => !opt.type && String(opt.value) === selectedId)
+  const displayLabel = active ? active.label : (placeholder ?? selectedId)
+  return h(Menu, {
+    open: shown,
+    onClose: () => setOpen(false),
+    items,
+    selectedId,
+    onSelect: id => {
+      setOpen(false)
+      triggerRef.current?.focus({ preventScroll: true })
+      if (id !== selectedId && typeof onChange === 'function') onChange(id)
+    },
+    portal: true,
+    autoFocus: true,
+    minWidthFromAnchor: true,
+    maxVisibleRows,
+    className: 'dma-select-menu',
+    anchor: h(Button, {
+      ref: triggerRef,
+      variant: 'outline',
+      size: 'sm',
+      className: 'dma-select-btn',
+      disabled: Boolean(disabled),
+      'aria-label': ariaLabel,
+      'aria-haspopup': 'menu',
+      'aria-expanded': shown,
+      onClick: () => setOpen(prev => !prev),
+    },
+    h('span', { className: 'dma-select-label' }, displayLabel),
+    h(IconChevronDownOutlineRegular, { size: 14, className: 'dma-select-chev', 'aria-hidden': true })),
+  })
 }
 
 const markdownComponents = {
@@ -213,12 +244,6 @@ function Markdown({ text }) {
     h(Renderer, { text, components: markdownComponents }))
 }
 
-function Wand() {
-  return h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true },
-    h('path', { d: 'm4 20 12-12 4 4L8 24M14 10l4 4', transform: 'translate(0 -2)', strokeLinecap: 'round', strokeLinejoin: 'round' }),
-    h('path', { d: 'M6 3v4M4 5h4M18 2v4M16 4h4M19 17v4M17 19h4', strokeLinecap: 'round' }))
-}
-
 export default {
   inject: ['slots', 'locale'],
   apply(ctx) {
@@ -234,7 +259,6 @@ export default {
     function useLocale() {
       React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
     }
-    const button = (label, onClick, disabled = false, className = '', icon = '', props = {}) => h('button', { ...props, type: 'button', className: `dma-btn ${className}`, onClick, disabled }, icon ? h(Icon, { name: icon }) : null, label)
 
     function Settings({ onSaved, onSaving } = {}) {
       useLocale()
@@ -272,7 +296,7 @@ export default {
       if (!draft) return h('section', { className: 'dma-settings' },
         h('h4', null, t('settingsTitle')),
         error ? h('p', { className: 'dma-error', role: 'alert' }, error) : h('p', { className: 'dma-note', role: 'status' }, t('loading')),
-        error ? button(t('retry'), load, busy) : null)
+        error ? h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), disabled: busy, onClick: load }, t('retry')) : null)
 
       const groups = data.groups
       const key = draft.provider ? JSON.stringify([draft.provider, draft.model]) : ''
@@ -292,37 +316,66 @@ export default {
         finally { if (alive.current) { setPhase('idle'); onSaving?.(false) } }
       }
       const hasEffort = Boolean(draft.provider && (efforts.length || draft.reasoningEffort))
+      const modelOptions = [{ value: '', label: t('followOriginal') }]
+      for (const g of groups) {
+        if (g.models.length === 0) continue
+        modelOptions.push({ type: 'separator', id: `sep-${g.id}` })
+        modelOptions.push({ type: 'label', id: `grp-${g.id}`, text: g.name })
+        for (const m of g.models) modelOptions.push({ value: JSON.stringify([g.id, m.id]), label: m.name })
+      }
+      if (key && !selected) {
+        modelOptions.push({ type: 'separator', id: 'sep-missing' })
+        modelOptions.push({ value: key, label: `${draft.provider}/${draft.model} ${t('unavailable')}` })
+      }
+      const effortOptions = [{ value: '', label: t('modelDefault') }]
+        .concat(efforts.map(e => ({ value: e.id, label: e.name })))
+      if (draft.reasoningEffort && !efforts.some(e => e.id === draft.reasoningEffort)) {
+        effortOptions.push({ value: draft.reasoningEffort, label: `${draft.reasoningEffort} ${t('unavailable')}` })
+      }
       return h('section', { className: 'dma-settings', 'aria-busy': busy },
         h('h4', null, t('settingsTitle')),
         h('div', { className: `dma-fields${hasEffort ? ' has-effort' : ''}` },
-          h('label', { className: 'dma-field' }, t('selectModel'), h('select', {
-            className: 'dma-input', value: key, disabled: busy,
-            onChange: e => { const [provider = '', model = ''] = e.target.value ? JSON.parse(e.target.value) : []; edit({ provider, model, reasoningEffort: '' }) },
-          }, h('option', { value: '' }, t('followOriginal')),
-          groups.map(g => h('optgroup', { key: g.id, label: g.name }, g.models.map(m => h('option', { key: m.id, value: JSON.stringify([g.id, m.id]) }, m.name)))),
-          key && !selected ? h('option', { value: key }, `${draft.provider}/${draft.model} ${t('unavailable')}`) : null)),
-          hasEffort ? h('label', { className: 'dma-field' }, t('effort'), h('select', {
-            className: 'dma-input', value: draft.reasoningEffort, disabled: busy, onChange: e => edit({ reasoningEffort: e.target.value }),
-          }, h('option', { value: '' }, t('modelDefault')),
-          efforts.map(e => h('option', { key: e.id, value: e.id }, e.name)),
-          draft.reasoningEffort && !efforts.some(e => e.id === draft.reasoningEffort) ? h('option', { value: draft.reasoningEffort }, `${draft.reasoningEffort} ${t('unavailable')}`) : null)) : null),
+          h('div', { className: 'dma-field' }, h('span', null, t('selectModel')), h(NativeSelect, {
+            value: key,
+            options: modelOptions,
+            disabled: busy,
+            ariaLabel: t('selectModel'),
+            onChange: next => { const [provider = '', model = ''] = next ? JSON.parse(next) : []; edit({ provider, model, reasoningEffort: '' }) },
+          })),
+          hasEffort ? h('div', { className: 'dma-field' }, h('span', null, t('effort')), h(NativeSelect, {
+            value: draft.reasoningEffort,
+            options: effortOptions,
+            disabled: busy,
+            ariaLabel: t('effort'),
+            onChange: reasoningEffort => edit({ reasoningEffort }),
+          })) : null),
         data.failures.map(f => h('p', { key: f.id, className: 'dma-error', role: 'alert' }, `${f.name}: ${f.message}`)),
         error ? h('p', { className: 'dma-error', role: 'alert' }, error) : null,
         h('div', { className: 'dma-buttons' },
-          button(t(phase === 'saving' ? 'saving' : onSaved ? 'saveAndExplain' : 'save'), save, busy || !dirty || Boolean(key && !selected), 'dma-primary'),
-          button(t('refresh'), load, busy, 'dma-quiet', 'refresh')),
+          h(Button, {
+            variant: 'primary',
+            size: 'sm',
+            disabled: busy || !dirty || Boolean(key && !selected),
+            onClick: save,
+          }, t(phase === 'saving' ? 'saving' : onSaved ? 'saveAndExplain' : 'save')),
+          h(Button, {
+            variant: 'ghost',
+            size: 'sm',
+            icon: h(IconRefreshOutlineRegular, { size: 14 }),
+            disabled: busy,
+            onClick: load,
+          }, t('refresh'))),
         dirty || notice ? h('p', { className: 'dma-status', role: 'status' }, dirty ? t('unsaved') : notice) : null)
     }
 
     function Dialog({ sessionId, messageId, onClose }) {
       useLocale()
-      const dialog = React.useRef(null)
-      const backdrop = React.useRef(false)
       const copyArea = React.useRef(null)
       const active = React.useRef(null)
       const alive = React.useRef(true)
       const [data, setData] = React.useState(null)
       const [showSettings, setShowSettings] = React.useState(false)
+      const [sourceOpen, setSourceOpen] = React.useState(false)
       const [saving, setSaving] = React.useState(false)
       const [phase, setPhase] = React.useState('loading')
       const [error, setError] = React.useState('')
@@ -367,15 +420,10 @@ export default {
       }
       React.useEffect(() => {
         alive.current = true
-        const node = dialog.current
-        const previous = document.activeElement
-        node.showModal()
         void load()
         return () => {
           alive.current = false
           active.current?.abort()
-          node.close()
-          if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
         }
       }, [])
       const copy = async event => {
@@ -393,49 +441,86 @@ export default {
       const waiting = phase === 'loading' || phase === 'generating'
       const displayText = phase === 'generating' ? stream : result?.text
       const status = phase === 'loading' ? t('loading') : phase === 'generating' ? t('generating') : saving ? t('saving') : notice
-      const outside = event => {
-        if (event.target !== dialog.current) return false
-        const bounds = dialog.current.getBoundingClientRect()
-        return event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom
-      }
-      return h('dialog', {
-        ref: dialog, className: 'dma-dialog', role: 'dialog', 'aria-modal': true, 'aria-label': t('title'),
-        onCancel: e => { e.preventDefault(); if (!saving) onClose() }, onKeyDown: e => e.stopPropagation(),
-        onPointerDown: e => { backdrop.current = outside(e) },
-        onClick: e => {
-          const dismiss = backdrop.current && outside(e)
-          backdrop.current = false
-          if (dismiss && !saving) onClose()
-        },
-      }, h('header', { className: 'dma-header' },
-        h('div', { className: 'dma-heading' },
-          h('span', { className: 'dma-mark', 'aria-hidden': true }, h(Wand)), h('h2', null, t('title'))),
-        h('div', { className: 'dma-header-actions' },
-          result ? button(t(copied ? 'copied' : 'copy'), copy, busy, 'dma-quiet', copied ? 'check' : 'copy') : null,
-          button(t(showSettings ? 'hideSettings' : 'settings'), () => setShowSettings(v => !v), busy, 'dma-quiet', 'settings', { 'aria-expanded': showSettings, 'aria-controls': 'dma-model-settings' }),
-          button(null, onClose, saving, 'dma-quiet dma-icon-btn', 'close', { 'aria-label': t('close'), title: t('close') }))),
-      h('div', { className: 'dma-body' },
-        h('div', { id: 'dma-model-settings', hidden: !showSettings },
-          showSettings ? h(Settings, { onSaving: setSaving, onSaved: () => { setShowSettings(false); void load() } }) : null),
-        h('section', { className: 'dma-output', 'aria-label': t('result') },
-          status ? h('span', { className: `dma-status${waiting || saving ? ' is-busy' : ''}`, role: 'status', 'aria-live': 'polite' },
-            waiting || saving ? h('span', { className: 'dma-status-dot', 'aria-hidden': true }) : null, status) : null,
-          error ? h('p', { className: 'dma-error', role: 'alert' }, error) : null,
-          displayText ? h(Markdown, { text: displayText })
-            : waiting ? h('div', { className: 'dma-skeleton', 'aria-hidden': true }, h('span'), h('span'), h('span')) : null,
-          data ? h('details', { className: 'dma-source-details' }, h('summary', null, t('source')), h('pre', { className: 'dma-result dma-source' }, data.source.message),
-            data.source.user ? h(React.Fragment, null, h('p', { className: 'dma-note dma-source-label' }, t('user')), h('pre', { className: 'dma-result dma-source' }, data.source.user)) : null) : null,
-          h('textarea', { ref: copyArea, className: 'dma-copy', readOnly: true, value: result?.text ?? '', tabIndex: -1, 'aria-hidden': true }))),
-      showSettings ? null : h('footer', { className: 'dma-footer' },
-        phase === 'generating' ? button(t('stop'), () => active.current?.abort(), false, 'dma-primary', 'stop')
-          : button(t(!data ? 'retry' : result ? 'regenerate' : 'generate'), () => data ? generate(Boolean(result)) : load(), busy, 'dma-primary', result ? 'refresh' : '')))
+      const footer = showSettings ? undefined : (
+        phase === 'generating'
+          ? h(Button, { variant: 'primary', size: 'sm', icon: h(IconStopFillRegular, { size: 14 }), onClick: () => active.current?.abort() }, t('stop'))
+          : h(Button, {
+            variant: 'primary',
+            size: 'sm',
+            icon: result ? h(IconRefreshOutlineRegular, { size: 14 }) : undefined,
+            disabled: busy,
+            onClick: () => data ? generate(Boolean(result)) : load(),
+          }, t(!data ? 'retry' : result ? 'regenerate' : 'generate'))
+      )
+      return h(Modal, {
+        open: true,
+        onClose: () => { if (!saving) onClose() },
+        title: t('title'),
+        closeLabel: t('close'),
+        className: 'dma-dialog',
+        contentClassName: 'dma-modal-content',
+        onKeyDownCapture: e => e.stopPropagation(),
+        footer,
+      },
+      h('div', { className: 'dma-toolbar' },
+        status ? h('span', { className: `dma-status${waiting || saving ? ' is-busy' : ''}`, role: 'status', 'aria-live': 'polite' },
+          waiting || saving ? h('span', { className: 'dma-status-dot', 'aria-hidden': true }) : null, status) : null,
+        h('div', { className: 'dma-toolbar-actions' },
+          result ? h(Tooltip, { label: t(copied ? 'copied' : 'copy'), side: 'bottom', portal: true },
+            h(Button, {
+              variant: 'ghost',
+              size: 'sm',
+              icon: h(copied ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 14 }),
+              disabled: busy,
+              onClick: copy,
+            }, t(copied ? 'copied' : 'copy'))) : null,
+          h(Tooltip, { label: t(showSettings ? 'hideSettings' : 'settings'), side: 'bottom', portal: true },
+            h(Button, {
+              variant: 'ghost',
+              size: 'sm',
+              className: showSettings ? 'dma-toggle-active' : undefined,
+              icon: h(IconSlidersTwoOutlineRegular, { size: 14 }),
+              disabled: busy,
+              'aria-expanded': showSettings,
+              'aria-controls': 'dma-model-settings',
+              onClick: () => setShowSettings(v => !v),
+            }, t(showSettings ? 'hideSettings' : 'settings'))))),
+      h('div', { id: 'dma-model-settings', hidden: !showSettings },
+        showSettings ? h(Settings, { onSaving: setSaving, onSaved: () => { setShowSettings(false); void load() } }) : null),
+      h('section', { className: 'dma-output', 'aria-label': t('result') },
+        error ? h('p', { className: 'dma-error', role: 'alert' }, error) : null,
+        displayText ? h(Markdown, { text: displayText })
+          : waiting ? h('div', { className: 'dma-skeleton', 'aria-hidden': true }, h('span'), h('span'), h('span')) : null,
+        data ? h('div', { className: 'dma-source-details' },
+          h(DisclosureRow, {
+            title: t('source'),
+            open: sourceOpen,
+            expandable: true,
+            expandOnRowClick: true,
+            keepContentWhenOpen: true,
+            onToggle: () => setSourceOpen(v => !v),
+          },
+          sourceOpen ? h('div', { className: 'dma-source-body' },
+            h(CodeBlock, { code: data.source.message, showHeader: false, className: 'dma-source-code' }),
+            data.source.user ? h(React.Fragment, null,
+              h('p', { className: 'dma-note dma-source-label' }, t('user')),
+              h(CodeBlock, { code: data.source.user, showHeader: false, className: 'dma-source-code' })) : null) : null)) : null,
+        h('textarea', { ref: copyArea, className: 'dma-copy', readOnly: true, value: result?.text ?? '', tabIndex: -1, 'aria-hidden': true })))
     }
 
     function Action(props) {
       useLocale()
       const [open, setOpen] = React.useState(false)
       return h(React.Fragment, null,
-        h('button', { type: 'button', className: 'dma-entry', title: t('actionHint'), 'aria-label': `${t('action')} · ${t('actionHint')}`, onClick: () => setOpen(true) }, h(Wand), t('action')),
+        h(Tooltip, { label: t('actionHint'), side: 'top', portal: true },
+          h(Button, {
+            variant: 'ghost',
+            size: 'sm',
+            className: 'dma-entry',
+            icon: h(IconSparkleRegular, { size: 14 }),
+            'aria-label': `${t('action')} · ${t('actionHint')}`,
+            onClick: () => setOpen(true),
+          }, t('action'))),
         open ? h(Dialog, { key: `${props.sessionId}/${props.messageId}`, sessionId: props.sessionId, messageId: props.messageId, onClose: () => setOpen(false) }) : null)
     }
     function MessageActionsToolRow({ phase, block, inspect, useDisclosure }) {

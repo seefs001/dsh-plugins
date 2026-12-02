@@ -2,6 +2,9 @@ window.__ModuleLoader__.load({
   id: 'dsh-service-tier',
   factory(require) {
     const React = require('react')
+    let prim = {}
+    try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
+    const { Menu, Button, Tooltip } = prim
     const h = React.createElement
     const NS = 'service-tier'
 
@@ -45,17 +48,17 @@ window.__ModuleLoader__.load({
 .st-error{position:absolute;right:0;bottom:calc(100% + 6px);z-index:10;box-sizing:border-box;width:max-content;max-width:min(22em,calc(100vw - 24px));padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;overflow-wrap:anywhere;color:var(--dsw-alias-state-error-primary)}
 .st-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .st-btn[data-active=true]{color:var(--dsw-alias-state-warn-primary)}
-.st-pop{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(168px,calc(100vw - 16px));padding:4px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);color:var(--dsw-alias-label-primary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:13px;overflow:auto}
-@media (max-width:768px),(pointer:coarse){.st-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
-.st-option{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:32px;padding:4px 10px;border:0;border-radius:var(--dsw-radius-md,8px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.st-option[aria-pressed=true]{background:var(--dsw-alias-interactive-bg-active)}
-.st-option:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
-@media (hover:hover){.st-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.st-option:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+@media (hover:hover){.st-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 `
 
-    function CheckIcon() {
-      return h('svg', { width: 14, height: 14, viewBox: '0 0 14 14', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-        h('path', { d: 'M3 7.2 5.8 10 11 4' }))
+    function Tip({ label, side = 'top', disabled = false, children }) {
+      if (Tooltip) return h(Tooltip, { label, side, portal: true, disabled }, children)
+      return children
+    }
+
+    function renderBtn({ variant = 'ghost', size = 'sm', ...rest }, ...children) {
+      if (Button) return h(Button, { variant, size, ...rest }, ...children)
+      return h('button', { type: 'button', ...rest }, ...children)
     }
 
     function Bolt({ on, double = false }) {
@@ -69,57 +72,44 @@ window.__ModuleLoader__.load({
         h('path', path), double ? h('path', { ...path, transform: 'translate(10 0)' }) : null)
     }
 
-    const CHOICES = [[null, 'default'], ['priority', 'label'], ['ultrafast', 'ultrafast']]
+    const CHOICES = [
+      ['default', null, 'default'],
+      ['priority', 'priority', 'label'],
+      ['ultrafast', 'ultrafast', 'ultrafast'],
+    ]
 
     function TierPicker({ tier, saving, setTier, t }) {
       const button = React.useRef(null)
-      const popup = React.useRef(null)
       const [open, setOpen] = React.useState(false)
-      const id = React.useId()
+      const selectedId = tier ?? 'default'
       const selected = t(tier === 'ultrafast' ? 'ultrafast' : tier === 'priority' ? 'label' : 'default')
       const label = `${t('speed')}: ${selected}`
 
-      function position(event) {
-        const panel = popup.current
-        const anchor = event.currentTarget.getBoundingClientRect()
-        const width = Math.min(156, window.innerWidth - 16)
-        const above = anchor.top - 14
-        const below = window.innerHeight - anchor.bottom - 14
-        const openAbove = above >= 108 || above >= below
-        panel.style.left = `${Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8))}px`
-        panel.style.top = openAbove ? 'auto' : `${anchor.bottom + 6}px`
-        panel.style.bottom = openAbove ? `${window.innerHeight - anchor.top + 6}px` : 'auto'
-        panel.style.maxHeight = `${Math.max(0, openAbove ? above : below)}px`
-      }
-
       return h(React.Fragment, null,
-        h('button', {
-          ref: button, type: 'button', className: 'st-btn', disabled: saving, 'aria-busy': saving,
-          'data-active': tier !== undefined, 'aria-label': label, title: saving ? t('saving') : label,
-          'aria-haspopup': 'dialog', 'aria-expanded': open, popovertarget: id, onClick: position,
-        }, h(Bolt, { on: tier !== undefined, double: tier === 'ultrafast' })),
-        h('div', {
-          ref: popup, id, className: 'st-pop', popover: 'auto', role: 'dialog', 'aria-label': t('speed'),
-          onToggle: event => { if (event.target === event.currentTarget) setOpen(event.newState === 'open') },
-          onKeyDown: event => {
-            const items = [...(popup.current?.querySelectorAll('.st-option:not(:disabled)') ?? [])]
-            if (!items.length) return
-            const at = items.indexOf(document.activeElement)
-            if (event.key === 'ArrowDown') { event.preventDefault(); items[(at + 1 + items.length) % items.length]?.focus() }
-            else if (event.key === 'ArrowUp') { event.preventDefault(); items[(at - 1 + items.length) % items.length]?.focus() }
-          },
-        },
-          CHOICES.map(([value, key]) => {
-            const active = value === (tier ?? null)
-            return h('button', {
-              key, type: 'button', className: 'st-option', 'aria-pressed': active, disabled: saving,
-              onClick: () => {
-                popup.current.hidePopover()
-                button.current.focus()
-                if (!active) setTier(value)
-              },
-            }, t(key), active ? h(CheckIcon) : null)
-          })))
+        h(Tip, { label: saving ? t('saving') : label, side: 'top', disabled: open },
+          renderBtn({
+            ref: button, variant: 'ghost', size: 'sm', className: 'st-btn', disabled: saving, 'aria-busy': saving,
+            'data-active': tier !== undefined, 'aria-label': label,
+            'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(v => !v),
+          }, h(Bolt, { on: tier !== undefined, double: tier === 'ultrafast' }))),
+        Menu
+          ? h(Menu, {
+            open: open && !saving,
+            portal: true,
+            anchorRef: button,
+            side: 'top',
+            align: 'end',
+            autoFocus: true,
+            selectedId,
+            items: CHOICES.map(([id, , key]) => ({ id, label: t(key), disabled: saving })),
+            onSelect: id => {
+              setOpen(false)
+              const found = CHOICES.find(([cid]) => cid === id)
+              if (found && found[1] !== (tier ?? null)) setTier(found[1])
+            },
+            onClose: () => setOpen(false),
+          })
+          : null)
     }
 
     return {
@@ -164,11 +154,12 @@ window.__ModuleLoader__.load({
           return h('span', { className: 'st-wrap' },
             ultrafastModels.includes(current.model)
               ? h(TierPicker, { key: route, tier, saving, setTier, t })
-              : h('button', {
-                  type: 'button', className: 'st-btn', disabled: saving, 'aria-busy': saving,
-                  'data-active': on, 'aria-pressed': on, 'aria-label': stateLabel, title: saving ? t('saving') : stateLabel,
+              : h(Tip, { label: saving ? t('saving') : stateLabel, side: 'top' },
+                renderBtn({
+                  variant: 'ghost', size: 'sm', className: 'st-btn', disabled: saving, 'aria-busy': saving,
+                  'data-active': on, 'aria-pressed': on, 'aria-label': stateLabel,
                   onClick: () => setTier(on ? null : 'priority'),
-                }, h(Bolt, { on })),
+                }, h(Bolt, { on }))),
             failure?.provider === current.provider && failure.model === current.model
               ? h('span', { role: 'alert', className: 'st-error' }, t('failed') + failure.message) : null)
         }

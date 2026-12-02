@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, DisclosureRow, ReferenceChip, TextShimmer,
+      Button, DisclosureRow, Menu, ReferenceChip, TextShimmer, Tooltip,
       IconCheckOutlineRegular, IconChevronRightOutlineRegular,
       InspectButton,
       IconUsersOutlineRegular,
@@ -504,10 +504,6 @@ window.__ModuleLoader__.load({
 .rl-chip b{min-width:0;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:768px){.rl-chip{max-width:120px}}
 @container (max-width:460px){.rl-chip{max-width:120px}}
-.rl-pop{position:fixed;z-index:1000;box-sizing:border-box;display:flex;flex-direction:column;width:max-content;min-width:200px;max-width:min(280px,calc(100vw - 16px));max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:12px;background:var(--dsw-specific-menu);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1)}
-@media (max-width:768px),(pointer:coarse){.rl-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
-.rl-pop .rl-cell{flex:none;width:100%;min-width:0}
-.rl-pop-sep{flex:none;height:.5px;margin:4px 6px;background:var(--dsw-alias-border-l1)}
 .rl-pop-err{margin:4px 8px;font-size:12px;line-height:16px;color:var(--dsw-alias-state-error-primary)}
 .mh-anchor{display:none}
 .mh-menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:100;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1)}
@@ -890,65 +886,16 @@ window.__ModuleLoader__.load({
           useLocale()
           const { roles, sessions } = useRoles()
           const [open, setOpen] = React.useState(false)
-          const [pos, setPos] = React.useState(null)
           const [pending, setPending] = React.useState(null)
           const [failure, setFailure] = React.useState(null)
-          const wrapRef = React.useRef(null)
           const chipRef = React.useRef(null)
-          const menuId = React.useId()
           const currentId = sessions[sessionId] ?? null
           const role = roles.find(r => r.id === currentId)
           const close = React.useCallback(refocus => {
             setOpen(false)
             setFailure(null)
-            if (refocus) chipRef.current?.focus()
+            if (refocus) chipRef.current?.focus({ preventScroll: true })
           }, [])
-          React.useLayoutEffect(() => {
-            if (!open) return undefined
-            const place = () => {
-              const r = chipRef.current?.getBoundingClientRect()
-              if (!r) return
-              const maxW = Math.min(280, window.innerWidth - 16)
-              const left = Math.max(8, Math.min(r.left, window.innerWidth - maxW - 8))
-              const above = r.top - 12
-              const below = window.innerHeight - r.bottom - 12
-              const openBelow = above < 160 && below > above
-              setPos(openBelow
-                ? { left, top: r.bottom + 6, bottom: undefined, maxHeight: Math.min(320, Math.max(140, below)) }
-                : { left, top: undefined, bottom: window.innerHeight - r.top + 6, maxHeight: Math.min(320, Math.max(140, above)) })
-            }
-            place()
-            window.addEventListener('resize', place)
-            return () => window.removeEventListener('resize', place)
-          }, [open])
-          React.useEffect(() => {
-            if (!open) return undefined
-            const items = () => [...(wrapRef.current?.querySelectorAll('.rl-pop [role^=menuitem]') ?? [])]
-            const list = items()
-            const initial = list.find(el => el.getAttribute('aria-checked') === 'true') ?? list[0]
-            initial?.focus()
-            const onDown = ev => {
-              if (ev.target instanceof Node && !wrapRef.current?.contains(ev.target)) close(false)
-            }
-            const onKey = ev => {
-              if (!(ev.target instanceof Node) || !wrapRef.current?.contains(ev.target)) return
-              if (ev.key === 'Escape') close(true)
-              else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-                const all = items()
-                const at = all.indexOf(document.activeElement)
-                const step = ev.key === 'ArrowDown' ? 1 : -1
-                all[(at + step + all.length) % all.length]?.focus()
-              } else return
-              ev.preventDefault()
-              ev.stopPropagation()
-            }
-            document.addEventListener('pointerdown', onDown, true)
-            document.addEventListener('keydown', onKey, true)
-            return () => {
-              document.removeEventListener('pointerdown', onDown, true)
-              document.removeEventListener('keydown', onKey, true)
-            }
-          }, [open, close])
           if (!role) return null
           const select = async roleId => {
             if (roleId === currentId) { close(true); return }
@@ -958,7 +905,7 @@ window.__ModuleLoader__.load({
               await op({ action: 'select', sessionId, roleId })
               setOpen(false)
               if (roleId === null) focusComposer(sessionId)
-              else chipRef.current?.focus()
+              else chipRef.current?.focus({ preventScroll: true })
             } catch (error) {
               setFailure(t('switchFailed', { message: error.message }))
             } finally {
@@ -966,33 +913,53 @@ window.__ModuleLoader__.load({
             }
           }
           const busy = pending !== null
-          const option = (id, icon, name, hint) => h('button', {
-            key: id ?? '', type: 'button', role: 'menuitemradio', 'aria-checked': id === currentId, className: 'rl-cell',
-            disabled: busy, title: hint, onClick: () => select(id),
-          },
-          h('span', { className: 'rl-opt-icon' }, icon),
-          h('span', { className: 'rl-opt-name' }, name),
-          id === currentId ? h('span', { className: 'rl-check' }, h(IconCheckOutlineRegular, { size: 14 })) : null)
+          const CLEAR_ID = '__roles_clear__'
+          const MANAGE_ID = '__roles_manage__'
+          const items = roles.map(r => ({
+            id: r.id,
+            label: r.name,
+            icon: r.icon ? h('span', { className: 'rl-opt-icon' }, r.icon) : undefined,
+            disabled: busy,
+          }))
+          const footer = [
+            { id: CLEAR_ID, label: t('clearRole'), disabled: busy },
+            { id: MANAGE_ID, label: t('manage') },
+          ]
           const title = t('chipTitle', { name: role.name })
-          return h('span', { ref: wrapRef, className: 'rl-chip-wrap' },
-            h('button', {
-              ref: chipRef, type: 'button', className: 'rl-chip', title, 'aria-label': title,
-              'aria-haspopup': 'menu', 'aria-expanded': open, 'aria-controls': open ? menuId : undefined,
-              onClick: () => (open ? close(false) : setOpen(true)),
+          const trigger = h('button', {
+            ref: chipRef,
+            type: 'button',
+            className: 'rl-chip',
+            title: Tooltip ? undefined : title,
+            'aria-label': title,
+            'aria-haspopup': 'menu',
+            'aria-expanded': open,
+            onClick: () => (open ? close(false) : setOpen(true)),
+          },
+          role.icon ? h('span', { 'aria-hidden': true }, role.icon) : null,
+          h('b', null, role.name))
+          const anchor = Tooltip
+            ? h(Tooltip, { label: title, side: 'top', delayMs: 400, disabled: open, portal: true }, trigger)
+            : trigger
+          return h(Menu, {
+            open,
+            anchor,
+            className: 'rl-chip-wrap',
+            items,
+            footer,
+            selectedId: currentId ?? undefined,
+            side: 'top',
+            align: 'start',
+            portal: true,
+            autoFocus: true,
+            maxVisibleRows: 10,
+            onClose: () => close(false),
+            onSelect: id => {
+              if (id === MANAGE_ID) { close(false); openManager(currentId); return }
+              if (id === CLEAR_ID) { void select(null); return }
+              void select(id)
             },
-            role.icon ? h('span', { 'aria-hidden': true }, role.icon) : null,
-            h('b', null, role.name)),
-            open ? h('div', { id: menuId, className: 'rl-pop', role: 'menu', 'aria-label': t('role'), style: pos ?? undefined },
-              roles.map(r => option(r.id, r.icon, r.name, r.description || r.name)),
-              h('div', { className: 'rl-pop-sep', role: 'separator' }),
-              option(null, null, t('clearRole'), t('noneHint')),
-              h('button', {
-                type: 'button', role: 'menuitem', className: 'rl-cell rl-manage',
-                onClick: () => { close(false); openManager(currentId) },
-              },
-              h('span', { className: 'rl-opt-icon' }),
-              h('span', { className: 'rl-opt-name' }, t('manage'))),
-              failure ? h('p', { className: 'rl-pop-err', role: 'alert' }, failure) : null) : null)
+          }, failure ? h('p', { className: 'rl-pop-err', role: 'alert' }, failure) : null)
         }
 
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({

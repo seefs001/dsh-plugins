@@ -4,10 +4,12 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, HoverCard, HoverCardGroup, Menu, StateDot, Tooltip,
-      IconChevronDownOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular,
-      IconEyeOffOutlineRegular, IconLinkOutlineRegular, IconRefreshOutlineRegular,
-      IconRightUpOutlineRegular, IconSparkleRegular, IconWarningTriangleOutlineRegular,
+      Button, CodeBlock, DisclosureRow, HoverCard, HoverCardGroup, Menu, StateDot, Tooltip,
+      IconCheckCircleOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular,
+      IconCodeOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular,
+      IconEyeOffOutlineRegular, IconGoalOutlineRegular, IconLinkOutlineRegular,
+      IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconSparkleRegular,
+      IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
 
     const NS = 'githubPanel'
@@ -73,7 +75,8 @@ window.__ModuleLoader__.load({
 .ghp-notice-err{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 24%,transparent)}
 .ghp-notice-top{display:flex;align-items:center;gap:8px;min-width:0}
 .ghp-notice-title{flex:1 1 auto;min-width:0;overflow:hidden;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500;text-overflow:ellipsis;white-space:nowrap}
-.ghp-notice-cmd{margin:0;padding:4px 7px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;line-height:16px;overflow-x:auto;white-space:nowrap}
+.ghp-notice-cmd{margin:0;font-size:11.5px}
+.ghp-notice-cmd pre{margin:0;white-space:nowrap}
 .ghp-notice-desc{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);line-height:16px;overflow-wrap:anywhere}
 .ghp-notice-desc a{color:var(--dsw-alias-state-business-primary);text-decoration:underline;text-underline-offset:2px}
 .ghp-notice-actions{display:inline-flex;align-items:center;gap:6px;flex:none}
@@ -89,10 +92,10 @@ window.__ModuleLoader__.load({
 .ghp-ci-concl{flex:none;color:var(--dsw-alias-state-error-primary)}
 .ghp-ci-note{color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
 .ghp-ci-ann{display:flex;flex-direction:column;gap:2px;margin:0;padding:0 0 0 8px;list-style:none;border-left:2px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);overflow-wrap:anywhere}
-.ghp-ci-path,.ghp-ci-log{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
-.ghp-ci-path{color:var(--dsw-alias-label-tertiary)}
-.ghp-ci summary{color:var(--dsw-alias-label-tertiary);cursor:pointer}
-.ghp-ci-log{max-height:240px;margin:4px 0 0;padding:6px 8px;overflow:auto;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-layer-1,transparent);font-size:11px;line-height:15px;white-space:pre}
+.ghp-ci-path{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-tertiary)}
+.ghp-ci-log{max-height:240px;margin:4px 0 0;overflow:auto;font-size:11px}
+.ghp-ci-log pre{margin:0}
+.ghp-ci-more{align-self:flex-start;padding:0 6px;height:24px;font-size:12px}
 @media (max-width:600px){.ghp-ci{margin-left:6px}}
 .ghp-quiet{padding:6px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}
 .ghp-cfg{display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}
@@ -322,14 +325,14 @@ window.__ModuleLoader__.load({
       ? h('path', { d: 'M4.5 5v6M4.5 5.2c0 2.8 7 2.3 7 5.8' })
       : h('path', { d: 'M4.5 5v6M11.5 11V6.5a2 2 0 0 0-2-2H8M9.5 3 8 4.5 9.5 6' }))
 
-    const IconIssue = ({ size = 14, closed = false, className }) => h('svg', {
-      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-      strokeWidth: 1.35, strokeLinecap: 'round', strokeLinejoin: 'round', className, 'aria-hidden': true,
-    },
-    h('circle', { cx: 8, cy: 8, r: 5.75 }),
-    closed
-      ? h('path', { d: 'M5.75 8.1 7.3 9.65 10.4 6.5' })
-      : h('circle', { cx: 8, cy: 8, r: 1.25, fill: 'currentColor', stroke: 'none' }))
+    const IconIssue = ({ size = 14, closed = false, className }) => closed
+      ? h(IconCheckCircleOutlineRegular, { size, className })
+      : h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.35, strokeLinecap: 'round', strokeLinejoin: 'round', className, 'aria-hidden': true,
+      },
+      h('circle', { cx: 8, cy: 8, r: 5.75 }),
+      h('circle', { cx: 8, cy: 8, r: 1.25, fill: 'currentColor', stroke: 'none' }))
 
     const IconTag = ({ size = 14, className }) => h('svg', {
       width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
@@ -337,20 +340,6 @@ window.__ModuleLoader__.load({
     },
     h('path', { d: 'M2.75 8.2V3.75a1 1 0 0 1 1-1H8.2l5.05 5.05a1 1 0 0 1 0 1.4l-4.05 4.05a1 1 0 0 1-1.4 0L2.75 8.2z' }),
     h('circle', { cx: 5.75, cy: 5.75, r: 0.9, fill: 'currentColor', stroke: 'none' }))
-
-    const IconLocate = ({ size = 14 }) => h('svg', {
-      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-      strokeWidth: 1.35, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-    },
-    h('circle', { cx: 8, cy: 8, r: 4.25 }),
-    h('circle', { cx: 8, cy: 8, r: 1.1, fill: 'currentColor', stroke: 'none' }),
-    h('path', { d: 'M8 1.75v1.75M8 12.5v1.75M1.75 8H3.5M12.5 8h1.75' }))
-
-    const IconChecks = ({ size = 14 }) => h('svg', {
-      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-      strokeWidth: 1.35, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-    },
-    h('path', { d: 'M2.25 4.25 3.5 5.5 5.75 3.25M2.25 10.75 3.5 12 5.75 9.75M8.25 4.5h5.5M8.25 11h5.5' }))
 
     const isSpace = c => c === 32 || c === 160 || (c >= 9 && c <= 13) || c === 0x2028 || c === 0x2029 || c === 0x3000 || c === 0xFEFF || (c >= 0x2000 && c <= 0x200B)
 
@@ -1064,6 +1053,19 @@ window.__ModuleLoader__.load({
           return t('statusFailure')
         }
 
+        function CheckLogDisclosure({ title, logTail }) {
+          const [open, setOpen] = React.useState(false)
+          return h(DisclosureRow, {
+            icon: h(IconCodeOutlineRegular, { size: 13 }),
+            title,
+            open,
+            expandable: true,
+            expandOnRowClick: true,
+            keepContentWhenOpen: true,
+            onToggle: () => setOpen(v => !v),
+          }, open ? h(CodeBlock, { code: logTail, showHeader: false, className: 'ghp-ci-log' }) : null)
+        }
+
         function ChecksDrawer({ sessionId, pr, inputActions, t }) {
           const [state, setState] = React.useState({ loading: true, data: null, error: null })
           const ctrlRef = React.useRef(null)
@@ -1137,10 +1139,14 @@ window.__ModuleLoader__.load({
                   ...check.annotations.map((ann, i) => h('li', { key: i },
                     ann.path && h('span', { className: 'ghp-ci-path' }, ann.line ? `${ann.path}:${ann.line} ` : `${ann.path} `),
                     ann.title && ann.title !== ann.message ? `${ann.title}: ${ann.message}` : ann.message))),
-                check.logTail && h('details', null,
-                  h('summary', null, t('checksLog')),
-                  h('pre', { className: 'ghp-ci-log' }, check.logTail))))),
-            data?.truncated && h('button', { type: 'button', className: 'ghp-ci-link', onClick: () => openExternal(`${pr.url}/checks`) }, t('checksMore')))
+                check.logTail && h(CheckLogDisclosure, { title: t('checksLog'), logTail: check.logTail })))),
+            data?.truncated && h(Button, {
+              variant: 'ghost',
+              size: 'sm',
+              className: 'ghp-ci-more',
+              icon: h(IconRightUpOutlineRegular, { size: 12 }),
+              onClick: () => openExternal(`${pr.url}/checks`),
+            }, t('checksMore')))
         }
 
         function GitHubSection({ sessionId, useProjection, useConversation, useSession, inputActions, dismissOverlay, renderFactorySlot, t }) {
@@ -1180,10 +1186,10 @@ window.__ModuleLoader__.load({
                   event.stopPropagation()
                   toggleChecks(key)
                 },
-              }, h(IconChecks, { size: 14 })))
+              }, h(IconChecklistOutlineRegular, { size: 14 })))
           }
           const checksMenuEntry = key => ({
-            item: { id: 'checks', label: t(checksKey === key ? 'hideChecks' : 'showChecks'), icon: h(IconChecks, { size: 14 }) },
+            item: { id: 'checks', label: t(checksKey === key ? 'hideChecks' : 'showChecks'), icon: h(IconChecklistOutlineRegular, { size: 14 }) },
             run: () => toggleChecks(key),
           })
 
@@ -1227,7 +1233,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'ghp-notice-top' },
                   h(IconWarningTriangleOutlineRegular, { size: 14, className: 'ghp-icon-err' }),
                   h('span', { className: 'ghp-notice-title' }, t('loadFailed')),
-                  h(Button, { size: 'sm', variant: 'outline', disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('retry'))),
+                  h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('retry'))),
                 h('div', { className: 'ghp-notice-desc' }, snap.error)))
           }
 
@@ -1325,11 +1331,11 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'ghp-notice-title' }, authTitle),
                 data.loginCommand
                   ? h('span', { className: 'ghp-notice-actions' },
-                    h(Button, { size: 'sm', variant: 'outline', onClick: () => void copyText(data.loginCommand, t) }, t('copyCommand')),
-                    h(Button, { size: 'sm', variant: 'outline', disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('signedInRetry')))
-                  : h(Button, { size: 'sm', variant: 'outline', disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('retry'))),
+                    h(Button, { size: 'sm', variant: 'outline', icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => void copyText(data.loginCommand, t) }, t('copyCommand')),
+                    h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('signedInRetry')))
+                  : h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: snap.loading, onClick: () => void store?.refresh(true) }, t('retry'))),
               data.loginCommand
-                ? h('pre', { className: 'ghp-notice-cmd' }, data.loginCommand)
+                ? h(CodeBlock, { code: data.loginCommand, lang: 'bash', showHeader: false, className: 'ghp-notice-cmd' })
                 : (data.error ? h('div', { className: 'ghp-notice-desc' }, data.error) : null),
               data.authState === 'unavailable'
                 ? h('div', { className: 'ghp-notice-desc' }, t('installGhHint'), ' ',
@@ -1433,11 +1439,11 @@ window.__ModuleLoader__.load({
                                   event.stopPropagation()
                                   locateMention(key, item)
                                 },
-                              }, h(IconLocate, { size: 14 }))))
+                              }, h(IconGoalOutlineRegular, { size: 14 }))))
                           : null,
                         menuLabel: fmt(t('moreActions'), { name: title }),
                         menuEntries: [
-                          ...(occurrences.length > 0 ? [{ item: { id: 'locate', label: locateLabel, icon: h(IconLocate, { size: 14 }) }, run: () => locateMention(key, item) }] : []),
+                          ...(occurrences.length > 0 ? [{ item: { id: 'locate', label: locateLabel, icon: h(IconGoalOutlineRegular, { size: 14 }) }, run: () => locateMention(key, item) }] : []),
                           ...(ciKey ? [checksMenuEntry(ciKey)] : []),
                           ...(item.url ? [{ item: { id: 'open', label: t('openOnGitHub'), icon: h(IconRightUpOutlineRegular, { size: 14 }) }, run: () => openExternal(item.url) }] : []),
                           ...(prompt && inputActions ? [{ item: { id: 'ask', label: prompt.label, icon: h(IconSparkleRegular, { size: 14 }) }, run: () => insertReference(inputActions, prompt.text, t) }] : []),

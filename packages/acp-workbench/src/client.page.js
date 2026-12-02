@@ -5,11 +5,11 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, Input, StateDot, Switch, Tag,
-      IconPlusOutlineRegular, IconWarningTriangleOutlineRegular,
+      Button, Checkbox, DisclosureRow, Input, StateDot, Switch, Tag,
+      IconChevronDownOutlineRegular, IconPlusOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
 
-    function createPage({ ctx, EMPTY, useT, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, knownMcpServers }) {
+    function createPage({ ctx, EMPTY, useT, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, NativeSelect, knownMcpServers }) {
         function useWorkbench() {
           const [data, setData] = React.useState({ providers: EMPTY, providerTemplates: EMPTY, activeByProvider: {}, authByProvider: {}, probeByProvider: {}, localUsageByProvider: {}, defaultCwd: '', storageError: null })
           const [ready, setReady] = React.useState(false)
@@ -250,13 +250,13 @@ window.__ModuleLoader__.load({
                   ? h('span', { className: 'aw-pill', 'data-tone': 'fast' }, tt('quotaStatusWarn')) : null),
             (methods.length > 0 || canLogout) ? h('div', { className: 'aw-row' },
               methods.length > 0 && onAuthenticate ? h(React.Fragment, null,
-                h('select', {
-                  className: 'aw-select',
-                  'aria-label': tt('authMethodLabel'),
+                h(NativeSelect, {
+                  ariaLabel: tt('authMethodLabel'),
                   value: selectedMethod || methods[0].id,
                   disabled: busy || authBusy,
-                  onChange: event => setSelectedMethod(event.target.value),
-                }, methods.map(method => h('option', { key: method.id, value: method.id }, method.name || method.id))),
+                  options: methods.map(method => ({ value: method.id, label: method.name || method.id })),
+                  onChange: setSelectedMethod,
+                }),
                 h(Button, {
                   size: 'sm',
                   variant: 'ghost',
@@ -419,6 +419,7 @@ window.__ModuleLoader__.load({
         function ProviderForm({ saved, draft, templates, existingIds, busy, notice, probeCwd, defaultCwd, knownMcp = EMPTY, onToggleMcp, onApplyTemplate, onResetBlank, onChange, onPolicyChange, onProbeCwd, onSave, onRemove, onCancel }) {
           const tt = useT()
           const [mcpName, setMcpName] = React.useState('')
+          const [advancedOpen, setAdvancedOpen] = React.useState(false)
           const isBlank = !draft.id && !draft.label && !draft.command && draft.args === 'acp'
           const excluded = Array.isArray(draft.excludedMcpServers) ? draft.excludedMcpServers : EMPTY
           const mcpChoices = [...new Set([...knownMcp, ...excluded])]
@@ -463,19 +464,36 @@ window.__ModuleLoader__.load({
               saved ? h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('probeDirLabel')),
                 h(Input, { className: 'aw-input aw-mono', value: probeCwd, disabled: busy, placeholder: defaultCwd || tt('cwdPlaceholder'), onChange: event => onProbeCwd(event.target.value) }),
                 h('span', { className: 'aw-note' }, tt('probeDirHint'))) : null),
-            h('details', { className: 'aw-advanced' },
-              h('summary', null, tt('advancedOptions')),
-              h('div', { className: 'aw-form' },
+            h(DisclosureRow, {
+              className: 'aw-advanced',
+              icon: h(IconChevronDownOutlineRegular, { size: 14 }),
+              title: tt('advancedOptions'),
+              open: advancedOpen,
+              expandable: true,
+              expandOnRowClick: true,
+              keepContentWhenOpen: true,
+              onToggle: () => setAdvancedOpen(v => !v),
+            },
+            h('div', { className: 'aw-form aw-advanced-body' },
               h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldExtraDirs')),
                 h('textarea', { className: 'aw-textarea aw-mono', value: draft.additionalDirectoriesText ?? '', rows: 2, spellCheck: false, placeholder: tt('fieldExtraDirsPlaceholder'), disabled: busy, onChange: onChange('additionalDirectoriesText') }),
                 h('span', { className: 'aw-note' }, tt('fieldExtraDirsHint'))),
               h('div', { className: 'aw-field aw-wide', role: 'group', 'aria-label': tt('fieldExcludedMcp') }, h('span', null, tt('fieldExcludedMcp')),
                 mcpChoices.length ? h('div', { className: 'aw-checklist' },
-                  mcpChoices.map(name => h('label', { key: name, className: 'aw-check' },
-                    h('input', { type: 'checkbox', checked: excluded.includes(name), disabled: busy, onChange: event => onToggleMcp?.(name, event.target.checked) }),
-                    h('span', { className: 'aw-mono aw-ellipsis' }, name)))) : null,
+                  mcpChoices.map(name => Checkbox
+                    ? h(Checkbox, {
+                      key: name,
+                      className: 'aw-check',
+                      checked: excluded.includes(name),
+                      disabled: busy,
+                      label: h('span', { className: 'aw-mono aw-ellipsis' }, name),
+                      onChange: checked => onToggleMcp?.(name, checked),
+                    })
+                    : h('label', { key: name, className: 'aw-check' },
+                      h('input', { type: 'checkbox', checked: excluded.includes(name), disabled: busy, onChange: event => onToggleMcp?.(name, event.target.checked) }),
+                      h('span', { className: 'aw-mono aw-ellipsis' }, name)))) : null,
                 h('div', { className: 'aw-check-add' },
-                  h(Input, { className: 'aw-input aw-mono', value: mcpName, spellCheck: false, placeholder: tt('fieldExcludedMcpPlaceholder'), 'aria-label': tt('fieldExcludedMcpPlaceholder'), disabled: busy, onChange: event => setMcpName(event.target.value), onKeyDown: event => { if (event.key === 'Enter') { event.preventDefault(); addMcp() } } }),
+                  h(Input, { className: 'aw-input aw-mono', value: mcpName, spellCheck: false, placeholder: tt('fieldExcludedMcpPlaceholder'), 'aria-label': tt('fieldExcludedMcpPlaceholder'), disabled: busy, onChange: event => setMcpName(event.target.value), onKeyDown: event => { if (event.key === 'Enter' && !event.nativeEvent?.isComposing && event.keyCode !== 229) { event.preventDefault(); addMcp() } } }),
                   h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !mcpName.trim(), onClick: addMcp }, tt('excludedMcpAdd'))),
                 h('span', { className: 'aw-note' }, tt('fieldExcludedMcpHint'))),
               h('label', { className: 'aw-field aw-wide' }, h('span', null, tt('fieldSystemAppend')),

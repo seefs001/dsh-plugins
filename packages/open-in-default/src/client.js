@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      IconChevronDownOutlineRegular, IconRightUpOutlineRegular,
+      Menu, Tooltip, IconChevronDownOutlineRegular, IconRightUpOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'open-in-default'
@@ -80,15 +80,7 @@ window.__ModuleLoader__.load({
 .oid-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @container (max-width:460px){.oid-label{display:none}}
 .oid-icon{width:13px;height:13px;flex:none;border-radius:2px;object-fit:contain}
-.oid-menu{position:fixed;z-index:9999;min-width:196px;max-width:min(260px,calc(100vw - 16px));max-height:min(360px,calc(100dvh - 16px));overflow-y:auto;overscroll-behavior:contain;padding:4px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);display:flex;flex-direction:column;gap:2px}
-@media (max-width:768px),(pointer:coarse){.oid-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
-@media (pointer:coarse){.oid-split{height:30px}.oid-main{min-width:30px;padding:4px 8px}.oid-arrow{min-width:28px;padding:4px 6px}.oid-item{min-height:38px;padding:8px 10px}}
-.oid-menu-hint{padding:4px 8px 6px;font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary);border-bottom:.5px solid var(--dsw-alias-border-l1);margin-bottom:2px}
-.oid-item{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:0;border-radius:var(--dsw-radius-md,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:16px;text-align:left;cursor:pointer}
-.oid-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover)}
-.oid-item-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.oid-item-tag{flex:none;font-size:10px;padding:1px 5px;border-radius:999px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}
-@media (hover:hover){.oid-item:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+@media (pointer:coarse){.oid-split{height:30px}.oid-main{min-width:30px;padding:4px 8px}.oid-arrow{min-width:28px;padding:4px 6px}}
 `
 
     function readChoice() {
@@ -251,48 +243,21 @@ window.__ModuleLoader__.load({
           }
         }
 
-        function OpenInDefaultButton({ sessionId, useDocumentPortal }) {
-          const Portal = useDocumentPortal?.()
+        function OpenInDefaultButton({ sessionId }) {
           const localeSnap = useSource(ctx.locale)
           const path = React.useSyncExternalStore(
             subscribePathSources,
             () => resolveSessionPath(sessionId, ctx.sessions.list.getSnapshot(), ctx.workspaces.list.getSnapshot()),
           )
           const view = useSource(store)
-          const [menuRect, setMenuRect] = React.useState(null)
+          const [menuOpen, setMenuOpen] = React.useState(false)
           const anchorRef = React.useRef(null)
-          const arrowRef = React.useRef(null)
-          const menuRef = React.useRef(null)
 
           React.useEffect(() => {
             if (!path) return
             ensureStyles()
             void loadApps()
           }, [Boolean(path)])
-
-          React.useEffect(() => {
-            if (!menuRect) return undefined
-            menuRef.current?.querySelector('[role=menuitemradio]:not(:disabled)')?.focus?.()
-            const onDown = e => {
-              if (menuRef.current?.contains(e.target) || anchorRef.current?.contains(e.target)) return
-              setMenuRect(null)
-            }
-            const onKey = e => {
-              if (e.key === 'Escape') {
-                setMenuRect(null)
-                arrowRef.current?.focus?.()
-              }
-            }
-            const onScroll = () => setMenuRect(null)
-            window.addEventListener('pointerdown', onDown, true)
-            window.addEventListener('keydown', onKey)
-            window.addEventListener('resize', onScroll)
-            return () => {
-              window.removeEventListener('pointerdown', onDown, true)
-              window.removeEventListener('keydown', onKey)
-              window.removeEventListener('resize', onScroll)
-            }
-          }, [menuRect !== null])
 
           const apps = view.apps
           const preferred = resolvePreferred(apps, view.choice)
@@ -301,76 +266,61 @@ window.__ModuleLoader__.load({
           const lang = localeSnap?.active ?? 'en'
           const preferredName = resolveAppName(preferred, lang)
           const openLabel = tf('openIn', { app: preferredName })
-          const menuOpen = menuRect !== null
+          const hasMenu = apps.length > 1
+          const wrapTooltip = (label, node, disabled = false) => (Tooltip
+            ? h(Tooltip, { label, side: 'bottom', delayMs: 500, disabled, portal: true }, node)
+            : node)
 
-          const toggleMenu = () => {
-            if (menuOpen) { setMenuRect(null); return }
-            const rect = anchorRef.current?.getBoundingClientRect()
-            if (rect) setMenuRect(rect)
-          }
+          const mainBtn = wrapTooltip(openLabel, h('button', {
+            type: 'button',
+            className: 'oid-main',
+            disabled: view.busy,
+            title: Tooltip ? undefined : openLabel,
+            'aria-label': openLabel,
+            onClick: () => void launch(preferred, path),
+          },
+          h(AppIcon, { appId: preferred, size: 14 }),
+          h('span', { className: 'oid-label' }, preferredName)))
+
+          const arrowBtn = hasMenu ? wrapTooltip(t('chooseDefault'), h('button', {
+            type: 'button',
+            className: 'oid-arrow',
+            disabled: view.busy,
+            title: Tooltip ? undefined : t('chooseDefault'),
+            'aria-label': t('chooseDefault'),
+            'aria-haspopup': 'menu',
+            'aria-expanded': menuOpen && !view.busy,
+            onClick: () => setMenuOpen(v => !v),
+          }, h(IconChevronDownOutlineRegular, { size: 11 })), menuOpen) : null
+
+          const menuItems = [
+            { type: 'label', id: 'hint', text: t('menuHint') },
+            ...apps.map(appId => ({
+              id: appId,
+              icon: h(AppIcon, { appId, size: 14 }),
+              label: resolveAppName(appId, lang),
+            })),
+          ]
 
           return h(React.Fragment, null,
             h('div', { ref: anchorRef, className: 'oid-split', 'data-open-in-default': '' },
-              h('button', {
-                type: 'button',
-                className: 'oid-main',
-                disabled: view.busy,
-                title: openLabel,
-                'aria-label': openLabel,
-                onClick: () => void launch(preferred, path),
+              mainBtn,
+              arrowBtn),
+            hasMenu && Menu ? h(Menu, {
+              open: menuOpen && !view.busy,
+              anchorRef,
+              portal: true,
+              autoFocus: true,
+              dense: true,
+              align: 'end',
+              selectedId: preferred,
+              items: menuItems,
+              onSelect: appId => {
+                chooseDefault(appId)
+                setMenuOpen(false)
               },
-              h(AppIcon, { appId: preferred, size: 14 }),
-              h('span', { className: 'oid-label' }, preferredName)),
-              apps.length > 1 && h('button', {
-                ref: arrowRef,
-                type: 'button',
-                className: 'oid-arrow',
-                disabled: view.busy,
-                title: t('chooseDefault'),
-                'aria-label': t('chooseDefault'),
-                'aria-haspopup': 'menu',
-                'aria-expanded': menuOpen,
-                onClick: toggleMenu,
-              }, h(IconChevronDownOutlineRegular, { size: 11 }))),
-            menuOpen && (Portal ? h(Portal, null,
-              h('div', {
-                ref: menuRef,
-                className: 'oid-menu',
-                role: 'menu',
-                'aria-label': t('chooseDefault'),
-                onKeyDown: e => {
-                  const list = [...(menuRef.current?.querySelectorAll('[role=menuitemradio]:not(:disabled)') ?? [])]
-                  if (!list.length) return
-                  const at = list.indexOf(document.activeElement)
-                  if (e.key === 'ArrowDown') { e.preventDefault(); list[(at + 1 + list.length) % list.length]?.focus() }
-                  else if (e.key === 'ArrowUp') { e.preventDefault(); list[(at - 1 + list.length) % list.length]?.focus() }
-                  else if (e.key === 'Home') { e.preventDefault(); list[0]?.focus() }
-                  else if (e.key === 'End') { e.preventDefault(); list[list.length - 1]?.focus() }
-                },
-                style: {
-                  top: `${Math.max(8, Math.min(menuRect.bottom + 6, window.innerHeight - 240))}px`,
-                  left: `${Math.max(8, Math.min(menuRect.right - 220, window.innerWidth - 268))}px`,
-                },
-              },
-              h('div', { className: 'oid-menu-hint' }, t('menuHint')),
-              apps.map(appId => {
-                const name = resolveAppName(appId, lang)
-                const isDefault = appId === preferred
-                return h('button', {
-                  key: appId,
-                  type: 'button',
-                  role: 'menuitemradio',
-                  'aria-checked': isDefault,
-                  className: 'oid-item',
-                  onClick: () => {
-                    chooseDefault(appId)
-                    setMenuRect(null)
-                  },
-                },
-                h(AppIcon, { appId, size: 14 }),
-                h('span', { className: 'oid-item-name' }, name),
-                isDefault && h('span', { className: 'oid-item-tag' }, t('selected')))
-              }))) : null))
+              onClose: () => setMenuOpen(false),
+            }) : null)
         }
 
         ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({

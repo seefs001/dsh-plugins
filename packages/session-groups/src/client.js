@@ -297,7 +297,8 @@ window.__ModuleLoader__.load({
 .sg-rail-top{display:flex;align-items:center;gap:7px;min-width:0}
 .sg-rail-icon{display:inline-flex;flex:none;color:var(--sg-t3)}
 .sg-rail-item[aria-current=true] .sg-rail-icon{color:var(--sg-t1)}
-.sg-rail-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;font-size:13px;line-height:18px}
+.sg-rail-name,.sg-rtitle,.sg-sl,.sg-result-title,.sg-result-meta,.sgs-bulk-count,.sgs-title,.sg-tv-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sg-rail-name{flex:1 1 auto;font-weight:500;font-size:13px;line-height:18px}
 .sg-rail-count{flex:none;font-size:11px;line-height:16px;color:var(--sg-t3);font-variant-numeric:tabular-nums}
 .sg-rail-meta{display:flex;align-items:center;gap:6px;padding-left:22px;font-size:11px;line-height:16px;color:var(--sg-t3)}
 .sg-stack{display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -317,7 +318,11 @@ window.__ModuleLoader__.load({
 .sg-chip-n{color:var(--sg-t3);font-variant-numeric:tabular-nums}
 .sg-batch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-state-business-tertiary);border:.5px solid color-mix(in srgb,var(--sg-ac) 26%,transparent);font-size:12px}
 .sg-batch-count{flex:1 1 auto;font-weight:500}
-.sg-select{height:28px;max-width:190px;min-width:0;padding:0 24px 0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--sg-rs);background:var(--sg-mp) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 6px center/12px 12px;color:var(--sg-t1);font:inherit;font-size:12px;cursor:pointer;appearance:none}
+.sg-sw{display:inline-flex;min-width:0;max-width:190px}
+.sg-sb{max-width:100%;min-width:0;justify-content:space-between;gap:6px;font-weight:400}
+.sg-sl{flex:1 1 auto;text-align:left}
+.sg-sc{display:inline-flex;flex:none;color:var(--sg-t3);transition:transform 120ms ease}
+.sg-sc[data-open=true]{transform:rotate(180deg)}
 .sg-list{display:flex;flex-direction:column;border:.5px solid var(--sg-b2);border-radius:var(--sg-rx);background:var(--sg-cf);overflow:hidden;min-width:0}
 .sg-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:.5px solid var(--sg-b1);cursor:pointer;min-width:0;transition:background-color .12s}
 .sg-row:first-child{border-top:0}
@@ -328,10 +333,9 @@ window.__ModuleLoader__.load({
 .sg-lead[data-pinned=true]{color:var(--sg-t1)}
 .sg-row-body{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
 .sg-row-top{display:flex;align-items:center;gap:6px;min-width:0}
-.sg-rtitle{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;line-height:20px;font-weight:500}
+.sg-rtitle{flex:0 1 auto;font-size:13.5px;line-height:20px;font-weight:500}
 .sg-rtitle.sg-missing{color:var(--sg-t3);font-weight:400}
 .sg-row-sub{display:flex;align-items:center;gap:6px;min-width:0;font-size:11.5px;line-height:16px;color:var(--sg-t3)}
-.sg-row-end{display:flex;align-items:center;gap:4px;flex:none}
 .sg-ractions{display:flex;align-items:center;gap:4px;flex:none}
 .sg-danger-text{color:var(--sg-er)}
 .sg-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
@@ -340,10 +344,10 @@ window.__ModuleLoader__.load({
 .sg-sp-results{display:flex;flex-direction:column;gap:2px;max-height:260px;overflow-y:auto;scrollbar-width:thin}
 .sg-result{display:flex;align-items:center;gap:8px;width:100%;height:34px;padding:0 8px 0 10px;border:0;border-radius:var(--sg-rs);background:transparent;color:var(--sg-t1);font:inherit;text-align:left;cursor:pointer}
 .sg-result[aria-selected=true]{background:var(--sg-hv)}
-.sg-result-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;color:var(--sg-t2)}
+.sg-result-title{flex:1;font-size:13px;line-height:18px;color:var(--sg-t2)}
 .sg-result-title mark{background:none;color:var(--sg-t1);font-weight:500}
 .sg-result-title.sg-plain{color:var(--sg-t1)}
-.sg-result-meta{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--sg-t3)}
+.sg-result-meta{flex:none;max-width:40%;font-size:11.5px;color:var(--sg-t3)}
 .sg-result-add{display:inline-flex;flex:none;color:var(--sg-t3);opacity:0;transition:opacity .12s}
 .sg-result[aria-selected=true] .sg-result-add{opacity:1}
 .sg-spfoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:.5px solid var(--sg-b1)}
@@ -353,10 +357,10 @@ window.__ModuleLoader__.load({
 .sg-empty p{margin:0}
 .sg-dropzone{display:flex;align-items:center;justify-content:center;gap:6px;padding:10px 12px;border:.5px dashed var(--dsw-alias-border-l3,var(--sg-b2));border-radius:var(--dsw-radius-md,10px);color:var(--sg-t3);font-size:12px;line-height:18px;transition:border-color .12s,background-color .12s,color .12s}
 .sg-dropzone.sg-dropping{border-color:var(--sg-ring);background:var(--sg-hv);color:var(--sg-t1)}
-@container (max-width:560px){.sg-row{flex-wrap:wrap;align-items:flex-start;row-gap:8px}.sg-row-body{flex:1 1 calc(100% - 36px)}.sg-row-end{width:100%;justify-content:flex-end;flex-wrap:wrap;gap:6px}.sg-ractions{width:100%;justify-content:flex-end;padding-top:4px}.sg-select{max-width:none;flex:1 1 120px}}
+@container (max-width:560px){.sg-row{flex-wrap:wrap;align-items:flex-start;row-gap:8px}.sg-row-body{flex:1 1 calc(100% - 36px)}.sg-ractions{width:100%;justify-content:flex-end;padding-top:4px}.sg-sw{max-width:none;flex:1 1 120px}.sg-sb{width:100%}}
 .sg-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 @media (hover:none){.sg-hint{display:none}}
-@media (pointer:coarse){.sg-rename,.sg-select{font-size:16px;height:36px;min-height:36px}}
+@media (pointer:coarse){.sg-rename{font-size:16px;height:36px;min-height:36px}.sg-sb{min-height:36px}}
 @media (prefers-reduced-motion:reduce){.sg-sp{animation:none}.sg-page *{transition:none!important}}
 `
 
@@ -372,7 +376,7 @@ window.__ModuleLoader__.load({
 .sgs-row.sgs-selected{background-color:var(--sg-hv)}
 .sgs-row.sgs-bulk-selected{background-color:color-mix(in srgb,var(--sg-ac) 10%,var(--sg-hv));box-shadow:inset 2px 0 0 var(--sg-ac)}
 .sgs-bulk{gap:4px;padding:0 6px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));background-color:var(--sg-mp);color:var(--sg-t2);font-size:12px;line-height:18px}
-.sgs-bulk-count{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;font-variant-numeric:tabular-nums}
+.sgs-bulk-count{flex:1 1 auto;font-weight:500;font-variant-numeric:tabular-nums}
 .sgs-bulk-actions{flex:none;display:inline-flex;align-items:center;gap:2px}
 @media (hover:hover){.sgs-row:hover{background-color:var(--sg-hv)}}
 .sgs-slot{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:var(--sg-t3)}
@@ -380,7 +384,7 @@ window.__ModuleLoader__.load({
 .sgs-chev{display:none;align-items:center}
 @media (hover:hover){.sgs-head:hover .sgs-chev{display:inline-flex}.sgs-head:hover .sgs-glyph{display:none}}
 .sgs-glyph{display:inline-flex}
-.sgs-title{flex:1;min-width:0;margin:0 6px 0 var(--dsh-sidebar-label-gap,6px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px}
+.sgs-title{flex:1;margin:0 6px 0 var(--dsh-sidebar-label-gap,6px);font-size:14px;line-height:20px}
 .sgs-member .sgs-title{color:var(--sg-t1)}
 .sgs-rest{flex:none;display:inline-flex;align-items:center;gap:4px}
 .sgs-time,.sgs-count{font-size:10px;line-height:16px;color:var(--sg-t3)}
@@ -408,7 +412,7 @@ window.__ModuleLoader__.load({
 .sg-tv{display:flex;flex-direction:column}
 .sg-tv-row{min-width:0}
 .sg-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
-.sg-tv-summary{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
+.sg-tv-summary{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .sg-tv-summary.is-err{color:var(--sg-er)}
 .sg-tv-summary.is-stop{color:var(--sg-wn)}
 .sg-tv-body{display:flex;flex-direction:column;min-width:0}
@@ -931,6 +935,31 @@ window.__ModuleLoader__.load({
           meta ? h('span', { className: 'sg-rail-meta' }, meta) : null)
         }
 
+        const groupMenuItems = list => list.map(g => ({ id: g.id, label: g.name, icon: h(IconFolderOpenRegular, { size: 14 }) }))
+
+        function SelectMenu({ value, label, ariaLabel, groups: list, disabled, align = 'start', onSelect }) {
+          const [open, setOpen] = React.useState(false)
+          const ref = React.useRef(null)
+          const shown = open && !disabled
+          return h(Menu, {
+            open: shown,
+            anchor: h(Button, {
+              ref, variant: 'outline', size: 'sm', className: 'sg-sb', disabled,
+              'aria-label': ariaLabel ? `${ariaLabel}: ${label}` : label,
+              'aria-haspopup': 'menu', 'aria-expanded': shown,
+              onClick: () => setOpen(v => !v),
+            },
+            h('span', { className: 'sg-sl' }, label),
+            h('span', { className: 'sg-sc', 'data-open': shown || undefined, 'aria-hidden': true }, h(IconChevronDownOutlineRegular, { size: 12 }))),
+            className: 'sg-sw',
+            items: groupMenuItems(list),
+            selectedId: value,
+            onSelect: id => { ref.current?.focus({ preventScroll: true }); setOpen(false); if (id !== value) onSelect?.(id) },
+            onClose: () => setOpen(false),
+            align, side: 'bottom', portal: true, autoFocus: true, minWidthFromAnchor: true, maxVisibleRows: 10,
+          })
+        }
+
         function MemberRow({ id, summary, status, group, groups, pinned, locale }) {
           const title = summary?.displayTitle || summary?.title
           const open = () => { if (summary) ctx.uiWorkspace.openSession(id) }
@@ -963,17 +992,10 @@ window.__ModuleLoader__.load({
             summary?.updatedAt ? h('div', { className: 'sg-row-sub' }, relativeTime(summary.updatedAt, locale)) : null),
           h('div', { className: 'sg-ractions', onClick: e => e.stopPropagation() },
             otherGroups.length > 0
-              ? h('select', {
-                className: 'sg-select',
-                value: '',
-                'aria-label': t('moveTo'),
-                onChange: e => {
-                  const target = e.target.value
-                  if (target) void op({ action: 'add', groupId: target, sessionId: id }).catch(() => {})
-                },
-              },
-              h('option', { value: '' }, t('moveToPick')),
-              otherGroups.map(g => h('option', { key: g.id, value: g.id }, g.name)))
+              ? h(SelectMenu, {
+                label: t('moveToPick'), ariaLabel: t('moveTo'), align: 'end', groups: otherGroups,
+                onSelect: target => void op({ action: 'add', groupId: target, sessionId: id }).catch(() => {}),
+              })
               : null,
             h(Button, {
               size: 'sm', variant: pinned ? 'outline' : 'ghost',
@@ -1192,11 +1214,11 @@ window.__ModuleLoader__.load({
 
             selectedIds.length > 0 ? h('div', { className: 'sg-batch', role: 'region', 'aria-live': 'polite' },
               h('span', { className: 'sg-batch-count' }, tf('selectedCount', { n: selectedIds.length })),
-              groups.length > 0 ? h('select', {
-                className: 'sg-select', value: targetGroup, disabled: busy,
-                'aria-label': t('addTo'),
-                onChange: e => setTargetGroup(e.target.value),
-              }, groups.map(g => h('option', { key: g.id, value: g.id }, g.name))) : null,
+              groups.length > 0 ? h(SelectMenu, {
+                value: targetGroup,
+                label: groups.find(g => g.id === targetGroup)?.name ?? t('addToPick'),
+                ariaLabel: t('addTo'), disabled: busy, groups, onSelect: setTargetGroup,
+              }) : null,
               groups.length > 0 ? h(Button, { size: 'sm', variant: 'primary', disabled: busy || !targetGroup, onClick: () => void addSelected() }, t('addSelectedTo')) : null,
               h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => void createSelected() }, t('createWithSelected')),
               h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: clearSel }, t('clearSelection'))) : null,
@@ -1251,16 +1273,10 @@ window.__ModuleLoader__.load({
                       s.updatedAt ? h('div', { className: 'sg-row-sub' }, relativeTime(s.updatedAt, locale)) : null),
                     h('div', { className: 'sg-ractions', onClick: e => e.stopPropagation() },
                       groups.length > 0
-                        ? h('select', {
-                          className: 'sg-select', value: '', disabled: busy,
-                          'aria-label': t('addTo'),
-                          onChange: e => {
-                            const target = e.target.value
-                            if (target) void op({ action: 'add', groupId: target, sessionId: s.id }).catch(() => {})
-                          },
-                        },
-                        h('option', { value: '' }, t('addToPick')),
-                        groups.map(g => h('option', { key: g.id, value: g.id }, g.name)))
+                        ? h(SelectMenu, {
+                          label: t('addToPick'), ariaLabel: t('addTo'), align: 'end', disabled: busy, groups,
+                          onSelect: target => void op({ action: 'add', groupId: target, sessionId: s.id }).catch(() => {}),
+                        })
                         : h(Button, {
                           size: 'sm', variant: 'outline', disabled: busy,
                           onClick: () => void onCreateWith([s.id]),
@@ -1687,7 +1703,7 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'sgs-bulk-actions' },
                   groups.length > 1 ? h(Menu, {
                     open: bulkMenu, onClose: () => setBulkMenu(false), portal: true, align: 'end',
-                    items: groups.map(g => ({ id: g.id, label: g.name, icon: h(IconFolderOpenRegular, { size: 14 }) })),
+                    items: groupMenuItems(groups),
                     onSelect: moveBulkTo,
                     anchor: h('button', { type: 'button', className: 'sgs-btn', disabled: bulkBusy, title: t('moveTo'), 'aria-label': t('moveTo'), 'aria-haspopup': 'menu', 'aria-expanded': bulkMenu, onClick: () => setBulkMenu(v => !v) }, h(IconFolderOpenRegular, { size: 13 })),
                   }) : null,

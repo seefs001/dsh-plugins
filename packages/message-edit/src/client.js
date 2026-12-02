@@ -2,6 +2,18 @@ window.__ModuleLoader__.load({
   id: 'dsh-message-edit',
   factory(require) {
     const React = require('react')
+    let prim = {}
+    try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
+    const {
+      Modal,
+      Button,
+      Checkbox,
+      Tooltip,
+      IconEditOutlineRegular,
+      IconCloseOutlineRegular,
+      IconCopyOutlineRegular,
+      IconCheckOutlineRegular,
+    } = prim
     const h = React.createElement
     const NS = 'messageEdit'
     const EN = {
@@ -45,35 +57,29 @@ window.__ModuleLoader__.load({
 [data-actions-reveal='hover'] .dme-actions,[data-dme-not-last] .dme-actions{opacity:0;transition:opacity 80ms ease}
 [data-actions-reveal='hover']:is(:hover,:focus-within) .dme-actions,[data-dme-not-last]:is(:hover,:focus-within) .dme-actions{opacity:1}}
 [data-dme-hidden]{display:none!important}
-.dme-dialog{box-sizing:border-box;width:min(680px,calc(100vw - 32px));max-height:calc(100dvh - 48px);padding:0;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);font:inherit;font-size:14px;line-height:1.6;text-align:left}
-.dme-dialog[open]{display:flex;flex-direction:column}
-.dme-dialog::backdrop{background:var(--dsw-alias-bg-mask-1)}
-.dme-dialog *{box-sizing:border-box}
-.dme-head{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
-.dme-head h2{margin:0;font-size:16px;font-weight:500}
-.dme-body{display:flex;flex-direction:column;gap:14px;padding:16px 20px;overflow-y:auto}
-.dme-text{width:100%;min-height:160px;max-height:50dvh;resize:vertical;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:1.6}
+.dme-modal{width:min(680px,100%);max-height:calc(100dvh - 48px)}
+.dme-modal-content{flex:1 1 auto;min-height:0;overflow-y:auto}
+.dme-body{display:flex;flex-direction:column;gap:14px}
+.dme-text{box-sizing:border-box;width:100%;min-height:160px;max-height:50dvh;resize:vertical;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:1.6}
 .dme-modes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0;padding:0;border:0}
 .dme-mode{display:flex;gap:8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);cursor:pointer}
 .dme-mode:has(input:checked){border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-interactive-bg-active)}
 .dme-mode:has(input:disabled){opacity:.5;cursor:not-allowed}
 .dme-mode input{margin:3px 0 0;accent-color:var(--dsw-alias-state-business-primary)}
-.dme-mode b{display:block;font-size:13px;font-weight:500}
-.dme-mode span{display:block;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+.dme-mode b,.dme-check-copy b{display:block;font-size:13px;font-weight:500}
+.dme-mode span,.dme-check-copy span{display:block;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+.dme-check-card{display:flex;align-items:flex-start;box-sizing:border-box;width:100%;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px)}
+.dme-check-card:has(input:checked){border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-interactive-bg-active)}
+.dme-check-card>span:first-child{margin-top:2px}
+.dme-check-copy{display:block}
 .dme-error{margin:0;padding:8px 12px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);font-size:12px;overflow-wrap:anywhere}
 .dme-note{margin:0;font-size:12px;color:var(--dsw-alias-label-secondary)}
-.dme-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .dme-kbd,.dme-confirm{margin-right:auto;font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .dme-confirm{color:var(--dsw-alias-label-primary);white-space:normal}
-.dme-danger{border-color:transparent;background:var(--dsw-alias-state-error-primary);color:#fff;font-weight:500}
-.dme-badge[title]{cursor:help}
-.dme-btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 14px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;cursor:pointer}
-.dme-btn:not(.dme-icon){border-radius:999px;corner-shape:round}
-.dme-btn:disabled{opacity:.4;cursor:not-allowed}
-.dme-primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:500}
-.dme-icon{width:30px;height:30px;padding:0;border:0;color:var(--dsw-alias-label-secondary)}
-.dme-btn:focus-visible,.dme-action:focus-visible,.dme-text:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media(hover:hover){.dme-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.dme-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}
+.dme-danger{background:var(--dsw-alias-state-error-primary);color:#fff}
+.dme-badge-tip{cursor:help}
+.dme-action:focus-visible,.dme-text:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+@media(hover:hover){.dme-danger:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}
 @media(hover:none){.dme-kbd{display:none}}
 @media(pointer:coarse){.dme-text{font-size:16px}}
 @media(max-width:600px){.dme-modes{grid-template-columns:1fr}}
@@ -292,13 +298,33 @@ window.__ModuleLoader__.load({
     }
 
     const SUBMIT_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '') ? '⌘↵' : 'Ctrl+↵'
-    function Pencil() {
+    function Tip({ label, side = 'top', disabled = false, children }) {
+      if (Tooltip) return h(Tooltip, { label, side, portal: true, disabled }, children)
+      return children
+    }
+    function renderBtn({ variant = 'outline', size = 'sm', icon, ...rest }, ...children) {
+      if (Button) return h(Button, { variant, size, icon, ...rest }, ...children)
+      return h('button', { type: 'button', ...rest }, icon, ...children)
+    }
+    function EditIcon() {
+      if (IconEditOutlineRegular) return h(IconEditOutlineRegular, { size: 15 })
       return h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('path', { d: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4' }))
     }
     function CloseIcon() {
+      if (IconCloseOutlineRegular) return h(IconCloseOutlineRegular, { size: 14 })
       return h('svg', { viewBox: '0 0 14 14', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', 'aria-hidden': true },
         h('path', { d: 'M3.5 3.5 10.5 10.5M10.5 3.5 3.5 10.5' }))
+    }
+    function CopyIcon() {
+      if (IconCopyOutlineRegular) return h(IconCopyOutlineRegular, { size: 15 })
+      return h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, 'aria-hidden': true },
+        h('rect', { x: 8, y: 8, width: 12, height: 12, rx: 2 }), h('path', { d: 'M16 8V4H4v12h4' }))
+    }
+    function CheckIcon() {
+      if (IconCheckOutlineRegular) return h(IconCheckOutlineRegular, { size: 15 })
+      return h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, 'aria-hidden': true },
+        h('path', { d: 'm5 12 4 4L19 6' }))
     }
 
     return {
@@ -321,8 +347,6 @@ window.__ModuleLoader__.load({
 
         function Dialog({ sessionId, rpcId, onClose, onDone }) {
           useLocale()
-          const ref = React.useRef(null)
-          const backdropPress = React.useRef(false)
           const alive = React.useRef(true)
           const [info, setInfo] = React.useState(null)
           const [text, setText] = React.useState('')
@@ -332,9 +356,6 @@ window.__ModuleLoader__.load({
           const [error, setError] = React.useState('')
           React.useEffect(() => {
             alive.current = true
-            const node = ref.current
-            const previous = document.activeElement
-            node.showModal()
             const controller = new AbortController()
             op({ action: 'inspect', sessionId, rpcId }, controller.signal).then(v => {
               if (controller.signal.aborted) return
@@ -344,18 +365,17 @@ window.__ModuleLoader__.load({
             return () => {
               alive.current = false
               controller.abort()
-              node.close()
-              if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
             }
           }, [])
           const canClear = info?.forkAt !== null && info?.forkAt !== undefined
           const canKeep = Boolean(info?.inContext)
           const [confirmDiscard, setConfirmDiscard] = React.useState(false)
           const dirty = Boolean(info) && text !== info.text
-          const requestClose = () => {
+          const handleClose = () => {
             if (busy) return
-            if (dirty) setConfirmDiscard(true)
-            else onClose()
+            if (confirmDiscard) { setConfirmDiscard(false); return }
+            if (dirty) { setConfirmDiscard(true); return }
+            onClose()
           }
           const submit = async () => {
             if (!text.trim()) { setError(t('empty')); return }
@@ -380,40 +400,65 @@ window.__ModuleLoader__.load({
           const mode_ = (value, label, hint, disabled, note) => h('label', { className: 'dme-mode' },
             h('input', { type: 'radio', name: 'dme-mode', value, checked: mode === value, disabled: disabled || busy, onChange: () => setMode(value) }),
             h('div', null, h('b', null, label), h('span', null, disabled && info ? note : hint)))
-          return h('dialog', {
-            ref, className: 'dme-dialog', 'aria-label': t('title'),
-            onCancel: e => { e.preventDefault(); if (confirmDiscard) setConfirmDiscard(false); else requestClose() },
-            onPointerDown: e => { backdropPress.current = e.target === ref.current },
-            onClick: e => {
-              if (backdropPress.current && e.target === ref.current) requestClose()
-              backdropPress.current = false
-            },
-            onKeyDown: e => {
-              e.stopPropagation()
-              if (!e.nativeEvent.isComposing && e.keyCode !== 229 && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !busy && info) { e.preventDefault(); void submit() }
-            },
-          },
-          h('div', { className: 'dme-head' }, h('h2', null, t('title')),
-            h('button', { type: 'button', className: 'dme-btn dme-icon', onClick: onClose, disabled: busy, 'aria-label': t('close'), title: t('close') }, h(CloseIcon))),
-          h('div', { className: 'dme-body' },
-            info ? h('textarea', { className: 'dme-text', 'aria-label': t('title'), value: text, autoFocus: true, disabled: busy, onChange: e => { setText(e.target.value); setError(''); setConfirmDiscard(false) } })
+          const body = h('div', { className: 'dme-body' },
+            info ? h('textarea', {
+              className: 'dme-text', 'aria-label': t('title'), value: text, autoFocus: true, 'data-modal-autofocus': '',
+              disabled: busy, onChange: e => { setText(e.target.value); setError(''); setConfirmDiscard(false) },
+            })
               : !error && h('p', { className: 'dme-note', role: 'status' }, t('loading')),
             info ? h('fieldset', { className: 'dme-modes' },
               mode_('keep', t('keep'), t('keepHint'), !canKeep, t('keepUnavailable')),
               mode_('clear', t('clear'), t('clearHint'), !canClear, t('forkUnavailable'))) : null,
-            info && mode === 'keep' ? h('label', { className: 'dme-mode' },
-              h('input', { type: 'checkbox', checked: clearLater, disabled: busy || !canKeep, onChange: e => { setClearLater(e.target.checked); setError('') } }),
-              h('div', null, h('b', null, t('clearLater')), h('span', null, t('clearLaterHint')))) : null,
-            error ? h('p', { className: 'dme-error', role: 'alert' }, error) : null),
-          confirmDiscard ? h('div', { className: 'dme-foot' },
-            h('span', { className: 'dme-confirm', role: 'alert' }, t('discardPrompt')),
-            h('button', { type: 'button', className: 'dme-btn', autoFocus: true, onClick: () => setConfirmDiscard(false) }, t('cancel')),
-            h('button', { type: 'button', className: 'dme-btn dme-danger', onClick: onClose }, t('discard')))
-          : h('div', { className: 'dme-foot' },
-            info ? h('kbd', { className: 'dme-kbd', 'aria-hidden': true }, SUBMIT_KEYS) : null,
-            h('button', { type: 'button', className: 'dme-btn', onClick: onClose, disabled: busy }, t('cancel')),
-            h('button', { type: 'button', className: 'dme-btn dme-primary', title: SUBMIT_KEYS, 'aria-keyshortcuts': 'Meta+Enter Control+Enter', onClick: submit, disabled: busy || !info || (mode === 'clear' ? !canClear : !canKeep) },
-              busy && info ? t('working') : t(mode === 'clear' ? 'submitClear' : clearLater ? 'submitTrim' : 'submitKeep'))))
+            info && mode === 'keep'
+              ? (Checkbox
+                ? h(Checkbox, {
+                  checked: clearLater,
+                  disabled: busy || !canKeep,
+                  className: 'dme-check-card',
+                  onChange: checked => { setClearLater(Boolean(checked)); setError('') },
+                  label: h('span', { className: 'dme-check-copy' }, h('b', null, t('clearLater')), h('span', null, t('clearLaterHint'))),
+                })
+                : h('label', { className: 'dme-mode' },
+                  h('input', { type: 'checkbox', checked: clearLater, disabled: busy || !canKeep, onChange: e => { setClearLater(e.target.checked); setError('') } }),
+                  h('div', null, h('b', null, t('clearLater')), h('span', null, t('clearLaterHint')))))
+              : null,
+            error ? h('p', { className: 'dme-error', role: 'alert' }, error) : null)
+          const footer = confirmDiscard
+            ? h(React.Fragment, null,
+              h('span', { className: 'dme-confirm', role: 'alert' }, t('discardPrompt')),
+              renderBtn({ variant: 'outline', size: 'sm', autoFocus: true, onClick: () => setConfirmDiscard(false) }, t('cancel')),
+              renderBtn({ variant: 'primary', size: 'sm', className: 'dme-danger', onClick: onClose }, t('discard')))
+            : h(React.Fragment, null,
+              info ? h('kbd', { className: 'dme-kbd', 'aria-hidden': true }, SUBMIT_KEYS) : null,
+              renderBtn({ variant: 'outline', size: 'sm', onClick: onClose, disabled: busy }, t('cancel')),
+              h(Tip, { label: SUBMIT_KEYS, side: 'top' },
+                renderBtn({
+                  variant: 'primary', size: 'sm', 'aria-keyshortcuts': 'Meta+Enter Control+Enter',
+                  onClick: () => void submit(), disabled: busy || !info || (mode === 'clear' ? !canClear : !canKeep),
+                }, busy && info ? t('working') : t(mode === 'clear' ? 'submitClear' : clearLater ? 'submitTrim' : 'submitKeep'))))
+          const onKeyDownCapture = e => {
+            if (!e.nativeEvent.isComposing && e.keyCode !== 229 && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !busy && info) {
+              e.preventDefault()
+              e.stopPropagation()
+              void submit()
+            }
+          }
+          if (Modal) {
+            return h(Modal, {
+              open: true,
+              onClose: handleClose,
+              title: t('title'),
+              closeLabel: t('close'),
+              className: 'dme-modal',
+              contentClassName: 'dme-modal-content',
+              onKeyDownCapture,
+              footer,
+            }, body)
+          }
+          return h('div', { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('title'), className: 'dme-modal', onKeyDownCapture },
+            h('div', null, h('h2', null, t('title')), renderBtn({ variant: 'ghost', size: 'sm', onClick: onClose, disabled: busy, 'aria-label': t('close') }, h(CloseIcon))),
+            body,
+            h('div', null, footer))
         }
 
         function UserMessage({ node, sessionId, loadImage, renderFactorySlot, renderSlotChain }) {
@@ -483,12 +528,15 @@ window.__ModuleLoader__.load({
             renderFactorySlot('conversation.chat.user.content', { content, facts, interactive: true, loadImage }),
             h('div', { className: 'dme-actions' },
               edited ? h('span', { className: 'dme-badge' }, t('edited'), edited.inContext ? '' : ` ${t('compacted')}`) : null,
-              laterHidden ? h('span', { className: 'dme-badge', title: t('laterHiddenHint') }, t('laterHidden')) : null,
-              h('time', { className: 'dme-time', dateTime: date.toISOString(), title: date.toLocaleString() }, clock),
-              h('button', { type: 'button', className: 'dme-action', onClick: copy, title: t(copied ? 'copied' : 'copy'), 'aria-label': t(copied ? 'copied' : 'copy') },
-                h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, 'aria-hidden': true },
-                  copied ? h('path', { d: 'm5 12 4 4L19 6' }) : h(React.Fragment, null, h('rect', { x: 8, y: 8, width: 12, height: 12, rx: 2 }), h('path', { d: 'M16 8V4H4v12h4' })))),
-              typeof rpcId === 'string' ? h('button', { type: 'button', className: 'dme-action', title: t('editHint'), 'aria-label': t('editHint'), 'aria-haspopup': 'dialog', onClick: () => setOpen(true) }, h(Pencil)) : null),
+              laterHidden ? h(Tip, { label: t('laterHiddenHint'), side: 'top' }, h('span', { className: 'dme-badge dme-badge-tip' }, t('laterHidden'))) : null,
+              h(Tip, { label: date.toLocaleString(), side: 'top' }, h('time', { className: 'dme-time', dateTime: date.toISOString() }, clock)),
+              h(Tip, { label: t(copied ? 'copied' : 'copy'), side: 'top' },
+                renderBtn({ variant: 'ghost', size: 'sm', className: 'dme-action', onClick: copy, 'aria-label': t(copied ? 'copied' : 'copy') },
+                  copied ? h(CheckIcon) : h(CopyIcon))),
+              typeof rpcId === 'string'
+                ? h(Tip, { label: t('editHint'), side: 'top' },
+                  renderBtn({ variant: 'ghost', size: 'sm', className: 'dme-action', 'aria-label': t('editHint'), 'aria-haspopup': 'dialog', onClick: () => setOpen(true) }, h(EditIcon)))
+                : null),
             copyError ? h('p', { className: 'dme-error', role: 'alert' }, t('copyFailed')) : null,
             open ? h(Dialog, { key: JSON.stringify([sessionId, rpcId]), sessionId, rpcId, onClose: () => setOpen(false), onDone: (text, result) => {
               const store = lists.get(sessionId)

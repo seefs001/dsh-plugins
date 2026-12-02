@@ -2,12 +2,11 @@ window.__ModuleLoader__.load({
   id: 'dsh-session-jump',
   factory(require) {
     const React = require('react')
-    const { ReferenceChip } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { ReferenceChip, Menu, Toast } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'sessionJump'
     const STORAGE_KEY = 'dsh:session-jump:default'
     const CHAT_PREFIX = 'dsh-resource://subagentchat/session/'
-    const SVG_NS = 'http://www.w3.org/2000/svg'
     const G = globalThis
 
     const COPY = {
@@ -37,7 +36,7 @@ window.__ModuleLoader__.load({
       },
     }
 
-    const CSS = `.dsj-chip{display:inline}[data-composer-chip="reference"]{cursor:pointer}.dsj-menu,.dsj-t{position:fixed;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:12px/16px inherit;box-shadow:var(--dsw-elevation-prominent)}.dsj-menu{--a:var(--dsw-alias-state-business-primary);--h:var(--dsw-alias-interactive-bg-hover);z-index:9999;min-width:190px;max-width:min(260px,calc(100vw - 16px));padding:4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);display:flex;flex-direction:column;gap:2px}@media (max-width:768px),(pointer:coarse){.dsj-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}.dsj-h,.dsj-l{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dsj-h{padding:5px 8px 4px;font-size:11px;font-weight:500;color:var(--dsw-alias-label-tertiary);border-bottom:.5px solid var(--dsw-alias-border-l1);margin-bottom:2px}.dsj-b{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:5px 8px;border:0;border-radius:var(--dsw-radius-sm);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}.dsj-b:focus-visible{outline:2px solid var(--a);outline-offset:-1px;background:var(--h)}@media (hover:hover){.dsj-b:hover{background:var(--h)}}.dsj-i{display:inline-flex;flex:none;color:var(--dsw-alias-label-secondary)}.dsj-l{flex:1}.dsj-d{flex:none;padding:1px 6px;border-radius:999px;background:color-mix(in srgb,var(--a) 12%,transparent);color:var(--a);font-size:10px;font-weight:500;line-height:14px}.dsj-s{height:.5px;margin:3px 6px;background:var(--dsw-alias-border-l1)}.dsj-f{color:var(--dsw-alias-label-secondary);font-size:11px;min-height:28px}.dsj-r{color:var(--dsw-alias-label-tertiary)}.dsj-k{display:inline-flex;align-items:center;justify-content:center;flex:none;width:14px;height:14px;border:1px solid var(--dsw-alias-border-l3);border-radius:4px;color:transparent}.dsj-f[aria-checked="true"] .dsj-k{border-color:var(--a);background:var(--a);color:#fff}.dsj-t{left:50%;bottom:24px;transform:translateX(-50%);z-index:10000;max-width:calc(100vw - 32px);padding:6px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;pointer-events:none}@media (pointer:coarse){.dsj-b{min-height:36px}}`
+    const CSS = `.dsj-chip{display:inline}[data-composer-chip="reference"]{cursor:pointer}`
 
     const enc = encodeURIComponent
     const buildChatAddress = t => (t && typeof t === 'object' && typeof t.childSessionId === 'string'
@@ -145,48 +144,43 @@ window.__ModuleLoader__.load({
       return !(byId && Object.keys(byId).length > 0 && !byId[sid])
     }
 
-    function el(tag, props, ...kids) {
-      const n = document.createElement(tag)
-      for (const k in props) {
-        const v = props[k]
-        if (v == null) continue
-        if (k === 'on') n.addEventListener('click', v)
-        else if (k === 't') n.textContent = v
-        else if (k === 'c') n.className = v
-        else n.setAttribute(k, String(v))
-      }
-      for (const kid of kids) if (kid) n.append(kid)
-      return n
+    const DestIcon = ({ d, size = 14 }) => h('svg', {
+      width: size,
+      height: size,
+      viewBox: '0 0 16 16',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 1.35,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      'aria-hidden': true,
+    }, h('path', { d }))
+
+    let menuSeq = 0
+    let toastSeq = 0
+    let overlayState = { menu: null, toast: null }
+    const overlayListeners = new Set()
+    const overlayStore = {
+      getSnapshot: () => overlayState,
+      subscribe(fn) {
+        overlayListeners.add(fn)
+        return () => overlayListeners.delete(fn)
+      },
+    }
+    const setOverlay = patch => {
+      overlayState = { ...overlayState, ...patch }
+      for (const fn of overlayListeners) fn()
     }
 
-    function icon(d, s = 14) {
-      const mk = (t, a) => {
-        const n = document.createElementNS(SVG_NS, t)
-        for (const k in a) n.setAttribute(k, a[k])
-        return n
-      }
-      const svg = mk('svg', { width: s, height: s, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.35, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })
-      svg.appendChild(mk('path', { d }))
-      return svg
-    }
-
-    let toast = null
     const clearToast = () => {
-      if (!toast) return
-      G.clearTimeout?.(toast.t)
-      toast.el.remove()
-      toast = null
+      if (overlayState.toast !== null) setOverlay({ toast: null })
     }
 
     function notify(ctx, msg) {
       const menus = ctx?.get?.('contextMenus')
       if (menus?.notify) { menus.notify(msg, false); return }
-      const body = G.document?.body
-      if (!body) return
-      clearToast()
-      const n = el('div', { c: 'dsj-t', role: 'status', t: msg })
-      body.appendChild(n)
-      toast = { el: n, t: G.setTimeout?.(clearToast, 2600) }
+      if (!Toast) return
+      setOverlay({ toast: { id: ++toastSeq, text: msg } })
     }
 
     function openDestination(destId, sid, ctx, t) {
@@ -201,107 +195,36 @@ window.__ModuleLoader__.load({
       return true
     }
 
-    let activeMenu = null
     function closeMenu(restore) {
-      if (!activeMenu) return
-      const cur = activeMenu
-      activeMenu = null
-      cur.off()
+      const cur = overlayState.menu
+      if (!cur) return
+      setOverlay({ menu: null })
       if (restore && cur.anchor?.isConnected) (cur.anchor.querySelector?.('button,[tabindex]') ?? cur.anchor).focus?.()
     }
 
     function openMenu(sid, label, anchor, rect, ctx, t, storage = G.localStorage) {
-      closeMenu()
-      const doc = G.document
-      if (!doc?.body) return null
+      if (!Menu) return null
       const saved = readDefault(storage)
-      let rem = false
-      const btn = (p, ...kids) => el('button', { type: 'button', role: 'menuitem', ...p }, ...kids)
-
-      const items = DESTINATIONS.map(d => btn({
-        c: 'dsj-b',
-        'data-dest': d.id,
-        on: () => { if (rem) writeDefault(d.id, storage); closeMenu(); openDestination(d.id, sid, ctx, t) },
-      },
-      el('span', { c: 'dsj-i' }, icon(d.d)),
-      el('span', { c: 'dsj-l', t: t(d.id) }),
-      saved === d.id ? el('span', { c: 'dsj-d', t: t('badge') }) : null))
-
-      const toggle = btn({
-        c: 'dsj-b dsj-f',
-        role: 'menuitemcheckbox',
-        'aria-checked': 'false',
-        on: () => { rem = !rem; toggle.setAttribute('aria-checked', String(rem)) },
-      },
-      el('span', { c: 'dsj-k' }, icon('M3.5 8.5 6.5 11.5 12.5 5', 10)),
-      el('span', { c: 'dsj-l', t: t('remember') }))
-
-      const menu = el('div', { c: 'dsj-menu', role: 'menu', 'aria-label': t('menu') },
-        label ? el('div', { c: 'dsj-h', t: label, title: label }) : null,
-        ...items,
-        el('div', { c: 'dsj-s', role: 'separator' }),
-        toggle)
-
-      if (saved) {
-        const reset = btn({
-          c: 'dsj-b dsj-f dsj-r',
-          t: t('ask'),
-          on: () => {
-            clearDefault(storage)
-            for (const b of menu.querySelectorAll('.dsj-d')) b.remove()
-            reset.remove()
-            items[0]?.focus?.()
-          },
-        })
-        menu.appendChild(reset)
+      const anchorRef = anchor ? { current: anchor } : undefined
+      const anchorPoint = anchor ? undefined : {
+        x: rect?.left ?? 16,
+        y: rect?.bottom ?? 16,
       }
-
-      menu.style.visibility = 'hidden'
-      doc.body.appendChild(menu)
-      const win = G.window
-      const box = rect ?? anchor?.getBoundingClientRect?.() ?? { left: 16, top: 16, bottom: 16 }
-      const vw = win?.innerWidth || 1024
-      const vh = win?.innerHeight || 768
-      const w = menu.offsetWidth || 210
-      const mh = menu.offsetHeight || 168
-      menu.style.left = `${Math.max(8, Math.min(box.left, vw - w - 8))}px`
-      menu.style.top = `${box.bottom + 6 + mh <= vh - 8 ? box.bottom + 6 : box.top - 6 - mh >= 8 ? box.top - 6 - mh : Math.max(8, vh - mh - 8)}px`
-      menu.style.visibility = ''
-
-      const onOut = e => { if (!menu.contains(e.target)) closeMenu() }
-      const onRes = () => closeMenu()
-      const onKey = e => {
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(true); return }
-        if (e.key === 'Tab') { closeMenu(); return }
-        const list = [...menu.querySelectorAll('[role^="menuitem"]')]
-        if (!list.length) return
-        const i = list.indexOf(doc.activeElement)
-        const k = e.key
-        const n = k === 'ArrowDown' ? (i + 1 + list.length) % list.length
-          : k === 'ArrowUp' ? (i - 1 + list.length) % list.length
-            : k === 'Home' ? 0
-              : k === 'End' ? list.length - 1 : -1
-        if (n >= 0) { e.preventDefault(); list[n]?.focus?.() }
-      }
-
-      const evts = [
-        ['pointerdown', onOut, true],
-        ['keydown', onKey, false],
-        ['scroll', onOut, { capture: true, passive: true }],
-        ['resize', onRes, { passive: true }],
-      ]
-      for (const [ev, fn, opt] of evts) win?.addEventListener?.(ev, fn, opt)
-
-      activeMenu = {
-        el: menu,
+      const next = {
+        id: ++menuSeq,
+        sid,
+        label,
         anchor,
-        off() {
-          for (const [ev, fn, opt] of evts) win?.removeEventListener?.(ev, fn, opt?.capture ?? opt)
-          menu.remove()
-        },
+        anchorRef,
+        anchorPoint,
+        ctx,
+        t,
+        storage,
+        saved,
+        remember: false,
       }
-      ;(items.find(b => b.dataset.dest === saved) ?? items[0])?.focus?.()
-      return menu
+      setOverlay({ menu: next })
+      return next
     }
 
     return {
@@ -314,11 +237,13 @@ window.__ModuleLoader__.load({
         const ensureStyles = () => {
           const head = G.document?.head
           if (styleEl || !head) return
-          styleEl = el('style', { 'data-plugin': 'dsh-session-jump', t: CSS })
+          styleEl = G.document.createElement('style')
+          styleEl.setAttribute('data-plugin', 'dsh-session-jump')
+          styleEl.textContent = CSS
           head.appendChild(styleEl)
         }
         ensureStyles()
-        ctx.effect(() => () => { closeMenu(); clearToast(); styleEl?.remove(); styleEl = null }, 'session-jump: cleanup')
+        ctx.effect(() => () => { closeMenu(); clearToast(); overlayListeners.clear(); styleEl?.remove(); styleEl = null }, 'session-jump: cleanup')
 
         const activate = (sid, label, anchor, force, t) => {
           if (!sid || !sessionExists(sid, ctx.sessions)) { notify(ctx, t('notFound')); return false }
@@ -364,6 +289,77 @@ window.__ModuleLoader__.load({
           priority: 50,
           locale: NS,
         }, SessionJumpChip))
+
+        if ((Menu || Toast) && typeof React.useSyncExternalStore === 'function') {
+          function SessionJumpOverlay() {
+            const view = React.useSyncExternalStore(overlayStore.subscribe, overlayStore.getSnapshot)
+            const menu = view.menu
+            const toast = view.toast
+            const onSelect = id => {
+              if (!menu) return
+              if (id === 'toggle:remember') {
+                setOverlay({ menu: { ...menu, remember: !menu.remember } })
+                return
+              }
+              if (id === 'action:ask') {
+                clearDefault(menu.storage)
+                setOverlay({ menu: { ...menu, saved: null } })
+                return
+              }
+              if (id.startsWith('dest:')) {
+                const destId = id.slice(5)
+                if (menu.remember) writeDefault(destId, menu.storage)
+                closeMenu(false)
+                openDestination(destId, menu.sid, menu.ctx, menu.t)
+              }
+            }
+            const items = menu ? [
+              ...(menu.label ? [{ type: 'label', id: 'header', text: menu.label }] : []),
+              ...DESTINATIONS.map(d => ({
+                id: `dest:${d.id}`,
+                icon: h(DestIcon, { d: d.d }),
+                label: menu.saved === d.id ? `${menu.t(d.id)} · ${menu.t('badge')}` : menu.t(d.id),
+              })),
+            ] : []
+            const footer = menu ? [
+              { id: 'toggle:remember', label: menu.t('remember') },
+              ...(menu.saved ? [{ id: 'action:ask', label: menu.t('ask') }] : []),
+            ] : []
+            const selectedIds = menu ? [
+              ...(menu.saved ? [`dest:${menu.saved}`] : []),
+              ...(menu.remember ? ['toggle:remember'] : []),
+            ] : []
+            const menuProps = menu ? {
+              key: menu.id,
+              open: true,
+              portal: true,
+              autoFocus: true,
+              contextual: true,
+              dense: true,
+              ...(menu.anchorRef ? { anchorRef: menu.anchorRef } : { anchor: null, anchorPoint: menu.anchorPoint }),
+              returnFocus: () => (menu.anchor?.isConnected ? (menu.anchor.querySelector?.('button,[tabindex]') ?? menu.anchor) : null),
+              items,
+              footer,
+              selectedIds,
+              onSelect,
+              onClose: () => closeMenu(false),
+            } : null
+            return h(React.Fragment, null,
+              menu && Menu ? h(Menu, menuProps) : null,
+              toast && Toast ? h(Toast, {
+                key: toast.id,
+                text: toast.text,
+                holdMs: 2600,
+                onDone: clearToast,
+              }) : null)
+          }
+          ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+            name: 'shell.overlay',
+            id: 'session-jump-overlay',
+            order: 1030,
+            locale: NS,
+          }, SessionJumpOverlay))
+        }
 
         let lastChip = null
         let lastMod = false

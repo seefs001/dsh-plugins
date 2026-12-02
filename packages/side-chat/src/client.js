@@ -2,6 +2,8 @@ window.__ModuleLoader__.load({
   id: 'dsh-side-chat',
   factory(require) {
     const React = require('react')
+    let prim = {}
+    try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const h = React.createElement
     const KIND = 'side-chat'
     const BODY = 'dsh-side-chat/conversation'
@@ -88,7 +90,8 @@ window.__ModuleLoader__.load({
 .sc-page{container-type:inline-size;box-sizing:border-box;display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;
   background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 :where(.sc-page,.sc-btw) *,:where(.sc-page,.sc-btw) *::before,:where(.sc-page,.sc-btw) *::after{box-sizing:border-box}
-:where(.sc-page,.sc-btw) :is(h3,p,ul,ol,blockquote,pre){margin:0;padding:0}
+:where(.sc-page) :is(h3,p,ul,ol,blockquote,pre){margin:0;padding:0}
+.sc-btw-empty,.sc-btw-q-quote{margin:0;padding:0}
 .sc-page ul{list-style:none}
 .sc-ellipsis{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 
@@ -96,20 +99,13 @@ window.__ModuleLoader__.load({
 .sc-bar-title{flex:1;display:flex;align-items:center;gap:6px;min-width:0;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
 .sc-bar-actions{flex:none;display:flex;align-items:center;gap:4px}
 
-.sc-btn,.sc-icon-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:26px;padding:0 9px;border:0;border-radius:var(--dsw-radius-sm,8px);
+.sc-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:26px;padding:0 9px;border:0;border-radius:var(--dsw-radius-sm,8px);
   background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;white-space:nowrap;cursor:pointer}
-.sc-btn svg,.sc-icon-btn svg{flex:none}
-.sc-btn[data-variant=outline]{box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary)}
-.sc-btn[data-variant=primary]{height:28px;padding:0 12px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-button-primary-fill);
-  color:var(--dsw-alias-label-primary-foreground);font-weight:500}
-.sc-btn[data-variant=danger]{height:26px;padding:0 10px;border-radius:999px;corner-shape:round;box-shadow:inset 0 0 0 .5px var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}
-.sc-icon-btn{width:26px;padding:0;color:var(--dsw-alias-label-tertiary)}
+.sc-btn-danger.sc-btn-danger{box-shadow:inset 0 0 0 .5px var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}
+.sc-icon-btn.sc-icon-btn{flex:none;width:26px;height:26px;padding:0;color:var(--dsw-alias-label-tertiary)}
 @media (hover:hover){
-  .sc-btn:hover:not(:disabled),.sc-icon-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-  .sc-btn[data-variant=primary]:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover);color:var(--dsw-alias-label-primary-foreground)}
-  .sc-icon-btn[data-danger]:hover:not(:disabled){color:var(--dsw-alias-state-error-primary)}
+  .sc-icon-btn.sc-icon-btn[data-danger]:hover:not(:disabled){color:var(--dsw-alias-state-error-primary)}
 }
-.sc-btn:disabled,.sc-icon-btn:disabled{opacity:.4;cursor:default}
 
 .sc-notice{flex:none;display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);
   background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
@@ -143,7 +139,7 @@ window.__ModuleLoader__.load({
 .sc-compose-left{display:flex;align-items:center;gap:6px;min-width:0}
 .sc-hint{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 @media (hover:none),(pointer:coarse){.sc-hint{display:none}}
-@media (pointer:coarse){.sc-compose textarea{font-size:16px}.sc-btw-input{font-size:16px}.sc-icon-btn{width:32px;height:32px}.sc-btn{min-height:32px}.sc-trigger{min-height:28px}}
+@media (pointer:coarse){.sc-compose textarea{font-size:16px}.sc-btw-input{font-size:16px}.sc-icon-btn.sc-icon-btn{width:32px;height:32px}.sc-trigger{min-height:28px}}
 
 .sc-rows{display:flex;flex-direction:column;gap:2px}
 .sc-row{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);
@@ -188,26 +184,16 @@ window.__ModuleLoader__.load({
 .sc-btw-q-quote{margin-bottom:4px;padding-left:8px;border-left:2px solid var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:17px}
 .sc-btw-a{display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 .sc-btw-reason{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
-.sc-btw-reason summary{cursor:pointer;user-select:none;list-style:none;display:inline-flex;align-items:center;gap:4px}
-.sc-btw-reason summary::-webkit-details-marker{display:none}
+.sc-btw-reason-toggle{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .sc-btw-reason-body{margin-top:4px;padding:6px 8px;border-left:2px solid var(--dsw-alias-border-l2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:140px;overflow:auto}
-.sc-btw-md{display:flex;flex-direction:column;gap:6px;min-width:0;overflow-wrap:anywhere}
-.sc-btw-md p{white-space:pre-wrap}
-.sc-btw-md ul,.sc-btw-md ol{padding-left:18px;display:flex;flex-direction:column;gap:3px}
-.sc-btw-md blockquote{padding-left:10px;border-left:2px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}
-.sc-btw-md h4{margin:2px 0 0;font-size:13px;font-weight:600;line-height:19px}
-.sc-btw-md code{padding:1px 4px;border-radius:4px;background:var(--dsw-alias-markdown-code-block,color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent));
-  font-family:var(--dsw-font-family-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px}
-.sc-btw-md pre{padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--dsw-alias-border-l1);
-  background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-bg-base));overflow-x:auto}
-.sc-btw-md pre code{padding:0;background:transparent;font-size:12px;line-height:18px;white-space:pre}
-.sc-btw-md a{color:var(--dsw-alias-state-business-primary);text-decoration:underline;text-underline-offset:2px}
+.sc-btw-md{min-width:0;overflow-wrap:anywhere}
+.sc-btw-md-fallback{white-space:pre-wrap}
 .sc-btw-blocked{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:var(--dsw-radius-sm,8px);
   background:color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .sc-btw-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px}
 .sc-btw-stat{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .sc-btw-turn-actions{display:inline-flex;align-items:center;gap:2px}
-.sc-btw-mini{height:22px;padding:0 7px;font-size:11px;line-height:16px}
+.sc-btw-mini.sc-btw-mini{height:22px;padding:0 7px;font-size:11px;line-height:16px}
 
 .sc-btw-form{display:flex;flex-direction:column;gap:6px;padding:8px 10px 9px;border-top:.5px solid var(--dsw-alias-border-l1);
   background:color-mix(in srgb,var(--dsw-alias-bg-base) 45%,transparent)}
@@ -242,30 +228,56 @@ window.__ModuleLoader__.load({
     const BtwIcon = ({ size = 14, className }) => svg(size, [
       h('path', { key: 'a', d: 'M9.2 1.8 3.6 8.6h4.1l-.9 5.6 5.6-6.8H8.3l.9-5.6Z' }),
     ], { className })
-    const BackIcon = () => svg(14, [h('path', { key: 'p', d: 'M10 3.5 5.5 8 10 12.5' })])
-    const ChevronIcon = ({ className }) => svg(12, [h('path', { key: 'p', d: 'M6 3.5 10.5 8 6 12.5' })], { className })
-    const CloseIcon = () => svg(12, [h('path', { key: 'p', d: 'M4 4l8 8M12 4l-8 8' })])
-    const MentionIcon = () => svg(14, [
-      h('path', { key: 'a', d: 'M6.5 9.5 3.25 6.25 6.5 3' }),
-      h('path', { key: 'b', d: 'M3.5 6.25H10a3 3 0 0 1 0 6H8' }),
-    ])
-    const ArchiveIcon = () => svg(14, [
-      h('rect', { key: 'a', x: 2, y: 2.5, width: 12, height: 3, rx: 1 }),
-      h('path', { key: 'b', d: 'M3.25 5.5v6.75a1.25 1.25 0 0 0 1.25 1.25h7a1.25 1.25 0 0 0 1.25-1.25V5.5' }),
-      h('path', { key: 'c', d: 'M6.5 8.5h3' }),
-    ])
-    const CopyIcon = () => svg(12, [
-      h('rect', { key: 'a', x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.5 }),
-      h('path', { key: 'b', d: 'M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5' }),
-    ])
-    const SyncIcon = () => svg(12, [
-      h('path', { key: 'a', d: 'M13 8a5 5 0 0 1-8.5 3.5L3 10' }),
-      h('path', { key: 'b', d: 'M3 8a5 5 0 0 1 8.5-3.5L13 6' }),
-      h('path', { key: 'c', d: 'M13 3.5V6h-2.5' }),
-    ])
-    const TrashIcon = () => svg(12, [
-      h('path', { key: 'a', d: 'M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8' }),
-    ])
+    const Glyph = ({ Comp, fallback, size = 14, className }) => (Comp
+      ? h(Comp, { size, className, 'aria-hidden': true })
+      : h('span', { className, 'aria-hidden': true }, fallback))
+    const BackIcon = () => h(Glyph, { Comp: prim.IconChevronLeftOutlineRegular, fallback: '‹', size: 14 })
+    const ChevronIcon = ({ className }) => h(Glyph, { Comp: prim.IconChevronRightOutlineRegular, fallback: '›', size: 12, className })
+    const CloseIcon = () => h(Glyph, { Comp: prim.IconCloseOutlineRegular, fallback: '×', size: 14 })
+    const MentionIcon = () => h(Glyph, { Comp: prim.IconRightUpOutlineRegular, fallback: '↗', size: 14 })
+    const ArchiveIcon = () => h(Glyph, { Comp: prim.IconArchiveOutlineRegular, fallback: '▢', size: 14 })
+    const CopyIcon = () => h(Glyph, { Comp: prim.IconCopyOutlineRegular, fallback: '⧉', size: 13 })
+    const CheckIcon = () => h(Glyph, { Comp: prim.IconCheckOutlineRegular, fallback: '✓', size: 13 })
+    const SyncIcon = () => h(Glyph, { Comp: prim.IconRefreshOutlineRegular, fallback: '↻', size: 13 })
+    const TrashIcon = () => h(Glyph, { Comp: prim.IconTrashOutlineRegular, fallback: '⌫', size: 14 })
+    const SendIcon = () => h(Glyph, { Comp: prim.IconSendOutlineRegular, fallback: '↵', size: 13 })
+    const StopIcon = () => h(Glyph, { Comp: prim.IconPauseOutlineRegular, fallback: '■', size: 13 })
+    const ThinkIcon = () => h(Glyph, { Comp: prim.IconThinkOutlineRegular, fallback: '·', size: 14 })
+
+    const withTip = (label, el, side = 'top') => (
+      prim.Tooltip && label && React.isValidElement(el)
+        ? h(prim.Tooltip, { label, side, portal: true }, el)
+        : el
+    )
+    const actionBtn = ({ variant = 'ghost', size = 'sm', icon, className, tip, side, ...rest }, ...children) => {
+      const ButtonComp = prim.Button
+      const buttonEl = ButtonComp
+        ? h(ButtonComp, {
+          variant,
+          size,
+          icon,
+          className,
+          title: !prim.Tooltip && tip ? tip : undefined,
+          ...rest,
+        }, ...children)
+        : h('button', {
+          type: rest.type ?? 'button',
+          className: ['sc-btn', className].filter(Boolean).join(' '),
+          title: tip,
+          ...rest,
+        }, icon, ...children)
+      return tip ? withTip(tip, buttonEl, side) : buttonEl
+    }
+    const iconBtn = ({ label, icon, className, side, ...rest }) => actionBtn({
+      variant: 'ghost',
+      size: 'sm',
+      icon,
+      className: ['sc-icon-btn', className].filter(Boolean).join(' '),
+      'aria-label': label,
+      tip: label,
+      side,
+      ...rest,
+    })
 
     const encodeId = id => btoa(Array.from(new TextEncoder().encode(JSON.stringify(id)), byte => String.fromCharCode(byte)).join(''))
       .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
@@ -304,89 +316,37 @@ window.__ModuleLoader__.load({
       return String(Math.round(n))
     }
 
-    function renderInline(text, keyPrefix) {
-      const nodes = []
-      const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/g
-      let last = 0
-      let idx = 0
-      for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
-        if (match.index > last) nodes.push(text.slice(last, match.index))
-        const token = match[0]
-        const key = `${keyPrefix}-${idx++}`
-        if (token.startsWith('`')) {
-          nodes.push(h('code', { key }, token.slice(1, -1)))
-        } else if (token.startsWith('**')) {
-          nodes.push(h('strong', { key }, token.slice(2, -2)))
-        } else if (token.startsWith('*')) {
-          nodes.push(h('em', { key }, token.slice(1, -1)))
-        } else {
-          nodes.push(h('a', { key, href: match[3], target: '_blank', rel: 'noreferrer noopener' }, match[2]))
-        }
-        last = pattern.lastIndex
+    function renderMarkdown(source, streaming = false) {
+      const text = String(source ?? '')
+      const MarkdownText = prim.MarkdownText
+      if (MarkdownText) {
+        return h('div', { className: 'sc-btw-md' }, h(MarkdownText, { text, streaming, variant: 'compact' }))
       }
-      if (last < text.length) nodes.push(text.slice(last))
-      return nodes
+      return h('div', { className: 'sc-btw-md sc-btw-md-fallback' }, text)
     }
 
-    function renderMarkdown(source) {
-      const blocks = []
-      const parts = String(source ?? '').split(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g)
-      let key = 0
-      for (let i = 0; i < parts.length; i += 3) {
-        const plain = parts[i] ?? ''
-        const lines = plain.split('\n')
-        let listType = null
-        let listItems = []
-        let para = []
-        const flushPara = () => {
-          if (para.length === 0) return
-          const joined = para.join('\n').trim()
-          para = []
-          if (!joined) return
-          if (/^#{1,6}\s+/.test(joined) && !joined.includes('\n')) {
-            blocks.push(h('h4', { key: `h-${key++}` }, ...renderInline(joined.replace(/^#{1,6}\s+/, ''), `hi-${key}`)))
-          } else if (joined.split('\n').every(line => line.startsWith('>'))) {
-            const stripped = joined.split('\n').map(line => line.replace(/^>\s?/, '')).join('\n')
-            blocks.push(h('blockquote', { key: `q-${key++}` }, ...renderInline(stripped, `qi-${key}`)))
-          } else {
-            blocks.push(h('p', { key: `p-${key++}` }, ...renderInline(joined, `pi-${key}`)))
-          }
-        }
-        const flushList = () => {
-          if (!listType || listItems.length === 0) return
-          blocks.push(h(listType, { key: `l-${key++}` }, listItems.map((item, j) => h('li', { key: j }, ...renderInline(item, `li-${key}-${j}`)))))
-          listType = null
-          listItems = []
-        }
-        for (const line of lines) {
-          const ul = /^\s*[-*+]\s+(.+)$/.exec(line)
-          const ol = /^\s*\d+\.\s+(.+)$/.exec(line)
-          if (ul) {
-            flushPara()
-            if (listType && listType !== 'ul') flushList()
-            listType = 'ul'
-            listItems.push(ul[1])
-          } else if (ol) {
-            flushPara()
-            if (listType && listType !== 'ol') flushList()
-            listType = 'ol'
-            listItems.push(ol[1])
-          } else if (!line.trim()) {
-            flushList()
-            flushPara()
-          } else {
-            flushList()
-            para.push(line)
-          }
-        }
-        flushList()
-        flushPara()
-        if (i + 2 < parts.length) {
-          const code = (parts[i + 2] ?? '').replace(/\n$/, '')
-          blocks.push(h('pre', { key: `c-${key++}` }, h('code', null, code)))
-        }
+    function ReasoningBlock({ title, text, streaming = false, hasReply = false }) {
+      const [manual, setManual] = React.useState(null)
+      const open = manual ?? (streaming && !hasReply)
+      const toggle = React.useCallback(() => {
+        setManual(prev => !(prev ?? (streaming && !hasReply)))
+      }, [streaming, hasReply])
+      const DisclosureRow = prim.DisclosureRow
+      if (DisclosureRow) {
+        return h(DisclosureRow, {
+          className: 'sc-btw-reason',
+          icon: h(ThinkIcon),
+          title,
+          open,
+          running: streaming && !hasReply,
+          expandable: true,
+          expandOnRowClick: true,
+          onToggle: toggle,
+        }, h('div', { className: 'sc-btw-reason-body' }, text))
       }
-      return h('div', { className: 'sc-btw-md' }, ...blocks)
+      return h('div', { className: 'sc-btw-reason' },
+        h('button', { type: 'button', className: 'sc-btw-reason-toggle', 'aria-expanded': open, onClick: toggle }, title),
+        open && h('div', { className: 'sc-btw-reason-body' }, text))
     }
 
     async function syncForkModel(parentId, childId) {
@@ -790,12 +750,12 @@ window.__ModuleLoader__.load({
           const label = count > 0 ? t('title') : t('newChat')
           const btwCount = btwState.turns.length
           return h('span', { className: 'sc-anchor', 'data-side-chat': '' },
-            h('button', {
+            withTip(t('btwTitle'), h('button', {
               type: 'button',
               className: 'sc-trigger',
               'data-active': btwState.open ? '' : undefined,
               'data-compact': btwCount > 0 || btwState.open ? undefined : '',
-              title: t('btwTitle'),
+              title: prim.Tooltip ? undefined : t('btwTitle'),
               'aria-label': t('btwTitle'),
               'aria-expanded': btwState.open,
               onClick: () => btw.toggle(sessionId),
@@ -803,19 +763,19 @@ window.__ModuleLoader__.load({
             h(BtwIcon, { size: 14 }),
             h('span', { className: 'sc-label' }, t('btwLabel')),
             btwCount > 0 && h('span', { className: 'sc-count' }, btwCount),
-            btwState.streaming && h('span', { className: 'sc-dot', 'aria-hidden': true })),
-            h('button', {
+            btwState.streaming && h('span', { className: 'sc-dot', 'aria-hidden': true }))),
+            withTip(label, h('button', {
               type: 'button',
               className: 'sc-trigger',
               'data-compact': count > 0 ? undefined : '',
-              title: label,
+              title: prim.Tooltip ? undefined : label,
               'aria-label': label,
               onClick: () => open({}),
             },
             h(SideChatIcon, { size: 14 }),
             count > 0 && h('span', { className: 'sc-label' }, t('title')),
             count > 0 && h('span', { className: 'sc-count' }, count),
-            running && h('span', { className: 'sc-dot', 'aria-hidden': true })))
+            running && h('span', { className: 'sc-dot', 'aria-hidden': true }))))
         }
 
         function TabTitle({ t }) {
@@ -955,36 +915,33 @@ window.__ModuleLoader__.load({
                 latestStat?.badge && h('span', { className: 'sc-btw-pill', 'data-tone': 'cached', title: latestStat.detail }, latestStat.badge),
                 state.mainAdvanced && !state.syncNext && h('span', { className: 'sc-btw-pill', 'data-tone': 'warn', 'data-hide-narrow': '' }, t('btwMainUpdated'))),
               h('div', { className: 'sc-btw-actions' },
-                state.turns.length > 0 && state.mainAdvanced && h('button', {
-                  type: 'button',
-                  className: 'sc-btn sc-btw-mini',
-                  'data-variant': state.syncNext ? 'outline' : undefined,
+                state.turns.length > 0 && state.mainAdvanced && actionBtn({
+                  variant: state.syncNext ? 'outline' : 'ghost',
+                  className: 'sc-btw-mini',
+                  icon: h(SyncIcon),
                   disabled: state.streaming,
+                  tip: t(state.syncNext ? 'btwSyncPending' : 'btwSync'),
                   onClick: () => btw.patch(sessionId, prev => ({ ...prev, syncNext: !prev.syncNext })),
-                }, h(SyncIcon), h('span', { className: 'sc-btw-btn-label' }, t(state.syncNext ? 'btwSyncPending' : 'btwSync'))),
-                state.turns.length > 0 && h('button', {
-                  type: 'button',
-                  className: 'sc-btn sc-btw-mini',
-                  'data-variant': 'outline',
+                }, h('span', { className: 'sc-btw-btn-label' }, t(state.syncNext ? 'btwSyncPending' : 'btwSync'))),
+                state.turns.length > 0 && actionBtn({
+                  variant: 'outline',
+                  className: 'sc-btw-mini',
+                  icon: h(SideChatIcon, { size: 12 }),
                   disabled: state.streaming,
-                  title: t('btwPromote'),
+                  tip: t('btwPromote'),
                   onClick: promoteToSideChat,
-                }, h(SideChatIcon, { size: 12 }), h('span', { className: 'sc-btw-btn-label' }, t('btwPromote'))),
-                state.turns.length > 0 && h('button', {
-                  type: 'button',
-                  className: 'sc-icon-btn',
+                }, h('span', { className: 'sc-btw-btn-label' }, t('btwPromote'))),
+                state.turns.length > 0 && iconBtn({
+                  label: t('btwClear'),
+                  icon: h(TrashIcon),
                   disabled: state.streaming,
-                  title: t('btwClear'),
-                  'aria-label': t('btwClear'),
                   onClick: () => void btw.reset(sessionId),
-                }, h(TrashIcon)),
-                h('button', {
-                  type: 'button',
-                  className: 'sc-icon-btn',
-                  title: t('btwClose'),
-                  'aria-label': t('btwClose'),
+                }),
+                iconBtn({
+                  label: t('btwClose'),
+                  icon: h(CloseIcon),
                   onClick: () => btw.close(sessionId),
-                }, h(CloseIcon)))),
+                }))),
             h('div', { className: 'sc-btw-body', ref: bodyRef },
               state.turns.length === 0 && !state.streaming && h('p', { className: 'sc-btw-empty' }, t('btwIntro')),
               state.turns.map(turn => {
@@ -994,46 +951,54 @@ window.__ModuleLoader__.load({
                     turn.quote && h('div', { className: 'sc-btw-q-quote' }, turn.quote),
                     turn.question),
                   h('div', { className: 'sc-btw-a' },
-                    turn.reasoning && h('details', { className: 'sc-btw-reason' },
-                      h('summary', null, t('btwThinking')),
-                      h('div', { className: 'sc-btw-reason-body' }, turn.reasoning)),
-                    turn.reply && renderMarkdown(turn.reply),
+                    turn.reasoning && h(ReasoningBlock, { title: t('btwThinking'), text: turn.reasoning }),
+                    turn.reply && renderMarkdown(turn.reply, false),
                     turn.toolBlocked && h('div', { className: 'sc-btw-blocked' },
                       h('span', null, t('btwToolBlocked')),
-                      h('button', {
-                        type: 'button', className: 'sc-btn sc-btw-mini', 'data-variant': 'outline', onClick: promoteToSideChat,
-                      }, t('btwPromote'))),
+                      actionBtn({ variant: 'outline', className: 'sc-btw-mini', onClick: promoteToSideChat }, t('btwPromote'))),
                     h('div', { className: 'sc-btw-foot' },
                       h('span', { className: 'sc-btw-stat' }, stat ? (stat.badge ? `${stat.badge} · ${stat.detail}` : stat.detail) : ''),
                       turn.reply && h('span', { className: 'sc-btw-turn-actions' },
-                        h('button', {
-                          type: 'button', className: 'sc-btn sc-btw-mini', onClick: () => void copyReply(turn),
-                        }, h(CopyIcon), h('span', null, t(copiedId === turn.id ? 'btwCopied' : 'btwCopy'))),
-                        inputActions && h('button', {
-                          type: 'button', className: 'sc-btn sc-btw-mini', onClick: () => quoteToMainDraft(turn),
-                        }, h(MentionIcon), h('span', null, t('btwInsertDraft')))))))
+                        actionBtn({
+                          variant: 'ghost',
+                          className: 'sc-btw-mini',
+                          icon: copiedId === turn.id ? h(CheckIcon) : h(CopyIcon),
+                          tip: t(copiedId === turn.id ? 'btwCopied' : 'btwCopy'),
+                          onClick: () => void copyReply(turn),
+                        }, h('span', null, t(copiedId === turn.id ? 'btwCopied' : 'btwCopy'))),
+                        inputActions && actionBtn({
+                          variant: 'ghost',
+                          className: 'sc-btw-mini',
+                          icon: h(MentionIcon),
+                          tip: t('btwInsertDraft'),
+                          onClick: () => quoteToMainDraft(turn),
+                        }, h('span', null, t('btwInsertDraft')))))))
               }),
               state.streaming && h('div', { className: 'sc-btw-turn' },
                 h('div', { className: 'sc-btw-q' },
                   state.streamQuote && h('div', { className: 'sc-btw-q-quote' }, state.streamQuote),
                   state.streamQuestion),
                 h('div', { className: 'sc-btw-a' },
-                  state.streamReasoning && h('details', { className: 'sc-btw-reason', open: !state.streamText },
-                    h('summary', null, t('btwThinking')),
-                    h('div', { className: 'sc-btw-reason-body' }, state.streamReasoning)),
+                  state.streamReasoning && h(ReasoningBlock, {
+                    title: t('btwThinking'),
+                    text: state.streamReasoning,
+                    streaming: true,
+                    hasReply: Boolean(state.streamText),
+                  }),
                   state.streamText
-                    ? renderMarkdown(state.streamText)
+                    ? renderMarkdown(state.streamText, true)
                     : h('span', { className: 'sc-btw-empty' }, t('btwStreaming'))))),
             state.notice && h('div', { className: 'sc-notice', 'data-tone': 'info', role: 'status' }, h('span', null, state.notice)),
             state.error && h('div', { className: 'sc-btw-err', role: 'alert' }, state.error),
             h('form', { className: 'sc-btw-form', onSubmit },
               state.quote && h('div', { className: 'sc-quote sc-btw-quote' },
                 h('blockquote', { className: 'sc-quote-text' }, state.quote),
-                h('button', {
-                  type: 'button', className: 'sc-icon-btn', disabled: state.streaming,
-                  'aria-label': t('removeQuote'), title: t('removeQuote'),
+                iconBtn({
+                  label: t('removeQuote'),
+                  icon: h(CloseIcon),
+                  disabled: state.streaming,
                   onClick: () => btw.patch(sessionId, { quote: '' }),
-                }, h(CloseIcon))),
+                })),
               h('div', { className: 'sc-btw-row' },
                 h('textarea', {
                   ref: inputRef,
@@ -1047,12 +1012,16 @@ window.__ModuleLoader__.load({
                   onChange: event => btw.patch(sessionId, { draft: event.target.value }),
                 }),
                 state.streaming
-                  ? h('button', {
-                    type: 'button', className: 'sc-btn', 'data-variant': 'danger',
+                  ? actionBtn({
+                    variant: 'outline',
+                    className: 'sc-btn-danger',
+                    icon: h(StopIcon),
                     onClick: () => btw.stop(sessionId),
                   }, t('btwStop'))
-                  : h('button', {
-                    type: 'submit', className: 'sc-btn', 'data-variant': 'primary',
+                  : actionBtn({
+                    type: 'submit',
+                    variant: 'primary',
+                    icon: h(SendIcon),
                     disabled: !state.draft.trim(),
                   }, t('btwSend')))))
         }
@@ -1086,7 +1055,7 @@ window.__ModuleLoader__.load({
           if (error) {
             return h('div', { className: 'sc-state', role: 'alert' },
               h('p', { className: 'sc-state-error' }, error),
-              h('button', { type: 'button', className: 'sc-btn', 'data-variant': 'outline', onClick: retry }, t('retry')))
+              actionBtn({ variant: 'outline', onClick: retry }, t('retry')))
           }
           if (!reference) return h('div', { className: 'sc-state', role: 'status' }, t('loading'))
           return h(SessionProvider, { session: reference }, renderSlot(BODY, {}))
@@ -1258,30 +1227,41 @@ window.__ModuleLoader__.load({
             className: 'sc-notice', 'data-tone': notice.tone, role: notice.tone === 'error' ? 'alert' : 'status',
           },
           h('span', null, notice.text),
-          notice.undoId && h('button', {
-            type: 'button', className: 'sc-btn', disabled: busy, onClick: () => restoreArchived(notice.undoId),
-          }, t('undo')),
-          notice.tone === 'error' && h('button', {
-            type: 'button', className: 'sc-icon-btn', 'aria-label': t('dismiss'), onClick: () => setNotice(null),
-          }, h(CloseIcon)))
+          notice.undoId && actionBtn({ variant: 'ghost', disabled: busy, onClick: () => restoreArchived(notice.undoId) }, t('undo')),
+          notice.tone === 'error' && iconBtn({ label: t('dismiss'), icon: h(CloseIcon), onClick: () => setNotice(null) }))
 
           return h('section', { className: 'sc-page', 'aria-label': t('title') },
             id && h('div', { className: 'sc-bar' },
-              h('button', {
-                type: 'button', className: 'sc-btn', disabled: busy, 'aria-label': t('back'), title: t('back'),
+              actionBtn({
+                variant: 'ghost',
+                icon: h(BackIcon),
+                disabled: busy,
+                'aria-label': t('back'),
+                tip: t('back'),
+                side: 'bottom',
                 onClick: () => show(null),
-              }, h(BackIcon), h('span', null, t('backShort'))),
+              }, h('span', null, t('backShort'))),
               h('div', { className: 'sc-bar-title', title: label(id) },
                 active?.running && h('span', { className: 'sc-dot', 'aria-hidden': true }),
                 h('span', { className: 'sc-ellipsis' }, label(id))),
               h('div', { className: 'sc-bar-actions' },
-                h('button', {
-                  type: 'button', className: 'sc-btn', 'data-variant': 'outline', disabled: busy, 'aria-label': t('bring'), title: t('bring'), onClick: bring,
-                }, h(MentionIcon), h('span', { className: 'sc-bring-text' }, t('bring'))),
-                h('button', {
-                  type: 'button', className: 'sc-icon-btn', 'data-danger': '', disabled: busy || active?.running,
-                  'aria-label': t('archive'), title: t('archive'), onClick: archive,
-                }, h(ArchiveIcon)))),
+                actionBtn({
+                  variant: 'outline',
+                  icon: h(MentionIcon),
+                  disabled: busy,
+                  'aria-label': t('bring'),
+                  tip: t('bring'),
+                  side: 'bottom',
+                  onClick: bring,
+                }, h('span', { className: 'sc-bring-text' }, t('bring'))),
+                iconBtn({
+                  label: t('archive'),
+                  icon: h(ArchiveIcon),
+                  'data-danger': '',
+                  disabled: busy || active?.running,
+                  side: 'bottom',
+                  onClick: archive,
+                }))),
             noticeBar,
             id ? h('div', { className: 'sc-body' }, h(Thread, { key: id, id, SessionProvider, renderSlot, t }))
               : h('div', { className: 'sc-list' },
@@ -1291,10 +1271,12 @@ window.__ModuleLoader__.load({
                   h('form', { className: 'sc-compose', onSubmit: start },
                     quote && h('div', { className: 'sc-quote' },
                       h('blockquote', { className: 'sc-quote-text' }, quote),
-                      h('button', {
-                        type: 'button', className: 'sc-icon-btn', disabled: busy, 'aria-label': t('removeQuote'),
-                        title: t('removeQuote'), onClick: () => setQuote(''),
-                      }, h(CloseIcon))),
+                      iconBtn({
+                        label: t('removeQuote'),
+                        icon: h(CloseIcon),
+                        disabled: busy,
+                        onClick: () => setQuote(''),
+                      })),
                     h('textarea', {
                       ref: inputRef, 'aria-label': t('question'), placeholder: t('question'),
                       value: question, disabled: busy, onKeyDown,
@@ -1302,9 +1284,8 @@ window.__ModuleLoader__.load({
                     }),
                     h('div', { className: 'sc-compose-foot' },
                       h('div', { className: 'sc-compose-left' },
-                        !quote && h('button', {
-                          type: 'button',
-                          className: 'sc-btn',
+                        !quote && actionBtn({
+                          variant: 'ghost',
                           disabled: busy,
                           onMouseDown: event => event.preventDefault(),
                           onClick: () => {
@@ -1314,8 +1295,10 @@ window.__ModuleLoader__.load({
                           },
                         }, t('quoteSelection')),
                         h('span', { className: 'sc-hint' }, isMac ? '⌘↵' : 'Ctrl+↵')),
-                      h('button', {
-                        type: 'submit', className: 'sc-btn', 'data-variant': 'primary',
+                      actionBtn({
+                        type: 'submit',
+                        variant: 'primary',
+                        icon: h(SendIcon),
                         disabled: busy || !ready || !question.trim(),
                       }, t('send'))))),
                 h('div', { className: 'sc-section' },

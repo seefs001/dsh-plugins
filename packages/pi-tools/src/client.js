@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, Checkbox, CodeBlock, DiffBlock, DisclosureRow, Input, Modal, ReadBlock, SearchBlock, Tag, TerminalBlock, TextShimmer,
+      Button, Checkbox, CodeBlock, DiffBlock, DisclosureRow, Input, Modal, ReadBlock, SearchBlock, Tag, TerminalBlock, TextShimmer, Tooltip,
       diffTotals, languageForPath,
       IconApiOutlineRegular, IconBrowseOutlineRegular, IconChevronRightOutlineRegular, IconCodeOutlineRegular,
       IconEditOutlineRegular, InspectButton, IconSearchOutlineRegular,
@@ -125,9 +125,9 @@ window.__ModuleLoader__.load({
 .pi-tools-simple-row+.pi-tools-simple-row{border-top:0.5px solid var(--dsw-alias-border-l3)}
 .pi-tools-simple-hint{margin:0 0 10px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .pi-tools-section-list{list-style:none;margin:0;padding:0 0 6px}
-.pi-tools-option-label{display:flex;gap:10px;align-items:flex-start;padding:6px 12px 6px 36px;cursor:pointer}
-.pi-tools-option-label .pi-tools-check{margin-top:2px}
-.pi-tools-option-label:has(.pi-tools-check:disabled){cursor:default}
+.pi-tools-option-label{display:flex;width:100%;box-sizing:border-box;gap:10px;align-items:flex-start;padding:6px 12px 6px 36px;cursor:pointer}
+.pi-tools-option-label>span:first-child{margin-top:2px}
+.pi-tools-option-label>span:last-child{flex:1;min-width:0}
 .pi-tools-option-text{min-width:0;display:flex;flex-direction:column;gap:2px}
 .pi-tools-option-name{display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:var(--dsw-alias-label-primary);font:13px/20px var(--ds-font-family-code,monospace);overflow-wrap:anywhere}
 .pi-tools-option-tag{padding:0 5px;border:0.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-xs,4px);color:var(--dsw-alias-label-tertiary);font:11px/16px var(--dsw-font-family,inherit)}
@@ -337,20 +337,23 @@ window.__ModuleLoader__.load({
         ? getTriggerProps(() => ({ kind: 'file', value: { sessionId, path, ...(line ? { line } : {}) } }))
         : undefined
 
+      const fileTip = isFileTool ? `${t('open')}: ${path}${line ? `:${line}` : ''}` : ''
+      const fileButton = isFileTool ? h('button', {
+        type: 'button',
+        className: 'pi-tools-file',
+        title: Tooltip ? undefined : fileTip,
+        ...fileContextProps,
+        onClick: event => { event.stopPropagation(); openFile(path, line ? { line } : undefined) },
+        onKeyDown: event => {
+          if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+          fileContextProps?.onKeyDown?.(event)
+        },
+      }, h(TextShimmer, null, `${pathLabel(path, cwd, home)}${line && toolName !== 'write' ? `:${line}` : ''}`)) : null
+
       const collapsedContent = state === 'preparing' ? null : h(React.Fragment, null,
         isFileTool ? h(React.Fragment, null,
           h('span', { className: 'pi-tools-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-          h('button', {
-            type: 'button',
-            className: 'pi-tools-file',
-            title: `${t('open')}: ${path}${line ? `:${line}` : ''}`,
-            ...fileContextProps,
-            onClick: event => { event.stopPropagation(); openFile(path, line ? { line } : undefined) },
-            onKeyDown: event => {
-              if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
-              fileContextProps?.onKeyDown?.(event)
-            },
-          }, h(TextShimmer, null, `${pathLabel(path, cwd, home)}${line && toolName !== 'write' ? `:${line}` : ''}`)))
+          Tooltip ? h(Tooltip, { label: fileTip, side: 'top', delayMs: 400, portal: true }, fileButton) : fileButton)
           : summary ? h(React.Fragment, null,
             h('span', { className: 'pi-tools-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
             h('span', { className: `pi-tools-summary${state === 'error' ? ' pi-tools-error' : state === 'stopped' ? ' pi-tools-stopped' : ''}` },
@@ -628,10 +631,11 @@ window.__ModuleLoader__.load({
       const saveDefaults = () => run('defaults', { action: 'save-defaults', tools: [...selected] }, () => t('defaultsSaved'))
       const resetDefaults = () => run('defaults', { action: 'save-defaults', tools: null }, () => t('defaultsReset'))
       const refreshMcp = () => run('mcp', { action: 'refresh-mcp' }, result => mcpSummary(result?.servers ?? [], t))
+      const resetDefaultsBtn = h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: resetDefaults, title: Tooltip ? undefined : t('customDefaults') }, t('resetDefaults'))
       const extraActions = h(React.Fragment, null,
         h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: saveDefaults }, t('saveDefaults')),
         catalog?.customDefaults
-          ? h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: resetDefaults, title: t('customDefaults') }, t('resetDefaults'))
+          ? (Tooltip ? h(Tooltip, { label: t('customDefaults'), side: 'top', delayMs: 400, portal: true }, resetDefaultsBtn) : resetDefaultsBtn)
           : null,
         h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: refreshMcp },
           t(busy === 'mcp' ? 'refreshingMcp' : 'refreshMcp')))
@@ -692,25 +696,25 @@ window.__ModuleLoader__.load({
             h('span', { className: 'pi-tools-section-count', 'aria-hidden': true },
               t('sectionCount', { selected: count, total: section.tools.length })))),
           h('ul', { id: bodyId, className: 'pi-tools-section-list', hidden: isFolded },
-            isFolded ? null : section.rows.map(tool => {
-              const descriptionId = `${uid}-desc-${tool.name}`
-              return h('li', { key: tool.name, className: 'pi-tools-option' },
-                h('label', { className: 'pi-tools-option-label' },
-                  h('input', { type: 'checkbox', className: 'pi-tools-check', checked: selectedSet.has(tool.name), disabled: locked,
-                    'aria-describedby': tool.description ? descriptionId : undefined,
-                    onChange: event => setMany([tool.name], event.target.checked) }),
-                  h('span', { className: 'pi-tools-option-text' },
-                    h('span', { className: 'pi-tools-option-name' }, tool.name,
-                      defaults.has(tool.name) ? null : h('span', { className: 'pi-tools-option-tag' }, t('optInTag'))),
-                    tool.description ? h('span', { id: descriptionId, className: 'pi-tools-option-description', title: tool.description },
-                      tool.description) : null)))
-            })))
+            isFolded ? null : section.rows.map(tool => h('li', { key: tool.name, className: 'pi-tools-option' },
+              h(Checkbox, {
+                className: 'pi-tools-option-label',
+                checked: selectedSet.has(tool.name),
+                disabled: locked,
+                onChange: checked => setMany([tool.name], checked),
+                label: h('span', { className: 'pi-tools-option-text' },
+                  h('span', { className: 'pi-tools-option-name' }, tool.name,
+                    defaults.has(tool.name) ? null : h('span', { className: 'pi-tools-option-tag' }, t('optInTag'))),
+                  tool.description ? h('span', { className: 'pi-tools-option-description', title: tool.description },
+                    tool.description) : null),
+              })))))
       }
+      const triggerButton = h(Button, { variant: 'ghost', title: customLabel && !Tooltip ? customLabel : undefined, 'aria-label': customLabel, onClick: () => {
+        setDraft(undefined); setQuery(''); setSelectedOnly(false); setError(undefined); setNotice(undefined); setOpen(true); void reload()
+      } }, t('tools'), customized
+        ? h('span', { className: 'pi-tools-trigger-count', 'aria-hidden': true }, `${activeCount}/${tools.length}`) : null)
       return h(React.Fragment, null,
-        h(Button, { variant: 'ghost', title: customLabel, 'aria-label': customLabel, onClick: () => {
-          setDraft(undefined); setQuery(''); setSelectedOnly(false); setError(undefined); setNotice(undefined); setOpen(true); void reload()
-        } }, t('tools'), customized
-          ? h('span', { className: 'pi-tools-trigger-count', 'aria-hidden': true }, `${activeCount}/${tools.length}`) : null),
+        customLabel && Tooltip ? h(Tooltip, { label: customLabel, side: 'top', delayMs: 400, disabled: open, portal: true }, triggerButton) : triggerButton,
         h(Modal, {
           open, onClose: close, title: t('chooseTools'), closeLabel: t('cancel'),
           description: t('toolsHint'), className: 'pi-tools-picker',

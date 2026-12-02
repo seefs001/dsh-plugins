@@ -3,12 +3,20 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
+      Button,
       DisclosureRow,
       FileTypeIcon,
       IconBrowseOutlineRegular,
+      IconCheckOutlineRegular,
+      IconChevronDownOutlineRegular,
+      IconCopyOutlineRegular,
+      IconRefreshOutlineRegular,
       InspectButton,
+      Menu,
+      SettingsValueField,
       Switch,
       TextShimmer,
+      Tooltip,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'image-gen'
@@ -92,7 +100,7 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.ig{--ig-line:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);--ig-r:var(--dsw-radius-sm,8px);display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.ig{display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 .ig-title{margin:0;font-size:14px;line-height:20px;font-weight:500}
 .ig-hint,.ig-note{color:var(--dsw-alias-label-secondary);line-height:20px}
 .ig-note.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
@@ -102,17 +110,13 @@ window.__ModuleLoader__.load({
 .ig-row:has([role=switch]){cursor:pointer}
 .ig-row:has([role=switch]:disabled){cursor:default}
 .ig-row>span{color:var(--dsw-alias-label-secondary)}
-.ig select,.ig input[type=text]{height:32px;min-width:0;padding:0 10px;border:var(--ig-line);border-radius:var(--ig-r);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit}
-.ig select{padding:0 26px 0 10px;background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center/12px 12px;cursor:pointer;appearance:none}
-.ig select:disabled,.ig input:disabled{opacity:.6;cursor:default}
-.ig select:focus-visible,.ig input:focus-visible,.ig-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.ig-fields{max-width:520px}
+.ig-select-menu{width:100%;min-width:0}
+.ig-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
+.ig-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ig-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
 .ig-section{display:flex;flex-direction:column;gap:12px;padding-top:14px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
 .ig-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.ig-btn{height:30px;padding:0 14px;border:var(--ig-line);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;font:inherit;transition:background-color .15s}
-.ig-btn.primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
-.ig-btn:disabled{opacity:.4;cursor:default}
-@media (hover:hover){.ig-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.ig-btn.primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}
-@media (pointer:coarse){.ig select,.ig input[type=text]{font-size:16px}}
 @media (max-width:560px){.ig-row{grid-template-columns:1fr}}
 .ig-card{display:flex;flex-direction:column}
 .ig-tool-row{min-width:0}
@@ -127,9 +131,7 @@ window.__ModuleLoader__.load({
 .ig-meta-item{display:flex;flex-direction:column;gap:2px}
 .ig-meta-line{display:flex;align-items:center;gap:8px;min-width:0}
 .ig-meta-line .ig-file-link{min-width:0}
-.ig-copy{flex:none;height:20px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:18px;cursor:pointer}
-.ig-copy:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (hover:hover){.ig-copy:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+.ig-copy{flex:none;height:22px;padding:0 8px;font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .ig-file-link{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:0;border:0;border-radius:4px;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}
 .ig-file-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .ig-file-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -401,12 +403,14 @@ window.__ModuleLoader__.load({
                       h(FileTypeIcon, { path: image.path, size: 14 }),
                       h('span', { className: 'ig-file-path' }, shortPath(image.path, cwd, home)),
                       dims ? h('span', { className: 'ig-file-size' }, dims) : null),
-                      h('button', {
-                        type: 'button',
-                        className: 'ig-copy',
-                        title: image.path,
-                        onClick: event => { event.stopPropagation(); copyPath(image.path, index) },
-                      }, copied === index ? t('copiedPath') : t('copyPath'))),
+                      h(Tooltip, { label: image.path, side: 'top', portal: true },
+                        h(Button, {
+                          variant: 'outline',
+                          size: 'sm',
+                          className: 'ig-copy',
+                          icon: h(copied === index ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 12 }),
+                          onClick: event => { event.stopPropagation(); copyPath(image.path, index) },
+                        }, copied === index ? t('copiedPath') : t('copyPath')))),
                       image.revisedPrompt ? h('div', { className: 'ig-revised' },
                         h('span', { className: 'ig-revised-label' }, t('revisedPrompt')),
                         image.revisedPrompt) : null)
@@ -438,13 +442,17 @@ window.__ModuleLoader__.load({
             return h('div', { className: 'ig-tail', 'aria-label': t('generatedHeading') },
               renderSlot && loadImage ? renderSlot('image-gen.tail.images', { images: gallery, loadImage, align: 'start' }) : null,
               h('div', { className: 'ig-tail-files' },
-                images.map((image, index) => h('button', {
+                images.map((image, index) => h(Tooltip, {
                   key: `${image.path}:${index}`,
+                  label: `${t('openFile')}: ${image.path}`,
+                  side: 'top',
+                  portal: true,
+                }, h('button', {
                   type: 'button',
                   className: 'ig-tail-chip',
-                  title: `${t('openFile')}: ${image.path}`,
+                  'aria-label': `${t('openFile')}: ${image.path}`,
                   onClick: () => openFile(image.path),
-                }, h(FileTypeIcon, { path: image.path, size: 12 }), h('span', null, baseName(image.path))))))
+                }, h(FileTypeIcon, { path: image.path, size: 12 }), h('span', null, baseName(image.path)))))))
           }
           ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
             name: 'conversation.chat.turnTail',
@@ -457,6 +465,50 @@ window.__ModuleLoader__.load({
             children: { 'image-gen.tail.images': { kind: 'single', scope: 'session' } },
           }, ImageTurnTail))
           mirrorSlot(ctx, 'tool.call.images', 'image-gen.tail.images')
+        }
+
+        function NativeSelect({ value, options, onChange, disabled, ariaLabel, placeholder, maxVisibleRows = 10 }) {
+          const [open, setOpen] = React.useState(false)
+          const triggerRef = React.useRef(null)
+          const shown = open && !disabled
+          const list = Array.isArray(options) ? options : []
+          const items = list.map((opt, idx) => (
+            opt.type === 'separator' || opt.type === 'label'
+              ? { type: opt.type, id: opt.id ?? `${opt.type}-${idx}`, ...(opt.text !== undefined ? { text: opt.text } : {}) }
+              : { id: String(opt.value), label: opt.label, ...(opt.disabled ? { disabled: true } : {}) }
+          ))
+          const selectedId = value == null ? '' : String(value)
+          const active = list.find(opt => !opt.type && String(opt.value) === selectedId)
+          const displayLabel = active ? active.label : (placeholder ?? selectedId)
+          return h(Menu, {
+            open: shown,
+            onClose: () => setOpen(false),
+            items,
+            selectedId,
+            onSelect: id => {
+              setOpen(false)
+              triggerRef.current?.focus({ preventScroll: true })
+              if (id !== selectedId && typeof onChange === 'function') onChange(id)
+            },
+            portal: true,
+            autoFocus: true,
+            minWidthFromAnchor: true,
+            maxVisibleRows,
+            className: 'ig-select-menu',
+            anchor: h(Button, {
+              ref: triggerRef,
+              variant: 'outline',
+              size: 'sm',
+              className: 'ig-select-btn',
+              disabled: Boolean(disabled),
+              'aria-label': ariaLabel,
+              'aria-haspopup': 'menu',
+              'aria-expanded': shown,
+              onClick: () => setOpen(prev => !prev),
+            },
+            h('span', { className: 'ig-select-label' }, displayLabel),
+            h(IconChevronDownOutlineRegular, { size: 14, className: 'ig-select-chev', 'aria-hidden': true })),
+          })
         }
 
         function Settings() {
@@ -514,16 +566,19 @@ window.__ModuleLoader__.load({
             const value = draft?.[kind] ?? { enabled: true, provider: '', model: '' }
             const key = value.provider === '' ? '' : `${value.provider}${SEP}${value.model}`
             const found = catalog.groups.find(g => g.id === value.provider)?.models.find(m => m.id === value.model)
-            const options = [h('option', { key: '', value: '' }, t('none'))]
+            const options = [{ value: '', label: t('none') }]
             for (const g of groups) {
-              options.push(h('optgroup', { key: g.id, label: g.name },
-                g.models.map(m => h('option', { key: m.id, value: `${g.id}${SEP}${m.id}` }, m.name))))
+              if (g.models.length === 0) continue
+              options.push({ type: 'separator', id: `sep-${g.id}` })
+              options.push({ type: 'label', id: `grp-${g.id}`, text: g.name })
+              for (const m of g.models) options.push({ value: `${g.id}${SEP}${m.id}`, label: m.name })
             }
             if (key !== '' && (found === undefined || !allowed.has(value.provider))) {
-              options.push(h('option', { key: 'missing', value: key }, `${value.provider}/${value.model} ${t('unavailable')}`))
+              options.push({ type: 'separator', id: 'sep-missing' })
+              options.push({ value: key, label: `${value.provider}/${value.model} ${t('unavailable')}` })
             }
-            const onModel = e => {
-              const [provider = '', model = ''] = e.target.value === '' ? [] : e.target.value.split(SEP)
+            const onModel = next => {
+              const [provider = '', model = ''] = next === '' ? [] : next.split(SEP)
               patchKind(kind, { provider, model })
             }
             const st = saved?.status?.[kind]
@@ -533,9 +588,9 @@ window.__ModuleLoader__.load({
               h('label', { className: 'ig-row' },
                 h('span', null, t('enabled')),
                 h(Switch, { checked: value.enabled, disabled: busy, label: t('enabled'), onChange: enabled => patchKind(kind, { enabled }) })),
-              h('label', { className: 'ig-row' },
+              h('div', { className: 'ig-row' },
                 h('span', null, t('model')),
-                h('select', { value: key, disabled: busy || !value.enabled, onChange: onModel }, options)),
+                h(NativeSelect, { value: key, options, disabled: busy || !value.enabled, ariaLabel: t('model'), onChange: onModel })),
               unchanged && st && st !== 'disabled'
                 ? h('div', { className: `ig-note ${st === 'ready' ? 'ok' : 'warn'}` }, st === 'ready' ? t('ready') : t(notReadyKey(st)))
                 : null)
@@ -546,20 +601,25 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ig-hint' }, t('hint'), ' ', t('onlyResponses')),
             catalog.status === 'loading' ? h('div', { className: 'ig-note' }, t('loading')) : null,
             catalog.status === 'error' ? h('div', { className: 'ig-note err', role: 'alert' }, t('loadFailed'), ' ',
-              h('button', { type: 'button', className: 'ig-btn', onClick: loadCatalog }, t('retry'))) : null,
+              h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadCatalog }, t('retry'))) : null,
             catalog.status === 'ready' && saved !== null && groups.length === 0 ? h('div', { className: 'ig-note warn', role: 'status' }, t('noResponses')) : null,
-            h('label', { className: 'ig-row' },
-              h('span', null, t('outputDir')),
-              h('input', { type: 'text', value: draft?.outputDir ?? '', spellCheck: false, disabled: busy, onChange: e => patch({ outputDir: e.target.value }) })),
-            h('div', { className: 'ig-note' }, t('outputDirHint')),
+            h('div', { className: 'ig-fields' },
+              h(SettingsValueField, {
+                id: 'ig-output-dir',
+                label: t('outputDir'),
+                hint: t('outputDirHint'),
+                text: draft?.outputDir ?? '',
+                disabled: busy,
+                onEdit: outputDir => patch({ outputDir }),
+              })),
             section('openai'),
             section('grok'),
             h('div', { className: 'ig-actions' },
-              h('button', { type: 'button', className: 'ig-btn primary', disabled: busy || !dirty, onClick: save },
+              h(Button, { variant: 'primary', size: 'sm', disabled: busy || !dirty, onClick: save },
                 status.kind === 'saving' ? t('saving') : t('save')),
               status.kind === 'ok' ? h('span', { className: 'ig-note ok', role: 'status' }, t('saved')) : null,
               status.kind === 'loadError' ? h('span', { className: 'ig-note err', role: 'alert' }, t('loadFailed'), ' ', status.message, ' ',
-                h('button', { type: 'button', className: 'ig-btn', onClick: loadState }, t('retry'))) : null,
+                h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadState }, t('retry'))) : null,
               status.kind === 'err' ? h('span', { className: 'ig-note err', role: 'alert' }, t('saveFailed') + status.message) : null))
         }
 

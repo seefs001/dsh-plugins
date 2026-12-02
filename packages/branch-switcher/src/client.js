@@ -2,10 +2,18 @@ window.__ModuleLoader__.load({
   id: 'dsh-branch-switcher',
   factory(require) {
     const React = require('react')
+    let prim = {}
+    try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const {
-      DisclosureRow, InspectButton, TextShimmer,
+      DisclosureRow, TextShimmer,
+      Menu, Button, Input, Tooltip,
       IconBranchOutlineRegular,
-    } = require('@deepseek-ai/dsh-client-ui-primitives')
+      IconCheckOutlineRegular,
+      IconPlusOutlineRegular,
+      IconSearchOutlineRegular,
+      IconChevronDownOutlineRegular,
+      IconInspectOutlineRegular,
+    } = prim
     const h = React.createElement
     const NS = 'branchSwitcher'
     const SLOT = 'conversation.hero.options'
@@ -32,32 +40,24 @@ window.__ModuleLoader__.load({
     }
     const CSS = `
 .dbs-root{display:inline-flex;flex:none;align-items:center;gap:2px;min-width:0}
-.dbs-chip,.dbs-toggle{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;font-weight:500;line-height:20px;white-space:nowrap;cursor:pointer}
-.dbs-chip{max-width:200px}.dbs-chip svg{width:14px;height:14px;flex:none}.dbs-label{overflow:hidden;text-overflow:ellipsis;min-width:0}
-.dbs-chip:disabled,.dbs-toggle:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
-.dbs-chip:focus-visible,.dbs-toggle:focus-visible,.dbs-pop button:focus-visible,.dbs-search:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.dbs-pop{box-sizing:border-box;position:fixed;inset:auto;margin:0;width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:8px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);color:var(--dsw-alias-label-primary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font:inherit;font-size:13px;text-align:left;overflow:auto}
-@media (max-width:768px),(pointer:coarse){.dbs-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
-.dbs-pop::backdrop{background:transparent}
-.dbs-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 4px 8px;font-weight:500}
-.dbs-search{box-sizing:border-box;width:100%;height:32px;margin:0 0 6px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:inherit;font:inherit}
-.dbs-list{max-height:240px;overflow:auto;overscroll-behavior:contain}
-.dbs-row{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:6px 10px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.dbs-row[aria-pressed=true]{background:var(--dsw-alias-interactive-bg-active)}
+.dbs-chip,.dbs-toggle{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;height:28px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:13px;font-weight:500;line-height:20px;white-space:nowrap}
+.dbs-chip{max-width:200px}.dbs-chip svg,.dbs-toggle svg{flex:none}.dbs-label{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dbs-menu{width:min(340px,calc(100vw - 24px))}
+.dbs-item{display:flex;align-items:center;gap:8px;min-width:0;width:100%}
 .dbs-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px}
-.dbs-note{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px}.dbs-hint{margin:8px 4px 4px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6;overflow-wrap:anywhere;white-space:normal}
+.dbs-note{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px}
+.dbs-meta{margin-top:4px;padding:6px 8px 4px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.dbs-hint{margin:4px 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;overflow-wrap:anywhere;white-space:normal}
 .dbs-small{color:var(--dsw-alias-label-tertiary);font-size:11px}
-.dbs-error{margin:8px 4px;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
-.dbs-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:10px;padding-top:8px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.dbs-btn{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 12px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}
-.dbs-btn:not(.dbs-close){border-radius:999px;corner-shape:round}
-.dbs-close{width:26px;height:26px;padding:0;border:0;color:var(--dsw-alias-label-secondary)}
-.dbs-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);border-color:transparent}.dbs-btn:disabled{opacity:.45;cursor:default}
+.dbs-err-row{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:4px 0}
+.dbs-error{margin:0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .dbs-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.dbs-done{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-state-success-primary);font-size:12px}
-@media(hover:hover){.dbs-chip:hover:not(:disabled),.dbs-toggle:hover:not(:disabled),.dbs-row:hover:not(:disabled),.dbs-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.dbs-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}
-@media(pointer:coarse){.dbs-search{font-size:16px}}
+.dbs-done{display:inline-flex;align-items:center;gap:4px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-state-success-primary);font-size:12px}
 @media(max-width:600px){.dbs-root{flex-wrap:wrap;align-items:center;gap:2px 6px}.dbs-chip{max-width:120px}}
+.dbs-tv-inspect{display:inline-flex;align-items:center;justify-content:center;align-self:flex-start;width:26px;height:26px;margin:4px 0 0 4px;padding:0;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;opacity:0;transition:opacity 120ms ease}
+[data-inspect-scope]:is(:hover,:focus-within) .dbs-tv-inspect,.dbs-tv-inspect:focus-visible{opacity:1}
+@media(hover:hover){.dbs-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media(hover:none){.dbs-tv-inspect{opacity:1}}
 .dbs-tv{display:flex;flex-direction:column}
 .dbs-tv-row{min-width:0}
 .dbs-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
@@ -74,18 +74,37 @@ window.__ModuleLoader__.load({
 .dbs-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .dbs-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
 `
+    function Tip({ label, side = 'top', disabled = false, children }) {
+      if (Tooltip) return h(Tooltip, { label, side, portal: true, disabled }, children)
+      return children
+    }
+    function renderBtn({ variant = 'ghost', size = 'sm', icon, ...rest }, ...children) {
+      if (Button) return h(Button, { variant, size, icon, ...rest }, ...children)
+      return h('button', { type: 'button', ...rest }, icon, ...children)
+    }
+    function renderInput({ icon, className, ...rest }) {
+      if (Input) return h(Input, { icon, className, ...rest })
+      return h('input', { className, ...rest })
+    }
     function BranchIcon() {
-      return h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, 'aria-hidden': true },
-        h('circle', { cx: 4, cy: 3, r: 1.5 }), h('circle', { cx: 4, cy: 13, r: 1.5 }),
-        h('circle', { cx: 12, cy: 4, r: 1.5 }), h('path', { d: 'M4 4.5v7M12 5.5C12 10 4 7 4 11.5' }))
+      if (IconBranchOutlineRegular) return h(IconBranchOutlineRegular, { size: 14 })
+      return null
     }
     function ChevronDownIcon() {
-      return h('svg', { viewBox: '0 0 14 14', width: 12, height: 12, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-        h('path', { d: 'M3.5 5.25 7 8.75l3.5-3.5' }))
+      if (IconChevronDownOutlineRegular) return h(IconChevronDownOutlineRegular, { size: 12 })
+      return null
     }
-    function CloseIcon() {
-      return h('svg', { viewBox: '0 0 14 14', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', 'aria-hidden': true },
-        h('path', { d: 'M3.5 3.5 10.5 10.5M10.5 3.5 3.5 10.5' }))
+    function PlusIcon() {
+      if (IconPlusOutlineRegular) return h(IconPlusOutlineRegular, { size: 14 })
+      return null
+    }
+    function CheckIcon() {
+      if (IconCheckOutlineRegular) return h(IconCheckOutlineRegular, { size: 12 })
+      return null
+    }
+    function SearchIcon() {
+      if (IconSearchOutlineRegular) return h(IconSearchOutlineRegular, { size: 14 })
+      return null
     }
     return {
       inject: ['slots', 'locale', 'remote', 'remote.forgePanel'],
@@ -120,14 +139,11 @@ window.__ModuleLoader__.load({
           const [loading, setLoading] = React.useState(false)
           const [listed, setListed] = React.useState(null)
           const [query, setQuery] = React.useState('')
-          const [candidate, setCandidate] = React.useState(null)
           const [error, setError] = React.useState(null)
           const [worktreeError, setWorktreeError] = React.useState(null)
           const [open, setOpen] = React.useState(false)
           const [message, setMessage] = React.useState('')
           const button = React.useRef(null)
-          const popup = React.useRef(null)
-          const search = React.useRef(null)
           const latestList = React.useRef(0)
           const listAbort = React.useRef(null)
           const mounted = React.useRef(true)
@@ -143,7 +159,10 @@ window.__ModuleLoader__.load({
           const branch = state?.state === 'ready' ? state.checkout.branch : null
           const label = branch ?? t('detached')
           const rows = (listed?.branches ?? []).filter(name => name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
-          const close = () => { popup.current?.hidePopover(); button.current?.focus() }
+          const close = () => {
+            listAbort.current?.abort()
+            setOpen(false)
+          }
           React.useEffect(() => {
             if (!message) return undefined
             const timer = setTimeout(() => { if (mounted.current) setMessage('') }, 4000)
@@ -155,35 +174,25 @@ window.__ModuleLoader__.load({
             listAbort.current?.abort()
             const controller = new AbortController()
             listAbort.current = controller
-            setLoading(true); setError(null); setListed(null); setCandidate(null)
+            setLoading(true); setError(null); setListed(null)
             try {
               const result = await request(props.sessionId, { action: 'list' }, controller.signal)
               if (active()) setListed(result)
             } catch (failure) { if (active()) setError(failure.message) }
             finally { if (active()) setLoading(false) }
           }
-          function show() {
-            if (popup.current.matches(':popover-open')) { close(); return }
-            const rect = button.current.getBoundingClientRect()
-            const width = Math.min(360, window.innerWidth - 24)
-            const availBelow = window.innerHeight - rect.bottom - 18
-            const availAbove = rect.top - 18
-            const openAbove = availBelow < 220 && availAbove > availBelow
-            popup.current.style.left = `${Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12))}px`
-            popup.current.style.top = openAbove ? 'auto' : `${Math.max(12, rect.bottom + 6)}px`
-            popup.current.style.bottom = openAbove ? `${Math.max(12, window.innerHeight - rect.top + 6)}px` : 'auto'
-            popup.current.style.maxHeight = `${Math.max(160, Math.min(440, openAbove ? availAbove : availBelow))}px`
-            popup.current.showPopover()
-            search.current?.focus()
-            setQuery(''); setMessage('')
+          function toggleMenu() {
+            if (open) { close(); return }
+            setQuery(''); setMessage(''); setOpen(true)
             void load()
           }
-          async function switchBranch(target = candidate) {
-            if (!target || !listed || target === listed.current || pending || readonly) return
+          async function switchBranch(target) {
+            if (!target || !listed || pending || readonly) return
+            if (target === listed.current) { close(); return }
             setPending(true); setError(null)
             try {
               const result = await request(props.sessionId, { action: 'switch', branch: target, root: listed.root, current: listed.current })
-              if (mounted.current) { setListed(null); setCandidate(null) }
+              if (mounted.current) setListed(null)
               try {
                 const refreshed = await ctx.remote.forgePanel.refresh(props.sessionId)
                 if (!refreshed.ok) throw new Error(refreshed.error.message)
@@ -201,59 +210,67 @@ window.__ModuleLoader__.load({
             } catch (failure) { if (mounted.current) setWorktreeError(failure.message) }
             finally { if (mounted.current) { setPending(false); setCreating(false) } }
           }
-          function keys(event) {
-            if (event.nativeEvent.isComposing || event.keyCode === 229 || !['ArrowDown', 'ArrowUp'].includes(event.key)) return
-            const buttons = [...popup.current.querySelectorAll('[data-dbs-branch]')]
-            if (!buttons.length) return
-            const index = buttons.indexOf(document.activeElement)
-            const next = index < 0 ? (event.key === 'ArrowDown' ? 0 : buttons.length - 1)
-              : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
-            event.preventDefault(); buttons[next].focus()
-          }
           if (panel?.worktree.request || panel?.worktree.creation) {
             const { original: Original, ...originalProps } = props
             return h(Original, originalProps)
           }
           if (!panel?.worktree.editable || panel.worktree.blocker === 'not-git' || state?.state !== 'ready') return null
           const worktreeBlocked = panel.worktree.blocker !== null
+          const menuItems = loading ? [] : rows.map(name => ({
+            id: name,
+            label: h('span', { className: 'dbs-item', title: name },
+              h('span', { className: 'dbs-name' }, name),
+              name === listed?.current ? h('span', { className: 'dbs-note' }, t('current')) : null),
+            icon: IconBranchOutlineRegular ? h(IconBranchOutlineRegular, { size: 14 }) : undefined,
+            disabled: pending || readonly,
+          }))
+          const menuExtra = h('div', { className: 'dbs-meta' },
+            pending ? h('p', { className: 'dbs-hint', role: 'status' }, t('switching')) : null,
+            error ? h('div', { className: 'dbs-err-row' },
+              h('p', { className: 'dbs-error', role: 'alert' }, error),
+              renderBtn({ variant: 'outline', size: 'sm', disabled: pending || loading, onClick: () => void load() }, t('retry'))) : null,
+            h('p', { className: 'dbs-hint' }, readonly ? t('readonly') : t('hint')),
+            h('p', { className: 'dbs-hint dbs-small' }, t('local')))
           return h('span', { className: 'dbs-root', 'data-branch-switcher': '' },
-            h('button', { ref: button, type: 'button', className: 'dbs-chip', disabled: pending || readonly,
-              'aria-label': `${t('switch')}: ${label}`, title: readonly ? t('readonly') : `${t('switch')}: ${label}`, 'aria-haspopup': 'dialog', 'aria-expanded': open, onClick: show },
-            h(BranchIcon), h('span', { className: 'dbs-label' }, label), h(ChevronDownIcon)),
-            h('button', { type: 'button', className: 'dbs-toggle', disabled: pending || worktreeBlocked, 'aria-busy': creating,
-              title: worktreeBlocked ? props.t(`worktree.blocked.${panel.worktree.blocker}`) : t('worktreeHint'), onClick: () => void worktree() },
-            creating ? t('worktreeBusy') : t('worktree')),
+            h(Tip, { label: readonly ? t('readonly') : `${t('switch')}: ${label}`, side: 'top', disabled: open },
+              renderBtn({
+                ref: button, variant: 'ghost', size: 'sm', className: 'dbs-chip', disabled: pending || readonly,
+                'aria-label': `${t('switch')}: ${label}`, 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: toggleMenu,
+              }, h(BranchIcon), h('span', { className: 'dbs-label' }, label), h(ChevronDownIcon))),
+            h(Tip, { label: worktreeBlocked ? props.t(`worktree.blocked.${panel.worktree.blocker}`) : t('worktreeHint'), side: 'top' },
+              renderBtn({
+                variant: 'ghost', size: 'sm', className: 'dbs-toggle', icon: h(PlusIcon),
+                disabled: pending || worktreeBlocked, 'aria-busy': creating, onClick: () => void worktree(),
+              }, creating ? t('worktreeBusy') : t('worktree'))),
             worktreeError ? h('span', { role: 'alert', className: 'dbs-error' }, worktreeError) : null,
-            h('span', { role: 'status', className: message ? 'dbs-done' : 'dbs-status' }, message),
-            h('div', {
-              ref: popup, popover: 'auto', role: 'dialog', 'aria-label': t('switch'), className: 'dbs-pop', onKeyDown: keys,
-              onToggle: event => {
-                if (event.target !== event.currentTarget) return
-                const isOpen = event.newState === 'open'
-                setOpen(isOpen)
-                if (!isOpen) {
-                  listAbort.current?.abort()
-                  button.current?.focus?.()
-                }
-              },
-            },
-              h('div', { className: 'dbs-heading' }, t('switch'), h('button', { type: 'button', className: 'dbs-btn dbs-close', 'aria-label': t('close'), onClick: close }, h(CloseIcon))),
-              h('input', { ref: search, type: 'search', className: 'dbs-search', placeholder: t('search'), 'aria-label': t('search'), value: query, disabled: pending,
-                onChange: event => { setQuery(event.target.value); setCandidate(null) },
-                onKeyDown: event => { if (!event.nativeEvent.isComposing && event.keyCode !== 229 && event.key === 'Enter' && rows[0]) { event.preventDefault(); setCandidate(rows[0]); if (rows[0] !== listed?.current) void switchBranch(rows[0]) } } }),
-              h('div', { className: 'dbs-list', 'aria-busy': loading || pending },
-                loading ? h('p', { className: 'dbs-hint', role: 'status' }, t('loading')) : rows.map(name => h('button', {
-                  key: name, type: 'button', className: 'dbs-row', title: name, 'data-dbs-branch': '', 'aria-pressed': candidate === name,
-                  disabled: pending, onClick: () => setCandidate(name), onDoubleClick: () => void switchBranch(name),
-                }, h('span', { className: 'dbs-name' }, name), name === listed.current ? h('span', { className: 'dbs-note' }, t('current')) : null)),
-                !loading && listed && !rows.length ? h('p', { className: 'dbs-hint' }, t('empty')) : null),
-              error ? h('p', { className: 'dbs-error', role: 'alert' }, error) : null,
-              h('p', { className: 'dbs-hint' }, readonly ? t('readonly') : t('hint')),
-              h('p', { className: 'dbs-hint dbs-small' }, t('local')),
-              h('div', { className: 'dbs-actions' },
-                error ? h('button', { type: 'button', className: 'dbs-btn', disabled: pending || loading, onClick: () => void load() }, t('retry')) : null,
-                h('button', { type: 'button', className: 'dbs-btn dbs-primary', disabled: !candidate || candidate === listed?.current || pending || readonly,
-                  title: candidate ? tf('choose', candidate) : undefined, onClick: () => void switchBranch() }, pending ? t('switching') : t('switch')))))
+            h('span', { role: 'status', className: message ? 'dbs-done' : 'dbs-status' }, message ? h(CheckIcon) : null, message),
+            Menu
+              ? h(Menu, {
+                open,
+                portal: true,
+                anchorRef: button,
+                align: 'end',
+                side: 'bottom',
+                maxVisibleRows: 8,
+                listClassName: 'dbs-menu',
+                selectedId: listed?.current ?? undefined,
+                items: menuItems,
+                search: {
+                  value: query,
+                  onChange: value => setQuery(value),
+                  label: t('search'),
+                  clearLabel: t('close'),
+                  emptyMessage: loading ? t('loading') : (listed && !rows.length ? t('empty') : undefined),
+                },
+                onSelect: name => { void switchBranch(name) },
+                onClose: close,
+              }, menuExtra)
+              : (open ? h('div', { role: 'dialog', 'aria-label': t('switch'), className: 'dbs-menu' },
+                renderInput({
+                  type: 'search', icon: h(SearchIcon), placeholder: t('search'), 'aria-label': t('search'),
+                  value: query, disabled: pending, onChange: event => setQuery(event.target.value),
+                }),
+                menuExtra) : null))
         }
         function BranchToolRow({ phase, block, inspect, useDisclosure }) {
           const { expanded, toggle } = useDisclosure()
@@ -313,7 +330,13 @@ window.__ModuleLoader__.load({
                 outputText ? h('div', { className: 'dbs-tv-io-sec' },
                   h('span', { className: 'dbs-tv-io-label' }, t('tvOutput')),
                   h('span', { className: 'dbs-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
-              inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
+              inspect
+                ? (prim.InspectButton
+                  ? h(prim.InspectButton, { label: t('tvInspect'), onClick: inspect })
+                  : h(Tip, { label: t('tvInspect'), side: 'top' },
+                    h('button', { type: 'button', className: 'dbs-tv-inspect', 'aria-label': t('tvInspect'), onClick: inspect },
+                      IconInspectOutlineRegular ? h(IconInspectOutlineRegular, { size: 14 }) : t('tvInspect'))))
+                : null) : null))
         }
 
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({

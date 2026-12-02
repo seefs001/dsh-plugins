@@ -103,32 +103,11 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-border-l2);
   flex: none;
 }
-.dsh-diagram-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.dsh-diagram-icon-btn.dsh-diagram-icon-btn {
   width: 24px;
   height: 24px;
   padding: 0;
-  border: 0;
-  border-radius: var(--dsw-radius-sm, 8px);
-  background: transparent;
   color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
-  transition: color .12s, background-color .12s;
-}
-@media (hover:hover) {
-  .dsh-diagram-icon-btn:hover:not(:disabled) {
-    color: var(--dsw-alias-label-primary);
-    background: var(--dsw-alias-interactive-bg-hover);
-  }
-}
-.dsh-diagram-icon-btn:active:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-active);
-}
-.dsh-diagram-icon-btn:disabled {
-  opacity: .4;
-  cursor: not-allowed;
 }
 .dsh-diagram :is(button):focus-visible,
 .dsh-diagram-lightbox :is(button):focus-visible {
@@ -213,13 +192,6 @@ window.__ModuleLoader__.load({
 .dsh-diagram-error-text {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.dsh-diagram-toast {
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-tertiary);
-  padding: 0 4px;
-  white-space: nowrap;
 }
 .dsh-diagram-code .md-code-block {
   margin: 0 !important;
@@ -429,7 +401,6 @@ window.__ModuleLoader__.load({
 @container (max-width: 420px) {
   .dsh-diagram-header { padding: 6px 8px 6px 10px; }
   .dsh-diagram-seg-btn { padding: 0 6px; }
-  .dsh-diagram-toast { display: none; }
 }
 @media (max-width: 600px) {
   .dsh-diagram-lightbox {
@@ -443,12 +414,11 @@ window.__ModuleLoader__.load({
   .dsh-diagram-body { padding: 14px 10px; }
 }
 @media (pointer: coarse) {
-  .dsh-diagram-icon-btn { width: 30px; height: 30px; }
+  .dsh-diagram-icon-btn.dsh-diagram-icon-btn { width: 30px; height: 30px; }
   .dsh-diagram-seg-btn { height: 26px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dsh-diagram-seg-btn,
-  .dsh-diagram-icon-btn { transition: none; }
+  .dsh-diagram-seg-btn { transition: none; }
   .dsh-diagram-spin { animation: none; }
 }
 `
@@ -544,12 +514,54 @@ window.__ModuleLoader__.load({
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     }
 
-    function WithTip({ label, disabled = false, children }) {
+    function WithTip({ label, disabled = false, side = 'top', children }) {
       const TooltipComp = primitives?.Tooltip
       if (TooltipComp && React.isValidElement(children)) {
-        return h(TooltipComp, { label, disabled, side: 'top', portal: true }, children)
+        return h(TooltipComp, { label, disabled, side, portal: true }, children)
       }
       return children
+    }
+
+    function iconButton({ label, icon, onClick, disabled, tipDisabled = false, side = 'top', ...rest }) {
+      const ButtonComp = primitives?.Button
+      const buttonEl = ButtonComp
+        ? h(ButtonComp, {
+          variant: 'ghost',
+          size: 'sm',
+          className: 'dsh-diagram-icon-btn',
+          icon,
+          disabled,
+          'aria-label': label,
+          title: primitives?.Tooltip ? undefined : label,
+          onClick,
+          ...rest,
+        })
+        : h('button', {
+          type: 'button',
+          className: 'dsh-diagram-icon-btn',
+          disabled,
+          'aria-label': label,
+          title: label,
+          onClick,
+          ...rest,
+        }, icon)
+      return h(WithTip, { label, disabled: tipDisabled, side }, buttonEl)
+    }
+
+    function renderToast(notice, onDone) {
+      if (!notice) return null
+      const ToastComp = primitives?.Toast
+      if (ToastComp) {
+        return h(ToastComp, {
+          key: notice.id,
+          text: notice.text,
+          tone: notice.tone,
+          icon: notice.tone === 'success' ? undefined : h(Glyph, { Comp: primitives?.IconWarningOutlineRegular, fallback: '!', size: 16 }),
+          holdMs: 2200,
+          onDone,
+        })
+      }
+      return null
     }
 
     function countCodeLines(code) {
@@ -571,20 +583,26 @@ window.__ModuleLoader__.load({
     function LargePreview({ picture, svgText, engine, title, paper, natural, t, dismiss }) {
       const [mode, setMode] = React.useState('fit')
       const [scale, setScale] = React.useState(1)
-      const [feedback, setFeedback] = React.useState('')
+      const [feedback, setFeedback] = React.useState(null)
       const [dragging, setDragging] = React.useState(false)
       const viewportRef = React.useRef(null)
       const dragRef = React.useRef(null)
+      const toastSeqRef = React.useRef(0)
       const ModalComp = primitives?.Modal
       const ButtonComp = primitives?.Button
       const ZoomComp = primitives?.ZoomControls
       const ratio = natural.width > 0 && natural.height > 0 ? natural.width / natural.height : 1
 
+      const showFeedback = React.useCallback((text, tone) => {
+        setFeedback({ id: ++toastSeqRef.current, text, tone })
+      }, [])
+      const clearFeedback = React.useCallback(() => setFeedback(null), [])
+
       React.useEffect(() => {
-        if (!feedback) return undefined
-        const timer = setTimeout(() => setFeedback(''), 2500)
+        if (!feedback || primitives?.Toast) return undefined
+        const timer = setTimeout(clearFeedback, 2500)
         return () => clearTimeout(timer)
-      }, [feedback])
+      }, [feedback, clearFeedback])
 
       const applyZoom = React.useCallback(next => {
         const clamped = Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next)) * 100) / 100
@@ -616,16 +634,16 @@ window.__ModuleLoader__.load({
       }, [applyZoom, resetFit, mode, scale])
 
       const copyPng = async () => {
-        setFeedback('')
+        setFeedback(null)
         try {
           if (typeof ClipboardItem !== 'function' || !navigator.clipboard?.write) {
             throw new Error('Clipboard image unsupported')
           }
           const blob = await renderPictureToPngBlob(picture, paper)
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-          setFeedback(t('copiedImage'))
+          showFeedback(t('copiedImage'), 'success')
         } catch {
-          setFeedback(t('copyFailed'))
+          showFeedback(t('copyFailed'))
         }
       }
 
@@ -635,12 +653,12 @@ window.__ModuleLoader__.load({
       }
 
       const downloadPng = async () => {
-        setFeedback('')
+        setFeedback(null)
         try {
           const blob = await renderPictureToPngBlob(picture, paper)
           triggerDownload(blob, `${engine}-diagram.png`)
         } catch {
-          setFeedback(t('copyFailed'))
+          showFeedback(t('copyFailed'))
         }
       }
 
@@ -682,7 +700,7 @@ window.__ModuleLoader__.load({
           ? { width: `${Math.round(natural.width * scale)}px` }
           : { width: `min(calc(${Math.round(scale * 100)}cqw - 56px), calc((${Math.round(scale * 100)}cqh - 96px) * ${ratio}))` }
 
-      const actionBtn = (label, iconComp, fallback, onClick) => (
+      const actionBtn = (label, iconComp, fallback, onClick) => h(WithTip, { label, side: 'bottom' },
         ButtonComp
           ? h(ButtonComp, {
             variant: 'ghost',
@@ -692,8 +710,7 @@ window.__ModuleLoader__.load({
             onClick,
           }, h('span', { className: 'dsh-diagram-lightbox-btn-text' }, label))
           : h('button', { type: 'button', className: 'dsh-diagram-icon-btn', title: label, 'aria-label': label, onClick },
-            h(Glyph, { Comp: iconComp, fallback, size: 14 }))
-      )
+            h(Glyph, { Comp: iconComp, fallback, size: 14 })))
 
       const zoomLabels = React.useMemo(() => ({
         controls: t('zoom'),
@@ -715,13 +732,15 @@ window.__ModuleLoader__.load({
         h('div', { className: 'dsh-diagram-lightbox-bar' },
           h('h2', { className: 'dsh-diagram-lightbox-title' }, title),
           h('div', { className: 'dsh-diagram-lightbox-tools' },
-            feedback && h('span', { className: 'dsh-diagram-toast', role: 'status' }, feedback),
             actionBtn(t('copyImage'), primitives?.IconCopyOutlineRegular, 'PNG', copyPng),
             actionBtn(t('downloadPng'), primitives?.IconDownloadOutlineRegular, 'PNG', downloadPng),
             svgText && actionBtn(t('downloadSvg'), primitives?.IconDownloadOutlineRegular, 'SVG', downloadSvg),
-            h(WithTip, { label: t('close') },
-              h('button', { type: 'button', className: 'dsh-diagram-icon-btn', 'aria-label': t('close'), onClick: dismiss },
-                h(Glyph, { Comp: primitives?.IconCloseOutlineRegular, fallback: '×', size: 16 }))))),
+            iconButton({
+              label: t('close'),
+              icon: h(Glyph, { Comp: primitives?.IconCloseOutlineRegular, fallback: '×', size: 16 }),
+              side: 'bottom',
+              onClick: dismiss,
+            }))),
         h('div', { className: 'dsh-diagram-lightbox-stage' },
           h('div', {
             ref: viewportRef,
@@ -754,17 +773,20 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'dsh-diagram-seg-btn', onClick: resetFit }, mode === 'fit' ? t('fit') : `${Math.round(scale * 100)}%`),
               h('button', { type: 'button', className: 'dsh-diagram-icon-btn', 'aria-label': t('zoomIn'), onClick: () => applyZoom((mode === 'fit' ? 1 : scale) + ZOOM_STEP) }, '+'))))
 
+      const toastEl = renderToast(feedback, clearFeedback)
       if (ModalComp) {
-        return h(ModalComp, {
-          open: true,
-          headless: true,
-          title: `${title} · ${t('enlarge')}`,
-          closeLabel: t('close'),
-          className: 'dsh-diagram-lightbox',
-          onClose: dismiss,
-        }, content)
+        return h(React.Fragment, null,
+          h(ModalComp, {
+            open: true,
+            headless: true,
+            title: `${title} · ${t('enlarge')}`,
+            closeLabel: t('close'),
+            className: 'dsh-diagram-lightbox',
+            onClose: dismiss,
+          }, content),
+          toastEl)
       }
-      return content
+      return h(React.Fragment, null, content, toastEl)
     }
 
     function startFrame() {
@@ -1338,7 +1360,8 @@ window.__ModuleLoader__.load({
           const [openNatural, setOpenNatural] = React.useState(null)
           const [exportOpen, setExportOpen] = React.useState(false)
           const [copiedCode, setCopiedCode] = React.useState(false)
-          const [toast, setToast] = React.useState('')
+          const [toast, setToast] = React.useState(null)
+          const toastSeqRef = React.useRef(0)
           const image = React.useRef(null)
           const [svgText, setSvgText] = React.useState(() => {
             if (engine === 'svg') return normalizeSvgString(code)
@@ -1367,11 +1390,16 @@ window.__ModuleLoader__.load({
             return () => clearTimeout(timer)
           }, [copiedCode])
 
+          const showToast = React.useCallback((text, tone) => {
+            setToast({ id: ++toastSeqRef.current, text, tone })
+          }, [])
+          const clearToast = React.useCallback(() => setToast(null), [])
+
           React.useEffect(() => {
-            if (!toast) return undefined
-            const timer = setTimeout(() => setToast(''), 2200)
+            if (!toast || primitives?.Toast) return undefined
+            const timer = setTimeout(clearToast, 2200)
             return () => clearTimeout(timer)
-          }, [toast])
+          }, [toast, clearToast])
 
           const showCode = source || Boolean(error)
           const title = titles[engine]
@@ -1408,7 +1436,7 @@ window.__ModuleLoader__.load({
                 const blob = await renderPictureToPngBlob(picture, paper)
                 triggerDownload(blob, `${engine}-diagram.png`)
               } catch {
-                setToast(t('copyFailed'))
+                showToast(t('copyFailed'))
               }
               return
             }
@@ -1419,9 +1447,9 @@ window.__ModuleLoader__.load({
                 }
                 const blob = await renderPictureToPngBlob(picture, paper)
                 await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-                setToast(t('copiedImage'))
+                showToast(t('copiedImage'), 'success')
               } catch {
-                setToast(t('copyFailed'))
+                showToast(t('copyFailed'))
               }
             }
           }
@@ -1432,24 +1460,22 @@ window.__ModuleLoader__.load({
             ...(svgText ? [{ id: 'svg', label: t('downloadSvg'), icon: h(Glyph, { Comp: primitives?.IconDownloadOutlineRegular, fallback: 'S', size: 14 }) }] : []),
           ], [t, svgText])
 
-          const exportTrigger = h(WithTip, { label: t('export'), disabled: exportOpen },
-            h('button', {
-              type: 'button',
-              className: 'dsh-diagram-icon-btn',
-              'aria-label': t('export'),
-              'aria-haspopup': MenuComp ? 'menu' : undefined,
-              'aria-expanded': MenuComp ? exportOpen : undefined,
-              onClick: () => {
-                if (MenuComp) setExportOpen(v => !v)
-                else handleExport('svg')
-              },
-            }, h(Glyph, { Comp: primitives?.IconDownloadOutlineRegular, fallback: '↓', size: 14 })))
+          const exportTrigger = iconButton({
+            label: t('export'),
+            icon: h(Glyph, { Comp: primitives?.IconDownloadOutlineRegular, fallback: '↓', size: 14 }),
+            tipDisabled: exportOpen,
+            'aria-haspopup': MenuComp ? 'menu' : undefined,
+            'aria-expanded': MenuComp ? exportOpen : undefined,
+            onClick: () => {
+              if (MenuComp) setExportOpen(v => !v)
+              else handleExport('svg')
+            },
+          })
 
           return h('section', { className: 'dsh-diagram', 'aria-label': title },
             h('header', { className: 'dsh-diagram-header' },
               h('span', { className: 'dsh-diagram-title' }, lang || title),
               h('div', { className: 'dsh-diagram-actions' },
-                toast && h('span', { className: 'dsh-diagram-toast', role: 'status' }, toast),
                 h('div', { className: 'dsh-diagram-segment', role: 'group', 'aria-label': title },
                   h('button', { type: 'button', className: 'dsh-diagram-seg-btn', 'aria-pressed': !showCode, onClick: preview }, t('preview')),
                   h('button', { type: 'button', className: 'dsh-diagram-seg-btn', 'aria-pressed': showCode, onClick: () => setSource(true) }, t('code'))),
@@ -1467,20 +1493,27 @@ window.__ModuleLoader__.load({
                     onClose: () => setExportOpen(false),
                   })
                   : exportTrigger),
-                !showCode && picture && h(WithTip, { label: t('enlarge') },
-                  h('button', { type: 'button', className: 'dsh-diagram-icon-btn', 'aria-label': t('enlarge'), 'aria-haspopup': 'dialog', onClick: openLightbox },
-                    h(Glyph, { Comp: primitives?.IconFullscreenOutlineRegular, fallback: '⤢', size: 14 }))),
-                h(WithTip, { label: copiedCode ? t('copiedCode') : t('copyCode') },
-                  h('button', { type: 'button', className: 'dsh-diagram-icon-btn', 'aria-label': copiedCode ? t('copiedCode') : t('copyCode'), onClick: handleCopyCode },
-                    h(Glyph, { Comp: copiedCode ? primitives?.IconCheckOutlineRegular : primitives?.IconCopyOutlineRegular, fallback: copiedCode ? '✓' : '⧉', size: 14 }))))),
+                !showCode && picture && iconButton({
+                  label: t('enlarge'),
+                  icon: h(Glyph, { Comp: primitives?.IconFullscreenOutlineRegular, fallback: '⤢', size: 14 }),
+                  'aria-haspopup': 'dialog',
+                  onClick: openLightbox,
+                }),
+                iconButton({
+                  label: copiedCode ? t('copiedCode') : t('copyCode'),
+                  icon: h(Glyph, { Comp: copiedCode ? primitives?.IconCheckOutlineRegular : primitives?.IconCopyOutlineRegular, fallback: copiedCode ? '✓' : '⧉', size: 14 }),
+                  onClick: handleCopyCode,
+                }))),
             error && h('div', { className: 'dsh-diagram-error', role: 'status', 'data-failed': '' },
               h('div', { className: 'dsh-diagram-error-main' },
                 h('span', { className: 'dsh-diagram-error-icon' },
                   h(Glyph, { Comp: primitives?.IconWarningOutlineRegular, fallback: '!', size: 14 })),
                 h('span', { className: 'dsh-diagram-error-text' }, `${t('failed')} ${error}`)),
-              h(WithTip, { label: t('retry') },
-                h('button', { type: 'button', className: 'dsh-diagram-icon-btn', 'aria-label': t('retry'), onClick: preview },
-                  h(Glyph, { Comp: primitives?.IconRefreshOutlineRegular, fallback: '↻', size: 14 })))),
+              iconButton({
+                label: t('retry'),
+                icon: h(Glyph, { Comp: primitives?.IconRefreshOutlineRegular, fallback: '↻', size: 14 }),
+                onClick: preview,
+              })),
             showCode
               ? h('div', { className: 'dsh-diagram-code' }, children)
               : picture
@@ -1506,7 +1539,8 @@ window.__ModuleLoader__.load({
               natural: openNatural,
               t,
               dismiss: () => setOpenNatural(null),
-            }))
+            }),
+            renderToast(toast, clearToast))
         }
 
         function Fence(props) {

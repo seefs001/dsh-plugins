@@ -2,7 +2,17 @@ window.__ModuleLoader__.load({
   id: 'dsh-auto-review-model',
   factory(require) {
     const React = require('react')
-    const { Button, Modal } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const {
+      Button,
+      CodeBlock,
+      IconChevronDownOutlineRegular,
+      IconRefreshOutlineRegular,
+      IconRightUpOutlineRegular,
+      IconShieldOutlineRegular,
+      Menu,
+      Modal,
+      Tooltip,
+    } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const MAX_LOG = 200
     const PAGE_SIZE = 20
@@ -143,18 +153,18 @@ window.__ModuleLoader__.load({
 .arm-note.ok{color:var(--dsw-alias-state-success-primary)}
 .arm-row{display:grid;grid-template-columns:132px minmax(0,360px);gap:8px;align-items:center}
 .arm-row>span{color:var(--dsw-alias-label-secondary)}
-.arm select{height:32px;min-width:0;padding:0 26px 0 10px;border:var(--arm-line);border-radius:var(--arm-r);background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center/12px 12px;color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer;appearance:none}
-.arm select:disabled,.arm textarea:disabled{opacity:.6;cursor:default}
+.arm-select-menu{width:100%;min-width:0}
+.arm-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
+.arm-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arm-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
+.arm textarea:disabled{opacity:.6;cursor:default}
 .arm textarea{min-height:160px;padding:8px 10px;border:var(--arm-line);border-radius:var(--arm-r);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-bg-module-platform));color:var(--dsw-alias-label-primary);font:12px/1.6 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);resize:vertical}
-.arm select:focus-visible,.arm textarea:focus-visible,.arm-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.arm textarea:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .arm-section{display:flex;flex-direction:column;gap:12px;padding-top:16px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
 .arm-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.arm-btn{height:30px;padding:0 14px;border:var(--arm-line);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;font:inherit;transition:background-color .15s}
-.arm-btn.primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary-foreground)}
+.arm-tip-wrap{display:inline-flex}
 .arm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
-.arm-btn:disabled{opacity:.4;cursor:default}
-@media (hover:hover){.arm-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.arm-btn.primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-button-primary-fill))}}
-@media (pointer:coarse){.arm select,.arm textarea{font-size:16px}}
+@media (pointer:coarse){.arm textarea{font-size:16px}}
 @media (max-width:560px){.arm-row{grid-template-columns:1fr}}
 `
 
@@ -196,9 +206,7 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 .arm-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px 8px 12px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
 .arm-pop-title{font-size:13px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .arm-pop-actions{display:flex;gap:4px;flex:none}
-.arm-pop-btn{height:24px;padding:0 10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer}
-.arm-pop-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.arm-pop-btn:disabled{opacity:.4;cursor:default}
+.arm-pop-btn{height:24px;padding:0 10px;font-size:12px}
 .arm-pop-empty{padding:16px 12px;color:var(--dsw-alias-label-secondary)}
 .arm-pop-foot{padding:6px 12px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-size:11px}
 .arm-log{margin:0;padding:4px 0;list-style:none;overflow-y:auto;min-height:0;flex:1}
@@ -207,8 +215,7 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 .arm-log-more{display:flex;justify-content:center;padding:6px 0 4px}
 .arm-log-detail .arm-log-args{max-height:96px}
 .arm-log-line>.arm-log-head{flex:1;min-width:0}
-.arm-log-jump{flex:none;width:24px;height:24px;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;cursor:pointer}
-.arm-log-jump:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.arm-log-jump{flex:none;width:24px;height:24px;padding:0;color:var(--dsw-alias-label-secondary)}
 .arm-log-reason.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 [data-arm-flash]{border-radius:8px;animation:arm-flash 1600ms ease-out forwards}
 @keyframes arm-flash{0%,40%{box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary)}100%{box-shadow:0 0 0 2px transparent}}
@@ -223,8 +230,9 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 .arm-log-reason.full{padding:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .arm-log-detail{display:flex;flex-direction:column;gap:4px;padding:2px 8px 8px 74px}
 .arm-log-meta{color:var(--dsw-alias-label-secondary)}
-.arm-log-args{margin:0;max-height:160px;overflow:auto;padding:6px 8px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-bg-layer-2));font:11px/1.5 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);white-space:pre-wrap;overflow-wrap:anywhere}
-@media (hover:hover){button.arm-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.arm-pop-btn:hover:not(:disabled),.arm-log-head:hover{background:var(--dsw-alias-interactive-bg-hover)}.arm-log-jump:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+.arm-log-args{margin:0;max-height:160px;overflow:auto;font-size:11px}
+.arm-log-args pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+@media (hover:hover){button.arm-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.arm-log-head:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 `
 
     return {
@@ -391,17 +399,22 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
             if (onJump(target)) setMissing(false)
             else setMissing(true)
           }
+          const jumpLabel = t(entry.mode === 'ptc-inner' ? 'logJumpPtc' : 'logJump')
           return h('li', { className: 'arm-log-row' },
             h('div', { className: 'arm-log-line' },
               h('button', { type: 'button', className: 'arm-log-head', onClick: () => setOpen(!open), 'aria-expanded': open },
                 h('span', { className: 'arm-log-time' }, fmtTime(entry.at)),
                 h('span', { className: 'arm-log-tool' }, entry.tool || '?', entry.mode === 'ptc-inner' ? h('span', { className: 'arm-log-dim' }, ' (PTC)') : null),
                 h('span', { className: `arm-log-verdict ${v.tone}` }, v.text)),
-              target ? h('button', {
-                type: 'button', className: 'arm-log-jump', onClick: jump,
-                title: t(entry.mode === 'ptc-inner' ? 'logJumpPtc' : 'logJump'),
-                'aria-label': t(entry.mode === 'ptc-inner' ? 'logJumpPtc' : 'logJump'),
-              }, '↗') : null),
+              target ? h(Tooltip, { label: jumpLabel, side: 'top', portal: true },
+                h(Button, {
+                  variant: 'ghost',
+                  size: 'sm',
+                  className: 'arm-log-jump',
+                  onClick: jump,
+                  'aria-label': jumpLabel,
+                  icon: h(IconRightUpOutlineRegular, { size: 13 }),
+                })) : null),
             missing ? h('div', { className: 'arm-log-reason warn' }, t('logJumpMissing')) : null,
             detail === undefined || open ? null : h('div', { className: 'arm-log-reason' }, detail),
             open ? h('div', { className: 'arm-log-detail' },
@@ -410,7 +423,7 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
                 `${entry.provider}/${entry.model}${entry.effort ? ` (${entry.effort})` : ''}`,
                 entry.routed ? '' : ` · ${t('logSessionModel')}`,
                 ` · ${fmtMs(entry.ms)}`),
-              entry.args ? h('pre', { className: 'arm-log-args' }, entry.args) : null) : null)
+              entry.args ? h(CodeBlock, { code: entry.args, lang: 'json', showHeader: false, className: 'arm-log-args' }) : null) : null)
         }
 
         function ReviewPanel({ anchor, log, sessionId, onClose, Portal }) {
@@ -479,8 +492,8 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
               h('div', { className: 'arm-pop-title' }, t('logTitle'),
                 log.status === 'ready' ? h('span', { className: 'arm-log-dim' }, ` ${t('logSummary', { allow: counts.allow, deny: counts.deny, fail: counts.fail })}`) : null),
               h('div', { className: 'arm-pop-actions' },
-                nav === undefined ? null : h('button', { type: 'button', className: 'arm-pop-btn', onClick: () => { onClose(); nav.openBundle(PACKAGE) } }, t('logSettings')),
-                entries.length === 0 ? null : h('button', { type: 'button', className: 'arm-pop-btn', disabled: clearing, onClick: () => setConfirmClear(true) }, t('logClear')))),
+                nav === undefined ? null : h(Button, { variant: 'outline', size: 'sm', className: 'arm-pop-btn', onClick: () => { onClose(); nav.openBundle(PACKAGE) } }, t('logSettings')),
+                entries.length === 0 ? null : h(Button, { variant: 'outline', size: 'sm', className: 'arm-pop-btn', disabled: clearing, onClick: () => setConfirmClear(true) }, t('logClear')))),
             clearError ? h('div', { className: 'arm-pop-empty', role: 'alert' }, t('logClearFailed') + clearError) : null,
             log.status === 'unavailable' ? h('div', { className: 'arm-pop-empty', role: 'status' }, t('logUnavailable')) : null,
             log.status === 'loading' ? h('div', { className: 'arm-pop-empty' }, t('logLoading'))
@@ -488,7 +501,7 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
               : h('ul', { className: 'arm-log' },
                 visible.map(e => h(ReviewRow, { key: e.id, entry: e, onJump: id => { const ok = jumpToCall(id); if (ok) onClose(); return ok } })),
                 hidden === 0 ? null : h('li', { className: 'arm-log-more' },
-                  h('button', { type: 'button', className: 'arm-pop-btn', onClick: () => setShown(n => n + PAGE_SIZE) }, t('logMore', { n: hidden })))),
+                  h(Button, { variant: 'outline', size: 'sm', className: 'arm-pop-btn', onClick: () => setShown(n => n + PAGE_SIZE) }, t('logMore', { n: hidden })))),
             h('div', { className: 'arm-pop-foot' }, t('logLimit', { n: MAX_LOG })))
           return h(React.Fragment, null, Portal ? h(Portal, null, panel) : panel,
           confirmClear ? h(Modal, {
@@ -529,13 +542,14 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
           if (countLabel) lines.push(countLabel)
           lines.push(t('chipOpenLog'))
           return h(React.Fragment, null,
-            h('button', {
-              ref: anchor, type: 'button', onClick: () => setOpen(!open), 'aria-expanded': open, 'aria-haspopup': 'dialog',
-              className: missing ? 'arm-chip warn' : 'arm-chip', title: lines.join('\n'), 'aria-label': lines.join(' '),
-            },
+            h(Tooltip, { label: lines.join('\n'), side: 'top', portal: true, disabled: open },
+              h('button', {
+                ref: anchor, type: 'button', onClick: () => setOpen(!open), 'aria-expanded': open, 'aria-haspopup': 'dialog',
+                className: missing ? 'arm-chip warn' : 'arm-chip', 'aria-label': lines.join(' '),
+              },
               h('span', { className: 'arm-chip-prefix' }, t('chipPrefix')),
               h('b', null, name),
-              total === 0 ? null : h('span', { className: denied > 0 ? 'arm-chip-count err' : 'arm-chip-count', title: countLabel }, denied > 0 ? `${denied}/${total}` : String(total))),
+              total === 0 ? null : h('span', { className: denied > 0 ? 'arm-chip-count err' : 'arm-chip-count' }, denied > 0 ? `${denied}/${total}` : String(total)))),
             open ? h(ReviewPanel, { anchor, log, sessionId, onClose: close, Portal }) : null)
         }
 
@@ -545,6 +559,50 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
           order: 100,
           locale: NS,
         }, props => h(ReviewChip, { ...props, key: props.sessionId })))
+
+        function NativeSelect({ value, options, onChange, disabled, ariaLabel, placeholder, maxVisibleRows = 10 }) {
+          const [open, setOpen] = React.useState(false)
+          const triggerRef = React.useRef(null)
+          const shown = open && !disabled
+          const list = Array.isArray(options) ? options : []
+          const items = list.map((opt, idx) => (
+            opt.type === 'separator' || opt.type === 'label'
+              ? { type: opt.type, id: opt.id ?? `${opt.type}-${idx}`, ...(opt.text !== undefined ? { text: opt.text } : {}) }
+              : { id: String(opt.value), label: opt.label, ...(opt.disabled ? { disabled: true } : {}) }
+          ))
+          const selectedId = value == null ? '' : String(value)
+          const active = list.find(opt => !opt.type && String(opt.value) === selectedId)
+          const displayLabel = active ? active.label : (placeholder ?? selectedId)
+          return h(Menu, {
+            open: shown,
+            onClose: () => setOpen(false),
+            items,
+            selectedId,
+            onSelect: id => {
+              setOpen(false)
+              triggerRef.current?.focus({ preventScroll: true })
+              if (id !== selectedId && typeof onChange === 'function') onChange(id)
+            },
+            portal: true,
+            autoFocus: true,
+            minWidthFromAnchor: true,
+            maxVisibleRows,
+            className: 'arm-select-menu',
+            anchor: h(Button, {
+              ref: triggerRef,
+              variant: 'outline',
+              size: 'sm',
+              className: 'arm-select-btn',
+              disabled: Boolean(disabled),
+              'aria-label': ariaLabel,
+              'aria-haspopup': 'menu',
+              'aria-expanded': shown,
+              onClick: () => setOpen(prev => !prev),
+            },
+            h('span', { className: 'arm-select-label' }, displayLabel),
+            h(IconChevronDownOutlineRegular, { size: 14, className: 'arm-select-chev', 'aria-hidden': true })),
+          })
+        }
 
         function Settings() {
           React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
@@ -583,17 +641,16 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
           const dirty = saved !== null && ['provider', 'model', 'reasoningEffort', 'promptMode', 'prompt'].some(f => saved[f] !== value[f])
           const replaceEmpty = value.promptMode === 'replace' && value.prompt.trim() === ''
 
-          const onModel = e => {
-            const [provider = '', model = ''] = e.target.value === '' ? [] : e.target.value.split(SEP)
+          const onModel = next => {
+            const [provider = '', model = ''] = next === '' ? [] : next.split(SEP)
             setDraft({ ...value, provider, model, reasoningEffort: '' })
             setStatus({ kind: 'idle' })
           }
-          const onEffort = e => {
-            setDraft({ ...value, reasoningEffort: e.target.value })
+          const onEffort = reasoningEffort => {
+            setDraft({ ...value, reasoningEffort })
             setStatus({ kind: 'idle' })
           }
-          const onMode = e => {
-            const promptMode = e.target.value
+          const onMode = promptMode => {
             const prompt = promptMode === 'replace' && value.prompt.trim() === '' && saved?.defaultPrompt ? saved.defaultPrompt : value.prompt
             setDraft({ ...value, promptMode, prompt })
             setStatus({ kind: 'idle' })
@@ -626,43 +683,48 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
             }
           }
 
-          const modelOptions = [h('option', { key: '', value: '' }, t('sameAsSession'))]
+          const modelOptions = [{ value: '', label: t('sameAsSession') }]
           for (const g of catalog.groups) {
-            modelOptions.push(h('optgroup', { key: g.id, label: g.name },
-              g.models.map(m => h('option', { key: m.id, value: `${g.id}${SEP}${m.id}` }, m.name))))
+            if (g.models.length === 0) continue
+            modelOptions.push({ type: 'separator', id: `sep-${g.id}` })
+            modelOptions.push({ type: 'label', id: `grp-${g.id}`, text: g.name })
+            for (const m of g.models) modelOptions.push({ value: `${g.id}${SEP}${m.id}`, label: m.name })
           }
           if (key !== '' && found === undefined) {
-            modelOptions.push(h('option', { key: 'missing', value: key }, `${value.provider}/${value.model} ${t('unavailable')}`))
+            modelOptions.push({ type: 'separator', id: 'sep-missing' })
+            modelOptions.push({ value: key, label: `${value.provider}/${value.model} ${t('unavailable')}` })
           }
-          const effortOptions = [h('option', { key: '', value: '' }, t('modelDefault'))]
-            .concat(efforts.map(ef => h('option', { key: ef.id, value: ef.id }, ef.name)))
+          const effortOptions = [{ value: '', label: t('modelDefault') }]
+            .concat(efforts.map(ef => ({ value: ef.id, label: ef.name })))
           if (value.reasoningEffort !== '' && !efforts.some(ef => ef.id === value.reasoningEffort)) {
-            effortOptions.push(h('option', { key: 'missing', value: value.reasoningEffort }, `${value.reasoningEffort} ${t('unavailable')}`))
+            effortOptions.push({ value: value.reasoningEffort, label: `${value.reasoningEffort} ${t('unavailable')}` })
           }
+          const modeOptions = [
+            { value: 'default', label: t('modeDefault') },
+            { value: 'append', label: t('modeAppend') },
+            { value: 'replace', label: t('modeReplace') },
+          ]
 
           const busy = status.kind === 'saving' || saved === null
           return h('div', { className: 'arm' },
             h('h4', { className: 'arm-title' }, t('title')),
             h('div', { className: 'arm-hint' }, t('hint')),
-            h('label', { className: 'arm-row' },
+            h('div', { className: 'arm-row' },
               h('span', null, t('model')),
-              h('select', { value: key, onChange: onModel, disabled: busy }, modelOptions)),
-            value.provider === '' ? null : h('label', { className: 'arm-row' },
+              h(NativeSelect, { value: key, options: modelOptions, onChange: onModel, disabled: busy, ariaLabel: t('model') })),
+            value.provider === '' ? null : h('div', { className: 'arm-row' },
               h('span', null, t('effort')),
-              h('select', { value: value.reasoningEffort, onChange: onEffort, disabled: busy || (efforts.length === 0 && value.reasoningEffort === '') }, effortOptions)),
+              h(NativeSelect, { value: value.reasoningEffort, options: effortOptions, onChange: onEffort, disabled: busy || (efforts.length === 0 && value.reasoningEffort === ''), ariaLabel: t('effort') })),
             catalog.status === 'loading' ? h('div', { className: 'arm-note' }, t('loading')) : null,
             catalog.status === 'error' ? h('div', { className: 'arm-note err', role: 'alert' }, t('loadFailed'), ' ',
-              h('button', { type: 'button', className: 'arm-btn', onClick: loadCatalog }, t('retry'))) : null,
+              h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadCatalog }, t('retry'))) : null,
             catalog.partial ? h('div', { className: 'arm-note warn' }, t('partial')) : null,
             value.provider === '' ? null : h('div', { className: 'arm-note warn' }, t('warning')),
             h('div', { className: 'arm-section' },
               h('h4', { className: 'arm-title' }, t('promptTitle')),
-              h('label', { className: 'arm-row' },
+              h('div', { className: 'arm-row' },
                 h('span', null, t('promptMode')),
-                h('select', { value: value.promptMode, onChange: onMode, disabled: busy },
-                  h('option', { value: 'default' }, t('modeDefault')),
-                  h('option', { value: 'append' }, t('modeAppend')),
-                  h('option', { value: 'replace' }, t('modeReplace')))),
+                h(NativeSelect, { value: value.promptMode, options: modeOptions, onChange: onMode, disabled: busy, ariaLabel: t('promptMode') })),
               value.promptMode === 'default' ? null : h('div', { className: value.promptMode === 'replace' ? 'arm-note warn' : 'arm-hint' },
                 t(value.promptMode === 'replace' ? 'replaceHint' : 'appendHint')),
               value.promptMode === 'default' ? null : h('textarea', {
@@ -673,22 +735,19 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
                 rows: value.promptMode === 'replace' ? 18 : 8,
               }),
               value.promptMode !== 'replace' ? null : h('div', { className: 'arm-actions' },
-                h('button', { type: 'button', className: 'arm-btn', disabled: busy || !saved?.defaultPrompt, onClick: loadDefault }, t('loadDefault')),
+                h(Button, { variant: 'outline', size: 'sm', disabled: busy || !saved?.defaultPrompt, onClick: loadDefault }, t('loadDefault')),
                 saved?.defaultPrompt ? null : h('span', { className: 'arm-note' }, t('defaultUnknown')))),
             h('div', { className: 'arm-actions' },
-              h('button', { type: 'button', className: 'arm-btn primary', disabled: busy || !dirty || replaceEmpty, title: replaceEmpty ? t('replaceHint') : undefined, onClick: save },
-                status.kind === 'saving' ? t('saving') : t('save')),
+              h(Tooltip, { label: t('replaceHint'), side: 'top', portal: true, disabled: !replaceEmpty },
+                h('span', { className: 'arm-tip-wrap' },
+                  h(Button, { variant: 'primary', size: 'sm', disabled: busy || !dirty || replaceEmpty, onClick: save },
+                    status.kind === 'saving' ? t('saving') : t('save')))),
               status.kind === 'ok' ? h('span', { className: 'arm-note ok', role: 'status' }, t('saved')) : null,
               status.kind === 'err' ? h('span', { className: 'arm-note err', role: 'alert' }, t('saveFailed') + status.message) : null))
         }
 
         function SettingsIcon({ size = 16 }) {
-          return h('svg', {
-            width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-          },
-          h('path', { d: 'M8 1.75 2.75 3.8v3.9c0 3.4 2.2 6 5.25 7.05 3.05-1.05 5.25-3.65 5.25-7.05V3.8L8 1.75Z' }),
-          h('path', { d: 'm5.6 8.1 1.65 1.65 3.35-3.5' }))
+          return h(IconShieldOutlineRegular, { size })
         }
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({

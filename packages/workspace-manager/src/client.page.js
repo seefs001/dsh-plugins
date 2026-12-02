@@ -4,9 +4,9 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, Input, Modal, PathLabel, StateDot, Tag,
-      IconCopyOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular,
-      IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
+      Button, Checkbox, Input, Menu, Modal, PathLabel, StateDot, Tag, Toast,
+      IconChevronDownOutlineRegular, IconCopyOutlineRegular, IconRefreshOutlineRegular,
+      IconSearchOutlineRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
@@ -44,7 +44,7 @@ window.__ModuleLoader__.load({
 .wm-banner[data-tone=warn]>svg{color:var(--dsw-alias-state-warn-primary)}
 .wm-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .wm-search{flex:1 1 240px;min-width:0}
-.wm-select{height:32px;padding:0 26px 0 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center/12px 12px;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer;appearance:none}
+.wm-sort-btn{gap:6px}
 .wm-batch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-state-warn-tertiary);border:.5px solid var(--dsw-alias-state-warn-secondary);font-size:12px}
 .wm-batch-count{flex:1 1 auto;font-weight:500}
 .wm-list{display:flex;flex-direction:column;list-style:none;margin:0;padding:0;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);overflow:hidden}
@@ -69,7 +69,6 @@ window.__ModuleLoader__.load({
 .wm-confirm-paths{margin:0;padding:8px 10px;list-style:none;max-height:36vh;overflow:auto;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
 .wm-confirm-paths li+li{margin-top:4px;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .wm-confirm-paths li{overflow-wrap:anywhere}
-.wm-toast{position:sticky;bottom:14px;align-self:center;padding:5px 12px;border-radius:999px;background:var(--dsw-alias-toast-bg,var(--dsw-alias-label-primary));color:var(--dsw-alias-toast-label,var(--dsw-alias-bg-base));font-size:12px;line-height:18px;box-shadow:var(--dsw-elevation-panel);pointer-events:none}
 .wm-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 `
 
@@ -192,6 +191,8 @@ window.__ModuleLoader__.load({
         }
       }
 
+      let toastSeq = 0
+
       function WorkspacesPage() {
         useSource(ctx.locale)
         const useStyleEffect = React.useLayoutEffect ?? React.useEffect
@@ -201,19 +202,14 @@ window.__ModuleLoader__.load({
         const [query, setQuery] = React.useState('')
         const [filter, setFilter] = React.useState('all')
         const [sortBy, setSortBy] = React.useState('status')
+        const [sortOpen, setSortOpen] = React.useState(false)
         const [selected, setSelected] = React.useState(() => new Set())
-        const [toast, setToast] = React.useState('')
+        const [toast, setToast] = React.useState(null)
 
         React.useEffect(() => {
           void run('scan')
           return () => finishConfirm(false)
         }, [])
-
-        React.useEffect(() => {
-          if (!toast) return undefined
-          const timer = setTimeout(() => setToast(''), 1500)
-          return () => clearTimeout(timer)
-        }, [toast])
 
         const validIds = React.useMemo(() => new Set(list.items.map(item => item.workspaceId)), [list.items])
         const selectedIds = React.useMemo(() => [...selected].filter(id => validIds.has(id)), [selected, validIds])
@@ -307,9 +303,27 @@ window.__ModuleLoader__.load({
         const copyPath = async path => {
           try {
             await navigator.clipboard.writeText(path)
-            setToast(t('copied'))
+            setToast({ id: ++toastSeq, text: t('copied'), tone: 'success' })
           } catch {}
         }
+
+        const sortOptions = [
+          { id: 'status', label: t('sortStatus') },
+          { id: 'sessions', label: t('sortSessions') },
+          { id: 'name', label: t('sortName') },
+        ]
+        const sortCurrent = sortOptions.find(option => option.id === sortBy) ?? sortOptions[0]
+        const sortTrigger = h(Button, {
+          size: 'sm',
+          variant: 'outline',
+          className: 'wm-sort-btn',
+          'aria-label': `${t('sortLabel')}: ${sortCurrent.label}`,
+          'aria-haspopup': 'menu',
+          'aria-expanded': sortOpen,
+          onClick: () => setSortOpen(v => !v),
+        },
+        h('span', null, sortCurrent.label),
+        IconChevronDownOutlineRegular ? h(IconChevronDownOutlineRegular, { size: 12 }) : null)
 
         const statCards = [
           { key: 'all', label: t('filterAll'), value: counts.total, dot: 'idle' },
@@ -392,15 +406,18 @@ window.__ModuleLoader__.load({
                 'aria-label': t('search'),
                 onChange: event => setQuery(event.target.value),
               }),
-              h('select', {
-                className: 'wm-select',
-                value: sortBy,
-                'aria-label': t('sortLabel'),
-                onChange: event => setSortBy(event.target.value),
-              },
-              h('option', { value: 'status' }, t('sortStatus')),
-              h('option', { value: 'sessions' }, t('sortSessions')),
-              h('option', { value: 'name' }, t('sortName'))),
+              Menu ? h(Menu, {
+                open: sortOpen,
+                portal: true,
+                minWidthFromAnchor: true,
+                autoFocus: true,
+                align: 'end',
+                selectedId: sortBy,
+                items: sortOptions,
+                onSelect: id => { setSortBy(id); setSortOpen(false) },
+                onClose: () => setSortOpen(false),
+                anchor: sortTrigger,
+              }) : sortTrigger,
               rows.length > 0
                 ? h(Button, {
                   size: 'sm', variant: 'ghost', disabled,
@@ -493,7 +510,13 @@ window.__ModuleLoader__.load({
                         onClick: () => void run('remove', row),
                       }, t('remove'))))
                 })),
-            toast ? h('div', { className: 'wm-toast', role: 'status' }, toast) : null),
+            toast && Toast ? h(Toast, {
+              key: toast.id,
+              text: toast.text,
+              tone: toast.tone,
+              holdMs: 1800,
+              onDone: () => setToast(null),
+            }) : null),
           view.confirm ? h(Modal, {
             open: true,
             onClose: () => finishConfirm(false),

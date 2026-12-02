@@ -493,8 +493,12 @@ window.__ModuleLoader__.load({
 .aw-warn{display:flex;gap:8px;align-items:flex-start;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .aw-warn>svg{flex:none;margin-top:1px;color:var(--dsw-alias-state-warn-primary)}
 .aw-mono{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;overflow-wrap:anywhere}
-.aw-select{height:30px;max-width:220px;min-width:0;padding:0 24px 0 10px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;text-overflow:ellipsis;cursor:pointer;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center;background-size:12px 12px}
-.aw-select:disabled{color:var(--dsw-alias-label-dimmed);opacity:.6;cursor:default}
+.aw-sel{display:inline-flex;min-width:0;max-width:220px}
+.aw-sel-b{max-width:100%;min-width:0;justify-content:space-between;gap:6px;font-weight:400}
+.aw-sel-l{flex:1 1 auto;text-align:left}
+.aw-sel-c{display:inline-flex;flex:none;color:var(--dsw-alias-label-tertiary);transition:transform 120ms ease}
+.aw-sel-c[data-open=true]{transform:rotate(180deg)}
+.aw-sel-f{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:12px}
 .aw-menu-item-copy{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:260px;white-space:normal}
 .aw-menu-item-label{font-size:13px;line-height:18px;font-weight:400;color:inherit}
 .aw-menu-item-desc{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
@@ -505,7 +509,6 @@ window.__ModuleLoader__.load({
 .aw-textarea:focus{border-color:var(--dsw-alias-state-business-primary)}
 .aw-danger-text{color:var(--dsw-alias-state-error-primary)}
 .aw-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
-@media (pointer:coarse){.aw-select,.aw-textarea{font-size:16px}}
 .aw-confirm-body{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);max-height:50vh;overflow:auto}
 
 .aw-dock{container-type:inline-size;display:flex;flex-direction:column;gap:var(--dsh-composer-stack-gap,6px);flex:none;margin:0 auto;
@@ -525,7 +528,7 @@ window.__ModuleLoader__.load({
 .aw-section>h3{font-size:12px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .aw-config{display:flex;flex-wrap:wrap;gap:10px 16px}
 .aw-config .aw-field{flex:1 1 160px;max-width:280px}
-.aw-config .aw-select{max-width:none;width:100%}
+.aw-config .aw-sel,.aw-config .aw-sel-b{max-width:none;width:100%}
 .aw-model-list{display:flex;flex-direction:column;max-height:280px;overflow-y:auto;overscroll-behavior:contain}
 .aw-notice{min-width:0;border-inline-start:2px solid var(--dsw-alias-label-tertiary);padding-inline-start:6px;overflow-wrap:anywhere}.aw-notice[data-level=warning]{border-color:var(--dsw-alias-state-warn-primary)}.aw-notice[data-level=error]{border-color:var(--dsw-alias-state-error-primary)}.aw-batch-choice{display:flex;align-items:center;gap:8px;padding-block:4px;min-width:0;overflow-wrap:anywhere}.aw-batch-choice input{flex:none}.aw-connection-notices{min-width:0}.aw-connection-notices>.aw-section{margin-inline-start:8px}
 .aw-compact-summary{display:grid;gap:4px;max-height:18rem;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
@@ -717,7 +720,7 @@ window.__ModuleLoader__.load({
 .aw-summary{color:var(--dsw-alias-label-tertiary);font-size:12px;margin-left:8px;font-weight:400}
 .aw-list{display:flex;flex-direction:column;gap:2px;min-width:0}
 .aw-detail{display:flex;flex-direction:column;gap:8px;padding:2px 0 8px 26px;min-width:0}
-.aw-patch-select{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;font-size:12px}.aw-patch-select select{max-width:100%;min-width:0}
+.aw-patch-select{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;font-size:12px}.aw-patch-select .aw-sel{max-width:100%}
 .aw-locs{display:flex;flex-direction:column;align-items:flex-start;gap:2px;font-size:12px;min-width:0}
 .aw-file-link{padding:2px 0;max-width:100%;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 @media (hover:hover){.aw-file-link:hover{text-decoration:underline}}
@@ -726,7 +729,7 @@ window.__ModuleLoader__.load({
 [data-animating][style*="grid-template-columns"],[data-animating][style*="grid-template-columns"]>[data-side]{transition:none!important}
 .aw-call-focus{font-family:var(--ds-font-family-code,ui-monospace,monospace)}.aw-call-status,.aw-exit,.aw-count,.aw-diff-totals{flex:none;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums}.aw-call-status{display:inline-flex;align-items:center;gap:4px}.aw-call-status[data-quiet=true]{color:var(--dsw-alias-label-tertiary)}
 .aw-call[data-state=failed] :is(.aw-exit,.aw-call-status),.aw-diff-totals span:last-child{color:var(--dsw-alias-state-error-primary)}.aw-diff-totals span:first-child{color:var(--dsw-alias-state-success-primary)}
-.aw-code-window,.aw-output{max-height:18rem;overflow:auto;overscroll-behavior:contain}.aw-tech{font-size:12px;color:var(--dsw-alias-label-secondary)}.aw-tech>summary{cursor:pointer;width:fit-content;color:var(--dsw-alias-label-tertiary)}.aw-tech[open]>summary{margin-block-end:6px}
+.aw-code-window,.aw-output{max-height:18rem;overflow:auto;overscroll-behavior:contain}.aw-tech{font-size:12px;color:var(--dsw-alias-label-secondary)}.aw-tech-b{display:grid;gap:6px;margin-top:6px;min-width:0}
 .aw-params:not(:empty){display:grid;gap:3px}.aw-params>div{display:grid;grid-template-columns:minmax(4em,max-content) minmax(0,1fr);gap:8px;font-size:12px}.aw-params dt{color:var(--dsw-alias-label-secondary)}.aw-params dd{white-space:pre-wrap;overflow-wrap:anywhere;max-height:8rem;overflow:auto}.aw-call-detail audio{max-width:100%}
 .aw-mcp{min-width:0;display:grid;gap:8px}.aw-mcp-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;overflow-wrap:anywhere}.aw-mcp-data{display:grid;gap:4px;min-width:0}.aw-mcp-data dl{margin:0;display:grid;gap:2px}.aw-mcp-data dl>div{display:grid;grid-template-columns:minmax(4em,27%) minmax(0,1fr);gap:8px;border-block-end:1px solid var(--dsw-alias-border-l1);padding-block:3px}.aw-mcp-data dt,.aw-mcp-data dd{min-width:0;overflow-wrap:anywhere;margin:0}.aw-mcp-data dt{color:var(--dsw-alias-label-secondary)}.aw-mcp-value{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace}.aw-mcp-content{display:grid;gap:6px;min-width:0}.aw-mcp-grid{overflow-x:auto;max-width:100%}.aw-mcp-grid table{border-collapse:collapse;font-size:12px;width:100%}.aw-mcp-grid th,.aw-mcp-grid td{text-align:start;vertical-align:top;overflow-wrap:anywhere;min-width:3em;max-width:30em;padding:4px 6px;border-block-end:1px solid var(--dsw-alias-border-l1)}.aw-mcp-grid th{color:var(--dsw-alias-label-secondary);font-weight:500}.aw-mcp-grid th[scope=row]{width:2.5em;min-width:2em}
 .aw-plan>ol{display:grid;gap:4px}
@@ -789,8 +792,7 @@ window.__ModuleLoader__.load({
 .aw-engine-error{min-width:0;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}
 .aw-engine-error-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:12px;line-height:18px}
 .aw-advanced{min-width:0}
-.aw-advanced>summary{cursor:pointer;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.aw-advanced[open]>summary{margin-bottom:12px}
+.aw-advanced-body{margin-top:10px}
 .aw-checklist{display:flex;flex-wrap:wrap;gap:6px 14px;min-width:0}
 .aw-check{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .aw-check-add{display:flex;align-items:center;gap:6px;min-width:0}
@@ -885,11 +887,10 @@ window.__ModuleLoader__.load({
   overflow:auto;overscroll-behavior:contain;pointer-events:auto}
 .aw-options:not(:popover-open){display:none}
 @supports not (position-area:top span-left){.aw-options{left:50%;right:auto;top:auto;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(420px,calc(100vw - 24px));max-height:min(24rem,calc(100dvh - 32px));margin:0}}
-@media (pointer:coarse){.aw-select,.aw-textarea,.aw-q-field>*{font-size:16px}.aw-select{min-height:36px;height:36px}.aw-icon-btn,.aw-sp-btn,.aw-child-action{width:32px;height:32px}}
+@media (pointer:coarse){.aw-textarea,.aw-q-field>*{font-size:16px}.aw-sel-b{min-height:36px}.aw-icon-btn,.aw-sp-btn,.aw-child-action{width:32px;height:32px}}
 .aw-found li{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:var(--dsw-radius-sm,8px);min-width:0}
 @media (hover:hover){.aw-found li:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .aw-empty{padding:24px 12px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:12px}
-:is(.aw-dock,.aw-options) details>summary{cursor:pointer;font-size:12px;color:var(--dsw-alias-label-secondary)}
 .aw-tb{display:inline-flex;align-items:center;gap:4px;flex:none}
 .aw-tb-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;padding:0 6px 0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);outline:none;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:400;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
 @media (hover:hover){.aw-tb-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
@@ -2480,6 +2481,38 @@ window.__ModuleLoader__.load({
         }
         const truncated = n => t('truncated', { n: number(n) })
         const Json = ({ label, payload, open }) => h(JsonBlock, { label, payload, defaultOpen: !!open, truncatedLabel: truncated })
+        function NativeSelect({ value, options, disabled, placeholder = '', ariaLabel, title, align = 'start', side = 'bottom', onChange }) {
+          const [open, setOpen] = React.useState(false)
+          const ref = React.useRef(null)
+          const shown = open && !disabled
+          const display = options.find(o => o.value === value)?.label ?? (value || placeholder)
+          const btn = h(Button, {
+            ref, variant: 'outline', size: 'sm', className: 'aw-sel-b', disabled,
+            title: title && !Tooltip ? title : undefined,
+            'aria-label': ariaLabel ? `${ariaLabel}: ${display}` : display,
+            'aria-haspopup': 'menu', 'aria-expanded': shown,
+            onClick: () => setOpen(v => !v),
+          },
+          h('span', { className: 'aw-sel-l aw-ellipsis' }, display),
+          h('span', { className: 'aw-sel-c', 'data-open': shown || undefined, 'aria-hidden': true }, h(IconChevronDownOutlineRegular, { size: 12 })))
+          return h(Menu, {
+            open: shown,
+            anchor: title && Tooltip ? h(Tooltip, { label: title, side: 'top', delayMs: 400, disabled: shown, portal: true }, btn) : btn,
+            className: 'aw-sel',
+            items: options.map(o => ({ id: o.value, label: o.label, disabled: o.disabled })),
+            selectedId: value,
+            onSelect: id => { ref.current?.focus({ preventScroll: true }); setOpen(false); if (id !== value) onChange?.(id) },
+            onClose: () => setOpen(false),
+            align, side, portal: true, autoFocus: true, minWidthFromAnchor: true, maxVisibleRows: 10,
+          })
+        }
+        function PreviewDisclosure({ title, text, className }) {
+          const [open, setOpen] = React.useState(false)
+          return h(DisclosureRow, {
+            className, icon: h(IconChevronDownOutlineRegular, { size: 12 }), title, open,
+            expandable: true, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: () => setOpen(v => !v),
+          }, h('pre', { className: 'aw-log aw-tech-b' }, text))
+        }
         function Status({ state, live = true }) {
           return h('span', { className: 'aw-row', style: { gap: 6, flexWrap: 'nowrap' } }, h(StateDot, { state: settle(DOT[state] ?? 'idle', live), size: 8 }), h('span', { className: 'aw-ellipsis' }, stateText(state)))
         }
@@ -2525,9 +2558,16 @@ window.__ModuleLoader__.load({
           const items = all ? diffs : file.fragments, stage = frame?.stage ?? 'recorded'
           const locations = files.size > 1 ? targets.filter(l => (all ? files.has(l.path) : l.path === file.path) && (l.line > 0 || (openFile && reportedPath(l.path, cwd)))) : EMPTY
           return h('section', { className: 'aw-section aw-patch', 'aria-label': t('patch.' + stage) },
-            h('div', { className: 'aw-row' }, h(Tag, { tone: 'quiet' }, t('patch.' + stage)), files.size > 1 ? h('label', { className: 'aw-patch-select' }, t('patchFiles', { n: files.size }),
-              h('select', { className: 'aw-select', value: all ? '' : file.path, onChange: e => select(e.target.value) },
-                h('option', { value: '' }, t('patchAll')), [...files.values()].map(f => h('option', { key: f.path, value: f.path }, (f.op ? t('patch.' + f.op.kind) + ' · ' : '') + f.path)))) : null,
+            h('div', { className: 'aw-row' }, h(Tag, { tone: 'quiet' }, t('patch.' + stage)), files.size > 1 ? h('div', { className: 'aw-patch-select' }, h('span', null, t('patchFiles', { n: files.size })),
+              h(NativeSelect, {
+                value: all ? '' : file.path,
+                ariaLabel: t('patchFiles', { n: files.size }),
+                options: [
+                  { value: '', label: t('patchAll') },
+                  ...[...files.values()].map(f => ({ value: f.path, label: (f.op ? t('patch.' + f.op.kind) + ' · ' : '') + f.path })),
+                ],
+                onChange: select,
+              })) : null,
               items.length > 1 ? h('span', { className: 'aw-note' }, t('patchParts', { n: items.length })) : null),
             !all && file.op ? h('div', { className: 'aw-row' }, h(Tag, { tone: 'quiet' }, t('patch.' + file.op.kind)), file.op.kind === 'move' ? h(React.Fragment, null, h(PathLabel, { path: file.op.from }), ' → ', h(PathLabel, { path: file.path })) : h(PathLabel, { path: file.path })) : null,
             items.length ? h(DiffBlock, { key: all ? 'all:' : 'file:' + file.path, labels, maxLines: 10, diffs: items }) : h('p', { className: 'aw-note' }, t('patchNoParts')),
@@ -2539,8 +2579,12 @@ window.__ModuleLoader__.load({
           const hasPatch = inventory.files.size > 0
           const view = hasPatch ? selection ?? (frame?.stage === 'launch' ? 'input' : 'patch') : 'input'
           return h('section', { className: 'aw-section aw-write', 'aria-label': t('writeView') },
-            h('div', { className: 'aw-row' }, hasPatch ? h('label', null, t('writeView'), ' ', h('select', { className: 'aw-select', value: view, onChange: e => select(e.target.value) },
-              h('option', { value: 'input' }, t('writeInput')), h('option', { value: 'patch' }, t('writePatch')))) : h(Tag, { tone: 'quiet' }, t('writeInput')),
+            h('div', { className: 'aw-row' }, hasPatch ? h('span', { className: 'aw-sel-f' }, h('span', { className: 'aw-note' }, t('writeView')), h(NativeSelect, {
+              value: view,
+              ariaLabel: t('writeView'),
+              options: [{ value: 'input', label: t('writeInput') }, { value: 'patch', label: t('writePatch') }],
+              onChange: select,
+            })) : h(Tag, { tone: 'quiet' }, t('writeInput')),
               view === 'input' && h(PathLabel, { path: write.path })),
             view === 'patch' ? h(PatchPreview, { inventory, frame, targets, cwd, openFile }) : write.content === '' ? h('p', { className: 'aw-note' }, t('writeEmpty')) :
               h('div', { className: 'aw-code-window' }, h(CodeBlock, { code: write.content, lang: write.path.match(/\.([a-z0-9]+)$/iu)?.[1].toLowerCase() ?? 'text', copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels })))
@@ -2609,8 +2653,12 @@ window.__ModuleLoader__.load({
           const text = useFinal ? final : term.text, clipped = useFinal ? text?.length > 32768 : term.clipped
           const running = live && state === 'in_progress' && !term.exited, { exitCode, signal } = face
           return h('section', { className: 'aw-section aw-command-report', 'aria-label': t('outputView') },
-            h('div', { className: 'aw-row' }, distinct ? h('label', null, t('outputView'), ' ', h('select', { className: 'aw-select', value: useFinal ? 'final' : 'stream', onChange: e => select(e.target.value) },
-              h('option', { value: 'stream' }, t('streamReport')), h('option', { value: 'final' }, t('finalReport')))) : h(Tag, { tone: 'quiet' }, t(useFinal && final != null ? 'finalReport' : 'streamReport')),
+            h('div', { className: 'aw-row' }, distinct ? h('span', { className: 'aw-sel-f' }, h('span', { className: 'aw-note' }, t('outputView')), h(NativeSelect, {
+              value: useFinal ? 'final' : 'stream',
+              ariaLabel: t('outputView'),
+              options: [{ value: 'stream', label: t('streamReport') }, { value: 'final', label: t('finalReport') }],
+              onChange: select,
+            })) : h(Tag, { tone: 'quiet' }, t(useFinal && final != null ? 'finalReport' : 'streamReport')),
               exitCode === 0 && h(Tag, { tone: 'quiet' }, t('exitCode', { n: 0 })), !term.exited && exitCode === undefined && !running && h('span', { className: 'aw-note' }, t('awaitingExit'))),
             !useFinal && term.partial && h('span', { className: 'aw-note' }, t('outputPartial')), clipped && h('span', { className: 'aw-note' }, t('outputTail')),
             face.command ? h(TerminalBlock, { command: face.command, output: text?.slice(-32768), cwd, labels, maxLines: 10, running,
@@ -2752,9 +2800,19 @@ window.__ModuleLoader__.load({
             face.write?.content !== undefined ? h(WritePreview, { write: face.write, inventory: patch, frame: evidence, targets, cwd: directory, openFile, labels }) :
               h(PatchPreview, { inventory: patch, frame: evidence, targets, cwd: directory, openFile }),
             !face.mcp && extras.filter(b => !validDiff(b) && !(terminal && b.type === 'terminal' && b.terminalId === terminal.id)).map((block, i) => h(Block, { key: i, block })),
-            tool.rawInput !== undefined || tool.rawOutput !== undefined ? h('details', { className: 'aw-tech', onToggle: event => setInspect(event.currentTarget.open) }, h('summary', null, t('inspectData')),
-              inspect && tool.rawInput !== undefined ? h(Json, { label: t('input'), payload: tool.rawInput, open: true }) : null,
-              inspect && tool.rawOutput !== undefined ? h(Json, { label: t('output'), payload: tool.rawOutput, open: true }) : null) : null)
+            tool.rawInput !== undefined || tool.rawOutput !== undefined ? h(DisclosureRow, {
+              className: 'aw-tech',
+              icon: h(IconChevronDownOutlineRegular, { size: 12 }),
+              title: t('inspectData'),
+              open: inspect,
+              expandable: true,
+              expandOnRowClick: true,
+              keepContentWhenOpen: true,
+              onToggle: () => setInspect(v => !v),
+            },
+            h('div', { className: 'aw-tech-b' },
+              tool.rawInput !== undefined ? h(Json, { label: t('input'), payload: tool.rawInput, open: true }) : null,
+              tool.rawOutput !== undefined ? h(Json, { label: t('output'), payload: tool.rawOutput, open: true }) : null)) : null)
         }
 
         function ToolRow({ tool, live, openFile, cwd, expanded, onExpand, permit, task, onTask, patchFrame, terminal, webFrame }) {
@@ -3455,9 +3513,7 @@ window.__ModuleLoader__.load({
                           h('span', { className: 'aw-q-label' }, parsed.label),
                           parsed.recommended ? h('span', { className: 'aw-q-badge' }, tt('qRecommended')) : null),
                         choice.description ? h('span', { className: 'aw-q-opt-desc' }, choice.description) : null))),
-                      choice.preview ? h('details', { className: 'aw-tech aw-q-preview' },
-                        h('summary', null, tt('formPreview')),
-                        h('pre', { className: 'aw-log' }, choice.preview)) : null)
+                      choice.preview ? h(PreviewDisclosure, { className: 'aw-tech aw-q-preview', title: tt('formPreview'), text: choice.preview }) : null)
                   }),
                   page.otherField ? h('div', {
                     className: 'aw-q-custom-row',
@@ -3795,10 +3851,13 @@ window.__ModuleLoader__.load({
             return h('span', { className: 'aw-switch', title: tooltip }, h(Switch, { checked: entry.value, disabled, label: entry.label, onChange: value => onChange(entry.op(value)) }), h('span', null, entry.label))
           }
           const known = entry.options.some(option => option.value === entry.value)
-          const select = h('select', { className: 'aw-select', value: entry.value, disabled, 'aria-label': entry.label, title: tooltip, onChange: event => onChange(entry.op(event.target.value)) },
-            known ? null : h('option', { value: entry.value }, entry.value || '—'),
-            entry.options.map(option => h('option', { key: option.value, value: option.value }, option.label)))
-          return compact ? select : h('label', { className: 'aw-field', title: tooltip }, h('span', null, entry.label), select)
+          const select = h(NativeSelect, {
+            value: entry.value,
+            options: known ? entry.options : [{ value: entry.value, label: entry.value || '—' }, ...entry.options],
+            disabled, ariaLabel: entry.label, title: tooltip,
+            onChange: value => onChange(entry.op(value)),
+          })
+          return compact ? select : h('div', { className: 'aw-field', title: tooltip }, h('span', null, entry.label), select)
         }
 
         const costNumber = n => new Intl.NumberFormat(undefined, { maximumSignificantDigits: 21 }).format(n)
@@ -3875,8 +3934,17 @@ window.__ModuleLoader__.load({
           }
           return h('form', { className: 'aw-section', onSubmit: submit },
             h('div', { className: 'aw-row', style: { flexWrap: 'nowrap' } },
-              h('select', { className: 'aw-select', value: command, disabled, 'aria-label': tt('commands'), onChange: event => { setCommand(event.target.value); setArgs('') } },
-                h('option', { value: '' }, tt('commandPick')), session.commands.map(item => h('option', { key: item.name, value: item.name }, `/${item.name}`))),
+              h(NativeSelect, {
+                value: command,
+                placeholder: tt('commandPick'),
+                disabled,
+                ariaLabel: tt('commands'),
+                options: [
+                  { value: '', label: tt('commandPick') },
+                  ...session.commands.map(item => ({ value: item.name, label: `/${item.name}` })),
+                ],
+                onChange: next => { setCommand(next); setArgs('') },
+              }),
               h(Input, { className: 'aw-grow', value: args, disabled: disabled || !command, placeholder: chosen?.input?.hint || tt('commandArgs'), 'aria-label': tt('commandArgs'), onChange: event => setArgs(event.target.value) }),
               h(Button, { type: 'submit', size: 'sm', variant: 'outline', disabled: disabled || !chosen || session.state !== 'idle' }, tt('commandRun'))),
             h('p', { className: 'aw-note' }, chosen?.description || tt('commandHint')))
@@ -6670,7 +6738,7 @@ window.__ModuleLoader__.load({
         const initPage = mod => {
           if (!PageComp) {
             PageComp = mod.createPage({
-              ctx, EMPTY, useT, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, knownMcpServers: () => [...seenMcpServers],
+              ctx, EMPTY, useT, useOnline, subscribeLive, api, askConfirm, providerVisibleModels, Json, NativeSelect, knownMcpServers: () => [...seenMcpServers],
             }).Page
           }
           return PageComp

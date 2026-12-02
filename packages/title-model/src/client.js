@@ -3,8 +3,8 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      DisclosureRow, InspectButton, TextShimmer,
-      IconSettingsOutlineRegular,
+      Button, DisclosureRow, IconChevronDownOutlineRegular, IconRefreshOutlineRegular,
+      IconSettingsOutlineRegular, InspectButton, Menu, TextShimmer,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'title-model'
@@ -39,20 +39,17 @@ window.__ModuleLoader__.load({
 .dsh-title-model h4{margin:0;font-size:14px;line-height:20px;font-weight:500}
 .dsh-title-model p{margin:0;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .dsh-title-model__form{display:flex;flex-direction:column;gap:12px;padding-top:14px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
-.dsh-title-model label{display:grid;grid-template-columns:132px minmax(0,380px);gap:8px;align-items:center}
-.dsh-title-model label>span{color:var(--dsw-alias-label-secondary)}
-.dsh-title-model select{width:100%;height:32px;min-width:0;padding:0 26px 0 10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center/12px 12px;color:inherit;font:inherit;cursor:pointer;appearance:none}
-.dsh-title-model button{height:30px;padding:0 14px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:transparent;color:inherit;font:inherit;cursor:pointer;transition:background-color .15s}
-.dsh-title-model button.primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
-.dsh-title-model :is(button,select):disabled{opacity:.4;cursor:default}
-.dsh-title-model :is(button,select):focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.dsh-title-model__row{display:grid;grid-template-columns:132px minmax(0,380px);gap:8px;align-items:center}
+.dsh-title-model__row>span{color:var(--dsw-alias-label-secondary)}
+.dtm-select-menu{width:100%;min-width:0}
+.dtm-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
+.dtm-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dtm-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
 .dsh-title-model__actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .dsh-title-model .error{color:var(--dsw-alias-state-error-primary)}
 .dsh-title-model .warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .dsh-title-model .success{color:var(--dsw-alias-state-success-primary)}
-@media(hover:hover){.dsh-title-model button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}.dsh-title-model button.primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}}
-@media(pointer:coarse){.dsh-title-model select{font-size:16px}}
-@media(max-width:560px){.dsh-title-model label{grid-template-columns:1fr}}
+@media(max-width:560px){.dsh-title-model__row{grid-template-columns:1fr}}
 .dtm-tv{display:flex;flex-direction:column}
 .dtm-tv-row{min-width:0}
 .dtm-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
@@ -96,22 +93,69 @@ window.__ModuleLoader__.load({
         const subscribeLocale = listener => ctx.locale.subscribe(listener)
         const localeSnapshot = () => ctx.locale.getSnapshot()
 
+        function NativeSelect({ value, options, onChange, disabled, ariaLabel, placeholder, maxVisibleRows = 10 }) {
+          const [open, setOpen] = React.useState(false)
+          const triggerRef = React.useRef(null)
+          const shown = open && !disabled
+          const list = Array.isArray(options) ? options : []
+          const items = list.map((opt, idx) => (
+            opt.type === 'separator' || opt.type === 'label'
+              ? { type: opt.type, id: opt.id ?? `${opt.type}-${idx}`, ...(opt.text !== undefined ? { text: opt.text } : {}) }
+              : { id: String(opt.value), label: opt.label, ...(opt.disabled ? { disabled: true } : {}) }
+          ))
+          const selectedId = value == null ? '' : String(value)
+          const active = list.find(opt => !opt.type && String(opt.value) === selectedId)
+          const displayLabel = active ? active.label : (placeholder ?? selectedId)
+          return h(Menu, {
+            open: shown,
+            onClose: () => setOpen(false),
+            items,
+            selectedId,
+            onSelect: id => {
+              setOpen(false)
+              triggerRef.current?.focus({ preventScroll: true })
+              if (id !== selectedId && typeof onChange === 'function') onChange(id)
+            },
+            portal: true,
+            autoFocus: true,
+            minWidthFromAnchor: true,
+            maxVisibleRows,
+            className: 'dtm-select-menu',
+            anchor: h(Button, {
+              ref: triggerRef,
+              variant: 'outline',
+              size: 'sm',
+              className: 'dtm-select-btn',
+              disabled: Boolean(disabled),
+              'aria-label': ariaLabel,
+              'aria-haspopup': 'menu',
+              'aria-expanded': shown,
+              onClick: () => setOpen(prev => !prev),
+            },
+            h('span', { className: 'dtm-select-label' }, displayLabel),
+            h(IconChevronDownOutlineRegular, { size: 14, className: 'dtm-select-chev', 'aria-hidden': true })),
+          })
+        }
+
         function Generator({ generator, catalog, saving, onSaved, onBusy }) {
           const [value, setValue] = React.useState(routeKey(generator.provider, generator.model))
           const [status, setStatus] = React.useState({ kind: 'idle' })
           const savedValue = routeKey(generator.provider, generator.model)
           const busy = status.kind === 'saving'
           const dirty = value !== savedValue
-          const options = [h('option', { key: '', value: '' }, t('same'))]
+          const options = [{ value: '', label: t('same') }]
           for (const group of catalog.groups) {
-            options.push(h('optgroup', { key: group.id, label: group.name },
-              group.models.map(model => h('option', { key: model.id, value: routeKey(group.id, model.id) }, model.name))))
+            if (group.models.length === 0) continue
+            options.push({ type: 'separator', id: `sep-${group.id}` })
+            options.push({ type: 'label', id: `grp-${group.id}`, text: group.name })
+            for (const model of group.models) options.push({ value: routeKey(group.id, model.id), label: model.name })
           }
           const known = key => key === '' || catalog.groups.some(group => group.models.some(model => routeKey(group.id, model.id) === key))
           for (const key of new Set([savedValue, value])) {
             if (!known(key)) {
               const [provider, model] = JSON.parse(key)
-              options.push(h('option', { key, value: key, disabled: true }, `${provider}/${model} ${t('missing')}`))
+              options.push({ type: 'separator', id: `sep-missing-${key}` })
+              options.push({ value: key, label: `${provider}/${model} ${t('missing')}`, disabled: true })
             }
           }
 
@@ -130,10 +174,16 @@ window.__ModuleLoader__.load({
 
           return h('section', { className: 'dsh-title-model__form' },
             h('h4', null, t(generator.strategy === 'first-prompt' ? 'first' : 'all')),
-            h('label', null, h('span', null, t('model')),
-              h('select', { value, disabled: busy, onChange: event => { setValue(event.target.value); setStatus({ kind: 'idle' }) } }, options)),
+            h('div', { className: 'dsh-title-model__row' }, h('span', null, t('model')),
+              h(NativeSelect, {
+                value,
+                options,
+                disabled: busy,
+                ariaLabel: t('model'),
+                onChange: next => { setValue(next); setStatus({ kind: 'idle' }) },
+              })),
             h('div', { className: 'dsh-title-model__actions' },
-              h('button', { type: 'button', className: 'primary', disabled: saving || !dirty || !known(value), onClick: save }, t(busy ? 'saving' : 'save')),
+              h(Button, { variant: 'primary', size: 'sm', disabled: saving || !dirty || !known(value), onClick: save }, t(busy ? 'saving' : 'save')),
               h('span', { role: status.kind === 'error' ? 'alert' : 'status', className: status.kind === 'error' ? 'error' : 'success' },
                 status.kind === 'ok' ? t('saved') : status.kind === 'error' ? `${t('saveFailed')}${status.message}` : '')))
         }
@@ -172,8 +222,13 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'dsh-title-model' },
             h('h4', null, t('title')), h('p', null, t('hint')),
             h('div', { className: 'dsh-title-model__actions' },
-              h('button', { type: 'button', disabled: busy || state.status === 'loading', onClick: () => setEpoch(current => current + 1) },
-                t(state.status === 'error' ? 'retry' : 'reload'))),
+              h(Button, {
+                variant: 'outline',
+                size: 'sm',
+                icon: h(IconRefreshOutlineRegular, { size: 14 }),
+                disabled: busy || state.status === 'loading',
+                onClick: () => setEpoch(current => current + 1),
+              }, t(state.status === 'error' ? 'retry' : 'reload'))),
             state.status === 'loading' ? h('p', { role: 'status' }, t('loading')) : null,
             state.status === 'error' ? h('p', { className: 'error', role: 'alert' }, `${t('loadFailed')}${state.error}`) : null,
             state.status === 'ready' && state.generators.length === 0 ? h('p', { role: 'status' }, t('empty')) : null,

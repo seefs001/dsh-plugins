@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, CodeBlock, Input, Modal, PathLabel, SegmentedTabs, StateDot, Tag,
+      Button, Checkbox, CodeBlock, Input, Menu, Modal, PathLabel, SegmentedTabs, StateDot, Tag, Tooltip,
       IconChevronRightOutlineRegular, IconCloseOutlineRegular,
       IconEllipsisOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular,
       IconSearchOutlineRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
@@ -108,14 +108,7 @@ window.__ModuleLoader__.load({
 .rlp-pop{position:absolute;z-index:20;top:calc(100% + 6px);min-width:180px;max-width:calc(100vw - 24px);padding:4px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
 @media (max-width:768px),(pointer:coarse){.rlp-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
 .rlp-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
-.rlp-pop.right{right:0}
 .rlp-pop.left{left:0}
-.rlp-menu-item{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 10px;border:0;border-radius:var(--dsw-radius-md,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer;white-space:nowrap}
-@media (hover:hover){.rlp-menu-item:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
-.rlp-menu-item:disabled{opacity:.4;cursor:default}
-.rlp-menu-item.danger{color:var(--dsw-alias-state-error-primary)}
-@media (hover:hover){.rlp-menu-item.danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,var(--dsw-alias-interactive-bg-hover))}}
-.rlp-menu-sep{height:.5px;margin:4px 6px;background:var(--dsw-alias-border-l1)}
 .rlp-emoji{width:min(264px,calc(100vw - 32px));max-width:calc(100vw - 32px);padding:8px}
 .rlp-emoji-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:2px}
 .rlp-emoji-grid button{height:30px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;font-size:18px;line-height:1;cursor:pointer}
@@ -231,11 +224,12 @@ window.__ModuleLoader__.load({
 
         function EmojiPicker({ value, onChange }) {
           const pop = usePopover()
+          const trigger = h('button', {
+            type: 'button', className: 'rlp-icon-btn', title: Tooltip ? undefined : t('pickIcon'), 'aria-label': t('pickIcon'),
+            'aria-haspopup': 'dialog', 'aria-expanded': pop.open, onClick: () => pop.setOpen(!pop.open),
+          }, value || '🎭')
           return h('div', { className: 'rlp-pop-anchor', ref: pop.ref },
-            h('button', {
-              type: 'button', className: 'rlp-icon-btn', title: t('pickIcon'), 'aria-label': t('pickIcon'),
-              'aria-haspopup': 'dialog', 'aria-expanded': pop.open, onClick: () => pop.setOpen(!pop.open),
-            }, value || '🎭'),
+            Tooltip ? h(Tooltip, { label: t('pickIcon'), side: 'top', delayMs: 400, disabled: pop.open, portal: true }, trigger) : trigger,
             pop.open ? h('div', { className: 'rlp-pop left rlp-emoji', role: 'dialog', 'aria-label': t('pickIcon') },
               h('div', { className: 'rlp-emoji-grid' }, EMOJIS.map(emoji => h('button', {
                 key: emoji, type: 'button', 'aria-pressed': emoji === value,
@@ -250,32 +244,42 @@ window.__ModuleLoader__.load({
         }
 
         function MoreMenu({ items }) {
-          const pop = usePopover()
-          return h('div', { className: 'rlp-pop-anchor', ref: pop.ref },
-            h(Button, {
-              size: 'sm', variant: 'ghost',
-              icon: h(IconEllipsisOutlineRegular, { size: 15 }),
-              title: t('more'), 'aria-label': t('more'),
-              'aria-haspopup': 'menu', 'aria-expanded': pop.open,
-              onClick: () => pop.setOpen(!pop.open),
-            }),
-            pop.open ? h('div', {
-              className: 'rlp-pop right', role: 'menu',
-              ref: node => { if (node && !node.contains(document.activeElement)) node.querySelector('button:not(:disabled)')?.focus() },
-              onKeyDown: e => {
-                if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
-                e.preventDefault()
-                const buttons = [...e.currentTarget.querySelectorAll('button:not(:disabled)')]
-                const index = buttons.indexOf(document.activeElement)
-                const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (index + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
-                buttons[next]?.focus()
-              },
-            }, items.map((item, i) => item === '-'
-              ? h('div', { key: `sep${i}`, className: 'rlp-menu-sep', role: 'separator' })
-              : h('button', {
-                key: item.label, type: 'button', role: 'menuitem', className: `rlp-menu-item${item.danger ? ' danger' : ''}`,
-                disabled: item.disabled, onClick: () => { pop.setOpen(false); item.onClick() },
-              }, item.label))) : null)
+          const [open, setOpen] = React.useState(false)
+          const menuItems = []
+          const handlers = new Map()
+          items.forEach((item, i) => {
+            if (item === '-') {
+              menuItems.push({ id: `sep-${i}`, type: 'separator' })
+            } else {
+              const id = `item-${i}`
+              menuItems.push({ id, label: item.label, disabled: item.disabled, danger: item.danger })
+              handlers.set(id, item.onClick)
+            }
+          })
+          const trigger = h(Button, {
+            size: 'sm', variant: 'ghost',
+            icon: h(IconEllipsisOutlineRegular, { size: 15 }),
+            title: Tooltip ? undefined : t('more'), 'aria-label': t('more'),
+            'aria-haspopup': 'menu', 'aria-expanded': open,
+            onClick: () => setOpen(v => !v),
+          })
+          const anchor = Tooltip
+            ? h(Tooltip, { label: t('more'), side: 'top', delayMs: 400, disabled: open, portal: true }, trigger)
+            : trigger
+          return h(Menu, {
+            open,
+            anchor,
+            items: menuItems,
+            align: 'end',
+            side: 'bottom',
+            portal: true,
+            autoFocus: true,
+            onClose: () => setOpen(false),
+            onSelect: id => {
+              setOpen(false)
+              handlers.get(id)?.()
+            },
+          })
         }
 
         function Meter({ value, max, hint }) {
@@ -301,12 +305,15 @@ window.__ModuleLoader__.load({
                 invalid ? h(StateDot, { state: 'error', size: 7 }) : null,
                 h('span', { className: `rlp-skill-name${skill.name ? '' : ' placeholder'}` }, skill.name || t('untitledSkill')),
                 h('span', { className: 'rlp-skill-desc' }, skill.description)),
-              h(Button, {
-                size: 'sm', variant: 'ghost', className: 'rlp-danger-text',
-                icon: h(IconTrashOutlineRegular, { size: 13 }),
-                title: t('removeSkill'), 'aria-label': `${t('removeSkill')} ${skill.name}`,
-                onClick: onRemove,
-              })),
+              (() => {
+                const removeBtn = h(Button, {
+                  size: 'sm', variant: 'ghost', className: 'rlp-danger-text',
+                  icon: h(IconTrashOutlineRegular, { size: 13 }),
+                  title: Tooltip ? undefined : t('removeSkill'), 'aria-label': `${t('removeSkill')} ${skill.name}`,
+                  onClick: onRemove,
+                })
+                return Tooltip ? h(Tooltip, { label: t('removeSkill'), side: 'top', delayMs: 400, portal: true }, removeBtn) : removeBtn
+              })()),
             open ? h('div', { className: 'rlp-skill-body' },
               h('div', { className: 'rlp-row2' },
                 h('div', { className: 'rlp-field' },
@@ -777,7 +784,10 @@ window.__ModuleLoader__.load({
 
               note ? h('div', { className: 'rlp-banner', role: 'status' },
                 h('span', { className: 'rlp-banner-text' }, note),
-                h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('dismiss'), title: t('dismiss'), icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => setNote(null) })) : null,
+                (() => {
+                  const dismissBtn = h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('dismiss'), title: Tooltip ? undefined : t('dismiss'), icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => setNote(null) })
+                  return Tooltip ? h(Tooltip, { label: t('dismiss'), side: 'top', delayMs: 400, portal: true }, dismissBtn) : dismissBtn
+                })()) : null,
 
               status === 'loading'
                 ? h('div', { className: 'rlp-empty', role: 'status' },

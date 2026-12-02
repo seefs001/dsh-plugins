@@ -3,6 +3,8 @@ window.__ModuleLoader__.load({
   chunk: 'client.page.js',
   factory(require) {
     const React = require('react')
+    let prim = {}
+    try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const h = React.createElement
     const NS = 'cheat-sheet-page'
     const STATE_PATH = 'cheat-sheet/state'
@@ -145,16 +147,11 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.dcs-button,.dcs-icon-button,.dcs-seg button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;cursor:pointer}
-.dcs-button svg,.dcs-icon-button svg{flex:none;width:16px;height:16px}
-.dcs-button{min-height:30px;padding:4px 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:20px;white-space:nowrap}
-.dcs-button[data-primary]{border-color:transparent;border-radius:999px;corner-shape:round;padding:4px 14px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
-.dcs-button[aria-pressed=true]{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
-.dcs-icon-button{flex:none;width:30px;height:30px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary)}
-.dcs-icon-button[aria-pressed=true]{color:var(--dsw-alias-brand-primary)}
-.dcs-button[aria-disabled=true],.dcs-icon-button[aria-disabled=true]{opacity:.5;cursor:default}
-.dcs-button[data-busy],.dcs-icon-button[data-busy]{cursor:progress}
-.dcs-dialog :focus-visible,.dcs-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.dcs-icon-button.dcs-icon-button{flex:none;width:30px;height:30px;padding:0;color:var(--dsw-alias-label-tertiary)}
+.dcs-icon-button.dcs-icon-button[aria-pressed=true],.dcs-pin-btn.dcs-pin-btn[aria-pressed=true]{color:var(--dsw-alias-brand-primary)}
+.dcs-dialog [aria-disabled=true]{opacity:.5;cursor:default}
+.dcs-dialog [data-busy]{cursor:progress}
+.dcs-dialog :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .dcs-dialog{box-sizing:border-box;width:min(1080px,calc(100vw - 32px));max-width:none;height:min(680px,calc(100dvh - 48px));max-height:none;margin:auto;padding:0;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);font:inherit;font-size:14px;line-height:1.5;overflow:hidden}
 .dcs-dialog[open]{display:flex;flex-direction:column}
 .dcs-dialog::backdrop{background:var(--dsw-alias-bg-mask-1)}
@@ -163,19 +160,11 @@ window.__ModuleLoader__.load({
 .dcs-title{margin:0;font-size:16px;line-height:24px;font-weight:500}
 .dcs-intro{margin:4px 0 0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
 .dcs-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:0 20px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
-.dcs-search-box{position:relative;flex:1 1 260px;min-width:0}
-.dcs-search-box svg{position:absolute;left:10px;top:50%;width:16px;height:16px;transform:translateY(-50%);color:var(--dsw-alias-label-tertiary);pointer-events:none}
-.dcs-search{box-sizing:border-box;width:100%;height:34px;padding:0 10px 0 34px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
-.dcs-search::placeholder{color:var(--dsw-alias-label-tertiary)}
+.dcs-search-input{flex:1 1 260px;min-width:0}
 .dcs-tools{display:flex;align-items:center;gap:8px}
 .dcs-filters{display:flex;flex:1 0 100%;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;min-height:26px;font-size:12px;line-height:20px}
-.dcs-filter{display:inline-flex;align-items:center;gap:7px;cursor:pointer;color:var(--dsw-alias-label-primary)}
-.dcs-filter input{margin:0;width:15px;height:15px;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}
+.dcs-filter{font-size:12px}
 .dcs-filter-count{color:var(--dsw-alias-label-secondary)}
-.dcs-seg{display:inline-flex;padding:2px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform)}
-.dcs-seg button{min-height:26px;padding:2px 10px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:20px}
-.dcs-seg button[aria-pressed=true]{background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-weight:500;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}
-.dcs-seg button[aria-disabled=true]{opacity:.5;cursor:default}
 .dcs-banner{display:flex;align-items:center;gap:12px;margin:0;padding:8px 20px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px}
 .dcs-banner[data-quiet]{background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}
 .dcs-banner span{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -205,33 +194,48 @@ window.__ModuleLoader__.load({
 .dcs-section p{margin:0;white-space:pre-wrap;color:var(--dsw-alias-label-primary);font-size:13px;line-height:21px}
 .dcs-message{flex:1;min-height:0;margin:0;padding:32px 20px;color:var(--dsw-alias-label-secondary);font-size:13px;text-align:center}
 .dcs-message[data-error]{color:var(--dsw-alias-state-error-primary)}
-.dcs-message .dcs-button{margin-top:12px}
 .dcs-empty{margin:0;padding:28px 10px;color:var(--dsw-alias-label-secondary);font-size:13px;text-align:center}
-.dcs-empty p{margin:0}.dcs-empty .dcs-button{margin-top:12px}
+.dcs-empty p{margin:0}
+.dcs-empty-btn{margin-top:12px}
 .dcs-foot{flex:none;display:flex;flex-direction:column;gap:2px;padding:10px 20px 12px;border-top:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .dcs-foot p{margin:0}
 .dcs-foot .dcs-hint{color:var(--dsw-alias-label-tertiary)}
 .dcs-feedback{overflow-wrap:anywhere;color:var(--dsw-alias-label-primary)}
 .dcs-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .dcs-feedback[data-error]{color:var(--dsw-alias-state-error-primary)}
-@media(hover:hover){.dcs-trigger:hover,.dcs-button:hover:not([aria-disabled=true]),.dcs-icon-button:hover:not([aria-disabled=true]),.dcs-row:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.dcs-button[data-primary]:hover:not([aria-disabled=true]){background:var(--dsw-alias-button-primary-hover);color:var(--dsw-alias-label-primary-foreground)}.dcs-seg button:hover:not([aria-disabled=true]){color:var(--dsw-alias-label-primary)}}
-@media(pointer:coarse){.dcs-search{font-size:16px}.dcs-icon-button{width:36px;height:36px}.dcs-button{min-height:36px}}
-.dcs-mobile-back{display:none;margin-bottom:10px}
-@media(max-width:480px){.dcs-trigger span{display:none}}
-@media(max-width:720px){.dcs-dialog{width:calc(100vw - 16px);height:calc(100dvh - 24px)}.dcs-intro{display:none}.dcs-main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.dcs-list-pane{border-right:0}.dcs-detail{max-height:none;border-top:0;padding:12px 12px 16px}.dcs-main[data-mobile-view=list] .dcs-detail{display:none}.dcs-main[data-mobile-view=detail] .dcs-list-pane{display:none}.dcs-mobile-back{display:inline-flex}.dcs-head{padding:12px 12px 8px}.dcs-toolbar{padding:0 12px 8px}.dcs-banner{padding:8px 12px}.dcs-foot{padding:8px 12px}.dcs-foot p:not([role]){display:none}.dcs-foot .dcs-hint{display:none}}
-.dcs-tv{display:flex;flex-direction:column}
-.dcs-tv-row{min-width:0}
+@media(hover:hover){.dcs-row:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media(pointer:coarse){.dcs-icon-button.dcs-icon-button{width:36px;height:36px}}
+.dcs-mobile-back.dcs-mobile-back{display:none;margin-bottom:10px}
+@media(max-width:720px){.dcs-dialog{width:calc(100vw - 16px);height:calc(100dvh - 24px)}.dcs-intro{display:none}.dcs-main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.dcs-list-pane{border-right:0}.dcs-detail{max-height:none;border-top:0;padding:12px 12px 16px}.dcs-main[data-mobile-view=list] .dcs-detail{display:none}.dcs-main[data-mobile-view=detail] .dcs-list-pane{display:none}.dcs-mobile-back.dcs-mobile-back{display:inline-flex}.dcs-head{padding:12px 12px 8px}.dcs-toolbar{padding:0 12px 8px}.dcs-banner{padding:8px 12px}.dcs-foot{padding:8px 12px}.dcs-foot p:not([role]){display:none}.dcs-foot .dcs-hint{display:none}}
 `
 
-    const svg = (children, props) => h('svg', { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, ...props }, ...children)
-    const SearchIcon = () => svg([h('circle', { key: 'c', cx: 8.5, cy: 8.5, r: 5 }), h('path', { key: 'p', d: 'm12.5 12.5 4 4' })])
-    const CloseIcon = () => svg([h('path', { key: 'p', d: 'm5 5 10 10M15 5 5 15' })])
-    const RefreshIcon = () => svg([h('path', { key: 'p', d: 'M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3h-3' })])
-    const WriteIcon = () => svg([h('rect', { key: 'r', x: 3, y: 3, width: 14, height: 14, rx: 2 }), h('path', { key: 'p', d: 'M6 10h8m-3-3 3 3-3 3' })])
-    const PinIcon = ({ on }) => svg([
-      h('path', { key: 'b', d: 'M7.5 3h5l-.9 4.4 2.9 2.6v1.5h-9V10l2.9-2.6z', fill: on ? 'currentColor' : 'none' }),
-      h('path', { key: 's', d: 'M10 11.5V17' }),
-    ])
+    const Glyph = ({ Comp, fallback, size = 14 }) => (Comp
+      ? h(Comp, { size, 'aria-hidden': true })
+      : h('span', { 'aria-hidden': true }, fallback))
+    const withTip = (label, el, side = 'top') => (
+      prim.Tooltip && label && React.isValidElement(el)
+        ? h(prim.Tooltip, { label, side, portal: true }, el)
+        : el
+    )
+    const actionBtn = ({ variant = 'outline', size = 'sm', icon, className, tip, side, ...rest }, ...children) => {
+      const ButtonComp = prim.Button
+      const buttonEl = ButtonComp
+        ? h(ButtonComp, {
+          variant,
+          size,
+          icon,
+          className,
+          title: !prim.Tooltip && tip ? tip : undefined,
+          ...rest,
+        }, ...children)
+        : h('button', {
+          type: rest.type ?? 'button',
+          className,
+          title: tip,
+          ...rest,
+        }, icon, ...children)
+      return tip ? withTip(tip, buttonEl, side) : buttonEl
+    }
 
     function normalizeState(body) {
       if (!Array.isArray(body?.pinned) || !body?.counts || typeof body.counts !== 'object' || Array.isArray(body.counts)) return null
@@ -328,7 +332,7 @@ window.__ModuleLoader__.load({
         tRef.current = t
         const backdropPress = React.useRef(false)
         const inserted = React.useRef(false)
-        const ids = { title: React.useId(), intro: React.useId(), detail: React.useId(), loads: React.useId(), filter: React.useId() }
+        const ids = { title: React.useId(), intro: React.useId(), detail: React.useId(), loads: React.useId(), sort: React.useId() }
         const [query, setQuery] = React.useState('')
         const [showAutomatic, setShowAutomatic] = React.useState(false)
         const [sort, setSort] = React.useState('usage')
@@ -487,21 +491,23 @@ window.__ModuleLoader__.load({
           const busy = saving === skill.name
           const unavailable = !usageReady || (saving !== null && !busy)
           const hint = !usageReady ? t('pinUnavailable') : busy ? t('pinSaving') : t(pressed ? 'pinOnHint' : 'pinOffHint')
-          return h('button', {
-            type: 'button',
-            className: compact ? 'dcs-icon-button' : 'dcs-button',
+          return actionBtn({
+            variant: compact ? 'ghost' : 'outline',
+            className: compact ? 'dcs-icon-button' : 'dcs-pin-btn',
+            icon: h(Glyph, { Comp: prim.IconPinOutlineRegular, fallback: '•', size: 14 }),
             'aria-pressed': pressed,
             'aria-disabled': unavailable || busy || undefined,
             'aria-busy': busy || undefined,
             'aria-label': compact ? t('pinLabel', { name: skill.name }) : undefined,
             'data-busy': busy || undefined,
             'data-pin-row': compact ? skill.name : undefined,
-            title: hint,
+            tip: hint,
+            side: compact ? 'left' : 'top',
             onClick: () => {
               if (compact) lastPin.current = skill.name
               togglePin(skill)
             },
-          }, h(PinIcon, { on: pressed }), compact ? null : busy ? t('pinSaving') : t('pin'))
+          }, compact ? null : busy ? t('pinSaving') : t('pin'))
         }
   
         const renderRow = skill => {
@@ -533,14 +539,19 @@ window.__ModuleLoader__.load({
         const list = () => {
           if (view.emptyKey) return h('div', { className: 'dcs-empty' },
             h('p', null, t(view.emptyKey)),
-            hiddenAutomatic > 0 ? h('button', { type: 'button', className: 'dcs-button', onClick: () => setShowAutomatic(true) }, t('showOther')) : null)
+            hiddenAutomatic > 0 ? actionBtn({ variant: 'outline', className: 'dcs-empty-btn', onClick: () => setShowAutomatic(true) }, t('showOther')) : null)
           return view.groups.map(({ key, rows }) => h(React.Fragment, { key },
             h('h3', { className: 'dcs-group', id: `${ids.title}-${key}` }, `${t(key)} · ${rows.length}`),
             h('ul', { className: 'dcs-list', 'aria-labelledby': `${ids.title}-${key}` }, ...rows.map(renderRow))))
         }
   
         const detail = () => {
-          const backBtn = h('button', { type: 'button', className: 'dcs-button dcs-mobile-back', onClick: () => setMobileView('list') }, `← ${t('backToList')}`)
+          const backBtn = actionBtn({
+            variant: 'ghost',
+            className: 'dcs-mobile-back',
+            icon: h(Glyph, { Comp: prim.IconChevronLeftOutlineRegular, fallback: '‹', size: 14 }),
+            onClick: () => setMobileView('list'),
+          }, t('backToList'))
           if (!current) return h('section', { id: ids.detail, className: 'dcs-detail', 'aria-label': t('details') }, backBtn, h('p', { className: 'dcs-empty' }, t('selectHint')))
           const count = current.loads
           return h('section', { id: ids.detail, className: 'dcs-detail', 'aria-labelledby': `${ids.detail}-name` },
@@ -550,7 +561,11 @@ window.__ModuleLoader__.load({
               current.modelInvocable === false ? h('span', { className: 'dcs-badge' }, t('userOnly')) : null,
               usageReady ? h('span', { id: ids.loads, title: t('loadsHint') }, t(count === 1 ? 'loadsDetailOne' : 'loadsDetail', { count })) : h('span', null, t('countUnknown'))),
             h('div', { className: 'dcs-actions' },
-              h('button', { type: 'button', className: 'dcs-button', 'data-primary': true, onClick: () => write(current.name) }, h(WriteIcon), t('write', { name: current.name })),
+              actionBtn({
+                variant: 'primary',
+                icon: h(Glyph, { Comp: prim.IconRightUpOutlineRegular, fallback: '↗', size: 14 }),
+                onClick: () => write(current.name),
+              }, t('write', { name: current.name })),
               pinButton(current, false)),
             current.modelInvocable === false ? h('p', { className: 'dcs-note' }, t('userOnlyHint')) : null,
             h('div', { className: 'dcs-section' },
@@ -566,7 +581,7 @@ window.__ModuleLoader__.load({
         if (catalog.phase === 'error') {
           body = h('div', { className: 'dcs-message', role: 'alert', 'data-error': true },
             h('div', null, t('loadFailed', { message: catalog.error })),
-            h('button', { type: 'button', className: 'dcs-button', onClick: refresh }, t('retry')))
+            actionBtn({ variant: 'outline', className: 'dcs-empty-btn', onClick: refresh }, t('retry')))
         } else if (waiting) {
           body = h('p', { className: 'dcs-message' }, t('loading'))
         } else {
@@ -578,14 +593,14 @@ window.__ModuleLoader__.load({
         const statusText = catalog.phase === 'ready' && !waiting
           ? t('count', { shown: shown.length, total: catalog.skills.length })
           : catalog.phase === 'loading' ? t('loading') : ''
-        const sortButton = (key, label) => h('button', {
-          type: 'button',
-          'aria-pressed': effectiveSort === key,
-          'aria-disabled': (key === 'usage' && !usageReady) || undefined,
-          title: key === 'usage' ? (!usageReady ? t('pinUnavailable') : t('loadsHint')) : undefined,
-          onClick: () => { if (key === 'name' || usageReady) setSort(key) },
-        }, t(label))
         const refreshBusy = catalog.phase === 'loading' || saving !== null
+        const InputComp = prim.Input
+        const CheckboxComp = prim.Checkbox
+        const SegmentedControlComp = prim.SegmentedControl
+        const sortOptions = [
+          { value: 'usage', label: t('sortUsage'), disabled: !usageReady, title: !usageReady ? t('pinUnavailable') : t('loadsHint') },
+          { value: 'name', label: t('sortName') },
+        ]
   
         const dialogEl = h('dialog', {
           ref: dialog, className: 'dcs-dialog', 'aria-labelledby': ids.title, 'aria-describedby': ids.intro,
@@ -600,34 +615,81 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dcs-heading' },
             h('h2', { id: ids.title, className: 'dcs-title' }, t('title')),
             h('p', { id: ids.intro, className: 'dcs-intro' }, t('intro'))),
-          h('button', { type: 'button', className: 'dcs-icon-button', 'aria-label': t('close'), title: t('close'), onClick: onDismiss }, h(CloseIcon))),
+          actionBtn({
+            variant: 'ghost',
+            className: 'dcs-icon-button',
+            icon: h(Glyph, { Comp: prim.IconCloseOutlineRegular, fallback: '×', size: 15 }),
+            'aria-label': t('close'),
+            tip: t('close'),
+            side: 'bottom',
+            onClick: onDismiss,
+          })),
         h('div', { className: 'dcs-toolbar' },
-          h('div', { className: 'dcs-search-box' },
-            h(SearchIcon),
-            h('input', {
-              ref: search, type: 'search', className: 'dcs-search', value: query, placeholder: t('search'), 'aria-label': t('search'),
+          InputComp
+            ? h(InputComp, {
+              ref: search,
+              className: 'dcs-search-input',
+              icon: h(Glyph, { Comp: prim.IconSearchOutlineRegular, fallback: '⌕', size: 14 }),
+              type: 'search',
+              value: query,
+              placeholder: t('search'),
+              'aria-label': t('search'),
+              'aria-keyshortcuts': 'ArrowDown Enter',
+              autoComplete: 'off',
+              spellCheck: false,
+              onChange: event => { setQuery(event.target.value); setMobileView('list') },
+              onKeyDown: onSearchKey,
+            })
+            : h('input', {
+              ref: search, type: 'search', className: 'dcs-search-input', value: query, placeholder: t('search'), 'aria-label': t('search'),
               'aria-keyshortcuts': 'ArrowDown Enter', autoComplete: 'off', spellCheck: false,
               onChange: event => { setQuery(event.target.value); setMobileView('list') },
               onKeyDown: onSearchKey,
-            })),
+            }),
           h('div', { className: 'dcs-tools' },
-            h('div', { className: 'dcs-seg', role: 'group', 'aria-label': t('sort') },
-              sortButton('usage', 'sortUsage'),
-              sortButton('name', 'sortName')),
-            h('button', {
-              type: 'button', className: 'dcs-button', 'aria-disabled': refreshBusy || undefined, 'data-busy': refreshBusy || undefined,
+            SegmentedControlComp
+              ? h(SegmentedControlComp, {
+                id: ids.sort,
+                value: effectiveSort,
+                label: t('sort'),
+                options: sortOptions,
+                onChange: next => { if (next === 'name' || usageReady) setSort(next) },
+              })
+              : h('div', { role: 'tablist', 'aria-label': t('sort') }, sortOptions.map(opt => h('button', {
+                key: opt.value,
+                type: 'button',
+                role: 'tab',
+                'aria-selected': effectiveSort === opt.value,
+                disabled: opt.disabled,
+                title: opt.title,
+                onClick: () => { if (!opt.disabled) setSort(opt.value) },
+              }, opt.label))),
+            actionBtn({
+              variant: 'outline',
+              icon: h(Glyph, { Comp: prim.IconRefreshOutlineRegular, fallback: '↻', size: 14 }),
+              'aria-disabled': refreshBusy || undefined,
+              'data-busy': refreshBusy || undefined,
+              tip: t('refresh'),
+              side: 'bottom',
               onClick: refresh,
-            }, h(RefreshIcon), t('refresh'))),
+            }, t('refresh'))),
           h('div', { className: 'dcs-filters' },
-            h('label', { className: 'dcs-filter', title: t('filterHint') },
-              h('input', { type: 'checkbox', checked: showAutomatic, 'aria-describedby': ids.filter, onChange: event => setShowAutomatic(event.target.checked) }),
-              t('showAutomatic')),
-            h('span', { id: ids.filter, className: 'dcs-sr' }, t('filterHint')),
+            CheckboxComp
+              ? h(CheckboxComp, {
+                className: 'dcs-filter',
+                checked: showAutomatic,
+                label: t('showAutomatic'),
+                title: t('filterHint'),
+                onChange: checked => setShowAutomatic(Boolean(checked)),
+              })
+              : h('label', { className: 'dcs-filter', title: t('filterHint') },
+                h('input', { type: 'checkbox', checked: showAutomatic, onChange: event => setShowAutomatic(event.target.checked) }),
+                t('showAutomatic')),
             !showAutomatic && catalog.phase === 'ready' ? h('span', { className: 'dcs-filter-count' }, t('hiddenAutomatic', { count: hiddenAutomatic })) : null)),
         usage.phase === 'error' && catalog.phase === 'ready'
           ? h('div', { className: 'dcs-banner', role: 'alert' },
             h('span', null, t('usageFailed', { message: usage.error })),
-            h('button', { type: 'button', className: 'dcs-button', onClick: retryUsage }, t('usageRetry')))
+            actionBtn({ variant: 'outline', onClick: retryUsage }, t('usageRetry')))
           : usage.phase === 'loading' && usage.retry
             ? h('div', { className: 'dcs-banner', 'data-quiet': true, role: 'status' }, h('span', null, t('usageLoading')))
             : null,
