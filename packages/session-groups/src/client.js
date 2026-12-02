@@ -1383,30 +1383,15 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             let frame = 0
             let watchedArea = null
-            let watchedRoot = null
+            let watchedTarget = null
             let watchedInput = null
-            let bodyObserver = null
-            let rootObserver = null
-
-            const detachInput = () => {
-              if (watchedInput) {
-                watchedInput.removeEventListener('input', schedule)
-                watchedInput = null
-              }
-            }
-            const detachRoot = () => {
-              rootObserver?.disconnect()
-              rootObserver = null
-              watchedRoot = null
-            }
-            const attachBody = () => {
-              if (bodyObserver) return
-              bodyObserver = new MutationObserver(schedule)
-              bodyObserver.observe(document.body, { childList: true, subtree: true })
-            }
-            const detachBody = () => {
-              bodyObserver?.disconnect()
-              bodyObserver = null
+            let observer = null
+            const watch = (target, cb, opts) => {
+              if (target === watchedTarget) return
+              observer?.disconnect()
+              watchedTarget = target
+              observer = new MutationObserver(cb)
+              observer.observe(target, opts)
             }
             const check = () => {
               frame = 0
@@ -1414,24 +1399,17 @@ window.__ModuleLoader__.load({
               const input = watchedInput?.isConnected ? watchedInput : document.querySelector('[data-sidebar-workspace-header] input')
               watchedArea = area
               if (input !== watchedInput) {
-                detachInput()
-                if (input) {
-                  watchedInput = input
-                  watchedInput.addEventListener('input', schedule)
-                }
+                watchedInput?.removeEventListener('input', schedule)
+                watchedInput = input
+                input?.addEventListener('input', schedule)
               }
               if (area) {
-                detachBody()
-                const root = area.closest('aside, nav, [data-sidebar]')?.parentElement ?? area.parentElement ?? document.body
-                if (root !== watchedRoot) {
-                  detachRoot()
-                  watchedRoot = root
-                  rootObserver = new MutationObserver(onRootMutation)
-                  rootObserver.observe(root, { childList: true, subtree: root !== document.body })
-                }
+                const root = area.closest('aside, nav, [data-sidebar]') ?? area.parentElement ?? document.body
+                watch(root, onRootMutation, { childList: true, subtree: root !== document.body })
               } else {
-                detachRoot()
-                attachBody()
+                const frameEl = document.querySelector('[data-sidebar-collapsed],[data-sidebar-drawer]')
+                if (frameEl) watch(frameEl, schedule, { attributes: true, attributeFilter: ['data-sidebar-collapsed', 'data-sidebar-drawer'] })
+                else watch(document.body, schedule, { childList: true, subtree: true })
               }
               const searching = Boolean(input && input.value.trim())
               setFound(prev => prev.area === area && prev.searching === searching ? prev : { area, searching })
@@ -1451,9 +1429,8 @@ window.__ModuleLoader__.load({
             return () => {
               offLayout()
               if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('resize', onPanelChange)
-              detachBody()
-              detachRoot()
-              detachInput()
+              observer?.disconnect()
+              watchedInput?.removeEventListener('input', schedule)
               if (frame) cancelAnimationFrame(frame)
             }
           }, [])

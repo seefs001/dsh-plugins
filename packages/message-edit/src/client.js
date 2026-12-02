@@ -42,8 +42,8 @@ window.__ModuleLoader__.load({
 .dme-action{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));padding:6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;cursor:pointer}
 .dme-action svg{width:calc(15px + var(--dsh-content-font-delta,0px));height:calc(15px + var(--dsh-content-font-delta,0px))}
 @media(hover:hover){.dme-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
-[data-actions-reveal='hover'] .dme-actions,:is([data-chat-flow-kind='user'],[data-chat-flow-kind='steering']):has(~ :is([data-chat-flow-kind='user'],[data-chat-flow-kind='steering']):not([data-dme-hidden])) .dme-actions{opacity:0;transition:opacity 80ms ease}
-[data-actions-reveal='hover']:is(:hover,:focus-within) .dme-actions,:is([data-chat-flow-kind='user'],[data-chat-flow-kind='steering']):has(~ :is([data-chat-flow-kind='user'],[data-chat-flow-kind='steering']):not([data-dme-hidden])):is(:hover,:focus-within) .dme-actions{opacity:1}}
+[data-actions-reveal='hover'] .dme-actions,[data-dme-not-last] .dme-actions{opacity:0;transition:opacity 80ms ease}
+[data-actions-reveal='hover']:is(:hover,:focus-within) .dme-actions,[data-dme-not-last]:is(:hover,:focus-within) .dme-actions{opacity:1}}
 [data-dme-hidden]{display:none!important}
 .dme-dialog{box-sizing:border-box;width:min(680px,calc(100vw - 32px));max-height:calc(100dvh - 48px);padding:0;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);font:inherit;font-size:14px;line-height:1.6;text-align:left}
 .dme-dialog[open]{display:flex;flex-direction:column}
@@ -115,19 +115,15 @@ window.__ModuleLoader__.load({
       const grouped = conversation?.snapshot?.getSnapshot?.()?.views?.grouped?.('chat')
       const { value, hiddenRetryRpcIds } = entry
       const hasHiding = value.hiddenRanges.length > 0 || value.hiddenSeqs.length > 0 || hiddenRetryRpcIds.size > 0
-      if (!hasHiding && !rec.hadHidden) {
-        rec.lastOrder = chat?.order
-        rec.lastEntries = grouped?.entries
-        rec.lastValue = value
-        rec.lastRetrySize = hiddenRetryRpcIds.size
-        return
-      }
+      const childCount = flowEl.children.length
       if (!force && rec.lastOrder === chat?.order && rec.lastEntries === grouped?.entries
-        && rec.lastValue === value && rec.lastRetrySize === hiddenRetryRpcIds.size) return
+        && rec.lastValue === value && rec.lastRetrySize === hiddenRetryRpcIds.size
+        && rec.lastChildCount === childCount) return
       rec.lastOrder = chat?.order
       rec.lastEntries = grouped?.entries
       rec.lastValue = value
       rec.lastRetrySize = hiddenRetryRpcIds.size
+      rec.lastChildCount = childCount
       const hiddenNodes = new Set()
       const hiddenGroups = new Set()
       if (hasHiding && chat?.nodes) {
@@ -143,16 +139,31 @@ window.__ModuleLoader__.load({
         }
       }
       let anyHidden = false
+      let lastVisibleUser = null
       for (const child of flowEl.children) {
-        const nodeKey = child.getAttribute('data-chat-node-key')
-        const groupKey = child.getAttribute('data-chat-group-key')
-        const shouldHide = (nodeKey !== null && hiddenNodes.has(nodeKey))
-          || (groupKey !== null && hiddenGroups.has(groupKey))
-        if (shouldHide) {
-          anyHidden = true
-          if (!child.hasAttribute('data-dme-hidden')) child.setAttribute('data-dme-hidden', '')
-        } else if (child.hasAttribute('data-dme-hidden')) {
-          child.removeAttribute('data-dme-hidden')
+        let hidden = false
+        if (hasHiding || rec.hadHidden) {
+          const nodeKey = child.getAttribute('data-chat-node-key')
+          const groupKey = child.getAttribute('data-chat-group-key')
+          hidden = (nodeKey !== null && hiddenNodes.has(nodeKey))
+            || (groupKey !== null && hiddenGroups.has(groupKey))
+          if (hidden) {
+            anyHidden = true
+            if (!child.hasAttribute('data-dme-hidden')) child.setAttribute('data-dme-hidden', '')
+          } else if (child.hasAttribute('data-dme-hidden')) {
+            child.removeAttribute('data-dme-hidden')
+          }
+        }
+        const kind = child.getAttribute('data-chat-flow-kind')
+        if (!hidden && (kind === 'user' || kind === 'steering')) lastVisibleUser = child
+      }
+      for (const child of flowEl.children) {
+        const kind = child.getAttribute('data-chat-flow-kind')
+        const markNotLast = (kind === 'user' || kind === 'steering') && child !== lastVisibleUser && !child.hasAttribute('data-dme-hidden')
+        if (markNotLast) {
+          if (!child.hasAttribute('data-dme-not-last')) child.setAttribute('data-dme-not-last', '')
+        } else if (child.hasAttribute('data-dme-not-last')) {
+          child.removeAttribute('data-dme-not-last')
         }
       }
       rec.hadHidden = anyHidden
@@ -191,6 +202,7 @@ window.__ModuleLoader__.load({
         if (restoreDom) {
           for (const child of flowEl.children) {
             if (child.hasAttribute('data-dme-hidden')) child.removeAttribute('data-dme-hidden')
+            if (child.hasAttribute('data-dme-not-last')) child.removeAttribute('data-dme-not-last')
           }
         }
       }
@@ -231,8 +243,6 @@ window.__ModuleLoader__.load({
       let rec = entry.flows.get(flowEl)
       if (!rec) {
         const schedule = () => {
-          const { value, hiddenRetryRpcIds } = entry
-          if (!rec.hadHidden && value.hiddenRanges.length === 0 && value.hiddenSeqs.length === 0 && hiddenRetryRpcIds.size === 0) return
           if (rec.frame) return
           rec.frame = requestAnimationFrame(() => {
             rec.frame = 0
@@ -240,7 +250,7 @@ window.__ModuleLoader__.load({
           })
         }
         const observer = new MutationObserver(schedule)
-        rec = { refs: 0, observer, frame: 0, hadHidden: false, lastOrder: null, lastEntries: null, lastValue: null, lastRetrySize: -1 }
+        rec = { refs: 0, observer, frame: 0, hadHidden: false, lastOrder: null, lastEntries: null, lastValue: null, lastRetrySize: -1, lastChildCount: -1 }
         entry.flows.set(flowEl, rec)
         observer.observe(flowEl, { childList: true })
       }

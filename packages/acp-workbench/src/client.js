@@ -5424,8 +5424,9 @@ button.aw-child-trigger:focus-visible{outline:none}
               const summary = state?.byId?.[sessionId]
               let resolvedParent = address?.childSessionId === sessionId ? address.parentSessionId : undefined
               if (!resolvedParent && summary?.origin === 'subagent') resolvedParent = summary.parentId
+              const isSubagentCandidate = Boolean(address || resolvedParent || summary?.origin === 'subagent' || summary?.parentId)
               let catalogEntry = null
-              const projections = state?.projectionsBySession
+              const projections = isSubagentCandidate ? state?.projectionsBySession : null
               if (projections) {
                 if (resolvedParent) {
                   catalogEntry = projections[resolvedParent]?.values?.subagentCatalog?.find(entry => entry.id === sessionId) ?? null
@@ -5536,6 +5537,7 @@ button.aw-child-trigger:focus-visible{outline:none}
         }
 
         const WAIT_DELAY_MS = 2000
+        const WAIT_CHUNK_THROTTLE_MS = 500
         const WAIT_CLOCK_MIN_S = 5
         const waitMatch = event => {
           const turn = event?.data?.turn
@@ -5549,16 +5551,25 @@ button.aw-child-trigger:focus-visible{outline:none}
           if (event.type === 'assistant/live-chunk') {
             const chunk = event.data?.chunk
             if (!chunk) return state
+            let nextPhase = null
             if (chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text.trim() !== '') {
-              return { ...state, phase: 'text', lastSeq: Math.max(state.lastSeq, event.seq), lastActivityAt: event.time }
-            }
-            if ((chunk.type === 'reasoning-delta' && typeof chunk.text === 'string' && chunk.text.trim() !== '')
+              nextPhase = 'text'
+            } else if ((chunk.type === 'reasoning-delta' && typeof chunk.text === 'string' && chunk.text.trim() !== '')
               || chunk.type === 'tool-call-delta'
               || (chunk.type === 'block-start' && chunk.blockType === 'tool-call')
               || (chunk.type === 'block-end' && chunk.block?.type === 'tool-call')) {
-              return { ...state, phase: 'active', lastSeq: Math.max(state.lastSeq, event.seq), lastActivityAt: event.time }
+              nextPhase = 'active'
             }
-            return state
+            if (!nextPhase) return state
+            const nextSeq = Math.max(state.lastSeq, event.seq)
+            if (state.phase === nextPhase
+              && Math.floor(nextSeq) === Math.floor(state.lastSeq)
+              && typeof event.time === 'number'
+              && typeof state.lastActivityAt === 'number'
+              && event.time - state.lastActivityAt < WAIT_CHUNK_THROTTLE_MS) {
+              return state
+            }
+            return { ...state, phase: nextPhase, lastSeq: nextSeq, lastActivityAt: event.time }
           }
           if (event.type === 'tool/call' || event.type === 'tool/result') {
             return { ...state, phase: 'active', lastSeq: Math.max(state.lastSeq, event.seq), lastActivityAt: event.time }

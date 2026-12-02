@@ -3,8 +3,9 @@ const FLUSH_DEBOUNCE_MS = 1000
 const MAX_DIFF_PAIR_CHARS = 32 * 1024
 const MAX_DIFF_SIDE_CHARS = 32 * 1024
 const MAX_NEW_TEXT_CHARS = 64 * 1024
-const MAX_TOOL_TEXT_CHARS = 16 * 1024
-const MAX_TOOL_FIELD_CHARS = 16 * 1024
+const MAX_TOOL_TEXT_CHARS = 8 * 1024
+const MAX_TOOL_FIELD_CHARS = 4 * 1024
+const MAX_DUP_RAW_OUTPUT_CHARS = 1024
 const MAX_COMPACT_DEPTH = 6
 const DIFF_CONTEXT_LINES = 5
 const DEFAULT_CHUNK_RETENTION_DAYS = 14
@@ -96,10 +97,36 @@ function compactContentItem(item) {
   return item
 }
 
+function hasToolTextContent(content) {
+  if (!Array.isArray(content)) return false
+  return content.some(item => (
+    (item?.type === 'content' && typeof item.content?.text === 'string' && item.content.text.length > 0)
+    || (typeof item?.text === 'string' && item.text.length > 0)
+  ))
+}
+
+function isStructuredOutput(update, rawOutput) {
+  if (!rawOutput || typeof rawOutput !== 'object') return false
+  if (rawOutput.call_id === update.toolCallId && rawOutput.changes) return true
+  if (Array.isArray(rawOutput.results) || Array.isArray(rawOutput.sources) || Array.isArray(rawOutput.urls)) return true
+  return false
+}
+
 function compactEventData(type, clonedData) {
   if (type !== 'notification' || clonedData?.method !== 'session/update') return clonedData
   const update = clonedData.params?.update
-  if (!update || (update.sessionUpdate !== 'tool_call_update' && update.sessionUpdate !== 'tool_call')) return clonedData
+  if (!update) return clonedData
+  if (update.sessionUpdate === 'available_commands_update' && Array.isArray(update.availableCommands)) {
+    const slim = update.availableCommands.map(cmd => (cmd && typeof cmd === 'object' ? { name: cmd.name } : cmd))
+    return {
+      ...clonedData,
+      params: {
+        ...clonedData.params,
+        update: { ...update, availableCommands: slim },
+      },
+    }
+  }
+  if (update.sessionUpdate !== 'tool_call_update' && update.sessionUpdate !== 'tool_call') return clonedData
   let nextUpdate = update
   let changed = false
   if (Array.isArray(update.content)) {
@@ -114,9 +141,13 @@ function compactEventData(type, clonedData) {
       changed = true
     }
   }
+  const hasContentText = hasToolTextContent(nextUpdate.content)
   for (const field of ['args', 'rawInput', 'rawOutput', 'result']) {
     if (update[field] === undefined) continue
-    const compacted = compactValue(update[field], MAX_TOOL_FIELD_CHARS)
+    const limit = field === 'rawOutput' && hasContentText && !isStructuredOutput(update, update.rawOutput)
+      ? MAX_DUP_RAW_OUTPUT_CHARS
+      : MAX_TOOL_FIELD_CHARS
+    const compacted = compactValue(update[field], limit)
     if (compacted !== update[field]) {
       nextUpdate = { ...nextUpdate, [field]: compacted }
       changed = true

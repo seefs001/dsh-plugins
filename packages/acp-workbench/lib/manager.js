@@ -238,8 +238,8 @@ export function summary(session, runtime) {
 }
 
 const CLIENT_INFO = { name: 'dsh-acp-workbench', version: '0.2.0' }
-const DEFAULT_IDLE_DISCONNECT_MS = 10 * 60_000
-const DEFAULT_MAX_IDLE_RUNTIMES = 6
+const DEFAULT_IDLE_DISCONNECT_MS = 5 * 60_000
+const DEFAULT_MAX_IDLE_RUNTIMES = 3
 const LOCAL_USAGE_CACHE_TTL_MS = 60_000
 const STREAM_NOTIFY_MS = 400
 const TRACE_DIRECT_TYPES = new Set(['turn-result', 'stderr', 'interaction', 'interaction-result', 'interaction-expired', 'turn-error', 'configuration-error'])
