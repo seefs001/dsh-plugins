@@ -30,17 +30,13 @@ export const DEFAULT_SETTINGS = {
   customPrompt: '',
 }
 
-export const DOMAIN_SPEC = {
-  name: 'memorial',
-  version: 1,
-  global: {
-    defaultValue: () => ({
-      version: 1,
-      rev: 0,
-      settings: { ...DEFAULT_SETTINGS },
-      memorials: [],
-    }),
-  },
+export function createInitialState() {
+  return {
+    version: 1,
+    rev: 0,
+    settings: { ...DEFAULT_SETTINGS },
+    memorials: [],
+  }
 }
 
 export class OpError extends Error {
@@ -401,6 +397,28 @@ export function normalizeState(raw) {
     unique.push(item)
   }
   return pruneState({ version: 1, rev, settings, memorials: unique })
+}
+
+export const STATE_SCHEMA = {
+  parse(value) {
+    if (!isRecord(value)) throw new TypeError('memorial state must be an object')
+    return normalizeState(value)
+  },
+  safeParse(value) {
+    if (!isRecord(value)) return { success: false, error: new TypeError('memorial state must be an object') }
+    try {
+      return { success: true, data: normalizeState(value) }
+    } catch (error) {
+      return { success: false, error }
+    }
+  },
+}
+
+export const DOMAIN_SPEC = {
+  name: 'memorial',
+  version: 1,
+  global: { schema: STATE_SCHEMA, initial: createInitialState() },
+  tables: {},
 }
 
 export function pruneState(state) {
