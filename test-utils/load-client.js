@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import vm from 'node:vm'
+import { DSH_PRIMITIVES_EXPORTS } from '../scripts/dsh-primitives-exports.mjs'
 
 const CLIENT_CHUNK_RE = /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/
+const PRIMITIVES_MODULE = '@deepseek-ai/dsh-client-ui-primitives'
 
 const CORDIS_CTX_BUILTINS = new Set([
   'accessor',
@@ -92,7 +94,32 @@ function guardContext(ctx, allowed) {
   })
 }
 
+const PRIMITIVE_META_PROPS = new Set(['__esModule', 'default', 'then', 'prototype', 'toJSON'])
+
+function guardPrimitives(stub) {
+  if (!stub || typeof stub !== 'object') return stub
+  for (const key of Object.keys(stub)) {
+    if (!PRIMITIVE_META_PROPS.has(key) && !DSH_PRIMITIVES_EXPORTS.has(key)) {
+      throw new Error(`test stub defines nonexistent ${PRIMITIVES_MODULE} export "${key}"`)
+    }
+  }
+  return new Proxy(stub, {
+    get(target, prop, receiver) {
+      if (typeof prop !== 'string' || PRIMITIVE_META_PROPS.has(prop)) {
+        return Reflect.get(target, prop, receiver)
+      }
+      if (!DSH_PRIMITIVES_EXPORTS.has(prop)) {
+        throw new Error(`client accessed nonexistent ${PRIMITIVES_MODULE} export "${prop}"`)
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+}
+
 export function loadClient(file, modules = {}) {
+  const guardedModules = PRIMITIVES_MODULE in modules
+    ? { ...modules, [PRIMITIVES_MODULE]: guardPrimitives(modules[PRIMITIVES_MODULE]) }
+    : modules
   let registered
   const baseDir = dirname(file)
   const chunkCache = new Map()
@@ -123,7 +150,7 @@ export function loadClient(file, modules = {}) {
     return exports
   }
   const require = id => {
-    if (id in modules) return modules[id]
+    if (id in guardedModules) return guardedModules[id]
     if (id === 'react') return { createElement: () => null }
     throw new Error(`unexpected require(${id})`)
   }

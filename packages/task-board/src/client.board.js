@@ -1042,7 +1042,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         if (!sid) return null
         if (typeof hostSessionTitle === 'function') return hostSessionTitle(sid)
         try {
-          const item = ctx.get?.('sessions')?.list?.getSnapshot?.()?.byId?.[sid] ?? ctx.get?.('sessions')?.get?.(sid)
+          const item = ctx.get?.('sessions')?.list?.getSnapshot?.()?.byId?.[sid]
           const raw = item?.displayTitle || item?.title
           return typeof raw === 'string' && raw.trim() ? raw.trim() : null
         } catch {

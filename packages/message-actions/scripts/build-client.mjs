@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
+const CHECK_ONLY = process.argv.includes('--check')
 const sharedBuild = {
   absWorkingDir: root,
   bundle: true,
@@ -74,7 +75,30 @@ for (const meta of [result.metafile, markdownResult.metafile]) {
     }
   }
 }
-await writeFile(join(root, 'lib/THIRD_PARTY_LICENSES.txt'), [...licenses].toSorted(([a], [b]) => a.localeCompare(b)).map(([, text]) => text).join('\n\n---\n\n') + '\n')
-await writeFile(join(root, 'lib/client.js'), artifact)
-await writeFile(join(root, 'lib/client.markdown.js'), markdownChunk)
-console.log(`Built Client: ${Buffer.byteLength(artifact)} bytes (+ lazy markdown chunk ${Buffer.byteLength(markdownChunk)} bytes); ${licenses.size} dependency licenses; React remains external.`)
+const licenseText = `${[...licenses].toSorted(([a], [b]) => a.localeCompare(b)).map(([, text]) => text).join('\n\n---\n\n')}\n`
+const outputs = [
+  ['lib/THIRD_PARTY_LICENSES.txt', licenseText],
+  ['lib/client.js', artifact],
+  ['lib/client.markdown.js', markdownChunk],
+]
+
+if (CHECK_ONLY) {
+  const stale = []
+  for (const [rel, expected] of outputs) {
+    let current = null
+    try { current = await readFile(join(root, rel), 'utf8') }
+    catch (error) { if (error.code !== 'ENOENT') throw error }
+    if (current !== expected) stale.push(`message-actions/${rel}`)
+  }
+  if (stale.length > 0) {
+    console.error(`✖ ${stale.length} message-actions built file(s) out of sync with src/ (run pnpm --filter dsh-message-actions build):`)
+    for (const item of stale) console.error(`  - ${item}`)
+    process.exit(1)
+  }
+  console.log('✔ message-actions built client files match src/')
+} else {
+  for (const [rel, expected] of outputs) {
+    await writeFile(join(root, rel), expected)
+  }
+  console.log(`Built Client: ${Buffer.byteLength(artifact)} bytes (+ lazy markdown chunk ${Buffer.byteLength(markdownChunk)} bytes); ${licenses.size} dependency licenses; React remains external.`)
+}

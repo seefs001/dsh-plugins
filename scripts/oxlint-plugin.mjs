@@ -1,6 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DSH_PRIMITIVES_EXPORTS } from './dsh-primitives-exports.mjs'
 
+const PRIMITIVES_MODULE = '@deepseek-ai/dsh-client-ui-primitives'
+const PRIMITIVE_META_PROPS = new Set(['__esModule', 'default', 'then', 'prototype', 'toJSON'])
 const SUPPRESSION = /\b(?:oxlint-disable|eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck)\b/i
 const LICENSE = /\b(?:SPDX-License-Identifier:|Copyright\b|Licensed under\b|MIT License\b)/i
 const ALLOWED_LINE = /^ (?:external: \S|https?:\/\/\S)/
@@ -29,12 +32,16 @@ const ALLOWED_EVENTSOURCE_FILES = new Set([
   'packages/auto-review-model/src/client.js',
   'packages/canvas/src/client.js',
 ])
-const ALLOWED_BODY_OBSERVER_FILES = new Set([
-  'packages/session-groups/src/client.js',
-])
+const ALLOWED_BODY_OBSERVER_FILES = new Set([])
 const ALLOWED_FULL_SESSION_LIST_FILES = new Set([
   'packages/session-groups/src/client.js',
 ])
+
+export const LINT_ALLOWLISTS = {
+  eventSource: ALLOWED_EVENTSOURCE_FILES,
+  bodyObserver: ALLOWED_BODY_OBSERVER_FILES,
+  fullSessionList: ALLOWED_FULL_SESSION_LIST_FILES,
+}
 
 function getRelPath(context) {
   const raw = (context.filename ?? context.getFilename?.() ?? '').replaceAll('\\', '/')
@@ -310,10 +317,40 @@ const noRemovedHostApis = {
             node,
             message: `Do not use ${obj.name}.${prop}() (unavailable in Electron). Use Modal from @deepseek-ai/dsh-client-ui-primitives.`,
           })
+          return
+        }
+
+        if (isClientFile(rel) && prop === 'previousElementSibling') {
+          const objText = context.sourceCode.getText(obj)
+          if (/data-turn-tail/.test(objText)) {
+            context.report({
+              node,
+              message: 'Do not scrape assistant text via [data-turn-tail].previousElementSibling (TurnTailNodeView lives in a separate container and is always null). Read messages via Host sessionQuery.readSession().',
+            })
+            return
+          }
         }
       },
       CallExpression(node) {
         const callee = unwrapChain(node.callee)
+        if (callee?.type === 'MemberExpression' && !callee.computed && propName(callee.property) === 'get' && isClientFile(rel)) {
+          const target = unwrapChain(callee.object)
+          const isCtxSessions = target?.type === 'MemberExpression'
+            && !target.computed
+            && propName(target.property) === 'sessions'
+          const isCtxGetSessions = target?.type === 'CallExpression'
+            && unwrapChain(target.callee)?.type === 'MemberExpression'
+            && propName(unwrapChain(target.callee).property) === 'get'
+            && target.arguments?.[0]?.type === 'Literal'
+            && target.arguments[0].value === 'sessions'
+          if (isCtxSessions || isCtxGetSessions) {
+            context.report({
+              node,
+              message: 'DSH 0.2.3 ClientSessions has no .get(sid) method. Read single-session metadata via ctx.get(\'sessions\')?.list?.getSnapshot?.()?.byId?.[sid].',
+            })
+            return
+          }
+        }
         if (callee?.type !== 'MemberExpression' || callee.computed || propName(callee.property) !== 'register') return
         const target = unwrapChain(callee.object)
         const isTools = (target?.type === 'Identifier' && target.name === 'tools')
@@ -344,12 +381,37 @@ const noRemovedHostApis = {
   },
 }
 
+const COMMAND_UI_KINDS = new Set(['action', 'popupSelect', 'submenu', 'prompt'])
+
 const requireCommandAvailable = {
   meta: {
     type: 'problem',
-    docs: { description: 'Require an available callback in commandUi.register() declarations.' },
+    docs: { description: 'Require an available callback and ComponentType icon (not ReactElement) in commandUi.register() declarations.' },
   },
   create(context) {
+    const reported = new WeakSet()
+
+    function checkCommandSpec(obj, requireAvailable) {
+      if (!obj || obj.type !== 'ObjectExpression' || reported.has(obj)) return
+      reported.add(obj)
+      const hasAvailableOrSpread = obj.properties.some(
+        p => p.type === 'SpreadElement' || (p.type === 'Property' && !p.computed && propName(p.key) === 'available'),
+      )
+      if (requireAvailable && !hasAvailableOrSpread) {
+        context.report({
+          node: obj,
+          message: 'commandUi.register() must include an "available" callback (e.g. available: () => true); DSH 0.2.3 invokes contribution.available(session) unconditionally.',
+        })
+      }
+      const iconProp = findObjectProperty(obj, 'icon')
+      if (iconProp && iconProp.value?.type === 'CallExpression' && isCreateElementCall(iconProp.value)) {
+        context.report({
+          node: iconProp,
+          message: 'commandUi.register() "icon" expects a React ComponentType (e.g. icon: IconBoard), not a ReactElement from h(...); passing an element throws React error #130 in MenuView.',
+        })
+      }
+    }
+
     return {
       CallExpression(node) {
         const callee = unwrapChain(node.callee)
@@ -359,17 +421,15 @@ const requireCommandAvailable = {
           (target?.type === 'Identifier' && target.name === 'commandUi')
           || (target?.type === 'MemberExpression' && !target.computed && propName(target.property) === 'commandUi')
         if (!isCommandUi) return
-        const firstArg = node.arguments?.[0]
-        if (!firstArg || firstArg.type !== 'ObjectExpression') return
-        const hasAvailableOrSpread = firstArg.properties.some(
-          p => p.type === 'SpreadElement' || (p.type === 'Property' && !p.computed && propName(p.key) === 'available'),
-        )
-        if (!hasAvailableOrSpread) {
-          context.report({
-            node: firstArg,
-            message: 'commandUi.register() must include an "available" callback (e.g. available: () => true); DSH 0.2.3 invokes contribution.available(session) unconditionally.',
-          })
-        }
+        checkCommandSpec(node.arguments?.[0], true)
+      },
+      ObjectExpression(node) {
+        const uiProp = findObjectProperty(node, 'ui')
+        if (!uiProp || uiProp.value?.type !== 'ObjectExpression') return
+        const kindProp = findObjectProperty(uiProp.value, 'kind')
+        if (kindProp?.value?.type !== 'Literal' || !COMMAND_UI_KINDS.has(kindProp.value.value)) return
+        if (!findObjectProperty(node, 'label') && !findObjectProperty(node, 'available')) return
+        checkCommandSpec(node, true)
       },
     }
   },
@@ -1689,6 +1749,407 @@ const requireDeclaredInject = {
   },
 }
 
+function isRequirePrimitives(node) {
+  const expr = unwrapChain(node)
+  if (!expr) return false
+  if (expr.type === 'LogicalExpression' && (expr.operator === '??' || expr.operator === '||')) {
+    return isRequirePrimitives(expr.left)
+  }
+  if (expr.type !== 'CallExpression') return false
+  const callee = unwrapChain(expr.callee)
+  return callee?.type === 'Identifier'
+    && callee.name === 'require'
+    && expr.arguments?.[0]?.type === 'Literal'
+    && expr.arguments[0].value === PRIMITIVES_MODULE
+}
+
+const validUiPrimitives = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Verify @deepseek-ai/dsh-client-ui-primitives exports, prop contracts, test stubs, and forbid regressing to bare <select>/<details>.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    const clientMode = isClientFile(rel)
+    const testMode = isTestFile(rel)
+    if (!clientMode && !testMode) return {}
+
+    const primitiveNamespaceVars = new Set()
+    const primitiveBindings = new Map()
+    const testObjVars = new Map()
+
+    function checkExportName(node, name, forTest = false) {
+      if (!name || PRIMITIVE_META_PROPS.has(name)) return
+      if (DSH_PRIMITIVES_EXPORTS.has(name)) return
+      context.report({
+        node,
+        message: forTest
+          ? `Test stub defines nonexistent ${PRIMITIVES_MODULE} export "${name}". Only stub real DSH 0.2.3 exports listed in scripts/dsh-primitives-exports.mjs.`
+          : `Unknown ${PRIMITIVES_MODULE} export "${name}". Verify against DSH 0.2.3 ui-primitives (scripts/dsh-primitives-exports.mjs).`,
+      })
+    }
+
+    function recordPattern(pattern) {
+      if (!pattern || pattern.type !== 'ObjectPattern') return
+      for (const prop of pattern.properties) {
+        if (prop.type !== 'Property' || prop.computed) continue
+        const imported = propName(prop.key)
+        checkExportName(prop.key, imported, false)
+        const local = prop.value?.type === 'Identifier'
+          ? prop.value.name
+          : (prop.value?.type === 'AssignmentPattern' && prop.value.left?.type === 'Identifier' ? prop.value.left.name : null)
+        if (imported && local) primitiveBindings.set(local, imported)
+      }
+    }
+
+    function resolveCanonicalPrimitive(compNode) {
+      const comp = unwrapChain(compNode)
+      if (!comp) return null
+      if (comp.type === 'Identifier') return primitiveBindings.get(comp.name) ?? null
+      if (
+        comp.type === 'MemberExpression'
+        && !comp.computed
+        && comp.object?.type === 'Identifier'
+        && primitiveNamespaceVars.has(comp.object.name)
+      ) {
+        return propName(comp.property)
+      }
+      return null
+    }
+
+    return {
+      ImportDeclaration(node) {
+        if (!clientMode || node.source?.value !== PRIMITIVES_MODULE) return
+        for (const spec of node.specifiers ?? []) {
+          if (spec.type === 'ImportSpecifier') {
+            const imported = propName(spec.imported)
+            checkExportName(spec.imported, imported, false)
+            if (imported && spec.local?.name) primitiveBindings.set(spec.local.name, imported)
+          } else if (spec.type === 'ImportNamespaceSpecifier' && spec.local?.name) {
+            primitiveNamespaceVars.add(spec.local.name)
+          }
+        }
+      },
+      VariableDeclarator(node) {
+        if (testMode) {
+          if (node.id?.type === 'Identifier' && node.init?.type === 'ObjectExpression') {
+            testObjVars.set(node.id.name, node.init)
+          }
+          return
+        }
+        if (!clientMode || !node.init) return
+        if (isRequirePrimitives(node.init)) {
+          if (node.id?.type === 'Identifier') primitiveNamespaceVars.add(node.id.name)
+          else if (node.id?.type === 'ObjectPattern') recordPattern(node.id)
+          return
+        }
+        const init = unwrapChain(node.init)
+        if (node.id?.type === 'ObjectPattern' && init?.type === 'Identifier' && primitiveNamespaceVars.has(init.name)) {
+          recordPattern(node.id)
+          return
+        }
+        if (
+          node.id?.type === 'Identifier'
+          && init?.type === 'MemberExpression'
+          && !init.computed
+          && init.object?.type === 'Identifier'
+          && primitiveNamespaceVars.has(init.object.name)
+        ) {
+          const imported = propName(init.property)
+          if (imported) primitiveBindings.set(node.id.name, imported)
+        }
+      },
+      AssignmentExpression(node) {
+        if (!clientMode) return
+        if (node.left?.type === 'Identifier' && isRequirePrimitives(node.right)) {
+          primitiveNamespaceVars.add(node.left.name)
+        }
+      },
+      MemberExpression(node) {
+        if (!clientMode || node.computed) return
+        if (node.object?.type === 'Identifier' && primitiveNamespaceVars.has(node.object.name)) {
+          checkExportName(node.property, propName(node.property), false)
+        }
+      },
+      Property(node) {
+        if (!testMode || node.computed) return
+        if (propName(node.key) !== PRIMITIVES_MODULE) return
+        const target = node.value?.type === 'ObjectExpression'
+          ? node.value
+          : (node.value?.type === 'Identifier' ? testObjVars.get(node.value.name) : null)
+        if (!target || target.type !== 'ObjectExpression') return
+        for (const prop of target.properties) {
+          if (prop.type === 'Property' && !prop.computed) {
+            checkExportName(prop.key, propName(prop.key), true)
+          }
+        }
+      },
+      CallExpression(node) {
+        if (!clientMode || !isCreateElementCall(node)) return
+        const firstArg = unwrapChain(node.arguments?.[0])
+        if (firstArg?.type === 'Literal' && firstArg.value === 'select') {
+          context.report({
+            node,
+            message: 'Do not render raw HTML <select> in DSH plugins. Use Menu (with portal: true) + Button + IconChevronDownOutlineRegular from @deepseek-ai/dsh-client-ui-primitives.',
+          })
+          return
+        }
+        if (firstArg?.type === 'Literal' && firstArg.value === 'details') {
+          context.report({
+            node,
+            message: 'Do not render raw HTML <details> in DSH plugins. Use DisclosureRow from @deepseek-ai/dsh-client-ui-primitives.',
+          })
+          return
+        }
+        const canonical = resolveCanonicalPrimitive(firstArg)
+        if (!canonical) return
+        const propsArg = node.arguments?.[1]
+        if (!propsArg || propsArg.type !== 'ObjectExpression') return
+        const hasSpread = propsArg.properties.some(p => p.type === 'SpreadElement')
+
+        if (canonical === 'Menu' && !hasSpread) {
+          const portalProp = findObjectProperty(propsArg, 'portal')
+          if (portalProp?.value?.type !== 'Literal' || portalProp.value.value !== true) {
+            context.report({
+              node: propsArg,
+              message: 'DSH Menu must pass portal: true so overflow:hidden containers do not clip the popup.',
+            })
+          }
+        } else if (canonical === 'Tooltip') {
+          const contentProp = findObjectProperty(propsArg, 'content')
+          if (contentProp) {
+            context.report({
+              node: contentProp,
+              message: 'DSH Tooltip uses "label", not "content".',
+            })
+          }
+          if (!hasSpread) {
+            const portalProp = findObjectProperty(propsArg, 'portal')
+            if (portalProp?.value?.type !== 'Literal' || portalProp.value.value !== true) {
+              context.report({
+                node: propsArg,
+                message: 'DSH Tooltip must pass portal: true so overflow:hidden containers do not clip tooltips.',
+              })
+            }
+          }
+        } else if (canonical === 'Toast' && !hasSpread) {
+          if (!findObjectProperty(propsArg, 'onDone')) {
+            context.report({
+              node: propsArg,
+              message: 'DSH Toast must pass an "onDone" callback to unmount when dismissed.',
+            })
+          }
+        } else if (canonical === 'MarkdownText' && !hasSpread) {
+          if (!findObjectProperty(propsArg, 'text')) {
+            context.report({
+              node: propsArg,
+              message: 'DSH MarkdownText expects a "text" prop, not children.',
+            })
+          }
+        } else if (canonical === 'Checkbox') {
+          const onChangeProp = findObjectProperty(propsArg, 'onChange')
+          if (onChangeProp && /target\.checked\b/.test(context.sourceCode.getText(onChangeProp.value))) {
+            context.report({
+              node: onChangeProp,
+              message: 'DSH Checkbox onChange receives a boolean (checked => ...), not a DOM event with event.target.checked.',
+            })
+          }
+        } else if (canonical === 'Modal' && !hasSpread) {
+          const headlessTrue = findObjectProperty(propsArg, 'headless')?.value?.type === 'Literal'
+            && findObjectProperty(propsArg, 'headless').value.value === true
+          if (!headlessTrue && !findObjectProperty(propsArg, 'closeLabel')) {
+            context.report({
+              node: propsArg,
+              message: 'DSH Modal requires a localized "closeLabel" prop unless headless: true.',
+            })
+          }
+        } else if (canonical === 'SettingsValueField' || canonical === 'SettingsSecretField') {
+          const valueProp = findObjectProperty(propsArg, 'value')
+          if (valueProp && !findObjectProperty(propsArg, 'text')) {
+            context.report({
+              node: valueProp,
+              message: `DSH ${canonical} uses "text" instead of "value".`,
+            })
+          }
+          const onChangeProp = findObjectProperty(propsArg, 'onChange')
+          if (onChangeProp && !findObjectProperty(propsArg, 'onEdit')) {
+            context.report({
+              node: onChangeProp,
+              message: `DSH ${canonical} uses "onEdit" instead of "onChange".`,
+            })
+          }
+        } else if (canonical === 'SegmentedTabs' && !hasSpread) {
+          if (!findObjectProperty(propsArg, 'label')) {
+            context.report({
+              node: propsArg,
+              message: 'DSH SegmentedTabs requires an accessible "label" prop.',
+            })
+          }
+        }
+      },
+    }
+  },
+}
+
+const safeNonHttpsApis = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Require non-HTTPS LAN fallbacks for navigator.clipboard.writeText() and crypto.randomUUID() in client plugins.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientFile(rel)) return {}
+
+    const fnStack = []
+    const enter = node => fnStack.push(node)
+    const exit = () => fnStack.pop()
+
+    return {
+      Program: enter,
+      'Program:exit': exit,
+      FunctionDeclaration: enter,
+      'FunctionDeclaration:exit': exit,
+      FunctionExpression: enter,
+      'FunctionExpression:exit': exit,
+      ArrowFunctionExpression: enter,
+      'ArrowFunctionExpression:exit': exit,
+      CallExpression(node) {
+        const callee = unwrapChain(node.callee)
+        if (callee?.type !== 'MemberExpression' || callee.computed) return
+        const method = propName(callee.property)
+        const enclosing = fnStack[fnStack.length - 1]
+        const scopeText = enclosing ? context.sourceCode.getText(enclosing) : ''
+
+        if (method === 'writeText') {
+          const obj = unwrapChain(callee.object)
+          const isNavigatorClipboard = obj?.type === 'MemberExpression'
+            && !obj.computed
+            && propName(obj.property) === 'clipboard'
+            && unwrapChain(obj.object)?.type === 'Identifier'
+            && unwrapChain(obj.object).name === 'navigator'
+          if (isNavigatorClipboard && !/\bwriteClipboard\b|\bexecCommand\b/.test(scopeText)) {
+            context.report({
+              node,
+              message: 'navigator.clipboard.writeText() fails on non-HTTPS LAN pages. Prefer writeClipboard from @deepseek-ai/dsh-client-ui-primitives or include a document.execCommand("copy") fallback in the same helper.',
+            })
+          }
+          return
+        }
+
+        if (method === 'randomUUID' && !node.optional) {
+          const obj = unwrapChain(callee.object)
+          const isCrypto = (obj?.type === 'Identifier' && obj.name === 'crypto')
+            || (obj?.type === 'MemberExpression' && !obj.computed && propName(obj.property) === 'crypto')
+          const guarded = /typeof\s+(?:(?:globalThis|window)\.)?crypto(?:\?\.|\.)randomUUID\s*===\s*['"]function['"]|crypto\?\.randomUUID\?\.|crypto\.randomUUID\?\./.test(scopeText)
+          if (isCrypto && !guarded) {
+            context.report({
+              node,
+              message: 'crypto.randomUUID() throws on non-HTTPS LAN pages. Guard with typeof crypto?.randomUUID === "function" and provide a crypto.getRandomValues() fallback.',
+            })
+          }
+        }
+      },
+    }
+  },
+}
+
+const requireImeGuard = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Require Enter/Escape onKeyDown handlers on text inputs to guard IME composition (isComposing / keyCode === 229).' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientFile(rel)) return {}
+
+    const scopeStack = [new Map()]
+    const currentScope = () => scopeStack[scopeStack.length - 1]
+    const lookupFn = name => {
+      for (let i = scopeStack.length - 1; i >= 0; i -= 1) {
+        if (scopeStack[i].has(name)) return scopeStack[i].get(name)
+      }
+      return null
+    }
+    const collectParamNames = (pat, out) => {
+      if (!pat) return
+      if (pat.type === 'Identifier') out.push(pat.name)
+      else if (pat.type === 'AssignmentPattern') collectParamNames(pat.left, out)
+      else if (pat.type === 'RestElement') collectParamNames(pat.argument, out)
+      else if (pat.type === 'ObjectPattern') {
+        for (const p of pat.properties) collectParamNames(p.type === 'Property' ? p.value : p.argument, out)
+      } else if (pat.type === 'ArrayPattern') {
+        for (const el of pat.elements) collectParamNames(el, out)
+      }
+    }
+    const enterFn = node => {
+      const map = new Map()
+      const names = []
+      for (const p of node.params ?? []) collectParamNames(p, names)
+      for (const name of names) map.set(name, null)
+      scopeStack.push(map)
+    }
+    const exitFn = () => scopeStack.pop()
+
+    function isTextInputElement(node) {
+      if (isCreateElementCall(node)) {
+        const tag = unwrapChain(node.arguments?.[0])
+        if (tag?.type === 'Literal' && (tag.value === 'input' || tag.value === 'textarea')) {
+          return node.arguments?.[1]
+        }
+        if (tag?.type === 'Identifier' && tag.name === 'Input') {
+          return node.arguments?.[1]
+        }
+        if (tag?.type === 'MemberExpression' && !tag.computed && propName(tag.property) === 'Input') {
+          return node.arguments?.[1]
+        }
+        return null
+      }
+      const callee = unwrapChain(node.callee)
+      if (callee?.type === 'Identifier' && callee.name === 'renderInput') {
+        return node.arguments?.[0]
+      }
+      return null
+    }
+
+    function checkHandler(prop, fnNode) {
+      if (!fnNode || !SKIP_NESTED_FUNCTIONS.has(fnNode.type)) return
+      const text = context.sourceCode.getText(fnNode)
+      if (/\.key\s*===\s*['"](?:Enter|Escape)['"]/.test(text) && !/isComposing|isImeComposing|\b229\b/i.test(text)) {
+        context.report({
+          node: prop,
+          message: 'Text input onKeyDown handling Enter/Escape must guard IME composition (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) to prevent premature submit/clear during CJK input.',
+        })
+      }
+    }
+
+    return {
+      FunctionDeclaration(node) {
+        if (node.id?.name) currentScope().set(node.id.name, node)
+        enterFn(node)
+      },
+      'FunctionDeclaration:exit': exitFn,
+      FunctionExpression: enterFn,
+      'FunctionExpression:exit': exitFn,
+      ArrowFunctionExpression: enterFn,
+      'ArrowFunctionExpression:exit': exitFn,
+      VariableDeclarator(node) {
+        if (node.id?.type === 'Identifier') {
+          currentScope().set(node.id.name, SKIP_NESTED_FUNCTIONS.has(node.init?.type) ? node.init : null)
+        }
+      },
+      CallExpression(node) {
+        const propsArg = isTextInputElement(node)
+        if (!propsArg || propsArg.type !== 'ObjectExpression') return
+        const onKeyDown = findObjectProperty(propsArg, 'onKeyDown')
+        if (!onKeyDown) return
+        let fnNode = onKeyDown.value
+        if (fnNode?.type === 'Identifier') fnNode = lookupFn(fnNode.name)
+        checkHandler(onKeyDown, fnNode)
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: 'dsh' },
   rules: {
@@ -1711,5 +2172,8 @@ export default {
     'safe-slot-shadowing': safeSlotShadowing,
     'require-switch-label': requireSwitchLabel,
     'require-declared-inject': requireDeclaredInject,
+    'valid-ui-primitives': validUiPrimitives,
+    'safe-non-https-apis': safeNonHttpsApis,
+    'require-ime-guard': requireImeGuard,
   },
 }

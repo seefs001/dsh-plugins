@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { LINT_ALLOWLISTS } from './oxlint-plugin.mjs'
 
 const ROOT = new URL('..', import.meta.url).pathname
 const PACKAGES = join(ROOT, 'packages')
@@ -188,6 +189,22 @@ for (const budgeted of Object.keys(CLIENT_SIZE_BUDGETS)) {
 }
 for (const legacyPkg of LEGACY_MISSING_CLIENT_TEST) {
   if (!slugSet.has(legacyPkg)) fail('scripts/validate.mjs', `unknown package "${legacyPkg}" in LEGACY_MISSING_CLIENT_TEST`)
+}
+
+const ALLOWLIST_CHECKS = [
+  ['ALLOWED_EVENTSOURCE_FILES', LINT_ALLOWLISTS.eventSource, /\bnew\s+EventSource\b/],
+  ['ALLOWED_BODY_OBSERVER_FILES', LINT_ALLOWLISTS.bodyObserver, /\.observe\s*\(\s*document\.body\b/],
+  ['ALLOWED_FULL_SESSION_LIST_FILES', LINT_ALLOWLISTS.fullSessionList, /\bsessions(?:\?\.|\.)list\b/],
+]
+for (const [listName, set, pattern] of ALLOWLIST_CHECKS) {
+  for (const rel of set) {
+    const full = join(ROOT, rel)
+    if (!existsSync(full)) {
+      fail('scripts/oxlint-plugin.mjs', `stale entry "${rel}" in ${listName} (file does not exist)`)
+    } else if (!pattern.test(readFileSync(full, 'utf8'))) {
+      fail('scripts/oxlint-plugin.mjs', `"${rel}" no longer uses the allowlisted pattern; remove it from ${listName}`)
+    }
+  }
 }
 
 const catalogSrc = readFileSync(join(ROOT, 'apps', 'docs', 'lib', 'plugins.ts'), 'utf8')

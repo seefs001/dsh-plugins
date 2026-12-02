@@ -979,7 +979,7 @@ window.__ModuleLoader__.load({
             placeholder,
             'aria-label': t('search'),
             onChange: e => onChange(e.target.value),
-            onKeyDown: e => { if (e.key === 'Escape' && value) { e.stopPropagation(); onChange('') } },
+            onKeyDown: e => { if (!e.nativeEvent?.isComposing && e.keyCode !== 229 && e.key === 'Escape' && value) { e.stopPropagation(); onChange('') } },
           }),
           h('span', { className: 'ph-search-end' }, value
             ? h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 11 }), 'aria-label': t('clearFilters'), onClick: () => onChange('') })

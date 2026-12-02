@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,7 +8,10 @@ import { transform } from '../packages/canvas/node_modules/esbuild/lib/main.js'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const PACKAGES = join(ROOT, 'packages')
-const SKIP = new Set(['message-actions'])
+const CUSTOM_CLIENT_BUILDS = [
+  { name: 'message-actions', script: join(PACKAGES, 'message-actions', 'scripts', 'build-client.mjs') },
+]
+const SKIP = new Set(CUSTOM_CLIENT_BUILDS.map(entry => entry.name))
 const CLIENT_SRC_RE = /^client(?:\.[A-Za-z0-9][A-Za-z0-9._-]*)?\.js$/
 const CHECK_ONLY = process.argv.includes('--check')
 
@@ -85,14 +89,23 @@ for (const dir of dirs) {
   }
 }
 
+let customFailed = false
+for (const entry of CUSTOM_CLIENT_BUILDS) {
+  const args = CHECK_ONLY ? [entry.script, '--check'] : [entry.script]
+  const res = spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit' })
+  if (res.status !== 0) customFailed = true
+}
+
 if (CHECK_ONLY) {
   if (staleFiles.length > 0) {
     console.error(`✖ ${staleFiles.length} built client file(s) out of sync with src/client*.js (run pnpm run build:clients):`)
     for (const item of staleFiles) console.error(`  - ${item}`)
     process.exit(1)
   }
+  if (customFailed) process.exit(1)
   console.log(`✔ ${builtFiles} built client files match src/client*.js`)
 } else {
+  if (customFailed) process.exit(1)
   console.log(
     `\nBuilt ${builtFiles} client files: ${(totalSrc / 1024).toFixed(1)}K -> ${(totalOut / 1024).toFixed(1)}K`
     + ` (-${(((totalSrc - totalOut) / Math.max(1, totalSrc)) * 100).toFixed(1)}%)`
