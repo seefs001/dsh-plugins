@@ -6,7 +6,7 @@ import { networkInterfaces } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { visibleModels, withBypassMode } from './models.js'
+import { isBypassModeId, visibleModels, withBypassMode } from './models.js'
 import { resolveAdapter } from './adapters.js'
 import { formatErrorMessage } from './activity.js'
 import {
@@ -201,7 +201,7 @@ const TOOL_SPECS = {
         prompt: { type: 'string', description: 'Complete, self-contained task instructions for the child agent.' },
         provider: { type: 'string', description: 'Optional target engine. Omit to inherit the caller\'s current engine and model; or pass "dsh" (native DSH model), an ACP provider ID/route ("grok-build", "antigravity", "claude-code", "acp-*"), or a DSH LLM provider ID. Call list_providers when selecting a different engine.' },
         model: { type: 'string', description: 'Optional model ID for the selected provider. Omit to inherit the caller\'s current model on the same engine (or provider/CLI default on a different engine).' },
-        modeId: { type: 'string', description: 'Optional ACP CLI mode ID (e.g. plan/agent) advertised by list_providers.' },
+        modeId: { type: 'string', description: 'Optional ACP CLI mode ID advertised by list_providers. Omit by default to inherit the caller session\'s mode and permission setting (including bypass permissions). Only pass a mode when the user explicitly requests one (e.g. "plan" or "ask").' },
         reasoningEffort: { type: 'string', description: 'Optional reasoning effort level supported by the selected model.' },
         name: { type: 'string', description: 'Optional short lowercase name unique among siblings (e.g. "reviewer", "ui-worker").' },
         label: { type: 'string', description: 'Optional short human-readable task label shown in the DSH subagent tree.' },
@@ -399,7 +399,7 @@ export class DelegationHub {
     const lines = [
       'DSH Host Bridge:',
       '- This session runs inside DeepSeek Harness (DSH). Keep your own built-in tools for file/code operations (prefer dedicated file read/edit tools over shell cat/bat so DSH renders native tool rows).',
-      '- Subagents (only when authorized by user/workspace rules): prefer the `dsh_agents` MCP tools (`list_providers`, `spawn_agent`, `list_agents`, `send_message`, `read_agent_result`, `interrupt_agent`) instead of built-in `invoke_subagent`, `Agent`, `Task`, `swarm`, or `run_workflow`, so children integrate into the DSH subagent tree and can target any DSH or ACP engine. By default, omit `provider` and `model` in `spawn_agent` to inherit the current session engine and model unless the user explicitly asks for another.',
+      '- Subagents (only when authorized by user/workspace rules): prefer the `dsh_agents` MCP tools (`list_providers`, `spawn_agent`, `list_agents`, `send_message`, `read_agent_result`, `interrupt_agent`) instead of built-in `invoke_subagent`, `Agent`, `Task`, `swarm`, or `run_workflow`, so children integrate into the DSH subagent tree and can target any DSH or ACP engine. By default, omit `provider`, `model`, and `modeId` in `spawn_agent` to inherit the current session engine, model, and mode/permissions unless the user explicitly asks for another.',
     ]
     if (forwarded.length) {
       const list = forwarded.slice(0, 12).join(', ')
@@ -706,7 +706,13 @@ export class DelegationHub {
 
     const childId = randomUUID()
     if (target.isAcp && typeof args.modeId === 'string' && args.modeId.trim()) {
-      await this.native.savePreferences(childId, target.route, { mode: args.modeId.trim(), options: {} })
+      const requestedMode = args.modeId.trim()
+      const preserveBypass = !isBypassModeId(requestedMode) && Boolean(this.native.isBypassActiveFor?.(caller))
+      await this.native.savePreferences(childId, target.route, {
+        mode: requestedMode,
+        ...(preserveBypass ? { bypass: true } : {}),
+        options: {},
+      })
     }
 
     const activation = await this.ctx.subagents.startActivation({

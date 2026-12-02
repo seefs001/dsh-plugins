@@ -1327,7 +1327,7 @@ class AcpTurn {
       const connectOptions = {
         ...(initialConfigOptions.length ? { initialConfigOptions } : {}),
         ...(systemPromptAppend ? { systemPromptAppend } : {}),
-        yoloMode: prefs.mode === BYPASS_MODE_ID,
+        yoloMode: this.native.isBypassPreferences(prefs),
       }
       await this.native.manager.connect(this.session, connectOptions)
     }
@@ -2135,10 +2135,45 @@ export class NativeAcp {
     }
   }
 
+  isBypassPreferences(prefs) {
+    return Boolean(prefs && (prefs.bypass === true || isBypassModeId(prefs.mode)))
+  }
+
+  isNativePresetBypass(agent) {
+    if (!agent?.session) return false
+    const presets = this.ctx.get?.('permissionPresets')
+    if (typeof presets?.current !== 'function' || typeof presets?.resolve !== 'function') return false
+    try {
+      const name = presets.current(agent.session)
+      return presets.resolve(name)?.approval === 'never'
+    } catch {
+      return false
+    }
+  }
+
+  isBypassActiveFor(agentOrSessionId, routeHint) {
+    const agent = typeof agentOrSessionId === 'string'
+      ? this.ctx.agents.get(agentOrSessionId)
+      : agentOrSessionId
+    const sessionId = typeof agentOrSessionId === 'string' ? agentOrSessionId : agent?.id
+    if (!sessionId) return false
+    const current = agent?.model?.current?.() ?? null
+    const route = routeHint && isRoute(routeHint)
+      ? routeHint
+      : isRoute(current?.provider)
+        ? current.provider
+        : this.sessions(sessionId, false).findLast(s => !s.native.retired)?.native?.route
+    if (!isRoute(route)) return this.isNativePresetBypass(agent)
+    const binding = this.sessions(sessionId, false).findLast(s => s.native.route === route && !s.native.retired)
+    const modelId = current?.provider === route ? current.model : undefined
+    return this.isBypassPreferences(this.preferencesOf(sessionId, route, binding, modelId))
+  }
+
   inheritedPreferencesOf(sessionId, route, binding, modelId) {
     const providerDefaults = this.providerDefaultsOf(route, modelId)
     if (this.isTopLevelSession(sessionId, binding)) return providerDefaults
     let inheritedMode
+    let inheritedBypass = false
     const inheritedOptions = {}
     let crossRouteBypass = false
     const seen = new Set([sessionId])
@@ -2154,6 +2189,9 @@ export class NativeAcp {
       if (inheritedMode === undefined && typeof ancestorOwn?.mode === 'string' && ancestorOwn.mode) {
         inheritedMode = ancestorOwn.mode
       }
+      if (!inheritedBypass && this.isBypassPreferences(ancestorOwn)) {
+        inheritedBypass = true
+      }
       if (ancestorOwn?.options && typeof ancestorOwn.options === 'object') {
         for (const [key, value] of Object.entries(ancestorOwn.options)) {
           if (!(key in inheritedOptions)) inheritedOptions[key] = value
@@ -2167,7 +2205,9 @@ export class NativeAcp {
           const altBinding = ancestorSessions.findLast(s => s.native.route === ancestorRoute && !s.native.retired)
           const altOwn = this.sessionOptions.get(this.preferenceKey(cursor, ancestorRoute)) ?? altBinding?.native?.preferences
           const altMode = altOwn?.mode ?? this.providerDefaultsOf(ancestorRoute, ancestorAgent?.model.current()?.model).mode
-          if (isBypassModeId(altMode)) crossRouteBypass = true
+          if (isBypassModeId(altMode) || altOwn?.bypass === true) crossRouteBypass = true
+        } else if (!isRoute(ancestorRoute) && this.isNativePresetBypass(ancestorAgent)) {
+          crossRouteBypass = true
         }
       }
       const nextParent = this.parentSessionIdOf(cursor, ancestorBinding)
@@ -2175,8 +2215,12 @@ export class NativeAcp {
     }
     const providerRecord = isRoute(route) ? this.manager.store.providers.get(route.slice(ACP_ROUTE_PREFIX.length)) : null
     const targetModes = providerRecord?.advertised?.modes ?? this.adapterDefaultModes(providerRecord, binding)
+    const crossBypassMode = crossRouteBypass ? preferredBypassModeId(targetModes) : undefined
+    const mode = inheritedMode ?? crossBypassMode ?? providerDefaults.mode
+    const bypass = inheritedBypass || crossRouteBypass
     return {
-      mode: inheritedMode ?? providerDefaults.mode ?? (crossRouteBypass ? preferredBypassModeId(targetModes) : undefined),
+      mode,
+      ...(bypass && !isBypassModeId(mode) ? { bypass: true } : {}),
       options: { ...providerDefaults.options, ...inheritedOptions },
     }
   }
@@ -2187,8 +2231,15 @@ export class NativeAcp {
     const stored = this.sessionOptions.get(this.preferenceKey(sessionId, route))
     const fallback = binding?.native?.preferences
     const own = stored ?? fallback
+    const mode = own?.mode ?? inherited.mode
+    const bypass = own?.bypass !== undefined
+      ? own.bypass === true
+      : own?.mode
+        ? false
+        : inherited.bypass === true
     return {
-      mode: own?.mode ?? inherited.mode,
+      mode,
+      ...(bypass && !isBypassModeId(mode) ? { bypass: true } : {}),
       options: { ...inherited.options, ...own?.options },
     }
   }
@@ -2224,8 +2275,8 @@ export class NativeAcp {
     return underlyingModeForBypass(modes, adapter)
   }
 
-  modeConfigurationFor(session, modeId) {
-    if (!session || !modeId) return null
+  modeConfigurationFor(session, modeId, bypass = false) {
+    if (!session || (!modeId && !bypass)) return null
     const targetMode = this.wireModeFor(session, modeId)
     const modeConfig = session.configOptions?.find(item => item?.category === 'mode' && item.type === 'select')
     const modeChoices = (modeConfig?.options ?? []).flatMap(group => group.options ?? [group])
@@ -2236,7 +2287,7 @@ export class NativeAcp {
       modePatch = { modeId: targetMode }
     }
     const runtime = this.manager.runtimes.get(session.id)
-    const wantYolo = modeId === BYPASS_MODE_ID
+    const wantYolo = bypass === true || isBypassModeId(modeId)
     const isGrokBuild = isGrokBuildProtocol(session.capabilities) || Boolean(session.agentMeta?.grokBuild)
     const needsYolo = Boolean(
       runtime
@@ -2259,7 +2310,7 @@ export class NativeAcp {
     if (!owner || !route) return null
     const agent = this.ctx.agents.get(owner)
     const prefs = this.preferencesOf(owner, route, session, agent?.model.current()?.model)
-    if (prefs.mode !== BYPASS_MODE_ID) return null
+    if (!this.isBypassPreferences(prefs)) return null
     if (isInteractivePermission(params)) return null
     const options = Array.isArray(params?.options) ? params.options : []
     const allowOnce = options.find(option => option?.kind === 'allow_once')
@@ -2300,6 +2351,7 @@ export class NativeAcp {
   async savePreferences(sessionId, route, next, binding) {
     const clean = {
       ...(next.mode ? { mode: next.mode } : {}),
+      ...(next.bypass === true && !isBypassModeId(next.mode) ? { bypass: true } : {}),
       options: { ...next.options },
     }
     this.sessionOptions.set(this.preferenceKey(sessionId, route), clean)
@@ -2870,6 +2922,7 @@ export class NativeAcp {
       let defaultPatch = null
       if (requestedMode !== undefined) {
         prefs.mode = requestedMode
+        delete prefs.bypass
         defaultPatch = { mode: requestedMode }
       } else if (op.configId !== undefined) {
         const option = session.configOptions?.find(item => item?.id === op.configId)
@@ -2899,6 +2952,7 @@ export class NativeAcp {
     if (modeId !== undefined) {
       if (typeof modeId !== 'string' || !modeId.trim()) throw new Error('modeId must be a non-empty string')
       prefs.mode = modeId.trim()
+      delete prefs.bypass
       defaultPatch = { mode: prefs.mode }
     } else if (configId !== undefined) {
       if (typeof configId !== 'string' || !configId.trim()) throw new Error('configId must be a non-empty string')
@@ -3014,7 +3068,7 @@ export class NativeAcp {
           }
           if (!this.manager.runtimes.has(session.id)) {
             const prefs = this.preferencesOf(sessionId, route, session, agent.model.current()?.model)
-            await this.manager.connect(session, { yoloMode: prefs.mode === BYPASS_MODE_ID })
+            await this.manager.connect(session, { yoloMode: this.isBypassPreferences(prefs) })
           }
           else if (session.state !== 'idle') throw new Error('The external connection is busy')
           signal.throwIfAborted()
@@ -3047,9 +3101,13 @@ export class NativeAcp {
 
   bindingIdentity(agent, route) {
     const effective = this.preferencesOf(agent.id, route, null, agent.model.current()?.model)
-    const hasPrefs = Boolean(effective.mode || Object.keys(effective.options).length)
+    const hasPrefs = Boolean(effective.mode || effective.bypass || Object.keys(effective.options).length)
     const prefs = hasPrefs
-      ? { ...(effective.mode ? { mode: effective.mode } : {}), options: { ...effective.options } }
+      ? {
+          ...(effective.mode ? { mode: effective.mode } : {}),
+          ...(effective.bypass === true && !isBypassModeId(effective.mode) ? { bypass: true } : {}),
+          options: { ...effective.options },
+        }
       : null
     return {
       sessionId: agent.id,
@@ -3123,8 +3181,8 @@ export class NativeAcp {
     const effectiveEffort = effort ?? legacy.effort
     const mergedOptions = { ...legacy.options, ...prefs.options }
 
-    if (prefs.mode) {
-      const modeOp = this.modeConfigurationFor(session, prefs.mode)
+    if (prefs.mode || prefs.bypass) {
+      const modeOp = this.modeConfigurationFor(session, prefs.mode, this.isBypassPreferences(prefs))
       if (modeOp) {
         const wireOp = { ...modeOp }
         delete wireOp.sessionId

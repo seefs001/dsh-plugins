@@ -205,7 +205,9 @@ window.__ModuleLoader__.load({
       qRecommended: 'Recommended', qCustomPlaceholder: 'Type your answer', qNext: 'Next', qPrev: 'Previous question', qNextAria: 'Next question', qSubmit: 'Submit',
       qMinimize: 'Collapse the question card', qMaximize: 'Expand the question card', qCancel: 'Dismiss all questions',
       qIncomplete: 'Please complete this question first.', qUnanswered: 'Please select an option or enter a custom answer.', qRangeInvalid: 'Enter a value within the allowed range.',
-      qYes: 'Yes', qNo: 'No', approvalWaiting: 'Waiting for approval', planReviewHeader: 'Plan review', planApprove: 'Approve', planReject: 'Reject',
+      qYes: 'Yes', qNo: 'No', approvalWaiting: 'Waiting for approval', approvalDetailAria: 'Approval details', planReviewHeader: 'Plan review', planApprove: 'Approve', planReject: 'Reject',
+      permitAllowOnce: 'Allow once', permitAllowAlways: 'Always allow', permitReject: 'Reject', permitRejectAlways: 'Always reject',
+      prevRequest: 'Previous request', nextRequest: 'Next request', collapseApproval: 'Collapse approval card', expandApproval: 'Expand approval card',
       onLabel: 'On', offLabel: 'Off',
       waitNext: 'Waiting for {name} next step', waitNextElapsed: 'Waiting for {name} next step · {duration}',
       waitNextGeneric: 'Waiting for external agent', waitNextGenericElapsed: 'Waiting for external agent · {duration}',
@@ -428,7 +430,9 @@ window.__ModuleLoader__.load({
       qRecommended: '推荐', qCustomPlaceholder: '输入你的答案', qNext: '下一题', qPrev: '上一题', qNextAria: '下一题', qSubmit: '提交',
       qMinimize: '收起问题卡片', qMaximize: '展开问题卡片', qCancel: '放弃整组问题',
       qIncomplete: '请先完成这道问题。', qUnanswered: '请选择一个选项或填写自定义答案。', qRangeInvalid: '请输入符合范围要求的数值。',
-      qYes: '是', qNo: '否', approvalWaiting: '等待审批', planReviewHeader: '计划待审', planApprove: '同意执行', planReject: '拒绝',
+      qYes: '是', qNo: '否', approvalWaiting: '等待审批', approvalDetailAria: '审批详情', planReviewHeader: '计划待审', planApprove: '同意执行', planReject: '拒绝',
+      permitAllowOnce: '允许一次', permitAllowAlways: '始终允许', permitReject: '拒绝', permitRejectAlways: '始终拒绝',
+      prevRequest: '上一条请求', nextRequest: '下一条请求', collapseApproval: '收起审批卡片', expandApproval: '展开审批卡片',
       onLabel: '开启', offLabel: '关闭',
       waitNext: '正在等待 {name} 下一步', waitNextElapsed: '正在等待 {name} 下一步 · {duration}',
       waitNextGeneric: '正在等待外部代理下一步', waitNextGenericElapsed: '正在等待外部代理下一步 · {duration}',
@@ -534,7 +538,7 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.aw-icon-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .aw-icon-btn:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
 
-.aw-q-card{display:flex;flex-direction:column;width:100%;max-height:min(60vh,520px);padding:0 0 10px;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2-darkmode-thin,var(--dsw-alias-border-l2));box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);overflow:hidden;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+.aw-q-card{display:flex;flex:none;flex-direction:column;width:100%;max-height:min(68dvh,520px);padding:0 0 10px;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2-darkmode-thin,var(--dsw-alias-border-l2));box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);overflow:hidden;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
 .aw-q-card[data-inline=true]{border:.5px solid var(--dsw-alias-border-l2);box-shadow:none}
 .aw-q-card[data-minimized=true]{max-height:none;padding-bottom:0}
 .aw-q-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-shrink:0;padding:18px 20px 0 24px}
@@ -584,14 +588,25 @@ window.__ModuleLoader__.load({
 .aw-q-feedback{flex:1;min-height:16px;color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px;text-align:right;overflow-wrap:anywhere}
 .aw-q-actions{display:flex;align-items:center;gap:10px;flex-shrink:0}
 
-.aw-approval-card{display:flex;flex-direction:column;overflow:hidden;width:100%;border:.5px solid var(--dsw-alias-state-warn-secondary);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-elevation-panel);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+.aw-composer-takeover{display:flex;flex-direction:column;align-items:center;width:100%;padding:8px calc(var(--dsh-composer-side-clearance,16px) + 16px) 12px}
+.aw-composer-takeover>.aw-approval-card,.aw-composer-takeover>.aw-plan-card,.aw-composer-takeover>.aw-q-card{max-width:var(--dsh-chat-content-width,760px)}
+.aw-approval-card{display:flex;flex:none;flex-direction:column;overflow:hidden;width:100%;max-height:min(68dvh,520px);border:1px solid var(--dsw-alias-state-warn-secondary);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-shadow-lv2);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
 .aw-approval-card[data-inline=true]{box-shadow:none}
-.aw-approval-strip{display:flex;align-items:center;gap:8px;flex-shrink:0;padding:10px 14px 10px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:13px;line-height:18px;font-weight:500}
-.aw-approval-strip .aw-icon-btn{margin-left:auto;color:var(--dsw-alias-state-warn-primary)}
-.aw-approval-body{display:flex;flex-direction:column;gap:8px;min-width:0;max-height:var(--dsh-composer-text-max-height,min(40vh,360px));overflow-y:auto;overscroll-behavior:contain;padding:12px 16px 0}
+.aw-approval-card[data-collapsed=true]{max-height:none}
+.aw-dock .aw-approval-card,.aw-dock .aw-plan-card,.aw-dock .aw-q-card{max-height:min(48dvh,380px)}
+.aw-approval-strip{display:flex;flex:none;align-items:center;gap:8px;min-width:0;padding:10px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:13px;line-height:18px}
+.aw-approval-strip-title{flex:none;white-space:nowrap}
+.aw-approval-strip-sub{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;opacity:.88}
+.aw-approval-strip-end{display:inline-flex;flex:none;align-items:center;gap:2px;margin-left:auto}
+.aw-approval-strip .aw-icon-btn{color:var(--dsw-alias-state-warn-primary)}
+.aw-approval-pager{display:inline-flex;flex:none;align-items:center;gap:2px}
+.aw-approval-count{padding:0 4px;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.aw-approval-body{display:flex;flex:1 1 auto;flex-direction:column;gap:6px;box-sizing:border-box;min-width:0;min-height:0;max-height:min(var(--dsh-composer-text-max-height,336px),44dvh);overflow-y:auto;overscroll-behavior:contain;padding:12px 16px 4px}
 .aw-approval-body .aw-call-detail{padding:0}
-.aw-approval-headline{color:var(--dsw-alias-label-primary);font-size:15px;font-weight:500;line-height:22px;overflow-wrap:anywhere}
-.aw-approval-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:14px 16px}
+.aw-approval-headline{color:var(--dsw-alias-label-primary);font-size:15px;font-weight:500;line-height:24px;overflow-wrap:anywhere}
+.aw-approval-command{margin:0;color:var(--dsw-alias-label-tertiary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:13px;line-height:20px;white-space:pre-wrap;word-break:break-all}
+.aw-approval-actions{display:flex;flex:none;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;max-height:160px;overflow-y:auto;padding:14px 16px}
+.aw-approval-opt-btn{max-width:100%}
 .aw-approval-hint{margin-right:auto;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 @media (hover:hover){.aw-btn-reject:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);--dsh-button-outline-color:transparent}}
 .aw-permit-history{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%}
@@ -606,54 +621,17 @@ window.__ModuleLoader__.load({
 .aw-permit-context{margin:2px 0 4px 8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-inline-start:2px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-module-platform)}
 .aw-permit-context-head{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
 
-.aw-plan-card{display:flex;flex-direction:column;overflow:hidden;width:100%;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-panel);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+.aw-plan-card{display:flex;flex:none;flex-direction:column;overflow:hidden;width:100%;max-height:min(68dvh,520px);border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-panel);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
 .aw-plan-card[data-inline=true]{border:.5px solid var(--dsw-alias-border-l2);box-shadow:none}
-.aw-plan-strip{display:flex;align-items:center;gap:8px;flex-shrink:0;padding:12px 14px 12px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:14px;line-height:20px;font-weight:500}
-.aw-plan-strip .aw-icon-btn{margin-left:auto;color:var(--dsw-alias-state-warn-primary)}
-.aw-plan-body{display:flex;flex-direction:column;gap:8px;min-width:0;max-height:min(45vh,380px);overflow-y:auto;overscroll-behavior:contain;padding:14px 16px 8px}
+.aw-plan-card[data-collapsed=true]{max-height:none}
+.aw-plan-strip{display:flex;flex:none;align-items:center;gap:8px;min-width:0;padding:12px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:14px;line-height:20px}
+.aw-plan-strip .aw-icon-btn{color:var(--dsw-alias-state-warn-primary)}
+.aw-plan-body{display:flex;flex:1 1 auto;flex-direction:column;gap:8px;min-width:0;min-height:0;max-height:min(45vh,380px);overflow-y:auto;overscroll-behavior:contain;padding:14px 16px 8px}
 .aw-plan-title{font-size:15px;font-weight:500;line-height:22px;color:var(--dsw-alias-label-primary)}
 .aw-plan-overview{font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
-.aw-plan-footer{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:8px 16px 12px}
+.aw-plan-footer{display:flex;flex:none;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:8px 16px 12px}
 .aw-plan-footer .aw-reason{flex:1 1 180px;max-width:320px;margin-right:auto}
 
-.aw-children-card{overflow:hidden}
-.aw-children-body{display:flex;flex-direction:column;gap:4px;padding:6px 12px}
-.aw-children-head{display:flex;align-items:center;gap:10px;width:100%;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.aw-children-lead{display:grid;flex:none;place-items:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary)}
-.aw-children-title{flex:none;font-size:13px;line-height:24px;font-weight:500;color:var(--dsw-alias-label-primary);white-space:nowrap}
-.aw-children-progress{flex:1 1 auto;min-width:0;overflow:hidden;font-size:13px;line-height:20px;font-weight:400;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;text-overflow:ellipsis;white-space:nowrap}
-.aw-children-progress-warn{color:var(--dsw-alias-state-warn-primary)}
-.aw-children-chevron{display:grid;flex:none;place-items:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary)}
-.aw-children-list{display:flex;flex-direction:column;gap:2px;margin:0 -6px;padding:0;list-style:none;max-height:min(45vh,360px);overflow-y:auto;overscroll-behavior:contain}
-.aw-children-fold{display:flex;align-items:center;min-height:24px;margin:4px 6px 0;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.aw-children-fold-btn{display:inline-flex;align-items:center;gap:4px;padding:2px 0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;cursor:pointer}
-.aw-children-fold-btn:focus-visible{color:var(--dsw-alias-label-secondary)}
-@media (hover:hover){.aw-children-fold-btn:hover{color:var(--dsw-alias-label-secondary)}}
-.aw-children-fold-chevron{transition:transform 120ms ease;transform:rotate(-90deg)}
-.aw-children-fold-chevron[data-open=true]{transform:none}
-.aw-child{display:flex;flex-direction:column;min-width:0}
-.aw-child-line{position:relative;display:flex;align-items:center;gap:10px;min-height:28px;padding:4px 6px;border-radius:var(--dsw-radius-sm,8px);min-width:0}
-@media (hover:hover){.aw-child-line[data-interactive=true]:hover{background:var(--dsw-alias-interactive-bg-hover)}}
-.aw-child-line:has(>.aw-child-trigger:focus-visible){outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
-.aw-child-trigger{display:flex;flex:1 1 auto;align-items:center;gap:10px;min-width:0;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left}
-button.aw-child-trigger{cursor:pointer}
-button.aw-child-trigger::after{content:'';position:absolute;inset:0;border-radius:inherit}
-button.aw-child-trigger:focus-visible{outline:none}
-.aw-child-glyph{display:grid;flex:none;place-items:center;width:16px;height:20px}
-.aw-child-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:20px;font-weight:400;color:var(--dsw-alias-label-primary)}
-.aw-child-status{flex:none;font-size:12px;line-height:20px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
-.aw-child-status[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}
-.aw-child-status[data-tone=error]{color:var(--dsw-alias-state-error-primary)}
-.aw-child-actions{position:relative;z-index:1;display:inline-flex;flex:none;align-items:center;gap:2px}
-.aw-child-action{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;margin:-2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:color 120ms ease,background-color 120ms ease}
-@media (hover:hover){.aw-child-action:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.aw-child-stop:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger,color-mix(in srgb,var(--dsw-alias-state-error-primary) 12%,transparent));color:var(--dsw-alias-state-error-primary)}}
-.aw-child-action:disabled{opacity:.4;cursor:default}
-.aw-child-chevron{display:grid;flex:none;place-items:center;width:16px;height:20px;color:var(--dsw-alias-label-tertiary);pointer-events:none}
-.aw-child-chevron>svg{transition:transform 120ms ease}
-.aw-child-chevron[data-open=true]>svg{transform:rotate(180deg)}
-.aw-child-ask{margin:4px 6px 6px}
-.aw-child-body{margin:2px 6px 6px;padding:6px 0 2px 26px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.aw-child-error{margin:2px 6px 4px 32px}
 .aw-panel-attention,.aw-panel-running{position:absolute;inset:0;border-radius:50%;corner-shape:round;box-shadow:0 0 0 1.5px var(--dsw-alias-bg-base)}
 .aw-panel-attention{background:var(--dsw-alias-state-warn-primary)}
 .aw-panel-running{background:var(--dsw-alias-state-business-primary)}
@@ -1383,6 +1361,14 @@ button.aw-child-trigger:focus-visible{outline:none}
       }
       if (firstText(raw?.server) && firstText(raw.tool) && Object.hasOwn(raw, 'arguments') && call.title === `Tool: ${raw.server}/${raw.tool}`)
         return { source: 'codex', server: raw.server, name: raw.tool, args: raw.arguments }
+      if (raw?.variant === 'MCPTool' && firstText(raw.tool_name)) {
+        const rawTool = raw.tool_name.trim()
+        const sep = rawTool.indexOf('__')
+        if (sep > 0 && firstText(rawTool.slice(0, sep)) && firstText(rawTool.slice(sep + 2))) {
+          return { source: 'grok-build', server: rawTool.slice(0, sep), name: rawTool.slice(sep + 2), args: raw.tool_input }
+        }
+        return { source: 'grok-build', server: 'MCP', name: rawTool, args: raw.tool_input }
+      }
       const request = raw?.request, meta = request?._meta, prefix = 'mcp_tool_call_approval_'
       if (approval && firstText(call.toolCallId) && request?.mode === 'form' && meta?.codex_approval_kind === 'mcp_tool_call' && firstText(raw.server_name) && (typeof raw.id === 'string' || Number.isSafeInteger(raw.id)) &&
         call.toolCallId === (typeof raw.id === 'string' && raw.id.startsWith(prefix) ? raw.id.slice(prefix.length) : `mcp-elicitation:${raw.id}`)) {
@@ -1991,7 +1977,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           for (const item of items) {
             if (!item?.dshSessionId || !item?.id) continue
             const key = `acp:${item.dshSessionId}:${item.id}`
-            next.set(key, { sessionId: item.dshSessionId, kind: mapAcpPendingKind(item.kind) })
+            next.set(key, { sessionId: item.dshSessionId, kind: mapAcpPendingKind(item.kind), interactionId: item.id })
           }
           for (const [key, entry] of publishedAcpPending) {
             const candidate = next.get(key)
@@ -2002,7 +1988,13 @@ button.aw-child-trigger:focus-visible{outline:none}
           }
           for (const [key, spec] of next) {
             if (publishedAcpPending.has(key)) continue
-            const remove = registerAcpPending({ key, sessionId: spec.sessionId, kind: spec.kind }, () => {})
+            const remove = registerAcpPending({
+              key,
+              sessionId: spec.sessionId,
+              kind: spec.kind,
+              acpInteraction: true,
+              interactionId: spec.interactionId,
+            }, () => {})
             publishedAcpPending.set(key, { kind: spec.kind, remove })
           }
         }
@@ -2026,7 +2018,7 @@ button.aw-child-trigger:focus-visible{outline:none}
         }
 
         const syncLocalAcpPending = (scopeSessionId, sessionsList) => {
-          if (hasGlobalPending || !registerAcpPending || !scopeSessionId) return
+          if (!registerAcpPending || !scopeSessionId) return
           const scoped = []
           for (const session of sessionsList ?? EMPTY) {
             const dshSessionId = session?.native?.sessionId
@@ -2034,6 +2026,26 @@ button.aw-child-trigger:focus-visible{outline:none}
             for (const item of session.interactions ?? EMPTY) {
               if (item?.id) scoped.push({ dshSessionId, id: item.id, kind: item.kind })
             }
+          }
+          if (hasGlobalPending) {
+            let needsSync = false
+            for (const item of scoped) {
+              const key = `acp:${item.dshSessionId}:${item.id}`
+              if (!publishedAcpPending.has(key)) {
+                const kind = mapAcpPendingKind(item.kind)
+                const remove = registerAcpPending({
+                  key,
+                  sessionId: item.dshSessionId,
+                  kind,
+                  acpInteraction: true,
+                  interactionId: item.id,
+                }, () => {})
+                publishedAcpPending.set(key, { kind, remove })
+                needsSync = true
+              }
+            }
+            if (needsSync) void probeGlobalPending(true)
+            return
           }
           if (scoped.length) localAcpPendingByScope.set(scopeSessionId, scoped)
           else localAcpPendingByScope.delete(scopeSessionId)
@@ -2606,7 +2618,7 @@ button.aw-child-trigger:focus-visible{outline:none}
               h(React.Fragment, null, h('span', { className: 'aw-note' }, signal ? t('terminalSignal', { signal }) : exitCode !== undefined ? t('exitCode', { n: exitCode }) : term.exited ? t('noExit') : null),
                 text ? h('pre', { className: 'aw-log' }, text.slice(-32768)) : null))
         }
-        function McpValue({ value, root = false }) {
+        function McpValue({ value, root = false, hideRootLabel = false }) {
           const [open, setOpen] = React.useState(false), [limit, more] = React.useState(8)
           if (value === undefined) return h('span', { className: 'aw-note' }, t('mcpAbsent'))
           const array = Array.isArray(value), object = value !== null && typeof value === 'object'
@@ -2618,7 +2630,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v)
           const columns = array && (root || open) && count >= 2 && count <= 128 && plain(value[0]) ? Object.keys(value[0]) : EMPTY
           const table = columns.length > 0 && columns.length <= 5 && value.every(row => plain(row) && Object.keys(row).length === columns.length && columns.every(k => Object.hasOwn(row, k) && (row[k] == null || typeof row[k] !== 'object')))
-          return h('div', { className: 'aw-mcp-data' }, root || !count ? h('span', { className: 'aw-note' }, label) : h(Button, { size: 'sm', variant: 'ghost', 'aria-expanded': open, onClick: () => setOpen(!open) }, label),
+          return h('div', { className: 'aw-mcp-data' }, hideRootLabel && root && count > 0 ? null : root || !count ? h('span', { className: 'aw-note' }, label) : h(Button, { size: 'sm', variant: 'ghost', 'aria-expanded': open, onClick: () => setOpen(!open) }, label),
             table ? h('div', { className: 'aw-mcp-grid' }, h('table', { 'aria-label': t('mcpTable') }, h('thead', null, h('tr', null, h('th', { scope: 'col' }, '#'), columns.map(k => h('th', { key: k, scope: 'col' }, k)))),
               h('tbody', null, value.slice(0, shown).map((row, i) => h('tr', { key: i }, h('th', { scope: 'row' }, i + 1), columns.map(k => h('td', { key: k }, h(McpValue, { value: row[k] })))))))) :
             (root || open) && count > 0 && h('dl', null, Array.from({ length: shown }, (_, i) => { const key = array ? i : keys[i]; return h('div', { key }, h('dt', null, array ? '#' + (i + 1) : key), h('dd', null, h(McpValue, { value: value[key] }))) })),
@@ -2652,10 +2664,13 @@ button.aw-child-trigger:focus-visible{outline:none}
             return h(Block, { block: b, key: i })
           }
           const serverPart = (b, i) => b && ['text','image','audio','resource','resource_link'].includes(b.type) ? part(b, i) : h(Json, { key: i, label: firstText(b?.type) || t('mcpOutput'), payload: b })
-          return h('section', { className: 'aw-mcp', 'aria-label': t('call.mcp') }, h('div', { className: 'aw-mcp-head' }, h(Tag, { tone: 'quiet', title: t('mcpSource') }, m.server), m.name && h('strong', null, m.name), m.connector && h('span', { className: 'aw-note' }, m.connector)),
+          return h('section', { className: 'aw-mcp', 'aria-label': t('call.mcp') },
+            !approval ? h('div', { className: 'aw-mcp-head' }, h(Tag, { tone: 'quiet', title: t('mcpSource') }, m.server), m.name && h('strong', null, m.name), m.connector && h('span', { className: 'aw-note' }, m.connector)) : null,
             result ? h(SegmentedTabs, { size: 'sm', label: t('call.mcp'), value: tab, onChange: choose, items: tabs.map(([v,k]) => ({ id: id + v, panelId: id, value: v, label: t(k) })) }) : null,
             h('div', { id, className: 'aw-mcp-content', ...(result && { role: 'tabpanel', 'aria-labelledby': id + tab }) }, tab === 'display' ? (display.length ? display.map(part) : h('span', { className: 'aw-note' }, t('mcpEmptyDisplay'))) : tab === 'args' ? h(React.Fragment, null,
-              section('mcpArgs', h(McpValue, { value: m.args, root: true })),
+              approval
+                ? (m.args !== undefined ? h(McpValue, { value: m.args, root: true, hideRootLabel: true }) : null)
+                : section('mcpArgs', h(McpValue, { value: m.args, root: true })),
               Array.isArray(m.displayArgs) && section('mcpDisplayArgs', h(McpDisplayArgs, { entries: m.displayArgs })), approval && (content.length || m.message) ? section('mcpRequest', content.length ? content.map(part) : h('div', { className: 'aw-text' }, m.message)) : null) : h(React.Fragment, null,
               hasStructure && section('mcpStructured', h(McpValue, { value: raw.structuredContent, root: true })), content.length ? h('div', { className: 'aw-mcp-content' }, content.map(envelope ? serverPart : part)) : !envelope ? h(McpValue, { value: raw, root: true }) : !hasStructure && h('span', { className: 'aw-note' }, t('mcpEmpty')))))
         }
@@ -2707,7 +2722,7 @@ button.aw-child-trigger:focus-visible{outline:none}
             body = !approval && (pending || settled) ? h(TerminalBlock, { labels, command, output: text || undefined,
               cwd: firstText(input.cwd, input.workdir, input.working_directory, input.Cwd, cwd), running: !!pending, exitCode, signal, maxLines: 8,
               runStateDot: pending || !!signal || (exitCode !== undefined && !(state === 'failed' && exitCode === 0)) }) :
-              h(React.Fragment, null, h('pre', { className: 'aw-log aw-command' }, command), text ? h('pre', { className: 'aw-log' }, text) : null)
+              h(React.Fragment, null, h('pre', { className: approval ? 'aw-approval-command' : 'aw-log aw-command' }, command), text ? h('pre', { className: 'aw-log' }, text) : null)
           } else if (kind === 'read' && text && state !== 'failed') {
             const lines = numberedRead(text)
             if (lines && targets.length === 1 && targets[0].line == null) locations = [{ ...targets[0], line: lines[0].number }]
@@ -3040,15 +3055,17 @@ button.aw-child-trigger:focus-visible{outline:none}
           const seq = item.callStartSeq, earlier = sessionId && item.turnId && call.toolCallId && Number.isSafeInteger(seq) && seq > 0 && seq < item.requestSeq
           const input = call.rawInput, hasInput = input != null && (typeof input !== 'object' || Object.keys(input).length > 0)
           const backtickTitle = call.kind === 'execute' && typeof call.title === 'string' ? /^`([\s\S]+)`$/u.exec(call.title.trim())?.[1] : null
-          const heading = backtickTitle ? t('call.execute') : (call.title || t('tool'))
+          const mcpHeading = face.mcp ? [face.mcp.server, face.mcp.name].filter(Boolean).join(' · ') : ''
+          const heading = backtickTitle ? t('call.execute') : (mcpHeading || call.title || t('tool'))
           const inlineCommand = backtickTitle && !face.command ? backtickTitle : null
           const details = face.mcp || hasInput || call.rawOutput != null || face.targets.length || face.blocks.length
+          const showCwd = Boolean(cwd && (showCallId || (!face.mcp && !face.web && ['execute', 'edit', 'read', 'search', 'delete', 'move'].includes(call.kind))))
           return h(React.Fragment, null,
             h('div', { className: 'aw-approval-headline' }, heading),
-            cwd || (showCallId && call.toolCallId) ? h('div', { className: 'aw-row aw-note' },
-              cwd ? h(PathLabel, { path: cwd }) : null,
+            showCwd || (showCallId && call.toolCallId) ? h('div', { className: 'aw-row aw-note' },
+              showCwd ? h(PathLabel, { path: cwd }) : null,
               showCallId && call.toolCallId ? h('span', { className: 'aw-mono' }, `${t('permitCallId')}: ${call.toolCallId}`) : null) : null,
-            inlineCommand ? h('pre', { className: 'aw-log aw-command' }, inlineCommand) : null,
+            inlineCommand ? h('pre', { className: 'aw-approval-command' }, inlineCommand) : null,
             details ? h(ToolDetails, { tool: call, face, cwd, approval: true, patchFrame: { stage: 'permission', rawKey: 'rawInput' } }) : !inlineCommand ? h('p', { className: 'aw-note' }, t('permitEmpty')) : null,
             earlier ? h('div', { className: 'aw-section' }, h('div', { className: 'aw-row' }, h(Button, { size: 'sm', variant: 'ghost', 'aria-expanded': previous, onClick: () => setPrevious(!previous) }, t('permitLaunch'))),
               previous ? h('div', { className: 'aw-section aw-permit-context' }, h('p', { className: 'aw-note' }, t('permitEarlier')), h(PinnedPermissionEvent, { key: `${sessionId}:${seq}`, sessionId, seq, render: event => {
@@ -3234,7 +3251,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           return (typeof v === 'string' && v !== '') || otherText !== ''
         }
 
-        function QuestionCard({ item, send, disabled, inline }) {
+        function QuestionCard({ item, send, disabled, inline, headerMeta }) {
           const tt = useT()
           const headingId = React.useId()
           const bodyRef = React.useRef(null)
@@ -3362,6 +3379,8 @@ button.aw-child-trigger:focus-visible{outline:none}
           const descriptionText = [page?.description, limits.length ? limits.join(' · ') : '', !page && params.requestedSchema?.description].filter(Boolean).join('\n')
           const canContinue = !disabled && (!page || (validateQuestionPage(item, page, values) === null && (isForm || pageHasAnswer(page, values))))
 
+          const eyebrowParts = [headerMeta?.childName, headerEyebrow].filter(Boolean)
+          const mergedEyebrow = eyebrowParts.join(' · ')
           return h('section', {
             className: 'aw-q-card',
             'data-inline': inline || undefined,
@@ -3369,10 +3388,16 @@ button.aw-child-trigger:focus-visible{outline:none}
             'aria-labelledby': headingId,
           },
           h('header', { className: 'aw-q-head' },
-            headerEyebrow || minimized ? h('div', { className: 'aw-q-heading' },
-              headerEyebrow ? h('div', { className: 'aw-q-eyebrow' }, headerEyebrow) : null,
+            mergedEyebrow || minimized ? h('div', { className: 'aw-q-heading' },
+              mergedEyebrow ? h('div', { className: 'aw-q-eyebrow' }, mergedEyebrow) : null,
               minimized ? h('h2', { className: 'aw-q-title', id: headingId }, titleText) : null) : null,
             h('div', { className: 'aw-q-head-actions' },
+              headerMeta?.total > 1 ? h('div', { className: 'aw-approval-pager' },
+                h('button', { type: 'button', className: 'aw-icon-btn', 'aria-label': tt('prevRequest'), title: tt('prevRequest'), disabled: headerMeta.index <= 0, onClick: headerMeta.onPrev }, h(IconChevronLeftOutlineRegular, { size: 14 })),
+                h('span', { className: 'aw-approval-count' }, `${headerMeta.index + 1} / ${headerMeta.total}`),
+                h('button', { type: 'button', className: 'aw-icon-btn', 'aria-label': tt('nextRequest'), title: tt('nextRequest'), disabled: headerMeta.index >= headerMeta.total - 1, onClick: headerMeta.onNext }, h(IconChevronRightOutlineRegular, { size: 14 }))) : null,
+              headerMeta?.onOpenChild ? h(Tooltip, { label: headerMeta.openLabel || tt('openConversation'), side: 'top', align: 'end', delayMs: 400, portal: true },
+                h('button', { type: 'button', className: 'aw-icon-btn', 'aria-label': headerMeta.openLabel || tt('openConversation'), onClick: headerMeta.onOpenChild }, h(IconRightUpOutlineRegular, { size: 14 }))) : null,
               h('button', {
                 type: 'button', className: 'aw-icon-btn',
                 'aria-label': tt(minimized ? 'qMaximize' : 'qMinimize'),
@@ -3559,16 +3584,69 @@ button.aw-child-trigger:focus-visible{outline:none}
                   tt(safeIndex < pages.length - 1 ? 'qNext' : 'qSubmit'))))) : null)
         }
 
-        function PermissionCard({ item, sessionId, cwd, send, disabled, inline }) {
+        function ApprovalStrip({ className, label, disabled, headerMeta, onDismiss, tt }) {
+          const hasEnd = Boolean(headerMeta?.total > 1 || headerMeta?.onOpenChild || headerMeta?.onToggleCollapse || onDismiss)
+          return h('div', { className },
+            h(StateDot, { state: disabled ? 'ongoing' : 'warning' }),
+            h('span', { className: 'aw-approval-strip-title' }, label),
+            headerMeta?.childName ? h('span', { className: 'aw-approval-strip-sub', title: headerMeta.childName }, `· ${headerMeta.childName}`) : null,
+            hasEnd ? h('div', { className: 'aw-approval-strip-end' },
+              headerMeta?.total > 1 ? h('div', { className: 'aw-approval-pager' },
+                h('button', {
+                  type: 'button', className: 'aw-icon-btn',
+                  'aria-label': tt('prevRequest'), title: tt('prevRequest'),
+                  disabled: headerMeta.index <= 0,
+                  onClick: headerMeta.onPrev,
+                }, h(IconChevronLeftOutlineRegular, { size: 14 })),
+                h('span', { className: 'aw-approval-count' }, `${headerMeta.index + 1} / ${headerMeta.total}`),
+                h('button', {
+                  type: 'button', className: 'aw-icon-btn',
+                  'aria-label': tt('nextRequest'), title: tt('nextRequest'),
+                  disabled: headerMeta.index >= headerMeta.total - 1,
+                  onClick: headerMeta.onNext,
+                }, h(IconChevronRightOutlineRegular, { size: 14 }))) : null,
+              headerMeta?.onOpenChild ? h(Tooltip, { label: headerMeta.openLabel || tt('openConversation'), side: 'top', align: 'end', delayMs: 400, portal: true },
+                h('button', {
+                  type: 'button', className: 'aw-icon-btn',
+                  'aria-label': headerMeta.openLabel || tt('openConversation'),
+                  onClick: headerMeta.onOpenChild,
+                }, h(IconRightUpOutlineRegular, { size: 14 }))) : null,
+              headerMeta?.onToggleCollapse ? h(Tooltip, { label: tt(headerMeta.collapsed ? 'expandApproval' : 'collapseApproval'), side: 'top', align: 'end', delayMs: 400, portal: true },
+                h('button', {
+                  type: 'button', className: 'aw-icon-btn',
+                  'aria-label': tt(headerMeta.collapsed ? 'expandApproval' : 'collapseApproval'),
+                  'aria-expanded': !headerMeta.collapsed,
+                  onClick: headerMeta.onToggleCollapse,
+                }, h(headerMeta.collapsed ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 15 }))) : null,
+              onDismiss ? h('button', {
+                type: 'button', className: 'aw-icon-btn',
+                'aria-label': tt('dismiss'), title: tt('dismiss'),
+                disabled, onClick: onDismiss,
+              }, h(IconCloseOutlineRegular, { size: 15 })) : null) : null)
+        }
+
+        const SHORT_KIND_LABEL = {
+          reject_always: 'permitRejectAlways',
+          reject_once: 'permitReject',
+          allow_once: 'permitAllowOnce',
+          allow_always: 'permitAllowAlways',
+        }
+
+        function PermissionCard({ item, sessionId, cwd, send, disabled, inline, headerMeta }) {
           const tt = useT()
           const params = item.params ?? {}
           const options = params.options ?? EMPTY
           const allowOnceOptions = options.filter(o => o.kind === 'allow_once')
+          const allowAlwaysOptions = options.filter(o => o.kind === 'allow_always')
           const singleAllow = allowOnceOptions.length === 1 ? allowOnceOptions[0] : null
+          const singleAlways = allowAlwaysOptions.length === 1 ? allowAlwaysOptions[0] : null
           const rejectOnce = options.find(o => o.kind === 'reject_once') ?? options.find(o => o.kind?.startsWith('reject')) ?? null
-          const hasAlways = options.some(o => o.kind?.endsWith('always'))
+          const kindCounts = new Map()
+          for (const opt of options) {
+            if (opt?.kind) kindCounts.set(opt.kind, (kindCounts.get(opt.kind) ?? 0) + 1)
+          }
           const ordered = [...options].toSorted((a, b) => {
-            const rank = kind => kind === 'reject_always' ? 0 : kind === 'reject_once' ? 1 : kind === 'allow_always' ? 2 : kind === 'allow_once' ? 4 : 3
+            const rank = kind => kind === 'reject_always' ? 0 : kind === 'reject_once' ? 1 : kind === 'allow_once' ? 3 : kind === 'allow_always' ? 4 : 2
             return rank(a.kind) - rank(b.kind)
           })
           const onKeyDown = event => {
@@ -3587,40 +3665,57 @@ button.aw-child-trigger:focus-visible{outline:none}
               else send({ cancel: true })
             }
           }
+          const collapsed = Boolean(headerMeta?.collapsed)
           return h('section', {
             className: 'aw-approval-card',
             'data-inline': inline || undefined,
+            'data-collapsed': collapsed || undefined,
             'aria-label': tt('approvalWaiting'),
+            'aria-busy': disabled || undefined,
             onKeyDown,
           },
-          h('div', { className: 'aw-approval-strip' },
-            h(StateDot, { state: disabled ? 'ongoing' : 'warning' }),
-            h('span', null, tt('approvalWaiting')),
-            h('button', {
-              type: 'button', className: 'aw-icon-btn',
-              'aria-label': tt('dismiss'), title: tt('dismiss'),
-              disabled, onClick: () => send({ cancel: true }),
-            }, h(IconCloseOutlineRegular, { size: 15 }))),
-          h('div', { className: 'aw-approval-body', tabIndex: 0 },
-            h(PermissionBody, { item, sessionId, cwd })),
-          h('div', { className: 'aw-approval-actions' },
-            hasAlways ? h('span', { className: 'aw-approval-hint' }, tt('permanent')) : null,
-            ordered.map(option => {
-              const isReject = option.kind?.startsWith('reject')
-              const isPrimary = option.kind === 'allow_once'
-              const scopeHint = [permissionScope(option), option.kind?.endsWith('always') ? tt('permanent') : null].filter(Boolean).join(' · ')
-              return h(Button, {
-                key: option.optionId,
-                variant: isPrimary ? 'primary' : 'outline',
-                className: isReject ? 'aw-btn-reject' : undefined,
-                disabled,
-                title: scopeHint || undefined,
-                onClick: () => send({ optionId: option.optionId }),
-              }, option.name ?? option.optionId)
-            })))
+          h(ApprovalStrip, {
+            className: 'aw-approval-strip',
+            label: tt('approvalWaiting'),
+            disabled,
+            headerMeta,
+            onDismiss: rejectOnce ? undefined : () => send({ cancel: true }),
+            tt,
+          }),
+          !collapsed ? h(React.Fragment, null,
+            h('div', { className: 'aw-approval-body', tabIndex: 0, role: 'group', 'aria-label': tt('approvalDetailAria') },
+              h(PermissionBody, { item, sessionId, cwd })),
+            h('div', { className: 'aw-approval-actions' },
+              ordered.map(option => {
+                const isReject = option.kind?.startsWith('reject')
+                const isPrimary = singleAlways
+                  ? option.optionId === singleAlways.optionId
+                  : singleAllow
+                    ? option.optionId === singleAllow.optionId
+                    : false
+                const uniqueShortKey = kindCounts.get(option.kind) === 1 ? SHORT_KIND_LABEL[option.kind] : null
+                const label = uniqueShortKey ? tt(uniqueShortKey) : (option.name ?? option.optionId)
+                const rawName = typeof option.name === 'string' ? option.name.trim() : ''
+                const showRawTip = Boolean(rawName && rawName.toLowerCase() !== label.toLowerCase() && !/^(?:yes,?\s*)?(?:allow once|always allow|reject once|always reject)$/iu.test(rawName))
+                const tipParts = [
+                  showRawTip ? rawName : null,
+                  option.kind?.endsWith('always') ? tt('permanent') : null,
+                ].filter(Boolean)
+                const tip = tipParts.join(' · ')
+                const button = h(Button, {
+                  key: option.optionId,
+                  variant: isPrimary ? 'primary' : 'outline',
+                  className: isReject ? 'aw-btn-reject aw-approval-opt-btn' : 'aw-approval-opt-btn',
+                  disabled,
+                  onClick: () => send({ optionId: option.optionId }),
+                }, label)
+                return tip
+                  ? h(Tooltip, { key: option.optionId, label: tip, side: 'top', delayMs: 400, portal: true }, button)
+                  : button
+              }))) : null)
         }
 
-        function PlanCard({ item, send, disabled, inline }) {
+        function PlanCard({ item, send, disabled, inline, headerMeta }) {
           const tt = useT()
           const labels = useDiffLabels()
           const [reason, setReason] = React.useState('')
@@ -3630,64 +3725,68 @@ button.aw-child-trigger:focus-visible{outline:none}
             footnotes: '',
           }), [labels])
           const heading = params.name || (params.plan && extractMarkdownPlainText ? extractMarkdownPlainText(params.plan, { mode: 'first-line' }) : '') || tt('planReviewHeader')
+          const collapsed = Boolean(headerMeta?.collapsed)
           return h('section', {
             className: 'aw-plan-card',
             'data-inline': inline || undefined,
+            'data-collapsed': collapsed || undefined,
             'aria-label': tt('planReviewHeader'),
           },
-          h('div', { className: 'aw-plan-strip' },
-            h(StateDot, { state: disabled ? 'ongoing' : 'warning' }),
-            h('span', null, tt('planReviewHeader')),
-            h('button', {
-              type: 'button', className: 'aw-icon-btn',
-              'aria-label': tt('dismiss'), title: tt('dismiss'),
-              disabled, onClick: () => send({ cancel: true }),
-            }, h(IconCloseOutlineRegular, { size: 15 }))),
-          h('div', { className: 'aw-plan-body' },
-            h('h3', { className: 'aw-plan-title' }, heading),
-            params.overview ? h('p', { className: 'aw-plan-overview' }, params.overview) : null,
-            params.plan ? h('div', { className: 'aw-tv-panel' },
-              h('div', { className: 'aw-tv-prose' }, h(MarkdownText, { text: params.plan, labels: mdLabels }))) : null),
-          h('div', { className: 'aw-plan-footer' },
-            h(Input, { className: 'aw-reason', value: reason, disabled, placeholder: tt('rejectReason'), 'aria-label': tt('rejectReason'), onChange: event => setReason(event.target.value) }),
-            h(Button, { variant: 'outline', className: 'aw-btn-reject', disabled, onClick: () => send({ accept: false, ...(reason.trim() ? { reason: reason.trim() } : {}) }) }, tt('planReject')),
-            h(Button, { variant: 'primary', disabled, onClick: () => send({ accept: true }) }, tt('planApprove'))))
+          h(ApprovalStrip, {
+            className: 'aw-plan-strip',
+            label: tt('planReviewHeader'),
+            disabled,
+            headerMeta,
+            tt,
+          }),
+          !collapsed ? h(React.Fragment, null,
+            h('div', { className: 'aw-plan-body' },
+              h('h3', { className: 'aw-plan-title' }, heading),
+              params.overview ? h('p', { className: 'aw-plan-overview' }, params.overview) : null,
+              params.plan ? h('div', { className: 'aw-tv-panel' },
+                h('div', { className: 'aw-tv-prose' }, h(MarkdownText, { text: params.plan, labels: mdLabels }))) : null),
+            h('div', { className: 'aw-plan-footer' },
+              h(Input, { className: 'aw-reason', value: reason, disabled, placeholder: tt('rejectReason'), 'aria-label': tt('rejectReason'), onChange: event => setReason(event.target.value) }),
+              h(Button, { variant: 'outline', className: 'aw-btn-reject', disabled, onClick: () => send({ accept: false, ...(reason.trim() ? { reason: reason.trim() } : {}) }) }, tt('planReject')),
+              h(Button, { variant: 'primary', disabled, onClick: () => send({ accept: true }) }, tt('planApprove')))) : null)
         }
 
-        function UrlCard({ item, send, disabled, inline }) {
+        function UrlCard({ item, send, disabled, inline, headerMeta }) {
           const tt = useT()
           const params = item.params ?? {}
           const href = item.urlInfo?.url ?? params.url
+          const collapsed = Boolean(headerMeta?.collapsed)
           return h('section', {
             className: 'aw-approval-card',
             'data-inline': inline || undefined,
+            'data-collapsed': collapsed || undefined,
             'aria-label': tt('urlElicitation'),
           },
-          h('div', { className: 'aw-approval-strip' },
-            h(StateDot, { state: disabled ? 'ongoing' : 'warning' }),
-            h('span', null, tt('urlElicitation')),
-            h('button', {
-              type: 'button', className: 'aw-icon-btn',
-              'aria-label': tt('dismiss'), title: tt('dismiss'),
-              disabled, onClick: () => send({ cancel: true }),
-            }, h(IconCloseOutlineRegular, { size: 15 }))),
-          h('div', { className: 'aw-approval-body' },
-            h('div', { className: 'aw-approval-headline' }, item.urlInfo?.message ?? params.message),
-            href ? h('div', { className: 'aw-log' },
-              h('a', { className: 'aw-url-link aw-mono', href, target: '_blank', rel: 'noopener noreferrer' }, href)) : null),
-          h('div', { className: 'aw-approval-actions' },
-            h('span', { className: 'aw-approval-hint' }, tt('urlHelp')),
-            h(Button, { variant: 'outline', className: 'aw-btn-reject', disabled, onClick: () => send({ formAction: 'decline' }) }, tt('urlDecline')),
-            href ? h('a', { className: 'aw-url-link', href, target: '_blank', rel: 'noopener noreferrer' }, tt('urlOpen')) : null,
-            h(Button, { variant: 'primary', disabled, onClick: () => send({ formAction: 'accept' }) }, tt('urlAccept'))))
+          h(ApprovalStrip, {
+            className: 'aw-approval-strip',
+            label: tt('urlElicitation'),
+            disabled,
+            headerMeta,
+            tt,
+          }),
+          !collapsed ? h(React.Fragment, null,
+            h('div', { className: 'aw-approval-body' },
+              h('div', { className: 'aw-approval-headline' }, item.urlInfo?.message ?? params.message),
+              href ? h('div', { className: 'aw-log' },
+                h('a', { className: 'aw-url-link aw-mono', href, target: '_blank', rel: 'noopener noreferrer' }, href)) : null),
+            h('div', { className: 'aw-approval-actions' },
+              h('span', { className: 'aw-approval-hint' }, tt('urlHelp')),
+              h(Button, { variant: 'outline', className: 'aw-btn-reject', disabled, onClick: () => send({ formAction: 'decline' }) }, tt('urlDecline')),
+              href ? h('a', { className: 'aw-url-link', href, target: '_blank', rel: 'noopener noreferrer' }, tt('urlOpen')) : null,
+              h(Button, { variant: 'primary', disabled, onClick: () => send({ formAction: 'accept' }) }, tt('urlAccept')))) : null)
         }
 
-        function InteractionCard({ item, sessionId, cwd, run, disabled, inline }) {
+        function InteractionCard({ item, sessionId, cwd, run, disabled, inline, headerMeta }) {
           const send = response => run({ action: 'respond', sessionId, interactionId: item.id, ...response })
-          if (item.kind === 'permission') return h(PermissionCard, { item, sessionId, cwd, send, disabled, inline })
-          if (item.kind === 'plan') return h(PlanCard, { item, send, disabled, inline })
-          if (item.kind === 'url') return h(UrlCard, { item, send, disabled, inline })
-          return h(QuestionCard, { item, send, disabled, inline })
+          if (item.kind === 'permission') return h(PermissionCard, { item, sessionId, cwd, send, disabled, inline, headerMeta })
+          if (item.kind === 'plan') return h(PlanCard, { item, send, disabled, inline, headerMeta })
+          if (item.kind === 'url') return h(UrlCard, { item, send, disabled, inline, headerMeta })
+          return h(QuestionCard, { item, send, disabled, inline, headerMeta })
         }
 
         function ConfigControl({ entry, disabled, onChange, compact }) {
@@ -4179,90 +4278,91 @@ button.aw-child-trigger:focus-visible{outline:none}
           return { text: runState === 'completed' ? stateText('completed') : stateText(session.state), tone: null }
         }
 
-        function ChildRow({ child, sessionId, view, canWrite }) {
+        function ChildAttentionDeck({ attentionChildren, view, canWrite }) {
           const tt = useT()
-          const [expanded, setExpanded] = React.useState(false)
-          const [openError, setOpenError] = React.useState('')
-          const latest = child.native.runs.at(-1)
-          const name = child.native.name ?? child.title
-          const status = childStatus(child, tt)
+          const queue = React.useMemo(
+            () => attentionChildren.flatMap(child => child.interactions.map(item => ({ child, item }))),
+            [attentionChildren],
+          )
+          const [activeId, setActiveId] = React.useState(() => queue[0]?.item?.id ?? null)
+          const [collapsed, setCollapsed] = React.useState(false)
+          const prevCount = React.useRef(queue.length)
+          React.useEffect(() => {
+            if (queue.length > prevCount.current) setCollapsed(false)
+            prevCount.current = queue.length
+          }, [queue.length])
+          if (!queue.length) return null
+          const idx = Math.max(0, queue.findIndex(entry => entry.item.id === activeId))
+          const current = queue[idx] ?? queue[0]
+          const child = current.child
+          const childName = child.native?.name ?? child.title
           const s = child.native
           const isNested = s?.rootSessionId && s.sessionId !== s.rootSessionId
           const openLabel = tt(isNested && !s.parentSessionId ? 'openRoot' : 'openConversation')
-          const body = h(React.Fragment, null,
-            h('span', { className: 'aw-child-glyph', 'aria-hidden': true }, h(StateDot, { state: childDotState(child) })),
-            h('span', { className: 'aw-child-name', title: name }, name),
-            h('span', { className: 'aw-child-status', 'data-tone': status.tone || undefined }, status.text))
-          return h('li', { className: 'aw-child' },
-            h('div', { className: 'aw-child-line', 'data-interactive': latest ? 'true' : undefined },
-              latest
-                ? h('button', { type: 'button', className: 'aw-child-trigger', 'aria-expanded': expanded, 'aria-label': `${name} · ${tt(expanded ? 'collapse' : 'expand')}`, onClick: () => setExpanded(v => !v) }, body)
-                : h('span', { className: 'aw-child-trigger' }, body),
-              h('div', { className: 'aw-child-actions' },
-                s ? h(Tooltip, { label: openLabel, side: 'top', align: 'end', delayMs: 500, portal: true },
-                  h('button', { type: 'button', className: 'aw-child-action', 'aria-label': openLabel, onClick: () => {
-                    setOpenError('')
-                    try { ctx.uiWorkspace.openSession(conversationTarget(s)) } catch (failure) { setOpenError(failure.message) }
-                  } }, h(IconRightUpOutlineRegular, { size: 14 }))) : null,
-                child.activity.stopId ? h(Tooltip, { label: tt('stop'), side: 'top', align: 'end', delayMs: 500, portal: true },
-                  h('button', { type: 'button', className: 'aw-child-action aw-child-stop', 'aria-label': tt('stop'), disabled: !canWrite || view.busy || child.state === 'canceling', onClick: () => view.run(stopOperation(child)) },
-                    h(IconStopFillRegular, { size: 12 }))) : null),
-              latest ? h('span', { className: 'aw-child-chevron', 'data-open': expanded ? 'true' : undefined, 'aria-hidden': true },
-                h(IconChevronDownOutlineRegular, { size: 14 })) : null),
-            openError ? h('p', { role: 'alert', className: 'aw-error aw-child-error' }, openError) : null,
-            child.interactions.length ? h('div', { className: 'aw-child-ask aw-section' },
-              child.interactions.map(item => h(InteractionCard, { key: item.id, item, sessionId: child.id, cwd: child.cwd, run: view.run, disabled: view.busy || !canWrite, inline: true }))) : null,
-            expanded && latest ? h('div', { className: 'aw-child-body' }, h(NativeTrace, { sessionId, openFile: makeOpenFile(child.native?.sessionId ?? sessionId, child.cwd), reference: { sessionId: child.id, turnId: latest.id } })) : null)
+          const headerMeta = {
+            childName,
+            index: idx,
+            total: queue.length,
+            collapsed,
+            onToggleCollapse: () => setCollapsed(v => !v),
+            onPrev: () => { if (idx > 0) setActiveId(queue[idx - 1].item.id) },
+            onNext: () => { if (idx < queue.length - 1) setActiveId(queue[idx + 1].item.id) },
+            openLabel,
+            onOpenChild: s ? () => { try { ctx.uiWorkspace.openSession(conversationTarget(s)) } catch {} } : undefined,
+          }
+          return h(InteractionCard, {
+            key: current.item.id,
+            item: current.item,
+            sessionId: child.id,
+            cwd: child.cwd,
+            run: view.run,
+            disabled: view.busy || !canWrite,
+            headerMeta,
+          })
         }
 
-        function ChildrenCard({ childrenList, visible, quiet, sessionId, view, canWrite }) {
+        function AcpComposerInteraction(props) {
           const tt = useT()
-          const hasAttention = visible.some(s => s.activity.group === 'attention')
-          const hasActive = visible.length > 0
-          const [collapsed, setCollapsed] = React.useState(() => !hasActive)
-          const [quietOpen, setQuietOpen] = React.useState(false)
-          const prevAttention = React.useRef(hasAttention)
-          React.useEffect(() => {
-            if (hasAttention && !prevAttention.current) setCollapsed(false)
-            prevAttention.current = hasAttention
-          }, [hasAttention])
-          let waiting = 0, running = 0, review = 0, done = 0, idle = 0
-          for (const child of childrenList) {
-            const { group, runState } = child.activity
-            if (group === 'attention') waiting++
-            else if (group === 'working') running++
-            else if (group === 'review') review++
-            else if (runState === 'completed') done++
-            else idle++
+          const canWrite = props.useAccess('session/prompt')
+          const view = useNative(props.sessionId)
+          const sessions = view.data?.sessions ?? EMPTY
+          const queue = React.useMemo(
+            () => sessions
+              .filter(s => s.native.sessionId === props.sessionId && s.interactions.length)
+              .flatMap(s => s.interactions.map(item => ({ session: s, item }))),
+            [sessions, props.sessionId],
+          )
+          const [activeId, setActiveId] = React.useState(() => props.matched?.interactionId ?? null)
+          if (!queue.length) {
+            return h('div', { className: 'acpw aw-composer-takeover' },
+              h('section', { className: 'aw-approval-card', 'aria-busy': true, 'aria-label': tt('approvalWaiting') },
+                h('div', { className: 'aw-approval-strip' },
+                  h(StateDot, { state: 'ongoing' }),
+                  h('span', { className: 'aw-approval-strip-title' }, tt('approvalWaiting')))))
           }
-          const parts = [
-            waiting ? { text: tt('childrenWaiting', { n: waiting }), warn: true } : null,
-            running ? { text: tt('childrenRunning', { n: running }), warn: false } : null,
-            review ? { text: tt('childrenReview', { n: review }), warn: false } : null,
-            done ? { text: tt('childrenDone', { n: done }), warn: false } : null,
-            idle ? { text: tt('childrenIdle', { n: idle }), warn: false } : null,
-          ].filter(Boolean)
-          const childRow = child => h(ChildRow, { key: child.id, child, sessionId, view, canWrite })
-          const showQuietDirectly = visible.length === 0
-          return h('section', { className: 'aw-card aw-children-card', 'data-tone': hasAttention ? 'warn' : undefined, 'aria-label': tt('children') },
-            h('div', { className: 'aw-children-body' },
-              h('button', { type: 'button', className: 'aw-children-head', 'aria-expanded': !collapsed, onClick: () => setCollapsed(v => !v) },
-                h('span', { className: 'aw-children-lead', 'aria-hidden': true }, h(IconUsersOutlineRegular, { size: 16 })),
-                h('span', { className: 'aw-children-title' }, tt('children')),
-                h('span', { className: 'aw-children-progress' },
-                  parts.map((part, index) => h(React.Fragment, { key: part.text },
-                    index > 0 ? '\u2002·\u2002' : null,
-                    part.warn ? h('span', { className: 'aw-children-progress-warn' }, part.text) : part.text))),
-                h('span', { className: 'aw-children-chevron', 'aria-hidden': true },
-                  h(collapsed ? IconChevronUpOutlineRegular : IconChevronDownOutlineRegular, { size: 16 }))),
-              !collapsed ? h('ul', { className: 'aw-children-list' },
-                visible.map(childRow),
-                showQuietDirectly ? quiet.map(childRow) : (quiet.length ? h(React.Fragment, null,
-                  h('li', { className: 'aw-children-fold' },
-                    h('button', { type: 'button', className: 'aw-children-fold-btn', 'aria-expanded': quietOpen, onClick: () => setQuietOpen(v => !v) },
-                      tt('quietChildren', { n: quiet.length }),
-                      h(IconChevronDownOutlineRegular, { size: 14, className: 'aw-children-fold-chevron', 'data-open': quietOpen ? 'true' : undefined }))),
-                  quietOpen ? quiet.map(childRow) : null) : null)) : null))
+          let idx = queue.findIndex(entry => entry.item.id === activeId)
+          if (idx < 0 && props.matched?.interactionId) idx = queue.findIndex(entry => entry.item.id === props.matched.interactionId)
+          if (idx < 0) idx = 0
+          const current = queue[idx]
+          const headerMeta = queue.length > 1
+            ? {
+                index: idx,
+                total: queue.length,
+                onPrev: () => { if (idx > 0) setActiveId(queue[idx - 1].item.id) },
+                onNext: () => { if (idx < queue.length - 1) setActiveId(queue[idx + 1].item.id) },
+              }
+            : undefined
+          return h('div', { className: 'acpw aw-composer-takeover' },
+            h(InteractionCard, {
+              key: current.item.id,
+              item: current.item,
+              sessionId: current.session.id,
+              cwd: current.session.cwd,
+              run: view.run,
+              disabled: view.busy || !canWrite,
+              headerMeta,
+            }),
+            view.error ? h('p', { className: 'aw-error', role: 'alert' }, view.error) : null)
         }
 
         function PreviousMessages({ binding }) {
@@ -4448,7 +4548,11 @@ button.aw-child-trigger:focus-visible{outline:none}
           const view = useNative(props.sessionId, modelKey)
           const data = view.data
           const sessions = data?.sessions ?? EMPTY
-          const own = sessions.filter(s => s.native.sessionId === props.sessionId && s.interactions.length)
+          const own = sessions
+            .filter(s => s.native.sessionId === props.sessionId && s.interactions.length)
+            .flatMap(s => s.interactions
+              .filter(item => !(registerAcpPending && publishedAcpPending.has(`acp:${props.sessionId}:${item.id}`)))
+              .map(item => ({ session: s, item })))
           const provider = data?.providers.find(p => p.route === data.selected?.provider)
           const binding = provider ? sessions.findLast(s => s.native.sessionId === props.sessionId && s.native.route === provider.route && !s.native.retired) : null
           useCommandScope(props.sessionId, canWrite && data?.status === 'idle' && !view.error && binding?.state === 'idle' && !binding.archived ? binding.id : null, data?.commandStamp, provider?.label)
@@ -4457,10 +4561,10 @@ button.aw-child-trigger:focus-visible{outline:none}
           const canSteer = !!(binding && !binding.archived && data?.controls?.canSteer && canWrite)
           if (!notices && !own.length && !attentionChildren.length && !canSteer && !view.error) return null
           return h('div', { className: 'acpw aw-dock' },
-            own.flatMap(s => s.interactions.map(item => h(InteractionCard, { key: item.id, item, sessionId: s.id, cwd: s.cwd, run: view.run, disabled: view.busy || !canWrite }))),
+            own.length ? h(InteractionCard, { key: own[0].item.id, item: own[0].item, sessionId: own[0].session.id, cwd: own[0].session.cwd, run: view.run, disabled: view.busy || !canWrite }) : null,
             canSteer ? h(SteerBar, { key: 'steer:' + binding.id, sessionId: props.sessionId, externalId: binding.id, view, disabled: view.busy }) : null,
             notices ? h(ConnectionNotices, { key: 'notice:' + binding.id + ':' + notices.connection, report: notices }) : null,
-            attentionChildren.length ? h(ChildrenCard, { key: props.sessionId, childrenList: attentionChildren, visible: attentionChildren, quiet: EMPTY, sessionId: props.sessionId, view, canWrite }) : null,
+            attentionChildren.length ? h(ChildAttentionDeck, { key: props.sessionId, attentionChildren, view, canWrite }) : null,
             view.error ? h('p', { className: 'aw-error', role: 'alert' }, view.error) : null)
         }
 
@@ -6486,6 +6590,12 @@ button.aw-child-trigger:focus-visible{outline:none}
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({ name: 'conversation.input.left', id: 'acp-permission-guard', order: -100 }, withStyles(NativePermissionGuard)))
         ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'acp-model-controls', order: 900 }, withStyles(NativeModelControls)))
         ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'acp-context-ring', order: 2500 }, withStyles(NativeContextRing)))
+        ctx.slots.inject('conversation.composer', () => ctx.slots.register({
+          name: 'conversation.composer',
+          priority: 0,
+          select: ({ pendingInteraction }) => (pendingInteraction?.acpInteraction === true ? pendingInteraction : null),
+          locale: NS,
+        }, withStyles(AcpComposerInteraction)))
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'acp-native', order: 40 }, withStyles(NativeDock)))
         ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({ name: 'conversation.session.header.actions', id: 'acp-child-archive', order: 6, locale: NS }, withStyles(ChildSubagentHeaderAction)))
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'acp-workbench.confirm', locale: NS }, withStyles(ConfirmModal)))

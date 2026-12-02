@@ -1061,7 +1061,6 @@ const SINGLE_CHILD_OWNER_SLOTS = new Set([
   'conversation.view',
   'conversation.chat.flow',
   'conversation.composer.bar',
-  'conversation.composer',
   'conversation.header',
   'conversation.session.header',
   'conversation.chat.aside',
@@ -1217,6 +1216,11 @@ const safeSlotShadowing = {
             context.report({
               node: rawOpt,
               message: `Do not shadow host container slot "${slotName}"; shadowing it removes its declared child slots and breaks renderSlot. Register into one of its child slots instead.`,
+            })
+          } else if (slotName === 'conversation.composer' && !findObjectProperty(optObj, 'select')) {
+            context.report({
+              node: rawOpt,
+              message: 'Registrations on chain slot "conversation.composer" must declare a select predicate so they only take over the composer when matched.',
             })
           } else if (
             slotName === 'sidebar.right.pane.tab'
