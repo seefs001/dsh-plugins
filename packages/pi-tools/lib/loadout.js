@@ -19,6 +19,10 @@ function isInactiveEffectError(error) {
   return error?.code === 'INACTIVE_EFFECT'
 }
 
+function isAcpProvider(provider) {
+  return typeof provider === 'string' && provider.startsWith('acp-')
+}
+
 export class PiLoadout {
   constructor(ctx, config, state, definitions, selection) {
     this.ctx = ctx
@@ -47,6 +51,7 @@ export class PiLoadout {
     this.guidelines = new Map(definitions.map(tool => [tool.name, tool.promptGuidelines ?? []]))
     this.outputs = new Map(definitions.map(tool => [tool.name, tool.outputSchema]))
     this.namespaces = new WeakMap()
+    this.stepProviders = new WeakMap()
     ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
       const presentation = await next()
       if (context.scope && !context.signal?.aborted && !this.disposed) {
@@ -77,7 +82,10 @@ export class PiLoadout {
     }
     ctx.on('agent/pre-step', async ({ agent, modelSelection }, next) => {
       const decision = await next()
-      if (typeof modelSelection?.provider === 'string' && modelSelection.provider.startsWith('acp-')) return decision
+      if (decision.kind !== 'reject' && typeof modelSelection?.provider === 'string') {
+        this.stepProviders.set(agent, modelSelection.provider)
+      }
+      if (isAcpProvider(modelSelection?.provider)) return decision
       const current = agent.session ? this.selection.stateOf(agent.session) : undefined
       if (decision.kind !== 'reject' && current?.tools === null && current.agentPreset && this.contains(agent)
         && savedDefaultsOf(current.agentPreset)) {
@@ -87,6 +95,7 @@ export class PiLoadout {
     })
     ctx.on('tools/change', () => this.sync())
     ctx.tools.guard(exec => {
+      if (this.isAcpExecution(exec.agent)) return undefined
       if (this.enabled(exec.name, exec.agent)) {
         if (this.config.mcpExposure === 'codemode' && this.isMcp(exec.name) && !exec.parent) {
           return `MCP tool "${exec.name}" is exposed via codemode (call tools.${exec.name}(args) inside codemode), not as a direct top-level tool.`
@@ -100,6 +109,14 @@ export class PiLoadout {
       }
       return `Tool is disabled for this Pi session: ${exec.name}`
     })
+  }
+
+  isAcpExecution(agent) {
+    if (!agent) return false
+    const active = this.stepProviders.get(agent)
+    if (active !== undefined) return isAcpProvider(active)
+    const current = typeof agent.model?.current === 'function' ? agent.model.current()?.provider : undefined
+    return isAcpProvider(current)
   }
 
   attachSource(source) {
