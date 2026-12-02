@@ -1,10 +1,11 @@
+import { homedir } from 'node:os'
 import { basename } from 'node:path'
 
 export const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
 export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
 export const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
-export const STAGE_COLORS = ['#8b8f98', '#5e6ad2', '#26b5ce', '#4cb782', '#f2c94c', '#f2994a', '#eb5757', '#a78bfa', '#ec4899']
-export const LABEL_COLORS = ['#8b5cf6', '#6366f1', '#0ea5e9', '#10b981', '#eab308', '#f97316', '#ef4444', '#ec4899', '#64748b']
+export const STAGE_COLORS = ['#6b7280', '#4f46e5', '#0891b2', '#16a34a', '#d97706', '#ea580c', '#dc2626', '#7c3aed', '#db2777']
+export const LABEL_COLORS = ['#7c3aed', '#4f46e5', '#0284c7', '#059669', '#ca8a04', '#ea580c', '#dc2626', '#db2777', '#475569']
 
 export const MAX_PROJECTS = 64
 export const MAX_STAGES = 48
@@ -25,15 +26,15 @@ export const MAX_CONTEXT_BYTES = 6 * 1024
 export const DEFAULT_PROJECT_ID = 'prj_general'
 
 const DEFAULT_STAGES = [
-  { id: 'stg_todo', projectId: null, name: 'Todo', color: '#8b8f98', category: 'unstarted', position: 0, collapsedByDefault: false, version: 1 },
-  { id: 'stg_progress', projectId: null, name: 'In Progress', color: '#f2c94c', category: 'started', position: 1, collapsedByDefault: false, version: 1 },
-  { id: 'stg_review', projectId: null, name: 'Review', color: '#5e6ad2', category: 'started', position: 2, collapsedByDefault: false, version: 1 },
-  { id: 'stg_done', projectId: null, name: 'Done', color: '#4cb782', category: 'completed', position: 3, collapsedByDefault: false, version: 1 },
-  { id: 'stg_cancelled', projectId: null, name: 'Cancelled', color: '#8b8f98', category: 'cancelled', position: 4, collapsedByDefault: true, version: 1 },
+  { id: 'stg_todo', projectId: null, name: 'Todo', color: '#6b7280', category: 'unstarted', position: 0, collapsedByDefault: false, version: 1 },
+  { id: 'stg_progress', projectId: null, name: 'In Progress', color: '#d97706', category: 'started', position: 1, collapsedByDefault: false, version: 1 },
+  { id: 'stg_review', projectId: null, name: 'Review', color: '#4f46e5', category: 'started', position: 2, collapsedByDefault: false, version: 1 },
+  { id: 'stg_done', projectId: null, name: 'Done', color: '#16a34a', category: 'completed', position: 3, collapsedByDefault: false, version: 1 },
+  { id: 'stg_cancelled', projectId: null, name: 'Cancelled', color: '#6b7280', category: 'cancelled', position: 4, collapsedByDefault: true, version: 1 },
 ]
 
 const DEFAULT_PROJECTS = [
-  { id: DEFAULT_PROJECT_ID, key: 'TASK', name: 'General', cwd: null, nextNumber: 1, color: '#8b5cf6', version: 1 },
+  { id: DEFAULT_PROJECT_ID, key: 'TASK', name: 'General', cwd: null, nextNumber: 1, color: '#7c3aed', version: 1 },
 ]
 
 const DEFAULT_SETTINGS = {
@@ -43,7 +44,7 @@ const DEFAULT_SETTINGS = {
 const COLOR_RE = /^#[0-9a-f]{6}$/i
 const KEY_RE = /^[A-Z][A-Z0-9_]{1,11}$/
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const TASK_ID_RE = /```[\s\S]*?(?:```|$)|`[^`\n]+`|!?\[[^\]\n]*\]\([^)\s]*\)|https?:\/\/[^\s<>]+|(?:(?<![\w\-/.#@\\:])(\\)|(?<![\w\-/.#@\\]))([A-Za-z0-9_]{1,20})-([1-9][0-9]{0,14})(?![\w\-/]|\.\w)/g
+const TASK_ID_RE = /```[\s\S]*?(?:```|$)|`[^`\n]+`|!?\[[^\]\n]*\]\([^)\s]*\)|https?:\/\/[^\s<>]+|(?:(?<![\w\-/.@\\:])(\\)|(?<![\w\-/.@\\]))([A-Za-z0-9_]{1,20})-([1-9][0-9]{0,14})(?![\w\-/]|\.\w)/g
 
 export class OpError extends Error {
   constructor(message, code = 'invalid_op', status = 400, details = undefined) {
@@ -78,17 +79,21 @@ function normalizeColor(value, fallback) {
   return fallback
 }
 
-function normalizeCwd(value) {
+export function normalizeCwd(value) {
   if (typeof value !== 'string') return null
-  const trimmed = value.trim().replace(/\/+$/, '')
+  let trimmed = value.trim()
+  if (!trimmed) return null
+  if (trimmed === '~') trimmed = homedir()
+  else if (trimmed.startsWith('~/')) trimmed = `${homedir()}${trimmed.slice(1)}`
+  trimmed = trimmed.replace(/\/+$/, '')
   return trimmed || null
 }
 
 function normalizeDueAt(value) {
   if (value === null || value === undefined || value === '') return null
-  if (typeof value !== 'string') throw new OpError('dueAt must be YYYY-MM-DD or null')
+  if (typeof value !== 'string') throw new OpError('dueAt must be YYYY-MM-DD or null', 'invalid_due_date')
   const trimmed = value.trim()
-  if (!ISO_DATE_RE.test(trimmed)) throw new OpError('dueAt must use YYYY-MM-DD format')
+  if (!ISO_DATE_RE.test(trimmed)) throw new OpError('dueAt must use YYYY-MM-DD format', 'invalid_due_date')
   return trimmed
 }
 
@@ -114,9 +119,9 @@ function deriveProjectKey(name, existingKeys) {
 }
 
 function normalizeProjectKey(raw) {
-  if (typeof raw !== 'string') throw new OpError('project key must be a string')
+  if (typeof raw !== 'string') throw new OpError('project key must be a string', 'invalid_project_key')
   const key = raw.trim().toUpperCase()
-  if (!KEY_RE.test(key)) throw new OpError('project key must be 2-12 uppercase letters, digits, or underscores starting with a letter')
+  if (!KEY_RE.test(key)) throw new OpError('project key must be 2-12 uppercase letters, digits, or underscores starting with a letter', 'invalid_project_key')
   return key
 }
 
@@ -202,6 +207,9 @@ export function pruneState(state) {
     tasks = state.tasks.filter(t => !stageById.has(t.statusId) || !isClosedCategory(stageById.get(t.statusId).category) || keepClosed.has(t.id))
   }
   const taskIds = new Set(tasks.map(t => t.id))
+  if (tasks.some(t => t.parentTaskId && !taskIds.has(t.parentTaskId))) {
+    tasks = tasks.map(t => (t.parentTaskId && !taskIds.has(t.parentTaskId) ? { ...t, parentTaskId: null } : t))
+  }
   const linkEntries = Object.entries(state.sessionLinks ?? {})
   let sessionLinks = state.sessionLinks ?? {}
   if (linkEntries.length > MAX_SESSION_LINKS || linkEntries.some(([, link]) => link.activeTaskId && !taskIds.has(link.activeTaskId))) {
@@ -451,21 +459,45 @@ export function resolveProject(state, ref, cwd) {
   }
   const normCwd = normalizeCwd(cwd)
   if (normCwd) {
-    const byCwd = state.projects.find(p => p.cwd === normCwd)
-    if (byCwd) return byCwd
+    const exact = state.projects.find(p => p.cwd === normCwd)
+    if (exact) return exact
+    let best = null
+    for (const p of state.projects) {
+      if (p.cwd && normCwd.startsWith(`${p.cwd}/`)) {
+        if (!best || p.cwd.length > best.cwd.length) best = p
+      }
+    }
+    if (best) return best
   }
   return null
 }
 
 export function resolveStage(state, projectId, ref) {
   if (!isId(ref)) return null
+  const lower = asciiLower(ref)
+  if (projectId) {
+    const scoped = stagesForProject(state, projectId)
+    const byId = scoped.find(s => s.id === ref)
+    if (byId) return byId
+    const inScope = scoped.find(s => asciiLower(s.name) === lower)
+    if (inScope) return inScope
+    return null
+  }
   const byId = state.stages.find(s => s.id === ref)
   if (byId) return byId
-  const lower = asciiLower(ref)
-  const scoped = stagesForProject(state, projectId)
-  const inScope = scoped.find(s => asciiLower(s.name) === lower)
-  if (inScope) return inScope
+  const globals = stagesForProject(state, null)
+  const inGlobal = globals.find(s => asciiLower(s.name) === lower)
+  if (inGlobal) return inGlobal
   return state.stages.find(s => asciiLower(s.name) === lower) ?? null
+}
+
+function mapStageToProject(state, currentStageId, targetProjectId) {
+  const currentStage = state.stages.find(s => s.id === currentStageId)
+  const targetStages = stagesForProject(state, targetProjectId)
+  return (currentStage && targetStages.find(s => stageKeyOf(s) === stageKeyOf(currentStage)))
+    ?? (currentStage && targetStages.find(s => s.category === currentStage.category))
+    ?? defaultStageForProject(state, targetProjectId)
+    ?? targetStages[0]
 }
 
 function checkExpectedVersion(entity, op) {
@@ -595,9 +627,9 @@ function createSingleTask(state, op, ctx = {}) {
   const stage = (op.statusId ?? op.stage)
     ? resolveStage(working, project.id, op.statusId ?? op.stage)
     : defaultStageForProject(working, project.id)
-  if (!stage) throw new OpError(`Stage "${op.statusId ?? op.stage}" not found`)
+  if (!stage) throw new OpError(`Stage "${op.statusId ?? op.stage}" not found in project scope`, 'stage_not_in_project')
   if (!isClosedCategory(stage.category) && countActiveTasks(working) >= MAX_ACTIVE_TASKS) {
-    throw new OpError(`At most ${MAX_ACTIVE_TASKS} active tasks allowed`)
+    throw new OpError(`At most ${MAX_ACTIVE_TASKS} active tasks allowed`, 'max_active_tasks')
   }
   const title = requireText(op.title, 'title', MAX_TITLE_LEN)
   const description = op.description === undefined ? '' : clampBytes(String(op.description), MAX_DESC_BYTES)
@@ -662,14 +694,10 @@ function updateSingleTask(state, op, ctx = {}) {
   let statusId = existing.statusId
   if (op.statusId !== undefined || op.stage !== undefined) {
     const targetStage = resolveStage(working, projectId, op.statusId ?? op.stage)
-    if (!targetStage) throw new OpError(`Stage "${op.statusId ?? op.stage}" not found`)
+    if (!targetStage) throw new OpError(`Stage "${op.statusId ?? op.stage}" not found in project scope`, 'stage_not_in_project')
     statusId = targetStage.id
   } else if (projectId !== existing.projectId) {
-    const currentStage = working.stages.find(s => s.id === existing.statusId)
-    const targetStages = stagesForProject(working, projectId)
-    const mapped = (currentStage && targetStages.find(s => stageKeyOf(s) === stageKeyOf(currentStage)))
-      ?? (currentStage && targetStages.find(s => s.category === currentStage.category))
-      ?? targetStages[0]
+    const mapped = mapStageToProject(working, existing.statusId, projectId)
     if (mapped) statusId = mapped.id
   }
 
@@ -680,6 +708,10 @@ function updateSingleTask(state, op, ctx = {}) {
   const dueAt = op.dueAt !== undefined ? normalizeDueAt(op.dueAt) : existing.dueAt
 
   let labelIds = existing.labelIds
+  if (projectId !== existing.projectId) {
+    const allowedLabels = new Set(labelsForProject(working, projectId).map(l => l.id))
+    labelIds = labelIds.filter(id => allowedLabels.has(id))
+  }
   if (op.labelIds !== undefined || op.labels !== undefined) {
     const resolved = resolveLabelIds(working, projectId, op.labelIds ?? op.labels, op.autoCreateLabels === true)
     working = resolved.state
@@ -702,14 +734,18 @@ function updateSingleTask(state, op, ctx = {}) {
       parentTaskId = null
     } else {
       const targetParent = resolveTask(working, rawParent)
-      if (!targetParent) throw new OpError(`Parent task "${rawParent}" not found`)
-      if (targetParent.id === existing.id) throw new OpError('A task cannot be its own parent')
+      if (!targetParent) throw new OpError(`Parent task "${rawParent}" not found`, 'not_found', 404)
+      if (targetParent.id === existing.id) throw new OpError('A task cannot be its own parent', 'invalid_parent')
+      if (targetParent.projectId !== projectId) throw new OpError('Parent task must belong to the same project', 'cross_project_parent')
       const tasksById = new Map(working.tasks.map(t => [t.id, t]))
       if (isAncestor(tasksById, targetParent.id, existing.id)) {
-        throw new OpError('Cannot nest a task inside its own descendant')
+        throw new OpError('Cannot nest a task inside its own descendant', 'invalid_parent')
       }
       parentTaskId = targetParent.id
     }
+  } else if (projectId !== existing.projectId && parentTaskId) {
+    const curParent = working.tasks.find(t => t.id === parentTaskId)
+    if (!curParent || curParent.projectId !== projectId) parentTaskId = null
   }
 
   const nextStage = working.stages.find(s => s.id === statusId)
@@ -733,7 +769,13 @@ function updateSingleTask(state, op, ctx = {}) {
     completedAt,
   }
 
-  let tasks = working.tasks.map(t => (t.id === existing.id ? updated : t))
+  let tasks = working.tasks.map(t => {
+    if (t.id === existing.id) return updated
+    if (projectId !== existing.projectId && t.parentTaskId === existing.id) {
+      return { ...t, parentTaskId: null, version: t.version + 1, updatedAt: now }
+    }
+    return t
+  })
   if (Number.isInteger(op.position)) {
     tasks = reindexStageTasks(tasks, statusId, existing.id, op.position)
   } else if (statusId !== existing.statusId) {
@@ -754,13 +796,13 @@ export function applyOp(state, op, ctx = {}) {
       return finalize(state, next, { project })
     }
     case 'create_project': {
-      if (state.projects.length >= MAX_PROJECTS) throw new OpError(`At most ${MAX_PROJECTS} projects allowed`)
+      if (state.projects.length >= MAX_PROJECTS) throw new OpError(`At most ${MAX_PROJECTS} projects allowed`, 'max_projects')
       const name = requireText(op.name, 'name', MAX_NAME_LEN)
       const keys = new Set(state.projects.map(p => p.key))
       const key = op.key !== undefined ? normalizeProjectKey(op.key) : deriveProjectKey(name, keys)
-      if (keys.has(key)) throw new OpError(`Project key "${key}" already exists`)
+      if (keys.has(key)) throw new OpError(`Project key "${key}" already exists`, 'duplicate_project_key')
       const cwd = normalizeCwd(op.cwd)
-      if (cwd && state.projects.some(p => p.cwd === cwd)) throw new OpError(`A project already tracks "${cwd}"`)
+      if (cwd && state.projects.some(p => p.cwd === cwd)) throw new OpError(`A project already tracks "${cwd}"`, 'duplicate_project_cwd')
       const project = {
         id: makeId('prj'),
         key,
@@ -779,15 +821,18 @@ export function applyOp(state, op, ctx = {}) {
       const name = op.name !== undefined ? requireText(op.name, 'name', MAX_NAME_LEN) : existing.name
       const key = op.key !== undefined ? normalizeProjectKey(op.key) : existing.key
       if (key !== existing.key && state.projects.some(p => p.id !== existing.id && p.key === key)) {
-        throw new OpError(`Project key "${key}" already exists`)
+        throw new OpError(`Project key "${key}" already exists`, 'duplicate_project_key')
       }
       const cwd = op.cwd !== undefined ? normalizeCwd(op.cwd) : existing.cwd
+      if (cwd && state.projects.some(p => p.id !== existing.id && p.cwd === cwd)) {
+        throw new OpError(`A project already tracks "${cwd}"`, 'duplicate_project_cwd')
+      }
       const color = op.color !== undefined ? normalizeColor(op.color, existing.color) : existing.color
       const updated = { ...existing, name, key, cwd, color, version: existing.version + 1 }
       return finalize(state, { ...state, projects: state.projects.map(p => (p.id === existing.id ? updated : p)) }, { project: updated })
     }
     case 'delete_project': {
-      if (state.projects.length <= 1) throw new OpError('Cannot delete the last project')
+      if (state.projects.length <= 1) throw new OpError('Cannot delete the last project', 'last_project')
       const existing = resolveProject(state, op.projectId ?? op.id)
       if (!existing) throw new OpError('Project not found', 'not_found', 404)
       const heldTasks = state.tasks.filter(t => t.projectId === existing.id)
@@ -795,18 +840,30 @@ export function applyOp(state, op, ctx = {}) {
       if (heldTasks.length > 0) {
         targetProject = resolveProject(state, op.moveToProjectId)
         if (!targetProject || targetProject.id === existing.id) {
-          throw new OpError('Project still has tasks; pass moveToProjectId to migrate them')
+          throw new OpError('Project still has tasks; pass moveToProjectId to migrate them', 'project_has_tasks')
         }
       }
       let nextNumber = targetProject?.nextNumber ?? 1
-      const targetStage = targetProject ? defaultStageForProject(state, targetProject.id) : null
+      const removedLabelIds = new Set(state.labels.filter(l => l.projectId === existing.id).map(l => l.id))
       const tasks = heldTasks.length === 0
         ? state.tasks
         : state.tasks.map(t => {
             if (t.projectId !== existing.id) return t
             const num = nextNumber++
-            const ownsStage = state.stages.some(s => s.id === t.statusId && s.projectId === existing.id)
-            return { ...t, projectId: targetProject.id, number: num, statusId: ownsStage && targetStage ? targetStage.id : t.statusId, version: t.version + 1, updatedAt: now }
+            const mappedStage = mapStageToProject(state, t.statusId, targetProject.id)
+            const nextStatusId = mappedStage ? mappedStage.id : t.statusId
+            const closed = mappedStage ? isClosedCategory(mappedStage.category) : false
+            const nextLabelIds = removedLabelIds.size > 0 ? t.labelIds.filter(id => !removedLabelIds.has(id)) : t.labelIds
+            return {
+              ...t,
+              projectId: targetProject.id,
+              number: num,
+              statusId: nextStatusId,
+              labelIds: nextLabelIds,
+              completedAt: closed ? (t.completedAt ?? now) : null,
+              version: t.version + 1,
+              updatedAt: now,
+            }
           })
       const projects = state.projects
         .filter(p => p.id !== existing.id)
@@ -816,21 +873,26 @@ export function applyOp(state, op, ctx = {}) {
       return finalize(state, { ...state, projects, stages, labels, tasks }, { deletedProjectId: existing.id })
     }
     case 'create_stage': {
-      if (state.stages.length >= MAX_STAGES) throw new OpError(`At most ${MAX_STAGES} stages allowed`)
       const name = requireText(op.name, 'name', MAX_NAME_LEN)
       const category = op.category ?? 'started'
       if (!STAGE_CATEGORIES.includes(category)) throw new OpError(`Invalid stage category "${category}"`)
       const projectId = op.projectId ? resolveProject(state, op.projectId)?.id : null
-      if (op.projectId && !projectId) throw new OpError(`Project "${op.projectId}" not found`)
+      if (op.projectId && !projectId) throw new OpError(`Project "${op.projectId}" not found`, 'not_found', 404)
       const scopeStages = state.stages.filter(s => s.projectId === projectId)
-      if (scopeStages.some(s => asciiLower(s.name) === asciiLower(name))) {
-        throw new OpError(`Stage "${name}" already exists`)
+      const globalStages = state.stages.filter(s => s.projectId === null)
+      const needsClone = Boolean(projectId && scopeStages.length === 0)
+      const existingNames = needsClone ? globalStages : scopeStages
+      if (existingNames.some(s => asciiLower(s.name) === asciiLower(name))) {
+        throw new OpError(`Stage "${name}" already exists`, 'duplicate_stage')
       }
-      let baseStages = state.stages
-      if (projectId && scopeStages.length === 0) {
-        const cloned = state.stages.filter(s => s.projectId === null).map(s => ({ ...s, id: makeId('stg'), projectId, version: 1 }))
-        const stageMap = new Map(state.stages.filter(s => s.projectId === null).map((s, idx) => [s.id, cloned[idx].id]))
-        baseStages = [...baseStages, ...cloned]
+      const needed = 1 + (needsClone ? globalStages.length : 0)
+      if (state.stages.length + needed > MAX_STAGES) {
+        throw new OpError(`At most ${MAX_STAGES} stages allowed`, 'max_stages')
+      }
+      if (needsClone) {
+        const cloned = globalStages.map(s => ({ ...s, id: makeId('stg'), projectId, version: 1 }))
+        const stageMap = new Map(globalStages.map((s, idx) => [s.id, cloned[idx].id]))
+        const baseStages = [...state.stages, ...cloned]
         const tasks = state.tasks.map(t => (t.projectId === projectId && stageMap.has(t.statusId) ? { ...t, statusId: stageMap.get(t.statusId) } : t))
         state = { ...state, stages: baseStages, tasks }
       }
@@ -849,13 +911,36 @@ export function applyOp(state, op, ctx = {}) {
       }
       return finalize(state, { ...state, stages: sortStages([...state.stages, stage]) }, { stage })
     }
+    case 'reset_project_stages': {
+      const targetProject = resolveProject(state, op.projectId ?? op.project ?? op.id)
+      if (!targetProject) throw new OpError('Project not found', 'not_found', 404)
+      const own = state.stages.filter(s => s.projectId === targetProject.id)
+      if (own.length === 0) return { state, result: { resetCount: 0 } }
+      const globals = stagesForProject(state, null)
+      const mapStage = oldId => {
+        const cur = own.find(s => s.id === oldId)
+        return (cur && globals.find(g => stageKeyOf(g) === stageKeyOf(cur)))
+          ?? (cur && globals.find(g => g.category === cur.category))
+          ?? globals.find(g => g.category === 'unstarted')
+          ?? globals[0]
+      }
+      const tasks = state.tasks.map(t => {
+        if (t.projectId !== targetProject.id) return t
+        const dest = mapStage(t.statusId)
+        if (!dest || dest.id === t.statusId) return t
+        const closed = isClosedCategory(dest.category)
+        return { ...t, statusId: dest.id, completedAt: closed ? (t.completedAt ?? now) : null, version: t.version + 1, updatedAt: now }
+      })
+      const stages = state.stages.filter(s => s.projectId !== targetProject.id)
+      return finalize(state, { ...state, stages, tasks }, { resetCount: own.length })
+    }
     case 'update_stage': {
       const existing = state.stages.find(s => s.id === (op.stageId ?? op.id))
       if (!existing) throw new OpError('Stage not found', 'not_found', 404)
       checkExpectedVersion(existing, op)
       const name = op.name !== undefined ? requireText(op.name, 'name', MAX_NAME_LEN) : existing.name
       if (state.stages.some(s => s.id !== existing.id && s.projectId === existing.projectId && asciiLower(s.name) === asciiLower(name))) {
-        throw new OpError(`Stage "${name}" already exists`)
+        throw new OpError(`Stage "${name}" already exists`, 'duplicate_stage')
       }
       const category = op.category !== undefined ? op.category : existing.category
       if (!STAGE_CATEGORIES.includes(category)) throw new OpError(`Invalid stage category "${category}"`)
@@ -863,7 +948,15 @@ export function applyOp(state, op, ctx = {}) {
       const collapsedByDefault = op.collapsedByDefault !== undefined ? op.collapsedByDefault === true : existing.collapsedByDefault
       const position = Number.isInteger(op.position) ? op.position : existing.position
       const updated = { ...existing, name, category, color, collapsedByDefault, position, version: existing.version + 1 }
-      return finalize(state, { ...state, stages: sortStages(state.stages.map(s => (s.id === existing.id ? updated : s))) }, { stage: updated })
+      let tasks = state.tasks
+      const wasClosed = isClosedCategory(existing.category)
+      const nowClosed = isClosedCategory(category)
+      if (wasClosed !== nowClosed) {
+        tasks = state.tasks.map(t => (t.statusId === existing.id
+          ? { ...t, completedAt: nowClosed ? (t.completedAt ?? now) : null, version: t.version + 1, updatedAt: now }
+          : t))
+      }
+      return finalize(state, { ...state, stages: sortStages(state.stages.map(s => (s.id === existing.id ? updated : s))), tasks }, { stage: updated })
     }
     case 'reorder_stages': {
       if (!Array.isArray(op.stageIds) || op.stageIds.length === 0) throw new OpError('stageIds must be a non-empty array')
@@ -876,13 +969,13 @@ export function applyOp(state, op, ctx = {}) {
       if (!existing) throw new OpError('Stage not found', 'not_found', 404)
       checkExpectedVersion(existing, op)
       const peers = state.stages.filter(s => s.projectId === existing.projectId && s.id !== existing.id)
-      if (peers.length === 0) throw new OpError('Cannot delete the last stage')
+      if (peers.length === 0) throw new OpError('Cannot delete the last stage', 'last_stage')
       const affected = state.tasks.filter(t => t.statusId === existing.id)
       let migrateTo = null
       if (affected.length > 0) {
         migrateTo = peers.find(s => s.id === op.moveToStageId) ?? resolveStage(state, existing.projectId, op.moveToStageId ?? op.moveToStage)
-        if (!migrateTo || migrateTo.id === existing.id) {
-          throw new OpError(`Stage "${existing.name}" still has ${affected.length} task(s); pass moveToStageId to migrate them`)
+        if (!migrateTo || migrateTo.id === existing.id || migrateTo.projectId !== existing.projectId) {
+          throw new OpError(`Stage "${existing.name}" still has ${affected.length} task(s); pass moveToStageId to migrate them`, 'stage_has_tasks')
         }
       }
       const targetClosed = migrateTo ? isClosedCategory(migrateTo.category) : false
@@ -895,12 +988,12 @@ export function applyOp(state, op, ctx = {}) {
       return finalize(state, { ...state, stages, tasks }, { deletedStageId: existing.id, migratedCount: affected.length })
     }
     case 'create_label': {
-      if (state.labels.length >= MAX_LABELS) throw new OpError(`At most ${MAX_LABELS} labels allowed`)
+      if (state.labels.length >= MAX_LABELS) throw new OpError(`At most ${MAX_LABELS} labels allowed`, 'max_labels')
       const name = requireText(op.name, 'name', MAX_NAME_LEN)
       const projectId = op.projectId ? resolveProject(state, op.projectId)?.id : null
-      if (op.projectId && !projectId) throw new OpError(`Project "${op.projectId}" not found`)
+      if (op.projectId && !projectId) throw new OpError(`Project "${op.projectId}" not found`, 'not_found', 404)
       if (state.labels.some(l => l.projectId === projectId && asciiLower(l.name) === asciiLower(name))) {
-        throw new OpError(`Label "${name}" already exists`)
+        throw new OpError(`Label "${name}" already exists`, 'duplicate_label')
       }
       const label = {
         id: makeId('lbl'),
@@ -917,7 +1010,7 @@ export function applyOp(state, op, ctx = {}) {
       checkExpectedVersion(existing, op)
       const name = op.name !== undefined ? requireText(op.name, 'name', MAX_NAME_LEN) : existing.name
       if (state.labels.some(l => l.id !== existing.id && l.projectId === existing.projectId && asciiLower(l.name) === asciiLower(name))) {
-        throw new OpError(`Label "${name}" already exists`)
+        throw new OpError(`Label "${name}" already exists`, 'duplicate_label')
       }
       const color = op.color !== undefined ? normalizeColor(op.color, existing.color) : existing.color
       const updated = { ...existing, name, color, version: existing.version + 1 }
@@ -1031,6 +1124,18 @@ export function applyOp(state, op, ctx = {}) {
       const tasks = state.tasks.map(t => (t.id === existing.id ? updated : t))
       return finalize(state, { ...state, tasks }, { task: updated, note, identifier: taskIdentifier(state, updated) })
     }
+    case 'update_note': {
+      const ref = op.taskId ?? op.id ?? op.task
+      const existing = resolveTask(state, ref)
+      if (!existing) throw new OpError(`Task "${ref}" not found`, 'not_found', 404)
+      if (!isId(op.noteId)) throw new OpError('noteId is required')
+      const body = clampBytes(requireText(op.body ?? op.text, 'body', MAX_NOTE_BYTES), MAX_NOTE_BYTES)
+      const hit = existing.notes.find(n => n.id === op.noteId)
+      if (!hit) throw new OpError('Note not found', 'not_found', 404)
+      const notes = existing.notes.map(n => (n.id === op.noteId ? { ...n, body } : n))
+      const updated = { ...existing, notes, version: existing.version + 1, updatedAt: now }
+      return finalize(state, { ...state, tasks: state.tasks.map(t => (t.id === existing.id ? updated : t)) }, { task: updated })
+    }
     case 'delete_note': {
       const ref = op.taskId ?? op.id ?? op.task
       const existing = resolveTask(state, ref)
@@ -1060,7 +1165,11 @@ export function applyOp(state, op, ctx = {}) {
       const sessionId = isId(op.sessionId) ? op.sessionId : (isId(ctx.sessionId) ? ctx.sessionId : null)
       if (!sessionId) throw new OpError('sessionId is required')
       const targetRef = op.taskId ?? op.id ?? op.task
-      const target = targetRef ? resolveTask(state, targetRef) : null
+      let target = null
+      if (targetRef !== undefined && targetRef !== null && targetRef !== '') {
+        target = resolveTask(state, targetRef)
+        if (!target) throw new OpError(`Task "${targetRef}" not found`, 'not_found', 404)
+      }
       const tasks = state.tasks.map(t => {
         if (target && t.id !== target.id) return t
         if (!t.sessionIds.includes(sessionId)) return t
@@ -1080,12 +1189,30 @@ export function applyOp(state, op, ctx = {}) {
     case 'set_session_active_task': {
       const sessionId = isId(op.sessionId) ? op.sessionId : (isId(ctx.sessionId) ? ctx.sessionId : null)
       if (!sessionId) throw new OpError('sessionId is required')
+      const prevActiveId = state.sessionLinks?.[sessionId]?.activeTaskId ?? null
       if (!op.taskId && !op.task) {
         const sessionLinks = { ...state.sessionLinks }
         delete sessionLinks[sessionId]
         return finalize(state, { ...state, sessionLinks }, { sessionId, activeTaskId: null })
       }
-      return applyOp(state, { action: 'link_session', taskId: op.taskId ?? op.task, sessionId, setActive: true }, ctx)
+      let working = state
+      const nextTarget = resolveTask(working, op.taskId ?? op.task)
+      if (!nextTarget) throw new OpError(`Task "${op.taskId ?? op.task}" not found`, 'not_found', 404)
+      if (op.keepPrevious !== true && prevActiveId && prevActiveId !== nextTarget.id) {
+        const tasks = working.tasks.map(t => {
+          if (t.id !== prevActiveId || !t.sessionIds.includes(sessionId)) return t
+          const nextIds = t.sessionIds.filter(id => id !== sessionId)
+          return {
+            ...t,
+            sessionIds: nextIds,
+            primarySessionId: t.primarySessionId === sessionId ? (nextIds[0] ?? null) : t.primarySessionId,
+            version: t.version + 1,
+            updatedAt: now,
+          }
+        })
+        working = { ...working, tasks }
+      }
+      return applyOp(working, { action: 'link_session', taskId: nextTarget.id, sessionId, setActive: true }, ctx)
     }
     case 'update_settings': {
       const nextSettings = {
@@ -1217,14 +1344,42 @@ export function formatPreStepContext(state, { activeTask, mentionedTasks }) {
   return `${header}\n\n${sections.join('\n\n')}`
 }
 
-export function buildKickoffPrompt(state, task) {
+export function taskContextFingerprint(state, task) {
+  if (!task) return ''
+  const stage = state.stages.find(s => s.id === task.statusId)
+  const project = state.projects.find(p => p.id === task.projectId)
+  const labels = task.labelIds.map(id => {
+    const l = state.labels.find(item => item.id === id)
+    return l ? `${l.id}:${l.version}` : id
+  }).join(',')
+  const subs = state.tasks
+    .filter(t => t.parentTaskId === task.id)
+    .toSorted((a, b) => a.id.localeCompare(b.id))
+    .map(s => `${s.id}:${s.statusId}:${s.version}`)
+    .join(',')
+  return `${task.id}@${task.version}|${stage?.id ?? ''}:${stage?.version ?? 0}|${project?.id ?? ''}:${project?.version ?? 0}|${labels}|${subs}`
+}
+
+export function buildKickoffPrompt(state, task, { lang = 'en' } = {}) {
+  const ident = taskIdentifier(state, task)
+  const subtasks = state.tasks.filter(t => t.parentTaskId === task.id)
+  const stageById = new Map(state.stages.map(s => [s.id, s]))
+  if (lang === 'zh') {
+    const parts = [
+      `请处理任务看板中的任务 [${ident}] ${task.title}。`,
+      task.description ? `\n任务详情：\n${task.description}` : '',
+    ]
+    if (subtasks.length > 0) {
+      parts.push('\n子任务：\n' + subtasks.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${taskIdentifier(state, s)} ${s.title}`).join('\n'))
+    }
+    parts.push('\n阶段推进、子任务完成或遇到阻塞时，请通过 board_write 同步更新看板状态。')
+    return parts.filter(Boolean).join('\n')
+  }
   const parts = [
-    `Work on board task [${taskIdentifier(state, task)}] ${task.title}.`,
+    `Work on board task [${ident}] ${task.title}.`,
     task.description ? `\nTask details:\n${task.description}` : '',
   ]
-  const subtasks = state.tasks.filter(t => t.parentTaskId === task.id)
   if (subtasks.length > 0) {
-    const stageById = new Map(state.stages.map(s => [s.id, s]))
     parts.push('\nSubtasks:\n' + subtasks.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${taskIdentifier(state, s)} ${s.title}`).join('\n'))
   }
   parts.push('\nKeep progress updated via board_write when milestones complete or blockers appear.')

@@ -7,18 +7,45 @@ const clientPath = fileURLToPath(new URL('../lib/client.js', import.meta.url))
 const noop = () => null
 const primitives = {
   Button: ({ children, ...props }) => ({ type: 'button', props, children: [children] }),
+  Checkbox: ({ label, ...props }) => ({ type: 'Checkbox', props, children: [label] }),
   DisclosureRow: ({ children, collapsedContent, ...props }) => ({ type: 'DisclosureRow', props, children: [collapsedContent, children] }),
   Input: props => ({ type: 'input', props, children: [] }),
-  InspectButton: noop,
+  MarkdownText: ({ children, ...props }) => ({ type: 'MarkdownText', props, children: [children] }),
+  Menu: ({ anchor, ...props }) => ({ type: 'Menu', props, children: [anchor] }),
   Modal: ({ open, children, footer, ...props }) => (open ? { type: 'Modal', props, children: [children, footer] } : null),
+  SegmentedTabs: ({ items = [], ...props }) => ({ type: 'SegmentedTabs', props, children: items.map(i => i.label) }),
   StateDot: noop,
   Switch: noop,
   Tag: ({ children, ...props }) => ({ type: 'span', props, children: [children] }),
   TextShimmer: ({ children }) => ({ type: 'span', props: {}, children: [children] }),
+  Toast: ({ open, message, ...props }) => (open ? { type: 'Toast', props, children: [message] } : null),
+  Tooltip: ({ children, ...props }) => ({ type: 'Tooltip', props, children: [children] }),
+  writeClipboard: async () => {},
+  IconBranchOutlineRegular: noop,
+  IconChecklistOutlineRegular: noop,
+  IconChevronDownOutlineRegular: noop,
+  IconChevronLeftOutlineRegular: noop,
+  IconChevronRightOutlineRegular: noop,
+  IconChevronUpOutlineRegular: noop,
+  IconClockOutlineRegular: noop,
   IconCloseOutlineRegular: noop,
+  IconCopyOutlineRegular: noop,
   IconEditOutlineRegular: noop,
+  IconEllipsisOutlineRegular: noop,
+  IconFlatListOutlineRegular: noop,
+  IconInspectOutlineRegular: noop,
+  IconLinkOutlineRegular: noop,
+  IconListPenOutlineRegular: noop,
+  IconNewChatOutlineRegular: noop,
+  IconPlayOutlineRegular: noop,
   IconPlusOutlineRegular: noop,
+  IconRefreshOutlineRegular: noop,
   IconRightUpOutlineRegular: noop,
+  IconSearchOutlineRegular: noop,
+  IconSettingsOutlineRegular: noop,
+  IconSlidersTwoOutlineRegular: noop,
+  IconTrashOutlineRegular: noop,
+  IconWarningTriangleOutlineRegular: noop,
 }
 
 function collectText(node, out = []) {
@@ -33,7 +60,8 @@ function collectText(node, out = []) {
   }
   if (typeof node === 'object') {
     if (typeof node.type === 'function') {
-      collectText(node.type(node.props ?? {}), out)
+      const fnProps = node.props?.children !== undefined ? node.props : { ...node.props, children: node.children }
+      collectText(node.type(fnProps), out)
       return out
     }
     if (node.children) collectText(node.children, out)
@@ -53,7 +81,8 @@ function findNode(node, predicate) {
   }
   if (predicate(node)) return node
   if (typeof node.type === 'function') {
-    const hit = findNode(node.type(node.props ?? {}), predicate)
+    const fnProps = node.props?.children !== undefined ? node.props : { ...node.props, children: node.children }
+    const hit = findNode(node.type(fnProps), predicate)
     if (hit) return hit
   }
   if (node.children) {
@@ -125,6 +154,7 @@ function setupClient({ fetchImpl, preExistingCommands = [] } = {}) {
       return getSnapshot()
     },
     useState: init => [typeof init === 'function' ? init() : init, () => {}],
+    useId: () => 'test-id',
     useMemo: fn => fn(),
     useRef: current => ({ current }),
     useCallback: fn => fn,
@@ -333,7 +363,8 @@ test('composer dock hides when unbound and renders bound chip, panel card, and a
   assert.match(sectionText, /Review docs sync/)
 
   const unboundSection = sectionEntry.component({ sessionId: 'sess-unbound' })
-  assert.ok(findNode(unboundSection, node => node.type === 'form'))
+  assert.ok(findNode(unboundSection, node => node.props?.['data-session-panel-row'] !== undefined))
+  assert.match(collectText(unboundSection).join(' '), /Link or create task/)
 })
 
 test('main slot lazy-loads client.board.js via syncChunk and renders initial board UI', async () => {
@@ -349,7 +380,7 @@ test('main slot lazy-loads client.board.js via syncChunk and renders initial boa
 
   const bus = plugin._internal.hashMenuBus()
   assert.ok(bus)
-  assert.equal(bus.isActiveHost('task-board'), false)
+  assert.equal(bus.isActiveHost('task-board'), true)
   const src = bus.listSources().find(item => item.id === 'task-board')
   assert.ok(src)
   assert.equal(src.order, 35)

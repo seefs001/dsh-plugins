@@ -1,4 +1,5 @@
 const MAX_RUNTIME_ENTRIES = 300
+const DISMISSIBLE_ATTENTION_REASONS = new Set(['error', 'max_tokens', 'blocked'])
 
 export function createRuntimeTracker(ctx, options = {}) {
   const entries = new Map()
@@ -93,8 +94,22 @@ export function createRuntimeTracker(ctx, options = {}) {
     if (event?.type !== 'turn/end') return
     if (attention.has(sid)) return
     const reasonKind = event?.data?.reason?.kind
-    if (reasonKind === 'aborted' || reasonKind === 'error') {
-      setEntry(sid, { state: reasonKind === 'error' ? 'needs_attention' : 'idle', ...(reasonKind === 'error' ? { reason: 'error' } : {}) })
+    if (reasonKind === 'error') {
+      const prev = entries.get(sid)
+      const detail = event?.data?.reason?.message || (prev?.reason === 'error' ? prev.detail : undefined)
+      setEntry(sid, { state: 'needs_attention', reason: 'error', ...(detail ? { detail: String(detail).slice(0, 140) } : {}) })
+      return
+    }
+    if (reasonKind === 'blocked') {
+      setEntry(sid, { state: 'needs_attention', reason: 'blocked' })
+      return
+    }
+    if (reasonKind === 'max-tokens') {
+      setEntry(sid, { state: 'needs_attention', reason: 'max_tokens' })
+      return
+    }
+    if (reasonKind === 'aborted' || reasonKind === 'interrupted' || reasonKind === 'forked') {
+      setEntry(sid, { state: 'idle' })
       return
     }
     const turn = event?.turn ?? event?.data?.turn
@@ -109,8 +124,12 @@ export function createRuntimeTracker(ctx, options = {}) {
   return {
     acknowledge(sid) {
       if (!sid) return
+      if (attention.has(sid)) return
       const cur = entries.get(sid)
-      if (cur?.state === 'ready') setEntry(sid, { state: 'idle' })
+      if (!cur) return
+      if (cur.state === 'ready' || (cur.state === 'needs_attention' && DISMISSIBLE_ATTENTION_REASONS.has(cur.reason))) {
+        setEntry(sid, { state: 'idle' })
+      }
     },
     snapshotFor(sessionIds) {
       const agents = ctx.get?.('agents')

@@ -3,16 +3,25 @@ window.__ModuleLoader__.load({
   chunk: 'client.board.js',
   factory(require) {
     const React = require('react')
-    const { Button, Input, Modal, Switch, Tag, StateDot } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const {
+      Button, Checkbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, Toast, Tooltip, writeClipboard,
+      IconBranchOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
+      IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
+      IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular, IconFlatListOutlineRegular,
+      IconLinkOutlineRegular, IconListPenOutlineRegular, IconNewChatOutlineRegular, IconPlayOutlineRegular,
+      IconPlusOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular,
+      IconSlidersTwoOutlineRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
+    } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const memo = typeof React.memo === 'function' ? React.memo : fn => fn
     const NS = 'task-board-page'
-    const PREFS_KEY = 'dsh-task-board.prefs.v1'
+    const PREFS_KEY = 'dsh-task-board.prefs.v2'
 
     const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
     const PRIORITY_ORDER = ['urgent', 'high', 'medium', 'low', 'none']
-    const STAGE_COLORS = ['#8b8f98', '#5e6ad2', '#26b5ce', '#4cb782', '#f2c94c', '#f2994a', '#eb5757', '#a78bfa', '#ec4899']
-    const LABEL_COLORS = ['#8b5cf6', '#6366f1', '#0ea5e9', '#10b981', '#eab308', '#f97316', '#ef4444', '#ec4899', '#64748b']
+    const PRIORITY_SCORE = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
+    const STAGE_COLORS = ['#6b7280', '#4f46e5', '#0891b2', '#16a34a', '#d97706', '#ea580c', '#dc2626', '#7c3aed', '#db2777']
+    const LABEL_COLORS = ['#7c3aed', '#4f46e5', '#0284c7', '#059669', '#ca8a04', '#ea580c', '#dc2626', '#db2777', '#475569']
     const RUNTIME_RANK = { needs_attention: 3, running: 2, ready: 1, idle: 0 }
 
     const EN = {
@@ -22,9 +31,10 @@ window.__ModuleLoader__.load({
       searchPlaceholder: 'Search tasks…',
       searchLabel: 'Search tasks',
       clearSearch: 'Clear search',
-      needsAttention: 'Needs attention ({n})',
+      needsAttention: 'Attention ({n})',
       layoutBoard: 'Board',
       layoutList: 'List',
+      layoutLabel: 'View layout',
       groupBy: 'Group',
       group_stage: 'Stage',
       group_priority: 'Priority',
@@ -34,6 +44,11 @@ window.__ModuleLoader__.load({
       swim_none: 'No lanes',
       swim_project: 'Project',
       swim_priority: 'Priority',
+      sortBy: 'Sort',
+      sort_manual: 'Manual',
+      sort_priority: 'Priority',
+      sort_due: 'Due date',
+      sort_updated: 'Updated',
       filters: 'Filters',
       manage: 'Manage',
       refresh: 'Refresh',
@@ -42,13 +57,19 @@ window.__ModuleLoader__.load({
       filterLabels: 'Labels',
       filterAll: 'All',
       showClosed: 'Show closed',
+      showSubtasks: 'Show subtasks',
       clearFilters: 'Clear filters',
       addStage: 'Add stage',
       addTaskInCol: 'Add task',
+      quickAddPlaceholder: 'Task title… (Enter to add)',
+      quickAddSubmit: 'Add',
       moreActions: 'Column actions',
+      cardActions: 'Task actions',
       editStage: 'Edit stage',
       moveLeft: 'Move left',
       moveRight: 'Move right',
+      moveTaskUp: 'Move up',
+      moveTaskDown: 'Move down',
       collapseCol: 'Collapse column',
       expandCol: 'Expand column',
       deleteStage: 'Delete stage',
@@ -69,15 +90,18 @@ window.__ModuleLoader__.load({
       reason_approval: 'Approval',
       reason_question: 'Question',
       reason_error: 'Error',
+      reason_blocked: 'Blocked',
+      reason_max_tokens: 'Max tokens',
       openChat: 'Open chat',
       startChat: 'Start chat',
       chatCountOne: '1 chat',
       chatCountMany: '{n} chats',
-      nestAsSubtask: 'Nest as subtask',
+      nestAsSubtask: 'Nest as subtask (Alt)',
       nestedToast: 'Nested under {id}',
+      dropIncompatibleStage: 'This stage belongs to another project. Change the task project first.',
       emptyColumn: 'No tasks',
       emptyBoard: 'No tasks match the current view.',
-      emptyBoardHint: 'Create a task with C or adjust filters.',
+      emptyBoardHint: 'Press C to create a task, or adjust filters.',
       loadingBoard: 'Loading task board…',
       loadFailed: 'Could not load task board',
       retry: 'Retry',
@@ -87,7 +111,8 @@ window.__ModuleLoader__.load({
       copyId: 'Copy ID',
       deleteTask: 'Delete task',
       deleteTaskConfirm: 'Delete {id}?',
-      deleteTaskSubtasksHint: 'Subtasks will be promoted to the parent level.',
+      deleteTaskSubtasksHint: 'By default subtasks are promoted to the parent level.',
+      deleteTaskCascade: 'Also delete {n} subtask(s)',
       close: 'Close',
       cancel: 'Cancel',
       save: 'Save',
@@ -96,9 +121,12 @@ window.__ModuleLoader__.load({
       done: 'Done',
       reload: 'Reload',
       conflictBanner: 'This task was modified elsewhere (version conflict). Reload to see the latest version.',
+      draftNotice: 'Updated elsewhere while you were editing. Save to overwrite or reload.',
       titlePlaceholder: 'Task title',
       descLabel: 'Description',
       descPlaceholder: 'Add markdown description, acceptance criteria, or links… (Cmd+Enter to save)',
+      descEmpty: 'Click to add description…',
+      preview: 'Preview',
       unsavedChanges: 'Unsaved',
       propStage: 'Stage',
       propPriority: 'Priority',
@@ -108,33 +136,56 @@ window.__ModuleLoader__.load({
       propLabels: 'Labels',
       noParent: 'None',
       clearDue: 'Clear due date',
-      addLabelPlaceholder: 'Add or create label…',
+      addLabelPlaceholder: 'New label name…',
+      addLabelBtn: 'Add',
       openParent: 'Open parent',
+      projectChangeWarn: 'Moving to {project} will assign a new identifier and detach cross-project links or private labels.',
+      confirmMoveProject: 'Move project',
       sectionChats: 'Conversations',
-      startChatBrief: 'Start Chat (with brief)',
-      openBlankChat: 'Open Blank Chat',
-      newGitWorktree: 'New Git worktree',
+      startChatBrief: 'Start chat…',
+      linkExistingChat: 'Link chat',
+      noAvailableChats: 'No other recent chats found.',
+      setPrimary: 'Set primary',
       primarySession: 'Primary',
       open: 'Open',
       unlink: 'Unlink',
-      noChats: 'No linked conversations yet. Start one with the task brief.',
+      noChats: 'No linked conversations yet.',
+      startChatModalTitle: 'Start conversation for {id}',
+      startModeBrief: 'With task brief',
+      startModeBlank: 'Blank chat',
+      startBriefLabel: 'Initial message (editable)',
+      startWorktreeLabel: 'Create isolated Git worktree',
+      startBranchLabel: 'Branch name (optional)',
+      startBranchPlaceholder: 'Auto-generated from task ID',
+      startLaunch: 'Start chat',
+      startingChat: 'Starting…',
       sectionSubtasks: 'Subtasks',
-      addSubtaskPlaceholder: '+ Add subtask (Enter)',
+      addSubtaskPlaceholder: 'Add subtask…',
+      addSubtaskBtn: 'Add',
       toggleSubtask: 'Toggle subtask completion',
       sectionNotes: 'Notes & deliverables',
       authorUser: 'You',
       authorAgent: 'Agent',
       openSourceChat: 'Open source chat',
+      editNote: 'Edit note',
       deleteNote: 'Delete note',
+      deleteNoteConfirm: 'Delete this note?',
       notePlaceholder: 'Add a progress note or deliverable summary… (Cmd+Enter)',
       addNote: 'Add note',
       noNotes: 'No notes yet.',
       manageTitle: 'Manage board',
       tabStages: 'Stages',
       tabLabels: 'Labels',
+      tabProjects: 'Projects',
       tabSettings: 'Settings',
       stageScope: 'Scope',
-      scopeGlobal: 'Global stages',
+      scopeGlobal: 'Global',
+      scopeGlobalStages: 'Global stages',
+      scopeInheritedNote: 'This project inherits Global stages. Edit Global stages directly, or add a stage below to fork project-specific stages.',
+      scopeCustomNote: 'This project uses its own stages.',
+      resetToGlobalStages: 'Revert to global stages',
+      resetStagesConfirm: 'Remove project-specific stages and map tasks back to global stages?',
+      stageOrderHint: 'Stages stay grouped by category: Unstarted, In progress, Completed, Cancelled. Reordering moves within the same category.',
       stageName: 'Stage name',
       stageCategory: 'Category',
       stageColor: 'Color',
@@ -149,30 +200,39 @@ window.__ModuleLoader__.load({
       migrateToStage: 'Move tasks to',
       cannotDeleteLastStage: 'Cannot delete the last stage.',
       labelName: 'Label name',
+      labelScope: 'Scope',
       labelColor: 'Color',
       addLabelSubmit: 'Create label',
       deleteLabelConfirm: 'Delete label “{name}”?',
       noLabelsYet: 'No labels yet. Create one below.',
-      autoMoveToReviewLabel: 'Auto-move task to Review when an agent turn ends',
-      autoMoveToReviewHint: 'Automatically moves an open linked task from earlier stages into Review once the agent finishes a turn without errors.',
+      autoMoveToReviewLabel: 'Auto-move In Progress task to Review on turn end',
+      autoMoveToReviewHint: 'When a linked chat finishes a turn without errors, moves open tasks in the first In Progress stage to Review.',
       projectName: 'Project name',
       projectKey: 'Key (optional)',
-      projectKeyHint: '2–12 uppercase letters, digits, or underscores. Leave blank to auto-generate.',
+      projectKeyHint: '2 to 12 uppercase letters, digits, or underscores. Leave blank to auto-generate.',
       projectCwd: 'Workspace directory (optional)',
       projectColor: 'Color',
       createProjectTitle: 'New project',
+      deleteProject: 'Delete project',
+      deleteProjectConfirm: 'Delete project “{name}”?',
+      migrateToProject: 'Move tasks to project',
+      projectUpdated: 'Project updated',
+      projectDeleted: 'Project deleted',
+      stagesReset: 'Reverted to global stages',
       createTaskTitle: 'New task',
       editStageTitle: 'Edit stage',
       createStageTitle: 'New stage',
       palette_stage: 'Change stage',
       palette_priority: 'Change priority',
       palette_labels: 'Toggle labels',
+      palette_parent: 'Select parent task',
       paletteFilter: 'Filter…',
       paletteCreateLabel: 'Create label “{name}”',
       overdue: 'Overdue',
       dueToday: 'Today',
       justNow: 'just now',
-      shortcutsHint: 'C new · / search · J/K nav · S/P/L edit',
+      shortcutsLabel: 'Keyboard shortcuts',
+      shortcutsHint: 'C new · / search · J/K nav · S stage · P priority · L labels · Alt+drag nest',
       edit: 'Edit',
       stageUpdated: 'Stage updated',
       stageCreated: 'Stage created',
@@ -184,8 +244,11 @@ window.__ModuleLoader__.load({
       taskCreated: 'Created {id}',
       taskDeleted: 'Task deleted',
       sessionStarted: 'Started chat',
+      sessionLinked: 'Linked chat',
       sessionUnlinked: 'Unlinked chat',
       settingsSaved: 'Settings updated',
+      noteUpdated: 'Note updated',
+      noteDeleted: 'Note deleted',
     }
 
     const ZH = {
@@ -198,6 +261,7 @@ window.__ModuleLoader__.load({
       needsAttention: '待关注 ({n})',
       layoutBoard: '看板',
       layoutList: '列表',
+      layoutLabel: '视图布局',
       groupBy: '分组',
       group_stage: '阶段',
       group_priority: '优先级',
@@ -207,6 +271,11 @@ window.__ModuleLoader__.load({
       swim_none: '无泳道',
       swim_project: '项目',
       swim_priority: '优先级',
+      sortBy: '排序',
+      sort_manual: '手动顺序',
+      sort_priority: '优先级',
+      sort_due: '截止日期',
+      sort_updated: '最近更新',
       filters: '筛选',
       manage: '管理',
       refresh: '刷新',
@@ -215,13 +284,19 @@ window.__ModuleLoader__.load({
       filterLabels: '标签',
       filterAll: '全部',
       showClosed: '显示已关闭',
+      showSubtasks: '显示子任务',
       clearFilters: '清除筛选',
       addStage: '添加阶段',
       addTaskInCol: '新建任务',
+      quickAddPlaceholder: '输入任务标题，回车直接创建…',
+      quickAddSubmit: '添加',
       moreActions: '列操作',
+      cardActions: '任务操作',
       editStage: '编辑阶段',
       moveLeft: '左移',
       moveRight: '右移',
+      moveTaskUp: '上移',
+      moveTaskDown: '下移',
       collapseCol: '折叠列',
       expandCol: '展开列',
       deleteStage: '删除阶段',
@@ -242,12 +317,15 @@ window.__ModuleLoader__.load({
       reason_approval: '待审批',
       reason_question: '待回答',
       reason_error: '报错',
+      reason_blocked: '阻塞',
+      reason_max_tokens: '达上限',
       openChat: '打开对话',
       startChat: '发起对话',
       chatCountOne: '1 个对话',
       chatCountMany: '{n} 个对话',
-      nestAsSubtask: '嵌套为子任务',
+      nestAsSubtask: '松手嵌套为子任务（Alt）',
       nestedToast: '已嵌套至 {id}',
+      dropIncompatibleStage: '该阶段属于其他项目，请先修改任务所属项目。',
       emptyColumn: '暂无任务',
       emptyBoard: '当前视图下没有匹配的任务。',
       emptyBoardHint: '按 C 新建任务，或调整筛选条件。',
@@ -260,7 +338,8 @@ window.__ModuleLoader__.load({
       copyId: '复制编号',
       deleteTask: '删除任务',
       deleteTaskConfirm: '确认删除 {id}？',
-      deleteTaskSubtasksHint: '子任务将自动上移到父级。',
+      deleteTaskSubtasksHint: '默认会将子任务保留并上移到父级。',
+      deleteTaskCascade: '同时删除 {n} 个子任务',
       close: '关闭',
       cancel: '取消',
       save: '保存',
@@ -269,9 +348,12 @@ window.__ModuleLoader__.load({
       done: '完成',
       reload: '重新加载',
       conflictBanner: '该任务已在别处更新（版本冲突），请重新加载获取最新内容。',
+      draftNotice: '编辑期间该任务在别处有更新，可保存覆盖或重新加载。',
       titlePlaceholder: '任务标题',
       descLabel: '描述',
       descPlaceholder: '输入 Markdown 描述、验收标准或链接…（Cmd+Enter 保存）',
+      descEmpty: '点击添加 Markdown 描述…',
+      preview: '预览',
       unsavedChanges: '未保存',
       propStage: '阶段',
       propPriority: '优先级',
@@ -281,33 +363,56 @@ window.__ModuleLoader__.load({
       propLabels: '标签',
       noParent: '无',
       clearDue: '清除截止日期',
-      addLabelPlaceholder: '输入标签名并回车创建…',
+      addLabelPlaceholder: '输入标签名…',
+      addLabelBtn: '添加',
       openParent: '查看父任务',
+      projectChangeWarn: '移动到「{project}」会重新分配任务编号，并解除跨项目父子关联与旧项目私有标签。',
+      confirmMoveProject: '确认移动',
       sectionChats: '关联对话',
-      startChatBrief: '发起对话（含任务简报）',
-      openBlankChat: '新建空白对话',
-      newGitWorktree: '新建 Git Worktree',
+      startChatBrief: '发起对话…',
+      linkExistingChat: '关联已有对话',
+      noAvailableChats: '暂无其他可关联的近期对话。',
+      setPrimary: '设为主对话',
       primarySession: '主对话',
       open: '打开',
       unlink: '解绑',
-      noChats: '暂无关联对话，可直接携带任务简报发起对话。',
+      noChats: '暂无关联对话。',
+      startChatModalTitle: '为 {id} 发起对话',
+      startModeBrief: '携带任务简报',
+      startModeBlank: '空白对话',
+      startBriefLabel: '首条消息（可编辑）',
+      startWorktreeLabel: '新建独立 Git Worktree',
+      startBranchLabel: '分支名（可选）',
+      startBranchPlaceholder: '默认按任务编号自动生成',
+      startLaunch: '发起对话',
+      startingChat: '正在发起…',
       sectionSubtasks: '子任务',
-      addSubtaskPlaceholder: '+ 添加子任务（回车提交）',
+      addSubtaskPlaceholder: '添加子任务…',
+      addSubtaskBtn: '添加',
       toggleSubtask: '切换子任务完成状态',
       sectionNotes: '备注与交付物',
       authorUser: '你',
       authorAgent: 'Agent',
       openSourceChat: '打开来源对话',
+      editNote: '编辑备注',
       deleteNote: '删除备注',
+      deleteNoteConfirm: '确认删除这条备注？',
       notePlaceholder: '记录进展备注或交付摘要…（Cmd+Enter 提交）',
       addNote: '添加备注',
       noNotes: '暂无备注。',
       manageTitle: '看板管理',
       tabStages: '阶段',
       tabLabels: '标签',
+      tabProjects: '项目',
       tabSettings: '设置',
       stageScope: '作用域',
-      scopeGlobal: '全局阶段',
+      scopeGlobal: '全局',
+      scopeGlobalStages: '全局阶段',
+      scopeInheritedNote: '该项目当前继承全局阶段。如需修改全局阶段请切换上方作用域；或在下方新增阶段以启用该项目专属阶段。',
+      scopeCustomNote: '该项目已启用专属阶段配置。',
+      resetToGlobalStages: '恢复使用全局阶段',
+      resetStagesConfirm: '确认删除该项目专属阶段，并将任务自动映射回全局阶段？',
+      stageOrderHint: '阶段按「未开始、进行中、已完成、已取消」四类分段排列，调整顺序仅在同分类内生效。',
       stageName: '阶段名称',
       stageCategory: '分类',
       stageColor: '颜色',
@@ -322,30 +427,39 @@ window.__ModuleLoader__.load({
       migrateToStage: '迁移任务至',
       cannotDeleteLastStage: '无法删除最后一个阶段。',
       labelName: '标签名称',
+      labelScope: '作用域',
       labelColor: '颜色',
       addLabelSubmit: '创建标签',
       deleteLabelConfirm: '删除标签“{name}”？',
       noLabelsYet: '暂无标签，可在下方创建。',
       autoMoveToReviewLabel: 'Agent 回合结束时自动移入 Review',
-      autoMoveToReviewHint: '关联对话正常结束回合且无错误时，自动将仍在前置阶段的开放任务移入 Review 阶段。',
+      autoMoveToReviewHint: '关联对话正常结束且无错误时，自动将处于首个进行中（In Progress）阶段的开放任务移入 Review。',
       projectName: '项目名称',
       projectKey: '代号（可选）',
-      projectKeyHint: '2–12 位大写字母、数字或下划线，留空则自动生成。',
-      projectCwd: '工作目录路径（可选）',
+      projectKeyHint: '2 到 12 位以字母开头的大写字母、数字或下划线，留空则自动生成。',
+      projectCwd: '工作目录路径（可选，支持 ~）',
       projectColor: '颜色',
       createProjectTitle: '新建项目',
+      deleteProject: '删除项目',
+      deleteProjectConfirm: '确认删除项目“{name}”？',
+      migrateToProject: '迁移任务至项目',
+      projectUpdated: '项目已更新',
+      projectDeleted: '项目已删除',
+      stagesReset: '已恢复为全局阶段',
       createTaskTitle: '新建任务',
       editStageTitle: '编辑阶段',
       createStageTitle: '新建阶段',
       palette_stage: '切换阶段',
       palette_priority: '设置优先级',
       palette_labels: '编辑标签',
+      palette_parent: '选择父任务',
       paletteFilter: '输入筛选…',
       paletteCreateLabel: '新建标签“{name}”',
       overdue: '已逾期',
       dueToday: '今天',
       justNow: '刚刚',
-      shortcutsHint: 'C 新建 · / 搜索 · J/K 移动 · S/P/L 快捷编辑',
+      shortcutsLabel: '键盘快捷键',
+      shortcutsHint: 'C 新建 · / 搜索 · J/K 移动 · S 阶段 · P 优先级 · L 标签 · 按住 Alt 拖拽嵌套',
       edit: '编辑',
       stageUpdated: '阶段已更新',
       stageCreated: '阶段已创建',
@@ -357,84 +471,82 @@ window.__ModuleLoader__.load({
       taskCreated: '已创建 {id}',
       taskDeleted: '任务已删除',
       sessionStarted: '已发起对话',
+      sessionLinked: '已关联对话',
       sessionUnlinked: '已解绑对话',
       settingsSaved: '设置已更新',
+      noteUpdated: '备注已更新',
+      noteDeleted: '备注已删除',
     }
 
     const CSS = `
-.tbp-root{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-card:var(--dsw-alias-card-fill,var(--dsw-alias-bg-layer-1));--tbp-mp:var(--dsw-alias-bg-module-platform);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));container-type:inline-size;display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font-size:13px;line-height:19px}
+.tbp-root{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));container-type:inline-size;display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font-size:13px;line-height:19px}
 .tbp-root *,.tbp-root *::before,.tbp-root *::after{box-sizing:border-box}
 .tbp-root :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
-.tbp-top{flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 16px;border-bottom:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base)}
-[data-platform=darwin] .tbp-top{padding-top:calc(10px + var(--dsh-frame-top-clearance,0px))}
-.tbp-bar{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;min-width:0}
-.tbp-brand{display:inline-flex;align-items:center;gap:7px;flex:none;margin-right:4px}
-.tbp-brand-title{margin:0;font-size:15px;line-height:22px;font-weight:600;letter-spacing:-.01em;white-space:nowrap}
+.tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
+.tbp-top{flex:none;display:flex;flex-direction:column;gap:8px;padding:12px 16px 10px;border-bottom:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base)}
+[data-platform=darwin] .tbp-top{padding-top:calc(12px + var(--dsh-frame-top-clearance,0px))}
+.tbp-row-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.tbp-row-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.tbp-brand{display:inline-flex;align-items:center;gap:8px;flex:none}
+.tbp-brand-title{margin:0;font-size:20px;line-height:28px;font-weight:500;letter-spacing:-.015em;white-space:nowrap}
 .tbp-projects{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}
-.tbp-proj-pill{display:inline-flex;align-items:center;gap:5px;height:26px;max-width:180px;min-width:0;padding:0 9px;border:.5px solid var(--tbp-b1);border-radius:999px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;transition:background-color .12s,border-color .12s,color .12s}
-@media (hover:hover){.tbp-proj-pill:hover{background:var(--tbp-hv);color:var(--tbp-t1)}}
+.tbp-proj-pill{display:inline-flex;align-items:center;gap:5px;height:28px;max-width:180px;min-width:0;padding:0 10px;border:.5px solid var(--tbp-b1);border-radius:999px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;overflow:hidden;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-proj-pill[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1);font-weight:500}
 .tbp-proj-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-proj-key{font-family:var(--tbp-mono);font-size:10px;color:var(--tbp-t3);flex:none}
 .tbp-dot{width:7px;height:7px;border-radius:50%;flex:none}
-.tbp-search-wrap{position:relative;flex:1 1 180px;min-width:140px;max-width:300px}
+.tbp-head-right{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap}
+.tbp-search-wrap{position:relative;flex:1 1 200px;min-width:150px;max-width:320px}
 .tbp-search-end{position:absolute;right:6px;top:50%;transform:translateY(-50%);display:flex;align-items:center}
-.tbp-kbd{min-width:18px;padding:0 5px;border:.5px solid var(--tbp-b2);border-radius:4px;font-family:var(--tbp-mono);font-size:10.5px;line-height:16px;text-align:center;color:var(--tbp-t3);pointer-events:none}
+.tbp-kbd{min-width:18px;padding:0 5px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-xs,4px);font-family:var(--tbp-mono);font-size:10.5px;line-height:16px;text-align:center;color:var(--tbp-t3);pointer-events:none}
 .tbp-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
 .tbp-attn-pill{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:.5px solid color-mix(in srgb,var(--tbp-wn) 38%,transparent);border-radius:999px;background:var(--tbp-wn-bg);color:var(--tbp-wn);font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s}
 .tbp-attn-pill[aria-pressed=true]{border-color:var(--tbp-wn);box-shadow:inset 0 0 0 .5px var(--tbp-wn)}
-.tbp-seg{display:inline-flex;align-items:center;padding:2px;border:.5px solid var(--tbp-b2);border-radius:8px;background:var(--tbp-mp)}
-.tbp-seg-btn{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s}
-.tbp-seg-btn[aria-pressed=true]{background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.06)}
-.tbp-select{height:28px;max-width:152px;min-width:0;padding:0 22px 0 8px;border:.5px solid var(--tbp-b2);border-radius:7px;background:var(--tbp-mp) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 6px center/11px 11px;color:var(--tbp-t1);font:inherit;font-size:12px;cursor:pointer;appearance:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tbp-select-full{max-width:none;width:100%;height:30px}
-.tbp-icon-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;min-width:28px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:7px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s,border-color .12s}
-@media (hover:hover){.tbp-icon-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}}
-.tbp-icon-btn:disabled{opacity:.4;cursor:default}
-.tbp-icon-btn[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1)}
-.tbp-icon-btn[data-ghost=true]{border-color:transparent;padding:0 5px;height:24px;min-width:24px}
-.tbp-badge-n{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--tbp-ac);color:#fff;font-size:10px;font-weight:600;font-variant-numeric:tabular-nums}
-.tbp-filters{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding-top:6px;border-top:.5px solid var(--tbp-b1);font-size:12px}
+.tbp-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;min-width:28px;padding:0 9px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s,border-color .12s}
+.tbp-btn:disabled{opacity:.4;cursor:default}
+.tbp-btn[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1)}
+.tbp-btn[data-ghost=true]{border-color:transparent;padding:0 5px;height:24px;min-width:24px}
+.tbp-select{height:30px;width:100%;min-width:0;padding:0 24px 0 9px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 7px center/11px 11px;color:var(--tbp-t1);font:inherit;font-size:12.5px;cursor:pointer;appearance:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-select:disabled{opacity:.5;cursor:default}
+.tbp-badge-n{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-size:10px;font-weight:600;font-variant-numeric:tabular-nums}
+.tbp-count-pill{font-size:11.5px;color:var(--tbp-t3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tbp-filters{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding-top:8px;border-top:.5px solid var(--tbp-b1);font-size:12px}
 .tbp-filter-group{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.tbp-filter-label{font-size:11px;font-weight:500;color:var(--tbp-t3);text-transform:uppercase;letter-spacing:.03em;margin-right:2px}
+.tbp-filter-label{font-size:11px;font-weight:500;color:var(--tbp-t3);margin-right:2px}
 .tbp-chip{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:999px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s}
-@media (hover:hover){.tbp-chip:hover{background:var(--tbp-hv);color:var(--tbp-t1)}}
 .tbp-chip[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1);font-weight:500}
-.tbp-switch-inline{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
-.tbp-mobile-cols{display:none;gap:5px;overflow-x:auto;scrollbar-width:none;padding:8px 12px 4px;border-bottom:.5px solid var(--tbp-b1);flex:none}
+.tbp-switch-row{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--tbp-t2);user-select:none}
+.tbp-filter-end{display:inline-flex;align-items:center;gap:12px;margin-left:auto;flex-wrap:wrap}
+.tbp-mobile-cols{display:none;gap:5px;overflow-x:auto;scrollbar-width:none;padding:8px 12px 6px;border-bottom:.5px solid var(--tbp-b1);flex:none}
 .tbp-mobile-cols::-webkit-scrollbar{display:none}
 .tbp-body{flex:1;min-height:0;display:flex;overflow:hidden;position:relative}
-.tbp-main{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;position:relative}
+.tbp-main{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;position:relative}
 .tbp-board{display:flex;align-items:stretch;gap:10px;padding:12px 16px 24px;min-height:100%;width:max-content;min-width:100%}
-.tbp-col{display:flex;flex-direction:column;width:286px;flex:0 0 286px;min-height:240px;border-radius:10px;background:color-mix(in srgb,var(--tbp-mp) 55%,transparent);border:.5px solid var(--tbp-b1)}
-.tbp-col.is-collapsed{width:40px;flex:0 0 40px;align-items:center;cursor:pointer;padding:10px 0;gap:10px}
-@media (hover:hover){.tbp-col.is-collapsed:hover{background:var(--tbp-hv)}}
+.tbp-col{display:flex;flex-direction:column;width:292px;flex:0 0 292px;min-height:240px;border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1)}
+.tbp-col.is-collapsed{width:42px;flex:0 0 42px;align-items:center;cursor:pointer;padding:10px 0;gap:10px}
 .tbp-col-vert{writing-mode:vertical-rl;text-orientation:mixed;font-size:12px;font-weight:500;color:var(--tbp-t2);white-space:nowrap;max-height:180px;overflow:hidden;text-overflow:ellipsis}
-.tbp-col-head{display:flex;align-items:center;gap:6px;height:38px;padding:0 8px 0 10px;border-bottom:.5px solid var(--tbp-b1);flex:none;min-width:0}
+.tbp-col-head{display:flex;align-items:center;gap:6px;height:38px;padding:0 8px 0 11px;border-bottom:.5px solid var(--tbp-b1);flex:none;min-width:0}
 .tbp-col-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:600;color:var(--tbp-t1)}
 .tbp-col-count{flex:none;font-size:11px;color:var(--tbp-t3);font-variant-numeric:tabular-nums;padding:0 4px}
 .tbp-col-acts{display:flex;align-items:center;gap:2px;flex:none}
-.tbp-col-add{opacity:0;transition:opacity .12s}
-.tbp-col-head:hover .tbp-col-add,.tbp-col-head:focus-within .tbp-col-add{opacity:1}
-@media (pointer:coarse){.tbp-col-add{opacity:1}}
-.tbp-col-body{flex:1;display:flex;flex-direction:column;gap:6px;padding:8px;min-height:120px;border-radius:0 0 10px 10px;transition:background-color .12s,box-shadow .12s}
+.tbp-col-body{flex:1;display:flex;flex-direction:column;gap:6px;padding:8px;min-height:100px;border-radius:0 0 var(--dsw-radius-md,12px) var(--dsw-radius-md,12px);transition:background-color .12s,box-shadow .12s}
 .tbp-col-body[data-drop=append]{background:var(--tbp-ac-bg);box-shadow:inset 0 0 0 1.5px var(--tbp-ac)}
-.tbp-col-empty{padding:18px 8px;text-align:center;font-size:11.5px;color:var(--tbp-t3)}
-.tbp-add-stage-col{flex:0 0 180px;height:40px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:.5px dashed var(--tbp-b2);border-radius:10px;background:transparent;color:var(--tbp-t3);font:inherit;font-size:12.5px;cursor:pointer;transition:background-color .12s,color .12s,border-color .12s}
-@media (hover:hover){.tbp-add-stage-col:hover{background:var(--tbp-hv);color:var(--tbp-t1);border-color:var(--tbp-b3)}}
+.tbp-col-empty{padding:16px 8px;text-align:center;font-size:11.5px;color:var(--tbp-t3)}
+.tbp-col-quick{display:flex;align-items:center;gap:5px;padding:0 8px 8px}
+.tbp-col-quick-btn{display:flex;align-items:center;gap:5px;width:100%;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12px;cursor:pointer;text-align:left;transition:background-color .12s,color .12s}
+.tbp-add-stage-col{flex:0 0 180px;height:40px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:.5px dashed var(--tbp-b2);border-radius:var(--dsw-radius-md,12px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12.5px;cursor:pointer;transition:background-color .12s,color .12s,border-color .12s}
 .tbp-swim-wrap{display:flex;flex-direction:column;min-width:max-content;padding:12px 16px 24px;gap:10px}
 .tbp-swim-cols-head{display:flex;gap:10px;position:sticky;top:0;z-index:5;background:var(--dsw-alias-bg-base);padding:4px 0 8px;border-bottom:.5px solid var(--tbp-b1)}
-.tbp-swim-col-h{width:276px;flex:0 0 276px;display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:8px;background:var(--tbp-mp);border:.5px solid var(--tbp-b1);min-width:0}
-.tbp-swim-col-h.is-collapsed{width:40px;flex:0 0 40px;justify-content:center;padding:0}
-.tbp-lane{display:flex;flex-direction:column;border:.5px solid var(--tbp-b1);border-radius:10px;background:color-mix(in srgb,var(--tbp-mp) 35%,transparent)}
+.tbp-swim-col-h{width:280px;flex:0 0 280px;display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);min-width:0}
+.tbp-swim-col-h.is-collapsed{width:42px;flex:0 0 42px;justify-content:center;padding:0}
+.tbp-lane{display:flex;flex-direction:column;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg)}
 .tbp-lane-head{display:flex;align-items:center;gap:7px;height:36px;padding:0 12px;border:0;background:transparent;color:var(--tbp-t1);font:inherit;font-size:12.5px;font-weight:600;text-align:left;cursor:pointer;border-bottom:.5px solid var(--tbp-b1)}
 .tbp-lane.is-collapsed .tbp-lane-head{border-bottom:0}
 .tbp-lane-row{display:flex;gap:10px;padding:8px}
-.tbp-lane-cell{width:276px;flex:0 0 276px;min-height:86px;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:8px;border:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);transition:background-color .12s,box-shadow .12s}
-.tbp-lane-cell.is-collapsed{width:40px;flex:0 0 40px;align-items:center;justify-content:center;color:var(--tbp-t3);font-size:11px}
+.tbp-lane-cell{width:280px;flex:0 0 280px;min-height:86px;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);transition:background-color .12s,box-shadow .12s}
+.tbp-lane-cell.is-collapsed{width:42px;flex:0 0 42px;align-items:center;justify-content:center;color:var(--tbp-t3);font-size:11px}
 .tbp-lane-cell[data-drop=append]{background:var(--tbp-ac-bg);box-shadow:inset 0 0 0 1.5px var(--tbp-ac)}
-.tbp-card{position:relative;display:flex;flex-direction:column;gap:5px;padding:9px 10px;border:.5px solid var(--tbp-b2);border-radius:9px;background:var(--tbp-card);cursor:pointer;user-select:none;transition:border-color .12s,background-color .12s,box-shadow .12s,opacity .12s}
-@media (hover:hover){.tbp-card:hover{border-color:var(--tbp-b3)}}
+.tbp-card{position:relative;display:flex;flex-direction:column;gap:5px;padding:10px 11px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-card);box-shadow:0 1px 2px color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);cursor:pointer;user-select:none;transition:border-color .12s,background-color .12s,box-shadow .12s,opacity .12s}
 .tbp-card.is-dragging{opacity:.42}
 .tbp-card.is-selected{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 6%,var(--tbp-card))}
 .tbp-card.is-focused{box-shadow:0 0 0 1.5px var(--tbp-ac)}
@@ -442,22 +554,20 @@ window.__ModuleLoader__.load({
 .tbp-card[data-drop=before]::before,.tbp-card[data-drop=after]::after{content:'';position:absolute;left:2px;right:2px;height:2px;border-radius:2px;background:var(--tbp-ac);pointer-events:none;z-index:4}
 .tbp-card[data-drop=before]::before{top:-4px}
 .tbp-card[data-drop=after]::after{bottom:-4px}
-.tbp-nest-chip{position:absolute;right:6px;bottom:6px;z-index:5;padding:1px 7px;border-radius:999px;background:var(--tbp-ac);color:#fff;font-size:10.5px;font-weight:600;line-height:16px;pointer-events:none;white-space:nowrap}
+.tbp-nest-chip{position:absolute;right:6px;bottom:6px;z-index:5;padding:1px 8px;border-radius:999px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-size:10.5px;font-weight:600;line-height:16px;pointer-events:none;white-space:nowrap}
 .tbp-card-top{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px;line-height:16px;color:var(--tbp-t3)}
 .tbp-card-id{font-family:var(--tbp-mono);font-size:11px;color:var(--tbp-t3);flex:none}
-.tbp-card-top-right{display:flex;align-items:center;gap:3px;margin-left:auto;flex:none}
-.tbp-inline-trigger{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:5px;background:transparent;color:inherit;cursor:pointer;flex:none;transition:background-color .12s}
-@media (hover:hover){.tbp-inline-trigger:hover{background:var(--tbp-hv)}}
+.tbp-card-top-right{display:flex;align-items:center;gap:2px;margin-left:auto;flex:none}
+.tbp-inline-trigger{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:inherit;cursor:pointer;flex:none;transition:background-color .12s}
 .tbp-quick-chat{opacity:0;transition:opacity .12s,background-color .12s}
-.tbp-card:hover .tbp-quick-chat,.tbp-card:focus-within .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat,.tbp-list-row:focus-within .tbp-quick-chat{opacity:1}
+.tbp-card:focus-within .tbp-quick-chat,.tbp-list-row:focus-within .tbp-quick-chat{opacity:1}
 @media (pointer:coarse){.tbp-quick-chat{opacity:1}}
-.tbp-rt-pill{display:inline-flex;align-items:center;gap:4px;padding:0 5px;height:17px;border-radius:999px;font-size:10.5px;font-weight:500;line-height:15px;white-space:nowrap;flex:none}
+.tbp-rt-pill{display:inline-flex;align-items:center;gap:4px;padding:0 6px;height:18px;border-radius:999px;font-size:10.5px;font-weight:500;line-height:16px;white-space:nowrap;flex:none}
 .tbp-rt-pill[data-rt=running]{background:var(--tbp-ac-bg);color:var(--tbp-ac)}
 .tbp-rt-pill[data-rt=needs_attention]{background:var(--tbp-wn-bg);color:var(--tbp-wn)}
 .tbp-rt-pill[data-rt=ready]{background:var(--tbp-ok-bg);color:var(--tbp-ok)}
 .tbp-parent-crumb{display:inline-flex;align-items:center;gap:3px;max-width:100%;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t3);font:inherit;font-size:11px;line-height:15px;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-@media (hover:hover){.tbp-parent-crumb:hover{color:var(--tbp-t1);text-decoration:underline}}
-.tbp-card-title{font-size:13px;line-height:18px;font-weight:500;color:var(--tbp-t1);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tbp-card-title-btn{display:block;width:100%;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:13px;line-height:18px;font-weight:500;text-align:left;cursor:pointer;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .tbp-card-labels{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .tbp-label-pill{display:inline-flex;align-items:center;gap:4px;height:18px;max-width:140px;min-width:0;padding:0 6px;border-radius:999px;border:.5px solid color-mix(in srgb,var(--lbl-c) 35%,transparent);background:color-mix(in srgb,var(--lbl-c) 12%,transparent);color:var(--tbp-t1);font-size:10.5px;line-height:16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .tbp-label-dot{width:5.5px;height:5.5px;border-radius:50%;flex:none;background:var(--lbl-c)}
@@ -466,51 +576,41 @@ window.__ModuleLoader__.load({
 .tbp-meta-item[data-tone=danger]{color:var(--tbp-er);font-weight:500}
 .tbp-meta-item[data-tone=warn]{color:var(--tbp-wn);font-weight:500}
 .tbp-meta-item[data-tone=ok]{color:var(--tbp-ok)}
-.tbp-meta-btn{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border:.5px solid var(--tbp-b1);border-radius:999px;background:var(--tbp-mp);color:var(--tbp-t2);font:inherit;font-size:10.5px;cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s}
-@media (hover:hover){.tbp-meta-btn:hover{background:var(--tbp-hv);color:var(--tbp-t1)}}
+.tbp-meta-btn{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border:.5px solid var(--tbp-b1);border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:10.5px;cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s}
 .tbp-list{display:flex;flex-direction:column;padding:12px 16px 32px;gap:12px;max-width:1180px;margin:0 auto;width:100%}
-.tbp-list-group{border:.5px solid var(--tbp-b1);border-radius:10px;background:var(--tbp-card);overflow:hidden}
-.tbp-list-ghead{display:flex;align-items:center;gap:7px;height:36px;padding:0 10px;background:var(--tbp-mp);border-bottom:.5px solid var(--tbp-b1)}
-.tbp-list-group.is-collapsed .tbp-list-ghead{border-bottom:0}
+.tbp-list-group{border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-card)}
+.tbp-list-ghead{display:flex;align-items:center;gap:7px;height:36px;padding:0 10px;background:var(--tbp-col-bg);border-bottom:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px) var(--dsw-radius-md,12px) 0 0}
+.tbp-list-group.is-collapsed .tbp-list-ghead{border-bottom:0;border-radius:var(--dsw-radius-md,12px)}
 .tbp-list-gtoggle{display:inline-flex;align-items:center;gap:7px;flex:1;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:12.5px;font-weight:600;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap}
 .tbp-list-rows{display:flex;flex-direction:column}
-.tbp-list-row{display:flex;align-items:center;gap:8px;min-height:36px;padding:5px 10px;border-top:.5px solid var(--tbp-b1);cursor:pointer;transition:background-color .1s}
+.tbp-list-row{display:flex;align-items:center;gap:8px;min-height:38px;padding:5px 10px;border-top:.5px solid var(--tbp-b1);cursor:pointer;transition:background-color .1s}
 .tbp-list-row:first-child{border-top:0}
-@media (hover:hover){.tbp-list-row:hover{background:var(--tbp-hv)}}
 .tbp-list-row.is-selected{background:color-mix(in srgb,var(--tbp-ac) 8%,transparent)}
 .tbp-list-row.is-focused{box-shadow:inset 2px 0 0 var(--tbp-ac)}
-.tbp-list-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500;color:var(--tbp-t1)}
+.tbp-list-main{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow:hidden}
+.tbp-list-title-btn{flex:1 1 auto;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:13px;font-weight:500;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-list-end{display:flex;align-items:center;gap:6px;flex:none}
-.tbp-pop-wrap{position:relative;display:inline-flex}
-.tbp-pop{position:absolute;top:calc(100% + 4px);left:0;z-index:45;min-width:172px;max-height:260px;overflow-y:auto;padding:4px;border:.5px solid var(--tbp-b2);border-radius:10px;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent)}
-.tbp-pop[data-align=right]{left:auto;right:0}
-.tbp-pop-item{display:flex;align-items:center;gap:7px;width:100%;height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--tbp-t1);font:inherit;font-size:12px;text-align:left;cursor:pointer;white-space:nowrap}
-@media (hover:hover){.tbp-pop-item:hover:not(:disabled){background:var(--tbp-hv)}}
-.tbp-pop-item:disabled{opacity:.4;cursor:default}
-.tbp-pop-item[data-active=true]{background:var(--tbp-act);font-weight:500}
-.tbp-pop-item[data-danger=true]{color:var(--tbp-er)}
-.tbp-pop-sep{height:.5px;margin:4px 6px;background:var(--tbp-b1)}
-.tbp-drawer{width:clamp(360px,38vw,520px);flex:none;display:flex;flex-direction:column;border-left:.5px solid var(--tbp-b2);background:var(--dsw-alias-bg-base);overflow:hidden;z-index:20}
+.tbp-drawer{width:clamp(370px,40vw,540px);flex:none;display:flex;flex-direction:column;border-left:.5px solid var(--tbp-b2);background:var(--dsw-alias-bg-base);overflow:hidden;z-index:20}
 .tbp-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:.5px solid var(--tbp-b1);flex:none}
 .tbp-crumb{display:flex;align-items:center;gap:5px;min-width:0;font-size:12px;color:var(--tbp-t3);overflow:hidden;white-space:nowrap}
 .tbp-crumb-btn{padding:0;border:0;background:none;color:var(--tbp-t2);font:inherit;cursor:pointer;max-width:130px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (hover:hover){.tbp-crumb-btn:hover{color:var(--tbp-t1);text-decoration:underline}}
-.tbp-drawer-body{flex:1;min-height:0;overflow-y:auto;padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px}
-.tbp-confirm-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:8px;border:.5px solid color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg);color:var(--tbp-er);font-size:12px}
-.tbp-banner{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:8px;border:.5px solid var(--tbp-b2);background:var(--tbp-mp);font-size:12px;color:var(--tbp-t2)}
+.tbp-drawer-body{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px}
+.tbp-confirm-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg);color:var(--tbp-er);font-size:12px}
+.tbp-banner{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b2);background:var(--tbp-col-bg);font-size:12px;color:var(--tbp-t2)}
 .tbp-banner[data-tone=warn]{border-color:color-mix(in srgb,var(--tbp-wn) 40%,transparent);background:var(--tbp-wn-bg);color:var(--tbp-wn)}
 .tbp-banner[data-tone=error]{border-color:color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg);color:var(--tbp-er)}
-.tbp-title-input{width:100%;padding:4px 6px;margin:-4px -6px;border:.5px solid transparent;border-radius:7px;background:transparent;color:var(--tbp-t1);font:inherit;font-size:16px;line-height:23px;font-weight:600}
-.tbp-title-input:hover{border-color:var(--tbp-b1)}
-.tbp-title-input:focus{border-color:var(--tbp-ac);background:var(--tbp-mp);outline:none}
-.tbp-desc{width:100%;min-height:92px;padding:9px 10px;border:.5px solid var(--tbp-b2);border-radius:8px;background:var(--tbp-mp);color:var(--tbp-t1);font:inherit;font-size:12.5px;line-height:19px;resize:vertical}
+.tbp-title-input{width:100%;padding:5px 7px;margin:-5px -7px;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:16px;line-height:23px;font-weight:600}
+.tbp-title-input:focus{border-color:var(--tbp-ac);background:var(--tbp-col-bg);outline:none}
+.tbp-desc{width:100%;min-height:96px;padding:9px 10px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);color:var(--tbp-t1);font:inherit;font-size:13px;line-height:19px;resize:vertical}
 .tbp-desc:focus{border-color:var(--tbp-ac);background:var(--dsw-alias-bg-base);outline:none}
-.tbp-props{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;padding:10px 12px;border:.5px solid var(--tbp-b1);border-radius:9px;background:color-mix(in srgb,var(--tbp-mp) 55%,transparent)}
+.tbp-md-box{padding:9px 11px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);font-size:13px;line-height:19px;cursor:text}
+.tbp-md-empty{color:var(--tbp-t3)}
+.tbp-props{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;padding:10px 12px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg)}
 .tbp-prop{display:flex;flex-direction:column;gap:4px;min-width:0}
 .tbp-prop-span{grid-column:1 / -1}
 .tbp-prop-label{font-size:11px;font-weight:500;color:var(--tbp-t3)}
 .tbp-due-row{display:flex;align-items:center;gap:4px}
-.tbp-date-input{flex:1;min-width:0;height:30px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:7px;background:var(--tbp-mp);color:var(--tbp-t1);font:inherit;font-size:12px}
+.tbp-date-input{flex:1;min-width:0;height:30px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font:inherit;font-size:12.5px}
 .tbp-labels-editor{display:flex;flex-direction:column;gap:7px}
 .tbp-labels-grid{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .tbp-label-toggle{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:999px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
@@ -519,21 +619,19 @@ window.__ModuleLoader__.load({
 .tbp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .tbp-sec-title{margin:0;font-size:12px;font-weight:600;color:var(--tbp-t2);display:inline-flex;align-items:center;gap:6px}
 .tbp-chat-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.tbp-worktree-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border:.5px solid var(--tbp-b1);border-radius:8px;background:var(--tbp-mp);font-size:12px}
 .tbp-sess-list{display:flex;flex-direction:column;gap:6px}
-.tbp-sess-row{display:flex;align-items:center;gap:8px;padding:7px 9px;border:.5px solid var(--tbp-b1);border-radius:8px;background:var(--tbp-card);min-width:0}
+.tbp-sess-row{display:flex;align-items:center;gap:7px;padding:7px 9px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-card);min-width:0}
 .tbp-sess-id{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--tbp-t1)}
 .tbp-sess-id[data-mono=true]{font-family:var(--tbp-mono);font-size:11.5px;color:var(--tbp-t2)}
 .tbp-progress{height:4px;width:100%;border-radius:999px;background:var(--tbp-b1);overflow:hidden}
 .tbp-progress-fill{height:100%;border-radius:999px;background:var(--tbp-ok);transition:width .18s}
 .tbp-sub-list{display:flex;flex-direction:column;gap:4px}
-.tbp-sub-row{display:flex;align-items:center;gap:7px;padding:5px 7px;border-radius:7px;border:.5px solid var(--tbp-b1);background:var(--tbp-card);min-width:0}
-.tbp-sub-check{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:1.5px solid var(--tbp-b3);border-radius:4px;background:transparent;color:#fff;cursor:pointer;flex:none}
-.tbp-sub-check[aria-checked=true]{background:var(--tbp-ok);border-color:var(--tbp-ok)}
+.tbp-sub-row{display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);background:var(--tbp-card);min-width:0}
 .tbp-sub-btn{flex:1;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-sub-btn.is-done{color:var(--tbp-t3);text-decoration:line-through}
+.tbp-inline-add{display:flex;align-items:center;gap:6px}
 .tbp-notes-list{display:flex;flex-direction:column;gap:8px}
-.tbp-note-card{display:flex;flex-direction:column;gap:5px;padding:8px 10px;border:.5px solid var(--tbp-b1);border-radius:8px;background:var(--tbp-card)}
+.tbp-note-card{display:flex;flex-direction:column;gap:6px;padding:9px 11px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-card)}
 .tbp-note-head{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--tbp-t3)}
 .tbp-note-body{margin:0;font-size:12.5px;line-height:18px;color:var(--tbp-t1);white-space:pre-wrap;overflow-wrap:anywhere}
 .tbp-note-composer{display:flex;flex-direction:column;gap:6px}
@@ -544,30 +642,32 @@ window.__ModuleLoader__.load({
 .tbp-swatches{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .tbp-swatch{width:20px;height:20px;border-radius:50%;border:2px solid transparent;padding:0;cursor:pointer}
 .tbp-swatch[aria-pressed=true]{box-shadow:0 0 0 2px var(--dsw-alias-bg-base),0 0 0 3.5px var(--tbp-t1)}
-.tbp-manage-tabs{display:flex;gap:4px;border-bottom:.5px solid var(--tbp-b1);padding-bottom:8px;margin-bottom:10px}
-.tbp-manage-list{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow-y:auto}
-.tbp-manage-row{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:.5px solid var(--tbp-b1);border-radius:8px;background:var(--tbp-mp)}
+.tbp-manage-list{display:flex;flex-direction:column;gap:6px;max-height:290px;overflow-y:auto}
+.tbp-manage-row{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg)}
 .tbp-manage-row-top{display:flex;align-items:center;gap:8px;min-width:0}
 .tbp-manage-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;font-size:13px}
-.tbp-switch-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:.5px solid var(--tbp-b1);border-radius:9px;background:var(--tbp-mp)}
+.tbp-switch-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);cursor:pointer}
 .tbp-switch-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
 .tbp-switch-copy strong{font-size:13px;font-weight:500}
 .tbp-switch-copy span{font-size:12px;color:var(--tbp-t2)}
-.tbp-palette-backdrop{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.22);display:flex;align-items:flex-start;justify-content:center;padding-top:min(18vh,120px)}
-.tbp-palette{width:min(360px,calc(100vw - 24px));display:flex;flex-direction:column;gap:6px;padding:10px;border:.5px solid var(--tbp-b2);border-radius:12px;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent)}
+.tbp-palette-backdrop{position:fixed;inset:0;z-index:900;background:var(--dsw-alias-bg-mask-1,rgba(0,0,0,.35));display:flex;align-items:flex-start;justify-content:center;padding-top:min(18vh,120px)}
+.tbp-palette{width:min(380px,calc(100vw - 24px));display:flex;flex-direction:column;gap:6px;padding:10px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent)}
 .tbp-palette-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--tbp-t2);padding:0 2px}
 .tbp-palette-list{display:flex;flex-direction:column;gap:2px;max-height:240px;overflow-y:auto}
-.tbp-toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:70;padding:6px 14px;border-radius:999px;background:var(--dsw-alias-toast-bg,var(--dsw-alias-label-primary));color:var(--dsw-alias-toast-label,var(--dsw-alias-bg-base));font-size:12px;line-height:18px;box-shadow:var(--dsw-elevation-panel);pointer-events:none;white-space:nowrap}
+.tbp-pop-item{display:flex;align-items:center;gap:7px;width:100%;height:30px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;white-space:nowrap}
+.tbp-pop-item[data-active=true]{background:var(--tbp-act);font-weight:500}
 .tbp-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--tbp-t3)}
 .tbp-empty-state p{margin:0}
-.tbp-footer-hint{font-size:11px;color:var(--tbp-t3);padding:0 16px 8px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px}
-.tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
-@media (max-width:768px),(pointer:coarse){.tbp-pop,.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select,.tbp-date-input{min-height:34px;font-size:14px}}
-@media (max-width:600px){.tbp-top{padding:8px 10px}.tbp-search-wrap{max-width:none;flex:1 1 100%}.tbp-controls{margin-left:0;width:100%}.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col{width:100%;flex:1 0 100%}.tbp-col.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer{position:fixed;inset:0;width:100%;border-left:0;z-index:50}.tbp-icon-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-footer-hint,.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
-@container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col{width:100%;flex:1 0 100%}.tbp-col.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-footer-hint,.tbp-kbd{display:none}}
+.tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,black);--dsw-alias-label-primary-foreground:#fff;color:#fff}
+@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-card:hover{border-color:var(--tbp-b3)}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat{opacity:1}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover{border-color:var(--tbp-b1)}}
+@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select,.tbp-date-input,.tbp-desc,.tbp-title-input{min-height:36px;font-size:16px}}
+@media (max-width:600px){.tbp-top{padding:8px 10px}.tbp-search-wrap{max-width:none;flex:1 1 100%}.tbp-controls{margin-left:0;width:100%}.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-drawer{position:fixed;inset:0;width:100%;border-left:0;z-index:65}.tbp-drawer-head{padding-top:calc(10px + var(--dsh-frame-top-clearance,0px))}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
+@container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-kbd{display:none}}
+@media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}
 `
 
     const isClosedCategory = cat => cat === 'completed' || cat === 'cancelled'
+    const isComposingEvent = e => Boolean(e?.isComposing || e?.nativeEvent?.isComposing || e?.keyCode === 229)
     const asciiLower = v => String(v ?? '').trim().toLowerCase()
     const stageKeyOf = s => `${s.category}:${asciiLower(s.name)}`
 
@@ -586,6 +686,10 @@ window.__ModuleLoader__.load({
         if (own.length > 0) return sortStages(own)
       }
       return sortStages(state.stages.filter(s => s.projectId === null))
+    }
+
+    function projectHasCustomStages(state, projectId) {
+      return Boolean(state && projectId && state.stages.some(s => s.projectId === projectId))
     }
 
     function labelsForProject(state, projectId) {
@@ -619,10 +723,7 @@ window.__ModuleLoader__.load({
 
     function todayIso() {
       const d = new Date()
-      const y = d.getFullYear()
-      const m = String(d.getMonth() + 1).padStart(2, '0')
-      const day = String(d.getDate()).padStart(2, '0')
-      return `${y}-${m}-${day}`
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
     }
 
     function dueTone(dueAt, closed) {
@@ -649,136 +750,33 @@ window.__ModuleLoader__.load({
       } catch {}
     }
 
-    const svgBase = (size, extra = {}) => ({
-      width: size,
-      height: size,
-      viewBox: '0 0 16 16',
-      fill: 'none',
-      stroke: 'currentColor',
-      strokeWidth: 1.5,
-      strokeLinecap: 'round',
-      strokeLinejoin: 'round',
-      'aria-hidden': true,
-      ...extra,
-    })
+    const IconColumns = ({ size = 14 }) => h('svg', {
+      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+      strokeWidth: 1.15, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    },
+    h('rect', { x: 2, y: 2.5, width: 3.3, height: 11, rx: 0.8 }),
+    h('rect', { x: 6.35, y: 2.5, width: 3.3, height: 8, rx: 0.8 }),
+    h('rect', { x: 10.7, y: 2.5, width: 3.3, height: 9.5, rx: 0.8 }))
 
-    const IconBoardFallback = ({ size = 16 }) => h('svg', svgBase(size),
-      h('rect', { x: 2, y: 2.5, width: 3.5, height: 11, rx: 1 }),
-      h('rect', { x: 6.25, y: 2.5, width: 3.5, height: 7.5, rx: 1 }),
-      h('rect', { x: 10.5, y: 2.5, width: 3.5, height: 9.5, rx: 1 }))
-
-    const IconColumns = ({ size = 13 }) => h('svg', svgBase(size),
-      h('rect', { x: 2, y: 2.5, width: 3.4, height: 11, rx: 0.8 }),
-      h('rect', { x: 6.3, y: 2.5, width: 3.4, height: 8, rx: 0.8 }),
-      h('rect', { x: 10.6, y: 2.5, width: 3.4, height: 9.5, rx: 0.8 }))
-
-    const IconList = ({ size = 13 }) => h('svg', svgBase(size),
-      h('path', { d: 'M5 4h9M5 8h9M5 12h9M2.2 4h.6M2.2 8h.6M2.2 12h.6' }))
-
-    const IconPlus = ({ size = 13 }) => h('svg', svgBase(size),
-      h('path', { d: 'M8 3.2v9.6M3.2 8h9.6' }))
-
-    const IconSearch = ({ size = 13 }) => h('svg', svgBase(size),
-      h('circle', { cx: 7.2, cy: 7.2, r: 4.4 }),
-      h('path', { d: 'M10.5 10.5 13.5 13.5' }))
-
-    const IconClose = ({ size = 12 }) => h('svg', svgBase(size),
-      h('path', { d: 'M4 4l8 8M12 4l-8 8' }))
-
-    const IconMore = ({ size = 14 }) => h('svg', svgBase(size, { fill: 'currentColor', stroke: 'none' }),
-      h('circle', { cx: 3.5, cy: 8, r: 1.15 }),
-      h('circle', { cx: 8, cy: 8, r: 1.15 }),
-      h('circle', { cx: 12.5, cy: 8, r: 1.15 }))
-
-    const IconPlay = ({ size = 11 }) => h('svg', svgBase(size, { fill: 'currentColor', stroke: 'none' }),
-      h('path', { d: 'M4.3 3.2a.7.7 0 0 1 1.05-.6l7.2 4.8a.7.7 0 0 1 0 1.2l-7.2 4.8a.7.7 0 0 1-1.05-.6V3.2z' }))
-
-    const IconFilter = ({ size = 13 }) => h('svg', svgBase(size),
-      h('path', { d: 'M2.2 3.5h11.6L9.5 8.4v4l-3 1.4V8.4L2.2 3.5z' }))
-
-    const IconSliders = ({ size = 13 }) => h('svg', svgBase(size),
-      h('path', { d: 'M2.5 4.5h11M2.5 8h11M2.5 11.5h11' }),
-      h('circle', { cx: 5.5, cy: 4.5, r: 1.3, fill: 'var(--dsw-alias-bg-base)' }),
-      h('circle', { cx: 10.5, cy: 8, r: 1.3, fill: 'var(--dsw-alias-bg-base)' }),
-      h('circle', { cx: 6.5, cy: 11.5, r: 1.3, fill: 'var(--dsw-alias-bg-base)' }))
-
-    const IconRefresh = ({ size = 13 }) => h('svg', svgBase(size),
-      h('path', { d: 'M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.7h-2.7' }))
-
-    const IconChevron = ({ size = 12, open }) => h('svg', svgBase(size, {
-      style: { transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 120ms', flex: 'none' },
-    }), h('path', { d: 'M6 4l4 4-4 4' }))
-
-    const IconCopy = ({ size = 13 }) => h('svg', svgBase(size),
-      h('rect', { x: 5.5, y: 5.5, width: 7.5, height: 7.5, rx: 1.3 }),
-      h('path', { d: 'M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5' }))
-
-    const IconTrash = ({ size = 13 }) => h('svg', svgBase(size),
-      h('path', { d: 'M3 4.5h10M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M4.5 4.5l.6 8.3a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.3' }))
-
-    const IconCalendar = ({ size = 11 }) => h('svg', svgBase(size),
-      h('rect', { x: 2.3, y: 3.3, width: 11.4, height: 10.4, rx: 1.4 }),
-      h('path', { d: 'M5 2v2.4M11 2v2.4M2.5 6.8h11' }))
-
-    const IconSubtasks = ({ size = 11 }) => h('svg', svgBase(size),
-      h('path', { d: 'M3.5 3.5v6a2 2 0 0 0 2 2h2.5M3.5 6.5h4.5' }),
-      h('circle', { cx: 10.5, cy: 6.5, r: 1.6 }),
-      h('circle', { cx: 10.5, cy: 11.5, r: 1.6 }))
-
-    const IconChat = ({ size = 11 }) => h('svg', svgBase(size),
-      h('path', { d: 'M2.8 4.2A1.7 1.7 0 0 1 4.5 2.5h7a1.7 1.7 0 0 1 1.7 1.7v5.2a1.7 1.7 0 0 1-1.7 1.7H6.6L3.4 13.5v-2.4H4.5a1.7 1.7 0 0 1-1.7-1.7V4.2z' }))
-
-    const IconAlert = ({ size = 13 }) => h('svg', svgBase(size),
-      h('path', { d: 'M8 2.4 14 13H2L8 2.4zM8 6.5v3M8 11.3h.01' }))
-
-    const IconCheck = ({ size = 11 }) => h('svg', svgBase(size, { strokeWidth: 2 }),
-      h('path', { d: 'M3.5 8.2 6.5 11.2 12.5 4.8' }))
-
-    const IconUnlink = ({ size = 12 }) => h('svg', svgBase(size),
-      h('path', { d: 'M6.5 9.5 9.5 6.5M5 7l-1.5 1.5a2.1 2.1 0 0 0 3 3L8 10M11 9l1.5-1.5a2.1 2.1 0 0 0-3-3L8 6M3 3l10 10' }))
-
-    const IconEdit = ({ size = 12 }) => h('svg', svgBase(size),
-      h('path', { d: 'M10.8 2.7a1.4 1.4 0 0 1 2 2L5.5 12l-2.8.8.8-2.8 7.3-7.3z' }))
-
-    const IconBranch = ({ size = 13 }) => h('svg', svgBase(size),
-      h('circle', { cx: 4.5, cy: 3.5, r: 1.5 }),
-      h('circle', { cx: 11.5, cy: 5.5, r: 1.5 }),
-      h('circle', { cx: 4.5, cy: 12.5, r: 1.5 }),
-      h('path', { d: 'M4.5 5v6M11.5 7c0 2.5-2 3-7 3' }))
-
-    const IconNote = ({ size = 13 }) => h('svg', svgBase(size),
-      h('rect', { x: 2.5, y: 2.2, width: 11, height: 11.6, rx: 1.5 }),
-      h('path', { d: 'M5 5.6h6M5 8.2h6M5 10.8h3.8' }))
-
-    const IconArrow = ({ dir, size = 12 }) => {
-      const paths = {
-        left: 'M10 3.5 5.5 8 10 12.5',
-        right: 'M6 3.5 10.5 8 6 12.5',
-        up: 'M3.5 10 8 5.5 12.5 10',
-        down: 'M3.5 6 8 10.5 12.5 6',
-      }
-      return h('svg', svgBase(size), h('path', { d: paths[dir] ?? paths.right }))
-    }
-
-    function StageIcon({ category, color = '#8b8f98', size = 14 }) {
-      const c = color || '#8b8f98'
+    function StageIcon({ category, color, size = 14 }) {
+      const c = color || 'var(--dsw-alias-label-tertiary)'
       if (category === 'completed') {
         return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { flex: 'none' } },
           h('circle', { cx: 8, cy: 8, r: 6.2, fill: c }),
-          h('path', { d: 'M5.2 8.2 7.1 10.1 11 6', stroke: '#fff', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+          h('path', { d: 'M5.2 8.2 7.1 10.1 11 6', stroke: '#fff', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' }))
       }
       if (category === 'cancelled') {
         return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { flex: 'none' } },
-          h('circle', { cx: 8, cy: 8, r: 5.8, stroke: c, strokeWidth: 1.4 }),
-          h('path', { d: 'M4.5 11.5 11.5 4.5', stroke: c, strokeWidth: 1.4, strokeLinecap: 'round' }))
+          h('circle', { cx: 8, cy: 8, r: 5.8, stroke: c, strokeWidth: 1.3 }),
+          h('path', { d: 'M4.5 11.5 11.5 4.5', stroke: c, strokeWidth: 1.3, strokeLinecap: 'round' }))
       }
       if (category === 'started') {
         return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { flex: 'none' } },
-          h('circle', { cx: 8, cy: 8, r: 5.8, stroke: c, strokeWidth: 1.5 }),
+          h('circle', { cx: 8, cy: 8, r: 5.8, stroke: c, strokeWidth: 1.3 }),
           h('path', { d: 'M8 4a4 4 0 0 1 0 8V4z', fill: c }))
       }
       return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { flex: 'none' } },
-        h('circle', { cx: 8, cy: 8, r: 5.8, stroke: c, strokeWidth: 1.5, strokeDasharray: '2.4 1.8' }))
+        h('circle', { cx: 8, cy: 8, r: 5.8, stroke: c, strokeWidth: 1.3, strokeDasharray: '2.4 1.8' }))
     }
 
     function PriorityIcon({ priority, size = 13 }) {
@@ -790,10 +788,14 @@ window.__ModuleLoader__.load({
       }
       if (priority === 'none') {
         return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { flex: 'none', color: 'var(--dsw-alias-label-tertiary)' } },
-          h('path', { d: 'M3 8h2M7 8h2M11 8h2', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' }))
+          h('path', { d: 'M3 8h2M7 8h2M11 8h2', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round' }))
       }
       const bars = priority === 'high' ? 3 : priority === 'medium' ? 2 : 1
-      const color = priority === 'high' ? '#f2994a' : priority === 'medium' ? '#f2c94c' : 'var(--dsw-alias-label-secondary)'
+      const color = priority === 'high'
+        ? 'var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))'
+        : priority === 'medium'
+          ? 'var(--dsw-alias-state-business-primary)'
+          : 'var(--dsw-alias-label-secondary)'
       return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, style: { flex: 'none', color } },
         h('rect', { x: 2.5, y: 9.5, width: 2.6, height: 4, rx: 0.8, fill: 'currentColor', opacity: bars >= 1 ? 1 : 0.22 }),
         h('rect', { x: 6.7, y: 6.5, width: 2.6, height: 7, rx: 0.8, fill: 'currentColor', opacity: bars >= 2 ? 1 : 0.22 }),
@@ -801,7 +803,7 @@ window.__ModuleLoader__.load({
     }
 
     function createBoardPage(api) {
-      const { ctx, store, openSession, styleRef, IconBoard } = api
+      const { ctx, store, openSession, styleRef, IconBoard, sessionTitleOf: hostSessionTitle, listRecentSessions, formatOpError } = api
       const disposeEn = ctx.locale.register(NS, 'en', EN)
       const disposeZh = ctx.locale.register(NS, 'zh', ZH)
 
@@ -818,7 +820,11 @@ window.__ModuleLoader__.load({
       const t = ctx.locale.bind(NS)
       const tf = (key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), t(key))
       const useLocale = () => React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
-      const langTag = () => (ctx.locale.getSnapshot()?.active === 'zh' ? 'zh-CN' : ctx.locale.getSnapshot()?.active) || 'en'
+      const activeLang = () => (ctx.locale.getSnapshot()?.active === 'zh' ? 'zh' : 'en')
+      const langTag = () => (activeLang() === 'zh' ? 'zh-CN' : 'en')
+      const wrapTip = (label, child, side = 'bottom') => (Tooltip
+        ? h(Tooltip, { label, side, portal: true, delayMs: 400 }, child)
+        : child)
 
       function formatAgo(ms) {
         if (!ms) return ''
@@ -833,19 +839,48 @@ window.__ModuleLoader__.load({
 
       function sessionTitleOf(sid) {
         if (!sid) return null
+        if (typeof hostSessionTitle === 'function') return hostSessionTitle(sid)
         try {
-          const item = ctx.get?.('sessions')?.get?.(sid)
-          return typeof item?.title === 'string' && item.title.trim() ? item.title.trim() : null
+          const item = ctx.get?.('sessions')?.list?.getSnapshot?.()?.byId?.[sid] ?? ctx.get?.('sessions')?.get?.(sid)
+          const raw = item?.displayTitle || item?.title
+          return typeof raw === 'string' && raw.trim() ? raw.trim() : null
         } catch {
           return null
         }
+      }
+
+      function buildDefaultBrief(state, task) {
+        const proj = state.projects.find(p => p.id === task.projectId)
+        const ident = `${proj?.key ?? 'TASK'}-${task.number}`
+        const subs = state.tasks.filter(tk => tk.parentTaskId === task.id)
+        const stageById = new Map(state.stages.map(s => [s.id, s]))
+        if (activeLang() === 'zh') {
+          const parts = [
+            `请处理任务看板中的任务 [${ident}] ${task.title}。`,
+            task.description ? `\n任务详情：\n${task.description}` : '',
+          ]
+          if (subs.length > 0) {
+            parts.push('\n子任务：\n' + subs.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${proj?.key ?? 'TASK'}-${s.number} ${s.title}`).join('\n'))
+          }
+          parts.push('\n阶段推进、子任务完成或遇到阻塞时，请通过 board_write 同步更新看板状态。')
+          return parts.filter(Boolean).join('\n')
+        }
+        const parts = [
+          `Work on board task [${ident}] ${task.title}.`,
+          task.description ? `\nTask details:\n${task.description}` : '',
+        ]
+        if (subs.length > 0) {
+          parts.push('\nSubtasks:\n' + subs.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${proj?.key ?? 'TASK'}-${s.number} ${s.title}`).join('\n'))
+        }
+        parts.push('\nKeep progress updated via board_write when milestones complete or blockers appear.')
+        return parts.filter(Boolean).join('\n')
       }
 
       async function execOp(op) {
         try {
           const res = await store.operate(op)
           if (res && res.ok === false) {
-            return { ok: false, status: res.status, code: res.code, message: res.message || t('opFailed') }
+            return { ok: false, status: res.status, code: res.code, message: formatOpError ? formatOpError(res) : (res.message || t('opFailed')) }
           }
           return { ok: true, data: res }
         } catch (err) {
@@ -853,7 +888,7 @@ window.__ModuleLoader__.load({
             ok: false,
             status: err?.status,
             code: err?.code,
-            message: String(err?.message ?? err ?? t('opFailed')),
+            message: formatOpError ? formatOpError(err) : String(err?.message ?? err ?? t('opFailed')),
           }
         }
       }
@@ -864,49 +899,39 @@ window.__ModuleLoader__.load({
         || /version conflict|409/i.test(String(res.message ?? ''))
       ))
 
-      function InlineMenu({ trigger, items, align = 'left', ariaLabel }) {
+      function PortalMenu({ trigger, items, align = 'start', selectedId }) {
         const [open, setOpen] = React.useState(false)
-        const ref = React.useRef(null)
-        React.useEffect(() => {
-          if (!open) return undefined
-          const onDown = e => { if (!ref.current?.contains(e.target)) setOpen(false) }
-          const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
-          document.addEventListener('pointerdown', onDown)
-          document.addEventListener('keydown', onKey)
-          return () => {
-            document.removeEventListener('pointerdown', onDown)
-            document.removeEventListener('keydown', onKey)
-          }
-        }, [open])
-        return h('div', { className: 'tbp-pop-wrap', ref, onClick: e => e.stopPropagation() },
-          trigger({ open, toggle: e => { e?.stopPropagation?.(); setOpen(v => !v) } }),
-          open ? h('div', { className: 'tbp-pop', 'data-align': align, role: 'menu', 'aria-label': ariaLabel },
-            items.filter(Boolean).map((item, idx) => item === '-'
-              ? h('div', { key: `sep-${idx}`, className: 'tbp-pop-sep', role: 'separator' })
-              : h('button', {
-                key: item.key ?? item.label,
-                type: 'button',
-                role: 'menuitem',
-                className: 'tbp-pop-item',
-                disabled: item.disabled,
-                'data-active': item.active ? 'true' : undefined,
-                'data-danger': item.danger ? 'true' : undefined,
-                onClick: e => {
-                  e.stopPropagation()
-                  setOpen(false)
-                  item.onSelect()
-                },
-              }, item.icon ?? null, h('span', null, item.label)))) : null)
+        const normalized = items.filter(Boolean).map((item, idx) => (item === '-'
+          ? { type: 'separator', id: `sep-${idx}` }
+          : { id: String(item.key ?? item.label), label: item.label, icon: item.icon, danger: item.danger, disabled: item.disabled }))
+        return h(Menu, {
+          open,
+          onClose: () => setOpen(false),
+          portal: true,
+          dense: true,
+          autoFocus: true,
+          align: align === 'right' ? 'end' : align === 'left' ? 'start' : align,
+          selectedId,
+          anchor: trigger({ open, toggle: e => { e?.stopPropagation?.(); setOpen(v => !v) } }),
+          items: normalized,
+          onSelect: id => {
+            setOpen(false)
+            const hit = items.find(it => it && it !== '-' && String(it.key ?? it.label) === id)
+            hit?.onSelect?.()
+          },
+        })
       }
 
       function RuntimeBadge({ rt }) {
         if (!rt || rt.state === 'idle') return null
         const dotState = rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'ongoing' : 'done'
-        const reasonLabel = rt.state === 'needs_attention' && rt.reason ? t(`reason_${rt.reason}`) : t(`rt_${rt.state}`)
-        const tip = [reasonLabel, rt.detail].filter(Boolean).join(' — ')
-        return h('span', { className: 'tbp-rt-pill', 'data-rt': rt.state, title: tip },
-          h(StateDot, { state: dotState, size: 6 }),
+        const reasonKey = rt.state === 'needs_attention' && rt.reason ? `reason_${rt.reason}` : `rt_${rt.state}`
+        const reasonLabel = t(reasonKey)
+        const tip = [reasonLabel, rt.detail].filter(Boolean).join(' · ')
+        const pill = h('span', { className: 'tbp-rt-pill', 'data-rt': rt.state },
+          h(StateDot, { state: dotState, size: rt.state === 'running' ? 12 : 8 }),
           h('span', null, reasonLabel))
+        return wrapTip(tip, pill, 'top')
       }
 
       const TaskCard = memo(function TaskCard({
@@ -920,6 +945,8 @@ window.__ModuleLoader__.load({
         rt,
         projectStages,
         showProjectBadge,
+        canMoveUp,
+        canMoveDown,
         selected,
         focused,
         dragging,
@@ -928,6 +955,7 @@ window.__ModuleLoader__.load({
         onSelectParent,
         onChangeStage,
         onChangePriority,
+        onMoveOrder,
         onQuickChat,
         onOpenSession,
         onDragStart,
@@ -943,17 +971,21 @@ window.__ModuleLoader__.load({
         const stageItems = projectStages.map(st => ({
           key: st.id,
           label: st.name,
-          active: st.id === task.statusId,
           icon: h(StageIcon, { category: st.category, color: st.color, size: 13 }),
           onSelect: () => onChangeStage(task, st.id),
         }))
         const priorityItems = PRIORITY_ORDER.map(p => ({
           key: p,
           label: t(`prio_${p}`),
-          active: p === task.priority,
           icon: h(PriorityIcon, { priority: p, size: 12 }),
           onSelect: () => onChangePriority(task, p),
         }))
+        const moreItems = [
+          canMoveUp ? { key: 'up', label: t('moveTaskUp'), icon: h(IconChevronUpOutlineRegular, { size: 13 }), onSelect: () => onMoveOrder(task, -1) } : null,
+          canMoveDown ? { key: 'down', label: t('moveTaskDown'), icon: h(IconChevronDownOutlineRegular, { size: 13 }), onSelect: () => onMoveOrder(task, 1) } : null,
+          (canMoveUp || canMoveDown) ? '-' : null,
+          { key: 'chat', label: hasSessions ? t('openChat') : t('startChat'), icon: h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 }), onSelect: () => onQuickChat(task) },
+        ].filter(Boolean)
         const cls = [
           'tbp-card',
           dragging ? 'is-dragging' : '',
@@ -961,13 +993,11 @@ window.__ModuleLoader__.load({
           focused ? 'is-focused' : '',
         ].filter(Boolean).join(' ')
 
-        return h('div', {
+        return h('article', {
           className: cls,
           'data-task-id': task.id,
           'data-drop': dropMode ?? undefined,
           draggable: true,
-          role: 'button',
-          tabIndex: focused ? 0 : -1,
           onClick: () => onSelect(task.id),
           onDragStart: e => onDragStart(e, task),
           onDragOver: e => onDragOver(e, task),
@@ -976,78 +1006,171 @@ window.__ModuleLoader__.load({
           onDragEnd,
         },
         h('div', { className: 'tbp-card-top' },
-          h(InlineMenu, {
-            ariaLabel: t('propStage'),
+          h(PortalMenu, {
+            selectedId: task.statusId,
             items: stageItems,
-            trigger: ({ toggle }) => h('button', {
+            trigger: ({ toggle }) => wrapTip(stage?.name ?? t('propStage'), h('button', {
               type: 'button',
               className: 'tbp-inline-trigger',
-              title: stage?.name ?? t('propStage'),
               'aria-label': stage?.name ?? t('propStage'),
               onClick: toggle,
-            }, h(StageIcon, { category: stage?.category ?? 'unstarted', color: stage?.color, size: 13 })),
+            }, h(StageIcon, { category: stage?.category ?? 'unstarted', color: stage?.color, size: 13 })), 'top'),
           }),
           h('span', { className: 'tbp-card-id' }, identifier),
           h(RuntimeBadge, { rt }),
           h('div', { className: 'tbp-card-top-right' },
-            h('button', {
+            wrapTip(hasSessions ? t('openChat') : t('startChat'), h('button', {
               type: 'button',
               className: 'tbp-inline-trigger tbp-quick-chat',
-              title: hasSessions ? t('openChat') : t('startChat'),
               'aria-label': hasSessions ? t('openChat') : t('startChat'),
               onClick: e => { e.stopPropagation(); onQuickChat(task) },
-            }, h(IconPlay, { size: 11 })),
-            h(InlineMenu, {
-              align: 'right',
-              ariaLabel: t('propPriority'),
+            }, h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 })), 'top'),
+            h(PortalMenu, {
+              align: 'end',
+              selectedId: task.priority,
               items: priorityItems,
-              trigger: ({ toggle }) => h('button', {
+              trigger: ({ toggle }) => wrapTip(t(`prio_${task.priority}`), h('button', {
                 type: 'button',
                 className: 'tbp-inline-trigger',
-                title: t(`prio_${task.priority}`),
                 'aria-label': t(`prio_${task.priority}`),
                 onClick: toggle,
-              }, h(PriorityIcon, { priority: task.priority, size: 12 })),
-            }))),
+              }, h(PriorityIcon, { priority: task.priority, size: 12 })), 'top'),
+            }),
+            (canMoveUp || canMoveDown) ? h(PortalMenu, {
+              align: 'end',
+              items: moreItems,
+              trigger: ({ toggle }) => h('button', {
+                type: 'button',
+                className: 'tbp-inline-trigger tbp-quick-chat',
+                'aria-label': t('cardActions'),
+                onClick: toggle,
+              }, h(IconEllipsisOutlineRegular, { size: 13 })),
+            }) : null)),
         parentTask ? h('button', {
           type: 'button',
           className: 'tbp-parent-crumb',
-          title: parentTask.title,
           onClick: e => { e.stopPropagation(); onSelectParent(parentTask.id) },
         }, `${parentTask.title} ›`) : null,
-        h('div', { className: 'tbp-card-title' }, task.title),
+        h('button', {
+          type: 'button',
+          className: 'tbp-card-title-btn',
+          onClick: e => { e.stopPropagation(); onSelect(task.id) },
+        }, task.title),
         labels.length > 0 ? h('div', { className: 'tbp-card-labels' },
           labels.map(lbl => h('span', {
             key: lbl.id,
             className: 'tbp-label-pill',
             style: { '--lbl-c': lbl.color },
-            title: lbl.name,
           }, h('span', { className: 'tbp-label-dot' }), lbl.name))) : null,
         hasMeta ? h('div', { className: 'tbp-card-meta' },
           subCounts.total > 0 ? h('span', {
             className: 'tbp-meta-item',
             'data-tone': subCounts.done === subCounts.total ? 'ok' : undefined,
-          }, h(IconSubtasks, { size: 11 }), `${subCounts.done}/${subCounts.total}`) : null,
+          }, h(IconChecklistOutlineRegular, { size: 12 }), `${subCounts.done}/${subCounts.total}`) : null,
           showProjectBadge && project ? h('span', { className: 'tbp-meta-item' },
             h('span', { className: 'tbp-dot', style: { background: project.color } }),
             project.key) : null,
           task.dueAt ? h('span', {
             className: 'tbp-meta-item',
             'data-tone': dTone ?? undefined,
-            title: dTone === 'danger' ? t('overdue') : dTone === 'warn' ? t('dueToday') : task.dueAt,
-          }, h(IconCalendar, { size: 11 }), task.dueAt) : null,
-          hasSessions ? h('button', {
+          }, h(IconClockOutlineRegular, { size: 11 }), task.dueAt) : null,
+          hasSessions ? wrapTip(t('openChat'), h('button', {
             type: 'button',
             className: 'tbp-meta-btn',
-            title: t('openChat'),
             onClick: e => {
               e.stopPropagation()
               onOpenSession(task.primarySessionId ?? task.sessionIds[0])
             },
-          }, h(IconChat, { size: 10 }),
-          task.sessionIds.length === 1 ? t('chatCountOne') : tf('chatCountMany', { n: task.sessionIds.length })) : null) : null,
+          }, h(IconNewChatOutlineRegular, { size: 11 }),
+          task.sessionIds.length === 1 ? t('chatCountOne') : tf('chatCountMany', { n: task.sessionIds.length })), 'top') : null) : null,
         dropMode === 'nest' ? h('span', { className: 'tbp-nest-chip' }, t('nestAsSubtask')) : null)
       })
+
+      function StartChatModal({ task, state, capabilities, onClose, onStarted, showToast }) {
+        const proj = state.projects.find(p => p.id === task.projectId)
+        const identifier = `${proj?.key ?? 'TASK'}-${task.number}`
+        const [mode, setMode] = React.useState('brief')
+        const [prompt, setPrompt] = React.useState(() => buildDefaultBrief(state, task))
+        const [useWorktree, setUseWorktree] = React.useState(false)
+        const [branchName, setBranchName] = React.useState('')
+        const [busy, setBusy] = React.useState(false)
+        const [error, setError] = React.useState(null)
+
+        const launch = async e => {
+          e?.preventDefault?.()
+          if (busy) return
+          setBusy(true)
+          setError(null)
+          try {
+            const res = await store.startSession({
+              taskId: task.id,
+              mode,
+              lang: activeLang(),
+              ...(mode === 'brief' && prompt.trim() ? { prompt: prompt.trim() } : {}),
+              useWorktree: Boolean(capabilities?.worktrees && useWorktree),
+              ...(useWorktree && branchName.trim() ? { branchName: branchName.trim() } : {}),
+            })
+            if (res && res.ok === false) {
+              setError(formatOpError ? formatOpError(res) : (res.message || t('opFailed')))
+              setBusy(false)
+              return
+            }
+            showToast(t('sessionStarted'))
+            onStarted?.(res)
+            onClose()
+          } catch (err) {
+            setError(formatOpError ? formatOpError(err) : String(err?.message ?? err))
+            setBusy(false)
+          }
+        }
+
+        return h(Modal, {
+          open: true,
+          onClose: () => { if (!busy) onClose() },
+          title: tf('startChatModalTitle', { id: identifier }),
+          closeLabel: t('cancel'),
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
+            h(Button, { variant: 'primary', disabled: busy, onClick: launch }, busy ? t('startingChat') : t('startLaunch'))),
+        }, h('form', { className: 'tbp-form', id: 'tbp-start-panel', onSubmit: launch },
+          error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
+          SegmentedTabs ? h(SegmentedTabs, {
+            size: 'sm',
+            label: tf('startChatModalTitle', { id: identifier }),
+            value: mode,
+            items: [
+              { id: 'tbp-start-brief', panelId: 'tbp-start-panel', value: 'brief', label: t('startModeBrief') },
+              { id: 'tbp-start-blank', panelId: 'tbp-start-panel', value: 'blank', label: t('startModeBlank') },
+            ],
+            onChange: setMode,
+          }) : null,
+          mode === 'brief' ? h('div', { className: 'tbp-field' },
+            h('label', { htmlFor: 'tbp-sc-prompt' }, t('startBriefLabel')),
+            h('textarea', {
+              id: 'tbp-sc-prompt',
+              className: 'tbp-desc',
+              style: { minHeight: 112 },
+              value: prompt,
+              disabled: busy,
+              onChange: e => setPrompt(e.target.value),
+              onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void launch() } },
+            })) : null,
+          capabilities?.worktrees ? h(React.Fragment, null,
+            h('label', { className: 'tbp-switch-card' },
+              h('div', { className: 'tbp-switch-copy' },
+                h('strong', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                  h(IconBranchOutlineRegular, { size: 14 }), t('startWorktreeLabel'))),
+              h(Switch, { checked: useWorktree, disabled: busy, onChange: setUseWorktree, label: t('startWorktreeLabel') })),
+            useWorktree ? h('div', { className: 'tbp-field' },
+              h('label', { htmlFor: 'tbp-sc-branch' }, t('startBranchLabel')),
+              h(Input, {
+                id: 'tbp-sc-branch',
+                value: branchName,
+                disabled: busy,
+                placeholder: t('startBranchPlaceholder'),
+                onChange: e => setBranchName(e.target.value),
+              })) : null) : null))
+      }
 
       function NewTaskModal({ state, initial, onClose, onCreated, showToast }) {
         const projects = state.projects
@@ -1067,13 +1190,19 @@ window.__ModuleLoader__.load({
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
 
+        const availLabels = React.useMemo(() => labelsForProject(state, projectId), [state, projectId])
+
         React.useEffect(() => {
           if (!availStages.some(s => s.id === statusId)) {
             setStatusId(availStages.find(s => s.category === 'unstarted')?.id ?? availStages[0]?.id ?? '')
           }
         }, [availStages, statusId])
 
-        const availLabels = React.useMemo(() => labelsForProject(state, projectId), [state, projectId])
+        React.useEffect(() => {
+          const valid = new Set(availLabels.map(l => l.id))
+          setLabelIds(prev => (prev.every(id => valid.has(id)) ? prev : prev.filter(id => valid.has(id))))
+        }, [availLabels])
+
         const toggleLabel = id => setLabelIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
 
         const submit = async e => {
@@ -1120,6 +1249,7 @@ window.__ModuleLoader__.load({
               placeholder: t('titlePlaceholder'),
               autoFocus: true,
               onChange: e => setTitle(e.target.value),
+              onKeyDown: e => { if (e.key === 'Enter' && isComposingEvent(e)) e.preventDefault() },
             })),
           h('div', { className: 'tbp-field' },
             h('label', { htmlFor: 'tbp-nt-desc' }, t('descLabel')),
@@ -1129,31 +1259,34 @@ window.__ModuleLoader__.load({
               value: description,
               placeholder: t('descPlaceholder'),
               onChange: e => setDescription(e.target.value),
-              onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') void submit() },
+              onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void submit() } },
             })),
           h('div', { className: 'tbp-form-grid' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-nt-proj' }, t('propProject')),
               h('select', {
                 id: 'tbp-nt-proj',
-                className: 'tbp-select tbp-select-full',
+                className: 'tbp-select',
                 value: projectId,
+                disabled: busy,
                 onChange: e => setProjectId(e.target.value),
               }, projects.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${p.key})`)))),
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-nt-stage' }, t('propStage')),
               h('select', {
                 id: 'tbp-nt-stage',
-                className: 'tbp-select tbp-select-full',
+                className: 'tbp-select',
                 value: statusId,
+                disabled: busy,
                 onChange: e => setStatusId(e.target.value),
               }, availStages.map(s => h('option', { key: s.id, value: s.id }, s.name)))),
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-nt-prio' }, t('propPriority')),
               h('select', {
                 id: 'tbp-nt-prio',
-                className: 'tbp-select tbp-select-full',
+                className: 'tbp-select',
                 value: priority,
+                disabled: busy,
                 onChange: e => setPriority(e.target.value),
               }, PRIORITY_ORDER.map(p => h('option', { key: p, value: p }, t(`prio_${p}`))))),
             h('div', { className: 'tbp-field' },
@@ -1163,6 +1296,7 @@ window.__ModuleLoader__.load({
                 type: 'date',
                 className: 'tbp-date-input',
                 value: dueAt,
+                disabled: busy,
                 onChange: e => setDueAt(e.target.value),
               }))),
           availLabels.length > 0 ? h('div', { className: 'tbp-field' },
@@ -1174,6 +1308,7 @@ window.__ModuleLoader__.load({
                 className: 'tbp-label-toggle',
                 style: { '--lbl-c': lbl.color },
                 'aria-pressed': labelIds.includes(lbl.id),
+                disabled: busy,
                 onClick: () => toggleLabel(lbl.id),
               }, h('span', { className: 'tbp-label-dot' }), lbl.name)))) : null))
       }
@@ -1296,19 +1431,21 @@ window.__ModuleLoader__.load({
               h('label', { htmlFor: 'tbp-sf-cat' }, t('stageCategory')),
               h('select', {
                 id: 'tbp-sf-cat',
-                className: 'tbp-select tbp-select-full',
+                className: 'tbp-select',
                 value: category,
+                disabled: busy,
                 onChange: e => setCategory(e.target.value),
               }, STAGE_CATEGORIES.map(c => h('option', { key: c, value: c }, t(`cat_${c}`))))),
             !isEdit ? h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-sf-scope' }, t('stageScope')),
               h('select', {
                 id: 'tbp-sf-scope',
-                className: 'tbp-select tbp-select-full',
+                className: 'tbp-select',
                 value: scopeProjectId,
+                disabled: busy,
                 onChange: e => setScopeProjectId(e.target.value),
               },
-              h('option', { value: '' }, t('scopeGlobal')),
+              h('option', { value: '' }, t('scopeGlobalStages')),
               projects.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${p.key})`)))) : null),
           h('div', { className: 'tbp-field' },
             h('span', { className: 'tbp-field-label' }, t('stageColor')),
@@ -1322,7 +1459,7 @@ window.__ModuleLoader__.load({
                 'aria-pressed': color === c,
                 onClick: () => setColor(c),
               })))),
-          h('div', { className: 'tbp-switch-card' },
+          h('label', { className: 'tbp-switch-card' },
             h('div', { className: 'tbp-switch-copy' }, h('strong', null, t('collapsedByDefault'))),
             h(Switch, { checked: collapsedByDefault, onChange: setCollapsedByDefault, label: t('collapsedByDefault') }))))
       }
@@ -1382,7 +1519,7 @@ window.__ModuleLoader__.load({
             h('label', { htmlFor: 'tbp-ds-target' }, t('migrateToStage')),
             h('select', {
               id: 'tbp-ds-target',
-              className: 'tbp-select tbp-select-full',
+              className: 'tbp-select',
               value: targetId,
               onChange: e => setTargetId(e.target.value),
             }, peers.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${t(`cat_${p.category}`)})`)))) : null))
@@ -1394,6 +1531,7 @@ window.__ModuleLoader__.load({
         const [editStageId, setEditStageId] = React.useState(null)
         const [stageDraft, setStageDraft] = React.useState(null)
         const [deleteStageTarget, setDeleteStageTarget] = React.useState(null)
+        const [confirmResetStages, setConfirmResetStages] = React.useState(false)
         const [newStageName, setNewStageName] = React.useState('')
         const [newStageCat, setNewStageCat] = React.useState('started')
         const [newStageColor, setNewStageColor] = React.useState(STAGE_COLORS[1])
@@ -1403,11 +1541,19 @@ window.__ModuleLoader__.load({
         const [labelDraft, setLabelDraft] = React.useState(null)
         const [confirmDelLabelId, setConfirmDelLabelId] = React.useState(null)
         const [newLabelName, setNewLabelName] = React.useState('')
+        const [newLabelScope, setNewLabelScope] = React.useState('')
         const [newLabelColor, setNewLabelColor] = React.useState(LABEL_COLORS[0])
+
+        const [editProjId, setEditProjId] = React.useState(null)
+        const [projDraft, setProjDraft] = React.useState(null)
+        const [confirmDelProjId, setConfirmDelProjId] = React.useState(null)
+        const [migrateProjId, setMigrateProjId] = React.useState('')
 
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
 
+        const hasCustomStages = scopeId ? projectHasCustomStages(state, scopeId) : true
+        const inheritingGlobal = Boolean(scopeId && !hasCustomStages)
         const scopedStages = React.useMemo(
           () => (scopeId ? stagesForProject(state, scopeId) : sortStages(state.stages.filter(s => s.projectId === null))),
           [state, scopeId],
@@ -1427,6 +1573,12 @@ window.__ModuleLoader__.load({
           return map
         }, [state.tasks])
 
+        const taskCountByProject = React.useMemo(() => {
+          const map = new Map()
+          for (const tk of state.tasks) map.set(tk.projectId, (map.get(tk.projectId) ?? 0) + 1)
+          return map
+        }, [state.tasks])
+
         const sameCatNeighbors = stage => {
           const same = scopedStages.filter(s => s.category === stage.category && s.projectId === stage.projectId)
           const idx = same.findIndex(s => s.id === stage.id)
@@ -1440,8 +1592,7 @@ window.__ModuleLoader__.load({
           const ids = same.map(s => s.id)
           const [moved] = ids.splice(idx, 1)
           ids.splice(nextIdx, 0, moved)
-          setBusy(true)
-          setError(null)
+          setBusy(true); setError(null)
           const res = await execOp({ action: 'reorder_stages', stageIds: ids })
           setBusy(false)
           if (!res.ok) setError(res.message)
@@ -1449,8 +1600,7 @@ window.__ModuleLoader__.load({
 
         const saveStageDraft = async stage => {
           if (!stageDraft?.name?.trim()) return
-          setBusy(true)
-          setError(null)
+          setBusy(true); setError(null)
           const res = await execOp({
             action: 'update_stage',
             stageId: stage.id,
@@ -1462,16 +1612,14 @@ window.__ModuleLoader__.load({
           })
           setBusy(false)
           if (!res.ok) { setError(res.message); return }
-          setEditStageId(null)
-          setStageDraft(null)
+          setEditStageId(null); setStageDraft(null)
           showToast(t('stageUpdated'))
         }
 
         const createStage = async e => {
           e?.preventDefault?.()
           if (!newStageName.trim() || busy) return
-          setBusy(true)
-          setError(null)
+          setBusy(true); setError(null)
           const res = await execOp({
             action: 'create_stage',
             name: newStageName.trim(),
@@ -1486,15 +1634,26 @@ window.__ModuleLoader__.load({
           showToast(t('stageCreated'))
         }
 
+        const resetProjectStages = async () => {
+          if (!scopeId || busy) return
+          setBusy(true); setError(null)
+          const res = await execOp({ action: 'reset_project_stages', projectId: scopeId })
+          setBusy(false)
+          if (!res.ok) { setError(res.message); return }
+          setConfirmResetStages(false)
+          setEditStageId(null)
+          showToast(t('stagesReset'))
+        }
+
         const createLabel = async e => {
           e?.preventDefault?.()
           if (!newLabelName.trim() || busy) return
-          setBusy(true)
-          setError(null)
+          setBusy(true); setError(null)
           const res = await execOp({
             action: 'create_label',
             name: newLabelName.trim(),
             color: newLabelColor,
+            ...(newLabelScope ? { projectId: newLabelScope } : {}),
           })
           setBusy(false)
           if (!res.ok) { setError(res.message); return }
@@ -1504,8 +1663,7 @@ window.__ModuleLoader__.load({
 
         const saveLabelDraft = async lbl => {
           if (!labelDraft?.name?.trim()) return
-          setBusy(true)
-          setError(null)
+          setBusy(true); setError(null)
           const res = await execOp({
             action: 'update_label',
             labelId: lbl.id,
@@ -1515,14 +1673,12 @@ window.__ModuleLoader__.load({
           })
           setBusy(false)
           if (!res.ok) { setError(res.message); return }
-          setEditLabelId(null)
-          setLabelDraft(null)
+          setEditLabelId(null); setLabelDraft(null)
           showToast(t('labelUpdated'))
         }
 
         const deleteLabel = async lbl => {
-          setBusy(true)
-          setError(null)
+          setBusy(true); setError(null)
           const res = await execOp({ action: 'delete_label', labelId: lbl.id })
           setBusy(false)
           if (!res.ok) { setError(res.message); return }
@@ -1530,14 +1686,52 @@ window.__ModuleLoader__.load({
           showToast(t('labelDeleted'))
         }
 
+        const saveProjDraft = async prj => {
+          if (!projDraft?.name?.trim()) return
+          setBusy(true); setError(null)
+          const res = await execOp({
+            action: 'update_project',
+            projectId: prj.id,
+            expectedVersion: prj.version,
+            name: projDraft.name.trim(),
+            key: projDraft.key.trim().toUpperCase(),
+            cwd: projDraft.cwd.trim() || null,
+            color: projDraft.color,
+          })
+          setBusy(false)
+          if (!res.ok) { setError(res.message); return }
+          setEditProjId(null); setProjDraft(null)
+          showToast(t('projectUpdated'))
+        }
+
+        const deleteProject = async prj => {
+          const count = taskCountByProject.get(prj.id) ?? 0
+          setBusy(true); setError(null)
+          const res = await execOp({
+            action: 'delete_project',
+            projectId: prj.id,
+            ...(count > 0 && migrateProjId ? { moveToProjectId: migrateProjId } : {}),
+          })
+          setBusy(false)
+          if (!res.ok) { setError(res.message); return }
+          setConfirmDelProjId(null)
+          showToast(t('projectDeleted'))
+        }
+
         const toggleAutoReview = async checked => {
-          setBusy(true)
-          setError(null)
+          setBusy(true); setError(null)
           const res = await execOp({ action: 'update_settings', autoMoveToReviewOnTurnEnd: checked })
           setBusy(false)
           if (!res.ok) { setError(res.message); return }
           showToast(t('settingsSaved'))
         }
+
+        const tabItems = [
+          { value: 'stages', label: t('tabStages'), id: 'tbp-mg-stages', panelId: 'tbp-mg-stages-p' },
+          { value: 'labels', label: t('tabLabels'), id: 'tbp-mg-labels', panelId: 'tbp-mg-labels-p' },
+          { value: 'projects', label: t('tabProjects'), id: 'tbp-mg-projects', panelId: 'tbp-mg-projects-p' },
+          { value: 'settings', label: t('tabSettings'), id: 'tbp-mg-settings', panelId: 'tbp-mg-settings-p' },
+        ]
 
         return h(React.Fragment, null,
           h(Modal, {
@@ -1547,32 +1741,42 @@ window.__ModuleLoader__.load({
             closeLabel: t('close'),
             footer: h(Button, { variant: 'outline', onClick: onClose }, t('done')),
           },
-          h('div', { className: 'tbp-manage-tabs', role: 'tablist' },
-            ['stages', 'labels', 'settings'].map(key => h('button', {
-              key,
-              type: 'button',
-              role: 'tab',
-              className: 'tbp-chip',
-              'aria-selected': tab === key,
-              'aria-pressed': tab === key,
-              onClick: () => { setTab(key); setError(null) },
-            }, t(`tab${key[0].toUpperCase()}${key.slice(1)}`)))),
+          h('div', { style: { marginBottom: 12 } },
+            SegmentedTabs ? h(SegmentedTabs, {
+              size: 'sm',
+              label: t('manageTitle'),
+              value: tab,
+              items: tabItems,
+              onChange: next => { setTab(next); setError(null) },
+            }) : null),
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert', style: { marginBottom: 10 } }, error) : null,
-          tab === 'stages' ? h('div', { className: 'tbp-form' },
+          tab === 'stages' ? h('div', { className: 'tbp-form', id: 'tbp-mg-stages-p' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-mg-scope' }, t('stageScope')),
               h('select', {
                 id: 'tbp-mg-scope',
-                className: 'tbp-select tbp-select-full',
+                className: 'tbp-select',
                 value: scopeId,
-                onChange: e => { setScopeId(e.target.value); setEditStageId(null) },
+                onChange: e => { setScopeId(e.target.value); setEditStageId(null); setConfirmResetStages(false) },
               },
-              h('option', { value: '' }, t('scopeGlobal')),
+              h('option', { value: '' }, t('scopeGlobalStages')),
               state.projects.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${p.key})`)))),
+            scopeId ? h('div', { className: 'tbp-banner', 'data-tone': inheritingGlobal ? undefined : 'warn' },
+              h('span', { style: { flex: 1 } }, inheritingGlobal ? t('scopeInheritedNote') : t('scopeCustomNote')),
+              !inheritingGlobal && !confirmResetStages ? h(Button, {
+                size: 'sm', variant: 'outline', disabled: busy,
+                onClick: () => setConfirmResetStages(true),
+              }, t('resetToGlobalStages')) : null) : null,
+            confirmResetStages ? h('div', { className: 'tbp-confirm-bar' },
+              h('span', null, t('resetStagesConfirm')),
+              h('div', { style: { display: 'flex', gap: 6 } },
+                h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmResetStages(false) }, t('cancel')),
+                h(Button, { size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy, onClick: () => void resetProjectStages() }, t('resetToGlobalStages')))) : null,
+            h('span', { style: { fontSize: 11.5, color: 'var(--tbp-t3)' } }, t('stageOrderHint')),
             h('div', { className: 'tbp-manage-list' },
               scopedStages.map(st => {
                 const count = taskCountByStage.get(st.id) ?? 0
-                const editing = editStageId === st.id && stageDraft
+                const editing = !inheritingGlobal && editStageId === st.id && stageDraft
                 const { same, idx } = sameCatNeighbors(st)
                 const peerCount = state.stages.filter(x => x.projectId === st.projectId).length
                 return h('div', { key: st.id, className: 'tbp-manage-row' },
@@ -1581,72 +1785,50 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'tbp-manage-name' }, st.name),
                     h(Tag, { tone: 'neutral' }, t(`cat_${st.category}`)),
                     h('span', { style: { fontSize: 11, color: 'var(--tbp-t3)', whiteSpace: 'nowrap' } }, tf('tasksCount', { n: count })),
-                    h('button', {
-                      type: 'button',
-                      className: 'tbp-icon-btn',
-                      'data-ghost': 'true',
-                      disabled: busy || idx <= 0,
-                      title: t('moveUp'),
-                      'aria-label': t('moveUp'),
-                      onClick: () => void reorderStage(st, -1),
-                    }, h(IconArrow, { dir: 'up', size: 12 })),
-                    h('button', {
-                      type: 'button',
-                      className: 'tbp-icon-btn',
-                      'data-ghost': 'true',
-                      disabled: busy || idx < 0 || idx >= same.length - 1,
-                      title: t('moveDown'),
-                      'aria-label': t('moveDown'),
-                      onClick: () => void reorderStage(st, 1),
-                    }, h(IconArrow, { dir: 'down', size: 12 })),
-                    h('button', {
-                      type: 'button',
-                      className: 'tbp-icon-btn',
-                      'data-ghost': 'true',
-                      title: t('edit'),
-                      'aria-label': t('edit'),
-                      onClick: () => {
-                        if (editing) { setEditStageId(null); setStageDraft(null) }
-                        else {
-                          setEditStageId(st.id)
-                          setStageDraft({ name: st.name, category: st.category, color: st.color, collapsedByDefault: Boolean(st.collapsedByDefault) })
-                        }
-                      },
-                    }, h(IconEdit, { size: 12 })),
-                    h('button', {
-                      type: 'button',
-                      className: 'tbp-icon-btn',
-                      'data-ghost': 'true',
-                      disabled: busy || peerCount <= 1,
-                      title: t('deleteStage'),
-                      'aria-label': t('deleteStage'),
-                      onClick: () => setDeleteStageTarget(st),
-                    }, h(IconTrash, { size: 12 }))),
+                    !inheritingGlobal ? h(React.Fragment, null,
+                      wrapTip(t('moveUp'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true',
+                        disabled: busy || idx <= 0, 'aria-label': t('moveUp'),
+                        onClick: () => void reorderStage(st, -1),
+                      }, h(IconChevronUpOutlineRegular, { size: 13 })), 'top'),
+                      wrapTip(t('moveDown'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true',
+                        disabled: busy || idx < 0 || idx >= same.length - 1, 'aria-label': t('moveDown'),
+                        onClick: () => void reorderStage(st, 1),
+                      }, h(IconChevronDownOutlineRegular, { size: 13 })), 'top'),
+                      wrapTip(t('edit'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('edit'),
+                        onClick: () => {
+                          if (editing) { setEditStageId(null); setStageDraft(null) }
+                          else {
+                            setEditStageId(st.id)
+                            setStageDraft({ name: st.name, category: st.category, color: st.color, collapsedByDefault: Boolean(st.collapsedByDefault) })
+                          }
+                        },
+                      }, h(IconEditOutlineRegular, { size: 13 })), 'top'),
+                      wrapTip(t('deleteStage'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true',
+                        disabled: busy || peerCount <= 1, 'aria-label': t('deleteStage'),
+                        onClick: () => setDeleteStageTarget(st),
+                      }, h(IconTrashOutlineRegular, { size: 13 })), 'top')) : h(Tag, { tone: 'outline' }, t('scopeGlobal'))),
                   editing ? h('div', { className: 'tbp-form', style: { paddingTop: 4 } },
                     h('div', { className: 'tbp-form-grid' },
                       h(Input, {
-                        value: stageDraft.name,
-                        'aria-label': t('stageName'),
+                        value: stageDraft.name, 'aria-label': t('stageName'),
                         onChange: e => setStageDraft(d => ({ ...d, name: e.target.value })),
                       }),
                       h('select', {
-                        className: 'tbp-select tbp-select-full',
-                        value: stageDraft.category,
-                        'aria-label': t('stageCategory'),
+                        className: 'tbp-select', value: stageDraft.category, 'aria-label': t('stageCategory'),
                         onChange: e => setStageDraft(d => ({ ...d, category: e.target.value })),
                       }, STAGE_CATEGORIES.map(c => h('option', { key: c, value: c }, t(`cat_${c}`))))),
                     h('div', { className: 'tbp-swatches' },
                       STAGE_COLORS.map(c => h('button', {
-                        key: c,
-                        type: 'button',
-                        className: 'tbp-swatch',
-                        style: { background: c },
-                        'aria-label': c,
-                        'aria-pressed': stageDraft.color === c,
+                        key: c, type: 'button', className: 'tbp-swatch', style: { background: c },
+                        'aria-label': c, 'aria-pressed': stageDraft.color === c,
                         onClick: () => setStageDraft(d => ({ ...d, color: c })),
                       }))),
                     h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
-                      h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 } },
+                      h('label', { className: 'tbp-switch-row' },
                         h(Switch, {
                           checked: stageDraft.collapsedByDefault,
                           onChange: val => setStageDraft(d => ({ ...d, collapsedByDefault: val })),
@@ -1660,37 +1842,25 @@ window.__ModuleLoader__.load({
             h('form', { className: 'tbp-form', onSubmit: createStage, style: { paddingTop: 8, borderTop: '.5px solid var(--tbp-b1)' } },
               h('div', { className: 'tbp-form-grid' },
                 h(Input, {
-                  value: newStageName,
-                  placeholder: t('stageName'),
-                  'aria-label': t('stageName'),
+                  value: newStageName, placeholder: t('stageName'), 'aria-label': t('stageName'),
                   onChange: e => setNewStageName(e.target.value),
                 }),
                 h('select', {
-                  className: 'tbp-select tbp-select-full',
-                  value: newStageCat,
-                  'aria-label': t('stageCategory'),
+                  className: 'tbp-select', value: newStageCat, 'aria-label': t('stageCategory'),
                   onChange: e => setNewStageCat(e.target.value),
                 }, STAGE_CATEGORIES.map(c => h('option', { key: c, value: c }, t(`cat_${c}`))))),
               h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
                 h('div', { className: 'tbp-swatches' },
                   STAGE_COLORS.map(c => h('button', {
-                    key: c,
-                    type: 'button',
-                    className: 'tbp-swatch',
-                    style: { background: c },
-                    'aria-label': c,
-                    'aria-pressed': newStageColor === c,
+                    key: c, type: 'button', className: 'tbp-swatch', style: { background: c },
+                    'aria-label': c, 'aria-pressed': newStageColor === c,
                     onClick: () => setNewStageColor(c),
                   }))),
-                h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 } },
-                  h(Switch, {
-                    checked: newStageCollapsed,
-                    onChange: setNewStageCollapsed,
-                    label: t('collapsedByDefault'),
-                  }),
+                h('label', { className: 'tbp-switch-row' },
+                  h(Switch, { checked: newStageCollapsed, onChange: setNewStageCollapsed, label: t('collapsedByDefault') }),
                   h('span', null, t('collapsedByDefault'))),
                 h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy || !newStageName.trim() }, t('addStageSubmit'))))) : null,
-          tab === 'labels' ? h('div', { className: 'tbp-form' },
+          tab === 'labels' ? h('div', { className: 'tbp-form', id: 'tbp-mg-labels-p' },
             state.labels.length === 0
               ? h('p', { style: { margin: '6px 0', fontSize: 12, color: 'var(--tbp-t3)' } }, t('noLabelsYet'))
               : h('div', { className: 'tbp-manage-list' },
@@ -1698,45 +1868,34 @@ window.__ModuleLoader__.load({
                   const editing = editLabelId === lbl.id && labelDraft
                   const confirming = confirmDelLabelId === lbl.id
                   const count = taskCountByLabel.get(lbl.id) ?? 0
+                  const scopeProj = lbl.projectId ? state.projects.find(p => p.id === lbl.projectId) : null
                   return h('div', { key: lbl.id, className: 'tbp-manage-row' },
                     h('div', { className: 'tbp-manage-row-top' },
                       h('span', { className: 'tbp-dot', style: { background: lbl.color, width: 9, height: 9 } }),
                       h('span', { className: 'tbp-manage-name' }, lbl.name),
+                      h(Tag, { tone: 'neutral' }, scopeProj ? scopeProj.key : t('scopeGlobal')),
                       h('span', { style: { fontSize: 11, color: 'var(--tbp-t3)', whiteSpace: 'nowrap' } }, tf('tasksCount', { n: count })),
-                      h('button', {
-                        type: 'button',
-                        className: 'tbp-icon-btn',
-                        'data-ghost': 'true',
-                        title: t('edit'),
-                        'aria-label': t('edit'),
+                      wrapTip(t('edit'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('edit'),
                         onClick: () => {
                           if (editing) { setEditLabelId(null); setLabelDraft(null) }
                           else { setEditLabelId(lbl.id); setLabelDraft({ name: lbl.name, color: lbl.color }); setConfirmDelLabelId(null) }
                         },
-                      }, h(IconEdit, { size: 12 })),
-                      h('button', {
-                        type: 'button',
-                        className: 'tbp-icon-btn',
-                        'data-ghost': 'true',
-                        title: t('delete'),
-                        'aria-label': t('delete'),
+                      }, h(IconEditOutlineRegular, { size: 13 })), 'top'),
+                      wrapTip(t('delete'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('delete'),
                         onClick: () => { setConfirmDelLabelId(confirming ? null : lbl.id); setEditLabelId(null) },
-                      }, h(IconTrash, { size: 12 }))),
+                      }, h(IconTrashOutlineRegular, { size: 13 })), 'top')),
                     editing ? h('div', { className: 'tbp-form' },
                       h(Input, {
-                        value: labelDraft.name,
-                        'aria-label': t('labelName'),
+                        value: labelDraft.name, 'aria-label': t('labelName'),
                         onChange: e => setLabelDraft(d => ({ ...d, name: e.target.value })),
                       }),
                       h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
                         h('div', { className: 'tbp-swatches' },
                           LABEL_COLORS.map(c => h('button', {
-                            key: c,
-                            type: 'button',
-                            className: 'tbp-swatch',
-                            style: { background: c },
-                            'aria-label': c,
-                            'aria-pressed': labelDraft.color === c,
+                            key: c, type: 'button', className: 'tbp-swatch', style: { background: c },
+                            'aria-label': c, 'aria-pressed': labelDraft.color === c,
                             onClick: () => setLabelDraft(d => ({ ...d, color: c })),
                           }))),
                         h('div', { style: { display: 'flex', gap: 6 } },
@@ -1749,26 +1908,90 @@ window.__ModuleLoader__.load({
                         h(Button, { size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy, onClick: () => void deleteLabel(lbl) }, t('delete')))) : null)
                 })),
             h('form', { className: 'tbp-form', onSubmit: createLabel, style: { paddingTop: 8, borderTop: '.5px solid var(--tbp-b1)' } },
-              h(Input, {
-                value: newLabelName,
-                placeholder: t('labelName'),
-                'aria-label': t('labelName'),
-                onChange: e => setNewLabelName(e.target.value),
-              }),
+              h('div', { className: 'tbp-form-grid' },
+                h(Input, {
+                  value: newLabelName, placeholder: t('labelName'), 'aria-label': t('labelName'),
+                  onChange: e => setNewLabelName(e.target.value),
+                }),
+                h('select', {
+                  className: 'tbp-select', value: newLabelScope, 'aria-label': t('labelScope'),
+                  onChange: e => setNewLabelScope(e.target.value),
+                },
+                h('option', { value: '' }, t('scopeGlobal')),
+                state.projects.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${p.key})`)))),
               h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
                 h('div', { className: 'tbp-swatches' },
                   LABEL_COLORS.map(c => h('button', {
-                    key: c,
-                    type: 'button',
-                    className: 'tbp-swatch',
-                    style: { background: c },
-                    'aria-label': c,
-                    'aria-pressed': newLabelColor === c,
+                    key: c, type: 'button', className: 'tbp-swatch', style: { background: c },
+                    'aria-label': c, 'aria-pressed': newLabelColor === c,
                     onClick: () => setNewLabelColor(c),
                   }))),
                 h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy || !newLabelName.trim() }, t('addLabelSubmit'))))) : null,
-          tab === 'settings' ? h('div', { className: 'tbp-form' },
-            h('div', { className: 'tbp-switch-card' },
+          tab === 'projects' ? h('div', { className: 'tbp-form', id: 'tbp-mg-projects-p' },
+            h('div', { className: 'tbp-manage-list' },
+              state.projects.map(prj => {
+                const editing = editProjId === prj.id && projDraft
+                const confirming = confirmDelProjId === prj.id
+                const count = taskCountByProject.get(prj.id) ?? 0
+                const otherProjects = state.projects.filter(p => p.id !== prj.id)
+                return h('div', { key: prj.id, className: 'tbp-manage-row' },
+                  h('div', { className: 'tbp-manage-row-top' },
+                    h('span', { className: 'tbp-dot', style: { background: prj.color, width: 9, height: 9 } }),
+                    h('span', { className: 'tbp-manage-name' }, prj.name),
+                    h(Tag, { tone: 'neutral' }, prj.key),
+                    h('span', { style: { fontSize: 11, color: 'var(--tbp-t3)', whiteSpace: 'nowrap' } }, tf('tasksCount', { n: count })),
+                    wrapTip(t('edit'), h('button', {
+                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('edit'),
+                      onClick: () => {
+                        if (editing) { setEditProjId(null); setProjDraft(null) }
+                        else {
+                          setEditProjId(prj.id)
+                          setProjDraft({ name: prj.name, key: prj.key, cwd: prj.cwd ?? '', color: prj.color })
+                          setConfirmDelProjId(null)
+                        }
+                      },
+                    }, h(IconEditOutlineRegular, { size: 13 })), 'top'),
+                    wrapTip(t('deleteProject'), h('button', {
+                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true',
+                      disabled: busy || state.projects.length <= 1, 'aria-label': t('deleteProject'),
+                      onClick: () => {
+                        if (confirming) setConfirmDelProjId(null)
+                        else {
+                          setConfirmDelProjId(prj.id)
+                          setMigrateProjId(otherProjects[0]?.id ?? '')
+                          setEditProjId(null)
+                        }
+                      },
+                    }, h(IconTrashOutlineRegular, { size: 13 })), 'top')),
+                  prj.cwd && !editing ? h('span', { style: { fontSize: 11, fontFamily: 'var(--tbp-mono)', color: 'var(--tbp-t3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, prj.cwd) : null,
+                  editing ? h('div', { className: 'tbp-form', style: { paddingTop: 4 } },
+                    h('div', { className: 'tbp-form-grid' },
+                      h(Input, { value: projDraft.name, placeholder: t('projectName'), 'aria-label': t('projectName'), onChange: e => setProjDraft(d => ({ ...d, name: e.target.value })) }),
+                      h(Input, { value: projDraft.key, placeholder: 'KEY', 'aria-label': t('projectKey'), onChange: e => setProjDraft(d => ({ ...d, key: e.target.value.toUpperCase() })) })),
+                    h(Input, { value: projDraft.cwd, placeholder: '~/work/repo', 'aria-label': t('projectCwd'), onChange: e => setProjDraft(d => ({ ...d, cwd: e.target.value })) }),
+                    h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
+                      h('div', { className: 'tbp-swatches' },
+                        LABEL_COLORS.map(c => h('button', {
+                          key: c, type: 'button', className: 'tbp-swatch', style: { background: c },
+                          'aria-label': c, 'aria-pressed': projDraft.color === c,
+                          onClick: () => setProjDraft(d => ({ ...d, color: c })),
+                        }))),
+                      h('div', { style: { display: 'flex', gap: 6 } },
+                        h(Button, { size: 'sm', variant: 'outline', onClick: () => { setEditProjId(null); setProjDraft(null) } }, t('cancel')),
+                        h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => void saveProjDraft(prj) }, t('save'))))) : null,
+                  confirming ? h('div', { className: 'tbp-confirm-bar' },
+                    h('div', { className: 'tbp-form', style: { flex: 1, gap: 6 } },
+                      h('strong', null, tf('deleteProjectConfirm', { name: prj.name })),
+                      count > 0 && otherProjects.length > 0 ? h('div', { className: 'tbp-field' },
+                        h('label', { style: { color: 'inherit' } }, t('migrateToProject')),
+                        h('select', { className: 'tbp-select', value: migrateProjId, onChange: e => setMigrateProjId(e.target.value) },
+                          otherProjects.map(op => h('option', { key: op.id, value: op.id }, `${op.name} (${op.key})`)))) : null),
+                    h('div', { style: { display: 'flex', gap: 6 } },
+                      h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelProjId(null) }, t('cancel')),
+                      h(Button, { size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy || (count > 0 && !migrateProjId), onClick: () => void deleteProject(prj) }, t('delete')))) : null)
+              }))) : null,
+          tab === 'settings' ? h('div', { className: 'tbp-form', id: 'tbp-mg-settings-p' },
+            h('label', { className: 'tbp-switch-card' },
               h('div', { className: 'tbp-switch-copy' },
                 h('strong', null, t('autoMoveToReviewLabel')),
                 h('span', null, t('autoMoveToReviewHint'))),
@@ -1786,7 +2009,7 @@ window.__ModuleLoader__.load({
           }) : null)
       }
 
-      function QuickPalette({ mode, task, state, onClose, onMutate, showToast }) {
+      function QuickPalette({ mode, task, state, tasksById, onClose, onMutate, showToast }) {
         const [query, setQuery] = React.useState('')
         const [activeIdx, setActiveIdx] = React.useState(0)
         const inputRef = React.useRef(null)
@@ -1828,6 +2051,37 @@ window.__ModuleLoader__.load({
                 },
               }))
           }
+          if (mode === 'parent') {
+            const proj = state.projects.find(p => p.id === task.projectId)
+            const out = [{
+              key: '__none__',
+              label: t('noParent'),
+              active: !task.parentTaskId,
+              icon: h(IconCloseOutlineRegular, { size: 12 }),
+              run: async () => {
+                await onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, parentTaskId: null })
+                onClose()
+              },
+            }]
+            const cands = state.tasks
+              .filter(tk => tk.id !== task.id && tk.projectId === task.projectId && !isDescendant(tasksById, tk.id, task.id))
+              .toSorted((a, b) => b.updatedAt - a.updatedAt)
+            for (const c of cands) {
+              const ident = `${proj?.key ?? 'TASK'}-${c.number}`
+              if (q && !ident.toLowerCase().includes(q) && !c.title.toLowerCase().includes(q)) continue
+              out.push({
+                key: c.id,
+                label: `${ident} · ${c.title}`,
+                active: c.id === task.parentTaskId,
+                icon: h(IconChecklistOutlineRegular, { size: 12 }),
+                run: async () => {
+                  await onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, parentTaskId: c.id })
+                  onClose()
+                },
+              })
+            }
+            return out.slice(0, 40)
+          }
           const matched = availLabels
             .filter(l => !q || l.name.toLowerCase().includes(q))
             .map(l => {
@@ -1837,7 +2091,7 @@ window.__ModuleLoader__.load({
                 label: l.name,
                 active: has,
                 icon: h('span', { className: 'tbp-dot', style: { background: l.color } }),
-                tail: has ? h(IconCheck, { size: 11 }) : null,
+                tail: has ? h(IconChecklistOutlineRegular, { size: 12 }) : null,
                 run: async () => {
                   const nextIds = has ? task.labelIds.filter(id => id !== l.id) : [...task.labelIds, l.id]
                   await onMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, labelIds: nextIds })
@@ -1849,7 +2103,7 @@ window.__ModuleLoader__.load({
             matched.push({
               key: '__create__',
               label: tf('paletteCreateLabel', { name: query.trim() }),
-              icon: h(IconPlus, { size: 12 }),
+              icon: h(IconPlusOutlineRegular, { size: 12 }),
               run: async () => {
                 const ok = await onMutate({
                   action: 'update_task',
@@ -1866,13 +2120,14 @@ window.__ModuleLoader__.load({
             })
           }
           return matched
-        }, [mode, projectStages, availLabels, q, query, task, onMutate, onClose, showToast])
+        }, [mode, projectStages, availLabels, q, query, task, state, tasksById, onMutate, onClose, showToast])
 
         React.useEffect(() => {
           setActiveIdx(0)
         }, [q, mode])
 
         const onKeyDown = e => {
+          if (isComposingEvent(e)) return
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); return }
           if (e.key === 'ArrowDown') {
             e.preventDefault()
@@ -1894,13 +2149,14 @@ window.__ModuleLoader__.load({
           h('div', {
             className: 'tbp-palette',
             role: 'dialog',
+            'aria-modal': 'true',
             'aria-label': t(`palette_${mode}`),
             onClick: e => e.stopPropagation(),
             onKeyDown,
           },
           h('div', { className: 'tbp-palette-head' },
             h('span', null, `${t(`palette_${mode}`)} · ${task.title.slice(0, 32)}`),
-            h('button', { type: 'button', className: 'tbp-icon-btn', 'data-ghost': 'true', 'aria-label': t('close'), onClick: onClose }, h(IconClose, { size: 12 }))),
+            h('button', { type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('close'), onClick: onClose }, h(IconCloseOutlineRegular, { size: 13 }))),
           h(Input, {
             ref: inputRef,
             value: query,
@@ -1928,11 +2184,11 @@ window.__ModuleLoader__.load({
         task,
         state,
         runtime,
-        capabilities,
         tasksById,
         onClose,
         onSelectTask,
-        onStartSession,
+        onOpenStartChat,
+        onOpenParentPalette,
         onOpenSession,
         showToast,
       }) {
@@ -1951,42 +2207,65 @@ window.__ModuleLoader__.load({
         )
         const subtasksDone = subtasks.filter(s => stageById.get(s.statusId)?.category === 'completed').length
 
-        const parentCandidates = React.useMemo(
-          () => state.tasks
-            .filter(tk => tk.id !== task.id && !isDescendant(tasksById, tk.id, task.id))
-            .toSorted((a, b) => b.updatedAt - a.updatedAt),
-          [state.tasks, task.id, tasksById],
-        )
-
         const [title, setTitle] = React.useState(task.title)
         const [desc, setDesc] = React.useState(task.description)
+        const [editingDesc, setEditingDesc] = React.useState(!task.description)
         const [conflict, setConflict] = React.useState(false)
+        const [externalNotice, setExternalNotice] = React.useState(false)
         const [confirmDelete, setConfirmDelete] = React.useState(false)
+        const [cascadeDelete, setCascadeDelete] = React.useState(false)
+        const [pendingProjectId, setPendingProjectId] = React.useState(null)
         const [newLabelText, setNewLabelText] = React.useState('')
         const [newSubtaskText, setNewSubtaskText] = React.useState('')
         const [noteText, setNoteText] = React.useState('')
-        const [useWorktree, setUseWorktree] = React.useState(false)
+        const [editNoteId, setEditNoteId] = React.useState(null)
+        const [editNoteText, setEditNoteText] = React.useState('')
+        const [confirmDelNoteId, setConfirmDelNoteId] = React.useState(null)
+        const [linkChatOpen, setLinkChatOpen] = React.useState(false)
         const [busy, setBusy] = React.useState(false)
-        const [chatBusy, setChatBusy] = React.useState(false)
 
         const lastTaskIdRef = React.useRef(task.id)
         const lastVersionRef = React.useRef(task.version)
+        const titleRef = React.useRef(title)
+        const descRef = React.useRef(desc)
+        const baseTitleRef = React.useRef(task.title)
+        const baseDescRef = React.useRef(task.description)
+        const savingDescRef = React.useRef(false)
+        titleRef.current = title
+        descRef.current = desc
 
         React.useEffect(() => {
           if (lastTaskIdRef.current !== task.id) {
             lastTaskIdRef.current = task.id
             lastVersionRef.current = task.version
+            baseTitleRef.current = task.title
+            baseDescRef.current = task.description
             setTitle(task.title)
             setDesc(task.description)
+            setEditingDesc(!task.description)
             setConflict(false)
+            setExternalNotice(false)
             setConfirmDelete(false)
+            setCascadeDelete(false)
+            setPendingProjectId(null)
             setNewLabelText('')
             setNewSubtaskText('')
             setNoteText('')
+            setEditNoteId(null)
+            setConfirmDelNoteId(null)
           } else if (lastVersionRef.current !== task.version) {
+            const titleWasDirty = titleRef.current !== baseTitleRef.current
+            const descWasDirty = descRef.current !== baseDescRef.current
             lastVersionRef.current = task.version
-            setTitle(task.title)
-            setDesc(task.description)
+            baseTitleRef.current = task.title
+            baseDescRef.current = task.description
+            if (!titleWasDirty) setTitle(task.title)
+            if (!descWasDirty) setDesc(task.description)
+            if ((titleWasDirty && titleRef.current !== task.title) || (descWasDirty && descRef.current !== task.description)) {
+              setExternalNotice(true)
+            } else {
+              setExternalNotice(false)
+            }
             setConflict(false)
           }
         }, [task.id, task.version, task.title, task.description])
@@ -2009,24 +2288,48 @@ window.__ModuleLoader__.load({
           const trimmed = title.trim()
           if (!trimmed) { setTitle(task.title); return }
           if (trimmed === task.title) return
-          await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, title: trimmed })
+          const ok = await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, title: trimmed })
+          if (ok) baseTitleRef.current = trimmed
         }
 
-        const saveDesc = async () => {
-          if (desc === task.description) return
-          await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, description: desc }, t('saved'))
+        const saveDesc = async (closeEditor = false) => {
+          if (savingDescRef.current) return
+          if (desc === task.description) {
+            if (closeEditor && desc) setEditingDesc(false)
+            return
+          }
+          savingDescRef.current = true
+          try {
+            const ok = await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, description: desc }, t('saved'))
+            if (ok) {
+              baseDescRef.current = desc
+              setExternalNotice(false)
+              if (closeEditor && desc) setEditingDesc(false)
+            }
+          } finally {
+            savingDescRef.current = false
+          }
         }
 
         const handleReload = async () => {
           setBusy(true)
           try { await store.refresh?.({ force: true }) } catch {}
           setBusy(false)
+          const fresh = store.getSnapshot().state?.tasks?.find(tk => tk.id === task.id)
+          if (fresh) {
+            baseTitleRef.current = fresh.title
+            baseDescRef.current = fresh.description
+            setTitle(fresh.title)
+            setDesc(fresh.description)
+          }
           setConflict(false)
+          setExternalNotice(false)
         }
 
         const copyIdentifier = async () => {
           try {
-            await navigator.clipboard.writeText(identifier)
+            if (typeof writeClipboard === 'function') await writeClipboard(identifier)
+            else await navigator.clipboard.writeText(identifier)
             showToast(tf('copiedId', { id: identifier }))
           } catch {
             showToast(t('opFailed'), 'error')
@@ -2034,7 +2337,7 @@ window.__ModuleLoader__.load({
         }
 
         const handleDelete = async () => {
-          const ok = await mutate({ action: 'delete_task', taskId: task.id, expectedVersion: task.version })
+          const ok = await mutate({ action: 'delete_task', taskId: task.id, expectedVersion: task.version, cascade: cascadeDelete })
           if (ok) {
             showToast(t('taskDeleted'))
             onClose()
@@ -2042,17 +2345,16 @@ window.__ModuleLoader__.load({
         }
 
         const toggleLabel = async id => {
+          if (busy) return
           const nextIds = task.labelIds.includes(id)
             ? task.labelIds.filter(x => x !== id)
             : [...task.labelIds, id]
           await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, labelIds: nextIds })
         }
 
-        const addInlineLabel = async e => {
-          if (e.key !== 'Enter') return
-          e.preventDefault()
+        const addInlineLabel = async () => {
           const name = newLabelText.trim()
-          if (!name) return
+          if (!name || busy) return
           const ok = await mutate({
             action: 'update_task',
             taskId: task.id,
@@ -2063,16 +2365,15 @@ window.__ModuleLoader__.load({
           if (ok) setNewLabelText('')
         }
 
-        const addSubtask = async e => {
-          if (e.key !== 'Enter') return
-          e.preventDefault()
+        const addSubtask = async () => {
           const text = newSubtaskText.trim()
-          if (!text) return
+          if (!text || busy) return
           const ok = await mutate({ action: 'add_subtask', parentTaskId: task.id, title: text })
           if (ok) setNewSubtaskText('')
         }
 
         const toggleSubtask = async sub => {
+          if (busy) return
           const subStages = stagesForProject(state, sub.projectId)
           const curStage = stageById.get(sub.statusId)
           const isDone = curStage?.category === 'completed'
@@ -2085,22 +2386,23 @@ window.__ModuleLoader__.load({
 
         const addNote = async () => {
           const body = noteText.trim()
-          if (!body) return
+          if (!body || busy) return
           const ok = await mutate({ action: 'add_note', taskId: task.id, body })
           if (ok) setNoteText('')
         }
 
-        const triggerChat = async kickoff => {
-          if (chatBusy) return
-          setChatBusy(true)
-          try {
-            await onStartSession(task, { kickoff, worktree: Boolean(capabilities?.worktrees && useWorktree) })
-          } finally {
-            setChatBusy(false)
-          }
+        const saveEditNote = async noteId => {
+          const body = editNoteText.trim()
+          if (!body || busy) return
+          const ok = await mutate({ action: 'update_note', taskId: task.id, noteId, body }, t('noteUpdated'))
+          if (ok) { setEditNoteId(null); setEditNoteText('') }
         }
 
+        const recentSessions = linkChatOpen && typeof listRecentSessions === 'function'
+          ? listRecentSessions().filter(s => !task.sessionIds.includes(s.id))
+          : []
         const descDirty = desc !== task.description
+        const pendingProject = pendingProjectId ? state.projects.find(p => p.id === pendingProjectId) : null
 
         return h('aside', { className: 'tbp-drawer', 'aria-label': identifier },
           h('div', { className: 'tbp-drawer-head' },
@@ -2113,95 +2415,120 @@ window.__ModuleLoader__.load({
                 h('button', {
                   type: 'button',
                   className: 'tbp-crumb-btn',
-                  title: parentTask.title,
                   onClick: () => onSelectTask(parentTask.id),
                 }, parentTask.title),
                 h('span', { 'aria-hidden': true }, '›')) : null,
               h('span', { style: { fontFamily: 'var(--tbp-mono)', color: 'var(--tbp-t1)', fontWeight: 500 } }, identifier)),
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 4, flex: 'none' } },
-              h('button', {
-                type: 'button',
-                className: 'tbp-icon-btn',
-                'data-ghost': 'true',
-                title: t('copyId'),
-                'aria-label': t('copyId'),
+              wrapTip(t('copyId'), h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('copyId'),
                 onClick: () => void copyIdentifier(),
-              }, h(IconCopy, { size: 13 })),
-              h('button', {
-                type: 'button',
-                className: 'tbp-icon-btn',
-                'data-ghost': 'true',
-                title: t('deleteTask'),
-                'aria-label': t('deleteTask'),
+              }, h(IconCopyOutlineRegular, { size: 14 }))),
+              wrapTip(t('deleteTask'), h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('deleteTask'),
                 onClick: () => setConfirmDelete(v => !v),
-              }, h(IconTrash, { size: 13 })),
-              h('button', {
-                type: 'button',
-                className: 'tbp-icon-btn',
-                'data-ghost': 'true',
-                title: t('close'),
-                'aria-label': t('close'),
+              }, h(IconTrashOutlineRegular, { size: 14 }))),
+              wrapTip(t('close'), h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('close'),
                 onClick: onClose,
-              }, h(IconClose, { size: 13 })))),
+              }, h(IconCloseOutlineRegular, { size: 14 }))))),
           h('div', { className: 'tbp-drawer-body' },
             confirmDelete ? h('div', { className: 'tbp-confirm-bar', role: 'alert' },
-              h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
+              h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: 1 } },
                 h('strong', null, tf('deleteTaskConfirm', { id: identifier })),
-                subtasks.length > 0 ? h('span', { style: { fontSize: 11 } }, t('deleteTaskSubtasksHint')) : null),
+                subtasks.length > 0 ? h(React.Fragment, null,
+                  h('span', { style: { fontSize: 11 } }, t('deleteTaskSubtasksHint')),
+                  Checkbox
+                    ? h(Checkbox, { checked: cascadeDelete, onChange: setCascadeDelete, label: tf('deleteTaskCascade', { n: subtasks.length }) })
+                    : null) : null),
               h('div', { style: { display: 'flex', gap: 6 } },
                 h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelete(false) }, t('cancel')),
                 h(Button, { size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy, onClick: () => void handleDelete() }, t('delete')))) : null,
-            conflict ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
-              h(IconAlert, { size: 14 }),
-              h('span', { style: { flex: 1 } }, t('conflictBanner')),
+            (conflict || externalNotice) ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
+              h(IconWarningTriangleOutlineRegular, { size: 15 }),
+              h('span', { style: { flex: 1 } }, t(conflict ? 'conflictBanner' : 'draftNotice')),
               h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => void handleReload() }, t('reload'))) : null,
+            pendingProject ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
+              h('span', { style: { flex: 1 } }, tf('projectChangeWarn', { project: pendingProject.name })),
+              h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => setPendingProjectId(null) }, t('cancel')),
+              h(Button, {
+                size: 'sm', variant: 'primary', disabled: busy,
+                onClick: async () => {
+                  const targetPid = pendingProjectId
+                  setPendingProjectId(null)
+                  await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, projectId: targetPid }, t('saved'))
+                },
+              }, t('confirmMoveProject'))) : null,
             h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
               h('input', {
                 type: 'text',
                 className: 'tbp-title-input',
                 value: title,
+                disabled: busy,
                 placeholder: t('titlePlaceholder'),
                 'aria-label': t('titlePlaceholder'),
                 onChange: e => setTitle(e.target.value),
                 onBlur: () => void saveTitle(),
-                onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } },
+                onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); e.currentTarget.blur() } },
               }),
-              h('textarea', {
-                className: 'tbp-desc',
-                value: desc,
-                placeholder: t('descPlaceholder'),
-                'aria-label': t('descLabel'),
-                onChange: e => setDesc(e.target.value),
-                onBlur: () => void saveDesc(),
-                onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void saveDesc() } },
-              }),
-              descDirty ? h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 } },
-                h('span', { style: { fontSize: 11, color: 'var(--tbp-t3)' } }, t('unsavedChanges')),
-                h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => void saveDesc() }, t('save'))) : null),
+              editingDesc ? h(React.Fragment, null,
+                h('textarea', {
+                  className: 'tbp-desc',
+                  value: desc,
+                  disabled: busy,
+                  placeholder: t('descPlaceholder'),
+                  'aria-label': t('descLabel'),
+                  onChange: e => setDesc(e.target.value),
+                  onBlur: () => void saveDesc(true),
+                  onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void saveDesc(true) } },
+                }),
+                h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 } },
+                  descDirty ? h('span', { style: { fontSize: 11, color: 'var(--tbp-t3)' } }, t('unsavedChanges')) : null,
+                  desc ? h(Button, {
+                    size: 'sm', variant: 'ghost', disabled: busy,
+                    onMouseDown: e => e.preventDefault(),
+                    onClick: () => void saveDesc(true),
+                  }, t('preview')) : null,
+                  descDirty ? h(Button, {
+                    size: 'sm', variant: 'primary', disabled: busy,
+                    onMouseDown: e => e.preventDefault(),
+                    onClick: () => void saveDesc(true),
+                  }, t('save')) : null))
+                : h('div', { className: 'tbp-md-box', onClick: () => setEditingDesc(true) },
+                  desc
+                    ? (MarkdownText ? h(MarkdownText, { text: desc, variant: 'compact' }) : h('p', { className: 'tbp-note-body' }, desc))
+                    : h('span', { className: 'tbp-md-empty' }, t('descEmpty')))),
             h('div', { className: 'tbp-props' },
               h('div', { className: 'tbp-prop' },
                 h('label', { className: 'tbp-prop-label', htmlFor: 'tbp-d-stage' }, t('propStage')),
                 h('select', {
                   id: 'tbp-d-stage',
-                  className: 'tbp-select tbp-select-full',
+                  className: 'tbp-select',
                   value: task.statusId,
+                  disabled: busy,
                   onChange: e => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: e.target.value }),
                 }, projectStages.map(s => h('option', { key: s.id, value: s.id }, s.name)))),
               h('div', { className: 'tbp-prop' },
                 h('label', { className: 'tbp-prop-label', htmlFor: 'tbp-d-prio' }, t('propPriority')),
                 h('select', {
                   id: 'tbp-d-prio',
-                  className: 'tbp-select tbp-select-full',
+                  className: 'tbp-select',
                   value: task.priority,
+                  disabled: busy,
                   onChange: e => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, priority: e.target.value }),
                 }, PRIORITY_ORDER.map(p => h('option', { key: p, value: p }, t(`prio_${p}`))))),
               h('div', { className: 'tbp-prop' },
                 h('label', { className: 'tbp-prop-label', htmlFor: 'tbp-d-proj' }, t('propProject')),
                 h('select', {
                   id: 'tbp-d-proj',
-                  className: 'tbp-select tbp-select-full',
-                  value: task.projectId,
-                  onChange: e => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, projectId: e.target.value }),
+                  className: 'tbp-select',
+                  value: pendingProjectId ?? task.projectId,
+                  disabled: busy,
+                  onChange: e => {
+                    const nextPid = e.target.value
+                    if (nextPid !== task.projectId) setPendingProjectId(nextPid)
+                    else setPendingProjectId(null)
+                  },
                 }, state.projects.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${p.key})`)))),
               h('div', { className: 'tbp-prop' },
                 h('label', { className: 'tbp-prop-label', htmlFor: 'tbp-d-due' }, t('propDue')),
@@ -2211,30 +2538,24 @@ window.__ModuleLoader__.load({
                     type: 'date',
                     className: 'tbp-date-input',
                     value: task.dueAt ?? '',
+                    disabled: busy,
                     onChange: e => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, dueAt: e.target.value || null }),
                   }),
-                  task.dueAt ? h('button', {
-                    type: 'button',
-                    className: 'tbp-icon-btn',
-                    'data-ghost': 'true',
-                    title: t('clearDue'),
-                    'aria-label': t('clearDue'),
+                  task.dueAt ? wrapTip(t('clearDue'), h('button', {
+                    type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('clearDue'),
                     onClick: () => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, dueAt: null }),
-                  }, h(IconClose, { size: 11 })) : null)),
+                  }, h(IconCloseOutlineRegular, { size: 12 }))) : null)),
               h('div', { className: 'tbp-prop tbp-prop-span' },
-                h('label', { className: 'tbp-prop-label', htmlFor: 'tbp-d-parent' }, t('propParent')),
+                h('span', { className: 'tbp-prop-label' }, t('propParent')),
                 h('div', { className: 'tbp-due-row' },
-                  h('select', {
-                    id: 'tbp-d-parent',
-                    className: 'tbp-select tbp-select-full',
-                    value: task.parentTaskId ?? '',
-                    onChange: e => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, parentTaskId: e.target.value || null }),
+                  h('button', {
+                    type: 'button', className: 'tbp-btn', style: { flex: 1, justifyContent: 'space-between', overflow: 'hidden' },
+                    disabled: busy,
+                    onClick: () => onOpenParentPalette(task.id),
                   },
-                  h('option', { value: '' }, t('noParent')),
-                  parentCandidates.map(cand => {
-                    const cp = state.projects.find(p => p.id === cand.projectId)
-                    return h('option', { key: cand.id, value: cand.id }, `${cp?.key ?? 'TASK'}-${cand.number} · ${cand.title}`)
-                  })),
+                  h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                    parentTask ? `${project?.key ?? 'TASK'}-${parentTask.number} · ${parentTask.title}` : t('noParent')),
+                  h(IconChevronDownOutlineRegular, { size: 12 })),
                   parentTask ? h(Button, { size: 'sm', variant: 'outline', onClick: () => onSelectTask(parentTask.id) }, t('openParent')) : null)),
               h('div', { className: 'tbp-prop tbp-prop-span' },
                 h('span', { className: 'tbp-prop-label' }, t('propLabels')),
@@ -2245,27 +2566,51 @@ window.__ModuleLoader__.load({
                       type: 'button',
                       className: 'tbp-label-toggle',
                       style: { '--lbl-c': lbl.color },
+                      disabled: busy,
                       'aria-pressed': task.labelIds.includes(lbl.id),
                       onClick: () => void toggleLabel(lbl.id),
                     }, h('span', { className: 'tbp-label-dot' }), lbl.name))) : null,
-                  h(Input, {
-                    value: newLabelText,
-                    placeholder: t('addLabelPlaceholder'),
-                    'aria-label': t('addLabelPlaceholder'),
-                    onChange: e => setNewLabelText(e.target.value),
-                    onKeyDown: e => void addInlineLabel(e),
-                  })))),
+                  h('div', { className: 'tbp-inline-add' },
+                    h(Input, {
+                      value: newLabelText,
+                      disabled: busy,
+                      placeholder: t('addLabelPlaceholder'),
+                      'aria-label': t('addLabelPlaceholder'),
+                      onChange: e => setNewLabelText(e.target.value),
+                      onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void addInlineLabel() } },
+                    }),
+                    h(Button, { size: 'sm', variant: 'outline', disabled: busy || !newLabelText.trim(), onClick: () => void addInlineLabel() }, t('addLabelBtn')))))),
             h('section', { className: 'tbp-section' },
               h('div', { className: 'tbp-sec-head' },
-                h('h3', { className: 'tbp-sec-title' }, h(IconChat, { size: 13 }), t('sectionChats'),
+                h('h3', { className: 'tbp-sec-title' }, h(IconNewChatOutlineRegular, { size: 14 }), t('sectionChats'),
                   task.sessionIds.length > 0 ? h(Tag, { tone: 'neutral' }, task.sessionIds.length) : null)),
               h('div', { className: 'tbp-chat-actions' },
-                h(Button, { size: 'sm', variant: 'primary', disabled: chatBusy, onClick: () => void triggerChat(true) }, t('startChatBrief')),
-                h(Button, { size: 'sm', variant: 'outline', disabled: chatBusy, onClick: () => void triggerChat(false) }, t('openBlankChat'))),
-              capabilities?.worktrees ? h('div', { className: 'tbp-worktree-row' },
-                h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--tbp-t2)' } },
-                  h(IconBranch, { size: 13 }), t('newGitWorktree')),
-                h(Switch, { checked: useWorktree, onChange: setUseWorktree, label: t('newGitWorktree') })) : null,
+                h(Button, {
+                  size: 'sm', variant: 'primary', disabled: busy,
+                  icon: h(IconPlayOutlineRegular, { size: 13 }),
+                  onClick: () => onOpenStartChat(task),
+                }, t('startChatBrief')),
+                h(Menu, {
+                  open: linkChatOpen,
+                  onClose: () => setLinkChatOpen(false),
+                  portal: true,
+                  dense: true,
+                  align: 'start',
+                  anchor: h(Button, {
+                    size: 'sm', variant: 'outline', disabled: busy,
+                    icon: h(IconLinkOutlineRegular, { size: 13 }),
+                    onClick: () => setLinkChatOpen(v => !v),
+                  }, t('linkExistingChat')),
+                  items: recentSessions.length > 0
+                    ? recentSessions.slice(0, 20).map(s => ({ id: s.id, label: s.title || s.id }))
+                    : [{ id: '__empty__', label: t('noAvailableChats'), disabled: true }],
+                  onSelect: id => {
+                    setLinkChatOpen(false)
+                    if (id !== '__empty__') {
+                      void mutate({ action: 'link_session', taskId: task.id, sessionId: id, setActive: true }, t('sessionLinked'))
+                    }
+                  },
+                })),
               task.sessionIds.length === 0
                 ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--tbp-t3)' } }, t('noChats'))
                 : h('div', { className: 'tbp-sess-list' },
@@ -2274,27 +2619,28 @@ window.__ModuleLoader__.load({
                     const dotState = rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'ongoing' : rt.state === 'ready' ? 'done' : 'idle'
                     const rtLabel = rt.state === 'needs_attention' && rt.reason ? t(`reason_${rt.reason}`) : t(`rt_${rt.state}`)
                     const sTitle = sessionTitleOf(sid)
+                    const isPrimary = sid === task.primarySessionId
                     return h('div', { key: sid, className: 'tbp-sess-row' },
-                      h(StateDot, { state: dotState, size: 7 }),
-                      h('span', { className: 'tbp-sess-id', 'data-mono': sTitle ? undefined : 'true', title: sid }, sTitle ?? sid),
+                      h(StateDot, { state: dotState, size: rt.state === 'running' ? 12 : 8 }),
+                      h('span', { className: 'tbp-sess-id', 'data-mono': sTitle ? undefined : 'true', title: sTitle || sid }, sTitle ?? sid),
                       h(Tag, {
                         tone: rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'info' : rt.state === 'ready' ? 'success' : 'neutral',
-                        title: rt.detail ?? undefined,
                       }, rtLabel),
-                      sid === task.primarySessionId ? h(Tag, { tone: 'outline' }, t('primarySession')) : null,
+                      isPrimary
+                        ? h(Tag, { tone: 'outline' }, t('primarySession'))
+                        : (task.sessionIds.length > 1 ? h(Button, {
+                            size: 'sm', variant: 'ghost', disabled: busy,
+                            onClick: () => void mutate({ action: 'link_session', taskId: task.id, sessionId: sid, makePrimary: true, setActive: false }),
+                          }, t('setPrimary')) : null),
                       h(Button, { size: 'sm', variant: 'outline', onClick: () => onOpenSession(sid) }, t('open')),
-                      h('button', {
-                        type: 'button',
-                        className: 'tbp-icon-btn',
-                        'data-ghost': 'true',
-                        title: t('unlink'),
-                        'aria-label': t('unlink'),
+                      wrapTip(t('unlink'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('unlink'),
                         onClick: () => void mutate({ action: 'unlink_session', taskId: task.id, sessionId: sid }, t('sessionUnlinked')),
-                      }, h(IconUnlink, { size: 12 })))
+                      }, h(IconCloseOutlineRegular, { size: 13 })), 'top'))
                   }))),
             h('section', { className: 'tbp-section' },
               h('div', { className: 'tbp-sec-head' },
-                h('h3', { className: 'tbp-sec-title' }, h(IconSubtasks, { size: 13 }), t('sectionSubtasks'),
+                h('h3', { className: 'tbp-sec-title' }, h(IconChecklistOutlineRegular, { size: 14 }), t('sectionSubtasks'),
                   subtasks.length > 0 ? h(Tag, { tone: subtasksDone === subtasks.length ? 'success' : 'neutral' }, `${subtasksDone}/${subtasks.length}`) : null)),
               subtasks.length > 0 ? h('div', { className: 'tbp-progress' },
                 h('div', { className: 'tbp-progress-fill', style: { width: `${Math.round((subtasksDone / subtasks.length) * 100)}%` } })) : null,
@@ -2305,14 +2651,9 @@ window.__ModuleLoader__.load({
                   const subProj = state.projects.find(p => p.id === sub.projectId)
                   const subRt = getTaskRuntime(sub, runtime)
                   return h('div', { key: sub.id, className: 'tbp-sub-row' },
-                    h('button', {
-                      type: 'button',
-                      role: 'checkbox',
-                      'aria-checked': done,
-                      'aria-label': t('toggleSubtask'),
-                      className: 'tbp-sub-check',
-                      onClick: () => void toggleSubtask(sub),
-                    }, done ? h(IconCheck, { size: 10 }) : null),
+                    Checkbox
+                      ? h(Checkbox, { checked: done, disabled: busy, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => void toggleSubtask(sub) })
+                      : h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => void toggleSubtask(sub) }),
                     h('span', { className: 'tbp-card-id' }, `${subProj?.key ?? 'TASK'}-${sub.number}`),
                     h('button', {
                       type: 'button',
@@ -2321,49 +2662,78 @@ window.__ModuleLoader__.load({
                     }, sub.title),
                     h(RuntimeBadge, { rt: subRt }))
                 })) : null,
-              h(Input, {
-                value: newSubtaskText,
-                placeholder: t('addSubtaskPlaceholder'),
-                'aria-label': t('addSubtaskPlaceholder'),
-                onChange: e => setNewSubtaskText(e.target.value),
-                onKeyDown: e => void addSubtask(e),
-              })),
+              h('div', { className: 'tbp-inline-add' },
+                h(Input, {
+                  value: newSubtaskText,
+                  disabled: busy,
+                  placeholder: t('addSubtaskPlaceholder'),
+                  'aria-label': t('addSubtaskPlaceholder'),
+                  onChange: e => setNewSubtaskText(e.target.value),
+                  onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void addSubtask() } },
+                }),
+                h(Button, { size: 'sm', variant: 'outline', disabled: busy || !newSubtaskText.trim(), onClick: () => void addSubtask() }, t('addSubtaskBtn')))),
             h('section', { className: 'tbp-section' },
               h('div', { className: 'tbp-sec-head' },
-                h('h3', { className: 'tbp-sec-title' }, h(IconNote, { size: 13 }), t('sectionNotes'),
+                h('h3', { className: 'tbp-sec-title' }, h(IconListPenOutlineRegular, { size: 14 }), t('sectionNotes'),
                   task.notes.length > 0 ? h(Tag, { tone: 'neutral' }, task.notes.length) : null)),
               task.notes.length === 0
                 ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--tbp-t3)' } }, t('noNotes'))
                 : h('div', { className: 'tbp-notes-list' },
-                  task.notes.map(note => h('div', { key: note.id, className: 'tbp-note-card' },
-                    h('div', { className: 'tbp-note-head' },
-                      h(Tag, { tone: note.author === 'agent' ? 'info' : 'neutral' }, t(note.author === 'agent' ? 'authorAgent' : 'authorUser')),
-                      h('span', null, formatAgo(note.createdAt)),
-                      note.sessionId ? h('button', {
-                        type: 'button',
-                        className: 'tbp-crumb-btn',
-                        style: { marginLeft: 4 },
-                        onClick: () => onOpenSession(note.sessionId),
-                      }, t('openSourceChat')) : null,
-                      h('button', {
-                        type: 'button',
-                        className: 'tbp-icon-btn',
-                        'data-ghost': 'true',
-                        style: { marginLeft: 'auto' },
-                        title: t('deleteNote'),
-                        'aria-label': t('deleteNote'),
-                        onClick: () => void mutate({ action: 'delete_note', taskId: task.id, noteId: note.id }),
-                      }, h(IconTrash, { size: 11 }))),
-                    h('p', { className: 'tbp-note-body' }, note.body)))),
+                  task.notes.map(note => {
+                    const isEditing = editNoteId === note.id
+                    const isConfirmDel = confirmDelNoteId === note.id
+                    return h('div', { key: note.id, className: 'tbp-note-card' },
+                      h('div', { className: 'tbp-note-head' },
+                        h(Tag, { tone: note.author === 'agent' ? 'info' : 'neutral' }, t(note.author === 'agent' ? 'authorAgent' : 'authorUser')),
+                        h('span', null, formatAgo(note.createdAt)),
+                        note.sessionId ? h('button', {
+                          type: 'button', className: 'tbp-crumb-btn', style: { marginLeft: 4 },
+                          onClick: () => onOpenSession(note.sessionId),
+                        }, t('openSourceChat')) : null,
+                        h('div', { style: { display: 'inline-flex', gap: 2, marginLeft: 'auto' } },
+                          wrapTip(t('editNote'), h('button', {
+                            type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('editNote'),
+                            onClick: () => {
+                              if (isEditing) { setEditNoteId(null); setEditNoteText('') }
+                              else { setEditNoteId(note.id); setEditNoteText(note.body); setConfirmDelNoteId(null) }
+                            },
+                          }, h(IconEditOutlineRegular, { size: 12 })), 'top'),
+                          wrapTip(t('deleteNote'), h('button', {
+                            type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('deleteNote'),
+                            onClick: () => { setConfirmDelNoteId(isConfirmDel ? null : note.id); setEditNoteId(null) },
+                          }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))),
+                      isConfirmDel ? h('div', { className: 'tbp-confirm-bar' },
+                        h('span', null, t('deleteNoteConfirm')),
+                        h('div', { style: { display: 'flex', gap: 6 } },
+                          h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelNoteId(null) }, t('cancel')),
+                          h(Button, {
+                            size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy,
+                            onClick: async () => {
+                              const ok = await mutate({ action: 'delete_note', taskId: task.id, noteId: note.id }, t('noteDeleted'))
+                              if (ok) setConfirmDelNoteId(null)
+                            },
+                          }, t('delete')))) : null,
+                      isEditing ? h('div', { className: 'tbp-note-composer' },
+                        h('textarea', {
+                          className: 'tbp-desc', style: { minHeight: 64 }, value: editNoteText, disabled: busy,
+                          onChange: e => setEditNoteText(e.target.value),
+                          onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void saveEditNote(note.id) } },
+                        }),
+                        h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 6 } },
+                          h(Button, { size: 'sm', variant: 'outline', onClick: () => { setEditNoteId(null); setEditNoteText('') } }, t('cancel')),
+                          h(Button, { size: 'sm', variant: 'primary', disabled: busy || !editNoteText.trim(), onClick: () => void saveEditNote(note.id) }, t('save'))))
+                        : (MarkdownText ? h(MarkdownText, { text: note.body, variant: 'compact' }) : h('p', { className: 'tbp-note-body' }, note.body)))
+                  })),
               h('div', { className: 'tbp-note-composer' },
                 h('textarea', {
                   className: 'tbp-desc',
                   style: { minHeight: 66 },
                   value: noteText,
+                  disabled: busy,
                   placeholder: t('notePlaceholder'),
                   'aria-label': t('notePlaceholder'),
                   onChange: e => setNoteText(e.target.value),
-                  onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void addNote() } },
+                  onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void addNote() } },
                 }),
                 h('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
                   h(Button, { size: 'sm', variant: 'outline', disabled: busy || !noteText.trim(), onClick: () => void addNote() }, t('addNote')))))))
@@ -2381,17 +2751,17 @@ window.__ModuleLoader__.load({
         const selectedTaskId = snap?.selectedTaskId ?? null
 
         React.useEffect(() => {
-          if (!snap?.loaded && !snap?.loading) {
-            void store.refresh?.()
-          }
-        }, [snap?.loaded, snap?.loading])
+          void store.refresh?.({ force: false })
+        }, [])
 
         const initialPrefs = React.useMemo(() => readPrefs(), [])
         const [projectFilter, setProjectFilter] = React.useState(initialPrefs.projectFilter ?? 'all')
         const [layout, setLayout] = React.useState(initialPrefs.layout === 'list' ? 'list' : 'board')
         const [groupBy, setGroupBy] = React.useState(['stage', 'priority', 'project', 'label'].includes(initialPrefs.groupBy) ? initialPrefs.groupBy : 'stage')
         const [subGroupBy, setSubGroupBy] = React.useState(['none', 'project', 'priority'].includes(initialPrefs.subGroupBy) ? initialPrefs.subGroupBy : 'none')
-        const [showClosed, setShowClosed] = React.useState(initialPrefs.showClosed !== false)
+        const [sortBy, setSortBy] = React.useState(['manual', 'priority', 'due', 'updated'].includes(initialPrefs.sortBy) ? initialPrefs.sortBy : 'manual')
+        const [showClosed, setShowClosed] = React.useState(initialPrefs.showClosed === true)
+        const [showSubtasks, setShowSubtasks] = React.useState(initialPrefs.showSubtasks === true)
         const [search, setSearch] = React.useState('')
         const [attentionOnly, setAttentionOnly] = React.useState(false)
         const [priorityFilter, setPriorityFilter] = React.useState('all')
@@ -2403,8 +2773,13 @@ window.__ModuleLoader__.load({
         const [collapsedListGroups, setCollapsedListGroups] = React.useState(() => new Set())
         const [mobileColKey, setMobileColKey] = React.useState(null)
 
+        const [quickAddColKey, setQuickAddColKey] = React.useState(null)
+        const [quickAddTitle, setQuickAddTitle] = React.useState('')
+        const [quickAddBusy, setQuickAddBusy] = React.useState(false)
+
         const [focusedTaskId, setFocusedTaskId] = React.useState(null)
         const [newTaskInitial, setNewTaskInitial] = React.useState(null)
+        const [startChatTask, setStartChatTask] = React.useState(null)
         const [newProjectOpen, setNewProjectOpen] = React.useState(false)
         const [manageOpen, setManageOpen] = React.useState(false)
         const [stageFormState, setStageFormState] = React.useState(null)
@@ -2423,27 +2798,41 @@ window.__ModuleLoader__.load({
         }, [])
 
         React.useEffect(() => {
-          if (!toast) return undefined
-          const id = setTimeout(() => setToast(null), toast.tone === 'error' ? 4200 : 2200)
-          return () => clearTimeout(id)
-        }, [toast])
-
-        React.useEffect(() => {
           writePrefs({
             projectFilter,
             layout,
             groupBy,
             subGroupBy,
+            sortBy,
             showClosed,
+            showSubtasks,
             collapsedCols: [...collapsedCols],
           })
-        }, [projectFilter, layout, groupBy, subGroupBy, showClosed, collapsedCols])
+        }, [projectFilter, layout, groupBy, subGroupBy, sortBy, showClosed, showSubtasks, collapsedCols])
 
         React.useEffect(() => {
           if (state && projectFilter !== 'all' && !state.projects.some(p => p.id === projectFilter)) {
             setProjectFilter('all')
           }
         }, [state, projectFilter])
+
+        React.useEffect(() => {
+          if ((groupBy === 'project' && subGroupBy === 'project') || (groupBy === 'priority' && subGroupBy === 'priority')) {
+            setSubGroupBy('none')
+          }
+        }, [groupBy, subGroupBy])
+
+        React.useEffect(() => {
+          if (!state || labelFilters.length === 0) return
+          const valid = new Set(labelsForProject(state, projectFilter).map(l => l.id))
+          setLabelFilters(prev => (prev.every(id => valid.has(id)) ? prev : prev.filter(id => valid.has(id))))
+        }, [state, projectFilter, labelFilters.length])
+
+        React.useEffect(() => {
+          if (!focusedTaskId || !rootRef.current) return
+          const el = rootRef.current.querySelector(`[data-task-id="${focusedTaskId}"]`)
+          el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+        }, [focusedTaskId])
 
         const stageById = React.useMemo(() => new Map((state?.stages ?? []).map(s => [s.id, s])), [state])
         const projectById = React.useMemo(() => new Map((state?.projects ?? []).map(p => [p.id, p])), [state])
@@ -2454,9 +2843,11 @@ window.__ModuleLoader__.load({
           const map = new Map()
           for (const tk of state?.tasks ?? []) {
             if (!tk.parentTaskId) continue
+            const st = stageById.get(tk.statusId)
+            if (st?.category === 'cancelled') continue
             const entry = map.get(tk.parentTaskId) ?? { total: 0, done: 0 }
             entry.total += 1
-            if (stageById.get(tk.statusId)?.category === 'completed') entry.done += 1
+            if (st?.category === 'completed') entry.done += 1
             map.set(tk.parentTaskId, entry)
           }
           return map
@@ -2475,20 +2866,37 @@ window.__ModuleLoader__.load({
           for (const tk of state.tasks) {
             if (projectFilter !== 'all' && tk.projectId !== projectFilter) continue
             const st = stageById.get(tk.statusId)
-            if (!showClosed && st && isClosedCategory(st.category)) continue
+            if (st && isClosedCategory(st.category)) continue
             const rt = getTaskRuntime(tk, runtime)
             if (rt.state === 'needs_attention' || rt.state === 'ready') count += 1
           }
           return count
-        }, [state, projectFilter, showClosed, stageById, runtime])
+        }, [state, projectFilter, stageById, runtime])
+
+        const sortTaskList = React.useCallback(list => {
+          return list.toSorted((a, b) => {
+            if (sortBy === 'priority') {
+              const diff = (PRIORITY_SCORE[a.priority] ?? 4) - (PRIORITY_SCORE[b.priority] ?? 4)
+              if (diff !== 0) return diff
+            } else if (sortBy === 'due') {
+              const da = a.dueAt || '9999-99-99'
+              const db = b.dueAt || '9999-99-99'
+              if (da !== db) return da.localeCompare(db)
+            } else if (sortBy === 'updated') {
+              if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt
+            }
+            return (a.position - b.position) || (a.createdAt - b.createdAt)
+          })
+        }, [sortBy])
 
         const visibleTasks = React.useMemo(() => {
           if (!state) return []
           const q = search.trim().toLowerCase()
-          return state.tasks.filter(tk => {
+          const filtered = state.tasks.filter(tk => {
             if (projectFilter !== 'all' && tk.projectId !== projectFilter) return false
             const st = stageById.get(tk.statusId)
             if (!showClosed && st && isClosedCategory(st.category)) return false
+            if (!showSubtasks && !q && !attentionOnly && tk.parentTaskId && tasksById.has(tk.parentTaskId)) return false
             if (priorityFilter !== 'all' && tk.priority !== priorityFilter) return false
             if (labelFilters.length > 0 && !labelFilters.every(id => tk.labelIds.includes(id))) return false
             if (attentionOnly) {
@@ -2506,8 +2914,9 @@ window.__ModuleLoader__.load({
               if (!hitTitle && !hitDesc && !hitId && !hitProj && !hitLabel) return false
             }
             return true
-          }).toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
-        }, [state, projectFilter, showClosed, priorityFilter, labelFilters, attentionOnly, search, stageById, projectById, labelById, runtime])
+          })
+          return sortTaskList(filtered)
+        }, [state, projectFilter, showClosed, showSubtasks, priorityFilter, labelFilters, attentionOnly, search, stageById, projectById, labelById, tasksById, runtime, sortTaskList])
 
         const columns = React.useMemo(() => {
           if (!state) return []
@@ -2654,30 +3063,11 @@ window.__ModuleLoader__.load({
           openSession?.(sid)
         }, [runtime])
 
-        const handleStartSession = React.useCallback(async (task, opts = {}) => {
-          const kickoff = opts.kickoff !== false
-          const useWorktree = Boolean(opts.worktree)
-          try {
-            const res = await store.startSession({
-              taskId: task.id,
-              mode: kickoff ? 'brief' : 'blank',
-              useWorktree,
-            })
-            if (res && res.ok === false) {
-              showToast(`${t('opFailed')}: ${res.message ?? ''}`, 'error')
-              return
-            }
-            showToast(t('sessionStarted'))
-          } catch (err) {
-            showToast(`${t('opFailed')}: ${String(err?.message ?? err)}`, 'error')
-          }
-        }, [showToast])
-
         const handleQuickChat = React.useCallback(task => {
           const sid = task.primarySessionId ?? task.sessionIds[0] ?? null
           if (sid) handleOpenSession(sid)
-          else void handleStartSession(task, { kickoff: true, worktree: false })
-        }, [handleOpenSession, handleStartSession])
+          else setStartChatTask(task)
+        }, [handleOpenSession])
 
         const runMutate = React.useCallback(async op => {
           const res = await execOp(op)
@@ -2703,6 +3093,17 @@ window.__ModuleLoader__.load({
           void runMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, priority })
         }, [runMutate])
 
+        const handleMoveOrder = React.useCallback((task, dir) => {
+          if (!state) return
+          const peers = state.tasks
+            .filter(tk => tk.statusId === task.statusId)
+            .toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
+          const idx = peers.findIndex(tk => tk.id === task.id)
+          const nextIdx = idx + dir
+          if (idx < 0 || nextIdx < 0 || nextIdx >= peers.length) return
+          void runMutate({ action: 'move_task', taskId: task.id, expectedVersion: task.version, statusId: task.statusId, position: nextIdx })
+        }, [state, runMutate])
+
         const resolveTargetStageId = (col, taskProjectId) => {
           if (!col.isStage) return null
           const pStages = projectStagesCache.get(taskProjectId) ?? []
@@ -2710,7 +3111,7 @@ window.__ModuleLoader__.load({
           if (exact) return exact.id
           const byKey = pStages.find(s => stageKeyOf(s) === col.stageKey)
           if (byKey) return byKey.id
-          return col.id
+          return null
         }
 
         const setDropIfChanged = next => {
@@ -2747,9 +3148,10 @@ window.__ModuleLoader__.load({
           e.stopPropagation()
           const dragId = dragMetaRef.current?.taskId
           if (!dragId || dragId === targetTask.id) return
+          const dragTask = tasksById.get(dragId)
           const rect = e.currentTarget.getBoundingClientRect()
           const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5
-          if (ratio >= 0.25 && ratio <= 0.75 && !isDescendant(tasksById, targetTask.id, dragId)) {
+          if (e.altKey && dragTask && dragTask.projectId === targetTask.projectId && !isDescendant(tasksById, targetTask.id, dragId)) {
             setDropIfChanged({ mode: 'nest', targetTaskId: targetTask.id, colKey, laneKey })
           } else if (ratio < 0.5) {
             setDropIfChanged({ mode: 'before', targetTaskId: targetTask.id, colKey, laneKey })
@@ -2773,7 +3175,7 @@ window.__ModuleLoader__.load({
           const dragTask = tasksById.get(meta.taskId)
           if (!dragTask) return
 
-          if (mode === 'nest' && targetTask && targetTask.id !== dragTask.id && !isDescendant(tasksById, targetTask.id, dragTask.id)) {
+          if (mode === 'nest' && targetTask && targetTask.id !== dragTask.id && targetTask.projectId === dragTask.projectId && !isDescendant(tasksById, targetTask.id, dragTask.id)) {
             const ok = await runMutate({
               action: 'move_task',
               taskId: dragTask.id,
@@ -2796,17 +3198,19 @@ window.__ModuleLoader__.load({
 
           if (groupBy === 'stage') {
             const destStatusId = resolveTargetStageId(col, destProjectId)
-            if (destStatusId) {
-              op.statusId = destStatusId
-              const inDest = state.tasks
-                .filter(tk => tk.statusId === destStatusId && tk.id !== dragTask.id)
-                .toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
-              if (targetTask && (mode === 'before' || mode === 'after')) {
-                const idx = inDest.findIndex(tk => tk.id === targetTask.id)
-                op.position = idx >= 0 ? (mode === 'before' ? idx : idx + 1) : inDest.length
-              } else {
-                op.position = inDest.length
-              }
+            if (!destStatusId) {
+              showToast(t('dropIncompatibleStage'), 'error')
+              return
+            }
+            op.statusId = destStatusId
+            const inDest = state.tasks
+              .filter(tk => tk.statusId === destStatusId && tk.id !== dragTask.id)
+              .toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
+            if (targetTask && (mode === 'before' || mode === 'after')) {
+              const idx = inDest.findIndex(tk => tk.id === targetTask.id)
+              op.position = idx >= 0 ? (mode === 'before' ? idx : idx + 1) : inDest.length
+            } else {
+              op.position = inDest.length
             }
           } else if (groupBy === 'priority') {
             op.priority = col.id
@@ -2815,8 +3219,7 @@ window.__ModuleLoader__.load({
           } else if (groupBy === 'label') {
             const srcCol = columns.find(c => c.key === meta.sourceColKey)
             if (col.id === '__unlabeled__') {
-              if (srcCol?.label) op.removeLabels = [srcCol.label.id]
-              else op.labelIds = []
+              op.labelIds = []
             } else {
               if (srcCol?.label && srcCol.label.id !== col.id) op.removeLabels = [srcCol.label.id]
               op.addLabels = [col.id]
@@ -2828,11 +3231,37 @@ window.__ModuleLoader__.load({
         const openNewTaskForCol = col => {
           const init = {}
           if (projectFilter !== 'all') init.projectId = projectFilter
+          else if (col?.isStage && col.stage?.projectId) init.projectId = col.stage.projectId
           if (col?.isStage) init.statusId = col.id
           if (col?.priority) init.priority = col.priority
           if (col?.project) init.projectId = col.project.id
           if (col?.label) init.labelIds = [col.label.id]
           setNewTaskInitial(init)
+        }
+
+        const submitQuickAdd = async col => {
+          const title = quickAddTitle.trim()
+          if (!title || quickAddBusy || !state) return
+          const targetProjectId = col?.project?.id
+            ?? (projectFilter !== 'all' ? projectFilter : (col?.isStage && col.stage?.projectId ? col.stage.projectId : state.projects[0]?.id))
+          const destStatusId = col?.isStage ? resolveTargetStageId(col, targetProjectId) : null
+          setQuickAddBusy(true)
+          const res = await execOp({
+            action: 'create_task',
+            title,
+            projectId: targetProjectId,
+            ...(destStatusId ? { statusId: destStatusId } : {}),
+            ...(col?.priority ? { priority: col.priority } : {}),
+            ...(col?.label ? { labelIds: [col.label.id] } : {}),
+          })
+          setQuickAddBusy(false)
+          if (!res.ok) {
+            showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            return
+          }
+          setQuickAddTitle('')
+          const idText = res.data?.result?.identifier ?? res.data?.identifier ?? ''
+          showToast(idText ? tf('taskCreated', { id: idText }) : t('saved'))
         }
 
         const reorderStageColumn = async (stage, dir) => {
@@ -2857,71 +3286,82 @@ window.__ModuleLoader__.load({
 
         const renderColumnActions = col => {
           const items = []
-          if (col.isStage && state) {
+          const canEditStage = col.isStage && state && (projectFilter !== 'all' || col.stage.projectId === null || col.stageIds.size === 1)
+          if (canEditStage) {
             const st = col.stage
             const same = sortStages(state.stages.filter(s => s.projectId === st.projectId && s.category === st.category))
             const idx = same.findIndex(s => s.id === st.id)
             const peerCount = state.stages.filter(s => s.projectId === st.projectId).length
             items.push(
-              { key: 'edit', label: t('editStage'), icon: h(IconEdit, { size: 12 }), onSelect: () => setStageFormState({ stage: st }) },
-              { key: 'left', label: t('moveLeft'), icon: h(IconArrow, { dir: 'left', size: 12 }), disabled: idx <= 0, onSelect: () => void reorderStageColumn(st, -1) },
-              { key: 'right', label: t('moveRight'), icon: h(IconArrow, { dir: 'right', size: 12 }), disabled: idx < 0 || idx >= same.length - 1, onSelect: () => void reorderStageColumn(st, 1) },
+              { key: 'edit', label: t('editStage'), icon: h(IconEditOutlineRegular, { size: 13 }), onSelect: () => setStageFormState({ stage: st }) },
+              { key: 'left', label: t('moveLeft'), icon: h(IconChevronLeftOutlineRegular, { size: 13 }), disabled: idx <= 0, onSelect: () => void reorderStageColumn(st, -1) },
+              { key: 'right', label: t('moveRight'), icon: h(IconChevronRightOutlineRegular, { size: 13 }), disabled: idx < 0 || idx >= same.length - 1, onSelect: () => void reorderStageColumn(st, 1) },
               '-',
               { key: 'collapse', label: t(isColCollapsed(col) ? 'expandCol' : 'collapseCol'), onSelect: () => toggleColCollapse(col) },
               '-',
-              { key: 'delete', label: t('deleteStage'), icon: h(IconTrash, { size: 12 }), danger: true, disabled: peerCount <= 1, onSelect: () => setDeleteStageState(st) },
+              { key: 'delete', label: t('deleteStage'), icon: h(IconTrashOutlineRegular, { size: 13 }), danger: true, disabled: peerCount <= 1, onSelect: () => setDeleteStageState(st) },
             )
           } else {
             items.push({ key: 'collapse', label: t(isColCollapsed(col) ? 'expandCol' : 'collapseCol'), onSelect: () => toggleColCollapse(col) })
           }
-          return h(InlineMenu, {
-            align: 'right',
-            ariaLabel: t('moreActions'),
+          return h(PortalMenu, {
+            align: 'end',
             items,
-            trigger: ({ toggle }) => h('button', {
+            trigger: ({ toggle }) => wrapTip(t('moreActions'), h('button', {
               type: 'button',
-              className: 'tbp-icon-btn',
+              className: 'tbp-btn',
               'data-ghost': 'true',
-              title: t('moreActions'),
               'aria-label': t('moreActions'),
               onClick: toggle,
-            }, h(IconMore, { size: 13 })),
+            }, h(IconEllipsisOutlineRegular, { size: 14 }))),
           })
         }
 
         React.useEffect(() => {
           const onKeyDown = e => {
-            if (!rootRef.current?.isConnected) return
+            if (!rootRef.current?.isConnected || isComposingEvent(e)) return
+            const active = document.activeElement
+            const inEditable = Boolean(active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)))
+            const hasOpenModal = Boolean(
+              palette || newTaskInitial || startChatTask || newProjectOpen || manageOpen || stageFormState || deleteStageState
+              || document.querySelector('[role="dialog"][aria-modal="true"]'),
+            )
+
             if (e.key === 'Escape') {
               if (palette) { e.preventDefault(); setPalette(null); return }
-              if (newTaskInitial || newProjectOpen || manageOpen || stageFormState || deleteStageState) return
+              if (quickAddColKey) { e.preventDefault(); setQuickAddColKey(null); setQuickAddTitle(''); return }
+              if (inEditable) { active.blur?.(); return }
+              if (hasOpenModal) return
               if (selectedTaskId) { e.preventDefault(); store.selectTask(null); return }
               return
             }
-            if (palette || newTaskInitial || newProjectOpen || manageOpen || stageFormState || deleteStageState) return
+            if (hasOpenModal || inEditable) return
             if (e.metaKey || e.ctrlKey || e.altKey) return
-            const active = document.activeElement
-            if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return
+            const inInteractive = Boolean(active && (
+              /^(BUTTON|A)$/.test(active.tagName)
+              || active.closest?.('[role="menu"], [role="listbox"], [role="tablist"]')
+            ))
+            const lower = e.key.toLowerCase()
 
             if (e.key === '/') {
               e.preventDefault()
               searchRef.current?.focus()
               return
             }
-            if (e.key === 'c' || e.key === 'C') {
+            if (lower === 'c' && !inInteractive) {
               e.preventDefault()
               openNewTaskForCol(null)
               return
             }
-            if (e.key === 's' || e.key === 'p' || e.key === 'l') {
+            if ((lower === 's' || lower === 'p' || lower === 'l') && !inInteractive) {
               const tid = focusedTaskId ?? selectedTaskId
               if (tid && tasksById.has(tid)) {
                 e.preventDefault()
-                setPalette({ mode: e.key === 's' ? 'stage' : e.key === 'p' ? 'priority' : 'labels', taskId: tid })
+                setPalette({ mode: lower === 's' ? 'stage' : lower === 'p' ? 'priority' : 'labels', taskId: tid })
               }
               return
             }
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' && !inInteractive) {
               const tid = focusedTaskId
               if (!tid) return
               const tk = tasksById.get(tid)
@@ -2932,7 +3372,8 @@ window.__ModuleLoader__.load({
               return
             }
 
-            const isVert = e.key === 'j' || e.key === 'k' || e.key === 'ArrowDown' || e.key === 'ArrowUp'
+            if (inInteractive) return
+            const isVert = lower === 'j' || lower === 'k' || e.key === 'ArrowDown' || e.key === 'ArrowUp'
             const isHoriz = (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && layout === 'board'
             if (!isVert && !isHoriz) return
             e.preventDefault()
@@ -2941,7 +3382,7 @@ window.__ModuleLoader__.load({
               const flat = columns.flatMap(c => (collapsedListGroups.has(c.key) ? [] : c.tasks))
               if (flat.length === 0) return
               const curIdx = flat.findIndex(tk => tk.id === focusedTaskId)
-              const dir = (e.key === 'j' || e.key === 'ArrowDown') ? 1 : -1
+              const dir = (lower === 'j' || e.key === 'ArrowDown') ? 1 : -1
               const nextIdx = curIdx < 0 ? 0 : Math.max(0, Math.min(flat.length - 1, curIdx + dir))
               setFocusedTaskId(flat[nextIdx].id)
               return
@@ -2956,7 +3397,7 @@ window.__ModuleLoader__.load({
               return
             }
             if (isVert) {
-              const dir = (e.key === 'j' || e.key === 'ArrowDown') ? 1 : -1
+              const dir = (lower === 'j' || e.key === 'ArrowDown') ? 1 : -1
               const list = activeCols[colIdx].tasks
               const nextRow = Math.max(0, Math.min(list.length - 1, rowIdx + dir))
               setFocusedTaskId(list[nextRow].id)
@@ -2971,18 +3412,19 @@ window.__ModuleLoader__.load({
           document.addEventListener('keydown', onKeyDown)
           return () => document.removeEventListener('keydown', onKeyDown)
         }, [
-          palette, newTaskInitial, newProjectOpen, manageOpen, stageFormState, deleteStageState,
+          palette, quickAddColKey, newTaskInitial, startChatTask, newProjectOpen, manageOpen, stageFormState, deleteStageState,
           selectedTaskId, focusedTaskId, tasksById, handleQuickChat, layout, columns, collapsedListGroups,
           projectFilter, collapsedCols, expandedDefaults,
         ])
 
-        const activeFilterCount = (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length + (!showClosed ? 1 : 0)
+        const activeFilterCount = (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length
         const selectedTask = selectedTaskId ? tasksById.get(selectedTaskId) ?? null : null
         const paletteTask = palette ? tasksById.get(palette.taskId) ?? null : null
         const availFilterLabels = state ? labelsForProject(state, projectFilter) : []
-        const BoardIcon = IconBoard ?? IconBoardFallback
+        const BoardIcon = IconBoard ?? IconColumns
+        const swimOptions = ['none', 'project', 'priority'].filter(opt => opt === 'none' || opt !== groupBy)
 
-        const renderCardNode = (tk, col, laneKey) => {
+        const renderCardNode = (tk, col, laneKey, idx, total) => {
           const st = stageById.get(tk.statusId)
           const proj = projectById.get(tk.projectId)
           const parent = tk.parentTaskId ? tasksById.get(tk.parentTaskId) ?? null : null
@@ -2992,6 +3434,7 @@ window.__ModuleLoader__.load({
           const dropMode = dropTarget && dropTarget.targetTaskId === tk.id && dropTarget.colKey === col.key && dropTarget.laneKey === laneKey
             ? dropTarget.mode
             : null
+          const allowOrder = sortBy === 'manual' && groupBy === 'stage' && !lanes
           return h(TaskCard, {
             key: `${col.key}:${tk.id}`,
             task: tk,
@@ -3004,6 +3447,8 @@ window.__ModuleLoader__.load({
             rt,
             projectStages: projectStagesCache.get(tk.projectId) ?? [],
             showProjectBadge: projectFilter === 'all',
+            canMoveUp: allowOrder && idx > 0,
+            canMoveDown: allowOrder && idx < total - 1,
             selected: selectedTaskId === tk.id,
             focused: focusedTaskId === tk.id,
             dragging: draggingId === tk.id,
@@ -3012,6 +3457,7 @@ window.__ModuleLoader__.load({
             onSelectParent: id => { setFocusedTaskId(id); store.selectTask(id) },
             onChangeStage: handleChangeStage,
             onChangePriority: handleChangePriority,
+            onMoveOrder: handleMoveOrder,
             onQuickChat: handleQuickChat,
             onOpenSession: handleOpenSession,
             onDragStart: (e, tObj) => handleCardDragStart(e, tObj, col.key),
@@ -3030,11 +3476,41 @@ window.__ModuleLoader__.load({
           })
         }
 
+        const renderQuickAdd = col => {
+          if (quickAddColKey === col.key) {
+            return h('div', { className: 'tbp-col-quick' },
+              h(Input, {
+                value: quickAddTitle,
+                autoFocus: true,
+                disabled: quickAddBusy,
+                placeholder: t('quickAddPlaceholder'),
+                'aria-label': t('quickAddPlaceholder'),
+                onChange: e => setQuickAddTitle(e.target.value),
+                onKeyDown: e => {
+                  if (isComposingEvent(e)) return
+                  if (e.key === 'Enter') { e.preventDefault(); void submitQuickAdd(col) }
+                  else if (e.key === 'Escape') { e.preventDefault(); setQuickAddColKey(null); setQuickAddTitle('') }
+                },
+              }),
+              h(Button, { size: 'sm', variant: 'primary', disabled: quickAddBusy || !quickAddTitle.trim(), onClick: () => void submitQuickAdd(col) }, t('quickAddSubmit')),
+              h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('cancel'),
+                onClick: () => { setQuickAddColKey(null); setQuickAddTitle('') },
+              }, h(IconCloseOutlineRegular, { size: 12 })))
+          }
+          return h('div', { className: 'tbp-col-quick' },
+            h('button', {
+              type: 'button',
+              className: 'tbp-col-quick-btn',
+              onClick: () => { setQuickAddColKey(col.key); setQuickAddTitle('') },
+            }, h(IconPlusOutlineRegular, { size: 13 }), t('addTaskInCol')))
+        }
+
         return h('div', { className: 'tbp-root', ref: rootRef },
-          h('header', { className: 'tbp-top' },
-            h('div', { className: 'tbp-bar' },
+          h('header', { className: 'tbp-top', 'data-window-drag': '' },
+            h('div', { className: 'tbp-row-head' },
               h('div', { className: 'tbp-brand' },
-                h(BoardIcon, { size: 16 }),
+                h(BoardIcon, { size: 18 }),
                 h('h1', { className: 'tbp-brand-title' }, t('boardTitle'))),
               state ? h('div', { className: 'tbp-projects', role: 'group', 'aria-label': t('propProject') },
                 h('button', {
@@ -3043,123 +3519,124 @@ window.__ModuleLoader__.load({
                   'aria-pressed': projectFilter === 'all',
                   onClick: () => setProjectFilter('all'),
                 }, t('allProjects')),
-                state.projects.map(p => h('button', {
+                state.projects.map(p => wrapTip(p.cwd ? `${p.name} · ${p.cwd}` : p.name, h('button', {
                   key: p.id,
                   type: 'button',
                   className: 'tbp-proj-pill',
                   'aria-pressed': projectFilter === p.id,
-                  title: p.cwd ? `${p.name} (${p.cwd})` : p.name,
                   onClick: () => setProjectFilter(p.id),
                 },
                 h('span', { className: 'tbp-dot', style: { background: p.color } }),
                 h('span', { className: 'tbp-proj-name' }, p.name),
-                h('span', { className: 'tbp-proj-key' }, p.key))),
-                h('button', {
+                h('span', { className: 'tbp-proj-key' }, p.key)))),
+                wrapTip(t('newProject'), h('button', {
                   type: 'button',
-                  className: 'tbp-icon-btn',
+                  className: 'tbp-btn',
                   'data-ghost': 'true',
-                  title: t('newProject'),
                   'aria-label': t('newProject'),
                   onClick: () => setNewProjectOpen(true),
-                }, h(IconPlus, { size: 13 }))) : null,
-              h('div', { className: 'tbp-search-wrap' },
-                h(Input, {
-                  ref: searchRef,
-                  type: 'search',
-                  icon: h(IconSearch, { size: 13 }),
-                  value: search,
-                  placeholder: t('searchPlaceholder'),
-                  'aria-label': t('searchLabel'),
-                  onChange: e => setSearch(e.target.value),
-                  onKeyDown: e => { if (e.key === 'Escape' && search) { e.stopPropagation(); setSearch('') } },
-                }),
-                h('span', { className: 'tbp-search-end' }, search
-                  ? h('button', {
-                    type: 'button',
-                    className: 'tbp-icon-btn',
-                    'data-ghost': 'true',
-                    'aria-label': t('clearSearch'),
-                    onClick: () => setSearch(''),
-                  }, h(IconClose, { size: 11 }))
-                  : h('kbd', { className: 'tbp-kbd', 'aria-hidden': true }, '/'))),
-              h('div', { className: 'tbp-controls' },
+                }, h(IconPlusOutlineRegular, { size: 14 })))) : null,
+              h('div', { className: 'tbp-head-right' },
                 (attentionCount > 0 || attentionOnly) ? h('button', {
                   type: 'button',
                   className: 'tbp-attn-pill',
                   'aria-pressed': attentionOnly,
                   onClick: () => setAttentionOnly(v => !v),
-                }, h(StateDot, { state: 'warning', size: 6 }), tf('needsAttention', { n: attentionCount })) : null,
-                h('div', { className: 'tbp-seg', role: 'group', 'aria-label': 'Layout' },
-                  h('button', {
-                    type: 'button',
-                    className: 'tbp-seg-btn',
-                    'aria-pressed': layout === 'board',
-                    onClick: () => setLayout('board'),
-                  }, h(IconColumns, { size: 12 }), t('layoutBoard')),
-                  h('button', {
-                    type: 'button',
-                    className: 'tbp-seg-btn',
-                    'aria-pressed': layout === 'list',
-                    onClick: () => setLayout('list'),
-                  }, h(IconList, { size: 12 }), t('layoutList'))),
-                h('select', {
-                  className: 'tbp-select',
-                  'aria-label': t('groupBy'),
-                  title: t('groupBy'),
-                  value: groupBy,
-                  onChange: e => setGroupBy(e.target.value),
-                }, ['stage', 'priority', 'project', 'label'].map(g => h('option', { key: g, value: g }, `${t('groupBy')}: ${t(`group_${g}`)}`))),
-                layout === 'board' ? h('select', {
-                  className: 'tbp-select',
-                  'aria-label': t('swimlane'),
-                  title: t('swimlane'),
-                  value: subGroupBy,
-                  onChange: e => setSubGroupBy(e.target.value),
-                }, ['none', 'project', 'priority'].map(s => h('option', { key: s, value: s }, t(`swim_${s}`)))) : null,
+                }, h(StateDot, { state: 'warning', size: 8 }), tf('needsAttention', { n: attentionCount })) : null,
+                wrapTip(t('shortcutsHint'), h('button', {
+                  type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('shortcutsLabel'),
+                  onClick: () => showToast(t('shortcutsHint')),
+                }, '?')),
+                wrapTip(t('refresh'), h('button', {
+                  type: 'button', className: 'tbp-btn', 'aria-label': t('refresh'),
+                  disabled: snap?.loading,
+                  onClick: () => void store.refresh?.({ force: true }),
+                }, h(IconRefreshOutlineRegular, { size: 14 }))),
+                h(Button, {
+                  size: 'sm', variant: 'outline', disabled: !state,
+                  icon: h(IconSettingsOutlineRegular, { size: 13 }),
+                  onClick: () => setManageOpen(true),
+                }, t('manage')),
+                h(Button, {
+                  size: 'sm', variant: 'primary', disabled: !state,
+                  icon: h(IconPlusOutlineRegular, { size: 13 }),
+                  onClick: () => openNewTaskForCol(null),
+                }, t('newTask')))),
+            h('div', { className: 'tbp-row-tools' },
+              h('div', { className: 'tbp-search-wrap' },
+                h(Input, {
+                  ref: searchRef,
+                  type: 'search',
+                  icon: h(IconSearchOutlineRegular, { size: 14 }),
+                  value: search,
+                  placeholder: t('searchPlaceholder'),
+                  'aria-label': t('searchLabel'),
+                  onChange: e => setSearch(e.target.value),
+                  onKeyDown: e => { if (e.key === 'Escape' && search && !isComposingEvent(e)) { e.stopPropagation(); setSearch('') } },
+                }),
+                h('span', { className: 'tbp-search-end' }, search
+                  ? h('button', {
+                    type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('clearSearch'),
+                    onClick: () => setSearch(''),
+                  }, h(IconCloseOutlineRegular, { size: 12 }))
+                  : h('kbd', { className: 'tbp-kbd', 'aria-hidden': true }, '/'))),
+              h('div', { className: 'tbp-controls' },
+                state ? h('span', { className: 'tbp-count-pill' }, tf('tasksCount', { n: visibleTasks.length })) : null,
+                SegmentedTabs ? h(SegmentedTabs, {
+                  size: 'sm',
+                  label: t('layoutLabel'),
+                  value: layout,
+                  items: [
+                    { id: 'tbp-layout-board', panelId: 'tbp-main-view', value: 'board', label: t('layoutBoard') },
+                    { id: 'tbp-layout-list', panelId: 'tbp-main-view', value: 'list', label: t('layoutList') },
+                  ],
+                  onChange: setLayout,
+                }) : null,
+                h(PortalMenu, {
+                  align: 'end',
+                  selectedId: groupBy,
+                  items: ['stage', 'priority', 'project', 'label'].map(g => ({
+                    key: g, label: t(`group_${g}`), onSelect: () => setGroupBy(g),
+                  })),
+                  trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
+                    `${t('groupBy')}: ${t(`group_${groupBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
+                }),
+                layout === 'board' ? h(PortalMenu, {
+                  align: 'end',
+                  selectedId: subGroupBy,
+                  items: swimOptions.map(s => ({
+                    key: s, label: t(`swim_${s}`), onSelect: () => setSubGroupBy(s),
+                  })),
+                  trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
+                    t(`swim_${subGroupBy}`), h(IconChevronDownOutlineRegular, { size: 12 })),
+                }) : null,
+                h(PortalMenu, {
+                  align: 'end',
+                  selectedId: sortBy,
+                  items: ['manual', 'priority', 'due', 'updated'].map(s => ({
+                    key: s, label: t(`sort_${s}`), onSelect: () => setSortBy(s),
+                  })),
+                  trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
+                    `${t('sortBy')}: ${t(`sort_${sortBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
+                }),
                 h('button', {
                   type: 'button',
-                  className: 'tbp-icon-btn',
+                  className: 'tbp-btn',
                   'aria-pressed': filterBarOpen || activeFilterCount > 0,
                   onClick: () => setFilterBarOpen(v => !v),
                 },
-                h(IconFilter, { size: 12 }),
+                h(IconSlidersTwoOutlineRegular, { size: 13 }),
                 t('filters'),
-                activeFilterCount > 0 ? h('span', { className: 'tbp-badge-n' }, activeFilterCount) : null),
-                h('button', {
-                  type: 'button',
-                  className: 'tbp-icon-btn',
-                  disabled: !state,
-                  onClick: () => setManageOpen(true),
-                }, h(IconSliders, { size: 12 }), t('manage')),
-                h('button', {
-                  type: 'button',
-                  className: 'tbp-icon-btn',
-                  title: t('refresh'),
-                  'aria-label': t('refresh'),
-                  disabled: snap?.loading,
-                  onClick: () => void store.refresh?.({ force: true }),
-                }, h(IconRefresh, { size: 12 })),
-                h(Button, {
-                  size: 'sm',
-                  variant: 'primary',
-                  disabled: !state,
-                  icon: h(IconPlus, { size: 12 }),
-                  onClick: () => openNewTaskForCol(null),
-                }, t('newTask')))),
+                activeFilterCount > 0 ? h('span', { className: 'tbp-badge-n' }, activeFilterCount) : null))),
             filterBarOpen ? h('div', { className: 'tbp-filters' },
               h('div', { className: 'tbp-filter-group' },
                 h('span', { className: 'tbp-filter-label' }, t('filterPriority')),
                 h('button', {
-                  type: 'button',
-                  className: 'tbp-chip',
-                  'aria-pressed': priorityFilter === 'all',
+                  type: 'button', className: 'tbp-chip', 'aria-pressed': priorityFilter === 'all',
                   onClick: () => setPriorityFilter('all'),
                 }, t('filterAll')),
                 PRIORITY_ORDER.map(p => h('button', {
-                  key: p,
-                  type: 'button',
-                  className: 'tbp-chip',
-                  'aria-pressed': priorityFilter === p,
+                  key: p, type: 'button', className: 'tbp-chip', 'aria-pressed': priorityFilter === p,
                   onClick: () => setPriorityFilter(prev => (prev === p ? 'all' : p)),
                 }, h(PriorityIcon, { priority: p, size: 11 }), t(`prio_${p}`)))),
               availFilterLabels.length > 0 ? h('div', { className: 'tbp-filter-group' },
@@ -3167,23 +3644,22 @@ window.__ModuleLoader__.load({
                 availFilterLabels.map(lbl => {
                   const active = labelFilters.includes(lbl.id)
                   return h('button', {
-                    key: lbl.id,
-                    type: 'button',
-                    className: 'tbp-chip',
-                    'aria-pressed': active,
+                    key: lbl.id, type: 'button', className: 'tbp-chip', 'aria-pressed': active,
                     onClick: () => setLabelFilters(prev => (active ? prev.filter(id => id !== lbl.id) : [...prev, lbl.id])),
                   }, h('span', { className: 'tbp-dot', style: { background: lbl.color } }), lbl.name)
                 })) : null,
-              h('div', { className: 'tbp-switch-inline' },
-                h(Switch, { checked: showClosed, onChange: setShowClosed, label: t('showClosed') }),
-                h('span', { style: { fontSize: 12, color: 'var(--tbp-t2)' } }, t('showClosed')),
+              h('div', { className: 'tbp-filter-end' },
+                h('label', { className: 'tbp-switch-row' },
+                  h(Switch, { checked: showSubtasks, onChange: setShowSubtasks, label: t('showSubtasks') }),
+                  h('span', null, t('showSubtasks'))),
+                h('label', { className: 'tbp-switch-row' },
+                  h(Switch, { checked: showClosed, onChange: setShowClosed, label: t('showClosed') }),
+                  h('span', null, t('showClosed'))),
                 (activeFilterCount > 0 || attentionOnly || search) ? h(Button, {
-                  size: 'sm',
-                  variant: 'ghost',
+                  size: 'sm', variant: 'ghost',
                   onClick: () => {
                     setPriorityFilter('all')
                     setLabelFilters([])
-                    setShowClosed(true)
                     setAttentionOnly(false)
                     setSearch('')
                   },
@@ -3195,14 +3671,13 @@ window.__ModuleLoader__.load({
               role: 'tab',
               className: 'tbp-chip',
               'aria-selected': effectiveMobileColKey === col.key,
-              'aria-pressed': effectiveMobileColKey === col.key,
               onClick: () => setMobileColKey(col.key),
             }, renderColIcon(col), col.title, h('span', { style: { color: 'var(--tbp-t3)' } }, col.tasks.length)))) : null,
           h('div', { className: 'tbp-body' },
-            h('main', { className: 'tbp-main' },
+            h('main', { id: 'tbp-main-view', className: 'tbp-main' },
               snap?.error ? h('div', { style: { padding: '12px 16px' } },
                 h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' },
-                  h(IconAlert, { size: 14 }),
+                  h(IconWarningTriangleOutlineRegular, { size: 15 }),
                   h('span', { style: { flex: 1 } }, `${t('loadFailed')}: ${snap.error}`),
                   h(Button, { size: 'sm', variant: 'outline', onClick: () => void store.refresh?.({ force: true }) }, t('retry')))) : null,
               !state ? h('div', { className: 'tbp-empty-state' }, h('p', null, t('loadingBoard'))) : null,
@@ -3210,11 +3685,10 @@ window.__ModuleLoader__.load({
                 columns.map(col => {
                   const collapsed = isColCollapsed(col)
                   const mobileHidden = col.key !== effectiveMobileColKey
-                  if (collapsed) {
+                  if (collapsed && mobileHidden) {
                     return h('section', {
                       key: col.key,
-                      className: `tbp-col is-collapsed${mobileHidden ? ' is-mobile-hidden' : ''}`,
-                      title: `${col.title} (${col.tasks.length})`,
+                      className: 'tbp-col is-collapsed is-mobile-hidden',
                       onClick: () => toggleColCollapse(col),
                       onDragOver: e => handleCellDragOver(e, col.key, null),
                       onDrop: e => { e.preventDefault(); void executeDrop(col, null, 'append', null) },
@@ -3222,6 +3696,21 @@ window.__ModuleLoader__.load({
                     renderColIcon(col),
                     h('span', { className: 'tbp-col-count' }, col.tasks.length),
                     h('span', { className: 'tbp-col-vert' }, col.title))
+                  }
+                  if (collapsed && !mobileHidden) {
+                    const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 600
+                    if (!isNarrow) {
+                      return h('section', {
+                        key: col.key,
+                        className: 'tbp-col is-collapsed',
+                        onClick: () => toggleColCollapse(col),
+                        onDragOver: e => handleCellDragOver(e, col.key, null),
+                        onDrop: e => { e.preventDefault(); void executeDrop(col, null, 'append', null) },
+                      },
+                      renderColIcon(col),
+                      h('span', { className: 'tbp-col-count' }, col.tasks.length),
+                      h('span', { className: 'tbp-col-vert' }, col.title))
+                    }
                   }
                   const isAppendTarget = dropTarget?.mode === 'append' && dropTarget.colKey === col.key && dropTarget.laneKey === null
                   return h('section', {
@@ -3231,17 +3720,16 @@ window.__ModuleLoader__.load({
                   },
                   h('div', { className: 'tbp-col-head' },
                     renderColIcon(col),
-                    h('span', { className: 'tbp-col-title', title: col.title }, col.title),
+                    h('span', { className: 'tbp-col-title' }, col.title),
                     h('span', { className: 'tbp-col-count' }, col.tasks.length),
                     h('div', { className: 'tbp-col-acts' },
-                      h('button', {
+                      wrapTip(t('addTaskInCol'), h('button', {
                         type: 'button',
-                        className: 'tbp-icon-btn tbp-col-add',
+                        className: 'tbp-btn',
                         'data-ghost': 'true',
-                        title: t('addTaskInCol'),
                         'aria-label': t('addTaskInCol'),
                         onClick: () => openNewTaskForCol(col),
-                      }, h(IconPlus, { size: 12 })),
+                      }, h(IconPlusOutlineRegular, { size: 13 }))),
                       renderColumnActions(col))),
                   h('div', {
                     className: 'tbp-col-body',
@@ -3257,34 +3745,32 @@ window.__ModuleLoader__.load({
                   },
                   col.tasks.length === 0
                     ? h('div', { className: 'tbp-col-empty' }, t('emptyColumn'))
-                    : col.tasks.map(tk => renderCardNode(tk, col, null))))
+                    : col.tasks.map((tk, idx) => renderCardNode(tk, col, null, idx, col.tasks.length))),
+                  renderQuickAdd(col))
                 }),
                 groupBy === 'stage' ? h('button', {
                   type: 'button',
                   className: 'tbp-add-stage-col',
                   onClick: () => setStageFormState({ stage: null }),
-                }, h(IconPlus, { size: 13 }), t('addStage')) : null) : null,
+                }, h(IconPlusOutlineRegular, { size: 14 }), t('addStage')) : null) : null,
               state && layout === 'board' && lanes ? h('div', { className: 'tbp-swim-wrap' },
                 h('div', { className: 'tbp-swim-cols-head' },
                   columns.map(col => {
                     const collapsed = isColCollapsed(col)
+                    const mobileHidden = col.key !== effectiveMobileColKey
                     return h('div', {
                       key: col.key,
-                      className: `tbp-swim-col-h${collapsed ? ' is-collapsed' : ''}`,
+                      className: `tbp-swim-col-h${collapsed ? ' is-collapsed' : ''}${mobileHidden ? ' is-mobile-hidden' : ''}`,
                       onClick: collapsed ? () => toggleColCollapse(col) : undefined,
                     },
                     renderColIcon(col),
                     !collapsed ? h(React.Fragment, null,
-                      h('span', { className: 'tbp-col-title', title: col.title }, col.title),
+                      h('span', { className: 'tbp-col-title' }, col.title),
                       h('span', { className: 'tbp-col-count' }, col.tasks.length),
-                      h('button', {
-                        type: 'button',
-                        className: 'tbp-icon-btn',
-                        'data-ghost': 'true',
-                        title: t('addTaskInCol'),
-                        'aria-label': t('addTaskInCol'),
+                      wrapTip(t('addTaskInCol'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('addTaskInCol'),
                         onClick: () => openNewTaskForCol(col),
-                      }, h(IconPlus, { size: 12 })),
+                      }, h(IconPlusOutlineRegular, { size: 13 }))),
                       renderColumnActions(col)) : null)
                   }),
                   groupBy === 'stage' ? h('button', {
@@ -3292,7 +3778,7 @@ window.__ModuleLoader__.load({
                     className: 'tbp-add-stage-col',
                     style: { height: 34 },
                     onClick: () => setStageFormState({ stage: null }),
-                  }, h(IconPlus, { size: 12 }), t('addStage')) : null),
+                  }, h(IconPlusOutlineRegular, { size: 13 }), t('addStage')) : null),
                 lanes.map(lane => {
                   const laneCollapsed = collapsedLanes.has(lane.key)
                   const laneTasks = visibleTasks.filter(lane.match)
@@ -3308,7 +3794,7 @@ window.__ModuleLoader__.load({
                         return next
                       }),
                     },
-                    h(IconChevron, { size: 12, open: !laneCollapsed }),
+                    h(laneCollapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular, { size: 13 }),
                     lane.color ? h('span', { className: 'tbp-dot', style: { background: lane.color } }) : null,
                     lane.priority ? h(PriorityIcon, { priority: lane.priority, size: 13 }) : null,
                     h('span', null, lane.title),
@@ -3316,11 +3802,12 @@ window.__ModuleLoader__.load({
                     !laneCollapsed ? h('div', { className: 'tbp-lane-row' },
                       columns.map(col => {
                         const colCollapsed = isColCollapsed(col)
+                        const mobileHidden = col.key !== effectiveMobileColKey
                         const cellTasks = col.tasks.filter(lane.match)
                         const isAppendTarget = dropTarget?.mode === 'append' && dropTarget.colKey === col.key && dropTarget.laneKey === lane.key
                         return h('div', {
                           key: `${lane.key}:${col.key}`,
-                          className: `tbp-lane-cell${colCollapsed ? ' is-collapsed' : ''}`,
+                          className: `tbp-lane-cell${colCollapsed ? ' is-collapsed' : ''}${mobileHidden ? ' is-mobile-hidden' : ''}`,
                           'data-drop': isAppendTarget ? 'append' : undefined,
                           onDragOver: e => handleCellDragOver(e, col.key, lane.key),
                           onDragLeave: e => {
@@ -3335,13 +3822,13 @@ window.__ModuleLoader__.load({
                           ? h('span', null, cellTasks.length)
                           : cellTasks.length === 0
                             ? h('div', { className: 'tbp-col-empty' }, t('emptyColumn'))
-                            : cellTasks.map(tk => renderCardNode(tk, col, lane.key)))
+                            : cellTasks.map((tk, idx) => renderCardNode(tk, col, lane.key, idx, cellTasks.length)))
                       })) : null)
                 })) : null,
               state && layout === 'list' ? h('div', { className: 'tbp-list' },
                 visibleTasks.length === 0 && columns.every(c => c.tasks.length === 0)
                   ? h('div', { className: 'tbp-empty-state' },
-                    h(BoardIcon, { size: 26 }),
+                    h(IconFlatListOutlineRegular, { size: 26 }),
                     h('p', { style: { fontWeight: 500, color: 'var(--tbp-t2)' } }, t('emptyBoard')),
                     h('p', { style: { fontSize: 12 } }, t('emptyBoardHint')))
                   : columns.map(col => {
@@ -3359,24 +3846,21 @@ window.__ModuleLoader__.load({
                             return next
                           }),
                         },
-                        h(IconChevron, { size: 12, open: !collapsed }),
+                        h(collapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular, { size: 13 }),
                         renderColIcon(col),
                         h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, col.title),
                         h('span', { className: 'tbp-col-count' }, col.tasks.length)),
-                        h('button', {
-                          type: 'button',
-                          className: 'tbp-icon-btn',
-                          'data-ghost': 'true',
-                          title: t('addTaskInCol'),
-                          'aria-label': t('addTaskInCol'),
+                        wrapTip(t('addTaskInCol'), h('button', {
+                          type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('addTaskInCol'),
                           onClick: () => openNewTaskForCol(col),
-                        }, h(IconPlus, { size: 12 }))),
+                        }, h(IconPlusOutlineRegular, { size: 13 })))),
                       !collapsed ? h('div', { className: 'tbp-list-rows' },
                         col.tasks.length === 0
                           ? h('div', { className: 'tbp-col-empty' }, t('emptyColumn'))
                           : col.tasks.map(tk => {
                             const st = stageById.get(tk.statusId)
                             const proj = projectById.get(tk.projectId)
+                            const parent = tk.parentTaskId ? tasksById.get(tk.parentTaskId) ?? null : null
                             const lbls = tk.labelIds.map(id => labelById.get(id)).filter(Boolean)
                             const subCounts = subtasksCount.get(tk.id) ?? { total: 0, done: 0 }
                             const rt = getTaskRuntime(tk, runtime)
@@ -3385,30 +3869,38 @@ window.__ModuleLoader__.load({
                             const hasSessions = tk.sessionIds.length > 0
                             return h('div', {
                               key: `${col.key}:${tk.id}`,
+                              'data-task-id': tk.id,
                               className: `tbp-list-row${selectedTaskId === tk.id ? ' is-selected' : ''}${focusedTaskId === tk.id ? ' is-focused' : ''}`,
-                              role: 'button',
-                              tabIndex: focusedTaskId === tk.id ? 0 : -1,
                               onClick: () => { setFocusedTaskId(tk.id); store.selectTask(tk.id) },
                             },
-                            h(InlineMenu, {
-                              ariaLabel: t('propStage'),
+                            h(PortalMenu, {
+                              selectedId: tk.statusId,
                               items: pStages.map(s => ({
                                 key: s.id,
                                 label: s.name,
-                                active: s.id === tk.statusId,
                                 icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
                                 onSelect: () => handleChangeStage(tk, s.id),
                               })),
-                              trigger: ({ toggle }) => h('button', {
+                              trigger: ({ toggle }) => wrapTip(st?.name ?? t('propStage'), h('button', {
                                 type: 'button',
                                 className: 'tbp-inline-trigger',
-                                title: st?.name ?? t('propStage'),
                                 'aria-label': st?.name ?? t('propStage'),
                                 onClick: toggle,
-                              }, h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 })),
+                              }, h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 })), 'top'),
                             }),
                             h('span', { className: 'tbp-card-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
-                            h('span', { className: 'tbp-list-title', title: tk.title }, tk.title),
+                            h('div', { className: 'tbp-list-main' },
+                              parent ? h('button', {
+                                type: 'button',
+                                className: 'tbp-parent-crumb',
+                                style: { flex: 'none', maxWidth: 160 },
+                                onClick: e => { e.stopPropagation(); setFocusedTaskId(parent.id); store.selectTask(parent.id) },
+                              }, `${parent.title} ›`) : null,
+                              h('button', {
+                                type: 'button',
+                                className: 'tbp-list-title-btn',
+                                onClick: e => { e.stopPropagation(); setFocusedTaskId(tk.id); store.selectTask(tk.id) },
+                              }, tk.title)),
                             h('div', { className: 'tbp-list-end' },
                               lbls.slice(0, 3).map(lbl => h('span', {
                                 key: lbl.id,
@@ -3418,59 +3910,61 @@ window.__ModuleLoader__.load({
                               subCounts.total > 0 ? h('span', {
                                 className: 'tbp-meta-item',
                                 'data-tone': subCounts.done === subCounts.total ? 'ok' : undefined,
-                              }, h(IconSubtasks, { size: 11 }), `${subCounts.done}/${subCounts.total}`) : null,
-                              h(InlineMenu, {
-                                align: 'right',
-                                ariaLabel: t('propPriority'),
+                              }, h(IconChecklistOutlineRegular, { size: 12 }), `${subCounts.done}/${subCounts.total}`) : null,
+                              h(PortalMenu, {
+                                align: 'end',
+                                selectedId: tk.priority,
                                 items: PRIORITY_ORDER.map(p => ({
                                   key: p,
                                   label: t(`prio_${p}`),
-                                  active: p === tk.priority,
                                   icon: h(PriorityIcon, { priority: p, size: 12 }),
                                   onSelect: () => handleChangePriority(tk, p),
                                 })),
-                                trigger: ({ toggle }) => h('button', {
+                                trigger: ({ toggle }) => wrapTip(t(`prio_${tk.priority}`), h('button', {
                                   type: 'button',
                                   className: 'tbp-inline-trigger',
-                                  title: t(`prio_${tk.priority}`),
                                   'aria-label': t(`prio_${tk.priority}`),
                                   onClick: toggle,
-                                }, h(PriorityIcon, { priority: tk.priority, size: 12 })),
+                                }, h(PriorityIcon, { priority: tk.priority, size: 12 })), 'top'),
                               }),
                               tk.dueAt ? h('span', {
                                 className: 'tbp-meta-item',
                                 'data-tone': dTone ?? undefined,
-                              }, h(IconCalendar, { size: 11 }), tk.dueAt) : null,
+                              }, h(IconClockOutlineRegular, { size: 11 }), tk.dueAt) : null,
                               h(RuntimeBadge, { rt }),
-                              h('button', {
+                              wrapTip(hasSessions ? t('openChat') : t('startChat'), h('button', {
                                 type: 'button',
                                 className: 'tbp-inline-trigger tbp-quick-chat',
-                                title: hasSessions ? t('openChat') : t('startChat'),
                                 'aria-label': hasSessions ? t('openChat') : t('startChat'),
                                 onClick: e => { e.stopPropagation(); handleQuickChat(tk) },
-                              }, h(IconPlay, { size: 11 }))))
-                          })) : null)
+                              }, h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 })), 'top')))
+                          }),
+                        renderQuickAdd(col)) : null)
                   })) : null),
             selectedTask && state ? h(TaskDetailDrawer, {
               task: selectedTask,
               state,
               runtime,
-              capabilities,
               tasksById,
               onClose: () => store.selectTask(null),
               onSelectTask: id => { setFocusedTaskId(id); store.selectTask(id) },
-              onStartSession: handleStartSession,
+              onOpenStartChat: tk => setStartChatTask(tk),
+              onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
               onOpenSession: handleOpenSession,
               showToast,
             }) : null),
-          h('div', { className: 'tbp-footer-hint' },
-            h('span', null, t('shortcutsHint')),
-            state ? h('span', null, tf('tasksCount', { n: visibleTasks.length })) : null),
           newTaskInitial && state ? h(NewTaskModal, {
             state,
             initial: newTaskInitial,
             onClose: () => setNewTaskInitial(null),
             onCreated: id => { if (id) setFocusedTaskId(id) },
+            showToast,
+          }) : null,
+          startChatTask && state ? h(StartChatModal, {
+            task: startChatTask,
+            state,
+            capabilities,
+            onClose: () => setStartChatTask(null),
             showToast,
           }) : null,
           newProjectOpen ? h(NewProjectModal, {
@@ -3501,11 +3995,18 @@ window.__ModuleLoader__.load({
             mode: palette.mode,
             task: paletteTask,
             state,
+            tasksById,
             onClose: () => setPalette(null),
             onMutate: runMutate,
             showToast,
           }) : null,
-          toast ? h('div', { className: 'tbp-toast', role: toast.tone === 'error' ? 'alert' : 'status' }, toast.text) : null)
+          toast && Toast ? h(Toast, {
+            key: `tbp-toast-${toast.id}`,
+            text: toast.text,
+            tone: toast.tone === 'error' ? undefined : 'success',
+            icon: toast.tone === 'error' ? h(IconWarningTriangleOutlineRegular, { size: 16 }) : undefined,
+            onDone: () => setToast(null),
+          }) : null)
       }
 
       return {

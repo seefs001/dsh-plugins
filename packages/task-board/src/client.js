@@ -3,22 +3,29 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, DisclosureRow, Input, InspectButton, Modal, TextShimmer,
-      IconCloseOutlineRegular, IconEditOutlineRegular, IconPlusOutlineRegular, IconRightUpOutlineRegular,
+      Button, Checkbox, DisclosureRow, Input, Menu, Modal, SegmentedTabs, Switch, TextShimmer, Tooltip,
+      IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular,
+      IconEllipsisOutlineRegular, IconInspectOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular,
+      IconRightUpOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'task-board'
     const PANEL_ID = 'task-board'
     const STAGE_CATS = ['unstarted', 'started', 'completed', 'cancelled']
     const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
+    const PRIO_DISPLAY = ['urgent', 'high', 'medium', 'low', 'none']
 
     const EN = {
       panel: 'Task Board',
       loading: 'Loading…',
       loadFailed: 'Could not load Task Board',
       attn: '{n} tasks need attention',
+      attnReady: '{n} tasks ready for review',
+      attnBoth: '{a} need attention · {r} ready',
       tvRead: 'Task Board',
       tvWrite: 'Task Board write',
+      tvRunning: 'Running',
+      tvError: 'Error',
       tvStopped: 'Stopped',
       tvInspect: 'Inspect',
       tvIn: 'IN',
@@ -39,17 +46,21 @@ window.__ModuleLoader__.load({
       unlink: 'Unlink',
       bindChat: 'Bind',
       mentioned: 'Mentioned',
+      linkOrNew: 'Link or create task…',
       newPh: 'New task title…',
       create: 'Create',
       saving: 'Saving…',
       cancel: 'Cancel',
-      linkEx: 'Link existing task…',
+      reload: 'Reload',
+      linkEx: 'Link existing task',
+      moreActs: 'Task actions',
       cnt: '{n} tasks',
       cnt1: '1 task',
       toBoard: 'To Board',
       toBoardTip: 'Create task or save note on Task Board',
       modalTitle: 'Send to Task Board',
       quickTitle: 'New Task',
+      loadingMsg: 'Loading message…',
       mCreate: 'Create Task',
       mNote: 'Save as Note',
       fTitle: 'Title',
@@ -59,6 +70,7 @@ window.__ModuleLoader__.load({
       fTask: 'Target task',
       fNote: 'Note',
       bindThis: 'Bind to this chat',
+      bindReplaceHint: 'Currently bound to {id}; binding replaces it.',
       noTasks: 'No tasks yet.',
       saveNote: 'Save note',
       reqTitle: 'Title is required.',
@@ -67,23 +79,59 @@ window.__ModuleLoader__.load({
       cmdBoard: 'Open Task Board',
       cmdTask: 'Task',
       cmdTaskD: 'Link, open, or create a task',
-      cmdPh: 'Search open tasks…',
-      cmdEmpty: 'No open tasks.',
+      cmdPh: 'Search tasks…',
+      cmdEmpty: 'No tasks yet.',
       cmdNone: 'No matching tasks.',
       cmdNew: '+ New task',
       cmdNewD: 'Create task for this chat',
+      cmdOpenBound: 'Open {id} on Board',
+      cmdOpenBoundD: 'Jump to the bound task',
+      cmdUnlinkBound: 'Unlink {id}',
+      cmdUnlinkBoundD: 'Remove binding from this chat',
       gAct: 'Actions',
       gTasks: 'Open tasks',
+      gClosed: 'Closed tasks',
       hashTitle: 'Tasks',
+      hashAria: 'Hash references',
+      setTitle: 'Task Board',
+      setDesc: 'Configure automatic board behavior across DSH conversations.',
+      setAutoReview: 'Auto-move In Progress task to Review on turn end',
+      setAutoReviewHint: 'When a linked chat finishes a turn without errors, moves bound open tasks currently in the first In Progress stage to Review.',
+      setOpenBoard: 'Open Task Board',
+      setSaved: 'Saved',
+      err_version_conflict: 'Updated elsewhere (version conflict). Reload and try again.',
+      err_duplicate_project_key: 'Project key already exists.',
+      err_duplicate_project_cwd: 'Another project already tracks this directory.',
+      err_duplicate_stage: 'A stage with this name already exists.',
+      err_duplicate_label: 'A label with this name already exists.',
+      err_max_projects: 'Project limit reached.',
+      err_max_stages: 'Stage limit reached.',
+      err_max_labels: 'Label limit reached.',
+      err_max_active_tasks: 'Active task limit reached.',
+      err_invalid_due_date: 'Due date must use YYYY-MM-DD format.',
+      err_invalid_project_key: 'Project key must be 2 to 12 uppercase letters, digits, or underscores starting with a letter.',
+      err_stage_not_in_project: 'Selected stage does not belong to this project.',
+      err_cross_project_parent: 'Parent task must belong to the same project.',
+      err_invalid_parent: 'Cannot nest a task under itself or its descendant.',
+      err_last_stage: 'Cannot delete the last stage.',
+      err_last_project: 'Cannot delete the last project.',
+      err_stage_has_tasks: 'Select a target stage to migrate existing tasks first.',
+      err_project_has_tasks: 'Select a target project to migrate existing tasks first.',
+      err_not_found: 'Target item no longer exists.',
+      err_worktree_error: 'Could not create Git worktree.',
     }
 
     const ZH = {
       panel: '任务看板',
       loading: '正在加载…',
       loadFailed: '加载任务看板失败',
-      attn: '{n} 个待处理',
+      attn: '{n} 个任务待处理',
+      attnReady: '{n} 个任务已就绪待查看',
+      attnBoth: '{a} 个待处理 · {r} 个已就绪',
       tvRead: '任务看板',
       tvWrite: '任务看板写入',
+      tvRunning: '运行中',
+      tvError: '出错',
       tvStopped: '已中止',
       tvInspect: '查看',
       tvIn: '输入',
@@ -104,17 +152,21 @@ window.__ModuleLoader__.load({
       unlink: '取消关联',
       bindChat: '绑定',
       mentioned: '提及任务',
+      linkOrNew: '关联或新建任务…',
       newPh: '输入新任务标题…',
       create: '创建',
       saving: '保存中…',
       cancel: '取消',
-      linkEx: '关联已有任务…',
+      reload: '刷新',
+      linkEx: '关联已有任务',
+      moreActs: '任务操作',
       cnt: '{n} 个任务',
       cnt1: '1 个任务',
       toBoard: '转到看板',
       toBoardTip: '创建任务或保存为任务笔记',
       modalTitle: '发送到任务看板',
       quickTitle: '新建任务',
+      loadingMsg: '正在读取消息正文…',
       mCreate: '创建任务',
       mNote: '存为笔记',
       fTitle: '标题',
@@ -124,6 +176,7 @@ window.__ModuleLoader__.load({
       fTask: '目标任务',
       fNote: '笔记',
       bindThis: '绑定当前对话',
+      bindReplaceHint: '当前已绑定 {id}，勾选将替换为新任务。',
       noTasks: '暂无任务。',
       saveNote: '保存笔记',
       reqTitle: '请输入标题。',
@@ -132,29 +185,147 @@ window.__ModuleLoader__.load({
       cmdBoard: '打开任务看板',
       cmdTask: '任务',
       cmdTaskD: '关联、打开或新建任务',
-      cmdPh: '搜索未完成任务…',
-      cmdEmpty: '暂无未完成任务。',
+      cmdPh: '搜索任务…',
+      cmdEmpty: '暂无任务。',
       cmdNone: '无匹配任务。',
       cmdNew: '+ 新建任务',
       cmdNewD: '新建并关联当前对话',
+      cmdOpenBound: '在看板打开 {id}',
+      cmdOpenBoundD: '跳转到当前已绑定的任务',
+      cmdUnlinkBound: '取消关联 {id}',
+      cmdUnlinkBoundD: '解除当前对话的任务绑定',
       gAct: '操作',
-      gTasks: '进行中任务',
+      gTasks: '开放任务',
+      gClosed: '已关闭任务',
       hashTitle: '任务',
+      hashAria: '任务与引用菜单',
+      setTitle: '任务看板',
+      setDesc: '配置任务看板与对话的联动行为。',
+      setAutoReview: 'Agent 回合结束时自动移入 Review',
+      setAutoReviewHint: '关联对话正常结束且无错误时，自动将处于首个进行中（In Progress）阶段的开放任务移入 Review。',
+      setOpenBoard: '打开任务看板',
+      setSaved: '已保存',
+      err_version_conflict: '该内容已在别处更新（版本冲突），请刷新后重试。',
+      err_duplicate_project_key: '项目代号已存在。',
+      err_duplicate_project_cwd: '已有项目关联了该工作目录。',
+      err_duplicate_stage: '同名阶段已存在。',
+      err_duplicate_label: '同名标签已存在。',
+      err_max_projects: '项目数量已达上限。',
+      err_max_stages: '阶段数量已达上限。',
+      err_max_labels: '标签数量已达上限。',
+      err_max_active_tasks: '开放任务数量已达上限。',
+      err_invalid_due_date: '截止日期须使用 YYYY-MM-DD 格式。',
+      err_invalid_project_key: '项目代号须为 2 到 12 位以字母开头的大写字母、数字或下划线。',
+      err_stage_not_in_project: '所选阶段不属于该项目。',
+      err_cross_project_parent: '父任务须属于同一项目。',
+      err_invalid_parent: '不能将任务设为自身或其子任务的父级。',
+      err_last_stage: '无法删除最后一个阶段。',
+      err_last_project: '无法删除最后一个项目。',
+      err_stage_has_tasks: '请先选择迁移目标阶段再删除。',
+      err_project_has_tasks: '请先选择迁移目标项目再删除。',
+      err_not_found: '目标项已不存在。',
+      err_worktree_error: '创建 Git Worktree 失败。',
     }
 
-    const CSS = '.tbc-c{display:flex;flex-direction:column;min-width:0}.tbc-r{display:flex;align-items:center;gap:6px;min-width:0}.tbc-e{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.tbc-b0{margin:0;padding:0;border:0;background:0 0;font:inherit;cursor:pointer}.tbc-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.tbc-sum{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.tbc-sum.is-e,.tbc-er,.tbc-t[data-error]{color:var(--dsw-alias-state-error-primary)}.tbc-sum.is-s{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}.tbc-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}.tbc-is{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}.tbc-idv{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}.tbc-il{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.tbc-t{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}.tbc-bd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#f2994a) 20%,transparent);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary,#f2994a));font:600 11px/1 inherit;font-variant-numeric:tabular-nums}.tbc-bd:not([data-wide]){position:absolute;top:2px;right:2px;min-width:14px;height:14px;padding:0 3px;font-size:10px}.tbc-sc{gap:8px;font-size:12px;color:var(--dsw-alias-label-primary)}.tbc-pg,.tbc-sh,.tbc-mt,.tbc-ds{color:var(--dsw-alias-label-tertiary)}.tbc-pg{font-size:11px;max-width:140px}.tbc-cd{gap:8px;padding:10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-module-platform)}.tbc-id{flex:none;font:600 11px/1 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-tertiary)}.tbc-ti{flex:1;font-size:13px;font-weight:500}.tbc-dt{width:7px;height:7px;flex:none;border-radius:50%}.tbc-g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.tbc-in{box-sizing:border-box;width:100%;min-width:0;height:28px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}textarea.tbc-in{height:auto;min-height:84px;padding:8px 10px;resize:vertical;line-height:1.5}.tbc-sb{gap:4px;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}.tbc-sh{display:flex;justify-content:space-between;font-size:11px}.tbc-sb input[type=checkbox]{margin:0;flex:none;cursor:pointer;accent-color:var(--dsw-alias-brand-primary)}.tbc-sbb{flex:1;text-align:left;color:var(--dsw-alias-label-primary)}.tbc-sbb.is-d{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}.tbc-mn{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,6px);background:0 0;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;cursor:pointer;white-space:nowrap}.tbc-mn:disabled{opacity:.45;cursor:not-allowed}.tbc-mr{padding:5px 7px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform)}.tbc-mb{display:flex;align-items:center;gap:5px;flex:1;color:inherit;text-align:left}.tbc-dk{display:inline-flex;align-items:center;min-width:0;max-width:280px;overflow:hidden;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-module-platform);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:20px}.tbc-dp{display:inline-flex;align-items:center;gap:5px;flex:1;padding:1px 6px 1px 8px;color:var(--dsw-alias-label-secondary);line-height:inherit}.tbc-di{flex:none;font-weight:600;color:var(--dsw-alias-label-primary)}.tbc-dx{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;margin-right:2px;border-radius:var(--dsw-radius-xs,4px);color:var(--dsw-alias-label-tertiary)}.tbc-sp{flex:none;color:var(--dsw-alias-label-caption)}.tbc-ds{flex:none}.tbc-ac{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 8px;border-radius:var(--dsw-radius-sm,8px);color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}.tbc-md{gap:10px}.tbc-ts{display:inline-flex;gap:4px;padding:3px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform);align-self:flex-start}.tbc-tb{padding:4px 10px;border-radius:var(--dsw-radius-xs,6px);color:var(--dsw-alias-label-secondary);font-size:12px}.tbc-tb[aria-pressed=true]{background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-weight:500}.tbc-fl{gap:5px;font-size:12px;color:var(--dsw-alias-label-secondary)}.tbc-er,.tbc-mt{margin:0;font-size:12px}@media (hover:hover){.tbc-mn:hover:not(:disabled),.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.tbc-ac{opacity:.55;transition:opacity 120ms}[data-turn-tail]:is(:hover,:focus-within) .tbc-ac,.tbc-ac:is(:hover,:focus-visible){opacity:1}}@media (max-width:600px){.tbc-dk{max-width:168px}.tbc-ds,.tbc-dss{display:none}}.tbc-b0:focus-visible,.tbc-mn:focus-visible,.tbc-in:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}'
+    const CSS = `
+.tbc-c{display:flex;flex-direction:column;min-width:0}
+.tbc-r{display:flex;align-items:center;gap:6px;min-width:0}
+.tbc-e{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tbc-b0{margin:0;padding:0;border:0;background:0 0;font:inherit;color:inherit;cursor:pointer}
+.tbc-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.tbc-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
+.tbc-sum{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
+.tbc-sum.is-e,.tbc-er,.tbc-t[data-error]{color:var(--dsw-alias-state-error-primary)}
+.tbc-sum.is-s{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.tbc-tv-body{display:flex;flex-direction:column;gap:6px;margin:4px 0 4px 4px;min-width:0}
+.tbc-tv-pills{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tbc-tv-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap}
+.tbc-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
+.tbc-is{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
+.tbc-is::-webkit-scrollbar{width:6px;height:6px}
+.tbc-is::-webkit-scrollbar-track{margin:6px 0;background:transparent}
+.tbc-is::-webkit-scrollbar-thumb{border-radius:3px;background:var(--dsw-alias-border-l2)}
+.tbc-idv{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}
+.tbc-il{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
+.tbc-t{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
+.tbc-ins{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;opacity:0;transition:opacity 120ms,background-color 120ms,color 120ms}
+[data-inspect-scope]:is(:hover,:focus-within) .tbc-ins,.tbc-ins:focus-visible{opacity:1}
+@media (pointer:coarse){.tbc-ins{opacity:1}}
+.tbc-bd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-weight:600;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
+.tbc-bd[data-tone=ready]{background:var(--dsw-alias-state-success-tertiary);color:var(--dsw-alias-state-success-primary)}
+.tbc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}
+.tbc-sc{gap:4px;font-size:12px;color:var(--dsw-alias-label-primary)}
+.tbc-pg{font:var(--dsw-font-xxs-12,500 12px/16px inherit);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+.tbc-id{flex:none;font:600 11px/1 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-tertiary)}
+.tbc-dt{width:7px;height:7px;flex:none;border-radius:50%}
+.tbc-row-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;flex:none}
+.tbc-pill-sel{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
+.tbc-props{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:2px 6px 4px}
+.tbc-sub-box{display:flex;flex-direction:column;gap:2px;padding:4px 6px 2px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.tbc-sh{display:flex;align-items:center;justify-content:space-between;padding:2px 6px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.tbc-sub-item{display:flex;align-items:center;gap:6px;min-height:26px;padding:0 2px;min-width:0}
+.tbc-sbb{flex:1;text-align:left;color:var(--dsw-alias-label-primary);font-size:12px}
+.tbc-sbb.is-d{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}
+.tbc-quick{display:flex;flex-direction:column;gap:6px;padding:6px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
+.tbc-in{box-sizing:border-box;width:100%;min-width:0;height:30px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px}
+textarea.tbc-in{height:auto;min-height:84px;padding:8px 10px;resize:vertical;line-height:1.5}
+.tbc-g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tbc-dk{display:inline-flex;align-items:center;min-width:0;max-width:280px;overflow:hidden;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(22px + var(--dsh-content-font-delta-secondary,0px))}
+.tbc-dp{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;overflow:hidden;padding:0 7px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;line-height:inherit;white-space:nowrap;cursor:pointer}
+.tbc-di{flex:none;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.tbc-sp{flex:none;color:var(--dsw-alias-separator-primary,var(--dsw-alias-label-caption))}
+.tbc-ds{flex:none}
+.tbc-dx{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.tbc-ac{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.tbc-md{gap:10px}
+.tbc-fl{gap:5px;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.tbc-er,.tbc-mt{margin:0;font-size:12px}
+.tbc-mt{color:var(--dsw-alias-label-tertiary)}
+.tbc-set{display:flex;flex-direction:column;gap:14px;max-width:560px}
+.tbc-set-head{display:flex;flex-direction:column;gap:4px}
+.tbc-set-head h3{margin:0;font-size:16px;font-weight:600;color:var(--dsw-alias-label-primary)}
+.tbc-set-head p{margin:0;font-size:13px;color:var(--dsw-alias-label-secondary)}
+.tbc-set-card{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
+.tbc-set-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
+.tbc-set-copy strong{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
+.tbc-set-copy span{font-size:12px;color:var(--dsw-alias-label-tertiary);line-height:1.45}
+.tbc-hm-anchor{display:none}
+.tbc-hm-menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:100;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1)}
+.tbc-hm-title{padding:5px 8px 2px;font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary)}
+.tbc-hm-title:not(:first-child){margin-top:4px;padding-top:7px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.tbc-hm-item{display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-md,12px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}
+.tbc-hm-item[aria-selected=true]{background:var(--dsw-alias-interactive-bg-hover)}
+.tbc-hm-hash{flex:none;width:18px;text-align:center;color:var(--dsw-alias-menu-icon,var(--dsw-alias-label-tertiary))}
+.tbc-hm-name{flex:none;max-width:55%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbc-hm-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.tbc-hm-desc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+@media (hover:hover){.tbc-tv-pill:hover,.tbc-ins:hover,.tbc-row-btn:hover,.tbc-pill-sel:hover,.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-in{font-size:16px;min-height:36px}}
+@media (max-width:600px){.tbc-dk{max-width:116px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}
+.tbc-b0:focus-visible,.tbc-ins:focus-visible,.tbc-row-btn:focus-visible,.tbc-pill-sel:focus-visible,.tbc-dp:focus-visible,.tbc-dx:focus-visible,.tbc-ac:focus-visible,.tbc-in:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+`
 
     const IconBoard = ({ size = 16 }) => h('svg', {
-      width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-      strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+      strokeWidth: 1.15, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
     },
-    h('rect', { x: 3, y: 3.5, width: 18, height: 17, rx: 2.5 }),
-    h('rect', { x: 6, y: 7, width: 3.5, height: 9.5, rx: 1 }),
-    h('rect', { x: 10.25, y: 7, width: 3.5, height: 6.5, rx: 1 }),
-    h('rect', { x: 14.5, y: 7, width: 3.5, height: 10.5, rx: 1 }))
+    h('rect', { x: 2, y: 2.25, width: 12, height: 11.5, rx: 1.75 }),
+    h('rect', { x: 4, y: 4.5, width: 2.2, height: 6.5, rx: 0.6 }),
+    h('rect', { x: 6.9, y: 4.5, width: 2.2, height: 4.3, rx: 0.6 }),
+    h('rect', { x: 9.8, y: 4.5, width: 2.2, height: 7, rx: 0.6 }))
 
     const isClosed = cat => cat === 'completed' || cat === 'cancelled'
+    const isComposingEvent = e => Boolean(e?.isComposing || e?.nativeEvent?.isComposing || e?.keyCode === 229)
     const errMsg = e => (e instanceof Error ? e.message : String(e))
+    const formatOpError = (err, tr) => {
+      const code = err?.code
+      if (typeof code === 'string' && code) {
+        const key = `err_${code}`
+        const localized = tr(key)
+        if (localized && localized !== key) return localized
+      }
+      return errMsg(err)
+    }
     const taskIdent = (state, tk) => (!tk ? '' : tk.identifier || `${state?.projects?.find(p => p.id === tk.projectId)?.key ?? 'TASK'}-${tk.number ?? 0}`)
     const stagesFor = (state, pid) => {
       const all = state?.stages ?? []
@@ -167,11 +338,24 @@ window.__ModuleLoader__.load({
       const byId = new Map(state.stages.map(s => [s.id, s]))
       return state.tasks.filter(tk => !isClosed(byId.get(tk.statusId)?.category)).toSorted((a, b) => (b.updatedAt - a.updatedAt) || (a.position - b.position))
     }
+    const closedTasksOf = state => {
+      if (!state) return []
+      const byId = new Map(state.stages.map(s => [s.id, s]))
+      return state.tasks.filter(tk => isClosed(byId.get(tk.statusId)?.category)).toSorted((a, b) => (b.updatedAt - a.updatedAt) || (a.position - b.position))
+    }
+    const prioritizeForCwd = (state, list, cwd) => {
+      if (!cwd || !state?.projects?.length) return list
+      const prj = state.projects.find(p => p.cwd === cwd) ?? state.projects.find(p => p.cwd && cwd.startsWith(`${p.cwd}/`))
+      if (!prj) return list
+      return [...list.filter(tk => tk.projectId === prj.id), ...list.filter(tk => tk.projectId !== prj.id)]
+    }
     const resolveSession = (snap, sid) => {
       const state = snap.state
       const sctx = sid ? snap.sessionContexts?.[sid] : null
       const tasks = state?.tasks ?? []
-      const aid = (sid ? state?.sessionLinks?.[sid]?.activeTaskId : null) ?? sctx?.activeTaskId ?? sctx?.activeTask?.id ?? null
+      const aid = state
+        ? (sid ? (state.sessionLinks?.[sid]?.activeTaskId ?? null) : null)
+        : (sctx?.activeTaskId ?? sctx?.activeTask?.id ?? null)
       const activeTask = aid ? (tasks.find(tk => tk.id === aid) ?? (sctx?.activeTask?.id === aid ? sctx.activeTask : null)) : null
       const seen = new Set(activeTask ? [activeTask.id] : [])
       const mentionedTasks = []
@@ -183,8 +367,27 @@ window.__ModuleLoader__.load({
       }
       return { activeTask, mentionedTasks }
     }
-    const countAttn = snap => (snap.state?.tasks ?? []).reduce((n, tk) =>
-      n + (tk.sessionIds?.some(s => snap.runtime?.[s]?.state === 'needs_attention' || snap.runtime?.[s]?.state === 'ready') ? 1 : 0), 0)
+    const countAttnBreakdown = snap => {
+      const state = snap.state
+      if (!state) return { total: 0, attention: 0, ready: 0 }
+      const stageById = new Map((state.stages ?? []).map(s => [s.id, s]))
+      let attention = 0
+      let ready = 0
+      for (const tk of state.tasks ?? []) {
+        if (isClosed(stageById.get(tk.statusId)?.category)) continue
+        let hasAttn = false
+        let hasReady = false
+        for (const sid of tk.sessionIds ?? []) {
+          const st = snap.runtime?.[sid]?.state
+          if (st === 'needs_attention') hasAttn = true
+          else if (st === 'ready') hasReady = true
+        }
+        if (hasAttn) attention += 1
+        else if (hasReady) ready += 1
+      }
+      return { total: attention + ready, attention, ready }
+    }
+    const countAttn = snap => countAttnBreakdown(snap).total
     const shallowEq = (a, b) => Object.is(a, b) || (Boolean(a && b) && typeof a === 'object' && typeof b === 'object' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.is(a[k], b[k])))
 
     function hashMenuBus() {
@@ -211,6 +414,18 @@ window.__ModuleLoader__.load({
       return window.__DSH_HASH_MENU__
     }
 
+    function detectHash(card) {
+      const sel = typeof window !== 'undefined' ? window.getSelection?.() : null
+      if (!card || !sel || sel.rangeCount === 0 || !sel.isCollapsed || sel.anchorOffset <= 0) return null
+      const node = sel.anchorNode
+      if (!node || node.nodeType !== 3) return null
+      const text = node.textContent ?? ''
+      if (!text.includes('#') || !card.contains(node)) return null
+      const m = /(^|\s)#([^\s#]*)$/u.exec(text.slice(0, sel.anchorOffset))
+      if (!m || /^\d/u.test(m[2])) return null
+      return { query: m[2], length: m[2].length + 1 }
+    }
+
     function useSlice(store, sel, eq = Object.is) {
       const ref = React.useRef({ h: false, s: null, v: undefined })
       return React.useSyncExternalStore(store.subscribe, () => {
@@ -233,6 +448,8 @@ window.__ModuleLoader__.load({
       let reqSeq = 0
       let inFlight = null
       let inFlightKey = ''
+      let activeSessionId = ''
+      let refreshTimer = null
       let disposed = false
 
       const emit = next => { snap = next; for (const fn of listeners) fn() }
@@ -247,11 +464,16 @@ window.__ModuleLoader__.load({
         if (!json || typeof json !== 'object') return
         const nextState = !json.unchanged && json.state ? json.state : snap.state
         let nextCtx = snap.sessionContexts
-        const csid = sid || json.sessionContext?.sessionId
+        const csid = sid || json.sessionContext?.sessionId || ''
         if (csid && json.sessionContext !== undefined) {
           const merged = { ...snap.sessionContexts, [csid]: json.sessionContext }
           const keys = Object.keys(merged)
           nextCtx = keys.length <= 64 ? merged : Object.fromEntries(keys.slice(-64).map(k => [k, merged[k]]))
+        } else if (csid && nextState?.sessionLinks && snap.sessionContexts[csid]) {
+          nextCtx = {
+            ...snap.sessionContexts,
+            [csid]: { ...snap.sessionContexts[csid], activeTaskId: nextState.sessionLinks[csid]?.activeTaskId ?? null },
+          }
         }
         emit({
           ...snap,
@@ -271,14 +493,20 @@ window.__ModuleLoader__.load({
         if (typeof fn !== 'function') throw new Error('fetch unavailable')
         const res = await fn(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) })
         const json = await res.json().catch(() => null)
-        if (!res.ok || json?.ok === false) throw new Error(json?.error || json?.message || `HTTP ${res.status}`)
+        if (!res.ok || json?.ok === false) {
+          const error = new Error(json?.message || json?.error || `HTTP ${res.status}`)
+          error.status = res.status
+          error.code = json?.code
+          throw error
+        }
         return json
       }
 
       async function refresh({ force = false, sessionId = '' } = {}) {
         const fn = getFetch()
         if (typeof fn !== 'function') return snap
-        const key = `${force ? 1 : 0}:${sessionId}`
+        const targetSid = sessionId || activeSessionId
+        const key = `${force ? 1 : 0}:${targetSid}`
         if (inFlight && inFlightKey === key && !force) return inFlight
         const seq = ++reqSeq
         lastAt = Date.now()
@@ -286,14 +514,19 @@ window.__ModuleLoader__.load({
         if (!snap.loading) emit({ ...snap, loading: true })
         const p = new URLSearchParams()
         if (!force && snap.rev > 0 && snap.state) p.set('sinceRev', String(snap.rev))
-        if (sessionId) p.set('sessionId', sessionId)
+        if (targetSid) p.set('sessionId', targetSid)
         const qs = p.toString()
         const run = (async () => {
           try {
             const res = await fn(qs ? `task-board/state?${qs}` : 'task-board/state', { cache: 'no-store' })
             const json = await res.json().catch(() => null)
-            if (!res.ok || json?.ok === false) throw new Error(json?.error || json?.message || `HTTP ${res.status}`)
-            if (!disposed && seq >= reqSeq) applyJson(json, sessionId)
+            if (!res.ok || json?.ok === false) {
+              const error = new Error(json?.message || json?.error || `HTTP ${res.status}`)
+              error.status = res.status
+              error.code = json?.code
+              throw error
+            }
+            if (!disposed && seq >= reqSeq) applyJson(json, targetSid)
             return json
           } catch (err) {
             if (!disposed && seq >= reqSeq) emit({ ...snap, loading: false, error: errMsg(err) })
@@ -307,8 +540,18 @@ window.__ModuleLoader__.load({
         return run
       }
 
+      function scheduleRefresh(sessionId = '') {
+        if (disposed) return
+        if (refreshTimer) clearTimeout(refreshTimer)
+        refreshTimer = setTimeout(() => {
+          refreshTimer = null
+          if (!disposed) void refresh({ force: true, sessionId })
+        }, 220)
+      }
+
       async function operate(op) {
         const json = await post('task-board/op', op)
+        reqSeq += 1
         applyJson(json, op?.sessionId ?? '')
         broadcast(snap.rev)
         return json
@@ -324,14 +567,40 @@ window.__ModuleLoader__.load({
         } catch { return null }
       }
 
+      async function fetchMessageText(sessionId, messageId) {
+        const fn = getFetch()
+        if (typeof fn !== 'function' || !sessionId || !messageId) return ''
+        try {
+          const qs = new URLSearchParams({ sessionId, messageId }).toString()
+          const res = await fn(`task-board/message?${qs}`, { cache: 'no-store' })
+          const json = await res.json().catch(() => null)
+          return res.ok && json?.ok && typeof json.text === 'string' ? json.text : ''
+        } catch { return '' }
+      }
+
+      function setActiveSession(sessionId) {
+        if (!sessionId) return
+        const changed = activeSessionId !== sessionId
+        activeSessionId = sessionId
+        if (!snap.loaded || changed || !snap.sessionContexts?.[sessionId]) {
+          void refresh({ sessionId })
+        }
+        const rt = snap.runtime?.[sessionId]
+        if (rt && (rt.state === 'ready' || (rt.state === 'needs_attention' && rt.reason === 'error')) && !(typeof document !== 'undefined' && document.hidden)) {
+          void ackRuntime(sessionId)
+        }
+      }
+
       function openSession(sessionId) {
         if (!sessionId) return
+        activeSessionId = sessionId
         ctx.get('uiWorkspace')?.openSession?.(sessionId)
         void ackRuntime(sessionId)
       }
 
       async function startSession(payload) {
         const json = await post('task-board/start-session', payload)
+        reqSeq += 1
         applyJson(json, json?.sessionId ?? '')
         broadcast(snap.rev)
         if (json?.sessionId) openSession(json.sessionId)
@@ -351,7 +620,7 @@ window.__ModuleLoader__.load({
       const onMsg = ev => {
         if (disposed || ev?.data?.type !== 'sync' || (typeof ev.data.rev === 'number' && ev.data.rev === snap.rev)) return
         if (typeof document !== 'undefined' && document.hidden) { dirty = true; return }
-        void refresh({ force: true })
+        void refresh({ force: true, sessionId: activeSessionId })
       }
       if (typeof BroadcastChannel === 'function') {
         try { channel = new BroadcastChannel('dsh-task-board'); channel.addEventListener?.('message', onMsg) } catch { channel = null }
@@ -360,7 +629,7 @@ window.__ModuleLoader__.load({
       const onWake = () => {
         if (disposed || (typeof document !== 'undefined' && document.hidden) || (!snap.loaded && listeners.size === 0)) return
         if (!dirty && Date.now() - lastAt < 2000) return
-        void refresh({ force: dirty })
+        void refresh({ force: dirty, sessionId: activeSessionId })
       }
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('focus', onWake)
       if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', onWake)
@@ -368,9 +637,10 @@ window.__ModuleLoader__.load({
       return {
         getSnapshot: () => snap,
         subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn) } },
-        refresh, operate, startSession, ackRuntime, selectTask, openBoard, openSession,
+        refresh, scheduleRefresh, operate, startSession, ackRuntime, fetchMessageText, setActiveSession, selectTask, openBoard, openSession,
         dispose() {
           disposed = true
+          if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null }
           listeners.clear()
           if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('focus', onWake)
           if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', onWake)
@@ -386,6 +656,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'task-board: en')
         ctx.effect(() => ctx.locale.register(NS, 'zh', ZH), 'task-board: zh')
         const t = ctx.locale.bind(NS)
+        const tf = (tr, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), tr(key))
         const styleRef = { core: null, board: null, page: null }
         const cleanups = []
         const ensureStyles = () => {
@@ -397,6 +668,7 @@ window.__ModuleLoader__.load({
         const useStyle = () => { (React.useLayoutEffect ?? React.useEffect)(ensureStyles, []) }
         const store = createBoardStore(ctx)
         cleanups.push(() => store.dispose())
+        const syncedCalls = new Set()
 
         let modalState = null
         const modalSubs = new Set()
@@ -408,14 +680,49 @@ window.__ModuleLoader__.load({
           styleRef.board?.remove(); styleRef.board = null
           styleRef.page?.remove(); styleRef.page = null
           modalSubs.clear()
+          syncedCalls.clear()
           while (cleanups.length) cleanups.pop()?.()
         }, 'task-board: cleanup')
 
-        const cwdOf = sid => { try { return sid ? (ctx.get('sessions')?.get?.(sid)?.cwd || undefined) : undefined } catch { return undefined } }
+        const sessionEntryOf = sid => {
+          if (!sid) return null
+          try {
+            const sessions = ctx.get('sessions')
+            const byId = sessions?.list?.getSnapshot?.()?.byId
+            if (byId && Object.hasOwn(byId, sid)) return byId[sid]
+            return sessions?.get?.(sid) ?? null
+          } catch { return null }
+        }
+        const cwdOf = sid => {
+          const entry = sessionEntryOf(sid)
+          const raw = entry?.cwd || store.getSnapshot().sessionContexts?.[sid]?.cwd || ''
+          return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined
+        }
+        const sessionTitleOf = sid => {
+          const entry = sessionEntryOf(sid)
+          const title = entry?.displayTitle || entry?.title
+          return typeof title === 'string' && title.trim() ? title.trim() : null
+        }
+        const listRecentSessions = () => {
+          try {
+            const snap = ctx.get('sessions')?.list?.getSnapshot?.()
+            if (!snap?.byId) return []
+            const ids = Array.isArray(snap.ids) ? snap.ids : Object.keys(snap.byId)
+            return ids.map(id => {
+              const item = snap.byId[id]
+              if (!item) return null
+              return { id, title: (item.displayTitle || item.title || '').trim(), cwd: item.cwd || '' }
+            }).filter(Boolean).slice(0, 40)
+          } catch { return [] }
+        }
+
         const prioOpts = tr => PRIORITIES.map(p => h('option', { key: p, value: p }, tr(`p_${p}`)))
         const field = (lbl, child) => h('label', { className: 'tbc-c tbc-fl' }, lbl, child)
+        const wrapTip = (label, child, side = 'bottom') => (Tooltip
+          ? h(Tooltip, { label, side, portal: true, delayMs: 400 }, child)
+          : child)
 
-        function BoardToolRow({ toolName, phase, block, inspect, useDisclosure, t: stT }) {
+        function BoardToolRow({ toolName, phase, block, inspect, sessionId, useDisclosure, t: stT }) {
           useStyle()
           const tr = stT ?? t
           const { expanded, toggle } = useDisclosure()
@@ -429,17 +736,30 @@ window.__ModuleLoader__.load({
           const action = typeof args.action === 'string' ? args.action : block?.args?.text?.('action') ?? ''
           const st = phase === 'preparing' ? 'preparing' : !settled ? 'running' : block.error?.code === 'interrupted' ? 'stopped' : (block.isError || payload?.ok === false) ? 'error' : 'ok'
           const write = toolName === 'board_write'
+
+          React.useEffect(() => {
+            if (!write || st !== 'ok') return
+            const cid = call?.id || `${action}:${payload?.rev ?? ''}`
+            if (syncedCalls.has(cid)) return
+            syncedCalls.add(cid)
+            if (syncedCalls.size > 120) {
+              const first = syncedCalls.values().next().value
+              if (first !== undefined) syncedCalls.delete(first)
+            }
+            store.scheduleRefresh(sessionId ?? '')
+          }, [write, st, call?.id, action, payload?.rev, sessionId])
+
           let detail = st === 'stopped' ? tr('tvStopped') : st === 'error' ? (payload?.message || payload?.error || text.split('\n')[0] || '') : ''
           if (!detail && st !== 'stopped' && st !== 'error') {
             const parts = []
             const target = payload?.identifier || payload?.activeTask?.identifier || args.taskId || args.task || args.id || args.title || args.project || args.query
             if (typeof target === 'string' && target) parts.push(target)
             if (payload && typeof payload === 'object') {
-              if (typeof payload.total === 'number') parts.push(tr('tvTasks', { n: payload.total }))
-              else if (Array.isArray(payload.tasks)) parts.push(tr('tvTasks', { n: payload.tasks.length }))
-              else if (Array.isArray(payload.created)) parts.push(tr('tvNew', { n: payload.created.length }))
-              else if (Array.isArray(payload.updated)) parts.push(tr('tvUpd', { n: payload.updated.length }))
-              else if (Array.isArray(payload.projects)) parts.push(tr('tvPrj', { n: payload.projects.length }))
+              if (typeof payload.total === 'number') parts.push(tf(tr, 'tvTasks', { n: payload.total }))
+              else if (Array.isArray(payload.tasks)) parts.push(tf(tr, 'tvTasks', { n: payload.tasks.length }))
+              else if (Array.isArray(payload.created)) parts.push(tf(tr, 'tvNew', { n: payload.created.length }))
+              else if (Array.isArray(payload.updated)) parts.push(tf(tr, 'tvUpd', { n: payload.updated.length }))
+              else if (Array.isArray(payload.projects)) parts.push(tf(tr, 'tvPrj', { n: payload.projects.length }))
               else if (typeof payload.stage?.name === 'string') parts.push(payload.stage.name)
               else if (typeof payload.task?.title === 'string' && !parts.includes(payload.task.title)) parts.push(payload.task.title)
             }
@@ -448,11 +768,24 @@ window.__ModuleLoader__.load({
           const summary = st === 'error' || st === 'stopped' ? detail : [action, detail].filter(Boolean).join(' · ')
           const inText = Object.keys(args).length ? JSON.stringify(args, null, 2) : ''
           const outText = payload !== null ? JSON.stringify(payload, null, 2) : text
+          const taskRefs = []
+          if (payload && typeof payload === 'object') {
+            if (payload.task?.id && payload.identifier) taskRefs.push({ id: payload.task.id, label: `${payload.identifier} · ${payload.task.title ?? ''}` })
+            else if (payload.activeTask?.id && payload.activeTask?.identifier) taskRefs.push({ id: payload.activeTask.id, label: `${payload.activeTask.identifier} · ${payload.activeTask.title ?? ''}` })
+            for (const list of [payload.tasks, payload.created, payload.updated]) {
+              if (!Array.isArray(list)) continue
+              for (const item of list.slice(0, 6)) {
+                if (item?.id && item?.identifier) taskRefs.push({ id: item.id, label: item.title ? `${item.identifier} · ${item.title}` : item.identifier })
+              }
+            }
+          }
           const expandable = st !== 'preparing' && Boolean(inText || outText)
           const open = expanded && expandable
+          const srStatus = st === 'running' || st === 'preparing' ? tr('tvRunning') : st === 'error' ? tr('tvError') : st === 'stopped' ? tr('tvStopped') : ''
           return h('div', { className: 'tbc-c', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': st },
+            srStatus ? h('span', { className: 'tbc-sr' }, srStatus) : null,
             h(DisclosureRow, {
-              icon: write ? h(IconEditOutlineRegular, { size: 14 }) : h(IconBoard, { size: 14 }),
+              icon: write ? h(IconEditOutlineRegular, { size: 16 }) : h(IconBoard, { size: 16 }),
               title: tr(write ? 'tvWrite' : 'tvRead'),
               running: st === 'preparing' || st === 'running',
               open, expandable, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: toggle,
@@ -460,19 +793,37 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'tbc-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
                 h('span', { className: `tbc-sum tbc-e${st === 'error' ? ' is-e' : st === 'stopped' ? ' is-s' : ''}` }, h(TextShimmer, null, summary))),
             },
-            open ? h('div', { className: 'tbc-c' },
+            open ? h('div', { className: 'tbc-tv-body' },
+              taskRefs.length > 0 ? h('div', { className: 'tbc-tv-pills' },
+                taskRefs.map(ref => h('button', {
+                  key: ref.id, type: 'button', className: 'tbc-tv-pill',
+                  onClick: () => store.openBoard(ref.id),
+                }, h('span', { className: 'tbc-e' }, ref.label), h(IconRightUpOutlineRegular, { size: 11 })))) : null,
               h('div', { className: 'tbc-io' },
                 inText ? h('div', { className: 'tbc-is' }, h('span', { className: 'tbc-il' }, tr('tvIn')), h('span', { className: 'tbc-t' }, inText)) : null,
                 inText && outText ? h('span', { className: 'tbc-idv', 'aria-hidden': true }) : null,
                 outText ? h('div', { className: 'tbc-is' }, h('span', { className: 'tbc-il' }, tr('tvOut')), h('span', { className: 'tbc-t', 'data-error': st === 'error' || undefined }, outText)) : null),
-              inspect ? h(InspectButton, { label: tr('tvInspect'), onClick: inspect }) : null) : null))
+              inspect ? h('button', { type: 'button', className: 'tbc-ins', onClick: inspect },
+                h(IconInspectOutlineRegular, { size: 14 }), tr('tvInspect')) : null) : null))
         }
 
         function SidebarAttentionBadge({ wide, t: stT }) {
           useStyle()
-          const n = useSlice(store, countAttn)
+          const tr = stT ?? t
+          const counts = useSlice(store, countAttnBreakdown, shallowEq)
           React.useEffect(() => { if (!store.getSnapshot().loaded && !(typeof document !== 'undefined' && document.hidden)) void store.refresh() }, [])
-          return n > 0 ? h('span', { className: 'tbc-bd', 'data-wide': wide ? '' : undefined, title: (stT ?? t)('attn', { n }) }, n > 99 ? '99+' : String(n)) : null
+          if (counts.total <= 0) return null
+          const tipText = counts.attention > 0 && counts.ready > 0
+            ? tf(tr, 'attnBoth', { a: counts.attention, r: counts.ready })
+            : counts.attention > 0
+              ? tf(tr, 'attn', { n: counts.attention })
+              : tf(tr, 'attnReady', { n: counts.ready })
+          const badge = h('span', {
+            className: 'tbc-bd',
+            'data-wide': wide ? '' : undefined,
+            'data-tone': counts.attention > 0 ? 'warn' : 'ready',
+          }, counts.total > 99 ? '99+' : String(counts.total))
+          return wrapTip(tipText, badge, 'right')
         }
 
         function SessionPanelActions({ sessionId, t: stT }) {
@@ -485,114 +836,313 @@ window.__ModuleLoader__.load({
               const st = snap.state?.stages?.find(s => s.id === activeTask.statusId)?.name
               return st ? `${id} · ${st}` : id
             }
-            return mentionedTasks.length ? (mentionedTasks.length === 1 ? tr('cnt1') : tr('cnt', { n: mentionedTasks.length })) : ''
+            return mentionedTasks.length ? (mentionedTasks.length === 1 ? tr('cnt1') : tf(tr, 'cnt', { n: mentionedTasks.length })) : ''
           })
           return txt ? h('span', { className: 'tbc-pg tbc-e' }, txt) : null
         }
 
-        function SessionPanelSection({ sessionId, t: stT }) {
+        function SessionPanelSection({ sessionId, dismissOverlay, t: stT }) {
           useStyle()
           const tr = stT ?? t
-          const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+          const slice = useSlice(store, snap => {
+            const state = snap.state
+            const { activeTask, mentionedTasks } = resolveSession(snap, sessionId)
+            const subs = activeTask && state
+              ? state.tasks.filter(tk => tk.parentTaskId === activeTask.id).toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
+              : []
+            const activeStages = activeTask && state ? stagesFor(state, activeTask.projectId) : []
+            const activeStage = activeTask && state ? state.stages.find(s => s.id === activeTask.statusId) ?? null : null
+            const subDone = subs.filter(s => state?.stages?.find(st => st.id === s.statusId)?.category === 'completed').length
+            return {
+              loaded: snap.loaded,
+              rev: snap.rev,
+              activeId: activeTask?.id ?? '',
+              activeVersion: activeTask?.version ?? 0,
+              activeTitle: activeTask?.title ?? '',
+              activeIdent: activeTask ? taskIdent(state, activeTask) : '',
+              activeStatusId: activeTask?.statusId ?? '',
+              activeStageName: activeStage?.name ?? '',
+              activeStageColor: activeStage?.color || 'var(--dsw-alias-label-tertiary)',
+              activePriority: activeTask?.priority ?? 'none',
+              subSig: subs.map(s => `${s.id}:${s.statusId}:${s.version}`).join('|'),
+              subDone,
+              subTotal: subs.length,
+              mentionSig: mentionedTasks.map(m => `${m.id}:${m.version}`).join('|'),
+              stageSig: activeStages.map(s => `${s.id}:${s.name}:${s.color}`).join('|'),
+            }
+          }, shallowEq)
+
+          const [quickOpen, setQuickOpen] = React.useState(false)
           const [draft, setDraft] = React.useState('')
+          const [stageOpen, setStageOpen] = React.useState(false)
+          const [prioOpen, setPrioOpen] = React.useState(false)
+          const [actMenuOpen, setActMenuOpen] = React.useState(false)
+          const [linkMenuOpen, setLinkMenuOpen] = React.useState(false)
           const [busy, setBusy] = React.useState(false)
           const [err, setErr] = React.useState('')
-          React.useEffect(() => { if (sessionId) void store.refresh({ sessionId }) }, [sessionId])
+          const [isConflict, setIsConflict] = React.useState(false)
 
+          React.useEffect(() => {
+            if (sessionId) store.setActiveSession(sessionId)
+            setQuickOpen(false)
+            setErr('')
+            setIsConflict(false)
+          }, [sessionId])
+
+          const snap = store.getSnapshot()
           const state = snap.state
           const { activeTask, mentionedTasks } = resolveSession(snap, sessionId)
-          const subs = activeTask && state ? state.tasks.filter(tk => tk.parentTaskId === activeTask.id).toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt)) : []
+          const subs = activeTask && state
+            ? state.tasks.filter(tk => tk.parentTaskId === activeTask.id).toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
+            : []
           const activeStages = activeTask && state ? stagesFor(state, activeTask.projectId) : []
-          const activeStage = activeTask && state ? state.stages.find(s => s.id === activeTask.statusId) : null
-          const openTasks = openTasksOf(state)
-          const runOp = async (op, ok) => {
-            setBusy(true); setErr('')
-            try { await store.operate(op); ok?.() } catch (e) { setErr(errMsg(e)) } finally { setBusy(false) }
+          const openTasks = prioritizeForCwd(state, openTasksOf(state), cwdOf(sessionId))
+
+          const openOnBoard = taskId => {
+            dismissOverlay?.()
+            store.openBoard(taskId)
           }
+
+          const runOp = async (op, ok) => {
+            setBusy(true); setErr(''); setIsConflict(false)
+            try {
+              await store.operate(op)
+              ok?.()
+            } catch (e) {
+              setIsConflict(e?.status === 409 || e?.code === 'version_conflict')
+              setErr(formatOpError(e, tr))
+            } finally { setBusy(false) }
+          }
+
           const toggleSub = sub => {
             const stages = stagesFor(state, sub.projectId)
             const done = state?.stages?.find(s => s.id === sub.statusId)?.category === 'completed'
-            const target = done ? (stages.find(s => s.category === 'unstarted') ?? stages.find(s => !isClosed(s.category)) ?? stages[0]) : (stages.find(s => s.category === 'completed') ?? stages.at(-1))
+            const target = done
+              ? (stages.find(s => s.category === 'unstarted') ?? stages.find(s => !isClosed(s.category)) ?? stages[0])
+              : (stages.find(s => s.category === 'completed') ?? stages.at(-1))
             if (target && target.id !== sub.statusId) void runOp({ action: 'update_task', taskId: sub.id, statusId: target.id, expectedVersion: sub.version })
           }
 
+          const createQuick = e => {
+            e?.preventDefault?.()
+            const title = draft.trim()
+            if (!title || busy) return
+            const cwd = cwdOf(sessionId)
+            void runOp({ action: 'create_task', title, sessionId, linkCurrentSession: true, ...(cwd ? { cwd } : {}) }, () => {
+              setDraft('')
+              setQuickOpen(false)
+            })
+          }
+
           return h('div', { className: 'tbc-c tbc-sc', 'data-task-board-section': '' },
-            err ? h('p', { className: 'tbc-er', role: 'alert' }, err) : null,
-            activeTask ? h('div', { className: 'tbc-c tbc-cd' },
-              h('div', { className: 'tbc-r' },
-                h('span', { className: 'tbc-dt', style: { background: activeStage?.color || '#8b8f98' }, 'aria-hidden': true }),
-                h('span', { className: 'tbc-id' }, taskIdent(state, activeTask)),
-                h('span', { className: 'tbc-ti tbc-e', title: activeTask.title }, activeTask.title)),
-              h('div', { className: 'tbc-g2' },
-                h('select', {
-                  className: 'tbc-in', 'aria-label': tr('stage'), value: activeTask.statusId, disabled: busy,
-                  onChange: e => void runOp({ action: 'update_task', taskId: activeTask.id, statusId: e.target.value, expectedVersion: activeTask.version }),
-                }, activeStages.map(st => h('option', { key: st.id, value: st.id }, st.name))),
-                h('select', {
-                  className: 'tbc-in', 'aria-label': tr('priority'), value: activeTask.priority, disabled: busy,
-                  onChange: e => void runOp({ action: 'update_task', taskId: activeTask.id, priority: e.target.value, expectedVersion: activeTask.version }),
-                }, prioOpts(tr))),
-              subs.length ? h('div', { className: 'tbc-c tbc-sb' },
-                h('div', { className: 'tbc-sh' }, h('span', null, tr('subtasks')), h('span', null, `${subs.filter(s => state?.stages?.find(st => st.id === s.statusId)?.category === 'completed').length}/${subs.length}`)),
+            err ? h('div', { className: 'tbc-r', style: { padding: '2px 6px' } },
+              h('p', { className: 'tbc-er', role: 'alert', style: { flex: 1 } }, err),
+              isConflict ? h(Button, {
+                size: 'sm', variant: 'outline', disabled: busy,
+                onClick: () => { setErr(''); setIsConflict(false); void store.refresh({ force: true, sessionId }) },
+              }, tr('reload')) : null) : null,
+            activeTask ? h(React.Fragment, null,
+              h('div', { 'data-session-panel-row': '' },
+                h('button', {
+                  type: 'button', 'data-row-part': 'body',
+                  onClick: () => openOnBoard(activeTask.id),
+                },
+                h('span', { 'data-row-part': 'icon', 'aria-hidden': true },
+                  h('span', { className: 'tbc-dt', style: { background: slice.activeStageColor } })),
+                h('span', { 'data-row-part': 'lines' },
+                  h('span', { 'data-row-part': 'content' }, `${slice.activeIdent} · ${slice.activeTitle}`),
+                  h('span', { 'data-row-part': 'detail' }, `${slice.activeStageName} · ${tr(`p_${slice.activePriority}`)}`))),
+                h('span', { 'data-row-part': 'trailing' },
+                  h(Menu, {
+                    open: actMenuOpen,
+                    onClose: () => setActMenuOpen(false),
+                    portal: true,
+                    dense: true,
+                    align: 'end',
+                    anchor: h('button', {
+                      type: 'button', className: 'tbc-row-btn',
+                      'aria-label': tr('moreActs'), 'aria-haspopup': 'menu', 'aria-expanded': actMenuOpen,
+                      onClick: e => { e.stopPropagation(); setActMenuOpen(v => !v) },
+                    }, h(IconEllipsisOutlineRegular, { size: 14 })),
+                    items: [
+                      { id: 'open', label: tr('openBoard'), icon: h(IconRightUpOutlineRegular, { size: 14 }) },
+                      { id: 'unlink', label: tr('unlink'), icon: h(IconCloseOutlineRegular, { size: 14 }), danger: true, disabled: busy },
+                    ],
+                    onSelect: id => {
+                      setActMenuOpen(false)
+                      if (id === 'open') openOnBoard(activeTask.id)
+                      else if (id === 'unlink') void runOp({ action: 'unlink_session', sessionId, taskId: activeTask.id })
+                    },
+                  }))),
+              h('div', { className: 'tbc-props' },
+                h(Menu, {
+                  open: stageOpen,
+                  onClose: () => setStageOpen(false),
+                  portal: true,
+                  dense: true,
+                  align: 'start',
+                  selectedId: activeTask.statusId,
+                  anchor: h('button', {
+                    type: 'button', className: 'tbc-pill-sel', disabled: busy,
+                    'aria-label': tr('stage'), 'aria-haspopup': 'menu', 'aria-expanded': stageOpen,
+                    onClick: () => setStageOpen(v => !v),
+                  },
+                  h('span', { className: 'tbc-dt', style: { background: slice.activeStageColor }, 'aria-hidden': true }),
+                  h('span', { className: 'tbc-e' }, slice.activeStageName || tr('stage')),
+                  h(IconChevronDownOutlineRegular, { size: 12 })),
+                  items: activeStages.map(st => ({
+                    id: st.id,
+                    label: st.name,
+                    icon: h('span', { className: 'tbc-dt', style: { background: st.color || 'var(--dsw-alias-label-tertiary)' } }),
+                  })),
+                  onSelect: id => {
+                    setStageOpen(false)
+                    if (id !== activeTask.statusId) void runOp({ action: 'update_task', taskId: activeTask.id, statusId: id, expectedVersion: activeTask.version })
+                  },
+                }),
+                h(Menu, {
+                  open: prioOpen,
+                  onClose: () => setPrioOpen(false),
+                  portal: true,
+                  dense: true,
+                  align: 'start',
+                  selectedId: activeTask.priority,
+                  anchor: h('button', {
+                    type: 'button', className: 'tbc-pill-sel', disabled: busy,
+                    'aria-label': tr('priority'), 'aria-haspopup': 'menu', 'aria-expanded': prioOpen,
+                    onClick: () => setPrioOpen(v => !v),
+                  },
+                  h('span', { className: 'tbc-e' }, tr(`p_${activeTask.priority}`)),
+                  h(IconChevronDownOutlineRegular, { size: 12 })),
+                  items: PRIO_DISPLAY.map(p => ({ id: p, label: tr(`p_${p}`) })),
+                  onSelect: id => {
+                    setPrioOpen(false)
+                    if (id !== activeTask.priority) void runOp({ action: 'update_task', taskId: activeTask.id, priority: id, expectedVersion: activeTask.version })
+                  },
+                })),
+              subs.length > 0 ? h('div', { className: 'tbc-sub-box' },
+                h('div', { className: 'tbc-sh' },
+                  h('span', null, tr('subtasks')),
+                  h('span', null, `${slice.subDone}/${slice.subTotal}`)),
                 subs.map(sub => {
                   const done = state?.stages?.find(st => st.id === sub.statusId)?.category === 'completed'
-                  return h('div', { key: sub.id, className: 'tbc-r' },
-                    h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => toggleSub(sub) }),
-                    h('button', { type: 'button', className: `tbc-b0 tbc-sbb tbc-e${done ? ' is-d' : ''}`, title: sub.title, onClick: () => store.openBoard(sub.id) }, sub.title))
-                })) : null,
-              h('div', { className: 'tbc-r' },
-                h('button', { type: 'button', className: 'tbc-mn', onClick: () => store.openBoard(activeTask.id) }, h(IconRightUpOutlineRegular, { size: 12 }), tr('openBoard')),
-                h('button', { type: 'button', className: 'tbc-mn', disabled: busy, onClick: () => void runOp({ action: 'unlink_session', sessionId, taskId: activeTask.id }) }, tr('unlink'))))
-              : h('div', { className: 'tbc-c tbc-cd' },
-                h('form', {
-                  className: 'tbc-r',
-                  onSubmit: e => {
-                    e.preventDefault()
-                    const title = draft.trim()
-                    if (!title) return
-                    const cwd = cwdOf(sessionId)
-                    void runOp({ action: 'create_task', title, sessionId, linkCurrentSession: true, ...(cwd ? { cwd } : {}) }, () => setDraft(''))
+                  return h('div', { key: sub.id, className: 'tbc-sub-item' },
+                    Checkbox
+                      ? h(Checkbox, { checked: done, disabled: busy, label: '', 'aria-label': sub.title, onChange: () => toggleSub(sub) })
+                      : h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => toggleSub(sub) }),
+                    h('button', {
+                      type: 'button', className: `tbc-b0 tbc-sbb tbc-e${done ? ' is-d' : ''}`,
+                      onClick: () => openOnBoard(sub.id),
+                    }, sub.title))
+                })) : null)
+              : h(React.Fragment, null,
+                h('div', { 'data-session-panel-row': '' },
+                  h('button', {
+                    type: 'button', 'data-row-part': 'body',
+                    'aria-expanded': quickOpen,
+                    onClick: () => setQuickOpen(v => !v),
                   },
-                },
-                h('input', { className: 'tbc-in', type: 'text', value: draft, disabled: busy, placeholder: tr('newPh'), 'aria-label': tr('newPh'), onChange: e => setDraft(e.target.value) }),
-                h(Button, { type: 'submit', size: 'sm', disabled: busy || !draft.trim() }, h(IconPlusOutlineRegular, { size: 12 }), tr('create'))),
-                openTasks.length ? h('select', {
-                  className: 'tbc-in', 'aria-label': tr('linkEx'), value: '', disabled: busy,
-                  onChange: e => { if (e.target.value) void runOp({ action: 'set_session_active_task', sessionId, taskId: e.target.value }) },
-                }, h('option', { value: '' }, tr('linkEx')), openTasks.map(tk => h('option', { key: tk.id, value: tk.id }, `${taskIdent(state, tk)} · ${tk.title}`))) : null),
-            mentionedTasks.length ? h('div', { className: 'tbc-c', style: { gap: 4 } },
+                  h('span', { 'data-row-part': 'icon', 'aria-hidden': true }, h(IconPlusOutlineRegular, { size: 14 })),
+                  h('span', { 'data-row-part': 'content' }, tr('linkOrNew')))),
+                quickOpen ? h('div', { className: 'tbc-quick' },
+                  h('form', { className: 'tbc-r', onSubmit: createQuick },
+                    h(Input, {
+                      value: draft, disabled: busy, placeholder: tr('newPh'), 'aria-label': tr('newPh'),
+                      onChange: e => setDraft(e.target.value),
+                      onKeyDown: e => { if (e.key === 'Enter' && isComposingEvent(e)) e.preventDefault() },
+                    }),
+                    h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy || !draft.trim() }, tr('create'))),
+                  openTasks.length > 0 ? h(Menu, {
+                    open: linkMenuOpen,
+                    onClose: () => setLinkMenuOpen(false),
+                    portal: true,
+                    dense: true,
+                    align: 'start',
+                    anchor: h(Button, {
+                      size: 'sm', variant: 'outline', disabled: busy,
+                      icon: h(IconLinkOutlineRegular, { size: 13 }),
+                      onClick: () => setLinkMenuOpen(v => !v),
+                    }, tr('linkEx')),
+                    items: openTasks.slice(0, 24).map(tk => ({
+                      id: tk.id,
+                      label: `${taskIdent(state, tk)} · ${tk.title}`,
+                    })),
+                    onSelect: id => {
+                      setLinkMenuOpen(false)
+                      void runOp({ action: 'set_session_active_task', sessionId, taskId: id }, () => setQuickOpen(false))
+                    },
+                  }) : null) : null),
+            mentionedTasks.length > 0 ? h('div', { className: 'tbc-c', style: { gap: 2, paddingTop: 4 } },
               h('div', { className: 'tbc-sh' }, tr('mentioned')),
-              mentionedTasks.map(mt => h('div', { key: mt.id, className: 'tbc-r tbc-mr' },
-                h('button', { type: 'button', className: 'tbc-b0 tbc-mb', title: mt.title, onClick: () => store.openBoard(mt.id) },
-                  h('span', { className: 'tbc-id' }, taskIdent(state, mt)), h('span', { className: 'tbc-e' }, mt.title)),
-                h('button', { type: 'button', className: 'tbc-mn', disabled: busy, onClick: () => void runOp({ action: 'set_session_active_task', sessionId, taskId: mt.id }) }, tr('bindChat'))))) : null)
+              mentionedTasks.map(mt => h('div', { key: mt.id, 'data-session-panel-row': '' },
+                h('button', {
+                  type: 'button', 'data-row-part': 'body',
+                  onClick: () => openOnBoard(mt.id),
+                },
+                h('span', { 'data-row-part': 'icon', 'aria-hidden': true }, h('span', { className: 'tbc-id' }, taskIdent(state, mt))),
+                h('span', { 'data-row-part': 'content' }, mt.title)),
+                h('span', { 'data-row-part': 'trailing' },
+                  h(Button, {
+                    size: 'sm', variant: 'ghost', disabled: busy,
+                    onClick: e => { e.stopPropagation(); void runOp({ action: 'set_session_active_task', sessionId, taskId: mt.id }) },
+                  }, tr('bindChat')))))) : null)
         }
 
         function ComposerDock({ sessionId, t: stT }) {
           useStyle()
           const tr = stT ?? t
-          React.useEffect(() => { if (sessionId && !store.getSnapshot().loaded) void store.refresh({ sessionId }) }, [sessionId])
+          const [menuOpen, setMenuOpen] = React.useState(false)
+          React.useEffect(() => {
+            if (sessionId) store.setActiveSession(sessionId)
+            setMenuOpen(false)
+          }, [sessionId])
           const bound = useSlice(store, snap => {
             const { activeTask } = resolveSession(snap, sessionId)
             if (!activeTask) return null
             const st = snap.state?.stages?.find(s => s.id === activeTask.statusId)
-            return { id: activeTask.id, ident: taskIdent(snap.state, activeTask), title: activeTask.title, stage: st?.name ?? '', color: st?.color || '#8b8f98' }
+            return {
+              id: activeTask.id,
+              ident: taskIdent(snap.state, activeTask),
+              title: activeTask.title,
+              stage: st?.name ?? '',
+              color: st?.color || 'var(--dsw-alias-label-tertiary)',
+            }
           }, shallowEq)
           if (!bound) return null
           return h('span', { className: 'tbc-dk', 'data-task-board-dock': bound.ident },
-            h('button', { type: 'button', className: 'tbc-b0 tbc-dp tbc-e', title: `${bound.ident} · ${bound.title}`, onClick: () => store.openBoard(bound.id) },
-              h('span', { className: 'tbc-dt', style: { background: bound.color }, 'aria-hidden': true }),
-              h('span', { className: 'tbc-di' }, bound.ident),
-              h('span', { className: 'tbc-sp', 'aria-hidden': true }, '·'),
-              h('span', { className: 'tbc-e' }, bound.title),
-              bound.stage ? h(React.Fragment, null, h('span', { className: 'tbc-sp tbc-dss', 'aria-hidden': true }, '·'), h('span', { className: 'tbc-ds' }, bound.stage)) : null),
-            h('button', {
-              type: 'button', className: 'tbc-b0 tbc-dx', 'aria-label': tr('unlink'), title: tr('unlink'),
-              onClick: e => { e.stopPropagation(); void store.operate({ action: 'unlink_session', sessionId, taskId: bound.id }).catch(() => {}) },
-            }, h(IconCloseOutlineRegular, { size: 11 })))
+            wrapTip(`${bound.ident} · ${bound.title}`, h('button', {
+              type: 'button', className: 'tbc-dp',
+              onClick: () => store.openBoard(bound.id),
+            },
+            h('span', { className: 'tbc-dt', style: { background: bound.color }, 'aria-hidden': true }),
+            h('span', { className: 'tbc-di' }, bound.ident),
+            h('span', { className: 'tbc-sp tbc-dt-title', 'aria-hidden': true }, '·'),
+            h('span', { className: 'tbc-e tbc-dt-title' }, bound.title),
+            bound.stage ? h(React.Fragment, null, h('span', { className: 'tbc-sp tbc-dss', 'aria-hidden': true }, '·'), h('span', { className: 'tbc-ds' }, bound.stage)) : null), 'top'),
+            h(Menu, {
+              open: menuOpen,
+              onClose: () => setMenuOpen(false),
+              portal: true,
+              dense: true,
+              align: 'end',
+              anchor: h('button', {
+                type: 'button', className: 'tbc-dx', 'aria-label': tr('moreActs'),
+                'aria-haspopup': 'menu', 'aria-expanded': menuOpen,
+                onClick: e => { e.stopPropagation(); setMenuOpen(v => !v) },
+              }, h(IconEllipsisOutlineRegular, { size: 12 })),
+              items: [
+                { id: 'open', label: tr('openBoard'), icon: h(IconRightUpOutlineRegular, { size: 14 }) },
+                { id: 'unlink', label: tr('unlink'), icon: h(IconCloseOutlineRegular, { size: 14 }), danger: true },
+              ],
+              onSelect: id => {
+                setMenuOpen(false)
+                if (id === 'open') store.openBoard(bound.id)
+                else if (id === 'unlink') void store.operate({ action: 'unlink_session', sessionId, taskId: bound.id }).catch(() => {})
+              },
+            }))
         }
 
-        function TaskActionModal({ sessionId, initialTitle = '', initialBody = '', allowNote = true, onClose, t: stT }) {
+        function TaskActionModal({ sessionId, messageId = '', initialTitle = '', initialBody = '', allowNote = true, onClose, t: stT }) {
           useStyle()
           const tr = stT ?? t
           const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
@@ -601,14 +1151,16 @@ window.__ModuleLoader__.load({
           const openTasks = openTasksOf(state)
           const projects = state?.projects ?? []
           const cwd = cwdOf(sessionId)
-          const matchedProject = cwd ? projects.find(p => p.cwd === cwd) : null
+          const matchedProject = cwd ? (projects.find(p => p.cwd === cwd) ?? projects.find(p => p.cwd && cwd.startsWith(`${p.cwd}/`)) ?? null) : null
           const defaultPrjId = matchedProject ? matchedProject.id : (cwd ? '' : (projects[0]?.id ?? ''))
           const choices = activeTask && !openTasks.some(tk => tk.id === activeTask.id) ? [activeTask, ...openTasks] : openTasks
-          const [mode, setMode] = React.useState('create')
+          const defaultMode = allowNote && activeTask ? 'note' : 'create'
+          const [mode, setMode] = React.useState(defaultMode)
           const [form, setForm] = React.useState(() => ({
             title: initialTitle, desc: initialBody, projectId: defaultPrjId, priority: 'none',
-            bind: Boolean(sessionId), targetId: activeTask?.id ?? openTasks[0]?.id ?? '', note: initialBody,
+            bind: Boolean(sessionId) && !activeTask, targetId: activeTask?.id ?? openTasks[0]?.id ?? '', note: initialBody,
           }))
+          const [loadingMsg, setLoadingMsg] = React.useState(Boolean(!initialBody && sessionId && messageId))
           const [busy, setBusy] = React.useState(false)
           const [err, setErr] = React.useState('')
           const patch = p => setForm(f => ({ ...f, ...p }))
@@ -618,6 +1170,25 @@ window.__ModuleLoader__.load({
             if (!form.projectId && defaultPrjId) patch({ projectId: defaultPrjId })
           }, [form.projectId, defaultPrjId])
           React.useEffect(() => { if (!form.targetId && choices[0]?.id) patch({ targetId: choices[0].id }) }, [form.targetId, choices])
+          React.useEffect(() => {
+            if (initialBody || !sessionId || !messageId) return undefined
+            let cancelled = false
+            setLoadingMsg(true)
+            void store.fetchMessageText(sessionId, messageId).then(bodyText => {
+              if (cancelled) return
+              setLoadingMsg(false)
+              if (!bodyText) return
+              const trimmed = bodyText.slice(0, 1600)
+              const derivedTitle = trimmed.split('\n').map(s => s.replace(/^[#>*\-\d.\s]+/, '').trim()).find(Boolean)?.slice(0, 80) ?? ''
+              setForm(f => ({
+                ...f,
+                title: f.title || derivedTitle,
+                desc: f.desc || trimmed,
+                note: f.note || trimmed,
+              }))
+            })
+            return () => { cancelled = true }
+          }, [initialBody, sessionId, messageId])
 
           const submit = async () => {
             setErr('')
@@ -638,7 +1209,7 @@ window.__ModuleLoader__.load({
               op = { action: 'add_note', taskId: form.targetId, body, author: 'user', ...(sessionId ? { sessionId } : {}) }
             }
             setBusy(true)
-            try { await store.operate(op); onClose() } catch (e) { setErr(errMsg(e)); setBusy(false) }
+            try { await store.operate(op); onClose() } catch (e) { setErr(formatOpError(e, tr)); setBusy(false) }
           }
 
           return h(Modal, {
@@ -646,12 +1217,20 @@ window.__ModuleLoader__.load({
             title: tr(allowNote ? 'modalTitle' : 'quickTitle'), closeLabel: tr('cancel'),
             footer: h(React.Fragment, null,
               h(Button, { variant: 'ghost', disabled: busy, onClick: onClose }, tr('cancel')),
-              h(Button, { variant: 'primary', disabled: busy || (mode === 'note' && !form.targetId), onClick: () => void submit() }, busy ? tr('saving') : tr(mode === 'create' ? 'create' : 'saveNote'))),
+              h(Button, { variant: 'primary', disabled: busy || loadingMsg || (mode === 'note' && !form.targetId), onClick: () => void submit() }, busy ? tr('saving') : tr(mode === 'create' ? 'create' : 'saveNote'))),
           },
-          h('div', { className: 'tbc-c tbc-md' },
-            allowNote ? h('div', { className: 'tbc-ts', role: 'group' },
-              h('button', { type: 'button', className: 'tbc-b0 tbc-tb', 'aria-pressed': mode === 'create', onClick: () => { setMode('create'); setErr('') } }, tr('mCreate')),
-              h('button', { type: 'button', className: 'tbc-b0 tbc-tb', 'aria-pressed': mode === 'note', onClick: () => { setMode('note'); setErr('') } }, tr('mNote'))) : null,
+          h('div', { className: 'tbc-c tbc-md', id: 'tbc-action-panel' },
+            allowNote && SegmentedTabs ? h(SegmentedTabs, {
+              size: 'sm',
+              label: tr('modalTitle'),
+              value: mode,
+              items: [
+                { id: 'tbc-mode-create', panelId: 'tbc-action-panel', value: 'create', label: tr('mCreate') },
+                { id: 'tbc-mode-note', panelId: 'tbc-action-panel', value: 'note', label: tr('mNote') },
+              ],
+              onChange: next => { setMode(next); setErr('') },
+            }) : null,
+            loadingMsg ? h('p', { className: 'tbc-mt' }, tr('loadingMsg')) : null,
             mode === 'create' ? h(React.Fragment, null,
               field(tr('fTitle'), h(Input, { value: form.title, disabled: busy, placeholder: tr('newPh'), onChange: e => patch({ title: e.target.value }) })),
               field(tr('fDesc'), h('textarea', { className: 'tbc-in', value: form.desc, disabled: busy, onChange: e => patch({ desc: e.target.value }) })),
@@ -660,7 +1239,11 @@ window.__ModuleLoader__.load({
                   cwd && !matchedProject ? h('option', { value: '' }, tr('fPrjAuto')) : null,
                   projects.map(p => h('option', { key: p.id, value: p.id }, `${p.key} · ${p.name}`)))) : null,
                 field(tr('priority'), h('select', { className: 'tbc-in', value: form.priority, disabled: busy, onChange: e => patch({ priority: e.target.value }) }, prioOpts(tr)))),
-              sessionId ? h('label', { className: 'tbc-r tbc-fl' }, h('input', { type: 'checkbox', checked: form.bind, disabled: busy, onChange: e => patch({ bind: e.target.checked }) }), tr('bindThis')) : null)
+              sessionId ? h('div', { className: 'tbc-c', style: { gap: 4 } },
+                Checkbox
+                  ? h(Checkbox, { checked: form.bind, disabled: busy, label: tr('bindThis'), onChange: v => patch({ bind: v }) })
+                  : h('label', { className: 'tbc-r tbc-fl' }, h('input', { type: 'checkbox', checked: form.bind, disabled: busy, onChange: e => patch({ bind: e.target.checked }) }), tr('bindThis')),
+                activeTask && form.bind ? h('p', { className: 'tbc-mt' }, tf(tr, 'bindReplaceHint', { id: taskIdent(state, activeTask) })) : null) : null)
               : h(React.Fragment, null,
                 choices.length === 0 ? h('p', { className: 'tbc-mt' }, tr('noTasks'))
                   : field(tr('fTask'), h('select', { className: 'tbc-in', value: form.targetId, disabled: busy, onChange: e => patch({ targetId: e.target.value }) },
@@ -669,25 +1252,25 @@ window.__ModuleLoader__.load({
             err ? h('p', { className: 'tbc-er', role: 'alert' }, err) : null))
         }
 
-        function AssistantToBoardAction({ sessionId, t: stT }) {
+        function AssistantToBoardAction({ sessionId, messageId, t: stT }) {
           useStyle()
           const tr = stT ?? t
           const [open, setOpen] = React.useState(false)
           const [seed, setSeed] = React.useState({ title: '', body: '' })
+          const btn = h('button', {
+            type: 'button', className: 'tbc-ac', 'aria-label': tr('toBoard'),
+            onClick: () => {
+              let body = ''
+              try {
+                body = (typeof window !== 'undefined' ? window.getSelection?.()?.toString?.()?.trim() : '')?.slice(0, 1600) ?? ''
+              } catch {}
+              const title = body.split('\n').map(s => s.replace(/^[#>*\-\d.\s]+/, '').trim()).find(Boolean)?.slice(0, 80) ?? ''
+              setSeed({ title, body }); setOpen(true)
+            },
+          }, h(IconBoard, { size: 16 }), h('span', { className: 'tbc-sr' }, tr('toBoard')))
           return h(React.Fragment, null,
-            h('button', {
-              type: 'button', className: 'tbc-b0 tbc-ac', title: tr('toBoardTip'), 'aria-label': tr('toBoard'),
-              onClick: e => {
-                let body = ''
-                try {
-                  const sel = typeof window !== 'undefined' ? window.getSelection?.()?.toString?.()?.trim() : ''
-                  body = (sel || e.currentTarget?.closest?.('[data-turn-tail]')?.previousElementSibling?.innerText || '').trim().slice(0, 1200)
-                } catch {}
-                const title = body.split('\n').map(s => s.replace(/^[#>*\-\d.\s]+/, '').trim()).find(Boolean)?.slice(0, 80) ?? ''
-                setSeed({ title, body }); setOpen(true)
-              },
-            }, h(IconBoard, { size: 14 }), tr('toBoard')),
-            open ? h(TaskActionModal, { sessionId, initialTitle: seed.title, initialBody: seed.body, allowNote: true, onClose: () => setOpen(false), t: tr }) : null)
+            wrapTip(tr('toBoardTip'), btn, 'bottom'),
+            open ? h(TaskActionModal, { sessionId, messageId: messageId ?? '', initialTitle: seed.title, initialBody: seed.body, allowNote: true, onClose: () => setOpen(false), t: tr }) : null)
         }
 
         function QuickCreateOverlay({ t: stT }) {
@@ -695,10 +1278,213 @@ window.__ModuleLoader__.load({
           return active ? h(TaskActionModal, { sessionId: active.sessionId ?? '', allowNote: false, onClose: () => setModal(null), t: stT ?? t }) : null
         }
 
+        function SettingsSection({ close, t: stT }) {
+          useStyle()
+          const tr = stT ?? t
+          const autoReview = useSlice(store, snap => Boolean(snap.state?.settings?.autoMoveToReviewOnTurnEnd))
+          const loaded = useSlice(store, snap => snap.loaded)
+          const [busy, setBusy] = React.useState(false)
+          const [status, setStatus] = React.useState('')
+          const [err, setErr] = React.useState('')
+          React.useEffect(() => { if (!store.getSnapshot().loaded) void store.refresh() }, [])
+
+          const onToggle = async checked => {
+            setBusy(true); setErr(''); setStatus('')
+            try {
+              await store.operate({ action: 'update_settings', autoMoveToReviewOnTurnEnd: checked })
+              setStatus(tr('setSaved'))
+            } catch (e) {
+              setErr(formatOpError(e, tr))
+            } finally { setBusy(false) }
+          }
+
+          return h('div', { className: 'tbc-set' },
+            h('div', { className: 'tbc-set-head' },
+              h('h3', null, tr('setTitle')),
+              h('p', null, tr('setDesc'))),
+            h('div', { className: 'tbc-set-card' },
+              h('div', { className: 'tbc-set-copy' },
+                h('strong', null, tr('setAutoReview')),
+                h('span', null, tr('setAutoReviewHint'))),
+              h(Switch, {
+                checked: autoReview,
+                disabled: busy || !loaded,
+                label: tr('setAutoReview'),
+                onChange: v => void onToggle(v),
+              })),
+            err ? h('p', { className: 'tbc-er', role: 'alert' }, err) : null,
+            status ? h('p', { className: 'tbc-mt', role: 'status' }, status) : null,
+            h('div', { className: 'tbc-r' },
+              h(Button, { size: 'sm', variant: 'outline', icon: h(IconRightUpOutlineRegular, { size: 13 }), onClick: () => { close?.(); store.openBoard() } }, tr('setOpenBoard'))))
+        }
+
+        function HashMenuBody({ sessionId, useInput, inputActions, bus: activeBus, busRev }) {
+          useStyle()
+          const localeSnap = React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
+          const listId = React.useId()
+          const draftRev = useInput(s => s.draftRev)
+          const phase = useInput(s => s.phase)
+          const anchorRef = React.useRef(null)
+          const cardRef = React.useRef(null)
+          const frameRef = React.useRef(0)
+          const [hit, setHit] = React.useState(null)
+          const openRef = React.useRef(false)
+          openRef.current = hit !== null
+          const [index, setIndex] = React.useState(0)
+          const navigated = React.useRef(false)
+          const [sourceTick, setSourceTick] = React.useState(0)
+          const dismissed = React.useRef(null)
+
+          const card = React.useCallback(() => {
+            if (cardRef.current?.isConnected) return cardRef.current
+            const next = anchorRef.current?.closest('[data-composer-card]') ?? null
+            cardRef.current = next
+            return next
+          }, [])
+          React.useLayoutEffect(() => {
+            cardRef.current = anchorRef.current?.closest('[data-composer-card]') ?? null
+          }, [])
+          const recompute = React.useCallback(() => {
+            frameRef.current = 0
+            if (phase !== 'plain' && phase !== 'claimed') { setHit(null); return }
+            const found = detectHash(card())
+            if (!found) { dismissed.current = null; setHit(null); return }
+            if (dismissed.current === found.query) { setHit(null); return }
+            setHit(prev => (prev && prev.query === found.query && prev.length === found.length ? prev : found))
+          }, [phase, card])
+          const scheduleRecompute = React.useCallback(() => {
+            if (frameRef.current) return
+            frameRef.current = requestAnimationFrame(recompute)
+          }, [recompute])
+          React.useEffect(() => { scheduleRecompute() }, [scheduleRecompute, draftRev])
+          React.useEffect(() => {
+            const onSelectionChange = () => {
+              if (!openRef.current) {
+                const c = card()
+                const active = typeof document !== 'undefined' ? document.activeElement : null
+                if (!c || !active || !c.contains(active)) return
+              }
+              scheduleRecompute()
+            }
+            document.addEventListener('selectionchange', onSelectionChange)
+            return () => {
+              document.removeEventListener('selectionchange', onSelectionChange)
+              if (frameRef.current) { cancelAnimationFrame(frameRef.current); frameRef.current = 0 }
+            }
+          }, [card, scheduleRecompute])
+
+          const open = hit !== null
+          const sources = React.useMemo(() => activeBus.listSources(), [activeBus, busRev])
+          React.useEffect(() => {
+            if (!open) return undefined
+            const bump = () => setSourceTick(n => n + 1)
+            const offs = sources.map(src => {
+              src.onOpen?.(sessionId)
+              return src.subscribe?.(sessionId, bump)
+            }).filter(Boolean)
+            return () => { for (const off of offs) off() }
+          }, [open, sources, sessionId])
+
+          const { sections, flat } = React.useMemo(() => {
+            if (!open) return { sections: [], flat: [] }
+            const nextSections = []
+            const nextFlat = []
+            for (const source of sources) {
+              const items = source.getItems(sessionId, hit.query)
+              if (!items.length) continue
+              const mapped = items.map(item => {
+                const entry = { source, item, flatIndex: nextFlat.length }
+                nextFlat.push(entry)
+                return entry
+              })
+              nextSections.push({ id: source.id, title: source.title(), items: mapped })
+            }
+            return { sections: nextSections, flat: nextFlat }
+          }, [open, sources, sessionId, hit, sourceTick, localeSnap])
+
+          React.useEffect(() => { setIndex(0); navigated.current = false }, [hit?.query])
+          const visible = open && flat.length > 0
+          const activeIndex = visible ? Math.min(index, flat.length - 1) : 0
+
+          const pick = React.useCallback(entry => {
+            if (!hit || !entry) return
+            const caret = inputActions.captureInsertion()
+            const span = { start: caret.end - hit.length, end: caret.end, draftRev: caret.draftRev }
+            entry.source.pick(entry.item.raw, { sessionId, span, inputActions })
+            setHit(null)
+          }, [hit, inputActions, sessionId])
+
+          const dismiss = React.useCallback(() => {
+            if (hit) dismissed.current = hit.query
+            setHit(null)
+          }, [hit])
+
+          React.useEffect(() => {
+            if (!visible) return undefined
+            const onKey = ev => {
+              if (isComposingEvent(ev)) return
+              const c = card()
+              if (!c || !(ev.target instanceof Node) || !c.contains(ev.target)) return
+              let handled = true
+              if (ev.key === 'ArrowDown') { navigated.current = true; setIndex(i => (i + 1) % flat.length) }
+              else if (ev.key === 'ArrowUp') { navigated.current = true; setIndex(i => (i - 1 + flat.length) % flat.length) }
+              else if (ev.key === 'Tab' && !ev.shiftKey) pick(flat[Math.min(index, flat.length - 1)])
+              else if (ev.key === 'Enter' && !ev.shiftKey && navigated.current) pick(flat[Math.min(index, flat.length - 1)])
+              else if (ev.key === 'Escape') dismiss()
+              else handled = false
+              if (handled) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation() }
+            }
+            const onDown = ev => {
+              const c = card()
+              if (!(ev.target instanceof Node) || c?.contains(ev.target)) return
+              dismiss()
+            }
+            window.addEventListener('keydown', onKey, true)
+            document.addEventListener('pointerdown', onDown, true)
+            return () => {
+              window.removeEventListener('keydown', onKey, true)
+              document.removeEventListener('pointerdown', onDown, true)
+            }
+          }, [visible, flat, index, pick, dismiss])
+
+          React.useEffect(() => {
+            if (visible) document.getElementById(`${listId}-opt-${activeIndex}`)?.scrollIntoView({ block: 'nearest' })
+          }, [visible, activeIndex, listId])
+
+          return h(React.Fragment, null,
+            h('span', { ref: anchorRef, className: 'tbc-hm-anchor' }),
+            visible ? h('div', { className: 'tbc-hm-menu', role: 'listbox', 'aria-label': t('hashAria'), 'aria-activedescendant': `${listId}-opt-${activeIndex}` },
+              sections.map(sec => h(React.Fragment, { key: sec.id },
+                h('div', { className: 'tbc-hm-title', role: 'presentation' }, sec.title),
+                sec.items.map(entry => {
+                  const it = entry.item
+                  const i = entry.flatIndex
+                  return h('button', {
+                    key: it.key, id: `${listId}-opt-${i}`, type: 'button', role: 'option',
+                    className: 'tbc-hm-item', 'aria-selected': i === activeIndex,
+                    onMouseDown: ev => { ev.preventDefault(); pick(entry) },
+                    onMouseMove: i === activeIndex ? undefined : () => setIndex(i),
+                  },
+                  h('span', { className: 'tbc-hm-hash', 'aria-hidden': true }, it.prefix ?? '#'),
+                  h('span', { className: 'tbc-hm-name' }, it.name),
+                  it.meta ? h('span', { className: 'tbc-hm-meta' }, it.meta) : null,
+                  it.desc ? h('span', { className: 'tbc-hm-desc' }, it.desc) : null)
+                })))) : null)
+        }
+
+        function HashMenu(props) {
+          const activeBus = hashMenuBus()
+          const busRev = React.useSyncExternalStore(
+            fn => (activeBus ? activeBus.subscribe(fn) : () => {}),
+            () => (activeBus ? activeBus.getSnapshot() : 0))
+          if (!activeBus || !activeBus.isActiveHost(PANEL_ID)) return null
+          return h(HashMenuBody, { ...props, bus: activeBus, busRev })
+        }
+
         let PageComp = null
         let pagePromise = null
         const pageListeners = new Set()
-        const api = { ctx, store, openSession: store.openSession, styleRef, IconBoard }
+        const api = { ctx, store, openSession: store.openSession, styleRef, IconBoard, sessionTitleOf, listRecentSessions, formatOpError: err => formatOpError(err, t) }
         const initPage = mod => {
           if (!PageComp) {
             const factory = typeof mod === 'function' ? mod : (mod?.createBoardPage ?? mod?.createPage ?? mod?.default)
@@ -741,16 +1527,18 @@ window.__ModuleLoader__.load({
 
         const bus = hashMenuBus()
         if (bus) {
+          ctx.effect(() => bus.registerHost(PANEL_ID), 'task-board: hash menu host')
           ctx.effect(() => bus.register({
             id: PANEL_ID, order: 35, title: () => t('hashTitle'),
-            onOpen(sessionId) { if (!store.getSnapshot().loaded) void store.refresh({ sessionId }) },
+            onOpen(sessionId) { void store.refresh({ sessionId }) },
             subscribe(_s, fn) { const a = store.subscribe(fn); const b = ctx.locale.subscribe(fn); return () => { a(); b() } },
             getItems(_s, query) {
               const state = store.getSnapshot().state
               if (!state) return []
               const q = String(query ?? '').trim().toLowerCase()
               const byId = new Map(state.stages.map(s => [s.id, s]))
-              return openTasksOf(state)
+              const pool = q ? [...openTasksOf(state), ...closedTasksOf(state)] : openTasksOf(state)
+              return pool
                 .filter(tk => !q || taskIdent(state, tk).toLowerCase().includes(q) || tk.title.toLowerCase().includes(q))
                 .slice(0, 12)
                 .map(tk => {
@@ -776,26 +1564,42 @@ window.__ModuleLoader__.load({
             }
           }
           scope.effect(() => reg('board', 'task-board', {
-            label: () => t('panel'), description: () => t('cmdBoard'), available: () => true,
+            label: () => t('panel'), description: () => t('cmdBoard'), icon: h(IconBoard, { size: 16 }), available: () => true,
             ui: { kind: 'action', run: () => { store.openBoard() } },
           }), 'task-board: /board')
           scope.effect(() => reg('task', 'board-task', {
-            label: () => t('cmdTask'), description: () => t('cmdTaskD'), available: () => true,
+            label: () => t('cmdTask'), description: () => t('cmdTaskD'), icon: h(IconBoard, { size: 16 }), available: () => true,
             ui: {
               kind: 'popupSelect',
               searchLabels: () => ({ placeholder: t('cmdPh'), empty: t('cmdEmpty'), noResults: t('cmdNone') }),
               async options(session) {
                 const sid = session?.sessionId ?? ''
-                if (!store.getSnapshot().loaded) { try { await store.refresh({ sessionId: sid }) } catch {} }
+                try { await store.refresh({ sessionId: sid }) } catch {}
                 const state = store.getSnapshot().state
                 const aid = sid ? (state?.sessionLinks?.[sid]?.activeTaskId ?? null) : null
+                const boundTask = aid && state ? state.tasks.find(tk => tk.id === aid) ?? null : null
                 const items = [{ id: '__new__', label: t('cmdNew'), detail: t('cmdNewD'), group: { name: 'actions', label: t('gAct') } }]
+                if (boundTask) {
+                  const ident = taskIdent(state, boundTask)
+                  items.push(
+                    { id: '__open_bound__', label: tf(t, 'cmdOpenBound', { id: ident }), detail: t('cmdOpenBoundD'), group: { name: 'actions', label: t('gAct') } },
+                    { id: '__unlink_bound__', label: tf(t, 'cmdUnlinkBound', { id: ident }), detail: t('cmdUnlinkBoundD'), group: { name: 'actions', label: t('gAct') } },
+                  )
+                }
                 if (state) {
                   const byId = new Map(state.stages.map(s => [s.id, s]))
-                  for (const tk of openTasksOf(state)) {
+                  for (const tk of prioritizeForCwd(state, openTasksOf(state), cwdOf(sid))) {
+                    const stName = byId.get(tk.statusId)?.name
+                    const prioName = tk.priority !== 'none' ? t(`p_${tk.priority}`) : ''
+                    const detail = [stName, prioName].filter(Boolean).join(' · ') || undefined
                     items.push({
-                      id: tk.id, label: `${taskIdent(state, tk)} · ${tk.title}`, badge: byId.get(tk.statusId)?.name || undefined,
-                      detail: tk.priority !== 'none' ? t(`p_${tk.priority}`) : undefined, active: aid === tk.id, group: { name: 'tasks', label: t('gTasks') },
+                      id: tk.id, label: `${taskIdent(state, tk)} · ${tk.title}`, detail, active: aid === tk.id, group: { name: 'tasks', label: t('gTasks') },
+                    })
+                  }
+                  for (const tk of closedTasksOf(state).slice(0, 20)) {
+                    const stName = byId.get(tk.statusId)?.name
+                    items.push({
+                      id: tk.id, label: `${taskIdent(state, tk)} · ${tk.title}`, detail: stName || undefined, active: aid === tk.id, group: { name: 'closed', label: t('gClosed') },
                     })
                   }
                 }
@@ -804,8 +1608,14 @@ window.__ModuleLoader__.load({
               async onSelect(opt, session) {
                 const sid = session?.sessionId ?? ''
                 if (opt?.id === '__new__') { setModal({ sessionId: sid }); return }
+                const aid = sid ? (store.getSnapshot().state?.sessionLinks?.[sid]?.activeTaskId ?? null) : null
+                if (opt?.id === '__open_bound__') { if (aid) store.openBoard(aid); return }
+                if (opt?.id === '__unlink_bound__') {
+                  if (sid && aid) await store.operate({ action: 'unlink_session', sessionId: sid, taskId: aid })
+                  return
+                }
                 if (!opt?.id) return
-                if (sid && store.getSnapshot().state?.sessionLinks?.[sid]?.activeTaskId !== opt.id) {
+                if (sid && aid !== opt.id) {
                   await store.operate({ action: 'set_session_active_task', sessionId: sid, taskId: opt.id })
                 } else {
                   store.openBoard(opt.id)
@@ -827,9 +1637,19 @@ window.__ModuleLoader__.load({
         })
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({ name: 'conversation.composer.dock', id: PANEL_ID, order: 12, locale: NS }, ComposerDock))
         ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({ name: 'conversation.chat.assistant-actions', id: PANEL_ID, order: 35, locale: NS }, AssistantToBoardAction))
+        ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
+          name: 'conversation.input.overlay', id: PANEL_ID, order: 1010, locale: NS, label: () => t('hashTitle'),
+          inject: sessionId => ({ sessionId }),
+        }, HashMenu))
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section', id: PANEL_ID, order: 148, locale: NS, label: () => t('panel'),
+        }, SettingsSection))
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon', id: PANEL_ID,
+        }, ({ size = 16 }) => h(IconBoard, { size })))
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: `${PANEL_ID}-quick-create`, order: 1030, locale: NS }, QuickCreateOverlay))
       },
-      _internal: { createBoardStore, taskIdent, stagesFor, openTasksOf, countAttn, hashMenuBus },
+      _internal: { createBoardStore, taskIdent, stagesFor, openTasksOf, countAttn, countAttnBreakdown, hashMenuBus },
     }
   },
 })
