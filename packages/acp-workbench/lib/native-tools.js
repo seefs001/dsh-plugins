@@ -56,6 +56,53 @@ const unfence = text => /^(`{3,})[^\n`]*\r?\n([\s\S]*)\r?\n\1\s*$/u.exec(text)?.
 const validDiff = block => block?.type === 'diff' && typeof block.path === 'string' && block.path.trim() !== '' && typeof block.newText === 'string' && (block.oldText == null || typeof block.oldText === 'string')
 const positiveInt = value => typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : undefined
 const isPlainObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
+function extractEditEntries(input) {
+  if (!isPlainObject(input)) return []
+  const rawList = Array.isArray(input.Edits)
+    ? input.Edits
+    : Array.isArray(input.edits)
+      ? input.edits
+      : Array.isArray(input.ReplacementChunks)
+        ? input.ReplacementChunks
+        : null
+  if (!rawList) return []
+  const entries = []
+  for (const item of rawList) {
+    if (!isPlainObject(item)) continue
+    const oldString = typeof item.old_string === 'string'
+      ? item.old_string
+      : typeof item.old_str === 'string'
+        ? item.old_str
+        : typeof item.TargetContent === 'string'
+          ? item.TargetContent
+          : typeof item.Target === 'string'
+            ? item.Target
+            : undefined
+    const newString = typeof item.new_string === 'string'
+      ? item.new_string
+      : typeof item.new_str === 'string'
+        ? item.new_str
+        : typeof item.ReplacementContent === 'string'
+          ? item.ReplacementContent
+          : typeof item.Replacement === 'string'
+            ? item.Replacement
+            : typeof item.new_source === 'string'
+              ? item.new_source
+              : undefined
+    const replaceAll = typeof item.replace_all === 'boolean'
+      ? item.replace_all
+      : typeof item.AllowMultiple === 'boolean'
+        ? item.AllowMultiple
+        : undefined
+    if (oldString === undefined && newString === undefined) continue
+    entries.push({
+      ...(oldString !== undefined ? { old_string: oldString } : {}),
+      ...(newString !== undefined ? { new_string: newString } : {}),
+      ...(replaceAll !== undefined ? { replace_all: replaceAll } : {}),
+    })
+  }
+  return entries
+}
 const textList = value => Array.isArray(value) && value.every(item => typeof item === 'string') ? value.map(item => item.trim()).filter(Boolean) : []
 const isImageFilePath = filePath => {
   if (typeof filePath !== 'string' || !filePath) return false
@@ -680,7 +727,7 @@ export function mapToolCall(tool, terminal, options) {
   const isWrite = rawName === 'Write'
     || rawName === 'write_to_file'
     || rawName === 'write_file'
-    || (kind === 'edit' && rawName !== 'search_replace' && rawName !== 'delete_file' && input.old_string === undefined && input.TargetContent === undefined && input.Target === undefined && (
+    || (kind === 'edit' && rawName !== 'search_replace' && rawName !== 'delete_file' && input.old_string === undefined && input.TargetContent === undefined && input.Target === undefined && !Array.isArray(input.Edits) && !Array.isArray(input.edits) && !Array.isArray(input.ReplacementChunks) && (
       typeof input.content === 'string'
       || typeof input.Content === 'string'
       || typeof input.CodeContent === 'string'
@@ -731,20 +778,27 @@ export function mapToolCall(tool, terminal, options) {
               : typeof input.new_source === 'string'
                 ? input.new_source
                 : undefined
-      if (oldString === undefined && newString === undefined && diffs.length === 1) {
-        oldString = diffs[0].oldText ?? ''
-        newString = diffs[0].newText
-      }
-      const replaceAll = typeof input.replace_all === 'boolean'
+      let replaceAll = typeof input.replace_all === 'boolean'
         ? input.replace_all
         : typeof input.AllowMultiple === 'boolean'
           ? input.AllowMultiple
           : undefined
+      const editEntries = oldString === undefined && newString === undefined ? extractEditEntries(input) : []
+      if (editEntries.length === 1) {
+        oldString = editEntries[0].old_string
+        newString = editEntries[0].new_string
+        if (replaceAll === undefined && editEntries[0].replace_all !== undefined) replaceAll = editEntries[0].replace_all
+      }
+      if (oldString === undefined && newString === undefined && editEntries.length === 0 && diffs.length === 1) {
+        oldString = diffs[0].oldText ?? ''
+        newString = diffs[0].newText
+      }
       const argsObj = {
         file_path: uniquePaths[0],
         ...(oldString !== undefined ? { old_string: oldString } : {}),
         ...(newString !== undefined ? { new_string: newString } : {}),
         ...(replaceAll !== undefined ? { replace_all: replaceAll } : {}),
+        ...(editEntries.length > 1 ? { edits: editEntries } : {}),
       }
       return { name: 'edit', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'edit' }
     }
@@ -1142,18 +1196,23 @@ export function mapToolResult(mappedCall, tool, terminal, { cwd, aborted = false
     let diffs = diffsFromTool(tool ?? {})
     const filePath = argumentsObj.file_path ?? diffs[0]?.path
     if (!diffs.length && filePath) {
-      if (name === 'edit' && Array.isArray(tool?.rawInput?.ReplacementChunks) && tool.rawInput.ReplacementChunks.length > 0) {
-        diffs = tool.rawInput.ReplacementChunks
-          .filter(chunk => isPlainObject(chunk) && typeof chunk.ReplacementContent === 'string')
-          .map(chunk => ({
-            path: filePath,
-            oldText: typeof chunk.TargetContent === 'string' && chunk.TargetContent ? chunk.TargetContent : null,
-            newText: chunk.ReplacementContent,
-          }))
+      if (name === 'edit') {
+        const batchEdits = Array.isArray(argumentsObj.edits) && argumentsObj.edits.length > 0
+          ? argumentsObj.edits
+          : extractEditEntries(tool?.rawInput)
+        if (batchEdits.length > 0) {
+          diffs = batchEdits
+            .filter(entry => typeof entry.new_string === 'string')
+            .map(entry => ({
+              path: filePath,
+              oldText: typeof entry.old_string === 'string' && entry.old_string ? entry.old_string : null,
+              newText: entry.new_string,
+            }))
+        } else if (typeof argumentsObj.new_string === 'string') {
+          diffs = [compactDiffEntry({ path: filePath, oldText: argumentsObj.old_string || null, newText: argumentsObj.new_string })]
+        }
       } else if (name === 'write' && typeof argumentsObj.content === 'string') {
         diffs = [compactDiffEntry({ path: filePath, oldText: argumentsObj.append === true ? '' : null, newText: argumentsObj.content })]
-      } else if (name === 'edit' && typeof argumentsObj.new_string === 'string') {
-        diffs = [compactDiffEntry({ path: filePath, oldText: argumentsObj.old_string || null, newText: argumentsObj.new_string })]
       }
     }
     diffs = diffs.map(compactDiffEntry)
