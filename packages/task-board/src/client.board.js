@@ -479,9 +479,15 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.tbp-root{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));container-type:inline-size;display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font-size:13px;line-height:19px}
-.tbp-root *,.tbp-root *::before,.tbp-root *::after{box-sizing:border-box}
-.tbp-root :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-root,.tbp-modal{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.tbp-root{container-type:inline-size;display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font-size:13px;line-height:19px}
+.tbp-modal{max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px);color:var(--tbp-t1);font-size:13px;line-height:19px}
+.tbp-modal.tbp-modal-md{width:min(460px,100%)}
+.tbp-modal.tbp-modal-lg{width:min(540px,100%)}
+.tbp-modal.tbp-modal-xl{width:min(600px,100%)}
+.tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{box-sizing:border-box}
+.tbp-root :focus-visible,.tbp-modal :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .tbp-top{flex:none;display:flex;flex-direction:column;gap:8px;padding:12px 16px 10px;border-bottom:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base)}
 [data-platform=darwin] .tbp-top{padding-top:calc(12px + var(--dsh-frame-top-clearance,0px))}
@@ -495,6 +501,7 @@ window.__ModuleLoader__.load({
 .tbp-proj-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-proj-key{font-family:var(--tbp-mono);font-size:10px;color:var(--tbp-t3);flex:none}
 .tbp-dot{width:7px;height:7px;border-radius:50%;flex:none}
+.tbp-dot.is-global{border:1.5px solid var(--dsw-alias-label-tertiary);background:transparent}
 .tbp-head-right{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap}
 .tbp-search-wrap{position:relative;flex:1 1 200px;min-width:150px;max-width:320px}
 .tbp-search-end{position:absolute;right:6px;top:50%;transform:translateY(-50%);display:flex;align-items:center}
@@ -506,8 +513,14 @@ window.__ModuleLoader__.load({
 .tbp-btn:disabled{opacity:.4;cursor:default}
 .tbp-btn[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1)}
 .tbp-btn[data-ghost=true]{border-color:transparent;padding:0 5px;height:24px;min-width:24px}
-.tbp-select{height:30px;width:100%;min-width:0;padding:0 24px 0 9px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 7px center/11px 11px;color:var(--tbp-t1);font:inherit;font-size:12.5px;cursor:pointer;appearance:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tbp-select:disabled{opacity:.5;cursor:default}
+span.tbp-select-menu{display:flex;width:100%;min-width:0}
+.tbp-select-trigger{display:flex;align-items:center;justify-content:space-between;gap:6px;height:32px;width:100%;min-width:0;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:border-color .12s,background-color .12s}
+.tbp-select-trigger[aria-expanded=true]{border-color:var(--tbp-ac)}
+.tbp-select-trigger:disabled{opacity:.5;cursor:default}
+.tbp-select-val{display:inline-flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap}
+.tbp-select-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-select-chev{flex:none;color:var(--tbp-t3);transition:transform .14s}
+.tbp-select-trigger[aria-expanded=true] .tbp-select-chev{transform:rotate(180deg)}
 .tbp-badge-n{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-size:10px;font-weight:600;font-variant-numeric:tabular-nums}
 .tbp-count-pill{font-size:11.5px;color:var(--tbp-t3);font-variant-numeric:tabular-nums;white-space:nowrap}
 .tbp-filters{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding-top:8px;border-top:.5px solid var(--tbp-b1);font-size:12px}
@@ -601,8 +614,9 @@ window.__ModuleLoader__.load({
 .tbp-banner[data-tone=error]{border-color:color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg);color:var(--tbp-er)}
 .tbp-title-input{width:100%;padding:5px 7px;margin:-5px -7px;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:16px;line-height:23px;font-weight:600}
 .tbp-title-input:focus{border-color:var(--tbp-ac);background:var(--tbp-col-bg);outline:none}
-.tbp-desc{width:100%;min-height:96px;padding:9px 10px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);color:var(--tbp-t1);font:inherit;font-size:13px;line-height:19px;resize:vertical}
-.tbp-desc:focus{border-color:var(--tbp-ac);background:var(--dsw-alias-bg-base);outline:none}
+.tbp-desc{width:100%;min-height:96px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;font-size:13px;line-height:20px;resize:vertical}
+.tbp-desc::placeholder{color:var(--tbp-t3)}
+.tbp-desc:focus{border-color:var(--tbp-ac);outline:none}
 .tbp-md-box{padding:9px 11px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);font-size:13px;line-height:19px;cursor:text}
 .tbp-md-empty{color:var(--tbp-t3)}
 .tbp-props{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;padding:10px 12px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg)}
@@ -610,7 +624,8 @@ window.__ModuleLoader__.load({
 .tbp-prop-span{grid-column:1 / -1}
 .tbp-prop-label{font-size:11px;font-weight:500;color:var(--tbp-t3)}
 .tbp-due-row{display:flex;align-items:center;gap:4px}
-.tbp-date-input{flex:1;min-width:0;height:30px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font:inherit;font-size:12.5px}
+.tbp-date-input{flex:1;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;font-size:13px}
+.tbp-date-input:focus{border-color:var(--tbp-ac);outline:none}
 .tbp-labels-editor{display:flex;flex-direction:column;gap:7px}
 .tbp-labels-grid{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .tbp-label-toggle{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:999px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
@@ -635,18 +650,26 @@ window.__ModuleLoader__.load({
 .tbp-note-head{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--tbp-t3)}
 .tbp-note-body{margin:0;font-size:12.5px;line-height:18px;color:var(--tbp-t1);white-space:pre-wrap;overflow-wrap:anywhere}
 .tbp-note-composer{display:flex;flex-direction:column;gap:6px}
-.tbp-form{display:flex;flex-direction:column;gap:12px}
-.tbp-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.tbp-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.tbp-form{display:flex;flex-direction:column;gap:14px}
+.tbp-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.tbp-field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.tbp-field>span,.tbp-form-grid>span,.tbp-manage-input-row>span,.tbp-manage-edit>span{width:100%;min-width:0}
 .tbp-field>label,.tbp-field-label{font-size:12px;font-weight:500;color:var(--tbp-t2)}
 .tbp-swatches{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .tbp-swatch{width:20px;height:20px;border-radius:50%;border:2px solid transparent;padding:0;cursor:pointer}
-.tbp-swatch[aria-pressed=true]{box-shadow:0 0 0 2px var(--dsw-alias-bg-base),0 0 0 3.5px var(--tbp-t1)}
-.tbp-manage-list{display:flex;flex-direction:column;gap:6px;max-height:290px;overflow-y:auto}
-.tbp-manage-row{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg)}
+.tbp-swatch[aria-pressed=true]{box-shadow:0 0 0 2px var(--dsw-alias-bg-layer-1),0 0 0 3.5px var(--tbp-t1)}
+.tbp-manage-list{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;padding-right:2px}
+.tbp-manage-row{display:flex;flex-direction:column;gap:10px;padding:9px 10px 9px 12px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1)}
 .tbp-manage-row-top{display:flex;align-items:center;gap:8px;min-width:0}
-.tbp-manage-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;font-size:13px}
-.tbp-switch-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);cursor:pointer}
+.tbp-manage-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;font-size:13px;color:var(--tbp-t1)}
+.tbp-manage-meta{display:inline-flex;align-items:center;gap:8px;flex:none}
+.tbp-manage-count{min-width:54px;text-align:right;font-size:11.5px;color:var(--tbp-t3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tbp-manage-acts{display:inline-flex;align-items:center;gap:2px;flex:none}
+.tbp-manage-edit{display:flex;flex-direction:column;gap:10px;padding-top:10px;border-top:.5px solid var(--tbp-b1)}
+.tbp-manage-add{display:flex;flex-direction:column;gap:10px;padding:12px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1)}
+.tbp-manage-input-row{display:grid;grid-template-columns:minmax(0,1fr) 156px;gap:8px;align-items:center}
+.tbp-manage-foot-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.tbp-switch-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);cursor:pointer}
 .tbp-switch-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
 .tbp-switch-copy strong{font-size:13px;font-weight:500}
 .tbp-switch-copy span{font-size:12px;color:var(--tbp-t2)}
@@ -659,11 +682,12 @@ window.__ModuleLoader__.load({
 .tbp-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--tbp-t3)}
 .tbp-empty-state p{margin:0}
 .tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,black);--dsw-alias-label-primary-foreground:#fff;color:#fff}
-@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-card:hover{border-color:var(--tbp-b3)}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat{opacity:1}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover{border-color:var(--tbp-b1)}}
-@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select,.tbp-date-input,.tbp-desc,.tbp-title-input{min-height:36px;font-size:16px}}
+@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv)}.tbp-card:hover{border-color:var(--tbp-b3)}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat{opacity:1}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover{border-color:var(--tbp-b1)}}
+@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input{min-height:36px;font-size:16px}}
+@media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:600px){.tbp-top{padding:8px 10px}.tbp-search-wrap{max-width:none;flex:1 1 100%}.tbp-controls{margin-left:0;width:100%}.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-drawer{position:fixed;inset:0;width:100%;border-left:0;z-index:65}.tbp-drawer-head{padding-top:calc(10px + var(--dsh-frame-top-clearance,0px))}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
 @container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-kbd{display:none}}
-@media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}
+@media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}
 `
 
     const isClosedCategory = cat => cat === 'completed' || cat === 'cancelled'
@@ -922,6 +946,53 @@ window.__ModuleLoader__.load({
         })
       }
 
+      function SelectField({ id, value, options, onChange, disabled = false, placeholder = '', ariaLabel, align = 'start' }) {
+        const [open, setOpen] = React.useState(false)
+        const triggerRef = React.useRef(null)
+        const strVal = value ?? ''
+        const shown = open && !disabled
+        const selected = options.find(opt => (opt.value ?? '') === strVal) ?? null
+        const items = options.map(opt => ({
+          id: `o:${opt.value ?? ''}`,
+          label: opt.label,
+          icon: opt.icon,
+          disabled: Boolean(opt.disabled),
+        }))
+        return h(Menu, {
+          open: shown,
+          onClose: () => setOpen(false),
+          portal: true,
+          dense: true,
+          autoFocus: true,
+          minWidthFromAnchor: true,
+          align,
+          className: 'tbp-select-menu',
+          selectedId: `o:${strVal}`,
+          anchor: h('button', {
+            ref: triggerRef,
+            id,
+            type: 'button',
+            className: 'tbp-select-trigger',
+            disabled,
+            'aria-label': ariaLabel,
+            'aria-haspopup': 'menu',
+            'aria-expanded': shown,
+            onClick: e => { e.stopPropagation(); if (!disabled) setOpen(v => !v) },
+          },
+          h('span', { className: 'tbp-select-val' },
+            selected?.icon ?? null,
+            h('span', { className: 'tbp-select-text' }, selected ? selected.label : placeholder)),
+          h(IconChevronDownOutlineRegular, { size: 12, className: 'tbp-select-chev' })),
+          items,
+          onSelect: itemId => {
+            setOpen(false)
+            triggerRef.current?.focus({ preventScroll: true })
+            const nextVal = itemId.startsWith('o:') ? itemId.slice(2) : itemId
+            if (nextVal !== strVal) onChange(nextVal)
+          },
+        })
+      }
+
       function RuntimeBadge({ rt }) {
         if (!rt || rt.state === 'idle') return null
         const dotState = rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'ongoing' : 'done'
@@ -1129,6 +1200,8 @@ window.__ModuleLoader__.load({
           onClose: () => { if (!busy) onClose() },
           title: tf('startChatModalTitle', { id: identifier }),
           closeLabel: t('cancel'),
+          className: 'tbp-modal tbp-modal-lg',
+          contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
             h(Button, { variant: 'primary', disabled: busy, onClick: launch }, busy ? t('startingChat') : t('startLaunch'))),
@@ -1236,6 +1309,8 @@ window.__ModuleLoader__.load({
           onClose: () => { if (!busy) onClose() },
           title: t('createTaskTitle'),
           closeLabel: t('cancel'),
+          className: 'tbp-modal tbp-modal-lg',
+          contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
             h(Button, { variant: 'primary', disabled: busy || !title.trim(), onClick: submit }, t('create'))),
@@ -1264,41 +1339,58 @@ window.__ModuleLoader__.load({
           h('div', { className: 'tbp-form-grid' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-nt-proj' }, t('propProject')),
-              h('select', {
+              h(SelectField, {
                 id: 'tbp-nt-proj',
-                className: 'tbp-select',
                 value: projectId,
                 disabled: busy,
-                onChange: e => setProjectId(e.target.value),
-              }, projects.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${p.key})`)))),
+                options: projects.map(p => ({
+                  value: p.id,
+                  label: `${p.name} (${p.key})`,
+                  icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+                })),
+                onChange: setProjectId,
+              })),
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-nt-stage' }, t('propStage')),
-              h('select', {
+              h(SelectField, {
                 id: 'tbp-nt-stage',
-                className: 'tbp-select',
                 value: statusId,
                 disabled: busy,
-                onChange: e => setStatusId(e.target.value),
-              }, availStages.map(s => h('option', { key: s.id, value: s.id }, s.name)))),
+                options: availStages.map(s => ({
+                  value: s.id,
+                  label: s.name,
+                  icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
+                })),
+                onChange: setStatusId,
+              })),
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-nt-prio' }, t('propPriority')),
-              h('select', {
+              h(SelectField, {
                 id: 'tbp-nt-prio',
-                className: 'tbp-select',
                 value: priority,
                 disabled: busy,
-                onChange: e => setPriority(e.target.value),
-              }, PRIORITY_ORDER.map(p => h('option', { key: p, value: p }, t(`prio_${p}`))))),
+                options: PRIORITY_ORDER.map(p => ({
+                  value: p,
+                  label: t(`prio_${p}`),
+                  icon: h(PriorityIcon, { priority: p, size: 12 }),
+                })),
+                onChange: setPriority,
+              })),
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-nt-due' }, t('propDue')),
-              h('input', {
-                id: 'tbp-nt-due',
-                type: 'date',
-                className: 'tbp-date-input',
-                value: dueAt,
-                disabled: busy,
-                onChange: e => setDueAt(e.target.value),
-              }))),
+              h('div', { className: 'tbp-due-row' },
+                h('input', {
+                  id: 'tbp-nt-due',
+                  type: 'date',
+                  className: 'tbp-date-input',
+                  value: dueAt,
+                  disabled: busy,
+                  onChange: e => setDueAt(e.target.value),
+                }),
+                dueAt ? wrapTip(t('clearDue'), h('button', {
+                  type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('clearDue'),
+                  onClick: () => setDueAt(''),
+                }, h(IconCloseOutlineRegular, { size: 12 }))) : null))),
           availLabels.length > 0 ? h('div', { className: 'tbp-field' },
             h('span', { className: 'tbp-field-label' }, t('propLabels')),
             h('div', { className: 'tbp-labels-grid' },
@@ -1343,6 +1435,8 @@ window.__ModuleLoader__.load({
           onClose: () => { if (!busy) onClose() },
           title: t('createProjectTitle'),
           closeLabel: t('cancel'),
+          className: 'tbp-modal tbp-modal-md',
+          contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
             h(Button, { variant: 'primary', disabled: busy || !name.trim(), onClick: submit }, t('create'))),
@@ -1418,6 +1512,8 @@ window.__ModuleLoader__.load({
           onClose: () => { if (!busy) onClose() },
           title: t(isEdit ? 'editStageTitle' : 'createStageTitle'),
           closeLabel: t('cancel'),
+          className: 'tbp-modal tbp-modal-md',
+          contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
             h(Button, { variant: 'primary', disabled: busy || !name.trim(), onClick: submit }, t(isEdit ? 'save' : 'create'))),
@@ -1429,24 +1525,33 @@ window.__ModuleLoader__.load({
           h('div', { className: 'tbp-form-grid' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-sf-cat' }, t('stageCategory')),
-              h('select', {
+              h(SelectField, {
                 id: 'tbp-sf-cat',
-                className: 'tbp-select',
                 value: category,
                 disabled: busy,
-                onChange: e => setCategory(e.target.value),
-              }, STAGE_CATEGORIES.map(c => h('option', { key: c, value: c }, t(`cat_${c}`))))),
+                options: STAGE_CATEGORIES.map(c => ({
+                  value: c,
+                  label: t(`cat_${c}`),
+                  icon: h(StageIcon, { category: c, color, size: 13 }),
+                })),
+                onChange: setCategory,
+              })),
             !isEdit ? h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-sf-scope' }, t('stageScope')),
-              h('select', {
+              h(SelectField, {
                 id: 'tbp-sf-scope',
-                className: 'tbp-select',
                 value: scopeProjectId,
                 disabled: busy,
-                onChange: e => setScopeProjectId(e.target.value),
-              },
-              h('option', { value: '' }, t('scopeGlobalStages')),
-              projects.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${p.key})`)))) : null),
+                options: [
+                  { value: '', label: t('scopeGlobalStages'), icon: h('span', { className: 'tbp-dot is-global' }) },
+                  ...projects.map(p => ({
+                    value: p.id,
+                    label: `${p.name} (${p.key})`,
+                    icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+                  })),
+                ],
+                onChange: setScopeProjectId,
+              })) : null),
           h('div', { className: 'tbp-field' },
             h('span', { className: 'tbp-field-label' }, t('stageColor')),
             h('div', { className: 'tbp-swatches' },
@@ -1505,6 +1610,8 @@ window.__ModuleLoader__.load({
               : t('deleteStageEmptyDesc'),
           tone: 'warning',
           closeLabel: t('cancel'),
+          className: 'tbp-modal tbp-modal-md',
+          contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
             peers.length > 0 ? h(Button, {
@@ -1517,12 +1624,17 @@ window.__ModuleLoader__.load({
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
           affectedCount > 0 && peers.length > 0 ? h('div', { className: 'tbp-field' },
             h('label', { htmlFor: 'tbp-ds-target' }, t('migrateToStage')),
-            h('select', {
+            h(SelectField, {
               id: 'tbp-ds-target',
-              className: 'tbp-select',
               value: targetId,
-              onChange: e => setTargetId(e.target.value),
-            }, peers.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${t(`cat_${p.category}`)})`)))) : null))
+              disabled: busy,
+              options: peers.map(p => ({
+                value: p.id,
+                label: `${p.name} (${t(`cat_${p.category}`)})`,
+                icon: h(StageIcon, { category: p.category, color: p.color, size: 13 }),
+              })),
+              onChange: setTargetId,
+            })) : null))
       }
 
       function ManageModal({ state, initialScopeProjectId, onClose, showToast }) {
@@ -1739,6 +1851,8 @@ window.__ModuleLoader__.load({
             onClose: () => { if (!busy) onClose() },
             title: t('manageTitle'),
             closeLabel: t('close'),
+            className: 'tbp-modal tbp-modal-xl',
+            contentClassName: 'tbp-modal-content',
             footer: h(Button, { variant: 'outline', onClick: onClose }, t('done')),
           },
           h('div', { style: { marginBottom: 12 } },
@@ -1753,14 +1867,20 @@ window.__ModuleLoader__.load({
           tab === 'stages' ? h('div', { className: 'tbp-form', id: 'tbp-mg-stages-p' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-mg-scope' }, t('stageScope')),
-              h('select', {
+              h(SelectField, {
                 id: 'tbp-mg-scope',
-                className: 'tbp-select',
                 value: scopeId,
-                onChange: e => { setScopeId(e.target.value); setEditStageId(null); setConfirmResetStages(false) },
-              },
-              h('option', { value: '' }, t('scopeGlobalStages')),
-              state.projects.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${p.key})`)))),
+                disabled: busy,
+                options: [
+                  { value: '', label: t('scopeGlobalStages'), icon: h('span', { className: 'tbp-dot is-global' }) },
+                  ...state.projects.map(p => ({
+                    value: p.id,
+                    label: `${p.name} (${p.key})`,
+                    icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+                  })),
+                ],
+                onChange: val => { setScopeId(val); setEditStageId(null); setConfirmResetStages(false) },
+              })),
             scopeId ? h('div', { className: 'tbp-banner', 'data-tone': inheritingGlobal ? undefined : 'warn' },
               h('span', { style: { flex: 1 } }, inheritingGlobal ? t('scopeInheritedNote') : t('scopeCustomNote')),
               !inheritingGlobal && !confirmResetStages ? h(Button, {
@@ -1783,9 +1903,10 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'tbp-manage-row-top' },
                     h(StageIcon, { category: st.category, color: st.color, size: 14 }),
                     h('span', { className: 'tbp-manage-name' }, st.name),
-                    h(Tag, { tone: 'neutral' }, t(`cat_${st.category}`)),
-                    h('span', { style: { fontSize: 11, color: 'var(--tbp-t3)', whiteSpace: 'nowrap' } }, tf('tasksCount', { n: count })),
-                    !inheritingGlobal ? h(React.Fragment, null,
+                    h('div', { className: 'tbp-manage-meta' },
+                      h(Tag, { tone: 'neutral' }, t(`cat_${st.category}`)),
+                      h('span', { className: 'tbp-manage-count' }, tf('tasksCount', { n: count }))),
+                    !inheritingGlobal ? h('div', { className: 'tbp-manage-acts' },
                       wrapTip(t('moveUp'), h('button', {
                         type: 'button', className: 'tbp-btn', 'data-ghost': 'true',
                         disabled: busy || idx <= 0, 'aria-label': t('moveUp'),
@@ -1811,23 +1932,30 @@ window.__ModuleLoader__.load({
                         disabled: busy || peerCount <= 1, 'aria-label': t('deleteStage'),
                         onClick: () => setDeleteStageTarget(st),
                       }, h(IconTrashOutlineRegular, { size: 13 })), 'top')) : h(Tag, { tone: 'outline' }, t('scopeGlobal'))),
-                  editing ? h('div', { className: 'tbp-form', style: { paddingTop: 4 } },
-                    h('div', { className: 'tbp-form-grid' },
+                  editing ? h('div', { className: 'tbp-manage-edit' },
+                    h('div', { className: 'tbp-manage-input-row' },
                       h(Input, {
                         value: stageDraft.name, 'aria-label': t('stageName'),
                         onChange: e => setStageDraft(d => ({ ...d, name: e.target.value })),
                       }),
-                      h('select', {
-                        className: 'tbp-select', value: stageDraft.category, 'aria-label': t('stageCategory'),
-                        onChange: e => setStageDraft(d => ({ ...d, category: e.target.value })),
-                      }, STAGE_CATEGORIES.map(c => h('option', { key: c, value: c }, t(`cat_${c}`))))),
+                      h(SelectField, {
+                        value: stageDraft.category,
+                        disabled: busy,
+                        ariaLabel: t('stageCategory'),
+                        options: STAGE_CATEGORIES.map(c => ({
+                          value: c,
+                          label: t(`cat_${c}`),
+                          icon: h(StageIcon, { category: c, color: stageDraft.color, size: 13 }),
+                        })),
+                        onChange: val => setStageDraft(d => ({ ...d, category: val })),
+                      })),
                     h('div', { className: 'tbp-swatches' },
                       STAGE_COLORS.map(c => h('button', {
                         key: c, type: 'button', className: 'tbp-swatch', style: { background: c },
                         'aria-label': c, 'aria-pressed': stageDraft.color === c,
                         onClick: () => setStageDraft(d => ({ ...d, color: c })),
                       }))),
-                    h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
+                    h('div', { className: 'tbp-manage-foot-row' },
                       h('label', { className: 'tbp-switch-row' },
                         h(Switch, {
                           checked: stageDraft.collapsedByDefault,
@@ -1839,23 +1967,30 @@ window.__ModuleLoader__.load({
                         h(Button, { size: 'sm', variant: 'outline', onClick: () => { setEditStageId(null); setStageDraft(null) } }, t('cancel')),
                         h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => void saveStageDraft(st) }, t('save'))))) : null)
               })),
-            h('form', { className: 'tbp-form', onSubmit: createStage, style: { paddingTop: 8, borderTop: '.5px solid var(--tbp-b1)' } },
-              h('div', { className: 'tbp-form-grid' },
+            h('form', { className: 'tbp-manage-add', onSubmit: createStage },
+              h('div', { className: 'tbp-manage-input-row' },
                 h(Input, {
                   value: newStageName, placeholder: t('stageName'), 'aria-label': t('stageName'),
                   onChange: e => setNewStageName(e.target.value),
                 }),
-                h('select', {
-                  className: 'tbp-select', value: newStageCat, 'aria-label': t('stageCategory'),
-                  onChange: e => setNewStageCat(e.target.value),
-                }, STAGE_CATEGORIES.map(c => h('option', { key: c, value: c }, t(`cat_${c}`))))),
-              h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
-                h('div', { className: 'tbp-swatches' },
-                  STAGE_COLORS.map(c => h('button', {
-                    key: c, type: 'button', className: 'tbp-swatch', style: { background: c },
-                    'aria-label': c, 'aria-pressed': newStageColor === c,
-                    onClick: () => setNewStageColor(c),
-                  }))),
+                h(SelectField, {
+                  value: newStageCat,
+                  disabled: busy,
+                  ariaLabel: t('stageCategory'),
+                  options: STAGE_CATEGORIES.map(c => ({
+                    value: c,
+                    label: t(`cat_${c}`),
+                    icon: h(StageIcon, { category: c, color: newStageColor, size: 13 }),
+                  })),
+                  onChange: setNewStageCat,
+                })),
+              h('div', { className: 'tbp-swatches' },
+                STAGE_COLORS.map(c => h('button', {
+                  key: c, type: 'button', className: 'tbp-swatch', style: { background: c },
+                  'aria-label': c, 'aria-pressed': newStageColor === c,
+                  onClick: () => setNewStageColor(c),
+                }))),
+              h('div', { className: 'tbp-manage-foot-row' },
                 h('label', { className: 'tbp-switch-row' },
                   h(Switch, { checked: newStageCollapsed, onChange: setNewStageCollapsed, label: t('collapsedByDefault') }),
                   h('span', null, t('collapsedByDefault'))),
@@ -1873,25 +2008,27 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'tbp-manage-row-top' },
                       h('span', { className: 'tbp-dot', style: { background: lbl.color, width: 9, height: 9 } }),
                       h('span', { className: 'tbp-manage-name' }, lbl.name),
-                      h(Tag, { tone: 'neutral' }, scopeProj ? scopeProj.key : t('scopeGlobal')),
-                      h('span', { style: { fontSize: 11, color: 'var(--tbp-t3)', whiteSpace: 'nowrap' } }, tf('tasksCount', { n: count })),
-                      wrapTip(t('edit'), h('button', {
-                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('edit'),
-                        onClick: () => {
-                          if (editing) { setEditLabelId(null); setLabelDraft(null) }
-                          else { setEditLabelId(lbl.id); setLabelDraft({ name: lbl.name, color: lbl.color }); setConfirmDelLabelId(null) }
-                        },
-                      }, h(IconEditOutlineRegular, { size: 13 })), 'top'),
-                      wrapTip(t('delete'), h('button', {
-                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('delete'),
-                        onClick: () => { setConfirmDelLabelId(confirming ? null : lbl.id); setEditLabelId(null) },
-                      }, h(IconTrashOutlineRegular, { size: 13 })), 'top')),
-                    editing ? h('div', { className: 'tbp-form' },
+                      h('div', { className: 'tbp-manage-meta' },
+                        h(Tag, { tone: 'neutral' }, scopeProj ? scopeProj.key : t('scopeGlobal')),
+                        h('span', { className: 'tbp-manage-count' }, tf('tasksCount', { n: count }))),
+                      h('div', { className: 'tbp-manage-acts' },
+                        wrapTip(t('edit'), h('button', {
+                          type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('edit'),
+                          onClick: () => {
+                            if (editing) { setEditLabelId(null); setLabelDraft(null) }
+                            else { setEditLabelId(lbl.id); setLabelDraft({ name: lbl.name, color: lbl.color }); setConfirmDelLabelId(null) }
+                          },
+                        }, h(IconEditOutlineRegular, { size: 13 })), 'top'),
+                        wrapTip(t('delete'), h('button', {
+                          type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('delete'),
+                          onClick: () => { setConfirmDelLabelId(confirming ? null : lbl.id); setEditLabelId(null) },
+                        }, h(IconTrashOutlineRegular, { size: 13 })), 'top'))),
+                    editing ? h('div', { className: 'tbp-manage-edit' },
                       h(Input, {
                         value: labelDraft.name, 'aria-label': t('labelName'),
                         onChange: e => setLabelDraft(d => ({ ...d, name: e.target.value })),
                       }),
-                      h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
+                      h('div', { className: 'tbp-manage-foot-row' },
                         h('div', { className: 'tbp-swatches' },
                           LABEL_COLORS.map(c => h('button', {
                             key: c, type: 'button', className: 'tbp-swatch', style: { background: c },
@@ -1907,19 +2044,27 @@ window.__ModuleLoader__.load({
                         h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelLabelId(null) }, t('cancel')),
                         h(Button, { size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy, onClick: () => void deleteLabel(lbl) }, t('delete')))) : null)
                 })),
-            h('form', { className: 'tbp-form', onSubmit: createLabel, style: { paddingTop: 8, borderTop: '.5px solid var(--tbp-b1)' } },
-              h('div', { className: 'tbp-form-grid' },
+            h('form', { className: 'tbp-manage-add', onSubmit: createLabel },
+              h('div', { className: 'tbp-manage-input-row' },
                 h(Input, {
                   value: newLabelName, placeholder: t('labelName'), 'aria-label': t('labelName'),
                   onChange: e => setNewLabelName(e.target.value),
                 }),
-                h('select', {
-                  className: 'tbp-select', value: newLabelScope, 'aria-label': t('labelScope'),
-                  onChange: e => setNewLabelScope(e.target.value),
-                },
-                h('option', { value: '' }, t('scopeGlobal')),
-                state.projects.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${p.key})`)))),
-              h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
+                h(SelectField, {
+                  value: newLabelScope,
+                  disabled: busy,
+                  ariaLabel: t('labelScope'),
+                  options: [
+                    { value: '', label: t('scopeGlobal'), icon: h('span', { className: 'tbp-dot is-global' }) },
+                    ...state.projects.map(p => ({
+                      value: p.id,
+                      label: `${p.name} (${p.key})`,
+                      icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+                    })),
+                  ],
+                  onChange: setNewLabelScope,
+                })),
+              h('div', { className: 'tbp-manage-foot-row' },
                 h('div', { className: 'tbp-swatches' },
                   LABEL_COLORS.map(c => h('button', {
                     key: c, type: 'button', className: 'tbp-swatch', style: { background: c },
@@ -1938,38 +2083,40 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'tbp-manage-row-top' },
                     h('span', { className: 'tbp-dot', style: { background: prj.color, width: 9, height: 9 } }),
                     h('span', { className: 'tbp-manage-name' }, prj.name),
-                    h(Tag, { tone: 'neutral' }, prj.key),
-                    h('span', { style: { fontSize: 11, color: 'var(--tbp-t3)', whiteSpace: 'nowrap' } }, tf('tasksCount', { n: count })),
-                    wrapTip(t('edit'), h('button', {
-                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('edit'),
-                      onClick: () => {
-                        if (editing) { setEditProjId(null); setProjDraft(null) }
-                        else {
-                          setEditProjId(prj.id)
-                          setProjDraft({ name: prj.name, key: prj.key, cwd: prj.cwd ?? '', color: prj.color })
-                          setConfirmDelProjId(null)
-                        }
-                      },
-                    }, h(IconEditOutlineRegular, { size: 13 })), 'top'),
-                    wrapTip(t('deleteProject'), h('button', {
-                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true',
-                      disabled: busy || state.projects.length <= 1, 'aria-label': t('deleteProject'),
-                      onClick: () => {
-                        if (confirming) setConfirmDelProjId(null)
-                        else {
-                          setConfirmDelProjId(prj.id)
-                          setMigrateProjId(otherProjects[0]?.id ?? '')
-                          setEditProjId(null)
-                        }
-                      },
-                    }, h(IconTrashOutlineRegular, { size: 13 })), 'top')),
+                    h('div', { className: 'tbp-manage-meta' },
+                      h(Tag, { tone: 'neutral' }, prj.key),
+                      h('span', { className: 'tbp-manage-count' }, tf('tasksCount', { n: count }))),
+                    h('div', { className: 'tbp-manage-acts' },
+                      wrapTip(t('edit'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('edit'),
+                        onClick: () => {
+                          if (editing) { setEditProjId(null); setProjDraft(null) }
+                          else {
+                            setEditProjId(prj.id)
+                            setProjDraft({ name: prj.name, key: prj.key, cwd: prj.cwd ?? '', color: prj.color })
+                            setConfirmDelProjId(null)
+                          }
+                        },
+                      }, h(IconEditOutlineRegular, { size: 13 })), 'top'),
+                      wrapTip(t('deleteProject'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true',
+                        disabled: busy || state.projects.length <= 1, 'aria-label': t('deleteProject'),
+                        onClick: () => {
+                          if (confirming) setConfirmDelProjId(null)
+                          else {
+                            setConfirmDelProjId(prj.id)
+                            setMigrateProjId(otherProjects[0]?.id ?? '')
+                            setEditProjId(null)
+                          }
+                        },
+                      }, h(IconTrashOutlineRegular, { size: 13 })), 'top'))),
                   prj.cwd && !editing ? h('span', { style: { fontSize: 11, fontFamily: 'var(--tbp-mono)', color: 'var(--tbp-t3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, prj.cwd) : null,
-                  editing ? h('div', { className: 'tbp-form', style: { paddingTop: 4 } },
-                    h('div', { className: 'tbp-form-grid' },
+                  editing ? h('div', { className: 'tbp-manage-edit' },
+                    h('div', { className: 'tbp-manage-input-row' },
                       h(Input, { value: projDraft.name, placeholder: t('projectName'), 'aria-label': t('projectName'), onChange: e => setProjDraft(d => ({ ...d, name: e.target.value })) }),
                       h(Input, { value: projDraft.key, placeholder: 'KEY', 'aria-label': t('projectKey'), onChange: e => setProjDraft(d => ({ ...d, key: e.target.value.toUpperCase() })) })),
                     h(Input, { value: projDraft.cwd, placeholder: '~/work/repo', 'aria-label': t('projectCwd'), onChange: e => setProjDraft(d => ({ ...d, cwd: e.target.value })) }),
-                    h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
+                    h('div', { className: 'tbp-manage-foot-row' },
                       h('div', { className: 'tbp-swatches' },
                         LABEL_COLORS.map(c => h('button', {
                           key: c, type: 'button', className: 'tbp-swatch', style: { background: c },
@@ -1984,8 +2131,17 @@ window.__ModuleLoader__.load({
                       h('strong', null, tf('deleteProjectConfirm', { name: prj.name })),
                       count > 0 && otherProjects.length > 0 ? h('div', { className: 'tbp-field' },
                         h('label', { style: { color: 'inherit' } }, t('migrateToProject')),
-                        h('select', { className: 'tbp-select', value: migrateProjId, onChange: e => setMigrateProjId(e.target.value) },
-                          otherProjects.map(op => h('option', { key: op.id, value: op.id }, `${op.name} (${op.key})`)))) : null),
+                        h(SelectField, {
+                          value: migrateProjId,
+                          disabled: busy,
+                          ariaLabel: t('migrateToProject'),
+                          options: otherProjects.map(op => ({
+                            value: op.id,
+                            label: `${op.name} (${op.key})`,
+                            icon: h('span', { className: 'tbp-dot', style: { background: op.color } }),
+                          })),
+                          onChange: setMigrateProjId,
+                        })) : null),
                     h('div', { style: { display: 'flex', gap: 6 } },
                       h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelProjId(null) }, t('cancel')),
                       h(Button, { size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy || (count > 0 && !migrateProjId), onClick: () => void deleteProject(prj) }, t('delete')))) : null)
@@ -2501,35 +2657,46 @@ window.__ModuleLoader__.load({
             h('div', { className: 'tbp-props' },
               h('div', { className: 'tbp-prop' },
                 h('label', { className: 'tbp-prop-label', htmlFor: 'tbp-d-stage' }, t('propStage')),
-                h('select', {
+                h(SelectField, {
                   id: 'tbp-d-stage',
-                  className: 'tbp-select',
                   value: task.statusId,
                   disabled: busy,
-                  onChange: e => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: e.target.value }),
-                }, projectStages.map(s => h('option', { key: s.id, value: s.id }, s.name)))),
+                  options: projectStages.map(s => ({
+                    value: s.id,
+                    label: s.name,
+                    icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
+                  })),
+                  onChange: val => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: val }),
+                })),
               h('div', { className: 'tbp-prop' },
                 h('label', { className: 'tbp-prop-label', htmlFor: 'tbp-d-prio' }, t('propPriority')),
-                h('select', {
+                h(SelectField, {
                   id: 'tbp-d-prio',
-                  className: 'tbp-select',
                   value: task.priority,
                   disabled: busy,
-                  onChange: e => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, priority: e.target.value }),
-                }, PRIORITY_ORDER.map(p => h('option', { key: p, value: p }, t(`prio_${p}`))))),
+                  options: PRIORITY_ORDER.map(p => ({
+                    value: p,
+                    label: t(`prio_${p}`),
+                    icon: h(PriorityIcon, { priority: p, size: 12 }),
+                  })),
+                  onChange: val => void mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, priority: val }),
+                })),
               h('div', { className: 'tbp-prop' },
                 h('label', { className: 'tbp-prop-label', htmlFor: 'tbp-d-proj' }, t('propProject')),
-                h('select', {
+                h(SelectField, {
                   id: 'tbp-d-proj',
-                  className: 'tbp-select',
                   value: pendingProjectId ?? task.projectId,
                   disabled: busy,
-                  onChange: e => {
-                    const nextPid = e.target.value
+                  options: state.projects.map(p => ({
+                    value: p.id,
+                    label: `${p.name} (${p.key})`,
+                    icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+                  })),
+                  onChange: nextPid => {
                     if (nextPid !== task.projectId) setPendingProjectId(nextPid)
                     else setPendingProjectId(null)
                   },
-                }, state.projects.map(p => h('option', { key: p.id, value: p.id }, `${p.name} (${p.key})`)))),
+                })),
               h('div', { className: 'tbp-prop' },
                 h('label', { className: 'tbp-prop-label', htmlFor: 'tbp-d-due' }, t('propDue')),
                 h('div', { className: 'tbp-due-row' },
@@ -2549,13 +2716,14 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'tbp-prop-label' }, t('propParent')),
                 h('div', { className: 'tbp-due-row' },
                   h('button', {
-                    type: 'button', className: 'tbp-btn', style: { flex: 1, justifyContent: 'space-between', overflow: 'hidden' },
+                    type: 'button', className: 'tbp-select-trigger', style: { flex: 1 },
                     disabled: busy,
                     onClick: () => onOpenParentPalette(task.id),
                   },
-                  h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                    parentTask ? `${project?.key ?? 'TASK'}-${parentTask.number} · ${parentTask.title}` : t('noParent')),
-                  h(IconChevronDownOutlineRegular, { size: 12 })),
+                  h('span', { className: 'tbp-select-val' },
+                    h('span', { className: 'tbp-select-text' },
+                      parentTask ? `${project?.key ?? 'TASK'}-${parentTask.number} · ${parentTask.title}` : t('noParent'))),
+                  h(IconChevronDownOutlineRegular, { size: 12, className: 'tbp-select-chev' })),
                   parentTask ? h(Button, { size: 'sm', variant: 'outline', onClick: () => onSelectTask(parentTask.id) }, t('openParent')) : null)),
               h('div', { className: 'tbp-prop tbp-prop-span' },
                 h('span', { className: 'tbp-prop-label' }, t('propLabels')),

@@ -258,6 +258,7 @@ window.__ModuleLoader__.load({
 .tbc-pg{font:var(--dsw-font-xxs-12,500 12px/16px inherit);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .tbc-id{flex:none;font:600 11px/1 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-tertiary)}
 .tbc-dt{width:7px;height:7px;flex:none;border-radius:50%}
+.tbc-dt.is-auto{border:1.5px solid var(--dsw-alias-label-tertiary);background:transparent}
 .tbc-row-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;flex:none}
 .tbc-pill-sel{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
 .tbc-props{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:2px 6px 4px}
@@ -267,9 +268,22 @@ window.__ModuleLoader__.load({
 .tbc-sbb{flex:1;text-align:left;color:var(--dsw-alias-label-primary);font-size:12px}
 .tbc-sbb.is-d{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}
 .tbc-quick{display:flex;flex-direction:column;gap:6px;padding:6px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
-.tbc-in{box-sizing:border-box;width:100%;min-width:0;height:30px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px}
-textarea.tbc-in{height:auto;min-height:84px;padding:8px 10px;resize:vertical;line-height:1.5}
-.tbc-g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+[role="dialog"].tbc-modal{box-sizing:border-box;width:min(500px,100%);max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px)}
+.tbc-modal *,.tbc-modal *::before,.tbc-modal *::after{box-sizing:border-box}
+.tbc-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.tbc-fl>span,.tbc-g2>span{width:100%;min-width:0}
+.tbc-in{box-sizing:border-box;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
+.tbc-in:focus{border-color:var(--dsw-alias-state-business-primary);outline:none}
+textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;line-height:20px}
+span.tbc-sel-menu{display:flex;width:100%;min-width:0}
+.tbc-sel-trigger{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:border-color .12s,background-color .12s}
+.tbc-sel-trigger[aria-expanded=true]{border-color:var(--dsw-alias-state-business-primary)}
+.tbc-sel-trigger:disabled{opacity:.5;cursor:default}
+.tbc-sel-val{display:inline-flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap}
+.tbc-sel-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbc-sel-chev{flex:none;color:var(--dsw-alias-label-tertiary);transition:transform .14s}
+.tbc-sel-trigger[aria-expanded=true] .tbc-sel-chev{transform:rotate(180deg)}
+.tbc-g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .tbc-dk{display:inline-flex;align-items:center;min-width:0;max-width:280px;overflow:hidden;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(22px + var(--dsh-content-font-delta-secondary,0px))}
 .tbc-dp{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;overflow:hidden;padding:0 7px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;line-height:inherit;white-space:nowrap;cursor:pointer}
 .tbc-di{flex:none;font-weight:500;color:var(--dsw-alias-label-secondary)}
@@ -277,8 +291,9 @@ textarea.tbc-in{height:auto;min-height:84px;padding:8px 10px;resize:vertical;lin
 .tbc-ds{flex:none}
 .tbc-dx{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
 .tbc-ac{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
-.tbc-md{gap:10px}
+.tbc-md{gap:12px}
 .tbc-fl{gap:5px;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.tbc-fl-lbl{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 .tbc-er,.tbc-mt{margin:0;font-size:12px}
 .tbc-mt{color:var(--dsw-alias-label-tertiary)}
 .tbc-set{display:flex;flex-direction:column;gap:14px;max-width:560px}
@@ -299,10 +314,11 @@ textarea.tbc-in{height:auto;min-height:84px;padding:8px 10px;resize:vertical;lin
 .tbc-hm-name{flex:none;max-width:55%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbc-hm-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
 .tbc-hm-desc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;color:var(--dsw-alias-label-tertiary)}
-@media (hover:hover){.tbc-tv-pill:hover,.tbc-ins:hover,.tbc-row-btn:hover,.tbc-pill-sel:hover,.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-@media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-in{font-size:16px;min-height:36px}}
+@media (hover:hover){.tbc-tv-pill:hover,.tbc-ins:hover,.tbc-row-btn:hover,.tbc-pill-sel:hover,.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.tbc-sel-trigger:hover:not(:disabled){border-color:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));background:var(--dsw-alias-interactive-bg-hover)}}
+@media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-in,.tbc-sel-trigger{font-size:16px;min-height:36px}}
+@media (max-width:520px){.tbc-g2{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:600px){.tbc-dk{max-width:116px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}
-.tbc-b0:focus-visible,.tbc-ins:focus-visible,.tbc-row-btn:focus-visible,.tbc-pill-sel:focus-visible,.tbc-dp:focus-visible,.tbc-dx:focus-visible,.tbc-ac:focus-visible,.tbc-in:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.tbc-b0:focus-visible,.tbc-ins:focus-visible,.tbc-row-btn:focus-visible,.tbc-pill-sel:focus-visible,.tbc-dp:focus-visible,.tbc-dx:focus-visible,.tbc-ac:focus-visible,.tbc-in:focus-visible,.tbc-sel-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 `
 
     const IconBoard = ({ size = 16 }) => h('svg', {
@@ -716,8 +732,43 @@ textarea.tbc-in{height:auto;min-height:84px;padding:8px 10px;resize:vertical;lin
           } catch { return [] }
         }
 
-        const prioOpts = tr => PRIORITIES.map(p => h('option', { key: p, value: p }, tr(`p_${p}`)))
-        const field = (lbl, child) => h('label', { className: 'tbc-c tbc-fl' }, lbl, child)
+        const field = (lbl, child, id) => h('div', { className: 'tbc-c tbc-fl' },
+          id ? h('label', { className: 'tbc-fl-lbl', htmlFor: id }, lbl) : h('span', { className: 'tbc-fl-lbl' }, lbl),
+          child)
+        function SelectField({ id, value, options, onChange, disabled = false, placeholder = '', ariaLabel, align = 'start' }) {
+          const [open, setOpen] = React.useState(false)
+          const ref = React.useRef(null)
+          const cur = value ?? ''
+          const shown = open && !disabled
+          const hit = options.find(o => (o.value ?? '') === cur) ?? null
+          return h(Menu, {
+            open: shown,
+            onClose: () => setOpen(false),
+            portal: true,
+            dense: true,
+            autoFocus: true,
+            minWidthFromAnchor: true,
+            align,
+            className: 'tbc-sel-menu',
+            selectedId: `o:${cur}`,
+            anchor: h('button', {
+              ref, id, type: 'button', className: 'tbc-sel-trigger', disabled,
+              'aria-label': ariaLabel, 'aria-haspopup': 'menu', 'aria-expanded': shown,
+              onClick: e => { e.stopPropagation(); if (!disabled) setOpen(v => !v) },
+            },
+            h('span', { className: 'tbc-sel-val' },
+              hit?.icon ?? null,
+              h('span', { className: 'tbc-sel-text' }, hit ? hit.label : placeholder)),
+            h(IconChevronDownOutlineRegular, { size: 12, className: 'tbc-sel-chev' })),
+            items: options.map(o => ({ id: `o:${o.value ?? ''}`, label: o.label, icon: o.icon, disabled: Boolean(o.disabled) })),
+            onSelect: itemId => {
+              setOpen(false)
+              ref.current?.focus({ preventScroll: true })
+              const next = itemId.startsWith('o:') ? itemId.slice(2) : itemId
+              if (next !== cur) onChange(next)
+            },
+          })
+        }
         const wrapTip = (label, child, side = 'bottom') => (Tooltip
           ? h(Tooltip, { label, side, portal: true, delayMs: 400 }, child)
           : child)
@@ -1215,8 +1266,9 @@ textarea.tbc-in{height:auto;min-height:84px;padding:8px 10px;resize:vertical;lin
           return h(Modal, {
             open: true, onClose: () => { if (!busy) onClose() },
             title: tr(allowNote ? 'modalTitle' : 'quickTitle'), closeLabel: tr('cancel'),
+            className: 'tbc-modal', contentClassName: 'tbc-modal-content',
             footer: h(React.Fragment, null,
-              h(Button, { variant: 'ghost', disabled: busy, onClick: onClose }, tr('cancel')),
+              h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, tr('cancel')),
               h(Button, { variant: 'primary', disabled: busy || loadingMsg || (mode === 'note' && !form.targetId), onClick: () => void submit() }, busy ? tr('saving') : tr(mode === 'create' ? 'create' : 'saveNote'))),
           },
           h('div', { className: 'tbc-c tbc-md', id: 'tbc-action-panel' },
@@ -1232,13 +1284,26 @@ textarea.tbc-in{height:auto;min-height:84px;padding:8px 10px;resize:vertical;lin
             }) : null,
             loadingMsg ? h('p', { className: 'tbc-mt' }, tr('loadingMsg')) : null,
             mode === 'create' ? h(React.Fragment, null,
-              field(tr('fTitle'), h(Input, { value: form.title, disabled: busy, placeholder: tr('newPh'), onChange: e => patch({ title: e.target.value }) })),
-              field(tr('fDesc'), h('textarea', { className: 'tbc-in', value: form.desc, disabled: busy, onChange: e => patch({ desc: e.target.value }) })),
+              field(tr('fTitle'), h(Input, { id: 'tbc-ta-title', value: form.title, disabled: busy, placeholder: tr('newPh'), onChange: e => patch({ title: e.target.value }) }), 'tbc-ta-title'),
+              field(tr('fDesc'), h('textarea', { id: 'tbc-ta-desc', className: 'tbc-in', value: form.desc, disabled: busy, onChange: e => patch({ desc: e.target.value }) }), 'tbc-ta-desc'),
               h('div', { className: 'tbc-g2' },
-                projects.length ? field(tr('fPrj'), h('select', { className: 'tbc-in', value: form.projectId, disabled: busy, onChange: e => patch({ projectId: e.target.value }) },
-                  cwd && !matchedProject ? h('option', { value: '' }, tr('fPrjAuto')) : null,
-                  projects.map(p => h('option', { key: p.id, value: p.id }, `${p.key} · ${p.name}`)))) : null,
-                field(tr('priority'), h('select', { className: 'tbc-in', value: form.priority, disabled: busy, onChange: e => patch({ priority: e.target.value }) }, prioOpts(tr)))),
+                projects.length ? field(tr('fPrj'), h(SelectField, {
+                  id: 'tbc-ta-prj',
+                  value: form.projectId,
+                  disabled: busy,
+                  options: [
+                    ...(cwd && !matchedProject ? [{ value: '', label: tr('fPrjAuto'), icon: h('span', { className: 'tbc-dt is-auto' }) }] : []),
+                    ...projects.map(p => ({ value: p.id, label: `${p.key} · ${p.name}`, icon: h('span', { className: 'tbc-dt', style: { background: p.color } }) })),
+                  ],
+                  onChange: val => patch({ projectId: val }),
+                }), 'tbc-ta-prj') : null,
+                field(tr('priority'), h(SelectField, {
+                  id: 'tbc-ta-prio',
+                  value: form.priority,
+                  disabled: busy,
+                  options: PRIORITIES.map(p => ({ value: p, label: tr(`p_${p}`) })),
+                  onChange: val => patch({ priority: val }),
+                }), 'tbc-ta-prio')),
               sessionId ? h('div', { className: 'tbc-c', style: { gap: 4 } },
                 Checkbox
                   ? h(Checkbox, { checked: form.bind, disabled: busy, label: tr('bindThis'), onChange: v => patch({ bind: v }) })
@@ -1246,9 +1311,14 @@ textarea.tbc-in{height:auto;min-height:84px;padding:8px 10px;resize:vertical;lin
                 activeTask && form.bind ? h('p', { className: 'tbc-mt' }, tf(tr, 'bindReplaceHint', { id: taskIdent(state, activeTask) })) : null) : null)
               : h(React.Fragment, null,
                 choices.length === 0 ? h('p', { className: 'tbc-mt' }, tr('noTasks'))
-                  : field(tr('fTask'), h('select', { className: 'tbc-in', value: form.targetId, disabled: busy, onChange: e => patch({ targetId: e.target.value }) },
-                    choices.map(tk => h('option', { key: tk.id, value: tk.id }, `${taskIdent(state, tk)} · ${tk.title}`)))),
-                field(tr('fNote'), h('textarea', { className: 'tbc-in', value: form.note, disabled: busy, onChange: e => patch({ note: e.target.value }) }))),
+                  : field(tr('fTask'), h(SelectField, {
+                    id: 'tbc-ta-task',
+                    value: form.targetId,
+                    disabled: busy,
+                    options: choices.map(tk => ({ value: tk.id, label: `${taskIdent(state, tk)} · ${tk.title}` })),
+                    onChange: val => patch({ targetId: val }),
+                  }), 'tbc-ta-task'),
+                field(tr('fNote'), h('textarea', { id: 'tbc-ta-note', className: 'tbc-in', value: form.note, disabled: busy, onChange: e => patch({ note: e.target.value }) }), 'tbc-ta-note')),
             err ? h('p', { className: 'tbc-er', role: 'alert' }, err) : null))
         }
 
