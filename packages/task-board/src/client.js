@@ -11,6 +11,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const NS = 'task-board'
     const PANEL_ID = 'task-board'
+    const CONV_SLOT = 'task-board/conversation'
     const STAGE_CATS = ['unstarted', 'started', 'completed', 'cancelled']
     const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
     const PRIO_DISPLAY = ['urgent', 'high', 'medium', 'low', 'none']
@@ -615,11 +616,12 @@ span.tbc-sel-menu{display:flex;width:100%;min-width:0}
       }
 
       async function startSession(payload) {
-        const json = await post('task-board/start-session', payload)
+        const { stayOnBoard, ...reqBody } = payload ?? {}
+        const json = await post('task-board/start-session', reqBody)
         reqSeq += 1
         applyJson(json, json?.sessionId ?? '')
         broadcast(snap.rev)
-        if (json?.sessionId) openSession(json.sessionId)
+        if (json?.sessionId && !stayOnBoard) openSession(json.sessionId)
         return json
       }
 
@@ -1551,10 +1553,61 @@ span.tbc-sel-menu{display:flex;width:100%;min-width:0}
           return h(HashMenuBody, { ...props, bus: activeBus, busRev })
         }
 
+        function EmbeddedConversation({ sessionId, view, useSession, useConversation, renderFactorySlot }) {
+          const session = useSession(v => v)
+          const conversation = useConversation(v => v)
+          const active = (conversation?.activeTargets?.size ?? 0) > 0
+            || (!session?.blank && !session?.awaitingFirstTurn)
+            || Boolean(session?.running)
+          const settling = !active && !session?.promptAttempted && session?.openState === 'loading'
+          const hero = !active && !session?.promptAttempted && session?.openState === 'open'
+          const phase = settling ? 'settling' : hero ? 'hero' : 'active'
+          React.useEffect(() => {
+            if (sessionId && view) ctx.get('uiConversation')?.binding?.(sessionId)?.activate?.(view)
+          }, [sessionId, view])
+          const views = React.useMemo(() => (p => p.renderSlot('conversation.session', view ? { view } : {})), [view])
+          return renderFactorySlot('conversation.content', {
+            variant: 'embedded',
+            phase,
+            hero,
+            onWorkspaceSelected: () => Promise.resolve(),
+          }, { slots: { views } })
+        }
+
+        const retainSession = (sessionId, signal) => {
+          const sessions = ctx.get('sessions')
+          return typeof sessions?.retain === 'function'
+            ? sessions.retain(sessionId, { source: PANEL_ID, facets: { conversation: true }, signal })
+            : null
+        }
+        const listConversationViews = () => {
+          const out = []
+          const devEnabled = ctx.get('configForms')?.developerTools?.enabled?.getSnapshot?.()
+          for (const entry of ctx.slots.entries?.('conversation.view') ?? []) {
+            const id = entry?.options?.id
+            if (!id || (id === 'trajectory' && devEnabled === false)) continue
+            const raw = typeof entry.options.label === 'function' ? entry.options.label() : entry.options.label
+            out.push({ id, label: raw || id })
+          }
+          return out
+        }
+        const subscribeConversationViews = fn => {
+          const offs = [
+            ctx.slots.subscribe?.('conversation.view', fn),
+            ctx.locale.subscribe(fn),
+            ctx.get('configForms')?.developerTools?.enabled?.subscribe?.(fn),
+          ].filter(f => typeof f === 'function')
+          return () => { for (const off of offs) off() }
+        }
+
         let PageComp = null
         let pagePromise = null
         const pageListeners = new Set()
-        const api = { ctx, store, openSession: store.openSession, styleRef, IconBoard, sessionTitleOf, listRecentSessions, formatOpError: err => formatOpError(err, t) }
+        const api = {
+          ctx, store, openSession: store.openSession, styleRef, IconBoard, sessionTitleOf, listRecentSessions,
+          formatOpError: err => formatOpError(err, t),
+          convSlot: CONV_SLOT, retainSession, listConversationViews, subscribeConversationViews,
+        }
         const initPage = mod => {
           if (!PageComp) {
             const factory = typeof mod === 'function' ? mod : (mod?.createBoardPage ?? mod?.createPage ?? mod?.default)
@@ -1700,7 +1753,13 @@ span.tbc-sel-menu{display:flex;width:100%;min-width:0}
         }
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 35, locale: NS, label: () => t('panel') }, ({ size }) => h(IconBoard, { size: size ?? 16 })))
         ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({ name: 'sidebar.panellist.trailing', id: PANEL_ID, locale: NS }, SidebarAttentionBadge))
-        ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, LazyBoardPage))
+        ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main',
+          key: PANEL_ID,
+          locale: NS,
+          children: { [CONV_SLOT]: { kind: 'single', scope: 'session' } },
+        }, LazyBoardPage))
+        ctx.slots.inject(CONV_SLOT, () => ctx.slots.register({ name: CONV_SLOT }, EmbeddedConversation))
         ctx.slots.inject('conversation.session.panel.section', function* () {
           yield ctx.slots.register({ name: 'conversation.session.panel.section', id: PANEL_ID, order: 140, locale: NS, label: () => t('panel') }, SessionPanelSection)
           yield ctx.slots.register({ name: 'conversation.session.panel.section.actions', key: PANEL_ID, locale: NS }, SessionPanelActions)

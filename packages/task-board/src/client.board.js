@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
       IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
       IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular, IconFlatListOutlineRegular,
       IconLinkOutlineRegular, IconListPenOutlineRegular, IconNewChatOutlineRegular, IconPlayOutlineRegular,
-      IconPlusOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular,
+      IconPlusOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular,
       IconSlidersTwoOutlineRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -17,12 +17,14 @@ window.__ModuleLoader__.load({
     const NS = 'task-board-page'
     const PREFS_KEY = 'dsh-task-board.prefs.v2'
 
+    const VALID_LAYOUTS = ['board', 'list', 'focus']
     const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
     const PRIORITY_ORDER = ['urgent', 'high', 'medium', 'low', 'none']
     const PRIORITY_SCORE = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
     const STAGE_COLORS = ['#6b7280', '#4f46e5', '#0891b2', '#16a34a', '#d97706', '#ea580c', '#dc2626', '#7c3aed', '#db2777']
     const LABEL_COLORS = ['#7c3aed', '#4f46e5', '#0284c7', '#059669', '#ca8a04', '#ea580c', '#dc2626', '#db2777', '#475569']
     const RUNTIME_RANK = { needs_attention: 3, running: 2, ready: 1, idle: 0 }
+    const TRIAGE_RANK = { needs_attention: 3, ready: 2, running: 1, idle: 0 }
 
     const EN = {
       boardTitle: 'Task Board',
@@ -34,6 +36,7 @@ window.__ModuleLoader__.load({
       needsAttention: 'Attention ({n})',
       layoutBoard: 'Board',
       layoutList: 'List',
+      layoutFocus: 'Focus',
       layoutLabel: 'View layout',
       groupBy: 'Group',
       group_stage: 'Stage',
@@ -249,6 +252,27 @@ window.__ModuleLoader__.load({
       settingsSaved: 'Settings updated',
       noteUpdated: 'Note updated',
       noteDeleted: 'Note deleted',
+      tabDetails: 'Details',
+      tabChat: 'Chat',
+      splitView: 'Split',
+      exitSplit: 'Exit split',
+      openFullChat: 'Open in full chat',
+      focusInPane: 'View chat',
+      loadingChat: 'Loading conversation…',
+      chatLoadFailed: 'Could not load conversation',
+      noLinkedChatTitle: 'No conversation linked yet',
+      noLinkedChatHint: 'Start a new agent chat with this task brief, or link an existing session.',
+      newLinkedChat: 'Start another chat',
+      backToQueue: 'Queue',
+      markDone: 'Mark done',
+      markedDone: 'Marked done',
+      toggleDetails: 'Details',
+      focusEmptyTitle: 'No tasks in focus queue',
+      focusEmptyHint: 'Press C to create a task, or adjust filters above.',
+      focusPickTask: 'Select a task from the queue',
+      embedUnavailable: 'Embedded conversation is unavailable in this host. Open in full chat instead.',
+      convViewLabel: 'Conversation view',
+      drawerViewLabel: 'Task view',
     }
 
     const ZH = {
@@ -261,6 +285,7 @@ window.__ModuleLoader__.load({
       needsAttention: '待关注 ({n})',
       layoutBoard: '看板',
       layoutList: '列表',
+      layoutFocus: '专注',
       layoutLabel: '视图布局',
       groupBy: '分组',
       group_stage: '阶段',
@@ -476,6 +501,27 @@ window.__ModuleLoader__.load({
       settingsSaved: '设置已更新',
       noteUpdated: '备注已更新',
       noteDeleted: '备注已删除',
+      tabDetails: '详情',
+      tabChat: '对话',
+      splitView: '并排',
+      exitSplit: '退出并排',
+      openFullChat: '在主对话中打开',
+      focusInPane: '查看对话',
+      loadingChat: '正在加载对话…',
+      chatLoadFailed: '无法加载对话',
+      noLinkedChatTitle: '尚未关联对话',
+      noLinkedChatHint: '携带当前任务简报发起新对话，或关联已有对话。',
+      newLinkedChat: '发起新对话',
+      backToQueue: '任务列表',
+      markDone: '标记完成',
+      markedDone: '已标记完成',
+      toggleDetails: '详情',
+      focusEmptyTitle: '专注队列暂无任务',
+      focusEmptyHint: '按 C 新建任务，或调整上方筛选条件。',
+      focusPickTask: '从左侧队列选择一个任务',
+      embedUnavailable: '当前宿主不支持内嵌对话，请在主对话中打开。',
+      convViewLabel: '对话视图',
+      drawerViewLabel: '任务视图',
     }
 
     const CSS = `
@@ -604,7 +650,52 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-list-title-btn{flex:1 1 auto;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:13px;font-weight:500;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-list-end{display:flex;align-items:center;gap:6px;flex:none}
 .tbp-drawer{width:clamp(370px,40vw,540px);flex:none;display:flex;flex-direction:column;border-left:.5px solid var(--tbp-b2);background:var(--dsw-alias-bg-base);overflow:hidden;z-index:20}
+.tbp-drawer.is-chat{width:clamp(420px,46vw,680px)}
+.tbp-drawer.is-split{width:clamp(680px,58vw,960px)}
 .tbp-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:.5px solid var(--tbp-b1);flex:none}
+.tbp-drawer-head-end{display:flex;align-items:center;gap:6px;flex:none}
+.tbp-tab-lbl{display:inline-flex;align-items:center;gap:5px}
+.tbp-tab-cnt{font-size:10.5px;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
+.tbp-drawer-split{flex:1;min-height:0;display:flex;overflow:hidden}
+.tbp-drawer-split-details{width:340px;flex:0 0 340px;min-height:0;overflow-y:auto;scrollbar-gutter:stable;border-right:.5px solid var(--tbp-b1);padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px}
+.tbp-drawer-split-chat{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.tbp-embed{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--dsw-alias-bg-base)}
+.tbp-embed-bar{flex:none;display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 10px;border-bottom:.5px solid var(--tbp-b1);background:var(--tbp-col-bg)}
+.tbp-embed-sessions{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:4px;overflow-x:auto;scrollbar-width:none}
+.tbp-embed-sessions::-webkit-scrollbar{display:none}
+.tbp-embed-tab{display:inline-flex;align-items:center;gap:5px;flex:none;max-width:190px;min-width:0;height:26px;padding:0 9px;border:.5px solid var(--tbp-b1);border-radius:999px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;overflow:hidden;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-embed-tab[aria-selected=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1);font-weight:500}
+.tbp-embed-tab-txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-embed-single{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;font-weight:500;color:var(--tbp-t1)}
+.tbp-embed-tools{display:inline-flex;align-items:center;gap:6px;flex:none;margin-left:auto}
+.tbp-embed-body{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;position:relative}
+.tbp-embed-body>*{flex:1;min-height:0}
+.tbp-embed-empty{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:32px 24px;text-align:center;color:var(--tbp-t2)}
+.tbp-embed-empty p{margin:0;max-width:340px;font-size:12.5px;color:var(--tbp-t3)}
+.tbp-embed-empty-acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px}
+.tbp-embed-status{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:28px 20px;text-align:center;color:var(--tbp-t3);font-size:12.5px}
+.tbp-sess-row.is-active{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 6%,var(--tbp-card))}
+.tbp-sess-focus-btn{flex:1;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:12px;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-sess-focus-btn[data-mono=true]{font-family:var(--tbp-mono);font-size:11.5px;color:var(--tbp-t2)}
+.tbp-main.is-focus{overflow:hidden;display:flex;flex-direction:column}
+.tbp-focus{flex:1;min-height:0;display:flex;overflow:hidden}
+.tbp-focus-rail{width:clamp(260px,26vw,340px);flex:0 0 clamp(260px,26vw,340px);min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border-right:.5px solid var(--tbp-b1);background:var(--tbp-col-bg);padding:8px;display:flex;flex-direction:column;gap:6px}
+.tbp-focus-item{display:flex;flex-direction:column;gap:4px;width:100%;padding:9px 10px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-card);color:var(--tbp-t1);font:inherit;text-align:left;cursor:pointer;transition:border-color .12s,background-color .12s,box-shadow .12s}
+.tbp-focus-item.is-selected{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 7%,var(--tbp-card))}
+.tbp-focus-item.is-focused{box-shadow:0 0 0 1px var(--tbp-ac)}
+.tbp-focus-item-top{display:flex;align-items:center;gap:5px;min-width:0}
+.tbp-focus-item-top-end{display:inline-flex;align-items:center;gap:4px;margin-left:auto;flex:none}
+.tbp-focus-item-title{font-size:12.5px;line-height:17px;font-weight:500;color:var(--tbp-t1);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tbp-focus-item-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:11px;line-height:15px;color:var(--tbp-t3)}
+.tbp-focus-work{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--dsw-alias-bg-base)}
+.tbp-focus-bar{flex:none;display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 12px;border-bottom:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base)}
+.tbp-focus-back{display:none}
+.tbp-focus-head-info{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:7px;overflow:hidden}
+.tbp-focus-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;font-weight:600;color:var(--tbp-t1)}
+.tbp-focus-acts{display:flex;align-items:center;gap:5px;flex:none;flex-wrap:wrap}
+.tbp-focus-main{flex:1;min-height:0;display:flex;overflow:hidden}
+.tbp-focus-details-side{width:340px;flex:0 0 340px;min-height:0;overflow-y:auto;scrollbar-gutter:stable;border-left:.5px solid var(--tbp-b1);padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px;background:var(--dsw-alias-bg-base)}
+.tbp-focus-details-full{flex:1;min-width:0;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px;background:var(--dsw-alias-bg-base)}
 .tbp-crumb{display:flex;align-items:center;gap:5px;min-width:0;font-size:12px;color:var(--tbp-t3);overflow:hidden;white-space:nowrap}
 .tbp-crumb-btn{padding:0;border:0;background:none;color:var(--tbp-t2);font:inherit;cursor:pointer;max-width:130px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-drawer-body{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px}
@@ -682,11 +773,12 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--tbp-t3)}
 .tbp-empty-state p{margin:0}
 .tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,black);--dsw-alias-label-primary-foreground:#fff;color:#fff}
-@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv)}.tbp-card:hover{border-color:var(--tbp-b3)}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat{opacity:1}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover{border-color:var(--tbp-b1)}}
+@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover{background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv)}.tbp-card:hover,.tbp-focus-item:hover{border-color:var(--tbp-b3)}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat{opacity:1}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover{border-color:var(--tbp-b1)}}
+@media (max-width:768px){.tbp-focus-rail{width:100%;flex:1 1 auto;border-right:0}.tbp-focus.is-mobile-work .tbp-focus-rail{display:none}.tbp-focus.is-mobile-queue .tbp-focus-work{display:none}.tbp-focus-back{display:inline-flex}.tbp-focus-bar{flex-wrap:wrap;gap:6px}}
 @media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input{min-height:36px;font-size:16px}}
 @media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:600px){.tbp-top{padding:8px 10px}.tbp-search-wrap{max-width:none;flex:1 1 100%}.tbp-controls{margin-left:0;width:100%}.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-drawer{position:fixed;inset:0;width:100%;border-left:0;z-index:65}.tbp-drawer-head{padding-top:calc(10px + var(--dsh-frame-top-clearance,0px))}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
-@container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-kbd{display:none}}
+@media (max-width:600px){.tbp-top{padding:8px 10px}.tbp-search-wrap{max-width:none;flex:1 1 100%}.tbp-controls{margin-left:0;width:100%}.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:fixed;inset:0;width:100%;border-left:0;z-index:65}.tbp-drawer-head{padding-top:calc(10px + var(--dsh-frame-top-clearance,0px))}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
+@container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-kbd{display:none}}
 @media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}
 `
 
@@ -782,6 +874,35 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
     h('rect', { x: 6.35, y: 2.5, width: 3.3, height: 8, rx: 0.8 }),
     h('rect', { x: 10.7, y: 2.5, width: 3.3, height: 9.5, rx: 0.8 }))
 
+    const IconSplit = ({ size = 14 }) => h('svg', {
+      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+      strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    },
+    h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 1.6 }),
+    h('line', { x1: 7, y1: 2.5, x2: 7, y2: 13.5 }))
+
+    const IconCheck = ({ size = 13 }) => h('svg', {
+      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+      strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    },
+    h('path', { d: 'M3.5 8.5 6.5 11.5 12.5 5' }))
+
+    function useMediaQuery(query, fallback = false) {
+      const [matches, setMatches] = React.useState(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return fallback
+        try { return Boolean(window.matchMedia(query).matches) } catch { return fallback }
+      })
+      React.useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
+        const mq = window.matchMedia(query)
+        const onChange = e => setMatches(Boolean(e.matches))
+        setMatches(Boolean(mq.matches))
+        mq.addEventListener?.('change', onChange)
+        return () => mq.removeEventListener?.('change', onChange)
+      }, [query])
+      return matches
+    }
+
     function StageIcon({ category, color, size = 14 }) {
       const c = color || 'var(--dsw-alias-label-tertiary)'
       if (category === 'completed') {
@@ -827,7 +948,10 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
     }
 
     function createBoardPage(api) {
-      const { ctx, store, openSession, styleRef, IconBoard, sessionTitleOf: hostSessionTitle, listRecentSessions, formatOpError } = api
+      const {
+        ctx, store, openSession, styleRef, IconBoard, sessionTitleOf: hostSessionTitle, listRecentSessions, formatOpError,
+        convSlot, retainSession, listConversationViews, subscribeConversationViews,
+      } = api
       const disposeEn = ctx.locale.register(NS, 'en', EN)
       const disposeZh = ctx.locale.register(NS, 'zh', ZH)
 
@@ -993,6 +1117,23 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         })
       }
 
+      function useConversationViews() {
+        const cacheRef = React.useRef([])
+        const sub = React.useCallback(fn => (typeof subscribeConversationViews === 'function' ? subscribeConversationViews(fn) : () => {}), [])
+        const getSnap = React.useCallback(() => {
+          const next = typeof listConversationViews === 'function' ? listConversationViews() : []
+          const prev = cacheRef.current
+          if (prev.length === next.length && prev.every((v, i) => v.id === next[i].id && v.label === next[i].label)) {
+            return prev
+          }
+          cacheRef.current = next
+          return next
+        }, [])
+        return React.useSyncExternalStore(sub, getSnap)
+      }
+
+      const dotStateOf = st => (st === 'needs_attention' ? 'warning' : st === 'running' ? 'ongoing' : st === 'ready' ? 'done' : 'idle')
+
       function RuntimeBadge({ rt }) {
         if (!rt || rt.state === 'idle') return null
         const dotState = rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'ongoing' : 'done'
@@ -1028,7 +1169,6 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         onChangePriority,
         onMoveOrder,
         onQuickChat,
-        onOpenSession,
         onDragStart,
         onDragOver,
         onDragLeave,
@@ -1094,7 +1234,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
               type: 'button',
               className: 'tbp-inline-trigger tbp-quick-chat',
               'aria-label': hasSessions ? t('openChat') : t('startChat'),
-              onClick: e => { e.stopPropagation(); onQuickChat(task) },
+              onClick: e => { e.stopPropagation(); onQuickChat(task, e) },
             }, h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 })), 'top'),
             h(PortalMenu, {
               align: 'end',
@@ -1150,14 +1290,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             className: 'tbp-meta-btn',
             onClick: e => {
               e.stopPropagation()
-              onOpenSession(task.primarySessionId ?? task.sessionIds[0])
+              onQuickChat(task, e)
             },
           }, h(IconNewChatOutlineRegular, { size: 11 }),
           task.sessionIds.length === 1 ? t('chatCountOne') : tf('chatCountMany', { n: task.sessionIds.length })), 'top') : null) : null,
         dropMode === 'nest' ? h('span', { className: 'tbp-nest-chip' }, t('nestAsSubtask')) : null)
       })
 
-      function StartChatModal({ task, state, capabilities, onClose, onStarted, showToast }) {
+      function StartChatModal({ task, state, capabilities, stayOnBoard = false, onClose, onStarted, showToast }) {
         const proj = state.projects.find(p => p.id === task.projectId)
         const identifier = `${proj?.key ?? 'TASK'}-${task.number}`
         const [mode, setMode] = React.useState('brief')
@@ -1180,6 +1320,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
               ...(mode === 'brief' && prompt.trim() ? { prompt: prompt.trim() } : {}),
               useWorktree: Boolean(capabilities?.worktrees && useWorktree),
               ...(useWorktree && branchName.trim() ? { branchName: branchName.trim() } : {}),
+              ...(stayOnBoard ? { stayOnBoard: true } : {}),
             })
             if (res && res.ok === false) {
               setError(formatOpError ? formatOpError(res) : (res.message || t('opFailed')))
@@ -2336,17 +2477,228 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             item.tail ?? null)))))
       }
 
-      function TaskDetailDrawer({
+      function EmbeddedSessionPane({
+        task,
+        sessionId,
+        onSelectSessionId,
+        runtime,
+        SessionProvider,
+        renderSlot,
+        onOpenSession,
+        onOpenStartChat,
+        onLinkSession,
+        busy = false,
+      }) {
+        const canEmbed = Boolean(SessionProvider && typeof renderSlot === 'function' && typeof retainSession === 'function' && convSlot)
+        const sessionIds = task?.sessionIds ?? []
+        const activeSessionId = sessionId && sessionIds.includes(sessionId)
+          ? sessionId
+          : (task?.primarySessionId && sessionIds.includes(task.primarySessionId) ? task.primarySessionId : (sessionIds[0] ?? null))
+
+        const views = useConversationViews()
+        const [activeView, setActiveView] = React.useState('chat')
+        const [retention, setRetention] = React.useState({ status: 'idle' })
+        const [retryNonce, setRetryNonce] = React.useState(0)
+        const [linkOpen, setLinkOpen] = React.useState(false)
+
+        const defaultView = views.some(v => v.id === 'chat') ? 'chat' : (views[0]?.id ?? 'chat')
+        const effectiveView = views.length === 0
+          ? 'chat'
+          : (views.some(v => v.id === activeView) ? activeView : defaultView)
+
+        React.useEffect(() => {
+          if (views.length > 0 && !views.some(v => v.id === activeView)) {
+            setActiveView(defaultView)
+          }
+        }, [views, activeView, defaultView])
+
+        React.useEffect(() => {
+          if (!activeSessionId || !canEmbed) {
+            setRetention({ status: 'idle' })
+            return undefined
+          }
+          let alive = true
+          const controller = new AbortController()
+          let acquired = null
+          setRetention({ status: 'loading', sessionId: activeSessionId })
+          try {
+            acquired = retainSession(activeSessionId, controller.signal)
+          } catch (err) {
+            if (alive) setRetention({ status: 'error', sessionId: activeSessionId, message: err instanceof Error ? err.message : String(err) })
+            return undefined
+          }
+          if (!acquired) {
+            setRetention({ status: 'error', sessionId: activeSessionId, message: t('chatLoadFailed') })
+            return undefined
+          }
+          const readyPromise = acquired.ready && typeof acquired.ready.then === 'function'
+            ? acquired.ready
+            : Promise.resolve(acquired.binding)
+          readyPromise.then(
+            () => {
+              if (!alive) return
+              setRetention({ status: 'ready', sessionId: activeSessionId, reference: acquired })
+            },
+            err => {
+              if (!alive || controller.signal.aborted) return
+              setRetention({ status: 'error', sessionId: activeSessionId, message: err instanceof Error ? err.message : String(err) })
+            },
+          )
+          return () => {
+            alive = false
+            controller.abort()
+            try { acquired?.release?.() } catch {}
+          }
+        }, [activeSessionId, retryNonce, canEmbed])
+
+        const activeRt = activeSessionId ? runtime?.[activeSessionId] : null
+        const activeRtState = activeRt?.state ?? 'idle'
+        const activeRtReason = activeRt?.reason ?? ''
+
+        React.useEffect(() => {
+          if (retention.status !== 'ready' || !activeSessionId || retention.sessionId !== activeSessionId) return
+          if (typeof document !== 'undefined' && document.hidden) return
+          if (activeRtState === 'ready' || (activeRtState === 'needs_attention' && activeRtReason === 'error')) {
+            void store.ackRuntime?.(activeSessionId)
+          }
+        }, [retention.status, retention.sessionId, activeSessionId, activeRtState, activeRtReason])
+
+        const recentSessions = linkOpen && typeof listRecentSessions === 'function'
+          ? listRecentSessions().filter(s => !sessionIds.includes(s.id))
+          : []
+
+        if (sessionIds.length === 0) {
+          return h('div', { className: 'tbp-embed' },
+            h('div', { className: 'tbp-embed-empty' },
+              h(IconNewChatOutlineRegular, { size: 24 }),
+              h('strong', { style: { fontSize: 13.5, color: 'var(--tbp-t1)' } }, t('noLinkedChatTitle')),
+              h('p', null, t('noLinkedChatHint')),
+              h('div', { className: 'tbp-embed-empty-acts' },
+                h(Button, {
+                  size: 'sm',
+                  variant: 'primary',
+                  disabled: busy,
+                  icon: h(IconPlayOutlineRegular, { size: 13 }),
+                  onClick: () => onOpenStartChat(task),
+                }, t('startChatBrief')),
+                h(Menu, {
+                  open: linkOpen,
+                  onClose: () => setLinkOpen(false),
+                  portal: true,
+                  dense: true,
+                  align: 'start',
+                  anchor: h(Button, {
+                    size: 'sm',
+                    variant: 'outline',
+                    disabled: busy,
+                    icon: h(IconLinkOutlineRegular, { size: 13 }),
+                    onClick: () => setLinkOpen(v => !v),
+                  }, t('linkExistingChat')),
+                  items: recentSessions.length > 0
+                    ? recentSessions.slice(0, 20).map(s => ({ id: s.id, label: s.title || s.id }))
+                    : [{ id: '__empty__', label: t('noAvailableChats'), disabled: true }],
+                  onSelect: id => {
+                    setLinkOpen(false)
+                    if (id !== '__empty__') void onLinkSession?.(task, id)
+                  },
+                }))))
+        }
+
+        const singleTitle = activeSessionId ? (sessionTitleOf(activeSessionId) || activeSessionId.slice(0, 12)) : ''
+
+        return h('div', { className: 'tbp-embed' },
+          h('div', { className: 'tbp-embed-bar' },
+            h('div', {
+              className: 'tbp-embed-sessions',
+              role: sessionIds.length > 1 ? 'tablist' : undefined,
+              'aria-label': sessionIds.length > 1 ? t('sectionChats') : undefined,
+            },
+            sessionIds.length > 1
+              ? sessionIds.map(sid => {
+                const rt = runtime?.[sid] ?? { state: 'idle' }
+                const sTitle = sessionTitleOf(sid)
+                const label = sTitle || sid.slice(0, 8)
+                const selected = sid === activeSessionId
+                return h('button', {
+                  key: sid,
+                  type: 'button',
+                  role: 'tab',
+                  className: 'tbp-embed-tab',
+                  'aria-selected': selected,
+                  title: sTitle || sid,
+                  onClick: () => onSelectSessionId?.(sid),
+                },
+                h(StateDot, { state: dotStateOf(rt.state), size: rt.state === 'running' ? 10 : 7 }),
+                h('span', { className: 'tbp-embed-tab-txt' }, label))
+              })
+              : h('div', { className: 'tbp-embed-single', title: sessionTitleOf(activeSessionId) || activeSessionId || '' },
+                h(StateDot, { state: dotStateOf(activeRtState), size: activeRtState === 'running' ? 11 : 7 }),
+                h('span', { className: 'tbp-embed-tab-txt' }, singleTitle)),
+            wrapTip(t('newLinkedChat'), h('button', {
+              type: 'button',
+              className: 'tbp-btn',
+              'data-ghost': 'true',
+              disabled: busy,
+              'aria-label': t('newLinkedChat'),
+              onClick: () => onOpenStartChat(task),
+            }, h(IconPlusOutlineRegular, { size: 13 })))),
+            h('div', { className: 'tbp-embed-tools' },
+              canEmbed && views.length > 1 && SegmentedTabs ? h(SegmentedTabs, {
+                size: 'sm',
+                label: t('convViewLabel'),
+                value: effectiveView,
+                items: views.map(v => ({
+                  id: `tbp-cv-${v.id}`,
+                  panelId: 'tbp-embed-body',
+                  value: v.id,
+                  label: v.label,
+                })),
+                onChange: setActiveView,
+              }) : null,
+              activeSessionId ? wrapTip(t('openFullChat'), h('button', {
+                type: 'button',
+                className: 'tbp-btn',
+                'data-ghost': 'true',
+                'aria-label': t('openFullChat'),
+                onClick: () => onOpenSession(activeSessionId),
+              }, h(IconRightUpOutlineRegular, { size: 14 }))) : null)),
+          h('div', { id: 'tbp-embed-body', className: 'tbp-embed-body' },
+            !canEmbed
+              ? h('div', { className: 'tbp-embed-status' },
+                h('span', null, t('embedUnavailable')),
+                activeSessionId ? h(Button, { size: 'sm', variant: 'outline', onClick: () => onOpenSession(activeSessionId) }, t('openFullChat')) : null)
+              : retention.status === 'error'
+                ? h('div', { className: 'tbp-embed-status' },
+                  h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert', style: { maxWidth: 420 } },
+                    h(IconWarningTriangleOutlineRegular, { size: 15 }),
+                    h('span', { style: { flex: 1, textAlign: 'left' } }, retention.message || t('chatLoadFailed'))),
+                  h('div', { style: { display: 'flex', gap: 8 } },
+                    h(Button, { size: 'sm', variant: 'outline', onClick: () => setRetryNonce(n => n + 1) }, t('retry')),
+                    activeSessionId ? h(Button, { size: 'sm', variant: 'primary', onClick: () => onOpenSession(activeSessionId) }, t('openFullChat')) : null))
+                : retention.status === 'ready' && retention.sessionId === activeSessionId
+                  ? h(SessionProvider, { key: retention.sessionId, session: retention.reference },
+                    renderSlot(convSlot, { view: effectiveView }))
+                  : h('div', { className: 'tbp-embed-status' }, h('span', null, t('loadingChat')))))
+      }
+
+      function TaskDetailsBody({
         task,
         state,
         runtime,
         tasksById,
-        onClose,
+        canEmbedChat = false,
+        activeSessionId = null,
+        onSelectSessionId,
+        onFocusEmbeddedSession,
         onSelectTask,
         onOpenStartChat,
         onOpenParentPalette,
         onOpenSession,
+        confirmDelete = false,
+        onCancelDelete,
+        onDeleted,
         showToast,
+        className = 'tbp-drawer-body',
       }) {
         const project = state.projects.find(p => p.id === task.projectId) ?? state.projects[0]
         const identifier = `${project?.key ?? 'TASK'}-${task.number}`
@@ -2368,7 +2720,6 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         const [editingDesc, setEditingDesc] = React.useState(!task.description)
         const [conflict, setConflict] = React.useState(false)
         const [externalNotice, setExternalNotice] = React.useState(false)
-        const [confirmDelete, setConfirmDelete] = React.useState(false)
         const [cascadeDelete, setCascadeDelete] = React.useState(false)
         const [pendingProjectId, setPendingProjectId] = React.useState(null)
         const [newLabelText, setNewLabelText] = React.useState('')
@@ -2401,7 +2752,6 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             setEditingDesc(!task.description)
             setConflict(false)
             setExternalNotice(false)
-            setConfirmDelete(false)
             setCascadeDelete(false)
             setPendingProjectId(null)
             setNewLabelText('')
@@ -2482,21 +2832,11 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           setExternalNotice(false)
         }
 
-        const copyIdentifier = async () => {
-          try {
-            if (typeof writeClipboard === 'function') await writeClipboard(identifier)
-            else await navigator.clipboard.writeText(identifier)
-            showToast(tf('copiedId', { id: identifier }))
-          } catch {
-            showToast(t('opFailed'), 'error')
-          }
-        }
-
         const handleDelete = async () => {
           const ok = await mutate({ action: 'delete_task', taskId: task.id, expectedVersion: task.version, cascade: cascadeDelete })
           if (ok) {
             showToast(t('taskDeleted'))
-            onClose()
+            onDeleted?.()
           }
         }
 
@@ -2560,46 +2900,18 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         const descDirty = desc !== task.description
         const pendingProject = pendingProjectId ? state.projects.find(p => p.id === pendingProjectId) : null
 
-        return h('aside', { className: 'tbp-drawer', 'aria-label': identifier },
-          h('div', { className: 'tbp-drawer-head' },
-            h('div', { className: 'tbp-crumb' },
-              project ? h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 5, flex: 'none' } },
-                h('span', { className: 'tbp-dot', style: { background: project.color } }),
-                project.name) : null,
-              h('span', { 'aria-hidden': true }, '›'),
-              parentTask ? h(React.Fragment, null,
-                h('button', {
-                  type: 'button',
-                  className: 'tbp-crumb-btn',
-                  onClick: () => onSelectTask(parentTask.id),
-                }, parentTask.title),
-                h('span', { 'aria-hidden': true }, '›')) : null,
-              h('span', { style: { fontFamily: 'var(--tbp-mono)', color: 'var(--tbp-t1)', fontWeight: 500 } }, identifier)),
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 4, flex: 'none' } },
-              wrapTip(t('copyId'), h('button', {
-                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('copyId'),
-                onClick: () => void copyIdentifier(),
-              }, h(IconCopyOutlineRegular, { size: 14 }))),
-              wrapTip(t('deleteTask'), h('button', {
-                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('deleteTask'),
-                onClick: () => setConfirmDelete(v => !v),
-              }, h(IconTrashOutlineRegular, { size: 14 }))),
-              wrapTip(t('close'), h('button', {
-                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('close'),
-                onClick: onClose,
-              }, h(IconCloseOutlineRegular, { size: 14 }))))),
-          h('div', { className: 'tbp-drawer-body' },
-            confirmDelete ? h('div', { className: 'tbp-confirm-bar', role: 'alert' },
-              h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: 1 } },
-                h('strong', null, tf('deleteTaskConfirm', { id: identifier })),
-                subtasks.length > 0 ? h(React.Fragment, null,
-                  h('span', { style: { fontSize: 11 } }, t('deleteTaskSubtasksHint')),
-                  Checkbox
-                    ? h(Checkbox, { checked: cascadeDelete, onChange: setCascadeDelete, label: tf('deleteTaskCascade', { n: subtasks.length }) })
-                    : null) : null),
-              h('div', { style: { display: 'flex', gap: 6 } },
-                h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelete(false) }, t('cancel')),
-                h(Button, { size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy, onClick: () => void handleDelete() }, t('delete')))) : null,
+        return h('div', { className },
+          confirmDelete ? h('div', { className: 'tbp-confirm-bar', role: 'alert' },
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: 1 } },
+              h('strong', null, tf('deleteTaskConfirm', { id: identifier })),
+              subtasks.length > 0 ? h(React.Fragment, null,
+                h('span', { style: { fontSize: 11 } }, t('deleteTaskSubtasksHint')),
+                Checkbox
+                  ? h(Checkbox, { checked: cascadeDelete, onChange: setCascadeDelete, label: tf('deleteTaskCascade', { n: subtasks.length }) })
+                  : null) : null),
+            h('div', { style: { display: 'flex', gap: 6 } },
+              h(Button, { size: 'sm', variant: 'outline', onClick: () => onCancelDelete?.() }, t('cancel')),
+              h(Button, { size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy, onClick: () => void handleDelete() }, t('delete')))) : null,
             (conflict || externalNotice) ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
               h(IconWarningTriangleOutlineRegular, { size: 15 }),
               h('span', { style: { flex: 1 } }, t(conflict ? 'conflictBanner' : 'draftNotice')),
@@ -2775,7 +3087,9 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                   onSelect: id => {
                     setLinkChatOpen(false)
                     if (id !== '__empty__') {
-                      void mutate({ action: 'link_session', taskId: task.id, sessionId: id, setActive: true }, t('sessionLinked'))
+                      void mutate({ action: 'link_session', taskId: task.id, sessionId: id, setActive: true }, t('sessionLinked')).then(ok => {
+                        if (ok) onSelectSessionId?.(id)
+                      })
                     }
                   },
                 })),
@@ -2784,13 +3098,22 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                 : h('div', { className: 'tbp-sess-list' },
                   task.sessionIds.map(sid => {
                     const rt = runtime?.[sid] ?? { state: 'idle' }
-                    const dotState = rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'ongoing' : rt.state === 'ready' ? 'done' : 'idle'
+                    const dotState = dotStateOf(rt.state)
                     const rtLabel = rt.state === 'needs_attention' && rt.reason ? t(`reason_${rt.reason}`) : t(`rt_${rt.state}`)
                     const sTitle = sessionTitleOf(sid)
                     const isPrimary = sid === task.primarySessionId
-                    return h('div', { key: sid, className: 'tbp-sess-row' },
+                    const isActive = canEmbedChat && sid === activeSessionId
+                    return h('div', { key: sid, className: `tbp-sess-row${isActive ? ' is-active' : ''}` },
                       h(StateDot, { state: dotState, size: rt.state === 'running' ? 12 : 8 }),
-                      h('span', { className: 'tbp-sess-id', 'data-mono': sTitle ? undefined : 'true', title: sTitle || sid }, sTitle ?? sid),
+                      canEmbedChat && onFocusEmbeddedSession
+                        ? h('button', {
+                          type: 'button',
+                          className: 'tbp-sess-focus-btn',
+                          'data-mono': sTitle ? undefined : 'true',
+                          title: sTitle || sid,
+                          onClick: () => onFocusEmbeddedSession(sid),
+                        }, sTitle ?? sid)
+                        : h('span', { className: 'tbp-sess-id', 'data-mono': sTitle ? undefined : 'true', title: sTitle || sid }, sTitle ?? sid),
                       h(Tag, {
                         tone: rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'info' : rt.state === 'ready' ? 'success' : 'neutral',
                       }, rtLabel),
@@ -2800,7 +3123,12 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                             size: 'sm', variant: 'ghost', disabled: busy,
                             onClick: () => void mutate({ action: 'link_session', taskId: task.id, sessionId: sid, makePrimary: true, setActive: false }),
                           }, t('setPrimary')) : null),
-                      h(Button, { size: 'sm', variant: 'outline', onClick: () => onOpenSession(sid) }, t('open')),
+                      canEmbedChat
+                        ? wrapTip(t('openFullChat'), h('button', {
+                          type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('openFullChat'),
+                          onClick: () => onOpenSession(sid),
+                        }, h(IconRightUpOutlineRegular, { size: 13 })), 'top')
+                        : h(Button, { size: 'sm', variant: 'outline', onClick: () => onOpenSession(sid) }, t('open')),
                       wrapTip(t('unlink'), h('button', {
                         type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('unlink'),
                         onClick: () => void mutate({ action: 'unlink_session', taskId: task.id, sessionId: sid }, t('sessionUnlinked')),
@@ -2904,10 +3232,387 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                   onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void addNote() } },
                 }),
                 h('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
-                  h(Button, { size: 'sm', variant: 'outline', disabled: busy || !noteText.trim(), onClick: () => void addNote() }, t('addNote')))))))
+                  h(Button, { size: 'sm', variant: 'outline', disabled: busy || !noteText.trim(), onClick: () => void addNote() }, t('addNote'))))))
       }
 
-      function BoardPage() {
+      function TaskDetailDrawer({
+        task,
+        state,
+        runtime,
+        tasksById,
+        drawerMode,
+        onChangeDrawerMode,
+        activeSessionId,
+        onSelectSessionId,
+        canEmbedChat,
+        SessionProvider,
+        renderSlot,
+        onClose,
+        onSelectTask,
+        onOpenStartChat,
+        onLinkSession,
+        onOpenParentPalette,
+        onOpenSession,
+        showToast,
+      }) {
+        const project = state.projects.find(p => p.id === task.projectId) ?? state.projects[0]
+        const identifier = `${project?.key ?? 'TASK'}-${task.number}`
+        const parentTask = task.parentTaskId ? tasksById.get(task.parentTaskId) ?? null : null
+        const [confirmDelete, setConfirmDelete] = React.useState(false)
+        const isWide = useMediaQuery('(min-width: 1240px)', false)
+
+        React.useEffect(() => {
+          setConfirmDelete(false)
+        }, [task.id])
+
+        const effectiveMode = !canEmbedChat
+          ? 'details'
+          : (drawerMode === 'split' && !isWide ? (task.sessionIds.length > 0 ? 'chat' : 'details') : drawerMode)
+
+        const taskRt = getTaskRuntime(task, runtime)
+        const chatTabLabel = task.sessionIds.length > 0
+          ? h('span', { className: 'tbp-tab-lbl' },
+            taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? 10 : 7 }) : null,
+            t('tabChat'),
+            h('span', { className: 'tbp-tab-cnt' }, task.sessionIds.length))
+          : t('tabChat')
+
+        const copyIdentifier = async () => {
+          try {
+            if (typeof writeClipboard === 'function') await writeClipboard(identifier)
+            else await navigator.clipboard.writeText(identifier)
+            showToast(tf('copiedId', { id: identifier }))
+          } catch {
+            showToast(t('opFailed'), 'error')
+          }
+        }
+
+        const focusSessionInDrawer = sid => {
+          onSelectSessionId?.(sid)
+          if (effectiveMode !== 'split') onChangeDrawerMode?.('chat')
+        }
+
+        const drawerCls = `tbp-drawer${effectiveMode === 'split' ? ' is-split' : effectiveMode === 'chat' ? ' is-chat' : ''}`
+
+        return h('aside', { className: drawerCls, 'aria-label': identifier },
+          h('div', { className: 'tbp-drawer-head' },
+            h('div', { className: 'tbp-crumb' },
+              project ? h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 5, flex: 'none' } },
+                h('span', { className: 'tbp-dot', style: { background: project.color } }),
+                project.name) : null,
+              h('span', { 'aria-hidden': true }, '›'),
+              parentTask ? h(React.Fragment, null,
+                h('button', {
+                  type: 'button',
+                  className: 'tbp-crumb-btn',
+                  onClick: () => onSelectTask(parentTask.id),
+                }, parentTask.title),
+                h('span', { 'aria-hidden': true }, '›')) : null,
+              h('span', { style: { fontFamily: 'var(--tbp-mono)', color: 'var(--tbp-t1)', fontWeight: 500 } }, identifier)),
+            h('div', { className: 'tbp-drawer-head-end' },
+              canEmbedChat && SegmentedTabs ? h(SegmentedTabs, {
+                size: 'sm',
+                label: t('drawerViewLabel'),
+                value: effectiveMode === 'split' ? 'chat' : effectiveMode,
+                items: [
+                  { id: 'tbp-dw-details', panelId: 'tbp-drawer-panel', value: 'details', label: t('tabDetails') },
+                  { id: 'tbp-dw-chat', panelId: 'tbp-drawer-panel', value: 'chat', label: chatTabLabel },
+                ],
+                onChange: next => onChangeDrawerMode?.(next),
+              }) : null,
+              canEmbedChat && isWide ? wrapTip(t(effectiveMode === 'split' ? 'exitSplit' : 'splitView'), h('button', {
+                type: 'button',
+                className: 'tbp-btn',
+                'data-ghost': 'true',
+                'aria-label': t(effectiveMode === 'split' ? 'exitSplit' : 'splitView'),
+                'aria-pressed': effectiveMode === 'split',
+                onClick: () => onChangeDrawerMode?.(effectiveMode === 'split' ? 'chat' : 'split'),
+              }, h(IconSplit, { size: 14 }))) : null,
+              wrapTip(t('copyId'), h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('copyId'),
+                onClick: () => void copyIdentifier(),
+              }, h(IconCopyOutlineRegular, { size: 14 }))),
+              wrapTip(t('deleteTask'), h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('deleteTask'),
+                onClick: () => {
+                  if (effectiveMode === 'chat') onChangeDrawerMode?.('details')
+                  setConfirmDelete(v => !v)
+                },
+              }, h(IconTrashOutlineRegular, { size: 14 }))),
+              wrapTip(t('close'), h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('close'),
+                onClick: onClose,
+              }, h(IconCloseOutlineRegular, { size: 14 }))))),
+          effectiveMode === 'split'
+            ? h('div', { id: 'tbp-drawer-panel', className: 'tbp-drawer-split' },
+              h(TaskDetailsBody, {
+                task,
+                state,
+                runtime,
+                tasksById,
+                canEmbedChat,
+                activeSessionId,
+                onSelectSessionId,
+                onFocusEmbeddedSession: focusSessionInDrawer,
+                onSelectTask,
+                onOpenStartChat,
+                onOpenParentPalette,
+                onOpenSession,
+                confirmDelete,
+                onCancelDelete: () => setConfirmDelete(false),
+                onDeleted: onClose,
+                showToast,
+                className: 'tbp-drawer-split-details',
+              }),
+              h('div', { className: 'tbp-drawer-split-chat' },
+                h(EmbeddedSessionPane, {
+                  task,
+                  sessionId: activeSessionId,
+                  onSelectSessionId,
+                  runtime,
+                  SessionProvider,
+                  renderSlot,
+                  onOpenSession,
+                  onOpenStartChat,
+                  onLinkSession,
+                })))
+            : effectiveMode === 'chat'
+              ? h('div', { id: 'tbp-drawer-panel', className: 'tbp-drawer-split-chat' },
+                h(EmbeddedSessionPane, {
+                  task,
+                  sessionId: activeSessionId,
+                  onSelectSessionId,
+                  runtime,
+                  SessionProvider,
+                  renderSlot,
+                  onOpenSession,
+                  onOpenStartChat,
+                  onLinkSession,
+                }))
+              : h(TaskDetailsBody, {
+                task,
+                state,
+                runtime,
+                tasksById,
+                canEmbedChat,
+                activeSessionId,
+                onSelectSessionId,
+                onFocusEmbeddedSession: focusSessionInDrawer,
+                onSelectTask,
+                onOpenStartChat,
+                onOpenParentPalette,
+                onOpenSession,
+                confirmDelete,
+                onCancelDelete: () => setConfirmDelete(false),
+                onDeleted: onClose,
+                showToast,
+                className: 'tbp-drawer-body',
+              }))
+      }
+
+      function TriageFocusView({
+        tasks,
+        selectedTask,
+        focusedTaskId,
+        state,
+        runtime,
+        stageById,
+        projectById,
+        tasksById,
+        subtasksCount,
+        projectStagesCache,
+        projectFilter,
+        activeSessionId,
+        onSelectSessionId,
+        detailsOpen,
+        onToggleDetails,
+        mobileQueueMode,
+        onSetMobileQueueMode,
+        canEmbedChat,
+        SessionProvider,
+        renderSlot,
+        onSelectTask,
+        onChangeStage,
+        onChangePriority,
+        onOpenStartChat,
+        onLinkSession,
+        onOpenParentPalette,
+        onOpenSession,
+        showToast,
+      }) {
+        const isWide = useMediaQuery('(min-width: 1240px)', false)
+
+        const selectedProject = selectedTask ? projectById.get(selectedTask.projectId) : null
+        const selectedIdent = selectedTask ? `${selectedProject?.key ?? 'TASK'}-${selectedTask.number}` : ''
+        const selectedStage = selectedTask ? stageById.get(selectedTask.statusId) : null
+        const selectedStages = selectedTask ? (projectStagesCache.get(selectedTask.projectId) ?? []) : []
+        const completedStage = selectedStages.find(s => s.category === 'completed') ?? null
+        const canMarkDone = Boolean(selectedTask && completedStage && selectedStage?.category !== 'completed')
+        const selectedSubCounts = selectedTask ? (subtasksCount.get(selectedTask.id) ?? { total: 0, done: 0 }) : { total: 0, done: 0 }
+
+        const mobileCls = selectedTask && !mobileQueueMode ? ' is-mobile-work' : ' is-mobile-queue'
+
+        return h('div', { className: `tbp-focus${mobileCls}` },
+          h('aside', { className: 'tbp-focus-rail', 'aria-label': t('layoutFocus') },
+            tasks.length === 0
+              ? h('div', { className: 'tbp-empty-state', style: { padding: '40px 16px' } },
+                h(IconFlatListOutlineRegular, { size: 22 }),
+                h('p', { style: { fontWeight: 500, color: 'var(--tbp-t2)' } }, t('focusEmptyTitle')),
+                h('p', { style: { fontSize: 12 } }, t('focusEmptyHint')))
+              : tasks.map(tk => {
+                const st = stageById.get(tk.statusId)
+                const proj = projectById.get(tk.projectId)
+                const rt = getTaskRuntime(tk, runtime)
+                const subCounts = subtasksCount.get(tk.id) ?? { total: 0, done: 0 }
+                const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
+                const selected = selectedTask?.id === tk.id
+                const focused = focusedTaskId === tk.id
+                const hasMeta = projectFilter === 'all' || subCounts.total > 0 || tk.sessionIds.length > 0 || Boolean(tk.dueAt)
+                return h('button', {
+                  key: tk.id,
+                  type: 'button',
+                  'data-task-id': tk.id,
+                  className: `tbp-focus-item${selected ? ' is-selected' : ''}${focused ? ' is-focused' : ''}`,
+                  'aria-current': selected ? 'true' : undefined,
+                  onClick: () => {
+                    onSelectTask(tk.id)
+                    onSetMobileQueueMode(false)
+                  },
+                },
+                h('div', { className: 'tbp-focus-item-top' },
+                  h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 }),
+                  h('span', { className: 'tbp-card-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
+                  h(RuntimeBadge, { rt }),
+                  h('span', { className: 'tbp-focus-item-top-end' },
+                    h(PriorityIcon, { priority: tk.priority, size: 12 }))),
+                h('span', { className: 'tbp-focus-item-title' }, tk.title),
+                hasMeta ? h('div', { className: 'tbp-focus-item-meta' },
+                  projectFilter === 'all' && proj ? h('span', { className: 'tbp-meta-item' },
+                    h('span', { className: 'tbp-dot', style: { background: proj.color } }),
+                    proj.key) : null,
+                  subCounts.total > 0 ? h('span', {
+                    className: 'tbp-meta-item',
+                    'data-tone': subCounts.done === subCounts.total ? 'ok' : undefined,
+                  }, h(IconChecklistOutlineRegular, { size: 11 }), `${subCounts.done}/${subCounts.total}`) : null,
+                  tk.sessionIds.length > 0 ? h('span', { className: 'tbp-meta-item' },
+                    h(IconNewChatOutlineRegular, { size: 11 }), tk.sessionIds.length) : null,
+                  tk.dueAt ? h('span', {
+                    className: 'tbp-meta-item',
+                    'data-tone': dTone ?? undefined,
+                  }, h(IconClockOutlineRegular, { size: 11 }), tk.dueAt) : null) : null)
+              })),
+          h('section', { className: 'tbp-focus-work', 'aria-label': selectedIdent || t('layoutFocus') },
+            !selectedTask
+              ? h('div', { className: 'tbp-empty-state', style: { flex: 1 } },
+                h('p', null, t('focusPickTask')))
+              : h(React.Fragment, null,
+                h('div', { className: 'tbp-focus-bar' },
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-btn tbp-focus-back',
+                    onClick: () => onSetMobileQueueMode(true),
+                  }, h(IconChevronLeftOutlineRegular, { size: 13 }), t('backToQueue')),
+                  h('div', { className: 'tbp-focus-head-info' },
+                    h('span', { className: 'tbp-card-id' }, selectedIdent),
+                    h('span', { className: 'tbp-focus-title', title: selectedTask.title }, selectedTask.title)),
+                  h('div', { className: 'tbp-focus-acts' },
+                    h(PortalMenu, {
+                      align: 'end',
+                      selectedId: selectedTask.statusId,
+                      items: selectedStages.map(st => ({
+                        key: st.id,
+                        label: st.name,
+                        icon: h(StageIcon, { category: st.category, color: st.color, size: 13 }),
+                        onSelect: () => onChangeStage(selectedTask, st.id),
+                      })),
+                      trigger: ({ toggle }) => h('button', {
+                        type: 'button',
+                        className: 'tbp-btn',
+                        'aria-label': t('propStage'),
+                        onClick: toggle,
+                      },
+                      h(StageIcon, { category: selectedStage?.category ?? 'unstarted', color: selectedStage?.color, size: 13 }),
+                      h('span', null, selectedStage?.name ?? t('propStage')),
+                      h(IconChevronDownOutlineRegular, { size: 12 })),
+                    }),
+                    h(PortalMenu, {
+                      align: 'end',
+                      selectedId: selectedTask.priority,
+                      items: PRIORITY_ORDER.map(p => ({
+                        key: p,
+                        label: t(`prio_${p}`),
+                        icon: h(PriorityIcon, { priority: p, size: 12 }),
+                        onSelect: () => onChangePriority(selectedTask, p),
+                      })),
+                      trigger: ({ toggle }) => h('button', {
+                        type: 'button',
+                        className: 'tbp-btn',
+                        'aria-label': t('propPriority'),
+                        onClick: toggle,
+                      },
+                      h(PriorityIcon, { priority: selectedTask.priority, size: 12 }),
+                      h('span', null, t(`prio_${selectedTask.priority}`)),
+                      h(IconChevronDownOutlineRegular, { size: 12 })),
+                    }),
+                    canMarkDone ? h('button', {
+                      type: 'button',
+                      className: 'tbp-btn',
+                      onClick: () => {
+                        onChangeStage(selectedTask, completedStage.id)
+                        showToast(t('markedDone'))
+                      },
+                    }, h(IconCheck, { size: 13 }), t('markDone')) : null,
+                    selectedSubCounts.total > 0 ? h('button', {
+                      type: 'button',
+                      className: 'tbp-btn',
+                      'aria-pressed': detailsOpen,
+                      onClick: onToggleDetails,
+                    }, h(IconChecklistOutlineRegular, { size: 13 }), `${selectedSubCounts.done}/${selectedSubCounts.total}`) : null,
+                    h('button', {
+                      type: 'button',
+                      className: 'tbp-btn',
+                      'aria-pressed': detailsOpen,
+                      onClick: onToggleDetails,
+                    }, h(IconSlidersTwoOutlineRegular, { size: 13 }), t('toggleDetails')))),
+                h('div', { className: 'tbp-focus-main' },
+                  (!detailsOpen || isWide) ? h(EmbeddedSessionPane, {
+                    task: selectedTask,
+                    sessionId: activeSessionId,
+                    onSelectSessionId,
+                    runtime,
+                    SessionProvider,
+                    renderSlot,
+                    onOpenSession,
+                    onOpenStartChat,
+                    onLinkSession,
+                  }) : null,
+                  detailsOpen ? h(TaskDetailsBody, {
+                    task: selectedTask,
+                    state,
+                    runtime,
+                    tasksById,
+                    canEmbedChat,
+                    activeSessionId,
+                    onSelectSessionId,
+                    onFocusEmbeddedSession: sid => {
+                      onSelectSessionId?.(sid)
+                      if (!isWide) onToggleDetails()
+                    },
+                    onSelectTask: id => {
+                      onSelectTask(id)
+                      onSetMobileQueueMode(false)
+                    },
+                    onOpenStartChat,
+                    onOpenParentPalette,
+                    onOpenSession,
+                    showToast,
+                    className: isWide ? 'tbp-focus-details-side' : 'tbp-focus-details-full',
+                  }) : null))))
+      }
+
+      function BoardPage(props) {
+        const { SessionProvider, renderSlot } = props ?? {}
+        const canEmbedChat = Boolean(SessionProvider && typeof renderSlot === 'function' && typeof retainSession === 'function')
         useLocale()
         const useStyleEffect = React.useLayoutEffect ?? React.useEffect
         useStyleEffect(ensureStyles, [])
@@ -2924,7 +3629,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 
         const initialPrefs = React.useMemo(() => readPrefs(), [])
         const [projectFilter, setProjectFilter] = React.useState(initialPrefs.projectFilter ?? 'all')
-        const [layout, setLayout] = React.useState(initialPrefs.layout === 'list' ? 'list' : 'board')
+        const [layout, setLayout] = React.useState(VALID_LAYOUTS.includes(initialPrefs.layout) ? initialPrefs.layout : 'board')
         const [groupBy, setGroupBy] = React.useState(['stage', 'priority', 'project', 'label'].includes(initialPrefs.groupBy) ? initialPrefs.groupBy : 'stage')
         const [subGroupBy, setSubGroupBy] = React.useState(['none', 'project', 'priority'].includes(initialPrefs.subGroupBy) ? initialPrefs.subGroupBy : 'none')
         const [sortBy, setSortBy] = React.useState(['manual', 'priority', 'due', 'updated'].includes(initialPrefs.sortBy) ? initialPrefs.sortBy : 'manual')
@@ -2940,6 +3645,11 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         const [collapsedLanes, setCollapsedLanes] = React.useState(() => new Set())
         const [collapsedListGroups, setCollapsedListGroups] = React.useState(() => new Set())
         const [mobileColKey, setMobileColKey] = React.useState(null)
+        const [drawerMode, setDrawerMode] = React.useState('details')
+        const [activeSessionByTask, setActiveSessionByTask] = React.useState({})
+        const [focusDetailsOpen, setFocusDetailsOpen] = React.useState(false)
+        const [focusQueueMobileMode, setFocusQueueMobileMode] = React.useState(false)
+        const isMobileFocus = useMediaQuery('(max-width: 768px)', false)
 
         const [quickAddColKey, setQuickAddColKey] = React.useState(null)
         const [quickAddTitle, setQuickAddTitle] = React.useState('')
@@ -3225,17 +3935,69 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           }
         }
 
+        const triageUrgencyOf = React.useCallback(tk => {
+          let best = 0
+          for (const sid of tk.sessionIds ?? []) {
+            const rank = TRIAGE_RANK[runtime?.[sid]?.state] ?? 0
+            if (rank > best) best = rank
+          }
+          return best
+        }, [runtime])
+
+        const triageTasks = React.useMemo(() => {
+          if (layout !== 'focus' || sortBy !== 'manual') return visibleTasks
+          return visibleTasks.toSorted((a, b) => {
+            const rtDiff = triageUrgencyOf(b) - triageUrgencyOf(a)
+            if (rtDiff !== 0) return rtDiff
+            const prioDiff = (PRIORITY_SCORE[a.priority] ?? 4) - (PRIORITY_SCORE[b.priority] ?? 4)
+            if (prioDiff !== 0) return prioDiff
+            return (b.updatedAt - a.updatedAt) || (a.position - b.position)
+          })
+        }, [layout, sortBy, visibleTasks, triageUrgencyOf])
+
+        React.useEffect(() => {
+          if (layout !== 'focus' || !state) return
+          if (triageTasks.length === 0) return
+          if (focusQueueMobileMode && isMobileFocus) return
+          const hasValid = Boolean(selectedTaskId && triageTasks.some(tk => tk.id === selectedTaskId))
+          if (!hasValid) {
+            const firstId = triageTasks[0].id
+            setFocusedTaskId(firstId)
+            store.selectTask(firstId)
+          }
+        }, [layout, state, triageTasks, selectedTaskId, focusQueueMobileMode, isMobileFocus])
+
         const handleOpenSession = React.useCallback(sid => {
           if (!sid) return
           if (runtime?.[sid]?.state === 'ready' && openSession !== store.openSession) store.ackRuntime?.(sid)
           openSession?.(sid)
         }, [runtime])
 
-        const handleQuickChat = React.useCallback(task => {
+        const handleSelectTask = React.useCallback(id => {
+          setFocusedTaskId(id)
+          if (!selectedTaskId && drawerMode === 'chat') setDrawerMode('details')
+          store.selectTask(id)
+        }, [selectedTaskId, drawerMode])
+
+        const handleQuickChat = React.useCallback((task, ev) => {
           const sid = task.primarySessionId ?? task.sessionIds[0] ?? null
-          if (sid) handleOpenSession(sid)
-          else setStartChatTask(task)
-        }, [handleOpenSession])
+          if (!sid) {
+            setStartChatTask(task)
+            return
+          }
+          if (!canEmbedChat || ev?.shiftKey) {
+            handleOpenSession(sid)
+            return
+          }
+          setFocusedTaskId(task.id)
+          setActiveSessionByTask(prev => (prev[task.id] === sid ? prev : { ...prev, [task.id]: sid }))
+          store.selectTask(task.id)
+          if (layout === 'focus') {
+            setFocusQueueMobileMode(false)
+          } else {
+            setDrawerMode(prev => (prev === 'split' ? 'split' : 'chat'))
+          }
+        }, [canEmbedChat, handleOpenSession, layout])
 
         const runMutate = React.useCallback(async op => {
           const res = await execOp(op)
@@ -3250,6 +4012,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           }
           return true
         }, [showToast])
+
+        const handleLinkSession = React.useCallback(async (task, sid) => {
+          const ok = await runMutate({ action: 'link_session', taskId: task.id, sessionId: sid, setActive: true })
+          if (ok) {
+            setActiveSessionByTask(prev => ({ ...prev, [task.id]: sid }))
+            showToast(t('sessionLinked'))
+          }
+        }, [runMutate, showToast])
 
         const handleChangeStage = React.useCallback((task, statusId) => {
           if (task.statusId === statusId) return
@@ -3489,6 +4259,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           const onKeyDown = e => {
             if (!rootRef.current?.isConnected || isComposingEvent(e)) return
             const active = document.activeElement
+            const inEmbeddedChat = Boolean(active?.closest?.('[data-conversation-content]'))
+            if (inEmbeddedChat) return
             const inEditable = Boolean(active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)))
             const hasOpenModal = Boolean(
               palette || newTaskInitial || startChatTask || newProjectOpen || manageOpen || stageFormState || deleteStageState
@@ -3500,6 +4272,10 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
               if (quickAddColKey) { e.preventDefault(); setQuickAddColKey(null); setQuickAddTitle(''); return }
               if (inEditable) { active.blur?.(); return }
               if (hasOpenModal) return
+              if (layout === 'focus') {
+                if (focusDetailsOpen) { e.preventDefault(); setFocusDetailsOpen(false) }
+                return
+              }
               if (selectedTaskId) { e.preventDefault(); store.selectTask(null); return }
               return
             }
@@ -3536,7 +4312,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
               if (!tk) return
               e.preventDefault()
               if (e.shiftKey) handleQuickChat(tk)
-              else store.selectTask(tid)
+              else handleSelectTask(tid)
               return
             }
 
@@ -3545,6 +4321,19 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             const isHoriz = (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && layout === 'board'
             if (!isVert && !isHoriz) return
             e.preventDefault()
+
+            if (layout === 'focus') {
+              if (triageTasks.length === 0) return
+              const curId = focusedTaskId ?? selectedTaskId
+              const curIdx = triageTasks.findIndex(tk => tk.id === curId)
+              const dir = (lower === 'j' || e.key === 'ArrowDown') ? 1 : -1
+              const nextIdx = curIdx < 0 ? 0 : Math.max(0, Math.min(triageTasks.length - 1, curIdx + dir))
+              const nextId = triageTasks[nextIdx].id
+              setFocusedTaskId(nextId)
+              store.selectTask(nextId)
+              setFocusQueueMobileMode(false)
+              return
+            }
 
             if (layout === 'list') {
               const flat = columns.flatMap(c => (collapsedListGroups.has(c.key) ? [] : c.tasks))
@@ -3581,8 +4370,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           return () => document.removeEventListener('keydown', onKeyDown)
         }, [
           palette, quickAddColKey, newTaskInitial, startChatTask, newProjectOpen, manageOpen, stageFormState, deleteStageState,
-          selectedTaskId, focusedTaskId, tasksById, handleQuickChat, layout, columns, collapsedListGroups,
-          projectFilter, collapsedCols, expandedDefaults,
+          selectedTaskId, focusedTaskId, tasksById, handleQuickChat, handleSelectTask, layout, columns, collapsedListGroups,
+          projectFilter, collapsedCols, expandedDefaults, triageTasks, focusDetailsOpen,
         ])
 
         const activeFilterCount = (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length
@@ -3621,13 +4410,12 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             focused: focusedTaskId === tk.id,
             dragging: draggingId === tk.id,
             dropMode,
-            onSelect: id => { setFocusedTaskId(id); store.selectTask(id) },
-            onSelectParent: id => { setFocusedTaskId(id); store.selectTask(id) },
+            onSelect: handleSelectTask,
+            onSelectParent: handleSelectTask,
             onChangeStage: handleChangeStage,
             onChangePriority: handleChangePriority,
             onMoveOrder: handleMoveOrder,
             onQuickChat: handleQuickChat,
-            onOpenSession: handleOpenSession,
             onDragStart: (e, tObj) => handleCardDragStart(e, tObj, col.key),
             onDragOver: (e, tObj) => handleCardDragOver(e, tObj, col.key, laneKey),
             onDragLeave: e => {
@@ -3757,10 +4545,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                   items: [
                     { id: 'tbp-layout-board', panelId: 'tbp-main-view', value: 'board', label: t('layoutBoard') },
                     { id: 'tbp-layout-list', panelId: 'tbp-main-view', value: 'list', label: t('layoutList') },
+                    { id: 'tbp-layout-focus', panelId: 'tbp-main-view', value: 'focus', label: t('layoutFocus') },
                   ],
-                  onChange: setLayout,
+                  onChange: next => {
+                    setLayout(next)
+                    if (next === 'focus') setFocusQueueMobileMode(false)
+                  },
                 }) : null,
-                h(PortalMenu, {
+                layout !== 'focus' ? h(PortalMenu, {
                   align: 'end',
                   selectedId: groupBy,
                   items: ['stage', 'priority', 'project', 'label'].map(g => ({
@@ -3768,7 +4560,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                   })),
                   trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
                     `${t('groupBy')}: ${t(`group_${groupBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
-                }),
+                }) : null,
                 layout === 'board' ? h(PortalMenu, {
                   align: 'end',
                   selectedId: subGroupBy,
@@ -3842,7 +4634,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
               onClick: () => setMobileColKey(col.key),
             }, renderColIcon(col), col.title, h('span', { style: { color: 'var(--tbp-t3)' } }, col.tasks.length)))) : null,
           h('div', { className: 'tbp-body' },
-            h('main', { id: 'tbp-main-view', className: 'tbp-main' },
+            h('main', { id: 'tbp-main-view', className: layout === 'focus' ? 'tbp-main is-focus' : 'tbp-main' },
               snap?.error ? h('div', { style: { padding: '12px 16px' } },
                 h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' },
                   h(IconWarningTriangleOutlineRegular, { size: 15 }),
@@ -4039,7 +4831,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                               key: `${col.key}:${tk.id}`,
                               'data-task-id': tk.id,
                               className: `tbp-list-row${selectedTaskId === tk.id ? ' is-selected' : ''}${focusedTaskId === tk.id ? ' is-focused' : ''}`,
-                              onClick: () => { setFocusedTaskId(tk.id); store.selectTask(tk.id) },
+                              onClick: () => handleSelectTask(tk.id),
                             },
                             h(PortalMenu, {
                               selectedId: tk.statusId,
@@ -4062,12 +4854,12 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                                 type: 'button',
                                 className: 'tbp-parent-crumb',
                                 style: { flex: 'none', maxWidth: 160 },
-                                onClick: e => { e.stopPropagation(); setFocusedTaskId(parent.id); store.selectTask(parent.id) },
+                                onClick: e => { e.stopPropagation(); handleSelectTask(parent.id) },
                               }, `${parent.title} ›`) : null,
                               h('button', {
                                 type: 'button',
                                 className: 'tbp-list-title-btn',
-                                onClick: e => { e.stopPropagation(); setFocusedTaskId(tk.id); store.selectTask(tk.id) },
+                                onClick: e => { e.stopPropagation(); handleSelectTask(tk.id) },
                               }, tk.title)),
                             h('div', { className: 'tbp-list-end' },
                               lbls.slice(0, 3).map(lbl => h('span', {
@@ -4104,19 +4896,59 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                                 type: 'button',
                                 className: 'tbp-inline-trigger tbp-quick-chat',
                                 'aria-label': hasSessions ? t('openChat') : t('startChat'),
-                                onClick: e => { e.stopPropagation(); handleQuickChat(tk) },
+                                onClick: e => { e.stopPropagation(); handleQuickChat(tk, e) },
                               }, h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 })), 'top')))
                           }),
                         renderQuickAdd(col)) : null)
-                  })) : null),
-            selectedTask && state ? h(TaskDetailDrawer, {
+                  })) : null,
+              state && layout === 'focus' ? h(TriageFocusView, {
+                tasks: triageTasks,
+                selectedTask,
+                focusedTaskId,
+                state,
+                runtime,
+                stageById,
+                projectById,
+                tasksById,
+                subtasksCount,
+                projectStagesCache,
+                projectFilter,
+                activeSessionId: selectedTask ? (activeSessionByTask[selectedTask.id] ?? null) : null,
+                onSelectSessionId: sid => {
+                  if (selectedTask) setActiveSessionByTask(prev => ({ ...prev, [selectedTask.id]: sid }))
+                },
+                detailsOpen: focusDetailsOpen,
+                onToggleDetails: () => setFocusDetailsOpen(v => !v),
+                mobileQueueMode: focusQueueMobileMode,
+                onSetMobileQueueMode: setFocusQueueMobileMode,
+                canEmbedChat,
+                SessionProvider,
+                renderSlot,
+                onSelectTask: id => { setFocusedTaskId(id); store.selectTask(id) },
+                onChangeStage: handleChangeStage,
+                onChangePriority: handleChangePriority,
+                onOpenStartChat: tk => setStartChatTask(tk),
+                onLinkSession: handleLinkSession,
+                onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
+                onOpenSession: handleOpenSession,
+                showToast,
+              }) : null),
+            layout !== 'focus' && selectedTask && state ? h(TaskDetailDrawer, {
               task: selectedTask,
               state,
               runtime,
               tasksById,
+              drawerMode,
+              onChangeDrawerMode: setDrawerMode,
+              activeSessionId: activeSessionByTask[selectedTask.id] ?? null,
+              onSelectSessionId: sid => setActiveSessionByTask(prev => ({ ...prev, [selectedTask.id]: sid })),
+              canEmbedChat,
+              SessionProvider,
+              renderSlot,
               onClose: () => store.selectTask(null),
-              onSelectTask: id => { setFocusedTaskId(id); store.selectTask(id) },
+              onSelectTask: handleSelectTask,
               onOpenStartChat: tk => setStartChatTask(tk),
+              onLinkSession: handleLinkSession,
               onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
               onOpenSession: handleOpenSession,
               showToast,
@@ -4132,6 +4964,17 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             task: startChatTask,
             state,
             capabilities,
+            stayOnBoard: canEmbedChat,
+            onStarted: res => {
+              const newSid = res?.sessionId
+              if (!canEmbedChat || !newSid) return
+              const tid = startChatTask.id
+              setFocusedTaskId(tid)
+              setActiveSessionByTask(prev => ({ ...prev, [tid]: newSid }))
+              store.selectTask(tid)
+              if (layout === 'focus') setFocusQueueMobileMode(false)
+              else setDrawerMode(prev => (prev === 'split' ? 'split' : 'chat'))
+            },
             onClose: () => setStartChatTask(null),
             showToast,
           }) : null,
