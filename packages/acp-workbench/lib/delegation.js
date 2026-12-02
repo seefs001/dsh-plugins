@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { visibleModels, withBypassMode } from './models.js'
 import { resolveAdapter } from './adapters.js'
+import { formatErrorMessage } from './activity.js'
 import {
   MCP_META_KEYS,
   MCP_MODERN_PROTOCOL_VERSION,
@@ -1070,7 +1071,7 @@ export class DelegationHub {
             id,
             result: attachMeta({
               isError: true,
-              content: [{ type: 'text', text: error?.message ?? String(error) }],
+              content: [{ type: 'text', text: formatErrorMessage(error, 'Tool call failed') }],
             }),
           }, responseHeaders)
         }

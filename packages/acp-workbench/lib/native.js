@@ -3,6 +3,7 @@ import { extname, isAbsolute, join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { agySubagentIdOf, applyLateCompactions, cliParentOf, createTrace, cursorTaskToolUpdate, foldEvents, foldTerminal, mergePermissionToolCall, mergeToolUpdate, namedPlan, recordAgySubagentLaunch, resolveAgyParent } from './trace.js'
 import { connectionNotices } from './notices.js'
+import { classifyCancelCause, formatErrorMessage } from './activity.js'
 import { installContinuations } from './continuations.js'
 import { DelegationHub } from './delegation.js'
 import { computeTps, contextWindow as usageContextWindow, diffSessionTotals, estimateStepUsage, isPerTurnUsage, reconcileFinalStepUsage, sessionTotals, toDshTokenUsage } from './usage.js'
@@ -1483,8 +1484,18 @@ class AcpTurn {
     if (!this.finalized && this.run && this.session) {
       this.finalized = true
       delete this.run.currentTool
-      this.run.state = this.controller.signal.aborted ? 'interrupted' : 'failed'
-      this.run.error = error.message ?? String(error)
+      const cancel = classifyCancelCause(error) ?? (this.controller.signal.aborted ? classifyCancelCause(this.controller.signal.reason) : null)
+      const interrupted = Boolean(this.controller.signal.aborted || cancel)
+      this.run.state = interrupted ? 'interrupted' : 'failed'
+      if (interrupted) {
+        if (cancel && cancel.cause !== 'aborted') this.run.cancelCause = cancel.cause
+        if (cancel?.reason) this.run.cancelReason = cancel.reason
+        const extra = cancel ? '' : formatErrorMessage(error)
+        if (extra) this.run.error = extra
+        else delete this.run.error
+      } else {
+        this.run.error = formatErrorMessage(error, 'External execution failed')
+      }
       this.run.to = this.session.eventSeq
       this.run.finishedAt = timestamp()
       await this.native.manager.store.saveSession(this.session)
@@ -1493,7 +1504,7 @@ class AcpTurn {
     await this.cleanup()
   }
 
-  async cleanup() {
+  async cleanup(endReason) {
     if (this.cleaned) return
     this.cleaned = true
     this.readyDeferred.resolve(false)
@@ -1515,13 +1526,23 @@ class AcpTurn {
         await this.native.manager.cancel(this.session)
         await this.native.manager.runtimes.get(this.session.id)?.completion
       } catch (error) {
-        this.native.manager.log?.(`ACP native cleanup: ${error.message}`)
+        this.native.manager.log?.(`ACP native cleanup: ${formatErrorMessage(error, 'unknown error')}`)
       }
     }
     try {
       if (!this.finalized && this.run && this.session && ACTIVE_RUN.has(this.run.state)) {
         this.finalized = true
-        this.run.state = 'interrupted'
+        delete this.run.currentTool
+        const cancel = classifyCancelCause(endReason?.kind === 'aborted' ? endReason.reason : null)
+          ?? (this.controller.signal.aborted ? classifyCancelCause(this.controller.signal.reason) : null)
+        if (endReason?.kind === 'error') {
+          this.run.state = 'failed'
+          this.run.error = formatErrorMessage(endReason.error, 'External execution failed')
+        } else {
+          this.run.state = 'interrupted'
+          if (cancel && cancel.cause !== 'aborted') this.run.cancelCause = cancel.cause
+          if (cancel?.reason) this.run.cancelReason = cancel.reason
+        }
         this.run.to = this.session.eventSeq
         this.run.finishedAt = timestamp()
         await this.native.manager.store.saveSession(this.session)
@@ -2306,7 +2327,7 @@ export class NativeAcp {
         this.clearSuppressedContext(dshSession.id, event.data.turn)
         this.clearFinishedTurn(dshSession.id, event.data.turn)
         const current = this.active.get(dshSession.id)
-        if (current && current.turn === event.data.turn) void current.cleanup()
+        if (current && current.turn === event.data.turn) void current.cleanup(event.data.reason)
         return
       }
       if (event.type === 'user/message') {

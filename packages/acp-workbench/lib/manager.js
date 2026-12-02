@@ -21,7 +21,7 @@ import {
 } from './subscription.js'
 import { rememberNotice } from './notices.js'
 import { formFields, formResponse, urlElicitation, urlResponse } from './forms.js'
-import { activityOf } from './activity.js'
+import { activityOf, formatErrorMessage } from './activity.js'
 import { agySubagentIdOf, anchorCompaction, cliParentOf } from './trace.js'
 import { defaultProviders, resolveProviderTemplates } from './templates.js'
 
@@ -1112,7 +1112,7 @@ export class Workbench {
         onRequest: () => { throw new RpcError('Client operations are unavailable during CLI setup', -32601) },
       })
     } catch (error) {
-      this.recordProbeStatus(provider.id, { status: 'error', latencyMs: performance.now() - startedAt, error: error.message ?? String(error) })
+      this.recordProbeStatus(provider.id, { status: 'error', latencyMs: performance.now() - startedAt, error: formatErrorMessage(error, 'ACP probe failed') })
       throw error
     }
     this.probes.add(connection)
@@ -1139,7 +1139,7 @@ export class Workbench {
           clientInfo: CLIENT_INFO,
         })
       } catch (error) {
-        this.recordProbeStatus(provider.id, { status: 'error', latencyMs: performance.now() - startedAt, error: error.message ?? String(error) })
+        this.recordProbeStatus(provider.id, { status: 'error', latencyMs: performance.now() - startedAt, error: formatErrorMessage(error, 'ACP probe failed') })
         throw error
       }
       const latencyMs = Math.max(0, Math.round(performance.now() - startedAt))
@@ -1602,7 +1602,7 @@ export class Workbench {
         this.recordProbeStatus(provider.id, {
           status: 'error',
           latencyMs: Math.max(0, Math.round(performance.now() - probeStartedAt)),
-          error: error.message ?? String(error),
+          error: formatErrorMessage(error, 'ACP connection failed'),
         })
       }
       runtime.releaseSpawn()
@@ -2198,8 +2198,9 @@ export class Workbench {
         runtime.canceling = false
         runtime.openCallMeta = null
         runtime.openBackgroundCalls = null
-        session.turnError = error.message
-        this.record(session, 'turn-error', { turnId, message: error.message, code: error.code })
+        const turnErrorMessage = formatErrorMessage(error, 'ACP request failed')
+        session.turnError = turnErrorMessage
+        this.record(session, 'turn-error', { turnId, message: turnErrorMessage, code: error?.code })
         try { await this.transition(session, 'idle') } catch (failure) { await this.failed(session, runtime, failure) }
         deferred.reject(error)
         return
@@ -2355,12 +2356,13 @@ export class Workbench {
     this.clearBackgroundTaskTimers(runtime)
     runtime.openCallMeta = null
     runtime.openBackgroundCalls = null
-    deferred?.abort(error instanceof Error ? error : new Error(String(error)))
-    session.lastError = error.message ?? String(error)
+    const message = formatErrorMessage(error, 'ACP session failed')
+    deferred?.abort(error instanceof Error ? error : new Error(message))
+    session.lastError = message
     runtime.shutdown = (async () => {
       try {
         await runtime.spawnReady
-        try { await runtime.connection?.stop() } catch (failure) { session.lastError += `; cleanup failed: ${failure.message}` }
+        try { await runtime.connection?.stop() } catch (failure) { session.lastError += `; cleanup failed: ${formatErrorMessage(failure, 'unknown error')}` }
         await this.transition(session, 'error', { message: session.lastError })
       } finally {
         this.clearStreamNotify(session.id)
@@ -2396,7 +2398,7 @@ export class Workbench {
         await runtime.connection?.stop()
         await this.transition(session, 'disconnected', { reason })
       } catch (error) {
-        session.lastError = `Disconnect cleanup failed: ${error.message}`
+        session.lastError = `Disconnect cleanup failed: ${formatErrorMessage(error, 'unknown error')}`
         await this.transition(session, 'error', { message: session.lastError })
         throw error
       } finally {

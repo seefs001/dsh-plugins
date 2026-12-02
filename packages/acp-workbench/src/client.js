@@ -72,6 +72,8 @@ window.__ModuleLoader__.load({
       'state.starting': 'Connecting', 'state.idle': 'Ready', 'state.running': 'Running', 'state.waiting': 'Needs your response',
       'state.canceling': 'Stopping', 'state.disconnected': 'Disconnected', 'state.error': 'Error', 'state.preparing': 'Preparing',
       'state.completed': 'Completed', 'state.interrupted': 'Interrupted', 'state.failed': 'Failed',
+      interruptedByUser: 'Interrupted by user', interruptedByParent: 'Interrupted by parent agent', interruptedByHook: 'Interrupted: {reason}',
+      interruptedDisposed: 'Interrupted · Session closed', interruptedArchived: 'Interrupted · Session archived', interruptedUnloaded: 'Interrupted · Plugin unloaded',
       trace: '{name} execution', traceTools: '{n} tool calls', traceTool: '1 tool call', traceFiles: '{n} files in diffs', traceFile: '1 file in diffs',
       replyCollapsed: '{name} reply collapsed', replyLines: '{n} lines', replyImages: '{n} images', collapseReply: 'Collapse result', expandReply: 'Expand result', collapseExcerpt: 'Collapse reply', expandExcerpt: 'Show full excerpt', collapseTrace: 'Collapse trace',
       handoff: 'DSH context handed off', sameContext: 'Same external context',
@@ -294,6 +296,8 @@ window.__ModuleLoader__.load({
       'state.starting': '连接中', 'state.idle': '就绪', 'state.running': '执行中', 'state.waiting': '等待你回应',
       'state.canceling': '停止中', 'state.disconnected': '已断开', 'state.error': '错误', 'state.preparing': '准备中',
       'state.completed': '已完成', 'state.interrupted': '已中断', 'state.failed': '失败',
+      interruptedByUser: '已手动中断', interruptedByParent: '已被父智能体中断', interruptedByHook: '已中断：{reason}',
+      interruptedDisposed: '已中断 · 会话已结束', interruptedArchived: '已中断 · 会话已归档', interruptedUnloaded: '已中断 · 插件已卸载',
       trace: '{name} 执行轨迹', traceTools: '{n} 次工具调用', traceTool: '1 次工具调用', traceFiles: '{n} 个文件有差异', traceFile: '1 个文件有差异',
       replyCollapsed: '{name} 回复已折叠', replyLines: '{n} 行', replyImages: '{n} 张图片', collapseReply: '收起结果', expandReply: '展开结果', collapseExcerpt: '收起回复', expandExcerpt: '展开全文', collapseTrace: '收起轨迹',
       handoff: '已交接 DSH 上下文', sameContext: '延续外部上下文',
@@ -1706,6 +1710,60 @@ button.aw-child-trigger:focus-visible{outline:none}
       return key ? t(key) : String(reason ?? '').replace(/_/gu, ' ')
     }
 
+    function extractIssueText(value, depth = 0) {
+      if (value == null || depth > 4) return ''
+      if (typeof value === 'string') {
+        const trimmed = value.trim()
+        return trimmed && trimmed !== '[object Object]' ? trimmed : ''
+      }
+      if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+      if (typeof value !== 'object') return ''
+      if (value.kind === 'hook' && typeof value.reason === 'string' && value.reason.trim()) return value.reason.trim()
+      if (typeof value.message === 'string') {
+        const msg = value.message.trim()
+        if (msg && msg !== '[object Object]') return msg
+      }
+      for (const key of ['error', 'failure', 'reason', 'detail', 'details', 'cause']) {
+        if (value[key] !== undefined && value[key] !== value) {
+          const nested = extractIssueText(value[key], depth + 1)
+          if (nested) return nested
+        }
+      }
+      if (Array.isArray(value.errors) && value.errors.length > 0) {
+        const parts = value.errors.slice(0, 2).map(item => extractIssueText(item, depth + 1)).filter(Boolean)
+        if (parts.length) return parts.join('; ')
+      }
+      try {
+        const serialized = JSON.stringify(value)
+        if (serialized && serialized !== '{}' && serialized !== '[]') return serialized.length > 200 ? `${serialized.slice(0, 199)}…` : serialized
+      } catch {}
+      return ''
+    }
+
+    function firstNonEmptyLine(text) {
+      if (typeof text !== 'string' || !text) return ''
+      return text.split(/\r?\n/u).find(line => line.trim())?.trim() ?? ''
+    }
+
+    function cancelCauseText(cause, reason, t) {
+      const detail = firstNonEmptyLine(extractIssueText(reason))
+      switch (cause) {
+        case 'user': return t('interruptedByUser')
+        case 'parent': return t('interruptedByParent')
+        case 'hook': return detail ? t('interruptedByHook', { reason: detail }) : t('state.interrupted')
+        case 'disposed': return t('interruptedDisposed')
+        case 'archived': return t('interruptedArchived')
+        case 'unloaded': return t('interruptedUnloaded')
+        case 'legacy': return t('state.interrupted')
+        default: return detail ? t('interruptedByHook', { reason: detail }) : ''
+      }
+    }
+
+    function isReviewError(session) {
+      const { runState, issue } = session.activity
+      return session.state === 'error' || runState === 'failed' || (runState !== 'interrupted' && Boolean(extractIssueText(issue)))
+    }
+
     function configEntries(session, t) {
       const entries = []
       for (const option of session.configOptions ?? []) {
@@ -1835,7 +1893,7 @@ button.aw-child-trigger:focus-visible{outline:none}
             return { ok: true, error: '' }
           } catch (error) {
             if (!isActiveSessionRefusal(error)) {
-              return { ok: false, error: t('archiveSubagentFailed', { message: error?.message ?? String(error) }) }
+              return { ok: false, error: t('archiveSubagentFailed', { message: extractIssueText(error) || t('state.error') }) }
             }
             const confirmed = await askConfirm(t('archiveSubagentActiveConfirm', { name: label || targetId }), {
               title: t('archiveSubagentActiveTitle'),
@@ -1848,7 +1906,7 @@ button.aw-child-trigger:focus-visible{outline:none}
               navigateBack()
               return { ok: true, error: '' }
             } catch (stopError) {
-              return { ok: false, error: t('archiveSubagentFailed', { message: stopError?.message ?? String(stopError) }) }
+              return { ok: false, error: t('archiveSubagentFailed', { message: extractIssueText(stopError) || t('state.error') }) }
             }
           }
         }
@@ -1858,7 +1916,7 @@ button.aw-child-trigger:focus-visible{outline:none}
             await ctx.uiWorkspace.unarchiveSession(targetId)
             return { ok: true, error: '' }
           } catch (error) {
-            return { ok: false, error: t('restoreSubagentFailed', { message: error?.message ?? String(error) }) }
+            return { ok: false, error: t('restoreSubagentFailed', { message: extractIssueText(error) || t('state.error') }) }
           }
         }
 
@@ -3939,6 +3997,8 @@ button.aw-child-trigger:focus-visible{outline:none}
             files ? (files === 1 ? tt('traceFile') : tt('traceFiles', { n: files })) : null,
           ].filter(Boolean).join(' · ')
           const expanded = !collapsible || open
+          const runErrorText = extractIssueText(run.error)
+          const runCancelText = !runErrorText && run.state === 'interrupted' ? cancelCauseText(run.cancelCause, run.cancelReason, tt) : ''
           const headMeta = h(React.Fragment, null,
             h(StateDot, { state: settle(DOT[state] ?? 'idle', active) }),
             h('span', null, tt('trace', { name })),
@@ -3957,12 +4017,13 @@ button.aw-child-trigger:focus-visible{outline:none}
                 !run.context && run.handoff !== undefined ? h('span', null, tt(run.handoff ? 'handoff' : 'sameContext')) : null,
                 events[0]?.seq > from ? h(Button, { size: 'sm', variant: 'ghost', disabled: loadingOlder, onClick: older }, tt('older')) : null) : null,
               run.stopReason && run.stopReason !== 'end_turn' ? h('p', { className: 'aw-note' }, tt('stopReason', { reason: run.stopReason })) : null,
+              runCancelText ? h('p', { className: 'aw-note' }, runCancelText) : null,
               (raw ? ready || events.length : traceReady) ? h(TraceList, { key: `${session.id}:${run.id}`, recordId: session.id, remoteId: session.remoteId, events, folded: raw ? undefined : fallback.rows, raw, interactions: current?.interactions ?? EMPTY, live: active, conversation: true, openFile, cwd: session.cwd }) : h('p', { className: 'aw-note' }, tt('loading')),
-              run.error ? h('p', { className: 'aw-error', role: 'alert' }, run.error) : null,
+              runErrorText ? h('p', { className: 'aw-error', role: 'alert' }, runErrorText) : null,
               error || view.error ? h('p', { className: 'aw-error', role: 'alert' }, error || view.error) : null,
               collapsible ? h('div', { className: 'aw-trace-foot' }, h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setOpen(false); requestAnimationFrame(() => traceRef.current?.scrollIntoView({ block: 'nearest' })) } }, tt('collapseTrace'))) : null) : (
-              (run.error || error || view.error) ? h('div', { className: 'aw-trace-body' },
-                run.error ? h('p', { className: 'aw-error', role: 'alert' }, run.error) : null,
+              (runErrorText || error || view.error) ? h('div', { className: 'aw-trace-body' },
+                runErrorText ? h('p', { className: 'aw-error', role: 'alert' }, runErrorText) : null,
                 error || view.error ? h('p', { className: 'aw-error', role: 'alert' }, error || view.error) : null) : null))
         }
 
@@ -4127,7 +4188,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           const { group, runState } = session.activity
           if (group === 'attention') return 'warning'
           if (group === 'working') return 'ongoing'
-          if (group === 'review') return session.state === 'error' || runState === 'failed' ? 'error' : 'warning'
+          if (group === 'review') return isReviewError(session) ? 'error' : 'warning'
           return runState === 'completed' ? 'done' : 'idle'
         }
 
@@ -4140,7 +4201,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           }
           if (group === 'review') {
             const label = ['failed', 'interrupted'].includes(runState) ? stateText(runState) : stateText('error')
-            return { text: label, tone: session.state === 'error' || runState === 'failed' ? 'error' : 'warn' }
+            return { text: label, tone: isReviewError(session) ? 'error' : 'warn' }
           }
           return { text: runState === 'completed' ? stateText('completed') : stateText(session.state), tone: null }
         }
@@ -4566,13 +4627,22 @@ button.aw-child-trigger:focus-visible{outline:none}
             }
           }
           if (child.activity.group === 'review') {
-            const err = child.activity.issue || run?.error || childStatus(child, tt).text
+            const errorFull = extractIssueText(child.activity.issue) || extractIssueText(run?.error)
+            const errorLine = firstNonEmptyLine(errorFull)
+            const interrupted = child.activity.runState === 'interrupted' || run?.state === 'interrupted'
+            const cancelText = interrupted
+              ? cancelCauseText(child.activity.cancelCause ?? run?.cancelCause, child.activity.cancelReason ?? run?.cancelReason, tt)
+              : ''
+            const stopText = run?.stopReason && run.stopReason !== 'end_turn' ? stopReasonText(run.stopReason, tt) : ''
+            const fallbackText = childStatus(child, tt).text
+            const summaryText = errorLine || cancelText || stopText || fallbackText
+            const hoverText = errorFull || cancelText || stopText || fallbackText
             return {
-              line: [lead, err].filter(Boolean).join(' · '),
-              tone: child.state === 'error' || run?.state === 'failed' ? 'error' : 'warn',
+              line: [lead, summaryText].filter(Boolean).join(' · '),
+              tone: isReviewError(child) ? 'error' : 'warn',
               engineHead,
               wt,
-              extra: err,
+              extra: hoverText,
               metrics,
             }
           }
@@ -5696,6 +5766,8 @@ button.aw-child-trigger:focus-visible{outline:none}
                 runNativeVersion: matchedRun.nativeVersion ?? 1,
                 runTools: matchedRun.tools ?? 0,
                 runError: matchedRun.error ?? null,
+                runCancelCause: matchedRun.cancelCause ?? null,
+                runCancelReason: matchedRun.cancelReason ?? null,
                 runStopReason: matchedRun.stopReason ?? null,
               }
             },
@@ -5740,14 +5812,15 @@ button.aw-child-trigger:focus-visible{outline:none}
           }, [isAcpReply, collapsed, replyKey, turnNo, steps.length])
           if (isV2AcpTurn) {
             const active = ACTIVE_RUN.has(turnMeta.runState)
-            const hasAlert = Boolean(turnMeta.runError || turnMeta.runState === 'failed' || turnMeta.runState === 'interrupted')
-            const dotState = active ? 'ongoing' : turnMeta.runState === 'failed' || turnMeta.runError ? 'error' : turnMeta.runState === 'interrupted' ? 'warning' : null
+            const errorFull = extractIssueText(turnMeta.runError)
+            const errorLine = firstNonEmptyLine(errorFull)
+            const hasAlert = Boolean(errorFull || turnMeta.runState === 'failed' || turnMeta.runState === 'interrupted')
+            const dotState = active ? 'ongoing' : turnMeta.runState === 'failed' || (turnMeta.runState !== 'interrupted' && Boolean(errorFull)) ? 'error' : turnMeta.runState === 'interrupted' ? 'warning' : null
             const toolCount = turnMeta.runTools > 0 ? (turnMeta.runTools === 1 ? tt('traceTool') : tt('traceTools', { n: turnMeta.runTools })) : null
             const resolvedOpenFile = openFile ?? makeOpenFile(sessionId, turnMeta.cwd)
+            const cancelText = turnMeta.runState === 'interrupted' ? cancelCauseText(turnMeta.runCancelCause, turnMeta.runCancelReason, tt) : ''
             const stopText = turnMeta.runStopReason && turnMeta.runStopReason !== 'end_turn' ? stopReasonText(turnMeta.runStopReason, tt) : ''
-            const errorFull = typeof turnMeta.runError === 'string' ? turnMeta.runError : String(turnMeta.runError?.message ?? '')
-            const errorLine = errorFull.split(/\r?\n/u).find(line => line.trim())?.trim() ?? ''
-            const alertText = hasAlert && !active ? errorLine || stopText || tt(turnMeta.runState === 'interrupted' ? 'turnInterrupted' : 'turnFailed') : ''
+            const alertText = hasAlert && !active ? errorLine || cancelText || stopText || tt(turnMeta.runState === 'interrupted' ? 'turnInterrupted' : 'turnFailed') : ''
             return h('div', { className: 'acpw aw-v2-trace' },
               h('button', {
                 type: 'button',

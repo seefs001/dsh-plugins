@@ -1,4 +1,5 @@
 import { StringDecoder } from 'node:string_decoder'
+import { formatErrorMessage, formatRpcErrorMessage } from './activity.js'
 
 const MAX_FRAME_BYTES = 16 * 1024 * 1024
 const DEFAULT_GRACE_EXIT_MS = 1_000
@@ -50,7 +51,7 @@ async function awaitBounded(promise, timeoutMs) {
 
 export class RpcError extends Error {
   constructor(message, code = -32603) {
-    super(message)
+    super(formatErrorMessage(message, 'ACP request failed'))
     this.name = 'RpcError'
     this.code = code
   }
@@ -147,7 +148,7 @@ export class AcpConnection {
     this.pending.delete(message.id)
     clearTimeout(pending.timer)
     void this.notificationTail.then(() => {
-      if (message.error) pending.reject(new RpcError(message.error.message ?? 'ACP request failed', message.error.code))
+      if (message.error) pending.reject(new RpcError(formatRpcErrorMessage(message.error), message.error.code))
       else pending.resolve(message.result ?? {})
     }, pending.reject)
   }

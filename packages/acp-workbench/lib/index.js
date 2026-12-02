@@ -1,6 +1,7 @@
 import { DOMAIN_SPEC } from './store.js'
 import { Workbench } from './manager.js'
 import { NativeAcp } from './native.js'
+import { formatErrorMessage } from './activity.js'
 
 export const name = 'acp-workbench'
 export const inject = ['storageDomain', 'subprocess', 'webServer', 'connection', 'llm', 'agents', 'sessions', 'subagents', 'attachments']
@@ -160,7 +161,7 @@ export async function apply(ctx, config = {}) {
         if (['provider-save', 'provider-remove'].includes(op.action)) native.syncProviders()
       }
       send(res, 200, result)
-    } catch (error) { send(res, 400, { message: error.message ?? String(error) }) }
+    } catch (error) { send(res, 400, { message: formatErrorMessage(error, 'Request failed') }) }
   })
   register('/events', (req, res, peer) => {
     if (!admit(res, peer)) return
