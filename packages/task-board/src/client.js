@@ -1564,11 +1564,11 @@ textarea.tbc-in{height:auto;min-height:84px;padding:8px 10px;resize:vertical;lin
             }
           }
           scope.effect(() => reg('board', 'task-board', {
-            label: () => t('panel'), description: () => t('cmdBoard'), icon: h(IconBoard, { size: 16 }), available: () => true,
+            label: () => t('panel'), description: () => t('cmdBoard'), icon: IconBoard, available: () => true,
             ui: { kind: 'action', run: () => { store.openBoard() } },
           }), 'task-board: /board')
           scope.effect(() => reg('task', 'board-task', {
-            label: () => t('cmdTask'), description: () => t('cmdTaskD'), icon: h(IconBoard, { size: 16 }), available: () => true,
+            label: () => t('cmdTask'), description: () => t('cmdTaskD'), icon: IconBoard, available: () => true,
             ui: {
               kind: 'popupSelect',
               searchLabels: () => ({ placeholder: t('cmdPh'), empty: t('cmdEmpty'), noResults: t('cmdNone') }),
