@@ -36,7 +36,6 @@ window.__ModuleLoader__.load({
       },
     }
 
-    const CSS = `.dsj-chip{display:inline}[data-composer-chip="reference"]{cursor:pointer}`
 
     const enc = encodeURIComponent
     const buildChatAddress = t => (t && typeof t === 'object' && typeof t.childSessionId === 'string'
@@ -233,23 +232,12 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, COPY), 'session-jump: dictionaries')
         const boundT = ctx.locale.bind(NS)
 
-        let styleEl = null
-        const ensureStyles = () => {
-          const head = G.document?.head
-          if (styleEl || !head) return
-          styleEl = G.document.createElement('style')
-          styleEl.setAttribute('data-plugin', 'dsh-session-jump')
-          styleEl.textContent = CSS
-          head.appendChild(styleEl)
-        }
-        ensureStyles()
-        ctx.effect(() => () => { closeMenu(); clearToast(); overlayListeners.clear(); styleEl?.remove(); styleEl = null }, 'session-jump: cleanup')
+        ctx.effect(() => () => { closeMenu(); clearToast(); overlayListeners.clear() }, 'session-jump: cleanup')
 
         const activate = (sid, label, anchor, force, t) => {
           if (!sid || !sessionExists(sid, ctx.sessions)) { notify(ctx, t('notFound')); return false }
           const pref = !force && readDefault()
           if (pref) return openDestination(pref, sid, ctx, t)
-          ensureStyles()
           openMenu(sid, label, anchor, null, ctx, t)
           return true
         }
@@ -412,4 +400,9 @@ window.__ModuleLoader__.load({
       _internal: { COPY, DESTINATIONS, STORAGE_KEY, buildChatAddress, decodeSessionUri, resolveSessionId, readDefault, writeDefault, clearDefault, sessionExists, openDestination, openMenu, closeMenu },
     }
   },
+  meta: () => ({
+    stylesheets: {
+      'client.css': { text: () => `.dsj-chip{display:inline}[data-composer-chip="reference"]{cursor:pointer}` },
+    },
+  }),
 })

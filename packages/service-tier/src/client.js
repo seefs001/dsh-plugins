@@ -41,15 +41,6 @@ window.__ModuleLoader__.load({
     }
     const useTiers = () => React.useSyncExternalStore(store.subscribe, store.get)
 
-    const CSS = `
-.st-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:background-color .15s,color .15s}
-.st-btn:disabled{opacity:.6;cursor:wait}
-.st-wrap{position:relative;display:inline-flex}
-.st-error{position:absolute;right:0;bottom:calc(100% + 6px);z-index:10;box-sizing:border-box;width:max-content;max-width:min(22em,calc(100vw - 24px));padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;overflow-wrap:anywhere;color:var(--dsw-alias-state-error-primary)}
-.st-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.st-btn[data-active=true]{color:var(--dsw-alias-state-warn-primary)}
-@media (hover:hover){.st-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-`
 
     function Tip({ label, side = 'top', disabled = false, children }) {
       if (Tooltip) return h(Tooltip, { label, side, portal: true, disabled }, children)
@@ -117,12 +108,6 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'en', { label: 'Fast', fastOn: 'Fast: On ({model})', fastOff: 'Fast: Off ({model})', speed: 'Service tier', default: 'Default speed', ultrafast: 'Ultrafast', saving: 'Saving service tier…', failed: 'Could not save service tier: ' }), 'service-tier: en')
         ctx.effect(() => ctx.locale.register(NS, 'zh', { label: '快速', fastOn: '快速模式：已开启（{model}）', fastOff: '快速模式：已关闭（{model}）', speed: '服务档位', default: '默认速度', ultrafast: '超快', saving: '正在保存服务档位…', failed: '服务档位保存失败：' }), 'service-tier: zh')
-        ctx.effect(() => {
-          const style = document.createElement('style')
-          style.textContent = CSS
-          document.head.append(style)
-          return () => style.remove()
-        }, 'service-tier: styles')
         const t = ctx.locale.bind(NS)
         ctx.effect(() => {
           store.report = message => {
@@ -175,4 +160,18 @@ window.__ModuleLoader__.load({
       },
     }
   },
+  meta: () => ({
+    stylesheets: {
+      'client.css': { text: () => `
+.st-btn.st-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:background-color .15s,color .15s}
+.st-btn svg{flex:none}
+.st-btn.st-btn:disabled{opacity:.6;cursor:wait}
+.st-wrap{position:relative;display:inline-flex}
+.st-error{position:absolute;right:0;bottom:calc(100% + 6px);z-index:10;box-sizing:border-box;width:max-content;max-width:min(22em,calc(100vw - 24px));padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;overflow-wrap:anywhere;color:var(--dsw-alias-state-error-primary)}
+.st-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.st-btn.st-btn[data-active=true]{color:var(--dsw-alias-state-warn-primary)}
+@media (hover:hover){.st-btn.st-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.st-btn.st-btn[data-active=true]:hover:not(:disabled){color:var(--dsw-alias-state-warn-primary)}}
+` },
+    },
+  }),
 })

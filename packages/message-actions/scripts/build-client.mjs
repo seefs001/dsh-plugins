@@ -2,6 +2,7 @@ import { build } from 'esbuild'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { CSS as CLIENT_CSS } from '../src/client.styles.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const CHECK_ONLY = process.argv.includes('--check')
@@ -41,6 +42,11 @@ const artifact = `window.__ModuleLoader__.load({
 ${result.outputFiles[0].text}
     return module.exports.default
   },
+  meta: () => ({
+    stylesheets: {
+      'client.css': { text: () => ${JSON.stringify(CLIENT_CSS)} },
+    },
+  }),
 })
 `
 const markdownChunk = `window.__ModuleLoader__.load({

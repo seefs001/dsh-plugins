@@ -18,12 +18,6 @@ window.__ModuleLoader__.load({
         providerDefault: '提供方默认',
       },
     }
-    const CSS = `
-.dsh-subagent-model{display:flex;align-items:center;gap:4px;min-width:0;max-width:360px;height:28px;padding:0 4px 0 8px;color:var(--dsw-alias-label-secondary);font-size:13px;font-weight:400;line-height:20px;cursor:default}
-.dsh-subagent-model__name,.dsh-subagent-model__effort{display:var(--dsh-composer-model-text-display,block);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-subagent-model__effort{flex-shrink:1000;opacity:.78}
-.dsh-subagent-model__icon{display:var(--dsh-composer-model-icon-display,none);flex:none}
-`
 
     function ModelIcon() {
       return h('svg', {
@@ -40,12 +34,6 @@ window.__ModuleLoader__.load({
         for (const [lang, dictionary] of Object.entries(DICTS)) {
           ctx.effect(() => ctx.locale.register(NS, lang, dictionary))
         }
-        ctx.effect(() => {
-          const style = document.createElement('style')
-          style.textContent = CSS
-          document.head.append(style)
-          return () => style.remove()
-        }, 'subagent-model: styles')
         const t = ctx.locale.bind(NS)
         const subscribeLocale = listener => ctx.locale.subscribe(listener)
         const localeSnapshot = () => ctx.locale.getSnapshot()
@@ -95,4 +83,14 @@ window.__ModuleLoader__.load({
       },
     }
   },
+  meta: () => ({
+    stylesheets: {
+      'client.css': { text: () => `
+.dsh-subagent-model{display:flex;align-items:center;gap:4px;min-width:0;max-width:360px;height:28px;padding:0 4px 0 8px;color:var(--dsw-alias-label-secondary);font-size:13px;font-weight:400;line-height:20px;cursor:default}
+.dsh-subagent-model__name,.dsh-subagent-model__effort{display:var(--dsh-composer-model-text-display,block);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-subagent-model__effort{flex-shrink:1000;opacity:.78}
+.dsh-subagent-model__icon{display:var(--dsh-composer-model-icon-display,none);flex:none}
+` },
+    },
+  }),
 })

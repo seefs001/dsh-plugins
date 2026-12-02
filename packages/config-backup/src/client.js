@@ -19,13 +19,10 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en: EN, zh: ZH }), 'config-backup: locale')
-        const styleRef = { el: null }
         const cleanups = []
         ctx.effect(() => () => {
-          styleRef.el?.remove()
-          styleRef.el = null
           while (cleanups.length) cleanups.pop()?.()
-        }, 'config-backup: styles')
+        }, 'config-backup: cleanup')
 
         const t = ctx.locale.bind(NS)
         let PageComp = null
@@ -33,7 +30,7 @@ window.__ModuleLoader__.load({
         const listeners = new Set()
         const initPage = mod => {
           if (!PageComp) {
-            const built = mod.createConfigBackupPage(ctx, styleRef)
+            const built = mod.createConfigBackupPage(ctx)
             PageComp = built.ConfigBackupPage
             if (typeof built.dispose === 'function') cleanups.push(built.dispose)
           }

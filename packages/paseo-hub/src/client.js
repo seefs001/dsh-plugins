@@ -50,23 +50,6 @@ window.__ModuleLoader__.load({
       tvUnconfigured: '未配置',
     }
 
-    const TV_CSS = `
-.ph-tv{display:flex;flex-direction:column}
-.ph-tv-row{min-width:0}
-.ph-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
-.ph-tv-summary{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
-.ph-tv-summary.is-err{color:var(--dsw-alias-state-error-primary)}
-.ph-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
-.ph-tv-body{display:flex;flex-direction:column;min-width:0}
-.ph-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
-.ph-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
-.ph-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}
-.ph-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}
-.ph-tv-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}
-.ph-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
-.ph-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
-.ph-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-`
 
     const IconHub = ({ size = 16 }) => h('svg', {
       width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -82,21 +65,10 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'paseo-hub: en')
         ctx.effect(() => ctx.locale.register(NS, 'zh', ZH), 'paseo-hub: zh')
-        const styleRef = { tv: null, page: null }
         const cleanups = []
-        const ensureTvStyles = () => {
-          if (styleRef.tv || typeof document === 'undefined' || !document.head) return
-          styleRef.tv = document.createElement('style')
-          styleRef.tv.textContent = TV_CSS
-          document.head.append(styleRef.tv)
-        }
         ctx.effect(() => () => {
-          styleRef.tv?.remove()
-          styleRef.tv = null
-          styleRef.page?.remove()
-          styleRef.page = null
           while (cleanups.length) cleanups.pop()?.()
-        }, 'paseo-hub: styles')
+        }, 'paseo-hub: cleanup')
         const t = ctx.locale.bind(NS)
 
         function parseHubCall(phase, block) {
@@ -141,8 +113,6 @@ window.__ModuleLoader__.load({
         }
 
         function HubToolRow({ toolName, phase, block, inspect, useDisclosure }) {
-          const useStyleEffect = React.useLayoutEffect ?? React.useEffect
-          useStyleEffect(ensureTvStyles, [])
           const { expanded, toggle } = useDisclosure()
           const parsed = parseHubCall(phase, block)
           const running = parsed.state === 'preparing' || parsed.state === 'running'
@@ -186,7 +156,7 @@ window.__ModuleLoader__.load({
         const listeners = new Set()
         const initPage = mod => {
           if (!PageComp) {
-            const built = mod.createHubPage(ctx, styleRef, IconHub)
+            const built = mod.createHubPage(ctx, IconHub)
             PageComp = built.HubPage
             if (typeof built.dispose === 'function') cleanups.push(built.dispose)
           }
@@ -239,4 +209,25 @@ window.__ModuleLoader__.load({
       },
     }
   },
+  meta: () => ({
+    stylesheets: {
+      'client.css': { text: () => `
+.ph-tv{display:flex;flex-direction:column}
+.ph-tv-row{min-width:0}
+.ph-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
+.ph-tv-summary{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
+.ph-tv-summary.is-err{color:var(--dsw-alias-state-error-primary)}
+.ph-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.ph-tv-body{display:flex;flex-direction:column;min-width:0}
+.ph-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
+.ph-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
+.ph-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}
+.ph-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}
+.ph-tv-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}
+.ph-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
+.ph-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
+.ph-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
+` },
+    },
+  }),
 })
