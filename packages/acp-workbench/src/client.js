@@ -5,9 +5,10 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const {
       Button, CodeBlock, DiffBlock, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, JsonBlock, MarkdownText, MarqueeText, Menu, Modal, PathLabel, ReadBlock, SearchBlock, SegmentedTabs, StateDot, Switch, Tag, TerminalBlock, TextShimmer, Tooltip, WebBlock, diffTotals, extractMarkdownPlainText, useHoverMarquee,
-      IconArchiveOutlineRegular, IconBranchOutlineRegular, IconBrowseOutlineRegular, IconCheckOutlineRegular, IconChecklistOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconEditOutlineRegular, IconGlobeOutlineRegular, IconPlayOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular, IconStopFillRegular, IconUnarchiveOutlineRegular, IconUsersOutlineRegular,
+      IconArchiveOutlineRegular, IconBranchOutlineRegular, IconBrowseOutlineRegular, IconCheckOutlineRegular, IconChecklistOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconEditOutlineRegular, IconGlobeOutlineRegular, IconPlanOutlineRegular, IconPlayOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular, IconStopFillRegular, IconUnarchiveOutlineRegular, IconUsersOutlineRegular,
       IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconInfoOutlineRegular,
       IconWarningTriangleOutlineRegular,
+      PermissionIconAutoReviewMedium, PermissionIconAutoReviewRegular, PermissionIconFullAccessMedium, PermissionIconFullAccessRegular, PermissionIconReadOnlyMedium, PermissionIconReadOnlyRegular, PermissionIconWorkspaceWriteMedium, PermissionIconWorkspaceWriteRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const ArchiveGlyph = IconArchiveOutlineRegular ?? function ArchiveFallback({ size = 14 }) {
       return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, 'aria-hidden': true },
@@ -167,7 +168,6 @@ window.__ModuleLoader__.load({
       localUsageLabel: 'Local DSH activity', localUsage24h: '24h: {sessions} sessions · {turns} turns', localUsage7d: '7d: {sessions} sessions · {turns} turns', localUsageTotal: 'Total: {sessions} sessions · {turns} turns',
       cliActivityLabel: 'This machine (CLI)', cliActivityPeriod: '{period}: {requests} reqs · {sessions} sessions',
       urlElicitation: 'External link confirmation', urlOpen: 'Open link', urlAccept: 'Confirm', urlDecline: 'Decline', urlHelp: 'Inspect the link before opening or confirming.',
-      steerLabel: 'Steer active turn', steerPlaceholder: 'Send guidance to the running turn without canceling…', steerSend: 'Steer',
       'cap.loadSession': 'Load session', 'cap.resume': 'Resume', 'cap.fork': 'Fork', 'cap.close': 'Close', 'cap.options': 'Session options',
       'cap.steering': 'Steering', 'cap.additionalDirs': 'Extra dirs', 'cap.image': 'Image input', 'cap.audio': 'Audio input', 'cap.embeddedContext': 'Embedded context',
       'cap.list': 'Session list', 'cap.mcpHttp': 'MCP over HTTP', 'cap.mcpSse': 'MCP over SSE',
@@ -393,7 +393,6 @@ window.__ModuleLoader__.load({
       localUsageLabel: 'DSH 本地记录', localUsage24h: '近 24h：{sessions} 会话 · {turns} 轮', localUsage7d: '近 7d：{sessions} 会话 · {turns} 轮', localUsageTotal: '累计：{sessions} 会话 · {turns} 轮',
       cliActivityLabel: '本机 CLI 统计', cliActivityPeriod: '{period}：{requests} 请求 · {sessions} 会话',
       urlElicitation: '外部链接确认', urlOpen: '打开链接', urlAccept: '确认', urlDecline: '拒绝', urlHelp: '请核对链接后再打开或确认。',
-      steerLabel: '引导当前轮次', steerPlaceholder: '无需中止，直接向运行中的轮次补充指令…', steerSend: '发送引导',
       'cap.loadSession': '加载会话', 'cap.resume': '恢复会话', 'cap.fork': '分支会话', 'cap.close': '关闭会话', 'cap.options': '会话选项',
       'cap.steering': '运行中引导', 'cap.additionalDirs': '附加目录', 'cap.image': '图片输入', 'cap.audio': '音频输入', 'cap.embeddedContext': '嵌入上下文',
       'cap.list': '会话列表', 'cap.mcpHttp': 'HTTP MCP', 'cap.mcpSse': 'SSE MCP',
@@ -4067,21 +4066,6 @@ window.__ModuleLoader__.load({
             error || view.error ? h('p', { role: 'alert', className: 'aw-error' }, error || view.error) : null))
         }
 
-        function SteerBar({ sessionId, externalId, view, disabled }) {
-          const tt = useT()
-          const [text, setText] = React.useState('')
-          const submit = async event => {
-            event.preventDefault()
-            const trimmed = text.trim()
-            if (!trimmed || disabled) return
-            const result = await view.run({ action: 'native-steer', dshSessionId: sessionId, externalId, text: trimmed })
-            if (result) setText('')
-          }
-          return h('form', { className: 'aw-card aw-steer', onSubmit: submit, 'aria-label': tt('steerLabel') },
-            h(Input, { className: 'aw-input', value: text, disabled, placeholder: tt('steerPlaceholder'), 'aria-label': tt('steerLabel'), onChange: e => setText(e.target.value) }),
-            h(Button, { type: 'submit', size: 'sm', variant: 'outline', disabled: disabled || !text.trim() }, tt('steerSend')))
-        }
-
         const projectedModelOf = projection => projection?.next ?? projection?.lastUsed ?? (typeof projection?.provider === 'string' ? projection : null)
 
         function NativeDock(props) {
@@ -4102,11 +4086,9 @@ window.__ModuleLoader__.load({
           useCommandScope(props.sessionId, canWrite && data?.status === 'idle' && !view.error && binding?.state === 'idle' && !binding.archived ? binding.id : null, data?.commandStamp, provider?.label)
           const attentionChildren = sessions.filter(s => s.native.sessionId !== props.sessionId && !s.native.retired && !s.archived && !archivedIds.has(s.native.sessionId) && s.interactions.length > 0)
           const notices = binding && !binding.archived && data.noticeFeed?.externalId === binding.id && data.noticeFeed.remoteId === binding.remoteId && data.noticeFeed.items.length ? data.noticeFeed : null
-          const canSteer = !!(binding && !binding.archived && data?.controls?.canSteer && canWrite)
-          if (!notices && !own.length && !attentionChildren.length && !canSteer && !view.error) return null
+          if (!notices && !own.length && !attentionChildren.length && !view.error) return null
           return h('div', { className: 'acpw aw-dock' },
             own.length ? h(InteractionCard, { key: own[0].item.id, item: own[0].item, sessionId: own[0].session.id, cwd: own[0].session.cwd, run: view.run, disabled: view.busy || !canWrite }) : null,
-            canSteer ? h(SteerBar, { key: 'steer:' + binding.id, sessionId: props.sessionId, externalId: binding.id, view, disabled: view.busy }) : null,
             notices ? h(ConnectionNotices, { key: 'notice:' + binding.id + ':' + notices.connection, report: notices }) : null,
             attentionChildren.length ? h(ChildAttentionDeck, { key: props.sessionId, attentionChildren, view, canWrite }) : null,
             view.error ? h('p', { className: 'aw-error', role: 'alert' }, view.error) : null)
@@ -5517,26 +5499,41 @@ window.__ModuleLoader__.load({
             }))
         }
 
-        function ModeGlyph({ plan }) {
-          if (plan && IconChecklistOutlineRegular) return h(IconChecklistOutlineRegular, { size: 14 })
-          return h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-            h('path', { d: 'M8 1.75 13 3.75v3.8c0 3.1-2.1 5.65-5 6.7-2.9-1.05-5-3.6-5-6.7v-3.8L8 1.75Z' }),
-            h('path', { d: 'M8 5.25v3.1M8 10.6h.01' }))
+        function modeGlyphOf(modeId, surface) {
+          const key = typeof modeId === 'string' ? modeId.toLowerCase().replace(/[\s_]+/gu, '-') : ''
+          const menu = surface === 'menu'
+          if (key === 'plan') {
+            const PlanIcon = IconPlanOutlineRegular ?? IconChecklistOutlineRegular
+            return PlanIcon ? h(PlanIcon, { size: menu ? 16 : 14 }) : null
+          }
+          let Glyph = menu ? PermissionIconWorkspaceWriteRegular : PermissionIconWorkspaceWriteMedium
+          if (key === 'bypass-permissions' || key === 'bypasspermissions' || key === 'bypass' || key === 'yolo' || key === 'full-access' || key === 'dontask' || key === 'agent') {
+            Glyph = menu ? PermissionIconFullAccessRegular : PermissionIconFullAccessMedium
+          } else if (key === 'ask' || key === 'read-only' || key === 'readonly') {
+            Glyph = menu ? PermissionIconReadOnlyRegular : PermissionIconReadOnlyMedium
+          } else if (key === 'auto' || key === 'auto-review') {
+            Glyph = menu ? PermissionIconAutoReviewRegular : PermissionIconAutoReviewMedium
+          }
+          return Glyph ? h(Glyph) : null
         }
 
-        function ToolbarSelect({ label, description, value, options, disabled, tone, icon, onSelect }) {
+        function ToolbarSelect({ label, description, value, options, disabled, tone, kind, icon, optionIcon, onSelect }) {
           const [open, setOpen] = React.useState(false)
           const current = options.find(item => item.value === value) ?? options[0]
           const display = current?.name ?? value ?? ''
           const tooltip = description ? `${label}: ${display} — ${description}` : current?.description ? `${label}: ${display} — ${current.description}` : `${label}: ${display}`
-          const items = options.map(option => ({
-            id: option.value,
-            label: option.description
-              ? h('span', { className: 'aw-menu-item-copy' },
-                h('span', { className: 'aw-menu-item-label' }, option.name ?? option.value),
-                h('span', { className: 'aw-menu-item-desc' }, option.description))
-              : (option.name ?? option.value),
-          }))
+          const items = options.map(option => {
+            const itemIcon = typeof optionIcon === 'function' ? optionIcon(option.value) : null
+            return {
+              id: option.value,
+              ...(itemIcon ? { icon: itemIcon } : {}),
+              label: option.description
+                ? h('span', { className: 'aw-menu-item-copy' },
+                  h('span', { className: 'aw-menu-item-label' }, option.name ?? option.value),
+                  h('span', { className: 'aw-menu-item-desc' }, option.description))
+                : (option.name ?? option.value),
+            }
+          })
           return h(Menu, {
             open: open && !disabled,
             items,
@@ -5548,6 +5545,7 @@ window.__ModuleLoader__.load({
             anchor: h('button', {
               type: 'button',
               className: 'aw-tb-btn',
+              'data-kind': kind || undefined,
               'data-tone': tone || undefined,
               'data-has-icon': icon ? 'true' : undefined,
               disabled,
@@ -5580,6 +5578,8 @@ window.__ModuleLoader__.load({
           return h(NativePermissionFallback, { sessionId })
         }
 
+        const SESSION_ONLY_OPTIONS = new Set(['auto_compaction', 'auto_retry', 'steering_mode', 'follow_up_mode'])
+
         function NativeModelControls({ sessionId, useAccess, useProjection }) {
           const tt = useT()
           const modelSelection = projectedModelOf(typeof useProjection === 'function' ? useProjection('modelSelection') : undefined)
@@ -5596,7 +5596,7 @@ window.__ModuleLoader__.load({
           const contextOpt = options.find(item => item.id === 'context' && item.type === 'select' && item.choices?.length > 1)
           const fastOpt = options.find(item => item.id === 'fast')
           const modeOpt = modes ? null : options.find(item => item.category === 'mode' && item.type === 'select' && item.choices?.length > 1)
-          const extraOptions = options.filter(item => item !== modeOpt && item.id !== 'context' && item.id !== 'fast' && (item.type === 'boolean' || item.choices?.length > 1))
+          const extraOptions = options.filter(item => item !== modeOpt && item.id !== 'context' && item.id !== 'fast' && item.category !== 'session_config' && !SESSION_ONLY_OPTIONS.has(item.id) && (item.type === 'boolean' || item.choices?.length > 1))
           if (!modes && !modeOpt && !contextOpt && !fastOpt && !extraOptions.length) return null
 
           const currentMode = modes ? (controls.mode ?? modes.options[0].value) : modeOpt ? (controls.values?.[modeOpt.id] ?? modeOpt.defaultValue ?? modeOpt.choices[0].value) : null
@@ -5629,8 +5629,10 @@ window.__ModuleLoader__.load({
               value: currentMode,
               options: modes.options,
               disabled,
+              kind: 'mode',
               tone: isPlanMode ? 'plan' : undefined,
-              icon: h(ModeGlyph, { plan: isPlanMode }),
+              icon: modeGlyphOf(currentMode, 'trigger'),
+              optionIcon: id => modeGlyphOf(id, 'menu'),
               onSelect: modeId => view.run({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, modeId }),
             }) : modeOpt ? h(ToolbarSelect, {
               label: tt('mode'),
@@ -5638,8 +5640,10 @@ window.__ModuleLoader__.load({
               value: currentMode,
               options: modeOpt.choices,
               disabled,
+              kind: 'mode',
               tone: isPlanMode ? 'plan' : undefined,
-              icon: h(ModeGlyph, { plan: isPlanMode }),
+              icon: modeGlyphOf(currentMode, 'trigger'),
+              optionIcon: id => modeGlyphOf(id, 'menu'),
               onSelect: value => view.run({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: modeOpt.id, value }),
             }) : null,
             contextOpt ? h(ToolbarSelect, {
@@ -6643,9 +6647,6 @@ window.__ModuleLoader__.load({
 .aw-quota-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .aw-sub-stats{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l1);font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .aw-sub-stats strong{font-weight:500;color:var(--dsw-alias-label-secondary)}
-.aw-steer{display:flex;align-items:center;gap:8px;padding:6px 8px}
-.aw-steer .aw-input{flex:1 1 auto;min-width:0}
-.aw-steer button{flex:none;white-space:nowrap}
 .aw-url-link{color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));text-decoration:underline;overflow-wrap:anywhere;font-size:12px}
 .aw-empty-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:36px 20px;border:.5px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);text-align:center;color:var(--dsw-alias-label-secondary)}
 .aw-stack{display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -6690,21 +6691,23 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.aw-found li:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .aw-empty{padding:24px 12px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:12px}
 .aw-tb{display:inline-flex;align-items:center;gap:4px;flex:none}
-.aw-tb-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;padding:0 6px 0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);outline:none;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:400;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
+.aw-tb-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:0;max-width:220px;overflow:hidden;height:28px;padding:0 4px 0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);outline:none;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;font-weight:400;white-space:nowrap;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}
+.aw-tb-btn[data-kind=mode]{padding:0 4px 0 10px;font-weight:500}
 @media (hover:hover){.aw-tb-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
 .aw-tb-btn:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
 .aw-tb-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .aw-tb-btn[data-active=true]{background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-weight:500}
 .aw-tb-btn[data-active=true][data-tone=fast]{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary)}
-.aw-tb-btn[data-tone=plan]{background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-weight:500}
+.aw-tb-btn[data-tone=plan]{padding:0 8px;background:var(--dsw-alias-state-business-tertiary);color:var(--dsw-alias-state-business-primary);font-weight:500}
 @media (hover:hover){.aw-tb-btn[data-tone=plan]:hover:not(:disabled),.aw-tb-btn[data-active=true]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-business-tertiary),var(--dsw-alias-state-business-primary) 6%)}.aw-tb-btn[data-active=true][data-tone=fast]:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-warn-tertiary),var(--dsw-alias-state-warn-primary) 8%)}}
 .aw-tb-icon{width:28px;padding:0}
-.aw-tb-glyph{display:none;flex:none;align-items:center;justify-content:center}
-.aw-tb-glyph>svg{width:14px;height:14px}
+.aw-tb-glyph{display:inline-flex;flex:none;align-items:center;justify-content:center}
+.aw-tb-glyph>svg{width:16px;height:16px}
+.aw-tb-btn[data-tone=plan] .aw-tb-glyph>svg{width:14px;height:14px}
 .aw-tb-chev{display:inline-flex;flex:none;color:var(--dsw-alias-label-caption);transition:transform 120ms ease}
 .aw-tb-btn[data-tone=plan] .aw-tb-chev{color:currentColor}
 .aw-tb-chev[data-open=true]{transform:rotate(180deg)}
-@container (max-width:460px){.aw-tb{gap:2px}.aw-tb-btn{max-width:120px;padding:0 5px;gap:3px}.aw-tb-btn[data-has-icon=true] .aw-tb-glyph{display:inline-flex}.aw-tb-btn[data-has-icon=true] .aw-tb-label{display:none}}
+@container (max-width:460px){.aw-tb{gap:2px}.aw-tb-btn{max-width:120px;padding:0 5px;gap:3px}.aw-tb-btn[data-has-icon=true] .aw-tb-label{display:none}}
 .aw-ctx-root{display:inline-flex;align-items:center;flex:none}
 .aw-ctx-btn{--aw-ctx-tint:var(--dsw-alias-label-secondary)}
 .aw-ctx-btn[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);--aw-ctx-tint:var(--dsw-alias-label-primary)}

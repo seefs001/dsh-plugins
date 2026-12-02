@@ -1346,21 +1346,21 @@ export class PiRpcConnection {
       {
         id: 'auto_compaction',
         name: 'Auto compact',
-        category: 'model_config',
+        category: 'session_config',
         type: 'boolean',
         currentValue: Boolean(this.state?.autoCompactionEnabled),
       },
       {
         id: 'auto_retry',
         name: 'Auto retry',
-        category: 'model_config',
+        category: 'session_config',
         type: 'boolean',
         currentValue: Boolean(this.autoRetryEnabled),
       },
       {
         id: 'steering_mode',
         name: 'Steering',
-        category: 'model_config',
+        category: 'session_config',
         type: 'select',
         currentValue: this.state?.steeringMode || 'one-at-a-time',
         options: [
@@ -1371,7 +1371,7 @@ export class PiRpcConnection {
       {
         id: 'follow_up_mode',
         name: 'Follow-up',
-        category: 'model_config',
+        category: 'session_config',
         type: 'select',
         currentValue: this.state?.followUpMode || 'one-at-a-time',
         options: [
