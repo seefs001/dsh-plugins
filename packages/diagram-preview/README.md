@@ -17,7 +17,7 @@ dsh plugin --profile web add "github:seefs001/dsh-plugins#main&path:/packages/di
 | `echarts` | JSON 格式的 ECharts option（不支持 JS 代码片段） |
 | `svg` | 带 SVG 命名空间的独立 SVG 图像 |
 
-渲染库随插件打包并在浏览器沙箱中按需本地加载，图表以静态图像呈现（不执行脚本，不支持交互控件与外链资源）。未标记的代码块、普通 JSON、数学公式与其他语言保持原样。
+渲染库随插件打包并在浏览器沙箱中按需本地加载，图表以静态图像呈现（不执行脚本，不支持交互控件与外链资源）。未标记的代码块、普通 JSON、数学公式与其他语言保持原样。同时会自动将 Markdown 表格单元格中的 `<br>` / `<br/>` 渲染为换行（行内代码与转义文本保持原样）。
 
 ## 渲染器构建
 

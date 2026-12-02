@@ -16,6 +16,12 @@ window.__ModuleLoader__.load({
     const CODE_FOLD_THRESHOLD = 25
     const CODE_FOLD_PREVIEW_LINES = 12
     const FOLD_SKIP_LANGS = new Set(['math', 'action-card'])
+    const TABLE_BR_HINT_RE = /<br\s*\/?>/i
+    const TABLE_BR_TAG_RE = /^<br\s*\/?>$/i
+    const TABLE_CONTAINER_TAGS = new Set(['div', 'blockquote', 'ul', 'ol', 'li', 'section'])
+    const TABLE_SECTION_TAGS = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr'])
+    const TABLE_CELL_TAGS = new Set(['th', 'td'])
+    const TABLE_BR_SKIP_TAGS = new Set(['code', 'pre', 'svg', 'math', 'script', 'style'])
 
     const css = `
 .dsh-diagram {
@@ -1143,6 +1149,115 @@ window.__ModuleLoader__.load({
       return { getCached, render, dispose }
     }
 
+    function cloneWithChildren(node, nextChildren) {
+      if (Array.isArray(nextChildren) && nextChildren.length > 0) {
+        return React.cloneElement(node, undefined, ...nextChildren)
+      }
+      return React.cloneElement(node, undefined, nextChildren)
+    }
+
+    function mapArray(list, fn) {
+      let changed = false
+      let out = null
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list[i]
+        const next = fn(item, i)
+        if (next !== item && !changed) {
+          changed = true
+          out = list.slice(0, i)
+        }
+        if (changed) out.push(next)
+      }
+      return changed ? out : list
+    }
+
+    function transformTableCellChildren(node, cellCache, keyHint) {
+      if (typeof node === 'string') {
+        if (!TABLE_BR_TAG_RE.test(node)) return node
+        return h(React.Fragment, keyHint !== undefined ? { key: keyHint } : null, h('br'), '\n')
+      }
+      if (Array.isArray(node)) {
+        return mapArray(node, (item, i) => transformTableCellChildren(item, cellCache, `dsh-tbr-${i}`))
+      }
+      if (!React.isValidElement(node)) return node
+      if (typeof node.type === 'string' && TABLE_BR_SKIP_TAGS.has(node.type)) return node
+      if (node.props?.dangerouslySetInnerHTML != null || node.props?.children == null) return node
+      if (cellCache.has(node)) return cellCache.get(node)
+      const nextChildren = transformTableCellChildren(node.props.children, cellCache)
+      const next = nextChildren === node.props.children ? node : cloneWithChildren(node, nextChildren)
+      cellCache.set(node, next)
+      return next
+    }
+
+    function transformTableSection(node, tableCache, cellCache) {
+      if (Array.isArray(node)) {
+        return mapArray(node, item => transformTableSection(item, tableCache, cellCache))
+      }
+      if (!React.isValidElement(node) || node.props?.children == null) return node
+      if (tableCache.has(node)) return tableCache.get(node)
+      let next = node
+      if (typeof node.type === 'string' && TABLE_CELL_TAGS.has(node.type)) {
+        const nextChildren = transformTableCellChildren(node.props.children, cellCache)
+        if (nextChildren !== node.props.children) next = cloneWithChildren(node, nextChildren)
+      } else if (node.type === React.Fragment || (typeof node.type === 'string' && TABLE_SECTION_TAGS.has(node.type))) {
+        const nextChildren = transformTableSection(node.props.children, tableCache, cellCache)
+        if (nextChildren !== node.props.children) next = cloneWithChildren(node, nextChildren)
+      }
+      tableCache.set(node, next)
+      return next
+    }
+
+    function transformMarkdownBlock(node, blockCache, tableCache, cellCache) {
+      if (Array.isArray(node)) {
+        if (blockCache.has(node)) return blockCache.get(node)
+        const result = mapArray(node, item => transformMarkdownBlock(item, blockCache, tableCache, cellCache))
+        blockCache.set(node, result)
+        return result
+      }
+      if (!React.isValidElement(node) || node.props?.children == null) return node
+      if (blockCache.has(node)) return blockCache.get(node)
+      let next = node
+      if (node.type === 'table') {
+        next = transformTableSection(node, tableCache, cellCache)
+      } else if (node.type === React.Fragment || (typeof node.type === 'string' && TABLE_CONTAINER_TAGS.has(node.type))) {
+        const nextChildren = transformMarkdownBlock(node.props.children, blockCache, tableCache, cellCache)
+        if (nextChildren !== node.props.children) next = cloneWithChildren(node, nextChildren)
+      }
+      blockCache.set(node, next)
+      return next
+    }
+
+    function installMarkdownTableBr(targetPrimitives) {
+      const MarkdownText = targetPrimitives?.MarkdownText
+      if (!MarkdownText || typeof MarkdownText !== 'object' || typeof MarkdownText.type !== 'function') return undefined
+      const descriptor = Object.getOwnPropertyDescriptor(MarkdownText, 'type')
+      if (descriptor && !descriptor.writable && !descriptor.set) return undefined
+      const original = MarkdownText.type
+      if (original.__dshTableBrPatched) return undefined
+      const blockCache = new WeakMap()
+      const tableCache = new WeakMap()
+      const cellCache = new WeakMap()
+      function PatchedMarkdownText(...args) {
+        const props = args[0]
+        const root = original.apply(this, args)
+        if (props?.omitHtml) return root
+        if (typeof props?.text === 'string' && (!props.text.includes('|') || !TABLE_BR_HINT_RE.test(props.text))) return root
+        if (!React.isValidElement(root) || root.props?.children == null) return root
+        const nextChildren = transformMarkdownBlock(root.props.children, blockCache, tableCache, cellCache)
+        return nextChildren === root.props.children ? root : cloneWithChildren(root, nextChildren)
+      }
+      PatchedMarkdownText.__dshTableBrPatched = true
+      if (original.displayName || original.name) {
+        PatchedMarkdownText.displayName = original.displayName || original.name
+      }
+      MarkdownText.type = PatchedMarkdownText
+      return () => {
+        if (MarkdownText.type === PatchedMarkdownText) {
+          MarkdownText.type = original
+        }
+      }
+    }
+
     return {
       inject: ['slots', 'locale', 'theme'],
       apply(ctx) {
@@ -1207,6 +1322,7 @@ window.__ModuleLoader__.load({
         })
         const pool = createRendererPool()
         ctx.effect(() => () => pool.dispose(), 'diagram-preview: renderer pool')
+        ctx.effect(() => installMarkdownTableBr(primitives), 'diagram-preview: markdown table br')
         const themeSource = {
           getSnapshot: () => ctx.theme.getTheme(),
           subscribe: listener => ctx.on('theme/change', listener),
