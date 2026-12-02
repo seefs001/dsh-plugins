@@ -1,0 +1,855 @@
+import { randomUUID } from 'node:crypto'
+import { collectSessionArtifacts, readArtifactPreview } from './artifacts.js'
+import { DEFAULT_GENERATE_PROMPT, generateMemorialFromSession } from './generator.js'
+import { createRuntimeTracker } from './runtime.js'
+import { SKILL_CONTENT, SKILL_DESCRIPTION, SKILL_NAME, SKILL_WHEN_TO_USE } from './skill.js'
+import {
+  DISPATCH_MODES,
+  DOMAIN_SPEC,
+  EVIDENCE_STATUSES,
+  OpError,
+  REVIEW_STATUSES,
+  SECTION_TYPES,
+  applyOp,
+  buildDispatchPrompt,
+  findMemorial,
+  findMemorialBySession,
+  formatFeedbackBlock,
+  latestRevisionOf,
+  markAnnotationsSent,
+  normalizeState,
+  pendingDraftAnnotations,
+  pruneState,
+  validSessionId,
+} from './state.js'
+
+export const name = 'memorial'
+export const inject = ['storageDomain', 'webServer', 'connection', 'sessionController']
+
+export const STATE_PATH = '/memorial/state'
+export const OP_PATH = '/memorial/op'
+export const COLLECT_PATH = '/memorial/collect'
+export const ARTIFACT_PATH = '/memorial/artifact'
+export const DISPATCH_PATH = '/memorial/dispatch'
+export const SETTINGS_PATH = '/memorial/settings'
+export const GENERATE_PATH = '/memorial/generate'
+export const SUBMIT_TOOL = 'memorial_submit'
+export const READ_TOOL = 'memorial_read'
+export const SOURCE_KIND = 'memorial'
+export const PROVIDER_NAME = 'dsh-memorial'
+
+const MAX_BODY_BYTES = 256 * 1024
+const PRUNE_INTERVAL_MS = 10 * 60_000
+const PROMPT_TIMEOUT_MS = 30_000
+
+function deepFreeze(value) {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value
+  Object.freeze(value)
+  for (const child of Object.values(value)) deepFreeze(child)
+  return value
+}
+
+function sendJson(res, status, payload, headers = {}) {
+  if (res.writableEnded || res.destroyed) return
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.setHeader('cache-control', 'no-store')
+  for (const [k, v] of Object.entries(headers)) res.setHeader(k, v)
+  res.end(JSON.stringify(payload))
+}
+
+function requireOwner(res, peer) {
+  if (peer?.principal?.kind === 'owner') return true
+  if (!res.writableEnded && !res.destroyed) {
+    res.statusCode = peer === undefined ? 401 : 403
+    res.end()
+  }
+  return false
+}
+
+async function readBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
+    size += buf.byteLength
+    if (size > MAX_BODY_BYTES) return null
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+async function readJsonObject(req, res) {
+  const raw = await readBody(req)
+  if (raw === null) {
+    sendJson(res, 413, { ok: false, code: 'payload_too_large', message: `Body exceeds ${MAX_BODY_BYTES} bytes` })
+    return null
+  }
+  let parsed = null
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    sendJson(res, 400, { ok: false, code: 'invalid_json', message: 'Request body must be valid JSON' })
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    sendJson(res, 400, { ok: false, code: 'invalid_json', message: 'Request body must be a JSON object' })
+    return null
+  }
+  return parsed
+}
+
+function sendOpError(res, error, fallbackCode = 'internal_error') {
+  if (error instanceof OpError) {
+    sendJson(res, error.status ?? 400, {
+      ok: false,
+      code: error.code,
+      message: error.message,
+      ...error.details,
+    })
+    return
+  }
+  sendJson(res, 500, {
+    ok: false,
+    code: fallbackCode,
+    message: error?.message ?? String(error),
+  })
+}
+
+// external: DSH reload can overlap storageDomain close and open
+async function openDomain(ctx) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await ctx.storageDomain.open(DOMAIN_SPEC)
+    } catch (error) {
+      if (error?.code !== 'already-open' || attempt >= 20) throw error
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+  }
+}
+
+function parseQuery(req) {
+  return new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
+}
+
+function collectRuntimeIds(state, extra = []) {
+  const ids = new Set()
+  for (const m of state.memorials) {
+    if (m.sessionId) ids.add(m.sessionId)
+  }
+  for (const sid of extra) {
+    if (typeof sid === 'string' && sid) ids.add(sid)
+  }
+  return ids
+}
+
+function buildInjectedMessage(memorialId, formatted, turn) {
+  return deepFreeze(structuredClone({
+    id: randomUUID(),
+    role: 'user',
+    content: [{ type: 'text', text: formatted.text }],
+    source: {
+      kind: SOURCE_KIND,
+      form: 'notice',
+      summary: formatted.summary,
+      memorialId,
+      annotationIds: formatted.annotationIds,
+      ...(Number.isInteger(turn) && turn > 0 ? { turn } : {}),
+    },
+  }))
+}
+
+export function apply(ctx) {
+  let closed = false
+  let tail = Promise.resolve()
+  const pendingDispatches = new Map()
+  const ready = openDomain(ctx)
+  ready.catch(error => ctx.logger?.warn?.(`memorial: cannot open storage: ${error?.message ?? error}`))
+
+  const runtime = createRuntimeTracker(ctx)
+
+  const readState = async () => {
+    await tail
+    const domain = await ready
+    return normalizeState(domain.global.get())
+  }
+
+  const mutate = fn => {
+    const task = tail.then(async () => {
+      if (closed) throw new OpError('memorial plugin is unloading', 'unloading', 503)
+      const domain = await ready
+      const current = normalizeState(domain.global.get())
+      const next = fn(current)
+      if (next.state !== current) await domain.global.set(next.state)
+      return next
+    })
+    tail = task.catch(() => {})
+    return task
+  }
+
+  const runOp = (op, opCtx = {}) => mutate(current => applyOp(current, op, opCtx))
+
+  const pruneTimer = setInterval(() => {
+    if (closed) return
+    void mutate(current => {
+      const pruned = pruneState(current)
+      const changed = pruned.memorials.length !== current.memorials.length
+      return { state: changed ? pruned : current, result: null }
+    }).catch(() => {})
+  }, PRUNE_INTERVAL_MS)
+  pruneTimer.unref?.()
+
+  ctx.effect(() => async () => {
+    closed = true
+    clearInterval(pruneTimer)
+    pendingDispatches.clear()
+    await tail
+    const domain = await ready.catch(() => null)
+    await domain?.close()
+  }, 'memorial: storage domain')
+
+  ctx.on('session/event', (session, event) => {
+    if (event?.type !== 'user/message') return
+    const source = event.data?.source
+    if (source?.kind !== SOURCE_KIND || !source.memorialId) return
+    const ids = Array.isArray(source.annotationIds) ? source.annotationIds : []
+    if (ids.length === 0) return
+    void mutate(current => ({
+      state: markAnnotationsSent(current, source.memorialId, ids, { turn: source.turn }),
+      result: null,
+    })).catch(() => {})
+  }, { global: true })
+
+  ctx.on('agent/pre-step', async ({ agent, turn, signal }, next) => {
+    const decision = await next()
+    if (decision.kind === 'reject' || signal?.aborted) return decision
+    if (!Array.isArray(decision.messages) || decision.messages.length === 0) return decision
+    if (decision.messages.some(message => message?.source?.kind === SOURCE_KIND)) return decision
+    const firstUserIndex = decision.messages.findIndex(message => message?.source?.kind === 'user' || message?.role === 'user')
+    if (firstUserIndex < 0) return decision
+
+    const sessionId = typeof agent?.session?.id === 'string'
+      ? agent.session.id
+      : (typeof agent?.id === 'string' ? agent.id : '')
+    if (!validSessionId(sessionId)) return decision
+
+    const queued = pendingDispatches.get(sessionId)
+    if (queued) {
+      pendingDispatches.delete(sessionId)
+      const injected = buildInjectedMessage(queued.memorialId, queued.formatted, turn)
+      const messages = [
+        ...decision.messages.slice(0, firstUserIndex),
+        injected,
+        ...decision.messages.slice(firstUserIndex),
+      ]
+      return { ...decision, messages }
+    }
+
+    let state
+    try {
+      state = await readState()
+    } catch {
+      return decision
+    }
+    if (closed || signal?.aborted) return decision
+
+    const { memorial, items } = pendingDraftAnnotations(state, sessionId)
+    if (!memorial || items.length === 0) return decision
+    const formatted = formatFeedbackBlock(memorial, items, { mode: 'revise' })
+    if (!formatted) return decision
+
+    const injected = buildInjectedMessage(memorial.id, formatted, turn)
+    const messages = [
+      ...decision.messages.slice(0, firstUserIndex),
+      injected,
+      ...decision.messages.slice(firstUserIndex),
+    ]
+    return { ...decision, messages }
+  })
+
+  ctx.inject(['agents'], scope => {
+    const handles = new Map()
+    const install = agent => {
+      if (!agent?.ctx || handles.has(agent)) return
+      const fiber = agent.ctx.inject(['skills'], skillScope => {
+        skillScope.skills.registerProvider(() => ({
+          name: PROVIDER_NAME,
+          async list() {
+            return [{
+              name: SKILL_NAME,
+              description: SKILL_DESCRIPTION,
+              whenToUse: SKILL_WHEN_TO_USE,
+              invocation: { modelInvocable: true, userInvocable: true },
+              source: 'plugin',
+              provider: PROVIDER_NAME,
+              resourceBase: { kind: 'opaque', description: 'DSH Memorial authoring guide' },
+              rank: 235,
+              locator: { plugin: PROVIDER_NAME, name: SKILL_NAME },
+            }]
+          },
+          async get(candidate) {
+            if (candidate?.name !== SKILL_NAME) return undefined
+            const state = await readState().catch(() => null)
+            const custom = state?.settings?.customPrompt?.trim()
+            const content = custom
+              ? `${SKILL_CONTENT}\n## Custom User Prompt Override\n\n${custom}\n`
+              : SKILL_CONTENT
+            return {
+              name: SKILL_NAME,
+              description: SKILL_DESCRIPTION,
+              whenToUse: SKILL_WHEN_TO_USE,
+              invocation: candidate.invocation,
+              source: 'plugin',
+              provider: PROVIDER_NAME,
+              resourceBase: candidate.resourceBase,
+              content,
+            }
+          },
+        }))
+      })
+      handles.set(agent, fiber)
+    }
+    const uninstall = agent => {
+      const fiber = handles.get(agent)
+      if (!fiber) return
+      handles.delete(agent)
+      fiber?.dispose?.().catch(() => {})
+    }
+    for (const agent of scope.agents.list()) install(agent)
+    scope.on('agent/created', ({ agent }) => install(agent))
+    scope.on('agent/disposed', ({ agent }) => uninstall(agent))
+    scope.effect(() => () => {
+      for (const agent of handles.keys()) uninstall(agent)
+    }, 'memorial: skill provider')
+  })
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: STATE_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, message: 'GET only' }, { allow: 'GET' })
+      try {
+        const q = parseQuery(req)
+        const sinceRev = Number.parseInt(q.get('sinceRev') ?? '', 10)
+        const sessionId = (q.get('sessionId') ?? '').trim()
+        const state = await readState()
+        const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, sessionId ? [sessionId] : []))
+        const unchanged = Number.isInteger(sinceRev) && sinceRev === state.rev
+        sendJson(res, 200, {
+          ok: true,
+          rev: state.rev,
+          unchanged,
+          ...(unchanged ? {} : { state }),
+          runtime: runtimeSnap,
+        })
+      } catch (error) {
+        sendOpError(res, error, 'storage_unavailable')
+      }
+    },
+  }), `memorial: GET ${STATE_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: OP_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
+      const body = await readJsonObject(req, res)
+      if (!body) return
+      try {
+        const opCtx = { author: 'user' }
+        const { state, result } = await runOp(body, opCtx)
+        const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, body.sessionId ? [body.sessionId] : []))
+        sendJson(res, 200, { ok: true, rev: state.rev, result, state, runtime: runtimeSnap })
+      } catch (error) {
+        sendOpError(res, error)
+      }
+    },
+  }), `memorial: POST ${OP_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: COLLECT_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
+      const body = await readJsonObject(req, res)
+      if (!body) return
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+      if (!validSessionId(sessionId)) {
+        return sendJson(res, 400, { ok: false, code: 'invalid_session', message: 'sessionId is required' })
+      }
+      try {
+        const collected = await collectSessionArtifacts(ctx, sessionId)
+        const currentState = await readState()
+        const existing = findMemorialBySession(currentState, sessionId)
+        const latestRev = existing ? latestRevisionOf(existing) : null
+        const conclusion = latestRev?.summary?.conclusion
+          || collected.fallbackConclusion
+          || 'Collected existing session artifacts for review.'
+        const sections = latestRev?.sections?.length
+          ? latestRev.sections
+          : (collected.latestAssistantText
+              ? [{ id: 'collected-summary', type: 'markdown', title: 'Latest Assistant Summary', body: collected.latestAssistantText }]
+              : [])
+        const evidence = latestRev?.evidence ?? []
+        const { state, result } = await runOp({
+          action: 'submit',
+          memorialId: existing?.id,
+          sessionId,
+          sessionTitle: collected.sessionTitle,
+          workspacePath: collected.cwd || undefined,
+          title: existing?.title || collected.sessionTitle || 'Session Memorial',
+          author: 'collected',
+          summary: latestRev?.summary ?? {
+            conclusion,
+            impact: collected.attachments.length > 0
+              ? `Attached ${collected.attachments.length} session artifact(s).`
+              : 'Collected from session transcript.',
+            unverified: 'Auto-collected from session records; review attached artifacts for verification details.',
+            decisionPrompt: '',
+          },
+          sections,
+          evidence,
+          attachments: collected.attachments,
+        }, { sessionId, cwd: collected.cwd, sessionTitle: collected.sessionTitle, author: 'collected' })
+        const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, [sessionId]))
+        sendJson(res, 200, { ok: true, rev: state.rev, memorial: result.memorial, state, runtime: runtimeSnap })
+      } catch (error) {
+        sendOpError(res, error, 'collect_failed')
+      }
+    },
+  }), `memorial: POST ${COLLECT_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: ARTIFACT_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, message: 'GET only' }, { allow: 'GET' })
+      try {
+        const q = parseQuery(req)
+        const memorialId = (q.get('memorialId') ?? '').trim()
+        const attachmentId = (q.get('attachmentId') ?? '').trim()
+        const versionParam = Number.parseInt(q.get('version') ?? '', 10)
+        const state = await readState()
+        const memorial = findMemorial(state, memorialId)
+        if (!memorial) return sendJson(res, 404, { ok: false, code: 'not_found', message: 'Memorial not found' })
+        const rev = Number.isInteger(versionParam)
+          ? (memorial.revisions.find(r => r.version === versionParam) ?? latestRevisionOf(memorial))
+          : latestRevisionOf(memorial)
+        const att = rev?.attachments?.find(a => a.id === attachmentId)
+        if (!att) return sendJson(res, 404, { ok: false, code: 'not_found', message: 'Attachment not found' })
+        if (att.kind === 'plan' && att.inlineContent) {
+          return sendJson(res, 200, {
+            ok: true,
+            artifact: {
+              id: att.id,
+              name: att.label,
+              kind: 'markdown',
+              content: att.inlineContent,
+              truncated: false,
+            },
+          })
+        }
+        if (!att.path) {
+          return sendJson(res, 400, { ok: false, code: 'no_file', message: 'Attachment has no readable file path' })
+        }
+        const allowed = new Set((rev?.attachments ?? []).map(a => a.path).filter(Boolean))
+        const preview = await readArtifactPreview(memorial.workspacePath ?? '', att.path, allowed)
+        if (preview.error) {
+          return sendJson(res, preview.status ?? 400, { ok: false, code: 'artifact_read_failed', message: preview.error })
+        }
+        sendJson(res, 200, { ok: true, artifact: { id: att.id, ...preview } })
+      } catch (error) {
+        sendOpError(res, error, 'artifact_read_failed')
+      }
+    },
+  }), `memorial: GET ${ARTIFACT_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: SETTINGS_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method === 'GET') {
+        try {
+          const state = await readState()
+          const catalog = await ctx.sessionController.modelCatalog?.().catch(() => ({ groups: [], failures: [] }))
+          sendJson(res, 200, {
+            ok: true,
+            settings: state.settings,
+            defaultPrompt: DEFAULT_GENERATE_PROMPT,
+            groups: catalog?.groups ?? [],
+            failures: catalog?.failures ?? [],
+          })
+        } catch (error) {
+          sendOpError(res, error, 'settings_unavailable')
+        }
+        return
+      }
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { ok: false, message: 'GET or POST only' }, { allow: 'GET, POST' })
+      }
+      const body = await readJsonObject(req, res)
+      if (!body) return
+      try {
+        const provider = typeof body.provider === 'string' ? body.provider.trim() : ''
+        const model = typeof body.model === 'string' ? body.model.trim() : ''
+        const reasoningEffort = typeof body.reasoningEffort === 'string' ? body.reasoningEffort.trim() : ''
+        if (Boolean(provider) !== Boolean(model)) {
+          throw new OpError('Select both a provider and a model, or clear both to follow the session')
+        }
+        if (provider) {
+          const catalog = await ctx.sessionController.modelCatalog?.()
+          const selected = catalog?.groups?.find(g => g.id === provider)?.models?.find(m => m.id === model)
+          if (!selected) {
+            throw new OpError('Selected model is unavailable; refresh the model list')
+          }
+          if (reasoningEffort && !selected.reasoning?.efforts?.some(e => e.id === reasoningEffort)) {
+            throw new OpError('Unsupported reasoning effort for the selected model')
+          }
+        }
+        const { state, result } = await runOp({
+          action: 'update_settings',
+          provider,
+          model,
+          reasoningEffort,
+          customPrompt: typeof body.customPrompt === 'string' ? body.customPrompt : '',
+        })
+        sendJson(res, 200, { ok: true, rev: state.rev, settings: result.settings, state })
+      } catch (error) {
+        sendOpError(res, error, 'settings_save_failed')
+      }
+    },
+  }), `memorial: ${SETTINGS_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: GENERATE_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
+      const body = await readJsonObject(req, res)
+      if (!body) return
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+      if (!validSessionId(sessionId)) {
+        return sendJson(res, 400, { ok: false, code: 'invalid_session', message: 'sessionId is required' })
+      }
+      const controller = new AbortController()
+      const abort = () => controller.abort()
+      req.on?.('close', abort)
+      try {
+        const currentState = await readState()
+        const existing = body.memorialId
+          ? findMemorial(currentState, body.memorialId)
+          : findMemorialBySession(currentState, sessionId)
+        const generated = await generateMemorialFromSession(ctx, {
+          sessionId,
+          existingMemorial: existing,
+          settings: currentState.settings,
+          override: {
+            provider: body.provider,
+            model: body.model,
+            reasoningEffort: body.reasoningEffort,
+            customPrompt: body.customPrompt,
+          },
+          signal: controller.signal,
+        })
+        const parsed = generated.parsed
+        const mergedAttachments = [
+          ...(Array.isArray(parsed.attachments) ? parsed.attachments : []),
+          ...generated.collected.attachments,
+        ]
+        const { state, result } = await runOp({
+          action: 'submit',
+          memorialId: existing?.id,
+          sessionId,
+          sessionTitle: generated.collected.sessionTitle,
+          workspacePath: generated.collected.cwd || undefined,
+          title: parsed.title || existing?.title || generated.collected.sessionTitle || 'Session Memorial',
+          author: 'agent',
+          summary: parsed.summary ?? { conclusion: 'Generated memorial summary.' },
+          sections: Array.isArray(parsed.sections) ? parsed.sections : [],
+          evidence: Array.isArray(parsed.evidence) ? parsed.evidence : [],
+          attachments: mergedAttachments,
+        }, {
+          sessionId,
+          cwd: generated.collected.cwd,
+          sessionTitle: generated.collected.sessionTitle,
+          author: 'agent',
+        })
+        const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, [sessionId]))
+        sendJson(res, 200, {
+          ok: true,
+          rev: state.rev,
+          memorial: result.memorial,
+          route: generated.route,
+          state,
+          runtime: runtimeSnap,
+        })
+      } catch (error) {
+        sendOpError(res, error, 'generate_failed')
+      } finally {
+        req.off?.('close', abort)
+      }
+    },
+  }), `memorial: POST ${GENERATE_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: DISPATCH_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
+      const body = await readJsonObject(req, res)
+      if (!body) return
+      try {
+        const mode = DISPATCH_MODES.includes(body.mode) ? body.mode : 'revise'
+        const state = await readState()
+        const memorial = findMemorial(state, body.memorialId)
+        if (!memorial) throw new OpError('Memorial not found', 'not_found', 404)
+        if (!validSessionId(memorial.sessionId)) {
+          throw new OpError('Memorial is not linked to a session', 'missing_session', 400)
+        }
+        const runtimeSnap = runtime.snapshotFor([memorial.sessionId])
+        const liveState = runtimeSnap[memorial.sessionId]?.state ?? 'idle'
+        if ((liveState === 'running' || liveState === 'needs_attention') && body.force !== true) {
+          return sendJson(res, 409, {
+            ok: false,
+            code: 'session_busy',
+            message: 'Target session is currently active or waiting for input',
+            runtime: runtimeSnap,
+          })
+        }
+
+        const draftItems = memorial.annotations.filter(a => a.state === 'draft' && a.enabled)
+        const formatted = formatFeedbackBlock(memorial, draftItems, {
+          mode,
+          extraNote: body.extraNote,
+          observedVersion: body.observedVersion,
+        })
+        if (!formatted) {
+          throw new OpError('Add at least one annotation, decision pick, or follow-up note first')
+        }
+
+        const promptText = buildDispatchPrompt(memorial, mode, body.extraNote, draftItems.length)
+        pendingDispatches.set(memorial.sessionId, { memorialId: memorial.id, formatted })
+        try {
+          await ctx.sessionController.prompt({
+            requestId: randomUUID(),
+            sessionId: memorial.sessionId,
+            mode: 'queue',
+            content: [{ type: 'text', text: promptText }],
+          }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+        } catch (promptError) {
+          pendingDispatches.delete(memorial.sessionId)
+          throw promptError
+        }
+
+        const dispatchRecord = {
+          id: randomUUID(),
+          mode,
+          observedVersion: formatted.observedVersion,
+          sentAt: Date.now(),
+          annotationIds: formatted.annotationIds,
+          summary: formatted.summary,
+        }
+        const { state: nextState } = await mutate(current => {
+          const withSent = formatted.annotationIds.length > 0
+            ? markAnnotationsSent(current, memorial.id, formatted.annotationIds, { dispatch: dispatchRecord })
+            : pruneState({
+                version: 1,
+                rev: current.rev + 1,
+                settings: current.settings,
+                memorials: current.memorials.map(m => (m.id === memorial.id ? { ...m, lastDispatch: dispatchRecord, updatedAt: Date.now() } : m)),
+              })
+          return { state: withSent, result: null }
+        })
+        const nextRuntime = runtime.snapshotFor(collectRuntimeIds(nextState, [memorial.sessionId]))
+        sendJson(res, 200, {
+          ok: true,
+          rev: nextState.rev,
+          dispatch: dispatchRecord,
+          state: nextState,
+          runtime: nextRuntime,
+        })
+      } catch (error) {
+        sendOpError(res, error, 'dispatch_failed')
+      }
+    },
+  }), `memorial: POST ${DISPATCH_PATH}`)
+
+  ctx.inject(['tools'], toolCtx => {
+    toolCtx.effect(() => toolCtx.tools.register({
+      name: SUBMIT_TOOL,
+      description: 'Submit or update a structured Memorial brief (奏折) for the current session so the user can review conclusions, specs, comparisons, evidence gaps, and decisions without reading chat history.',
+      parameters: {
+        type: 'object',
+        properties: {
+          memorialId: { type: 'string', description: 'Optional existing memorial id to publish a new version for (defaults to current session memorial).' },
+          title: { type: 'string', description: 'Short clear title for the memorial brief.' },
+          summary: {
+            type: 'object',
+            description: 'First-screen four-question summary.',
+            properties: {
+              conclusion: { type: 'string', description: 'One-to-two sentence main conclusion.' },
+              impact: { type: 'string', description: 'Concrete user impact and scope boundaries.' },
+              unverified: { type: 'string', description: 'Explicit list of unverified surfaces or open gaps.' },
+              decisionPrompt: { type: 'string', description: 'What the user needs to decide (leave empty if no decision is needed).' },
+            },
+            required: ['conclusion'],
+            additionalProperties: false,
+          },
+          sections: {
+            type: 'array',
+            description: 'Structured blocks: markdown, comparison, evidence-list, or decision.',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                type: { type: 'string', enum: SECTION_TYPES },
+                title: { type: 'string' },
+                body: { type: 'string' },
+                prompt: { type: 'string' },
+                multiSelect: { type: 'boolean' },
+                dimensions: { type: 'array', items: { type: 'string' } },
+                candidates: { type: 'array', items: { type: 'object' } },
+                evidenceIds: { type: 'array', items: { type: 'string' } },
+                options: { type: 'array', items: { type: 'object' } },
+              },
+              required: ['type', 'title'],
+            },
+          },
+          evidence: {
+            type: 'array',
+            description: 'Evidence claims with honest verification labels.',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                claim: { type: 'string' },
+                status: { type: 'string', enum: EVIDENCE_STATUSES },
+                reportedBy: { type: 'string' },
+                scope: { type: 'string' },
+                subject: { type: 'string' },
+                detail: { type: 'string' },
+                sourcePath: { type: 'string' },
+                sourceUrl: { type: 'string' },
+              },
+              required: ['claim', 'status'],
+            },
+          },
+          attachments: {
+            type: 'array',
+            description: 'Paths or attachment objects pointing to existing specs, presented deliverables, or canvas files.',
+            items: {
+              oneOf: [
+                { type: 'string' },
+                {
+                  type: 'object',
+                  properties: {
+                    kind: { type: 'string', enum: ['file', 'plan', 'canvas', 'diff'] },
+                    label: { type: 'string' },
+                    path: { type: 'string' },
+                    description: { type: 'string' },
+                  },
+                },
+              ],
+            },
+          },
+          reviewStatus: { type: 'string', enum: REVIEW_STATUSES },
+          keepPreviousAttachments: { type: 'boolean', description: 'Keep attachments from previous revision (default true).' },
+        },
+        required: ['summary'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args, exec) {
+        const session = exec?.agent?.session ?? null
+        const sessionId = session?.id ?? ''
+        const cwd = session ? (ctx.get?.('workingDirectory')?.get?.(session) ?? session?.header?.cwd ?? '') : ''
+        const sessionTitle = typeof session?.header?.title === 'string' ? session.header.title : ''
+        const { state, result } = await runOp({ action: 'submit', ...args }, {
+          author: 'agent',
+          sessionId,
+          cwd,
+          sessionTitle,
+        })
+        return {
+          ok: true,
+          rev: state.rev,
+          memorialId: result.memorial.id,
+          version: result.version,
+          reviewStatus: result.memorial.reviewStatus,
+        }
+      },
+    }), `memorial: ${SUBMIT_TOOL} tool`)
+
+    toolCtx.effect(() => toolCtx.tools.register({
+      name: READ_TOOL,
+      description: 'Read DSH Memorial briefs, picked user decisions, and user annotations (朱批) for the current session or across sessions.',
+      isConcurrencySafe: () => true,
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['current', 'list', 'get'], description: 'Operation to perform.' },
+          memorialId: { type: 'string', description: 'get: memorial id.' },
+          reviewStatus: { type: 'string', enum: REVIEW_STATUSES, description: 'list: filter by review status.' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args, exec) {
+        const state = await readState()
+        const sessionId = exec?.agent?.session?.id ?? ''
+        if (args.action === 'current') {
+          const memorial = sessionId ? findMemorialBySession(state, sessionId) : null
+          return { ok: true, sessionId, memorial }
+        }
+        if (args.action === 'get') {
+          const memorial = findMemorial(state, args.memorialId)
+          if (!memorial) throw new OpError(`Memorial "${args.memorialId ?? ''}" not found`, 'not_found', 404)
+          return { ok: true, memorial }
+        }
+        const items = state.memorials
+          .filter(m => !args.reviewStatus || m.reviewStatus === args.reviewStatus)
+          .map(m => ({
+            id: m.id,
+            title: m.title,
+            sessionId: m.sessionId,
+            reviewStatus: m.reviewStatus,
+            currentVersion: m.currentVersion,
+            conclusion: latestRevisionOf(m)?.summary?.conclusion ?? '',
+            draftAnnotationCount: m.annotations.filter(a => a.state === 'draft').length,
+            updatedAt: m.updatedAt,
+          }))
+        return { ok: true, total: items.length, memorials: items }
+      },
+    }), `memorial: ${READ_TOOL} tool`)
+  })
+}
+
+export {
+  ANNOTATION_INTENTS,
+  DISPATCH_MODES,
+  DOMAIN_SPEC,
+  EVIDENCE_STATUSES,
+  OpError,
+  REVIEW_STATUSES,
+  SECTION_TYPES,
+  applyOp,
+  buildDispatchPrompt,
+  formatFeedbackBlock,
+  markAnnotationsSent,
+  normalizeState,
+  pendingDraftAnnotations,
+} from './state.js'

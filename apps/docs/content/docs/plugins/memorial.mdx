@@ -1,0 +1,43 @@
+---
+title: 奏折
+description: 结果优先的跨会话奏折箱与会话内「奏折」视图，直接阅读结论、Spec 与已有产物，支持划词与块级朱批、方案拍板以及受控发回修改或只读追问。
+---
+
+<PluginFacts slug="memorial" />
+
+面向结果审查的跨会话「奏折箱」与会话内「奏折」视图。无需翻阅冗长的对话流水，首屏直接核对核心结论、影响范围、未验证边界与待拍板项，查看已有 Spec 与产物文件，加任意意图朱批后受控发回修改或仅做只读追问。
+
+## 安装
+
+<InstallCommand slug="memorial" />
+
+需要 `@deepseek-ai/dsh-storage-domain`（默认 profile 已包含）。
+
+## 核心能力
+
+- **跨会话奏折箱与会话内视图**：在左侧栏打开跨会话奏折箱，按审阅状态（`needs-decision`、`unread`、`done`）集中处理多条会话产出；也可在当前会话顶部的视图切换（`conversation.view`）中直接切到「奏折」视图，按版本查看历次修订。
+- **首屏四问与结构化区块**：每份奏折首屏包含结论（`conclusion`）、影响范围（`impact`）、未验证边界（`unverified`）与待拍板提示（`decisionPrompt`），正文支持四种结构化区块：`markdown`（说明或 Spec）、`comparison`（多方案维度对比）、`evidence-list`（证据与验证缺口清单）和 `decision`（单选或多选拍板）。每条证据均带明确状态标签（`verified`、`observed`、`reported`、`unverified`、`inconclusive`、`stale`）。
+- **零重跑收编已有产物**：无需重新触发模型，即可从任意已有会话一键收编产物（`POST /memorial/collect`），自动汇总 `deliverables/presented` 交付文件、`exit_plan_mode` 提交的计划、`workspace/changes` 工作区变更记录、`canvas_write` 与工作区 `.dsh/canvases/` 下的画布文件以及最近一条助手总结。支持在奏折内安全预览文本、Markdown 与画布附件（限制在当前工作区或奏折声明路径内，单次预览上限 256 KiB）。
+- **独立模型生成与自定义提示词**：在 DSH 原生「更多 -> 设置」弹窗的「奏折」分区（`settings.section`）中，可单独指定用于生成奏折的模型与推理强度，并编写自定义提示词（留空则沿用内置结论先行四问模板）。点击「用模型生成奏折」或「用模型更新」（`POST /memorial/generate`）时，Host 在后台读取最近轮次与已有产物直接产出结构化新版本，不污染原对话，也支持单次临时覆盖模型或提示词；保存的自定义提示词同时作用于主会话触发的 `memorial` 技能。
+- **划词与块级朱批、方案拍板**：支持针对正文划词或区块添加带编号（`Z1`、`Z2`…）的朱批，每条朱批标记明确意图：
+  - `fix`：按既有需求修复问题。
+  - `spec`：调整需求或方向。
+  - `evidence`：只补验证与证据，不扩大改动范围。
+  - `question`：仅解释原因或权衡，不改文件。
+  支持逐条勾选启用/停用、编辑、清空草稿与重新入队已发送朱批，并在 `decision` 区块直接勾选偏好方案。
+- **受控发回修改或只读追问**：
+  - 点击发回（`POST /memorial/dispatch`）可选择 `revise`（发回按勾选决策与朱批修改，完成后提交新版奏折）或 `ask-only`（只读追问，明确约束不改文件、不执行 Git 写入）。
+  - 目标会话正在运行或等待输入时，默认返回 `409 session_busy` 防止误发插队，仅在明确强制发送时放行。
+  - 若在普通对话中直接发送下一条消息，服务端 `agent/pre-step` 也会把当前会话已启用的草稿朱批自动整理为 `<memorial-feedback>` 上下文块隐式注入，并在 `session/event` 确认落盘后才将对应朱批标记为 `sent`。
+
+## Agent 工具与内置技能
+
+插件会自动向智能体注册 `memorial` 技能（指导首屏先结论、诚实标注验证边界、复用已有产物附件以及正确响应 `<memorial-feedback>`），并提供两个 Host 工具：
+
+- **`memorial_submit`**：为当前会话创建或发布新版奏折，支持传入 `title`、`summary`、`sections`、`evidence`、`attachments`、`reviewStatus` 与 `keepPreviousAttachments`（默认保留上一版本附件）。
+- **`memorial_read`**（只读）：支持 `current`（读取当前会话奏折）、`list`（跨会话列表，可按 `reviewStatus` 筛选）与 `get`（按 `memorialId` 读取完整内容、用户已选决策与朱批）。
+
+## 存储与边界
+
+- 数据持久化在 Host 的 `memorial` storage domain（`~/.dsh/storages`），不向外部服务同步。
+- 单库有界配额：最多保留 160 份奏折（优先保留未完成的活跃奏折），每份奏折最多保留最近 6 个版本、16 个区块、40 条证据、24 个附件与 60 条朱批，并在运行期定期裁剪。

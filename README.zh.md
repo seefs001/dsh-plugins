@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-39 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
+40 个独立的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件，覆盖模型选择、会话管理、对话阅读与工具集成。
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [在线文档](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -58,6 +58,7 @@
 | [`dsh-quote-jump`](packages/quote-jump) | 把用户消息中的引用渲染为可点击块，点击跳回原文并高亮。 | Web |
 | [`dsh-session-jump`](packages/session-jump) | 点击消息或输入框中的 `@会话` 标签，弹出选择器在右侧栏、浮窗或主窗口打开目标会话，并支持记住默认方式。 | Web |
 | [`dsh-annotations`](packages/annotations) | 给 Git 改动、AI 回复和自己的消息做标注，在输入框上方托盘管理并在下一轮通过 `agent/pre-step` 自动隐式注入上下文。 | Host + Web |
+| [`dsh-memorial`](packages/memorial) | 结果优先的跨会话奏折箱与会话内「奏折」视图，直接阅读结论、Spec 与已有产物，支持划词与块级朱批、方案拍板、受控发回修改/只读追问及 `memorial_submit`/`memorial_read` 工具。 | Host + Web |
 | [`dsh-tool-lens`](packages/tool-lens) | 在工具调用行直接打开技能文件、完整输出、搜索命中文件和子代理对话。 | Web |
 | [`dsh-subagent-peek`](packages/subagent-peek) | 在主会话顶栏显示子代理计数与实时运行/待处理状态胶囊，点击弹出派生树速览并一键跳转或侧栏打开。 | Web |
 | [`dsh-message-actions`](packages/message-actions) | 回复旁的 **Wait, what?** 用独立模型调用解释回复内容。 | Host + Web |
@@ -103,7 +104,7 @@ dsh plugin --profile web add "link:$PWD/packages/model-reference"
 ## 配置与数据存储
 
 - **profile 配置（`cordis.patch.yml`）**：`model-reference`、`service-tier`、`remember-model`（可选 `onlyAfterTurn`）、`auto-review-model`、`github-panel`（`hosts`）、`message-actions`、`web-access`、`image-gen`、`pi-mcp`（`disabledServers` / `eagerServers`）、`bark-notify`。
-- **Host storage domain（`~/.dsh/storages`）**：`model_favorites`、`session_groups`、`task_board`、`roles`、`cheat_sheet`、`prompt_shortcut`、`auto_review_log`、`message_actions`、`pi_tools_defaults`、`paseo_hub`、`acp_workbench`、`canvas`。
+- **Host storage domain（`~/.dsh/storages`）**：`model_favorites`、`session_groups`、`task_board`、`roles`、`cheat_sheet`、`prompt_shortcut`、`auto_review_log`、`message_actions`、`pi_tools_defaults`、`paseo_hub`、`acp_workbench`、`canvas`、`memorial`。
 - **DSH credentials**：`bark-notify/device`、`paseo-hub/{daemon,api}`。
 - **会话日志与浏览器存储**：`pi-tools` 工具选择保存在会话日志；浏览器 `localStorage` 保存前端 UI 偏好（`ai-mascot` 偏好、`session-groups` 折叠状态、`github-panel` 会话隐藏提及、`pi-tools` 视图模式、`paseo-hub` 分页大小、`acp-workbench` 轨迹/回复折叠状态），并在无 Host 存储域时作为 `prompt-shortcut` 的本地回退。
 

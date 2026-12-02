@@ -2,7 +2,7 @@
 
 # dsh-plugins
 
-39 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
+40 standalone plugins for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH): model selection, session organization, conversation reading, and tool integrations.
 
 [![CI](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/seefs001/dsh-plugins/actions/workflows/ci.yml)
 [Documentation (中文)](https://seefs001.github.io/dsh-plugins/) · [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -58,6 +58,7 @@ Each plugin lives in `packages/<name>` and installs, enables, disables, or remov
 | [`dsh-quote-jump`](packages/quote-jump) | Turn quotes in user messages into clickable blocks that jump to and highlight the source. | Web |
 | [`dsh-session-jump`](packages/session-jump) | Click any `@session` chip in messages or the composer to open it in the right sidebar, a floating window, or the main window, with an optional remembered default. | Web |
 | [`dsh-annotations`](packages/annotations) | Annotate Git diffs, AI replies, and your own messages, manage them in a composer tray, and implicitly inject pending annotations on the next turn via `agent/pre-step`. | Host + Web |
+| [`dsh-memorial`](packages/memorial) | Result-first memorial inbox and session view for reading conclusions, specs, and workspace artifacts without scrolling chat history, with intent-tagged annotations, controlled revise/ask-only follow-ups, and `memorial_submit`/`memorial_read` tools. | Host + Web |
 | [`dsh-tool-lens`](packages/tool-lens) | Open skill files, full spill outputs, search hits, links, and subagent chats directly from tool-call rows. | Web |
 | [`dsh-subagent-peek`](packages/subagent-peek) | Show a compact subagent count pill in the session header with live status marks and a tree popover to jump to any descendant. | Web |
 | [`dsh-message-actions`](packages/message-actions) | Add **Wait, what?** beside replies to explain them in an isolated model call. | Host + Web |
@@ -103,7 +104,7 @@ If Plugin Manager reports `applied`, Host changes take effect immediately; if it
 ## Configuration and storage
 
 - **Profile config (`cordis.patch.yml`)**: `model-reference`, `service-tier`, `remember-model` (optional `onlyAfterTurn`), `auto-review-model`, `github-panel` (`hosts`), `message-actions`, `web-access`, `image-gen`, `pi-mcp` (`disabledServers`, `eagerServers`), and `bark-notify` settings.
-- **Host storage domains (`~/.dsh/storages`)**: `model_favorites`, `session_groups`, `task_board`, `roles`, `cheat_sheet`, `prompt_shortcut`, `auto_review_log`, `message_actions`, `pi_tools_defaults`, `paseo_hub`, `acp_workbench`, and `canvas`.
+- **Host storage domains (`~/.dsh/storages`)**: `model_favorites`, `session_groups`, `task_board`, `roles`, `cheat_sheet`, `prompt_shortcut`, `auto_review_log`, `message_actions`, `pi_tools_defaults`, `paseo_hub`, `acp_workbench`, `canvas`, and `memorial`.
 - **DSH credentials**: `bark-notify/device` and `paseo-hub/{daemon,api}`.
 - **Session log and `localStorage`**: `pi-tools` selection lives in the session log; browser `localStorage` holds UI preferences (`ai-mascot`, `session-groups` fold states, `github-panel` hidden mentions, `pi-tools` picker view, `paseo-hub` page size, `acp-workbench` trace/reply collapse) and acts as a fallback for `prompt-shortcut` when Host storage is unavailable.
 

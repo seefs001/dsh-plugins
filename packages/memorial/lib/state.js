@@ -1,0 +1,844 @@
+import { basename } from 'node:path'
+
+export const REVIEW_STATUSES = ['needs-decision', 'unread', 'done']
+export const EVIDENCE_STATUSES = ['verified', 'observed', 'reported', 'unverified', 'inconclusive', 'stale']
+export const SECTION_TYPES = ['markdown', 'comparison', 'evidence-list', 'decision']
+export const ANNOTATION_INTENTS = ['fix', 'spec', 'evidence', 'question']
+export const ANNOTATION_STATES = ['draft', 'sent', 'resolved']
+export const ATTACHMENT_KINDS = ['file', 'plan', 'canvas', 'diff']
+export const DISPATCH_MODES = ['revise', 'ask-only']
+
+export const MAX_MEMORIALS = 160
+export const MAX_REVISIONS = 6
+export const MAX_SECTIONS = 16
+export const MAX_EVIDENCE = 40
+export const MAX_ATTACHMENTS = 24
+export const MAX_ANNOTATIONS = 60
+export const MAX_TITLE_CHARS = 180
+export const MAX_SUMMARY_CHARS = 1600
+export const MAX_SECTION_BYTES = 24 * 1024
+export const MAX_NOTE_CHARS = 2000
+export const MAX_QUOTE_CHARS = 1200
+export const MAX_PATH_CHARS = 512
+export const MAX_FEEDBACK_BYTES = 24 * 1024
+export const MAX_CUSTOM_PROMPT_CHARS = 12_000
+
+export const DEFAULT_SETTINGS = {
+  provider: '',
+  model: '',
+  reasoningEffort: '',
+  customPrompt: '',
+}
+
+export const DOMAIN_SPEC = {
+  name: 'memorial',
+  version: 1,
+  global: {
+    defaultValue: () => ({
+      version: 1,
+      rev: 0,
+      settings: { ...DEFAULT_SETTINGS },
+      memorials: [],
+    }),
+  },
+}
+
+export class OpError extends Error {
+  constructor(message, code = 'invalid_op', status = 400, details = undefined) {
+    super(message)
+    this.name = 'OpError'
+    this.code = code
+    this.status = status
+    if (details !== undefined) this.details = details
+  }
+}
+
+const isRecord = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+function makeId(prefix) {
+  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+}
+
+function clampText(value, maxChars) {
+  if (typeof value !== 'string') return ''
+  const cleaned = value.replace(/\r\n?/g, '\n').trim()
+  return cleaned.length <= maxChars ? cleaned : cleaned.slice(0, maxChars)
+}
+
+function clampBytes(value, maxBytes) {
+  if (typeof value !== 'string') return ''
+  const normalized = value.replace(/\r\n?/g, '\n')
+  if (Buffer.byteLength(normalized, 'utf8') <= maxBytes) return normalized
+  let end = Math.min(normalized.length, maxBytes)
+  while (end > 0 && Buffer.byteLength(normalized.slice(0, end), 'utf8') > maxBytes) {
+    end -= Math.max(1, Math.floor((Buffer.byteLength(normalized.slice(0, end), 'utf8') - maxBytes) / 2))
+  }
+  return normalized.slice(0, Math.max(0, end))
+}
+
+function clampId(value, fallbackPrefix, maxLen = 120) {
+  const s = clampText(value, maxLen)
+  return s || makeId(fallbackPrefix)
+}
+
+export function validSessionId(value) {
+  return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 200
+}
+
+function normalizeSummary(raw) {
+  const src = isRecord(raw) ? raw : {}
+  return {
+    conclusion: clampText(src.conclusion, MAX_SUMMARY_CHARS),
+    impact: clampText(src.impact, MAX_SUMMARY_CHARS),
+    unverified: clampText(src.unverified, MAX_SUMMARY_CHARS),
+    decisionPrompt: clampText(src.decisionPrompt, MAX_SUMMARY_CHARS),
+  }
+}
+
+function normalizeSection(raw, index) {
+  if (!isRecord(raw)) return null
+  const type = SECTION_TYPES.includes(raw.type) ? raw.type : null
+  if (!type) return null
+  const id = clampId(raw.id, `sec${index}`)
+  const title = clampText(raw.title, MAX_TITLE_CHARS) || type
+  if (type === 'markdown') {
+    const body = clampBytes(raw.body ?? raw.content ?? '', MAX_SECTION_BYTES).trim()
+    if (!body) return null
+    return { id, type, title, body }
+  }
+  if (type === 'comparison') {
+    const dimensions = Array.isArray(raw.dimensions)
+      ? raw.dimensions.map(d => clampText(d, 80)).filter(Boolean).slice(0, 10)
+      : []
+    const candidates = Array.isArray(raw.candidates)
+      ? raw.candidates
+          .filter(isRecord)
+          .slice(0, 10)
+          .map((c, ci) => ({
+            id: clampId(c.id, `cand${ci}`),
+            title: clampText(c.title ?? c.name, 120) || `Option ${ci + 1}`,
+            ...(clampText(c.summary, 400) ? { summary: clampText(c.summary, 400) } : {}),
+            cells: Array.isArray(c.cells)
+              ? c.cells.slice(0, Math.max(dimensions.length, 10)).map(cell => clampText(String(cell ?? ''), 300))
+              : [],
+            evidenceIds: Array.isArray(c.evidenceIds)
+              ? c.evidenceIds.map(e => clampText(e, 120)).filter(Boolean).slice(0, 12)
+              : [],
+          }))
+      : []
+    if (candidates.length === 0) return null
+    return { id, type, title, dimensions, candidates }
+  }
+  if (type === 'evidence-list') {
+    const evidenceIds = Array.isArray(raw.evidenceIds)
+      ? raw.evidenceIds.map(e => clampText(e, 120)).filter(Boolean).slice(0, MAX_EVIDENCE)
+      : []
+    return { id, type, title, evidenceIds }
+  }
+  if (type === 'decision') {
+    const options = Array.isArray(raw.options)
+      ? raw.options
+          .filter(isRecord)
+          .slice(0, 10)
+          .map((opt, oi) => ({
+            id: clampId(opt.id, `opt${oi}`),
+            title: clampText(opt.title ?? opt.label, 160) || `Option ${oi + 1}`,
+            description: clampText(opt.description, 600),
+            recommended: Boolean(opt.recommended),
+          }))
+      : []
+    if (options.length === 0) return null
+    const prompt = clampText(raw.prompt, 500)
+    return {
+      id,
+      type,
+      title,
+      ...(prompt ? { prompt } : {}),
+      multiSelect: Boolean(raw.multiSelect),
+      options,
+    }
+  }
+  return null
+}
+
+function normalizeEvidence(raw, index) {
+  if (!isRecord(raw)) return null
+  const claim = clampText(raw.claim, 600)
+  if (!claim) return null
+  const status = EVIDENCE_STATUSES.includes(raw.status) ? raw.status : 'reported'
+  const id = clampId(raw.id, `ev${index}`)
+  const reportedBy = clampText(raw.reportedBy, 120)
+  const scope = clampText(raw.scope, 300)
+  const subject = clampText(raw.subject, 200)
+  const detail = clampText(raw.detail, 800)
+  const sourcePath = clampText(raw.sourcePath, MAX_PATH_CHARS)
+  const sourceUrl = clampText(raw.sourceUrl, MAX_PATH_CHARS)
+  return {
+    id,
+    claim,
+    status,
+    ...(reportedBy ? { reportedBy } : {}),
+    ...(scope ? { scope } : {}),
+    ...(subject ? { subject } : {}),
+    ...(detail ? { detail } : {}),
+    ...(sourcePath ? { sourcePath } : {}),
+    ...(sourceUrl ? { sourceUrl } : {}),
+  }
+}
+
+export function normalizeAttachment(raw, index = 0) {
+  if (typeof raw === 'string') {
+    const path = clampText(raw, MAX_PATH_CHARS)
+    if (!path) return null
+    const lower = path.toLowerCase()
+    const kind = /\.canvas\.(?:tsx|html|svg)$/.test(lower) ? 'canvas' : 'file'
+    return {
+      id: clampId('', `att${index}`),
+      kind,
+      label: basename(path) || path,
+      path,
+    }
+  }
+  if (!isRecord(raw)) return null
+  const kind = ATTACHMENT_KINDS.includes(raw.kind) ? raw.kind : 'file'
+  const path = clampText(raw.path, MAX_PATH_CHARS)
+  const callId = clampText(raw.callId, 160)
+  const description = clampText(raw.description, 400)
+  const inlineContent = kind === 'plan' ? clampBytes(raw.inlineContent ?? '', MAX_SECTION_BYTES) : ''
+  const seq = Number.isInteger(raw.seq) && raw.seq >= 0 ? raw.seq : undefined
+  const turn = Number.isInteger(raw.turn) && raw.turn >= 0 ? raw.turn : undefined
+  const fileCount = Number.isInteger(raw.fileCount) && raw.fileCount >= 0 ? raw.fileCount : undefined
+  const label = clampText(raw.label, 160) || (path ? basename(path) : (kind === 'diff' ? 'Git Changes' : kind))
+  if (kind === 'file' || kind === 'canvas') {
+    if (!path) return null
+  }
+  return {
+    id: clampId(raw.id, `att${index}`),
+    kind,
+    label,
+    ...(path ? { path } : {}),
+    ...(description ? { description } : {}),
+    ...(callId ? { callId } : {}),
+    ...(inlineContent ? { inlineContent } : {}),
+    ...(seq !== undefined ? { seq } : {}),
+    ...(turn !== undefined ? { turn } : {}),
+    ...(fileCount !== undefined ? { fileCount } : {}),
+  }
+}
+
+function dedupeAttachments(list) {
+  const out = []
+  const seen = new Set()
+  for (const raw of list) {
+    const item = normalizeAttachment(raw, out.length)
+    if (!item) continue
+    const key = item.kind === 'diff'
+      ? `diff:${item.seq ?? ''}:${item.turn ?? ''}`
+      : (item.path ? `${item.kind}:${item.path}` : `${item.kind}:${item.callId ?? item.label}`)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+    if (out.length >= MAX_ATTACHMENTS) break
+  }
+  return out
+}
+
+function normalizeRevision(raw, fallbackVersion) {
+  if (!isRecord(raw)) return null
+  const version = Number.isInteger(raw.version) && raw.version > 0 ? raw.version : fallbackVersion
+  const capturedAt = typeof raw.capturedAt === 'number' && Number.isFinite(raw.capturedAt) ? raw.capturedAt : Date.now()
+  const author = raw.author === 'collected' || raw.author === 'user' ? raw.author : 'agent'
+  const summary = normalizeSummary(raw.summary)
+  const sections = Array.isArray(raw.sections)
+    ? raw.sections.map((s, i) => normalizeSection(s, i)).filter(Boolean).slice(0, MAX_SECTIONS)
+    : []
+  const evidence = Array.isArray(raw.evidence)
+    ? raw.evidence.map((e, i) => normalizeEvidence(e, i)).filter(Boolean).slice(0, MAX_EVIDENCE)
+    : []
+  const attachments = dedupeAttachments(Array.isArray(raw.attachments) ? raw.attachments : [])
+  return {
+    version,
+    capturedAt,
+    author,
+    summary,
+    sections,
+    evidence,
+    attachments,
+  }
+}
+
+function normalizeAnnotation(raw, index = 0) {
+  if (!isRecord(raw)) return null
+  const note = clampText(raw.note, MAX_NOTE_CHARS)
+  if (!note) return null
+  const id = clampId(raw.id, `ann${index}`)
+  const shortId = clampText(raw.shortId, 16) || `Z${index + 1}`
+  const observedVersion = Number.isInteger(raw.observedVersion) && raw.observedVersion > 0 ? raw.observedVersion : 1
+  const targetId = clampText(raw.targetId, 160) || 'brief'
+  const targetLabel = clampText(raw.targetLabel, 160) || 'Memorial'
+  const quote = clampText(raw.quote, MAX_QUOTE_CHARS)
+  const intent = ANNOTATION_INTENTS.includes(raw.intent) ? raw.intent : 'fix'
+  const state = ANNOTATION_STATES.includes(raw.state) ? raw.state : 'draft'
+  const enabled = raw.enabled !== false
+  const createdAt = typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now()
+  const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : createdAt
+  const sentTurn = Number.isInteger(raw.sentTurn) && raw.sentTurn > 0 ? raw.sentTurn : undefined
+  return {
+    id,
+    shortId,
+    observedVersion,
+    targetId,
+    targetLabel,
+    quote,
+    intent,
+    note,
+    state,
+    enabled,
+    createdAt,
+    updatedAt,
+    ...(sentTurn !== undefined ? { sentTurn } : {}),
+  }
+}
+
+function normalizePickedOptions(raw) {
+  if (!isRecord(raw)) return {}
+  const out = {}
+  for (const [key, value] of Object.entries(raw)) {
+    const cleanKey = clampText(key, 120)
+    if (!cleanKey) continue
+    if (Array.isArray(value)) {
+      const ids = [...new Set(value.map(v => clampText(v, 120)).filter(Boolean))].slice(0, 10)
+      if (ids.length > 0) out[cleanKey] = ids
+    } else if (typeof value === 'string' && value.trim()) {
+      out[cleanKey] = [clampText(value, 120)]
+    }
+  }
+  return out
+}
+
+function normalizeMemorial(raw) {
+  if (!isRecord(raw)) return null
+  const id = clampId(raw.id, 'mem')
+  const sessionId = typeof raw.sessionId === 'string' ? clampText(raw.sessionId, 200) : ''
+  const sessionTitle = clampText(raw.sessionTitle, MAX_TITLE_CHARS)
+  const workspacePath = typeof raw.workspacePath === 'string' && raw.workspacePath.trim()
+    ? clampText(raw.workspacePath, MAX_PATH_CHARS)
+    : null
+  const title = clampText(raw.title, MAX_TITLE_CHARS) || sessionTitle || 'Memorial'
+  const rawRevs = Array.isArray(raw.revisions) ? raw.revisions : []
+  const revisions = rawRevs
+    .map((rev, idx) => normalizeRevision(rev, idx + 1))
+    .filter(Boolean)
+    .slice(-MAX_REVISIONS)
+  if (revisions.length === 0) return null
+  const latestRev = revisions[revisions.length - 1]
+  const currentVersion = Number.isInteger(raw.currentVersion) && raw.currentVersion >= latestRev.version
+    ? raw.currentVersion
+    : latestRev.version
+  const reviewStatus = REVIEW_STATUSES.includes(raw.reviewStatus)
+    ? raw.reviewStatus
+    : (hasDecisionContent(latestRev) ? 'needs-decision' : 'unread')
+  const annotations = Array.isArray(raw.annotations)
+    ? raw.annotations.map((a, i) => normalizeAnnotation(a, i)).filter(Boolean).slice(-MAX_ANNOTATIONS)
+    : []
+  const pickedOptions = normalizePickedOptions(raw.pickedOptions)
+  const lastDispatch = isRecord(raw.lastDispatch)
+    ? {
+        id: clampId(raw.lastDispatch.id, 'disp'),
+        mode: DISPATCH_MODES.includes(raw.lastDispatch.mode) ? raw.lastDispatch.mode : 'revise',
+        observedVersion: Number.isInteger(raw.lastDispatch.observedVersion) ? raw.lastDispatch.observedVersion : currentVersion,
+        sentAt: typeof raw.lastDispatch.sentAt === 'number' ? raw.lastDispatch.sentAt : Date.now(),
+        annotationIds: Array.isArray(raw.lastDispatch.annotationIds)
+          ? raw.lastDispatch.annotationIds.map(v => clampText(v, 120)).filter(Boolean).slice(0, MAX_ANNOTATIONS)
+          : [],
+        summary: clampText(raw.lastDispatch.summary, 240),
+      }
+    : null
+  const createdAt = typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : latestRev.capturedAt
+  const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : latestRev.capturedAt
+  return {
+    id,
+    sessionId,
+    sessionTitle,
+    workspacePath,
+    title,
+    reviewStatus,
+    currentVersion,
+    revisions,
+    pickedOptions,
+    annotations,
+    lastDispatch,
+    createdAt,
+    updatedAt,
+  }
+}
+
+export function hasDecisionContent(revision) {
+  if (!revision) return false
+  if (revision.summary?.decisionPrompt) return true
+  return Array.isArray(revision.sections) && revision.sections.some(s => s.type === 'decision' && s.options?.length > 0)
+}
+
+export function normalizeSettings(raw) {
+  const src = isRecord(raw) ? raw : {}
+  const provider = clampText(src.provider, 120)
+  const model = provider ? clampText(src.model, 160) : ''
+  const reasoningEffort = provider && model ? clampText(src.reasoningEffort, 60) : ''
+  const customPrompt = clampText(src.customPrompt, MAX_CUSTOM_PROMPT_CHARS)
+  return { provider, model, reasoningEffort, customPrompt }
+}
+
+export function normalizeState(raw) {
+  const src = isRecord(raw) ? raw : {}
+  const rev = Number.isInteger(src.rev) && src.rev >= 0 ? src.rev : 0
+  const settings = normalizeSettings(src.settings)
+  const list = Array.isArray(src.memorials) ? src.memorials.map(normalizeMemorial).filter(Boolean) : []
+  const seen = new Set()
+  const unique = []
+  for (const item of list) {
+    if (seen.has(item.id)) continue
+    seen.add(item.id)
+    unique.push(item)
+  }
+  return pruneState({ version: 1, rev, settings, memorials: unique })
+}
+
+export function pruneState(state) {
+  const settings = normalizeSettings(state.settings)
+  const list = Array.isArray(state.memorials) ? state.memorials : []
+  const ordered = list
+    .map(m => ({
+      ...m,
+      revisions: m.revisions.slice(-MAX_REVISIONS),
+      annotations: m.annotations.slice(-MAX_ANNOTATIONS),
+    }))
+    .toSorted((a, b) => (b.updatedAt - a.updatedAt))
+  if (ordered.length <= MAX_MEMORIALS) {
+    return { version: 1, rev: state.rev ?? 0, settings, memorials: ordered }
+  }
+  const active = ordered.filter(m => m.reviewStatus !== 'done')
+  const done = ordered.filter(m => m.reviewStatus === 'done')
+  const keep = active.length >= MAX_MEMORIALS
+    ? active.slice(0, MAX_MEMORIALS)
+    : [...active, ...done.slice(0, MAX_MEMORIALS - active.length)]
+  return { version: 1, rev: state.rev ?? 0, settings, memorials: keep }
+}
+
+function nextShortId(annotations) {
+  let max = 0
+  for (const item of annotations) {
+    const match = /^Z(\d+)$/.exec(item.shortId ?? '')
+    if (match) max = Math.max(max, Number(match[1]))
+  }
+  return `Z${max + 1}`
+}
+
+export function findMemorial(state, ref) {
+  const id = typeof ref === 'string' ? ref.trim() : ''
+  if (!id) return null
+  return state.memorials.find(m => m.id === id) ?? null
+}
+
+export function findMemorialBySession(state, sessionId) {
+  const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+  if (!sid) return null
+  return state.memorials.find(m => m.sessionId === sid) ?? null
+}
+
+export function latestRevisionOf(memorial) {
+  if (!memorial || !Array.isArray(memorial.revisions) || memorial.revisions.length === 0) return null
+  return memorial.revisions[memorial.revisions.length - 1]
+}
+
+export function pendingDraftAnnotations(state, sessionId) {
+  const memorial = findMemorialBySession(state, sessionId)
+  if (!memorial) return { memorial: null, items: [] }
+  const items = memorial.annotations.filter(a => a.state === 'draft' && a.enabled)
+  return { memorial, items }
+}
+
+const INTENT_LABELS = {
+  fix: 'FIX (repair under existing requirement)',
+  spec: 'SPEC (change requirement or direction)',
+  evidence: 'EVIDENCE (verify or add proof only, do not expand scope)',
+  question: 'QUESTION (explain rationale only, do not edit files)',
+}
+
+export function formatFeedbackBlock(memorial, items, options = {}) {
+  if (!memorial) return null
+  const mode = DISPATCH_MODES.includes(options.mode) ? options.mode : 'revise'
+  const extraNote = clampText(options.extraNote ?? '', MAX_NOTE_CHARS)
+  const latestRev = latestRevisionOf(memorial)
+  const observedVersion = Number.isInteger(options.observedVersion) && options.observedVersion > 0
+    ? options.observedVersion
+    : memorial.currentVersion
+
+  const pickedLines = []
+  if (mode !== 'ask-only' && latestRev && isRecord(memorial.pickedOptions)) {
+    for (const sec of latestRev.sections) {
+      if (sec.type !== 'decision') continue
+      const picked = memorial.pickedOptions[sec.id]
+      if (!Array.isArray(picked) || picked.length === 0) continue
+      const titles = picked
+        .map(oid => sec.options.find(o => o.id === oid)?.title)
+        .filter(Boolean)
+      if (titles.length > 0) {
+        pickedLines.push(`- ${sec.title}: ${titles.join(', ')}`)
+      }
+    }
+  }
+
+  const validItems = Array.isArray(items) ? items.filter(Boolean) : []
+  if (validItems.length === 0 && pickedLines.length === 0 && !extraNote) return null
+
+  const lines = [
+    `<memorial-feedback memorialId="${memorial.id}" title="${memorial.title.replace(/"/g, "'")}" observedVersion="v${observedVersion}" mode="${mode}">`,
+    mode === 'ask-only'
+      ? 'Scope boundary: Read-only follow-up. Explain rationale, evidence, or trade-offs directly. Do not edit workspace files or run Git write commands.'
+      : 'Scope boundary: Address only the picked decisions and annotations below. Keep untouched requirements intact and submit an updated memorial revision via memorial_submit when finished.',
+  ]
+
+  if (pickedLines.length > 0) {
+    lines.push('Selected decision preferences:')
+    for (const line of pickedLines) lines.push(line)
+  }
+
+  if (validItems.length > 0) {
+    lines.push('Annotations:')
+    for (const item of validItems) {
+      const intentTag = INTENT_LABELS[item.intent] ?? item.intent
+      lines.push(`- [${item.shortId}][v${item.observedVersion}][${intentTag}] Target: ${item.targetLabel}`)
+      if (item.quote) lines.push(`  Quote: ${item.quote}`)
+      lines.push(`  Note: ${item.note}`)
+    }
+  }
+
+  if (extraNote) {
+    lines.push(`Additional note: ${extraNote}`)
+  }
+
+  lines.push('</memorial-feedback>')
+
+  const text = clampBytes(lines.join('\n'), MAX_FEEDBACK_BYTES)
+  const annotationIds = validItems.map(i => i.id)
+  const summaryParts = []
+  if (mode === 'ask-only') summaryParts.push('Read-only follow-up')
+  else summaryParts.push(`Memorial v${observedVersion} feedback`)
+  if (validItems.length > 0) summaryParts.push(`${validItems.length} annotation${validItems.length > 1 ? 's' : ''}`)
+  if (pickedLines.length > 0) summaryParts.push(`${pickedLines.length} decision${pickedLines.length > 1 ? 's' : ''}`)
+  return {
+    text,
+    annotationIds,
+    summary: summaryParts.join(' · ').slice(0, 120),
+    observedVersion,
+  }
+}
+
+export function buildDispatchPrompt(memorial, mode, extraNote = '', count = 0) {
+  const cleanExtra = clampText(extraNote, MAX_NOTE_CHARS)
+  if (mode === 'ask-only') {
+    if (cleanExtra) {
+      return `[Memorial "${memorial.title}" v${memorial.currentVersion} · Read-only follow-up] ${cleanExtra}`
+    }
+    return `[Memorial "${memorial.title}" v${memorial.currentVersion} · Read-only follow-up] Please answer the attached memorial annotations without editing files.`
+  }
+  if (cleanExtra) {
+    return `[Memorial "${memorial.title}" v${memorial.currentVersion} · Revision] ${cleanExtra}`
+  }
+  return `[Memorial "${memorial.title}" v${memorial.currentVersion} · Revision] Please address the ${count > 0 ? `${count} attached annotation(s)` : 'selected decision(s)'} in the memorial feedback and submit an updated memorial revision.`
+}
+
+export function markAnnotationsSent(rawState, memorialId, ids, options = {}) {
+  const state = normalizeState(rawState)
+  const idSet = new Set(Array.isArray(ids) ? ids : [])
+  if (idSet.size === 0) return state
+  let changed = false
+  const now = Date.now()
+  const nextMemorials = state.memorials.map(m => {
+    if (m.id !== memorialId) return m
+    let mChanged = false
+    const nextAnns = m.annotations.map(a => {
+      if (!idSet.has(a.id) || a.state !== 'draft') return a
+      mChanged = true
+      return {
+        ...a,
+        state: 'sent',
+        updatedAt: now,
+        ...(Number.isInteger(options.turn) && options.turn > 0 ? { sentTurn: options.turn } : {}),
+      }
+    })
+    if (!mChanged) return m
+    changed = true
+    return {
+      ...m,
+      annotations: nextAnns,
+      updatedAt: now,
+      ...(options.dispatch ? { lastDispatch: options.dispatch } : {}),
+    }
+  })
+  if (!changed) return state
+  return pruneState({ version: 1, rev: state.rev + 1, settings: state.settings, memorials: nextMemorials })
+}
+
+export function applyOp(rawState, rawOp, opCtx = {}) {
+  const state = normalizeState(rawState)
+  if (!isRecord(rawOp) || typeof rawOp.action !== 'string') {
+    throw new OpError('Operation must be an object with an action field')
+  }
+
+  const now = Date.now()
+  const action = rawOp.action
+
+  if (action === 'update_settings') {
+    const provider = typeof rawOp.provider === 'string' ? rawOp.provider.trim() : state.settings.provider
+    const model = typeof rawOp.model === 'string' ? rawOp.model.trim() : state.settings.model
+    const reasoningEffort = typeof rawOp.reasoningEffort === 'string'
+      ? rawOp.reasoningEffort.trim()
+      : (provider ? state.settings.reasoningEffort : '')
+    const customPrompt = typeof rawOp.customPrompt === 'string'
+      ? rawOp.customPrompt
+      : state.settings.customPrompt
+    if (Boolean(provider) !== Boolean(model)) {
+      throw new OpError('Select both a provider and a model, or clear both to follow the session')
+    }
+    const settings = normalizeSettings({ provider, model, reasoningEffort, customPrompt })
+    const nextState = pruneState({ version: 1, rev: state.rev + 1, settings, memorials: state.memorials })
+    return { state: nextState, result: { settings } }
+  }
+
+  if (action === 'submit') {
+    const sessionId = clampText(rawOp.sessionId ?? opCtx.sessionId ?? '', 200)
+    const existing = rawOp.memorialId
+      ? findMemorial(state, rawOp.memorialId)
+      : (sessionId ? findMemorialBySession(state, sessionId) : null)
+
+    const summary = normalizeSummary(rawOp.summary ?? {
+      conclusion: rawOp.conclusion,
+      impact: rawOp.impact,
+      unverified: rawOp.unverified,
+      decisionPrompt: rawOp.decisionPrompt,
+    })
+    if (!summary.conclusion) {
+      throw new OpError('summary.conclusion is required when submitting a memorial')
+    }
+
+    const nextVersion = existing ? existing.currentVersion + 1 : 1
+    const rawAttachments = Array.isArray(rawOp.attachments) ? rawOp.attachments : []
+    const prevAttachments = existing && rawOp.keepPreviousAttachments !== false
+      ? (latestRevisionOf(existing)?.attachments ?? [])
+      : []
+    const mergedAttachments = dedupeAttachments([...rawAttachments, ...prevAttachments])
+
+    const revision = normalizeRevision({
+      version: nextVersion,
+      capturedAt: now,
+      author: rawOp.author ?? opCtx.author ?? 'agent',
+      summary,
+      sections: Array.isArray(rawOp.sections) ? rawOp.sections : [],
+      evidence: Array.isArray(rawOp.evidence) ? rawOp.evidence : [],
+      attachments: mergedAttachments,
+    }, nextVersion)
+
+    const title = clampText(rawOp.title, MAX_TITLE_CHARS) || existing?.title || clampText(summary.conclusion, 64)
+    const sessionTitle = clampText(rawOp.sessionTitle ?? opCtx.sessionTitle ?? existing?.sessionTitle ?? '', MAX_TITLE_CHARS)
+    const workspacePath = typeof rawOp.workspacePath === 'string' && rawOp.workspacePath.trim()
+      ? clampText(rawOp.workspacePath, MAX_PATH_CHARS)
+      : (typeof opCtx.cwd === 'string' && opCtx.cwd.trim() ? clampText(opCtx.cwd, MAX_PATH_CHARS) : (existing?.workspacePath ?? null))
+
+    const nextReviewStatus = REVIEW_STATUSES.includes(rawOp.reviewStatus)
+      ? rawOp.reviewStatus
+      : (hasDecisionContent(revision) ? 'needs-decision' : 'unread')
+
+    const memorial = existing
+      ? {
+          ...existing,
+          sessionId: sessionId || existing.sessionId,
+          sessionTitle: sessionTitle || existing.sessionTitle,
+          workspacePath,
+          title,
+          reviewStatus: nextReviewStatus,
+          currentVersion: nextVersion,
+          revisions: [...existing.revisions, revision].slice(-MAX_REVISIONS),
+          updatedAt: now,
+        }
+      : {
+          id: makeId('mem'),
+          sessionId,
+          sessionTitle,
+          workspacePath,
+          title,
+          reviewStatus: nextReviewStatus,
+          currentVersion: nextVersion,
+          revisions: [revision],
+          pickedOptions: {},
+          annotations: [],
+          lastDispatch: null,
+          createdAt: now,
+          updatedAt: now,
+        }
+
+    const rest = state.memorials.filter(m => m.id !== memorial.id)
+    const nextState = pruneState({ version: 1, rev: state.rev + 1, settings: state.settings, memorials: [memorial, ...rest] })
+    return { state: nextState, result: { memorial, version: memorial.currentVersion } }
+  }
+
+  const target = findMemorial(state, rawOp.memorialId ?? rawOp.id)
+  if (!target && action !== 'delete_memorial') {
+    throw new OpError(`Memorial "${rawOp.memorialId ?? rawOp.id ?? ''}" not found`, 'not_found', 404)
+  }
+
+  if (action === 'delete_memorial') {
+    const id = clampText(rawOp.memorialId ?? rawOp.id, 120)
+    const filtered = state.memorials.filter(m => m.id !== id)
+    if (filtered.length === state.memorials.length) {
+      return { state, result: { deleted: false, id } }
+    }
+    const nextState = pruneState({ version: 1, rev: state.rev + 1, settings: state.settings, memorials: filtered })
+    return { state: nextState, result: { deleted: true, id } }
+  }
+
+  const replaceMemorial = updated => {
+    const nextMemorials = state.memorials.map(m => (m.id === updated.id ? updated : m))
+    return pruneState({ version: 1, rev: state.rev + 1, settings: state.settings, memorials: nextMemorials })
+  }
+
+  if (action === 'set_review_status') {
+    if (!REVIEW_STATUSES.includes(rawOp.reviewStatus)) {
+      throw new OpError(`reviewStatus must be one of ${REVIEW_STATUSES.join(', ')}`)
+    }
+    const updated = { ...target, reviewStatus: rawOp.reviewStatus, updatedAt: now }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
+  }
+
+  if (action === 'set_picked_options') {
+    const sectionId = clampText(rawOp.sectionId, 120)
+    if (!sectionId) throw new OpError('sectionId is required')
+    const optionIds = Array.isArray(rawOp.optionIds)
+      ? [...new Set(rawOp.optionIds.map(v => clampText(v, 120)).filter(Boolean))].slice(0, 10)
+      : []
+    const nextPicked = { ...target.pickedOptions }
+    if (optionIds.length === 0) delete nextPicked[sectionId]
+    else nextPicked[sectionId] = optionIds
+    const updated = { ...target, pickedOptions: nextPicked, updatedAt: now }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
+  }
+
+  if (action === 'add_annotation') {
+    const note = clampText(rawOp.note, MAX_NOTE_CHARS)
+    if (!note) throw new OpError('note is required')
+    const observedVersion = Number.isInteger(rawOp.observedVersion) && rawOp.observedVersion > 0
+      ? rawOp.observedVersion
+      : target.currentVersion
+    const item = normalizeAnnotation({
+      id: makeId('ann'),
+      shortId: nextShortId(target.annotations),
+      observedVersion,
+      targetId: rawOp.targetId,
+      targetLabel: rawOp.targetLabel,
+      quote: rawOp.quote,
+      intent: rawOp.intent,
+      note,
+      state: 'draft',
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    }, target.annotations.length)
+    const updated = {
+      ...target,
+      annotations: [...target.annotations, item].slice(-MAX_ANNOTATIONS),
+      updatedAt: now,
+    }
+    return { state: replaceMemorial(updated), result: { memorial: updated, annotation: item } }
+  }
+
+  if (action === 'update_annotation') {
+    const annId = clampText(rawOp.annotationId, 120)
+    const idx = target.annotations.findIndex(a => a.id === annId)
+    if (idx < 0) throw new OpError('Annotation not found', 'not_found', 404)
+    const prev = target.annotations[idx]
+    const nextNote = rawOp.note !== undefined ? clampText(rawOp.note, MAX_NOTE_CHARS) : prev.note
+    if (!nextNote) throw new OpError('note cannot be empty')
+    const nextIntent = rawOp.intent !== undefined && ANNOTATION_INTENTS.includes(rawOp.intent) ? rawOp.intent : prev.intent
+    const nextEnabled = rawOp.enabled !== undefined ? Boolean(rawOp.enabled) : prev.enabled
+    const nextStateVal = rawOp.state !== undefined && ANNOTATION_STATES.includes(rawOp.state) ? rawOp.state : prev.state
+    const nextItem = {
+      ...prev,
+      note: nextNote,
+      intent: nextIntent,
+      enabled: nextEnabled,
+      state: nextStateVal,
+      updatedAt: now,
+    }
+    const nextAnns = target.annotations.slice()
+    nextAnns[idx] = nextItem
+    const updated = { ...target, annotations: nextAnns, updatedAt: now }
+    return { state: replaceMemorial(updated), result: { memorial: updated, annotation: nextItem } }
+  }
+
+  if (action === 'toggle_annotation') {
+    const annId = clampText(rawOp.annotationId, 120)
+    const idx = target.annotations.findIndex(a => a.id === annId)
+    if (idx < 0) throw new OpError('Annotation not found', 'not_found', 404)
+    const prev = target.annotations[idx]
+    const nextItem = { ...prev, enabled: !prev.enabled, updatedAt: now }
+    const nextAnns = target.annotations.slice()
+    nextAnns[idx] = nextItem
+    const updated = { ...target, annotations: nextAnns, updatedAt: now }
+    return { state: replaceMemorial(updated), result: { memorial: updated, annotation: nextItem } }
+  }
+
+  if (action === 'requeue_annotation') {
+    const annId = clampText(rawOp.annotationId, 120)
+    const idx = target.annotations.findIndex(a => a.id === annId)
+    if (idx < 0) throw new OpError('Annotation not found', 'not_found', 404)
+    const prev = target.annotations[idx]
+    const nextItem = { ...prev, state: 'draft', enabled: true, updatedAt: now }
+    const nextAnns = target.annotations.slice()
+    nextAnns[idx] = nextItem
+    const updated = { ...target, annotations: nextAnns, updatedAt: now }
+    return { state: replaceMemorial(updated), result: { memorial: updated, annotation: nextItem } }
+  }
+
+  if (action === 'remove_annotation') {
+    const annId = clampText(rawOp.annotationId, 120)
+    const nextAnns = target.annotations.filter(a => a.id !== annId)
+    if (nextAnns.length === target.annotations.length) {
+      return { state, result: { memorial: target, removed: false } }
+    }
+    const updated = { ...target, annotations: nextAnns, updatedAt: now }
+    return { state: replaceMemorial(updated), result: { memorial: updated, removed: true } }
+  }
+
+  if (action === 'clear_draft_annotations') {
+    const nextAnns = target.annotations.filter(a => a.state !== 'draft')
+    const updated = { ...target, annotations: nextAnns, updatedAt: now }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
+  }
+
+  if (action === 'add_attachment') {
+    const att = normalizeAttachment(rawOp.attachment ?? rawOp, latestRevisionOf(target)?.attachments?.length ?? 0)
+    if (!att) throw new OpError('Valid attachment is required')
+    const revisions = target.revisions.slice()
+    const last = revisions[revisions.length - 1]
+    revisions[revisions.length - 1] = {
+      ...last,
+      attachments: dedupeAttachments([...last.attachments, att]),
+    }
+    const updated = { ...target, revisions, updatedAt: now }
+    return { state: replaceMemorial(updated), result: { memorial: updated, attachment: att } }
+  }
+
+  if (action === 'remove_attachment') {
+    const attId = clampText(rawOp.attachmentId, 120)
+    const revisions = target.revisions.slice()
+    const last = revisions[revisions.length - 1]
+    revisions[revisions.length - 1] = {
+      ...last,
+      attachments: last.attachments.filter(a => a.id !== attId),
+    }
+    const updated = { ...target, revisions, updatedAt: now }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
+  }
+
+  throw new OpError(`Unsupported action "${action}"`)
+}

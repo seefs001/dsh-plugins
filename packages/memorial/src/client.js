@@ -1,0 +1,663 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-memorial',
+  factory(require) {
+    const React = require('react')
+    const {
+      Button, DisclosureRow, TextShimmer, Tooltip,
+      IconEditOutlineRegular, IconInspectOutlineRegular, IconRightUpOutlineRegular,
+    } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const h = React.createElement
+    const NS = 'memorial'
+    const PANEL_ID = 'memorial'
+    const VIEW_ID = 'memorial'
+    const CHANNEL_NAME = 'dsh-memorial'
+    const STATE_URL = '/memorial/state'
+    const OP_URL = '/memorial/op'
+    const COLLECT_URL = '/memorial/collect'
+    const ARTIFACT_URL = '/memorial/artifact'
+    const DISPATCH_URL = '/memorial/dispatch'
+    const SETTINGS_URL = '/memorial/settings'
+    const GENERATE_URL = '/memorial/generate'
+
+    const EN = {
+      panel: 'Memorials',
+      view: 'Memorial',
+      loading: 'Loading Memorials…',
+      loadFailed: 'Could not load Memorial view',
+      cmdDesc: 'Open Memorial briefs inbox',
+      badgePending: '{n} memorials to review',
+      badgeDecision: '{n} need decision',
+      badgeBoth: '{d} need decision · {u} unread',
+      tvSubmit: 'Memorial submit',
+      tvRead: 'Memorial read',
+      tvRunning: 'Running',
+      tvError: 'Error',
+      tvStopped: 'Stopped',
+      tvInspect: 'Inspect',
+      tvIn: 'IN',
+      tvOut: 'OUT',
+      tvOpen: 'Open Memorial',
+      tvVersion: 'v{v}',
+      tvCount: '{n} memorials',
+    }
+
+    const ZH = {
+      panel: '奏折',
+      view: '奏折',
+      loading: '正在加载奏折…',
+      loadFailed: '加载奏折视图失败',
+      cmdDesc: '打开奏折箱',
+      badgePending: '{n} 份奏折待阅',
+      badgeDecision: '{n} 份待批示',
+      badgeBoth: '{d} 份待批示 · {u} 份未阅',
+      tvSubmit: '呈报奏折',
+      tvRead: '查阅奏折',
+      tvRunning: '运行中',
+      tvError: '出错',
+      tvStopped: '已中止',
+      tvInspect: '查看',
+      tvIn: '输入',
+      tvOut: '输出',
+      tvOpen: '打开奏折',
+      tvVersion: 'v{v}',
+      tvCount: '{n} 份奏折',
+    }
+
+    const errMsg = err => (err && typeof err === 'object' && 'message' in err ? String(err.message) : String(err || 'Error'))
+    const tf = (tr, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), tr(key))
+    const shallowEq = (a, b) => Object.is(a, b) || (Boolean(a && b) && typeof a === 'object' && typeof b === 'object' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.is(a[k], b[k])))
+
+    function IconMemorial({ size = 16, className }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', className, 'aria-hidden': true,
+      },
+      h('path', { d: 'M5 4.5C5 3.67 5.67 3 6.5 3h11c.83 0 1.5.67 1.5 1.5v15c0 .83-.67 1.5-1.5 1.5h-11c-.83 0-1.5-.67-1.5-1.5v-15Z' }),
+      h('path', { d: 'M9 3v18' }),
+      h('path', { d: 'M12.5 8h4' }),
+      h('path', { d: 'M12.5 12h4' }),
+      h('path', { d: 'M12.5 16h2.5' }),
+      h('circle', { cx: 17.2, cy: 16, r: 1.2, fill: 'currentColor', stroke: 'none' }))
+    }
+
+    function useSlice(store, sel, eq = Object.is) {
+      const ref = React.useRef({ h: false, s: null, v: undefined })
+      return React.useSyncExternalStore(store.subscribe, () => {
+        const s = store.getSnapshot()
+        const c = ref.current
+        if (c.h && c.s === s) return c.v
+        const v = sel(s)
+        if (c.h && eq(c.v, v)) { c.s = s; return c.v }
+        c.h = true; c.s = s; c.v = v
+        return v
+      })
+    }
+
+    function countPendingBreakdown(snap) {
+      const list = snap.state?.memorials ?? []
+      let decision = 0
+      let unread = 0
+      for (const item of list) {
+        if (item.reviewStatus === 'needs-decision') decision += 1
+        else if (item.reviewStatus === 'unread') unread += 1
+      }
+      return { total: decision + unread, decision, unread }
+    }
+
+    function createMemorialStore(ctx) {
+      let snap = {
+        loaded: false,
+        loading: false,
+        error: null,
+        rev: 0,
+        state: { version: 1, rev: 0, memorials: [] },
+        runtime: {},
+        selectedMemorialId: null,
+      }
+      const listeners = new Set()
+      let channel = null
+      let lastWakeAt = 0
+      let reqSeq = 0
+      let inFlight = null
+      let inFlightKey = ''
+      let refreshTimer = null
+      let disposed = false
+
+      const emit = next => { snap = next; for (const fn of listeners) fn() }
+      const getFetch = () => (typeof fetch === 'function' ? fetch : (ctx.get?.('fetch') ?? globalThis.fetch))
+      const broadcast = rev => {
+        if (channel && typeof BroadcastChannel === 'function') {
+          try { BroadcastChannel.prototype.postMessage.call(channel, { type: 'sync', rev }) } catch {}
+        }
+      }
+
+      const applyJson = json => {
+        if (!json || typeof json !== 'object') return
+        const nextState = !json.unchanged && json.state ? json.state : snap.state
+        const memorials = nextState?.memorials ?? []
+        const keepSelected = snap.selectedMemorialId && memorials.some(m => m.id === snap.selectedMemorialId)
+          ? snap.selectedMemorialId
+          : (memorials[0]?.id ?? null)
+        emit({
+          ...snap,
+          loaded: true,
+          loading: false,
+          error: null,
+          rev: typeof json.rev === 'number' ? json.rev : (nextState?.rev ?? snap.rev),
+          state: nextState,
+          runtime: json.runtime && typeof json.runtime === 'object' ? json.runtime : snap.runtime,
+          selectedMemorialId: keepSelected,
+        })
+      }
+
+      async function requestJson(url, options) {
+        const fn = getFetch()
+        if (typeof fn !== 'function') throw new Error('fetch unavailable')
+        const res = await fn(url, options)
+        const json = await res.json().catch(() => null)
+        if (!res.ok || json?.ok === false) {
+          const error = new Error(json?.message || json?.error || `HTTP ${res.status}`)
+          error.status = res.status
+          error.code = json?.code
+          if (json?.runtime) error.runtime = json.runtime
+          throw error
+        }
+        return json
+      }
+
+      async function refresh({ force = false, sessionId = '' } = {}) {
+        const fn = getFetch()
+        if (typeof fn !== 'function') return snap
+        const key = `${force ? 1 : 0}:${sessionId}`
+        if (inFlight && inFlightKey === key && !force) return inFlight
+        const seq = ++reqSeq
+        if (!snap.loading) emit({ ...snap, loading: true })
+        const params = new URLSearchParams()
+        if (!force && snap.loaded && snap.rev > 0) params.set('sinceRev', String(snap.rev))
+        if (sessionId) params.set('sessionId', sessionId)
+        const qs = params.toString()
+        const run = (async () => {
+          try {
+            const json = await requestJson(qs ? `${STATE_URL}?${qs}` : STATE_URL, { cache: 'no-store' })
+            if (!disposed && seq >= reqSeq) applyJson(json)
+            return json
+          } catch (err) {
+            if (!disposed && seq >= reqSeq) emit({ ...snap, loading: false, error: errMsg(err) })
+            return null
+          } finally {
+            if (inFlight === run) { inFlight = null; inFlightKey = '' }
+          }
+        })()
+        inFlight = run
+        inFlightKey = key
+        return run
+      }
+
+      function scheduleRefresh(sessionId = '') {
+        if (disposed) return
+        if (refreshTimer) clearTimeout(refreshTimer)
+        refreshTimer = setTimeout(() => {
+          refreshTimer = null
+          if (!disposed && !(typeof document !== 'undefined' && document.hidden)) {
+            void refresh({ force: true, sessionId })
+          }
+        }, 220)
+      }
+
+      async function operate(op) {
+        const json = await requestJson(OP_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(op ?? {}),
+        })
+        reqSeq += 1
+        applyJson(json)
+        broadcast(snap.rev)
+        return json
+      }
+
+      async function collect(sessionId) {
+        const json = await requestJson(COLLECT_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ sessionId }),
+        })
+        reqSeq += 1
+        applyJson(json)
+        if (json?.memorial?.id) selectMemorial(json.memorial.id)
+        broadcast(snap.rev)
+        return json
+      }
+
+      async function readArtifact(memorialId, attachmentId, version) {
+        const params = new URLSearchParams({ memorialId, attachmentId })
+        if (Number.isInteger(version) && version > 0) params.set('version', String(version))
+        const json = await requestJson(`${ARTIFACT_URL}?${params.toString()}`, { cache: 'no-store' })
+        return json.artifact
+      }
+
+      async function dispatch(payload) {
+        try {
+          const json = await requestJson(DISPATCH_URL, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload ?? {}),
+          })
+          reqSeq += 1
+          applyJson(json)
+          broadcast(snap.rev)
+          return json
+        } catch (err) {
+          if (err?.runtime && typeof err.runtime === 'object') {
+            emit({ ...snap, runtime: { ...snap.runtime, ...err.runtime } })
+          }
+          throw err
+        }
+      }
+
+      async function getSettings() {
+        return requestJson(SETTINGS_URL, { cache: 'no-store' })
+      }
+
+      async function saveSettings(payload) {
+        const json = await requestJson(SETTINGS_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload ?? {}),
+        })
+        reqSeq += 1
+        applyJson(json)
+        broadcast(snap.rev)
+        return json
+      }
+
+      async function generate(payload) {
+        const json = await requestJson(GENERATE_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload ?? {}),
+        })
+        reqSeq += 1
+        applyJson(json)
+        if (json?.memorial?.id) selectMemorial(json.memorial.id)
+        broadcast(snap.rev)
+        return json
+      }
+
+      function selectMemorial(id) {
+        const nextId = id || null
+        if (snap.selectedMemorialId !== nextId) emit({ ...snap, selectedMemorialId: nextId })
+      }
+
+      function openPanel(memorialId) {
+        if (memorialId) selectMemorial(memorialId)
+        ctx.layout?.selectPanel?.(PANEL_ID)
+        void refresh({ force: true })
+      }
+
+      function openSession(sessionId) {
+        if (!sessionId) return
+        const uiWorkspace = ctx.get?.('uiWorkspace')
+        const sessions = ctx.get?.('sessions')
+        if (typeof uiWorkspace?.openSession === 'function') uiWorkspace.openSession(sessionId)
+        else if (typeof sessions?.open === 'function') sessions.open(sessionId)
+        ctx.layout?.selectPanel?.('conversation')
+      }
+
+      const onWake = () => {
+        if (disposed || (typeof document !== 'undefined' && document.hidden)) return
+        const now = Date.now()
+        if (now - lastWakeAt < 3000) return
+        lastWakeAt = now
+        void refresh()
+      }
+
+      if (typeof BroadcastChannel === 'function') {
+        try {
+          channel = new BroadcastChannel(CHANNEL_NAME)
+          channel.addEventListener('message', ev => {
+            if (disposed) return
+            const remoteRev = ev?.data?.rev
+            if (typeof remoteRev === 'number' && remoteRev > snap.rev) scheduleRefresh()
+          })
+        } catch { channel = null }
+      }
+
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('focus', onWake)
+      }
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', onWake)
+      }
+
+      return {
+        subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn) } },
+        getSnapshot: () => snap,
+        refresh,
+        scheduleRefresh,
+        operate,
+        collect,
+        readArtifact,
+        dispatch,
+        getSettings,
+        saveSettings,
+        generate,
+        selectMemorial,
+        openPanel,
+        openSession,
+        dispose() {
+          disposed = true
+          if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null }
+          if (channel) { try { channel.close() } catch {} channel = null }
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('focus', onWake)
+          }
+          if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('visibilitychange', onWake)
+          }
+          listeners.clear()
+        },
+      }
+    }
+
+    return {
+      name: 'dsh-memorial',
+      inject: ['slots', 'locale', 'layout', 'sidebarRight'],
+      apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'memorial: en')
+        ctx.effect(() => ctx.locale.register(NS, 'zh', ZH), 'memorial: zh')
+        const t = ctx.locale.bind(NS)
+        const cleanups = []
+        const store = createMemorialStore(ctx)
+        cleanups.push(() => store.dispose())
+        const syncedCalls = new Set()
+
+        ctx.effect(() => () => {
+          syncedCalls.clear()
+          while (cleanups.length) cleanups.pop()?.()
+        }, 'memorial: cleanup')
+
+        const wrapTip = (label, child, side = 'bottom') => (Tooltip
+          ? h(Tooltip, { label, side, portal: true, delayMs: 400 }, child)
+          : child)
+
+        let viewsObj = null
+        let pagePromise = null
+        const pageListeners = new Set()
+        const api = { ctx, store, IconMemorial, useSlice, shallowEq }
+
+        const initViews = mod => {
+          if (!viewsObj) {
+            const factory = typeof mod === 'function' ? mod : (mod?.createMemorialViews ?? mod?.createPage ?? mod?.default)
+            const built = typeof factory === 'function' ? factory(api) : mod
+            if (built && typeof built === 'object') {
+              viewsObj = built
+              if (typeof built.dispose === 'function') cleanups.push(built.dispose)
+            }
+          }
+          return viewsObj
+        }
+
+        const loadViews = () => {
+          if (viewsObj) return Promise.resolve(viewsObj)
+          if (!pagePromise && typeof require.async === 'function') {
+            pagePromise = require.async('./client.page.js').then(mod => {
+              const built = initViews(mod)
+              for (const fn of pageListeners) fn()
+              return built
+            }, err => { pagePromise = null; throw err })
+          }
+          return pagePromise
+        }
+
+        function createLazyView(pickName) {
+          function ViewLoader(props) {
+            const [err, setErr] = React.useState(null)
+            const [, setTick] = React.useState(0)
+            React.useEffect(() => {
+              const onReady = () => setTick(n => n + 1)
+              pageListeners.add(onReady)
+              if (!viewsObj) loadViews()?.catch(e => setErr(e?.message || t('loadFailed')))
+              return () => { pageListeners.delete(onReady) }
+            }, [])
+            const Comp = viewsObj?.[pickName]
+            if (Comp) return h(Comp, props)
+            return h('div', { className: 'mmc-loading', 'data-error': err ? '' : undefined }, err || t('loading'))
+          }
+          return function LazyMemorialView(props) {
+            if (typeof require.syncChunk === 'function') {
+              const built = initViews(require.syncChunk('./client.page.js'))
+              const Comp = built?.[pickName]
+              return Comp ? Comp(props) : null
+            }
+            const Comp = viewsObj?.[pickName]
+            return Comp ? h(Comp, props) : h(ViewLoader, props)
+          }
+        }
+
+        const LazyInboxPage = createLazyView('InboxPage')
+        const LazyConversationView = createLazyView('ConversationMemorialView')
+        const LazySettingsSection = createLazyView('SettingsSection')
+
+        function SidebarPendingBadge({ wide, t: stT }) {
+          const tr = stT ?? t
+          const counts = useSlice(store, countPendingBreakdown, shallowEq)
+          React.useEffect(() => {
+            if (!store.getSnapshot().loaded && !(typeof document !== 'undefined' && document.hidden)) {
+              void store.refresh()
+            }
+          }, [])
+          if (counts.total <= 0) return null
+          const tipText = counts.decision > 0 && counts.unread > 0
+            ? tf(tr, 'badgeBoth', { d: counts.decision, u: counts.unread })
+            : counts.decision > 0
+              ? tf(tr, 'badgeDecision', { n: counts.decision })
+              : tf(tr, 'badgePending', { n: counts.unread })
+          const badge = h('span', {
+            className: 'mmc-bd',
+            'data-wide': wide ? '' : undefined,
+            'data-tone': counts.decision > 0 ? 'decision' : 'unread',
+          }, counts.total > 99 ? '99+' : String(counts.total))
+          return wrapTip(tipText, badge, 'right')
+        }
+
+        function MemorialToolRow({ toolName, phase, block, inspect, sessionId, useDisclosure, t: stT }) {
+          const tr = stT ?? t
+          const { expanded, toggle } = useDisclosure()
+          const settled = phase === 'result' && block && 'kind' in block
+          const call = settled ? block.call : block
+          let args = {}
+          try {
+            const parsed = JSON.parse(call?.argsRaw ?? '{}')
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) args = parsed
+          } catch {}
+          const text = settled && Array.isArray(block.content)
+            ? block.content.filter(i => i.type === 'text').map(i => i.text).join('\n')
+            : ''
+          let payload = null
+          if (text) { try { payload = JSON.parse(text) } catch {} }
+          const isSubmit = toolName === 'memorial_submit'
+          const st = phase === 'preparing' ? 'preparing'
+            : !settled ? 'running'
+              : block.error?.code === 'interrupted' ? 'stopped'
+                : (block.isError || payload?.ok === false) ? 'error' : 'ok'
+
+          React.useEffect(() => {
+            if (!isSubmit || st !== 'ok') return
+            const cid = call?.id || `${payload?.memorialId ?? ''}:${payload?.version ?? ''}`
+            if (syncedCalls.has(cid)) return
+            syncedCalls.add(cid)
+            if (syncedCalls.size > 120) {
+              const first = syncedCalls.values().next().value
+              if (first !== undefined) syncedCalls.delete(first)
+            }
+            store.scheduleRefresh(sessionId ?? '')
+          }, [isSubmit, st, call?.id, payload?.memorialId, payload?.version, sessionId])
+
+          let summary = ''
+          if (st === 'stopped') summary = tr('tvStopped')
+          else if (st === 'error') summary = payload?.message || payload?.error || text.split('\n')[0] || ''
+          else if (isSubmit) {
+            const parts = []
+            if (typeof args.title === 'string' && args.title) parts.push(args.title)
+            if (typeof payload?.version === 'number') parts.push(tf(tr, 'tvVersion', { v: payload.version }))
+            if (!parts.length && typeof args.summary?.conclusion === 'string') parts.push(args.summary.conclusion.slice(0, 80))
+            summary = parts.join(' · ')
+          } else {
+            const parts = []
+            if (typeof args.action === 'string' && args.action) parts.push(args.action)
+            if (typeof payload?.total === 'number') parts.push(tf(tr, 'tvCount', { n: payload.total }))
+            else if (payload?.memorial?.title) parts.push(payload.memorial.title)
+            summary = parts.join(' · ')
+          }
+
+          const memorialId = payload?.memorialId || payload?.memorial?.id || args.memorialId || null
+          const inText = Object.keys(args).length ? JSON.stringify(args, null, 2) : ''
+          const outText = payload !== null ? JSON.stringify(payload, null, 2) : text
+          const expandable = st !== 'preparing' && Boolean(inText || outText)
+          const open = expanded && expandable
+          const srStatus = st === 'running' || st === 'preparing' ? tr('tvRunning') : st === 'error' ? tr('tvError') : st === 'stopped' ? tr('tvStopped') : ''
+
+          return h('div', { className: 'mmc-c', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': st },
+            srStatus ? h('span', { className: 'mmc-sr' }, srStatus) : null,
+            h(DisclosureRow, {
+              icon: isSubmit ? h(IconEditOutlineRegular, { size: 16 }) : h(IconMemorial, { size: 16 }),
+              title: tr(isSubmit ? 'tvSubmit' : 'tvRead'),
+              running: st === 'preparing' || st === 'running',
+              open,
+              expandable,
+              expandOnRowClick: true,
+              keepContentWhenOpen: true,
+              onToggle: toggle,
+              collapsedContent: st === 'preparing' || !summary ? null : h(React.Fragment, null,
+                h('span', { className: 'mmc-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
+                h('span', { className: `mmc-sum mmc-e${st === 'error' ? ' is-e' : st === 'stopped' ? ' is-s' : ''}` }, h(TextShimmer, null, summary))),
+            },
+            open ? h('div', { className: 'mmc-tv-body' },
+              memorialId ? h('div', { className: 'mmc-tv-actions' },
+                h(Button, {
+                  size: 'sm',
+                  variant: 'outline',
+                  icon: h(IconRightUpOutlineRegular, { size: 13 }),
+                  onClick: () => store.openPanel(memorialId),
+                }, tr('tvOpen'))) : null,
+              h('div', { className: 'mmc-io' },
+                inText ? h('div', { className: 'mmc-is' }, h('span', { className: 'mmc-il' }, tr('tvIn')), h('span', { className: 'mmc-t' }, inText)) : null,
+                inText && outText ? h('span', { className: 'mmc-idv', 'aria-hidden': true }) : null,
+                outText ? h('div', { className: 'mmc-is' }, h('span', { className: 'mmc-il' }, tr('tvOut')), h('span', { className: 'mmc-t', 'data-error': st === 'error' || undefined }, outText)) : null),
+              inspect ? h('button', { type: 'button', className: 'mmc-ins', onClick: inspect },
+                h(IconInspectOutlineRegular, { size: 14 }), tr('tvInspect')) : null) : null))
+        }
+
+        ctx.inject?.(['commandUi'], scope => {
+          const spec = {
+            label: () => t('panel'),
+            description: () => t('cmdDesc'),
+            icon: IconMemorial,
+            available: () => true,
+            ui: {
+              kind: 'action',
+              run: session => {
+                const sid = session?.sessionId ?? ''
+                const hit = sid ? store.getSnapshot().state?.memorials?.find(m => m.sessionId === sid) : null
+                store.openPanel(hit?.id ?? null)
+              },
+            },
+          }
+          scope.effect(() => {
+            try { return scope.commandUi.register({ name: 'memorial', ...spec }) }
+            catch (e) {
+              if (!String(e?.message ?? e).includes('duplicate contribution')) throw e
+              return scope.commandUi.register({ name: 'memorial-inbox', ...spec })
+            }
+          }, 'memorial: /memorial')
+        })
+
+        for (const key of ['memorial_submit', 'memorial_read']) {
+          ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
+            name: 'tool.call.toolview',
+            key,
+            locale: NS,
+            priority: -10,
+          }, MemorialToolRow))
+        }
+
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist',
+          id: PANEL_ID,
+          order: 36,
+          locale: NS,
+          label: () => t('panel'),
+        }, ({ size }) => h(IconMemorial, { size: size ?? 16 })))
+
+        ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
+          name: 'sidebar.panellist.trailing',
+          id: PANEL_ID,
+          locale: NS,
+        }, SidebarPendingBadge))
+
+        ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main',
+          key: PANEL_ID,
+          locale: NS,
+        }, LazyInboxPage))
+
+        ctx.slots.inject('conversation.view', () => ctx.slots.register({
+          name: 'conversation.view',
+          id: VIEW_ID,
+          order: 5,
+          locale: NS,
+          label: () => t('view'),
+          inject: sessionId => ({ sessionId }),
+        }, LazyConversationView))
+
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: PANEL_ID,
+          order: 149,
+          locale: NS,
+          label: () => t('panel'),
+        }, LazySettingsSection))
+
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: PANEL_ID,
+        }, ({ size = 16 }) => h(IconMemorial, { size })))
+      },
+      _internal: { createMemorialStore, countPendingBreakdown, IconMemorial },
+    }
+  },
+  meta: () => ({
+    stylesheets: {
+      'client.css': { text: () => `
+.mmc-c{display:flex;flex-direction:column;min-width:0}
+.mmc-e{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mmc-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.mmc-loading{padding:24px;font-size:13px;color:var(--dsw-alias-label-secondary)}
+.mmc-loading[data-error]{color:var(--dsw-alias-state-error-primary)}
+.mmc-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
+.mmc-sum{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
+.mmc-sum.is-e,.mmc-t[data-error]{color:var(--dsw-alias-state-error-primary)}
+.mmc-sum.is-s{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.mmc-tv-body{display:flex;flex-direction:column;gap:6px;margin:4px 0 4px 4px;min-width:0}
+.mmc-tv-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mmc-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
+.mmc-is{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
+.mmc-is::-webkit-scrollbar{width:6px;height:6px}
+.mmc-is::-webkit-scrollbar-track{margin:6px 0;background:transparent}
+.mmc-is::-webkit-scrollbar-thumb{border-radius:3px;background:var(--dsw-alias-border-l2)}
+.mmc-idv{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}
+.mmc-il{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
+.mmc-t{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
+.mmc-ins{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;opacity:0;transition:opacity 120ms,background-color 120ms,color 120ms}
+[data-inspect-scope]:is(:hover,:focus-within) .mmc-ins,.mmc-ins:focus-visible{opacity:1}
+@media (pointer:coarse){.mmc-ins{opacity:1}}
+@media (hover:hover){.mmc-ins:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+.mmc-ins:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.mmc-bd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-weight:600;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
+.mmc-bd[data-tone=decision]{background:var(--dsw-alias-state-error-tertiary,var(--dsw-alias-state-warn-tertiary));color:var(--dsw-alias-state-error-primary)}
+.mmc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}
+` },
+    },
+  }),
+})

@@ -1118,7 +1118,6 @@ const SINGLE_CHILD_OWNER_SLOTS = new Set([
   'rightbar.session',
   'main.conversation',
   'conversation.session',
-  'conversation.view',
   'conversation.chat.flow',
   'conversation.composer.bar',
   'conversation.header',
@@ -1131,6 +1130,7 @@ const SINGLE_CHILD_OWNER_SLOTS = new Set([
 
 const CHILDREN_OWNING_HOST_ENTRIES = {
   'tool.call.toolview': { field: 'key', values: new Set(['read_image', 'cordis_run']) },
+  'conversation.view': { field: 'id', values: new Set(['chat', 'trajectory']) },
   'conversation.chat.node': { field: 'key', values: new Set(['user', 'assistant', 'tool-call']) },
   'conversation.session.panel.section': { field: 'id', values: new Set(['environment', 'change-requests']) },
   'conversation.chat.turnTail': { field: 'id', values: new Set(['deliverables']) },
