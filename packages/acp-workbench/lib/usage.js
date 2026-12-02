@@ -54,7 +54,40 @@ function rateLimitInfo(update) {
 
 function sessionTotals(usage) {
   if (!tokenCount(usage?.totalTokens) || !tokenCount(usage.inputTokens) || !tokenCount(usage.outputTokens)) return null
-  return Object.fromEntries(['totalTokens', 'inputTokens', 'outputTokens', 'cachedReadTokens', 'cachedWriteTokens', 'thoughtTokens'].filter(k => tokenCount(usage[k])).map(k => [k, usage[k]]))
+  const cachedWriteTokens = tokenCount(usage.cachedWriteTokens)
+    ? usage.cachedWriteTokens
+    : tokenCount(usage.cacheCreationTokens)
+      ? usage.cacheCreationTokens
+      : undefined
+  const thoughtTokens = tokenCount(usage.thoughtTokens)
+    ? usage.thoughtTokens
+    : tokenCount(usage.reasoningTokens)
+      ? usage.reasoningTokens
+      : undefined
+  return {
+    totalTokens: usage.totalTokens,
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    ...(tokenCount(usage.cachedReadTokens) ? { cachedReadTokens: usage.cachedReadTokens } : {}),
+    ...(cachedWriteTokens !== undefined ? { cachedWriteTokens } : {}),
+    ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
+  }
+}
+
+function promptResultUsage(result) {
+  const direct = sessionTotals(result?.usage)
+  if (direct) {
+    return { totals: direct, perTurn: false, contextUsed: undefined, modelId: undefined }
+  }
+  const meta = result?._meta
+  const metaTotals = sessionTotals(meta?.usage)
+  if (!metaTotals) return null
+  return {
+    totals: metaTotals,
+    perTurn: true,
+    contextUsed: tokenCount(meta.totalTokens) && meta.totalTokens > 0 ? meta.totalTokens : undefined,
+    modelId: typeof meta.modelId === 'string' && meta.modelId.trim() ? meta.modelId.trim() : undefined,
+  }
 }
 
 function diffSessionTotals(current, previous) {
@@ -221,6 +254,7 @@ export {
   contextWindow,
   rateLimitInfo,
   sessionTotals,
+  promptResultUsage,
   diffSessionTotals,
   isPerTurnUsage,
   toDshTokenUsage,

@@ -63,7 +63,7 @@
 | [`dsh-message-actions`](packages/message-actions) | 回复旁的 **Wait, what?** 用独立模型调用解释回复内容。 | Host + Web |
 | [`dsh-message-edit`](packages/message-edit) | 悬停自己的消息即可就地改写或分叉重发。 | Host + Web |
 | [`dsh-ai-mascot`](packages/ai-mascot) | 右下角可拖拽的 GPT / Claude 小伙伴，跟随当前对话状态活动。角色素材另有非商业条款。 | Web |
-| [`dsh-acp-workbench`](packages/acp-workbench) | 在 DSH 会话中直接运行 Cursor、Antigravity、Claude Code 等本机 ACP CLI，或委派可续聊子代理。外部 CLI 不受 DSH 沙箱限制。 | Host + Web |
+| [`dsh-acp-workbench`](packages/acp-workbench) | 在 DSH 会话中直接运行 Grok Build、Antigravity、Claude Code 等本机 ACP CLI，或委派可续聊子代理。外部 CLI 不受 DSH 沙箱限制。 | Host + Web |
 | [`dsh-mobile-boost`](packages/mobile-boost) | 在窄屏与触屏设备上降低切页与点击输入框时的重排、毛玻璃滤镜与过渡开销。 | Web |
 
 ### 工具与集成

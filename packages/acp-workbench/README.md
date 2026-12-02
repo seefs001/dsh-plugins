@@ -1,6 +1,6 @@
 # dsh-acp-workbench
 
-把本机 ACP（Agent Client Protocol）CLI 接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH），在原生会话、时间线与子代理树内直接运行外部编码 Agent，默认预设 **Cursor**、**Antigravity** 与 **Claude Code**，支持添加任意兼容 ACP v1 的本机 CLI。
+把本机 ACP（Agent Client Protocol）CLI 接入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH），在原生会话、时间线与子代理树内直接运行外部编码 Agent，默认预设 **Grok Build**、**Antigravity** 与 **Claude Code**，支持添加任意兼容 ACP v1 的本机 CLI。
 
 > **安全边界**：外部 CLI 使用自身的登录态、计费、工具集与文件权限，运行在 DSH 工具沙箱之外。插件会展示并转发 CLI 发起的权限和交互请求；切勿把密钥或令牌填入命令行参数。
 
@@ -35,11 +35,11 @@ dsh plugin --profile web add "link:$PWD/packages/acp-workbench"
 ### 2. 配置本机 CLI
 
 1. 在终端完成目标 CLI 的安装与登录。
-2. 打开侧栏 **ACP 工作台** 的 **提供方** 视图，核对默认命令，或点击 **新增提供方** 从内置预设模板（Cursor、Antigravity、Claude Code、Codex、Gemini CLI、OpenCode、GitHub Copilot）填入：
+2. 打开侧栏 **ACP 工作台** 的 **提供方** 视图，核对默认命令，或点击 **新增提供方** 从内置预设模板（Grok Build、Antigravity、Claude Code、Codex、Gemini CLI、OpenCode、GitHub Copilot）填入：
 
-| ID | 名称 | 默认命令（优先 `~/.local/bin/` 或 `~/.bun/bin/`，否则取 `PATH`） | 默认参数 | 默认预置 |
+| ID | 名称 | 默认命令（优先 `~/.local/bin/`、`~/.grok/bin/` 或 `~/.bun/bin/`，否则取 `PATH`） | 默认参数 | 默认预置 |
 | --- | --- | --- | --- | --- |
-| `cursor` | Cursor | `cursor-agent` | `["acp"]` | 是 |
+| `grok-build` | Grok Build | `grok` | `["agent", "stdio"]` | 是 |
 | `antigravity` | Antigravity | `agy` | `["acp"]` | 是 |
 | `claude-code` | Claude Code | `claude-agent-acp` | `[]` | 是 |
 | `codex` | Codex | `codex-acp` | `[]` | 模板 |
@@ -48,7 +48,7 @@ dsh plugin --profile web add "link:$PWD/packages/acp-workbench"
 | `copilot` | GitHub Copilot | `copilot` | `["--acp"]` | 模板 |
 
 3. 在左侧选中提供方后，可在右侧顶部执行：
-   - **刷新模型**：拉取全部可用模型及各自属性（Cursor 支持通过 `cursor/list_available_models` 一次性获取完整参数化模型目录），默认全部出现在 DSH 模型选择器中，可按关键词与能力标签筛选并隐藏不需要的模型。
+   - **刷新模型**：拉取全部可用模型及各自属性（Grok Build 支持通过 `cursor/list_available_models` 一次性获取完整参数化模型目录），默认全部出现在 DSH 模型选择器中，可按关键词与能力标签筛选并隐藏不需要的模型。
    - **检查能力**：执行 ACP `initialize`，查看协议版本、登录方式与能力清单。
    - **CLI 配置**：按需展开编辑可执行文件、参数数组与探测工作目录。
 
@@ -68,7 +68,7 @@ dsh plugin --profile web add "link:$PWD/packages/acp-workbench"
 采用左侧提供方列表 + 右侧模型目录主区设计：
 
 - **提供方概览与预设模板**：左侧显示各 CLI 提供方的可见/总模型数、已缓存订阅档位或峰值用量百分比、命令行预览与活跃连接状态；顶部 **新增提供方** 与 **CLI 配置** 内置常见 ACP CLI 预设模板，可直接填入默认命令与参数（已有同名 ID 时自动避重）。
-- **订阅与用量卡片**：展示各提供方的登录状态、账号与订阅档位、按需刷新的配额窗口进度条与重置时间（Claude Code 通过 ACP `/usage` 与 `_claude/rateLimit`、Codex 通过 `codex app-server`、Cursor 通过 CLI `about`/`status`、Antigravity 通过 ACP 档位元信息），以及基于 DSH 本地记录的近 24 小时、近 7 天与累计会话/轮次统计。
+- **订阅与用量卡片**：展示各提供方的登录状态、账号与订阅档位、按需刷新的配额窗口进度条与重置时间（Claude Code 通过 ACP `/usage` 与 `_claude/rateLimit`、Codex 通过 `codex app-server`、Grok Build 通过 `grok usage --json` 与 `grok whoami --format json`、Antigravity 通过 ACP 档位元信息），以及基于 DSH 本地记录的近 24 小时、近 7 天与累计会话/轮次统计。
 - **模型目录筛选与可见性管理**：按名称/ID 搜索，支持按 `全部 / 已显示 / 已隐藏 / 思考 / Fast / 多上下文` 标签过滤，展示思考强度、上下文窗口、Fast、图片输入与输出上限，支持全部显示/全部隐藏与顶部未保存更改提示。
 - **按需展开的配置与诊断**：命令行参数与工作目录覆盖收纳在可折叠的 **CLI 配置** 面板，协议能力与原始 JSON 诊断收纳在可关闭的 **检查能力** 面板，不干扰模型目录浏览。
 
@@ -98,7 +98,7 @@ dsh plugin --profile web add "link:$PWD/packages/acp-workbench"
 | `lib/native.js` | `acp-*` LLM 适配器、`SubagentProvider` 注册、上下文交接、逐模型属性下发与流式事件转换 |
 | `lib/native-tools.js` | ACP 工具调用/结果/任务计划到 DSH 原生工具与 PTC 事件的映射 |
 | `lib/delegation.js` / `continuations.js` / `mcp-stdio.js` | 跨引擎双向委派工具、`dsh_agents` Session-scoped MCP 桥接（HTTP / stdio）与 2 秒静默批合并回流 |
-| `lib/models.js` / `adapters.js` / `templates.js` | 参数化模型协议、Cursor 模型目录解析、CLI 协议适配与内置提供方预设模板 |
+| `lib/models.js` / `adapters.js` / `templates.js` | 参数化模型协议、Grok Build 模型目录解析、CLI 协议适配与内置提供方预设模板 |
 | `lib/trace.js` / `forms.js` / `notices.js` / `usage.js` / `subscription.js` / `activity.js` | 轨迹折叠、表单校验、提醒与用量投影、订阅配额探针与本地统计、活动状态汇总 |
 | `lib/client.js` | 浏览器端界面组件（提供方与模型工作台、右侧会话面板子智能体分栏、顶栏子智能体切换器、输入框快捷属性栏、CLI 设置与审批交互） |
 

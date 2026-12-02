@@ -48,7 +48,7 @@ const entries: Entry[] = [
   { slug: 'message-actions', category: 'conversation', surface: 'Host + Web', summary: '在回复旁点 Wait, what?，用独立模型调用解释回复内容。', requires: ['@deepseek-ai/dsh-storage-domain', '已配置的模型 provider'] },
   { slug: 'message-edit', category: 'conversation', surface: 'Host + Web', summary: '悬停自己的消息即可就地改写或分叉重发。' },
   { slug: 'ai-mascot', category: 'conversation', surface: 'Web', summary: '右下角可拖拽的 GPT / Claude 小伙伴，跟随当前对话状态活动。', requires: ['可访问外部素材站点'] },
-  { slug: 'acp-workbench', category: 'conversation', surface: 'Host + Web', summary: '在 DSH 会话中直接运行 Cursor、Antigravity、Claude Code 等本机 ACP CLI，或委派可续聊子代理。', requires: ['已安装并登录的本机 ACP CLI'] },
+  { slug: 'acp-workbench', category: 'conversation', surface: 'Host + Web', summary: '在 DSH 会话中直接运行 Grok Build、Antigravity、Claude Code 等本机 ACP CLI，或委派可续聊子代理。', requires: ['已安装并登录的本机 ACP CLI'] },
   { slug: 'mobile-boost', category: 'conversation', surface: 'Web', summary: '在窄屏与触屏设备上用离屏跳过、模糊降级与抽屉过渡止损，缓解切页和点击输入框卡顿。' },
   { slug: 'prompt-shortcut', category: 'tools', surface: 'Host + Web', summary: '在 DSH Host 跨浏览器收藏常用话术，支持导入导出与 /snippets，搜索后插入输入框光标处。' },
   { slug: 'cheat-sheet', category: 'tools', surface: 'Host + Web', summary: '搜索会话技能、置顶常用项、按实际使用次数排序并直接插入 /命令，同时将 / 菜单中的技能按手动调用次数从多到少排列。', requires: ['@deepseek-ai/dsh-storage-domain'] },

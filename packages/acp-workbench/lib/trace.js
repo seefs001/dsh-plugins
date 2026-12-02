@@ -1,6 +1,6 @@
-import { extractToolStartInput } from './adapters.js'
+import { acpToolNameOf, extractToolStartInput } from './adapters.js'
 import { noticeReceipt } from './notices.js'
-import { contextWindow, sessionTotals, recordWindow } from './usage.js'
+import { contextWindow, promptResultUsage, recordWindow } from './usage.js'
 
 const MAX_LOG_CHARS = 64 * 1024
 const MAX_PROGRESS = 16 * 1024
@@ -21,12 +21,12 @@ export function agySubagentIdOf(update) {
 }
 
 export function isSubagentLaunchTool(update) {
-  const name = update?.name ?? update?._meta?.claudeCode?.toolName
-  return name === 'Agent' || name === 'Task' || name === 'invoke_subagent'
+  const name = acpToolNameOf(update)
+  return name === 'Agent' || name === 'Task' || name === 'task' || name === 'invoke_subagent'
 }
 
 export function recordAgySubagentLaunch(launches, update) {
-  const name = update?.name ?? update?._meta?.claudeCode?.toolName
+  const name = acpToolNameOf(update)
   if (name !== 'invoke_subagent' || typeof update?.toolCallId !== 'string' || !update.toolCallId) return
   if (!launches.some(entry => entry.toolCallId === update.toolCallId)) {
     launches.push({ toolCallId: update.toolCallId, boundConvId: null })
@@ -268,45 +268,6 @@ export function createTrace() {
   return { through: 0, section: 0, rows: [], tools: new Map(), plans: new Map(), compactions: new Map(), windows: new Map(), questions: new Map(), agyLaunches: [], agyParents: new Map(), log: null }
 }
 
-export function cursorTaskToolUpdate(params) {
-  if (!isPlainObj(params)) return null
-  const id = typeof params.toolCallId === 'string' && params.toolCallId.trim()
-    ? params.toolCallId.trim()
-    : typeof params.taskId === 'string' && params.taskId.trim()
-      ? params.taskId.trim()
-      : typeof params.id === 'string' && params.id.trim()
-        ? params.id.trim()
-        : null
-  if (!id) return null
-  const rawStatus = typeof params.status === 'string' ? params.status.toLowerCase() : ''
-  const status = rawStatus === 'completed' || rawStatus === 'done' || rawStatus === 'succeeded' ? 'completed'
-    : rawStatus === 'failed' || rawStatus === 'error' ? 'failed'
-      : rawStatus === 'cancelled' || rawStatus === 'canceled' ? 'cancelled'
-        : rawStatus === 'pending' ? 'pending' : 'in_progress'
-  const description = typeof params.description === 'string' && params.description.trim()
-    ? params.description.trim()
-    : typeof params.title === 'string' && params.title.trim() ? params.title.trim() : 'Cursor task'
-  const resultText = typeof params.result === 'string' ? params.result
-    : typeof params.output === 'string' ? params.output
-      : typeof params.summary === 'string' ? params.summary
-        : typeof params.error === 'string' ? params.error : ''
-  return {
-    toolCallId: `cursor_task:${id}`,
-    name: 'Agent',
-    kind: 'think',
-    title: description,
-    status,
-    rawInput: defined({
-      description,
-      prompt: typeof params.prompt === 'string' ? params.prompt : undefined,
-      model: typeof params.model === 'string' ? params.model : undefined,
-      subagent_type: typeof params.subagentType === 'string' ? params.subagentType : typeof params.type === 'string' ? params.type : undefined,
-      durationMs: Number.isFinite(params.durationMs) ? params.durationMs : Number.isFinite(params.duration) ? params.duration : undefined,
-    }),
-    ...(resultText ? { content: [{ type: 'content', content: { type: 'text', text: resultText } }] } : {}),
-  }
-}
-
 export function foldEvents(trace, events, remoteId, runId) {
   for (const event of events) {
     if (event.seq <= trace.through) continue
@@ -314,24 +275,10 @@ export function foldEvents(trace, events, remoteId, runId) {
     const data = event.data ?? {}
     if (data.replay) { trace.section = event.seq; continue }
     const update = data.method === 'session/update' ? data.params?.update : null
-    const cursorMethod = data.method?.replace(/^_/, '')
     const kind = update?.sessionUpdate, plan = namedPlan(update)
     const parent = cliParentOf(update) ?? resolveAgyParent(trace.agyLaunches, trace.agyParents, agySubagentIdOf(update))
     if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk' || kind === 'user_message_chunk' || plan || kind === 'plan' ||
-      cursorMethod === 'cursor/update_todos' || event.type === 'user-message') trace.section = event.seq
-    if (cursorMethod === 'cursor/task') {
-      const taskUpdate = cursorTaskToolUpdate(data.params)
-      if (taskUpdate) {
-        let row = trace.tools.get(taskUpdate.toolCallId)
-        if (!row) {
-          row = { kind: 'tool', seq: event.seq, section: trace.section, tool: {}, cliTask: true }
-          trace.tools.set(taskUpdate.toolCallId, row)
-          trace.rows.push(row)
-        }
-        row.tool = mergeToolUpdate(row.tool, taskUpdate)
-      }
-      continue
-    }
+      event.type === 'user-message') trace.section = event.seq
     if ((kind === 'tool_call' || kind === 'tool_call_update') && update.toolCallId) {
       let row = trace.tools.get(update.toolCallId)
       if (!row) {
@@ -368,7 +315,7 @@ export function foldEvents(trace, events, remoteId, runId) {
         else if (row.cliParent !== parent) row.cliParent = null
       }
       row.plan = plan
-    } else if (kind === 'plan' || data.method?.replace(/^_/, '') === 'cursor/update_todos') {
+    } else if (kind === 'plan') {
       const key = JSON.stringify([data.method, data.params?.toolCallId, parent])
       let row = trace.plans.get(key)
       if (!row) {
@@ -376,13 +323,12 @@ export function foldEvents(trace, events, remoteId, runId) {
         trace.plans.set(key, row)
         trace.rows.push(row)
       }
-      const entries = update?.entries ?? data.params?.todos ?? []
-      row.entries = data.params?.merge ? [...new Map([...row.entries, ...entries].map(entry => [entry.id, entry])).values()] : entries
+      row.entries = update?.entries ?? []
     } else if (kind === 'usage_update' && data.turnId && typeof data.params?.sessionId === 'string' && data.params.sessionId && !parent) {
       const window = contextWindow(update)
       if (window) recordWindow(trace.rows, trace.windows, data.turnId, event, window)
     } else if (event.type === 'turn-result' && data.turnId) {
-      const totals = sessionTotals(data.usage)
+      const totals = promptResultUsage(data)?.totals
       if (totals) trace.rows.push({ kind: 'usage-totals', seq: event.seq, totals, stopReason: data.stopReason })
     } else if (event.type === 'stderr') {
       if (!trace.log || trace.rows.at(-1) !== trace.log) {

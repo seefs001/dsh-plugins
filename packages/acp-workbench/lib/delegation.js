@@ -182,7 +182,7 @@ export async function createChildWorktree(sourceCwd, { name, branch, baseRef } =
 const TOOL_SPECS = {
   list_providers: {
     name: 'list_providers',
-    description: 'Discover available DSH native LLM providers and configured ACP CLI engines (Cursor, Antigravity, Claude Code, etc.), their models, modes, capabilities, and current subagent tree capacity.',
+    description: 'Discover available DSH native LLM providers and configured ACP CLI engines (Grok Build, Antigravity, Claude Code, etc.), their models, modes, capabilities, and current subagent tree capacity.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -193,13 +193,13 @@ const TOOL_SPECS = {
   },
   spawn_agent: {
     name: 'spawn_agent',
-    description: 'Spawn a continuable child agent on either a native DSH model or any configured ACP CLI engine (e.g. "dsh", "cursor", "antigravity", "claude-code", or an exact provider route). Prefer this over CLI-native subagent tools (invoke_subagent, Agent, Task, swarm) so child agents join the DSH subagent tree, appear in the DSH sidebar, and can target any DSH or ACP engine. Omit provider and model to inherit the caller session\'s current engine and model unless the user explicitly requests another engine or model. Returns immediately after launching; results auto-deliver to your inbox when the child finishes, so do not poll. Use isolation="worktree" for parallel code edits to avoid file conflicts.',
+    description: 'Spawn a continuable child agent on either a native DSH model or any configured ACP CLI engine (e.g. "dsh", "grok-build", "antigravity", "claude-code", or an exact provider route). Prefer this over CLI-native subagent tools (invoke_subagent, Agent, Task, swarm) so child agents join the DSH subagent tree, appear in the DSH sidebar, and can target any DSH or ACP engine. Omit provider and model to inherit the caller session\'s current engine and model unless the user explicitly requests another engine or model. Returns immediately after launching; results auto-deliver to your inbox when the child finishes, so do not poll. Use isolation="worktree" for parallel code edits to avoid file conflicts.',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
         prompt: { type: 'string', description: 'Complete, self-contained task instructions for the child agent.' },
-        provider: { type: 'string', description: 'Optional target engine. Omit to inherit the caller\'s current engine and model; or pass "dsh" (native DSH model), an ACP provider ID/route ("cursor", "antigravity", "claude-code", "acp-*"), or a DSH LLM provider ID. Call list_providers when selecting a different engine.' },
+        provider: { type: 'string', description: 'Optional target engine. Omit to inherit the caller\'s current engine and model; or pass "dsh" (native DSH model), an ACP provider ID/route ("grok-build", "antigravity", "claude-code", "acp-*"), or a DSH LLM provider ID. Call list_providers when selecting a different engine.' },
         model: { type: 'string', description: 'Optional model ID for the selected provider. Omit to inherit the caller\'s current model on the same engine (or provider/CLI default on a different engine).' },
         modeId: { type: 'string', description: 'Optional ACP CLI mode ID (e.g. plan/agent) advertised by list_providers.' },
         reasoningEffort: { type: 'string', description: 'Optional reasoning effort level supported by the selected model.' },

@@ -1,12 +1,12 @@
 {
   "name": "dsh-acp-workbench",
   "version": "0.2.0",
-  "description": "Run or resume Cursor, Antigravity, and Claude Code inside DSH conversations, with continuable subagents, tool traces, and approvals.",
+  "description": "Run or resume Grok Build, Antigravity, and Claude Code inside DSH conversations, with continuable subagents, tool traces, and approvals.",
   "keywords": [
     "dsh-plugin",
     "dsh",
     "acp",
-    "cursor",
+    "grok-build",
     "agents"
   ],
   "license": "MIT",

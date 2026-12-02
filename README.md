@@ -63,7 +63,7 @@ Each plugin lives in `packages/<name>` and installs, enables, disables, or remov
 | [`dsh-message-actions`](packages/message-actions) | Add **Wait, what?** beside replies to explain them in an isolated model call. | Host + Web |
 | [`dsh-message-edit`](packages/message-edit) | Hover your own messages to edit in place or fork and resend. | Host + Web |
 | [`dsh-ai-mascot`](packages/ai-mascot) | Draggable GPT / Claude companions reacting to the active conversation. Artwork carries separate non-commercial terms. | Web |
-| [`dsh-acp-workbench`](packages/acp-workbench) | Run Cursor, Antigravity, Claude Code, or other local ACP CLIs in DSH conversations or as continuable subagents. External CLIs run outside the DSH sandbox. | Host + Web |
+| [`dsh-acp-workbench`](packages/acp-workbench) | Run Grok Build, Antigravity, Claude Code, or other local ACP CLIs in DSH conversations or as continuable subagents. External CLIs run outside the DSH sandbox. | Host + Web |
 | [`dsh-mobile-boost`](packages/mobile-boost) | Reduce mobile layout, blur, and transition overhead when switching pages or focusing the composer. | Web |
 
 ### Tools and integrations

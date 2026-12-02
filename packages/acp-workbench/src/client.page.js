@@ -105,7 +105,7 @@ window.__ModuleLoader__.load({
         }) : blankProvider()
         const blankProvider = () => ({ id: '', label: '', command: '', args: 'acp', contextPolicy: normalizePolicyDraft(null), additionalDirectoriesText: '', excludedMcpServers: [], systemPromptAppend: '' })
         const FALLBACK_PROVIDER_TEMPLATES = [
-          { id: 'cursor', label: 'Cursor', bin: 'cursor-agent', command: 'cursor-agent', args: ['acp'] },
+          { id: 'grok-build', label: 'Grok Build', bin: 'grok', command: 'grok', args: ['agent', 'stdio'] },
           { id: 'antigravity', label: 'Antigravity', bin: 'agy', command: 'agy', args: ['acp'] },
           { id: 'claude-code', label: 'Claude Code', bin: 'claude-agent-acp', command: 'claude-agent-acp', args: [] },
           { id: 'codex', label: 'Codex', bin: 'codex-acp', command: 'codex-acp', args: [] },
@@ -156,6 +156,7 @@ window.__ModuleLoader__.load({
         const formatQuotaWindowLabel = (win, tt) => {
           if (win.windowKind === 'five_hour') return tt('quotaLimit5h')
           if (win.windowKind === 'seven_day') return tt('quotaLimit7d')
+          if (win.windowKind === 'monthly') return tt('quotaLimitMonthly')
           if (win.windowKind === 'model_weekly' && win.modelName) return tt('quotaLimitModel7d', { model: win.modelName })
           if (win.windowKind === 'extra_usage') return tt('quotaLimitExtra')
           if (win.windowKind === 'model_window' && win.modelName) {
@@ -307,17 +308,25 @@ window.__ModuleLoader__.load({
         const capabilityTags = info => {
           const agent = info.agentCapabilities ?? {}
           const sess = agent.sessionCapabilities ?? {}
+          const grokBuild = Boolean(
+            info.agentMeta?.grokBuild
+            || agent._meta?.['x.ai/capabilities']
+            || agent._meta?.['x.ai/fs_notify']
+            || agent._meta?.['x.ai/session/turns/list']
+            || info._meta?.modelState
+            || info._meta?.agentVersion,
+          )
           return [
             ['cap.loadSession', agent.loadSession],
             ['cap.resume', sess.resume],
-            ['cap.fork', sess.fork],
+            ['cap.fork', sess.fork ?? (info.agentMeta?.xaiFork || grokBuild ? true : undefined)],
             ['cap.close', sess.close],
             ['cap.options', sess.options],
             ['cap.list', sess.list],
             ['cap.additionalDirs', sess.additionalDirectories],
             ['cap.steering', info._meta?.steering?.supported],
             ['cap.authLogout', agent.auth?.logout],
-            ['cap.systemPromptAppend', agent._meta?.antigravity?.systemPrompt?.append],
+            ['cap.systemPromptAppend', agent._meta?.antigravity?.systemPrompt?.append ?? (info.agentMeta?.systemPromptAppend || grokBuild ? true : undefined)],
             ['cap.image', agent.promptCapabilities?.image],
             ['cap.audio', agent.promptCapabilities?.audio],
             ['cap.embeddedContext', agent.promptCapabilities?.embeddedContext],
@@ -338,7 +347,7 @@ window.__ModuleLoader__.load({
           const label = (provider?.label ?? '').toLowerCase()
           if (id.includes('antigravity') || cmd === 'agy' || label.includes('antigravity')) return 'antigravity'
           if (id.includes('claude') || cmd.includes('claude') || label.includes('claude')) return 'claude-code'
-          if (id.includes('cursor') || cmd === 'cursor-agent' || cmd === 'agent' || label.includes('cursor')) return 'cursor'
+          if (id.includes('grok') || cmd === 'grok' || cmd === 'agent' || cmd === 'agent-host' || label.includes('grok')) return 'grok-build'
           if (id.includes('codex') || cmd.includes('codex') || label.includes('codex')) return 'codex'
           if (id.includes('hermes') || cmd === 'hermes' || label.includes('hermes')) return 'hermes'
           if (id.includes('gemini') || cmd === 'gemini' || label.includes('gemini')) return 'gemini'
@@ -348,7 +357,7 @@ window.__ModuleLoader__.load({
         }
         function EngineGlyph({ family, size = 13 }) {
           const svgProps = { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
-          if (family === 'cursor') return h('svg', svgProps, h('path', { d: 'M3.5 2.5 12.5 8l-4 1.2L7.3 13.5 3.5 2.5Z' }))
+          if (family === 'grok-build') return h('svg', svgProps, h('path', { d: 'M3.5 2.5 12.5 8l-4 1.2L7.3 13.5 3.5 2.5Z' }))
           if (family === 'antigravity') return h('svg', svgProps, h('path', { d: 'M8 2.2 13 13H9.8L8 9.2 6.2 13H3L8 2.2Z' }))
           if (family === 'claude-code') return h('svg', svgProps, h('path', { d: 'M8 2v12M2 8h12M3.8 3.8l8.4 8.4M12.2 3.8l-8.4 8.4' }))
           if (family === 'codex') return h('svg', svgProps, h('circle', { cx: 8, cy: 8, r: 5.5 }), h('path', { d: 'M6 6.2 8.2 8 6 9.8M9 9.8h1.8' }))
@@ -387,6 +396,9 @@ window.__ModuleLoader__.load({
         function CapabilityReport({ info, onClose }) {
           const tt = useT()
           const agentInfo = info.agentInfo ?? info.serverInfo
+          const agentLabel = agentInfo
+            ? [agentInfo.title ?? agentInfo.name, agentInfo.version].filter(Boolean).join(' ')
+            : (info.agentMeta?.agentLabel || '')
           const authText = authSummary(info.authStatus, tt)
           const latencyText = Number.isFinite(info.latencyMs) ? formatLatencyMs(info.latencyMs) : ''
           return h('section', { className: 'aw-box', 'aria-label': tt('capabilities') },
@@ -394,7 +406,7 @@ window.__ModuleLoader__.load({
               h('h3', { className: 'aw-grow' }, tt('capabilities')),
               onClose ? h(Button, { size: 'sm', variant: 'ghost', onClick: onClose }, tt('closeDiag')) : null),
             h('dl', { className: 'aw-facts' },
-              agentInfo ? h(React.Fragment, null, h('dt', null, tt('agent')), h('dd', null, [agentInfo.title ?? agentInfo.name, agentInfo.version].filter(Boolean).join(' '))) : null,
+              agentLabel ? h(React.Fragment, null, h('dt', null, tt('agent')), h('dd', null, agentLabel)) : null,
               h('dt', null, tt('protocol')), h('dd', null, `ACP v${info.protocolVersion ?? '?'}`),
               latencyText ? h(React.Fragment, null, h('dt', null, tt('probeLatency')), h('dd', null, latencyText)) : null,
               info.agentMeta?.tier?.name ? h(React.Fragment, null, h('dt', null, tt('tierLabel')), h('dd', null, info.agentMeta.tier.name)) : null,

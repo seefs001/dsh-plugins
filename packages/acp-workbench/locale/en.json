@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "ACP Workbench",
-    "description": "Connect local ACP CLIs (Cursor, Antigravity, Claude Code, and more) directly to DSH conversations and subagents. External CLIs run outside the DSH sandbox."
+    "description": "Connect local ACP CLIs (Grok Build, Antigravity, Claude Code, and more) directly to DSH conversations and subagents. External CLIs run outside the DSH sandbox."
   }
 }

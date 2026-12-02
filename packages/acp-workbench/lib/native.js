@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { extname, isAbsolute, join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { agySubagentIdOf, applyLateCompactions, cliParentOf, createTrace, cursorTaskToolUpdate, foldEvents, foldTerminal, mergePermissionToolCall, mergeToolUpdate, namedPlan, recordAgySubagentLaunch, resolveAgyParent } from './trace.js'
+import { agySubagentIdOf, applyLateCompactions, cliParentOf, createTrace, foldEvents, foldTerminal, mergePermissionToolCall, mergeToolUpdate, namedPlan, recordAgySubagentLaunch, resolveAgyParent } from './trace.js'
 import { connectionNotices } from './notices.js'
 import { classifyCancelCause, formatErrorMessage } from './activity.js'
 import { installContinuations } from './continuations.js'
 import { DelegationHub } from './delegation.js'
-import { computeTps, contextWindow as usageContextWindow, diffSessionTotals, estimateStepUsage, isPerTurnUsage, reconcileFinalStepUsage, sessionTotals, toDshTokenUsage } from './usage.js'
+import { computeTps, contextWindow as usageContextWindow, diffSessionTotals, estimateStepUsage, isPerTurnUsage, promptResultUsage, reconcileFinalStepUsage, toDshTokenUsage } from './usage.js'
 import {
   BYPASS_MODE_ID,
   advertisedModes,
@@ -26,7 +26,7 @@ import {
   withBypassMode,
 } from './models.js'
 import { allocateSubagentName, extractToolImages, hasToolInput, isToolTerminal, makeCallId, mapPlanTodos, mapToolCall, mapToolResult } from './native-tools.js'
-import { booleanSelectValues, compactContextPolicy, isInteractivePermission, normalizeContextPolicy, resolveAdapter } from './adapters.js'
+import { acpToolNameOf, booleanSelectValues, compactContextPolicy, isInteractivePermission, normalizeContextPolicy, resolveAdapter } from './adapters.js'
 
 const MAX_FILE_LINK_BUFFER = 2048
 
@@ -377,18 +377,19 @@ const isRoute = value => typeof value === 'string' && value.startsWith(ACP_ROUTE
 const checkpointOf = message => message.source?.replayState?.response?.acp
 
 function preparingToolName(tool, terminal, options) {
-  const rawName = (tool?.name ?? tool?._meta?.claudeCode?.toolName ?? '').trim()
+  const rawName = acpToolNameOf(tool)
   const lower = rawName.toLowerCase()
   const kind = tool?.kind
   if (lower === 'write' || lower === 'write_to_file' || lower === 'write_file') return 'write'
   if (kind === 'read' || lower === 'read' || lower === 'view_file' || lower === 'read_file') return 'read'
-  if (kind === 'edit' || kind === 'delete' || kind === 'move' || lower === 'edit' || lower === 'multiedit' || lower === 'notebookedit' || lower === 'edit_file' || lower === 'replace_file_content' || lower === 'multi_replace_file_content') return 'edit'
-  if (kind === 'execute' || lower === 'bash' || lower === 'powershell' || lower === 'run_command' || lower === 'exec_command') return 'bash'
+  if (lower === 'delete_file') return 'apply_patch'
+  if (kind === 'edit' || kind === 'delete' || kind === 'move' || lower === 'edit' || lower === 'multiedit' || lower === 'notebookedit' || lower === 'edit_file' || lower === 'replace_file_content' || lower === 'multi_replace_file_content' || lower === 'search_replace') return 'edit'
+  if (kind === 'execute' || lower === 'bash' || lower === 'powershell' || lower === 'run_command' || lower === 'exec_command' || lower === 'run_terminal_command') return 'bash'
   if (lower === 'glob' || lower === 'find_by_name' || lower === 'list_dir' || lower === 'ls') return 'glob'
   if (kind === 'search' || lower === 'grep' || lower === 'grep_search') return 'grep'
   if (lower === 'websearch' || lower === 'web_search' || lower === 'search_web') return 'web_search'
   if (kind === 'fetch' || lower === 'webfetch' || lower === 'web_fetch' || lower === 'read_url_content') return 'web_fetch'
-  if (lower === 'askuserquestion' || lower === 'ask_question') return 'ask_user_question'
+  if (lower === 'askuserquestion' || lower === 'ask_question' || lower === 'ask_user_question') return 'ask_user_question'
   if (lower === 'agent' || lower === 'task' || lower === 'invoke_subagent') return 'subagent'
   if (lower === 'todowrite' || lower === 'todo_write' || lower === 'update_steps') return 'todo_write'
   return mapToolCall(tool, terminal, options).name
@@ -881,7 +882,6 @@ class AcpTurn {
     this.agySubagentLaunches = []
     this.agySubagentParents = new Map()
     this.usedCatalogNames = null
-    this.cursorTodos = []
     this.lastTodoJson = null
     this.waiters = new Set()
     this.settled = false
@@ -1154,29 +1154,6 @@ class AcpTurn {
     const update = method === 'session/update' ? event.data.params?.update : null
     tally(this.run, update, this.toolsSeen)
 
-    const cursorMethod = method?.replace(/^_/u, '')
-    if (cursorMethod === 'cursor/update_todos') {
-      const incoming = Array.isArray(event.data.params?.todos) ? event.data.params.todos : []
-      this.cursorTodos = event.data.params?.merge
-        ? [...new Map([...this.cursorTodos, ...incoming].map((entry, idx) => [entry?.id ?? idx, entry])).values()]
-        : incoming
-      const todos = mapPlanTodos(this.cursorTodos)
-      if (todos.length || (this.lastTodoJson !== null && this.lastTodoJson !== '[]')) {
-        this.queue.push({ kind: 'todo', todos })
-      }
-      this.wake()
-      return
-    }
-    if (cursorMethod === 'cursor/task') {
-      const taskUpdate = cursorTaskToolUpdate(event.data.params)
-      if (taskUpdate) {
-        this.ingestTopToolUpdate(taskUpdate)
-        this.toolsSeen.add(taskUpdate.toolCallId)
-        if (this.run) this.run.tools = this.toolsSeen.size
-      }
-      this.wake()
-      return
-    }
     if (!update) { this.wake(); return }
 
     const kind = update.sessionUpdate
@@ -1218,7 +1195,7 @@ class AcpTurn {
 
       this.ingestTopToolUpdate(update)
       if (this.run && update.status !== 'completed' && update.status !== 'failed') {
-        const label = compactPreview(update.title || update.name || update._meta?.claudeCode?.toolName, 80)
+        const label = compactPreview(update.title || acpToolNameOf(update), 80)
         if (label && this.run.currentTool !== label) {
           this.run.currentTool = label
           if (this.session) this.native.manager.notifyStream?.(this.session.id, 1_000)
@@ -1419,13 +1396,14 @@ class AcpTurn {
 
   recordTurnUsage() {
     if (this.turnUsage || !this.result || !this.session) return this.turnUsage
-    const rawTotals = sessionTotals(this.result.usage)
-    if (!rawTotals) return null
+    const pUsage = promptResultUsage(this.result)
+    if (!pUsage) return null
+    const rawTotals = pUsage.totals
     const prevTotals = this.session.lastPromptUsage?.remoteId === this.session.remoteId
       ? this.session.lastPromptUsage.totals
       : null
     const turnUsedSum = this.turnStepWindows.reduce((sum, item) => sum + item.used, 0)
-    const perTurn = isPerTurnUsage(rawTotals, prevTotals, {
+    const perTurn = pUsage.perTurn || isPerTurnUsage(rawTotals, prevTotals, {
       adapter: this.adapterForSession(),
       turnUsedSum,
       stepCount: this.turnStepWindows.length,

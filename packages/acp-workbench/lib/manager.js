@@ -5,9 +5,10 @@ import { basename, isAbsolute } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { AcpConnection, RpcError } from './transport.js'
 import { WorkbenchStore } from './store.js'
-import { advertisedModels, advertisedModes, inputModalities, resolveInitialConfigOptions, resolveModeId } from './models.js'
-import { compactContextPolicy, extractAgentMeta, extractToolStartInput, resolveAdapter } from './adapters.js'
-import { contextWindow, rateLimitInfo } from './usage.js'
+import { advertisedModels, advertisedModes, inputModalities, modelContextWindow, modelDetails, resolveInitialConfigOptions, resolveModeId } from './models.js'
+import { acpToolNameOf, compactContextPolicy, extractAgentMeta, extractToolStartInput, isGrokBuildProtocol, resolveAdapter } from './adapters.js'
+import { contextWindow, promptResultUsage, rateLimitInfo } from './usage.js'
+import { decodeByteText } from './native-tools.js'
 import {
   accountFromAuthStatus,
   buildClaudeSubscription,
@@ -15,7 +16,7 @@ import {
   mergeRateLimitIntoSubscription,
   normalizeAntigravityUsage,
   normalizeCodexRateLimits,
-  normalizeCursorCliUsage,
+  normalizeGrokCliUsage,
   probeCodexAppServer,
   runJsonCli,
 } from './subscription.js'
@@ -79,11 +80,27 @@ const MAX_BACKGROUND_TASKS = 40
 const MAX_TASK_LABEL_CHARS = 200
 const MAX_TASK_COMMAND_CHARS = 2_000
 const MAX_TASK_OUTPUT_CHARS = 16_384
-const COMMAND_TOOL_NAMES = new Set(['run_command', 'Bash', 'PowerShell', 'Shell', 'exec_command'])
-const SUBAGENT_TOOL_NAMES = new Set(['invoke_subagent', 'Agent', 'Task'])
+const COMMAND_TOOL_NAMES = new Set(['run_command', 'Bash', 'PowerShell', 'Shell', 'exec_command', 'run_terminal_command'])
+const SUBAGENT_TOOL_NAMES = new Set(['invoke_subagent', 'Agent', 'Task', 'task'])
 const IMMEDIATE_BACKGROUND_NAMES = new Set(['schedule', 'run_workflow', 'invoke_subagent'])
 const BG_TASK_ID_RE = /task id:\s*([^\s\r\n]+)/iu
 const EXIT_CODE_RE = /^Command exited with code (\d+)\./mu
+
+function sanitizeCommands(rawList) {
+  if (!Array.isArray(rawList)) return []
+  const commands = []
+  const seen = new Set()
+  for (const item of rawList) {
+    if (typeof item?.name !== 'string' || !item.name || /[\s\p{Cc}]/u.test(item.name) || item.name.startsWith('/') || seen.has(item.name)) continue
+    seen.add(item.name)
+    commands.push({
+      name: item.name,
+      description: typeof item.description === 'string' ? item.description : '',
+      ...(typeof item.input?.hint === 'string' && { input: { hint: item.input.hint } }),
+    })
+  }
+  return commands
+}
 
 function isDaemonToolCall(update) {
   const input = update?.args ?? update?.rawInput
@@ -120,15 +137,21 @@ function taskInputOf(update) {
 }
 
 function taskToolNameOf(update) {
-  return firstNonEmptyString(update?.name, update?._meta?.claudeCode?.toolName)
+  return acpToolNameOf(update)
 }
 
 function taskOutputTextOf(update) {
   const raw = update?.rawOutput
   if (typeof raw === 'string' && raw) return raw
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    if (typeof raw.output === 'string' && raw.output) return raw.output
-    const parts = [raw.stdout, raw.stderr, raw.text, raw.result, raw.error].filter(v => typeof v === 'string' && v)
+    if (typeof raw.output_for_prompt === 'string' && raw.output_for_prompt) return raw.output_for_prompt
+    const decodedOutput = decodeByteText(raw.output)
+    if (decodedOutput) return decodedOutput
+    if (typeof raw.Content?.content === 'string' && raw.Content.content) return raw.Content.content
+    if (typeof raw.EditsApplied?.tool_output_for_prompt === 'string' && raw.EditsApplied.tool_output_for_prompt) return raw.EditsApplied.tool_output_for_prompt
+    if (typeof raw.output?.OkayOutput === 'string' && raw.output.OkayOutput) return raw.output.OkayOutput
+    if (typeof raw.output?.ErrorOutput === 'string' && raw.output.ErrorOutput) return raw.output.ErrorOutput
+    const parts = [decodeByteText(raw.stdout), decodeByteText(raw.stderr), raw.text, raw.result, raw.error].filter(v => typeof v === 'string' && v)
     if (parts.length) return parts.join('\n')
   }
   if (Array.isArray(update?.content)) {
@@ -169,14 +192,14 @@ function taskKindOf(update, input, name) {
 
 function isTrackableBackgroundCandidate(update, input, name) {
   if (name === 'manage_task') return false
-  if (isDaemonToolCall(update) || input?.run_in_background === true) return true
+  if (isDaemonToolCall(update) || input?.run_in_background === true || input?.is_background === true) return true
   if (IMMEDIATE_BACKGROUND_NAMES.has(name)) return true
   if (COMMAND_TOOL_NAMES.has(name) || update?.kind === 'execute') return true
   return false
 }
 
 function isImmediateBackgroundTask(update, input, name) {
-  return isDaemonToolCall(update) || input?.run_in_background === true || IMMEDIATE_BACKGROUND_NAMES.has(name)
+  return isDaemonToolCall(update) || input?.run_in_background === true || input?.is_background === true || IMMEDIATE_BACKGROUND_NAMES.has(name)
 }
 
 function taskLabelOf(update, input, name) {
@@ -249,8 +272,6 @@ function affectsTrace(type, data) {
   if (TRACE_DIRECT_TYPES.has(type)) return true
   if (type === 'lifecycle') return Boolean(data?.message)
   if (type !== 'notification' || data?.replay) return false
-  const cursorMethod = data.method?.replace(/^_/u, '')
-  if (cursorMethod === 'cursor/task' || cursorMethod === 'cursor/update_todos') return true
   if (data.method !== 'session/update') return false
   const update = data.params?.update
   const kind = update?.sessionUpdate
@@ -271,8 +292,6 @@ function affectsTrace(type, data) {
 function notificationNotifyMode(method, params, replaying) {
   if (replaying) return 'none'
   if (method === '$/cancel_request' || method === 'session/complete_elicitation') return 'state'
-  const cursorMethod = method?.replace(/^_/u, '')
-  if (cursorMethod === 'cursor/update_todos' || cursorMethod === 'cursor/task') return 'state'
   if (method !== 'session/update') return 'none'
   const update = params?.update
   const kind = update?.sessionUpdate
@@ -921,14 +940,14 @@ export class Workbench {
     this.modelsChanged?.(providerId)
   }
 
-  async fetchCursorCatalog(connection) {
+  async fetchGrokBuildCatalog(connection) {
     try {
-      // external: Cursor ACP exposes per-model configOptions via cursor/list_available_models without mutating CLI preferences
+      // external: Grok Build ACP exposes per-model configOptions via cursor/list_available_models without mutating CLI preferences
       const result = await connection.request('cursor/list_available_models', {}, 15_000)
       return Array.isArray(result?.models) && result.models.length > 0 ? result : null
     } catch (error) {
       if (error instanceof RpcError && error.code === -32601) return null
-      this.log?.(`ACP cursor model catalog: ${error.message}`)
+      this.log?.(`ACP grok-build model catalog: ${error.message}`)
       return null
     }
   }
@@ -1164,7 +1183,8 @@ export class Workbench {
     const caps = info.agentCapabilities, sessions = caps?.sessionCapabilities
     if (!sessions?.list) throw new Error('This provider does not advertise session/list')
     const page = await connection.request('session/list', { cwd, ...(cursor ? { cursor } : {}) })
-    return { ...page, canFork: !!sessions.fork && !!(caps.loadSession || sessions.resume) }
+    const canForkMethod = Boolean(sessions.fork || isGrokBuildProtocol(info))
+    return { ...page, canFork: canForkMethod && !!(caps.loadSession || sessions.resume) }
   }
 
   async forkHistory(providerId, cwd, choice, checkTarget) {
@@ -1174,10 +1194,16 @@ export class Workbench {
       const effective = await checkTarget()
       const row = page.sessions?.find(s => s.sessionId === choice.remoteId && (s.cwd === cwd || s.cwd === effective))
       if (!row) throw new Error('The source is no longer in this checkout’s CLI history. Refresh the list.')
+      const useXaiFork = !info.agentCapabilities?.sessionCapabilities?.fork && isGrokBuildProtocol(info)
       let result
-      try { result = await connection.request('session/fork', { sessionId: row.sessionId, cwd, mcpServers: [] }, 60_000) }
+      try {
+        result = useXaiFork
+          // external: Grok Build (grok agent stdio) forks sessions via _x.ai/session/fork and returns newSessionId
+          ? await connection.request('_x.ai/session/fork', { sourceSessionId: row.sessionId, sourceCwd: row.cwd || cwd, newCwd: cwd }, 60_000)
+          : await connection.request('session/fork', { sessionId: row.sessionId, cwd, mcpServers: [] }, 60_000)
+      }
       catch (error) { throw new Error(`Fork not confirmed. Refresh CLI history before trying again: ${error.message}`, { cause: error }) }
-      const id = result?.sessionId
+      const id = useXaiFork ? (result?.newSessionId ?? result?.sessionId) : result?.sessionId
       if (typeof id !== 'string' || !id.trim() || id.length > 1000 || page.sessions.some(s => s.sessionId === id)) throw new Error('The CLI did not return a distinct fork ID. No context was bound. Refresh CLI history.')
       return { id, title: row.title }
     })
@@ -1194,7 +1220,7 @@ export class Workbench {
         // external: ACP only advertises models inside a session/new response
         const result = await connection.request('session/new', { cwd, mcpServers: [] }, 60_000)
         try {
-          let catalog = adapter.catalogMode === 'cursor-extension' ? await this.fetchCursorCatalog(connection) : null
+          let catalog = adapter.catalogMode === 'grok-build' ? await this.fetchGrokBuildCatalog(connection) : null
           if (!catalog && adapter.probePerModelConfig) {
             catalog = await this.probePerModelCatalog(connection, result, adapter)
           }
@@ -1221,18 +1247,18 @@ export class Workbench {
     const adapter = resolveAdapter({ providerId: provider.id, command: provider.command })
     const fetchedAt = now()
 
-    if (adapter.id === 'cursor') {
-      const [aboutRes, statusRes] = await Promise.allSettled([
-        runJsonCli(this.subprocess, provider.command, ['about', '--format', 'json'], cwd, 10_000),
-        runJsonCli(this.subprocess, provider.command, ['status', '--format', 'json'], cwd, 10_000),
+    if (adapter.id === 'grok-build') {
+      const [usageRes, whoamiRes] = await Promise.allSettled([
+        runJsonCli(this.subprocess, provider.command, ['usage', '--json'], cwd, 10_000),
+        runJsonCli(this.subprocess, provider.command, ['whoami', '--format', 'json'], cwd, 10_000),
       ])
-      const aboutJson = aboutRes.status === 'fulfilled' ? aboutRes.value : null
-      const statusJson = statusRes.status === 'fulfilled' ? statusRes.value : null
-      if (!aboutJson && !statusJson) {
-        const message = aboutRes.reason?.message ?? statusRes.reason?.message ?? 'Failed to inspect Cursor CLI status'
+      const usageJson = usageRes.status === 'fulfilled' ? usageRes.value : null
+      const whoamiJson = whoamiRes.status === 'fulfilled' ? whoamiRes.value : null
+      if (!usageJson && !whoamiJson) {
+        const message = usageRes.reason?.message ?? whoamiRes.reason?.message ?? 'Failed to inspect Grok Build CLI usage'
         throw new Error(message)
       }
-      const subscription = normalizeCursorCliUsage(aboutJson, statusJson, fetchedAt)
+      const subscription = normalizeGrokCliUsage(usageJson, whoamiJson, fetchedAt)
       await this.saveProviderSubscription(provider.id, subscription)
       return subscription
     }
@@ -1507,9 +1533,13 @@ export class Workbench {
       const combinedAppend = appendParts.length
         ? appendParts.join('\n\n').slice(0, MAX_SYSTEM_PROMPT_APPEND)
         : ''
-      const useSystemPromptAppend = Boolean(
+      const useAntigravityAppend = Boolean(
         combinedAppend && session.capabilities._meta?.antigravity?.systemPrompt?.append === true,
       )
+      const useGrokRulesAppend = Boolean(
+        !useAntigravityAppend && combinedAppend && isGrokBuildProtocol(info),
+      )
+      const useSystemPromptAppend = useAntigravityAppend || useGrokRulesAppend
       const injectedMcp = typeof this.mcpServersFor === 'function' ? (this.mcpServersFor(session, runtime.adapter) ?? []) : []
       const baseParams = { cwd: session.cwd, mcpServers: injectedMcp, ...(session.remoteId ? { sessionId: session.remoteId } : {}) }
       const plainBaseParams = injectedMcp.length ? { ...baseParams, mcpServers: [] } : baseParams
@@ -1517,7 +1547,11 @@ export class Workbench {
         ...base,
         ...(useInitialConfig ? { configOptions: normalizedInitialConfig } : {}),
         ...(validExtraDirs.length ? { additionalDirectories: validExtraDirs } : {}),
-        ...(useSystemPromptAppend ? { _meta: { antigravity: { systemPrompt: { append: combinedAppend } } } } : {}),
+        ...(useAntigravityAppend
+          ? { _meta: { antigravity: { systemPrompt: { append: combinedAppend } } } }
+          : useGrokRulesAppend
+            ? { _meta: { rules: combinedAppend } }
+            : {}),
       })
       const hasExtensions = useInitialConfig || validExtraDirs.length > 0 || useSystemPromptAppend
       const params = hasExtensions ? withExtensions(baseParams) : baseParams
@@ -1576,6 +1610,12 @@ export class Workbench {
         for (const id of runtime.commandReports?.keys() ?? []) if (id !== session.remoteId) runtime.commandReports.delete(id)
         for (const id of runtime.noticeHeads?.keys() ?? []) if (id !== session.remoteId) runtime.noticeHeads.delete(id)
       }
+      if (session.remoteId && !runtime.commandReports?.has(session.remoteId) && Array.isArray(info?._meta?.availableCommands)) {
+        const commands = sanitizeCommands(info._meta.availableCommands)
+        if (commands.length) {
+          ;(runtime.commandReports ??= new Map()).set(session.remoteId, { stamp: `${runtime.generation}:init`, commands })
+        }
+      }
       session.modes = result.modes ?? session.modes ?? null
       session.models = result.models ?? session.models ?? null
       session.configOptions = result.configOptions ?? session.configOptions ?? []
@@ -1589,7 +1629,7 @@ export class Workbench {
       }
       runtime.replaying = false
       this.record(session, 'session', result)
-      const catalog = runtime.adapter.catalogMode === 'cursor-extension' ? await this.fetchCursorCatalog(connection) : null
+      const catalog = runtime.adapter.catalogMode === 'grok-build' ? await this.fetchGrokBuildCatalog(connection) : null
       if (!this.isCurrent(session, runtime)) throw new Error('Connection was canceled during startup')
       await this.noteAdvertised(session.providerId, advertisedModels(result, session.capabilities, catalog, runtime.adapter), session.capabilities, {
         modes: liveModes,
@@ -1675,12 +1715,7 @@ export class Workbench {
       case 'current_mode_update': session.modes = { ...session.modes, currentModeId: update.currentModeId }; break
       case 'available_commands_update': {
         if (typeof params.sessionId !== 'string' || !params.sessionId || cliParentOf(update) || !Array.isArray(update.availableCommands)) break
-        const commands = [], seen = new Set()
-        for (const item of update.availableCommands) {
-          if (typeof item?.name !== 'string' || !item.name || /[\s\p{Cc}]/u.test(item.name) || item.name.startsWith('/') || seen.has(item.name)) continue
-          seen.add(item.name)
-          commands.push({ name: item.name, description: typeof item.description === 'string' ? item.description : '', ...(typeof item.input?.hint === 'string' && { input: { hint: item.input.hint } }) })
-        }
+        const commands = sanitizeCommands(update.availableCommands)
         ;(runtime.commandReports ??= new Map()).set(params.sessionId, { stamp: runtime.generation + ':' + event.seq, commands })
         break
       }
@@ -1715,11 +1750,6 @@ export class Workbench {
     if (elicitation && (!session.remoteId || params.sessionId !== session.remoteId || params.requestId != null)) throw new RpcError('A form must address the active CLI session', -32602)
     if (params.sessionId && session.remoteId && params.sessionId !== session.remoteId) throw new RpcError('Wrong session', -32602)
     const normalized = method.replace(/^_/, '')
-    if (normalized === 'cursor/update_todos' || normalized === 'cursor/task') {
-      // external: some Cursor CLI builds attach a JSON-RPC id to notification extensions
-      await this.notification(session, runtime, method, params)
-      return {}
-    }
     let kind
     if (elicitation) kind = params.mode === 'url' ? 'url' : 'form'
     else if (normalized === 'session/request_permission') kind = 'permission'
@@ -2143,6 +2173,35 @@ export class Workbench {
       this.expire(session, runtime, 'turn-finished')
       this.settleTurnBackgroundTasks(runtime, turnId, result?.stopReason === 'cancelled' ? 'cancelled' : 'completed')
       session.stopReason = result.stopReason ?? null
+      const pUsage = promptResultUsage(result)
+      if (pUsage?.contextUsed > 0 && session.remoteId) {
+        const activeModelId = pUsage.modelId
+          ?? session.configOptions?.find(o => o.category === 'model')?.currentValue
+          ?? session.models?.currentModelId
+        const providerRecord = this.store.providers.get(session.providerId)
+        const details = activeModelId ? modelDetails(providerRecord, activeModelId) : null
+        const ctxOpt = session.configOptions?.find(o => o.id === 'context' && o.type === 'select')?.currentValue
+        const liveModel = activeModelId
+          ? session.models?.availableModels?.find(m => m?.modelId === activeModelId)
+          : null
+        const liveSize = Number.isFinite(liveModel?._meta?.totalContextTokens) && liveModel._meta.totalContextTokens > 0
+          ? liveModel._meta.totalContextTokens
+          : undefined
+        const size = modelContextWindow(details, ctxOpt ? { context: ctxOpt } : undefined)
+          ?? liveSize
+          ?? session.lastContext?.window?.size
+        if (Number.isFinite(size) && size > 0) {
+          session.lastContext = {
+            remoteId: session.remoteId,
+            at: now(),
+            window: {
+              used: pUsage.contextUsed,
+              size,
+              ...(activeModelId && activeModelId !== 'default' ? { model: activeModelId } : {}),
+            },
+          }
+        }
+      }
       runtime.turnId = null
       runtime.canceling = false
       runtime.openCallMeta = null

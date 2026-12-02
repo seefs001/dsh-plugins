@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "ACP 工作台",
-    "description": "在 DSH 会话和子代理中接入 Cursor、Antigravity、Claude Code 等本机 ACP CLI。外部 CLI 运行在 DSH 沙箱之外。"
+    "description": "在 DSH 会话和子代理中接入 Grok Build、Antigravity、Claude Code 等本机 ACP CLI。外部 CLI 运行在 DSH 沙箱之外。"
   }
 }

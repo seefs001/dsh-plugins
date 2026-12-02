@@ -138,7 +138,35 @@ export function inputModalities(capabilities) {
   return capabilities ? ['text', ...(capabilities.promptCapabilities?.image ? ['image'] : [])] : undefined
 }
 
-function metaReasoning(meta) {
+function configOptionsFromModelMeta(meta) {
+  if (!Array.isArray(meta?.modelOptions) || !meta.modelOptions.length) return []
+  const result = []
+  for (const opt of meta.modelOptions) {
+    if (!opt || typeof opt.id !== 'string' || !opt.id.trim()) continue
+    const id = opt.id.trim()
+    if (id === 'model' || id === 'mode') continue
+    const options = (Array.isArray(opt.values) ? opt.values : [])
+      .filter(item => typeof item?.value === 'string' && item.value)
+      .map(item => ({
+        value: item.value,
+        name: cleanLabel(item.name ?? item.label ?? item.value) || item.value,
+        ...(typeof item.description === 'string' && cleanLabel(item.description) ? { description: cleanLabel(item.description) } : {}),
+      }))
+    if (!options.length) continue
+    result.push({
+      id,
+      name: cleanLabel(opt.name ?? id) || id,
+      ...(typeof opt.description === 'string' && cleanLabel(opt.description) ? { description: cleanLabel(opt.description) } : {}),
+      category: typeof opt.category === 'string' && opt.category.trim() ? opt.category.trim() : 'model_config',
+      type: 'select',
+      ...(typeof opt.currentValue === 'string' ? { currentValue: opt.currentValue } : {}),
+      options,
+    })
+  }
+  return result
+}
+
+function metaReasoning(meta, defaultConfigId) {
   if (!meta || typeof meta !== 'object' || meta.supportsReasoningEffort === false) return undefined
   if (!Array.isArray(meta.reasoningEfforts) || !meta.reasoningEfforts.length) return undefined
   const seen = new Set()
@@ -158,10 +186,14 @@ function metaReasoning(meta) {
   const defaultEffort = typeof meta.reasoningEffort === 'string' && seen.has(meta.reasoningEffort)
     ? meta.reasoningEffort
     : markedDefault
-  return { efforts, ...(defaultEffort === undefined ? {} : { defaultEffort }) }
+  return {
+    efforts,
+    ...(typeof defaultConfigId === 'string' && defaultConfigId ? { configId: defaultConfigId } : {}),
+    ...(defaultEffort === undefined ? {} : { defaultEffort }),
+  }
 }
 
-export function reasoningOption(options, meta) {
+export function reasoningOption(options, meta, defaultConfigId) {
   const selects = (options ?? [])
     .filter(item => item?.category === 'thought_level' && item.type === 'select' && typeof item.id === 'string' && item.id)
     .map(option => ({
@@ -171,7 +203,7 @@ export function reasoningOption(options, meta) {
     }))
     .filter(option => option.choices.length > 0)
 
-  if (!selects.length) return metaReasoning(meta)
+  if (!selects.length) return metaReasoning(meta, defaultConfigId)
 
   const toggles = selects.filter(option => isBooleanChoices(option.choices))
   const levels = selects.filter(option => !isBooleanChoices(option.choices))
@@ -207,7 +239,7 @@ export function reasoningOption(options, meta) {
   }
 
   const chosen = effortOpt ?? toggleOpt
-  if (!chosen) return metaReasoning(meta)
+  if (!chosen) return metaReasoning(meta, defaultConfigId)
   return {
     efforts: chosen.choices,
     configId: chosen.id,
@@ -423,7 +455,7 @@ function deriveSuffixThoughtConfig(baseId, availableModels, sessionConfigOptions
   }]
 }
 
-function buildAdvertisedEntry(raw, { configOptions, modalities, hasExplicitAuto, adapter }) {
+function buildAdvertisedEntry(raw, { configOptions, defaultThoughtConfigId, modalities, hasExplicitAuto, adapter }) {
   const rawId = raw.id
   if (typeof rawId !== 'string' || !rawId) return null
   let id = rawId
@@ -433,14 +465,18 @@ function buildAdvertisedEntry(raw, { configOptions, modalities, hasExplicitAuto,
     id = 'auto'
     wireId = 'default'
   }
-  const reasoning = reasoningOption(configOptions, raw._meta)
-  const options = modelConfigOptions(configOptions)
+  const effectiveConfigOptions = Array.isArray(configOptions) && configOptions.length > 0
+    ? configOptions
+    : configOptionsFromModelMeta(raw._meta)
+  const reasoning = reasoningOption(effectiveConfigOptions, raw._meta, defaultThoughtConfigId)
+  const options = modelConfigOptions(effectiveConfigOptions)
   const inputs = Array.isArray(raw.inputModalities)
     ? raw.inputModalities.filter(item => (item === 'text' || item === 'image') && (!modalities || modalities.includes(item)))
     : modalities
   const contextOpt = options.find(item => item.id === 'context' && item.type === 'select')
   const context = raw.contextWindow
     ?? raw.context?.contextWindow
+    ?? raw._meta?.totalContextTokens
     ?? parseContextSize(contextOpt?.defaultValue)
     ?? inferContextWindow(raw, adapter)
   const name = cleanLabel(raw.name ?? id) || id
@@ -460,18 +496,39 @@ function buildAdvertisedEntry(raw, { configOptions, modalities, hasExplicitAuto,
 
 export function advertisedModels(result, capabilities, catalog = null, adapter = null) {
   const modalities = inputModalities(capabilities)
+  const listed = Array.isArray(result?.models?.availableModels) ? result.models.availableModels : []
+  const defaultThoughtConfigId = (result?.configOptions ?? [])
+    .find(item => item?.category === 'thought_level' && item.type === 'select' && typeof item.id === 'string' && item.id)?.id
+
   if (Array.isArray(catalog?.models) && catalog.models.length > 0) {
+    const listedById = new Map(listed.filter(item => typeof item?.modelId === 'string').map(item => [item.modelId, item]))
     const hasExplicitAuto = catalog.models.some(item => item?.value === 'auto')
     return catalog.models
       .filter(item => typeof item?.value === 'string' && item.value)
-      .map(item => buildAdvertisedEntry(
-        { id: item.value, name: item.name, description: item.description, _meta: item._meta },
-        { configOptions: item.configOptions ?? [], modalities, hasExplicitAuto, adapter },
-      ))
+      .map(item => {
+        const extra = listedById.get(item.value)
+        const mergedMeta = extra?._meta && item._meta
+          ? { ...extra._meta, ...item._meta }
+          : (item._meta ?? extra?._meta)
+        return buildAdvertisedEntry(
+          {
+            id: item.value,
+            name: item.name,
+            description: item.description ?? extra?.description,
+            _meta: mergedMeta,
+          },
+          {
+            configOptions: item.configOptions ?? [],
+            defaultThoughtConfigId,
+            modalities,
+            hasExplicitAuto,
+            adapter,
+          },
+        )
+      })
       .filter(Boolean)
   }
 
-  const listed = Array.isArray(result?.models?.availableModels) ? result.models.availableModels : []
   const modelOption = (result?.configOptions ?? []).find(item => item.category === 'model' && item.type !== 'boolean')
   const optionModels = choices(modelOption)
   const current = modelOption?.currentValue ?? result?.models?.currentModelId
@@ -480,11 +537,15 @@ export function advertisedModels(result, capabilities, catalog = null, adapter =
     const listedById = new Map(listed.filter(item => typeof item?.modelId === 'string').map(item => [item.modelId, item]))
     const source = optionModels.map(item => {
       const extra = listedById.get(item.value)
+      const mergedMeta = extra?._meta && item._meta
+        ? { ...extra._meta, ...item._meta }
+        : (item._meta ?? extra?._meta)
       return {
         ...extra,
         ...item,
         id: item.value,
         description: item.description ?? extra?.description,
+        ...(mergedMeta ? { _meta: mergedMeta } : {}),
       }
     })
     const hasExplicitAuto = source.some(item => item?.id === 'auto')
@@ -494,6 +555,7 @@ export function advertisedModels(result, capabilities, catalog = null, adapter =
           ?? (model.id === current ? result?.configOptions : deriveSuffixThoughtConfig(model.id, listed, result?.configOptions))
         return buildAdvertisedEntry(model, {
           configOptions,
+          defaultThoughtConfigId,
           modalities,
           hasExplicitAuto,
           adapter,
@@ -510,6 +572,7 @@ export function advertisedModels(result, capabilities, catalog = null, adapter =
   const models = source
     .map(model => buildAdvertisedEntry(model, {
       configOptions: model.configOptions ?? (model.id === current ? result?.configOptions : undefined),
+      defaultThoughtConfigId,
       modalities,
       hasExplicitAuto,
       adapter,

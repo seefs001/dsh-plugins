@@ -1,11 +1,19 @@
 import { randomBytes } from 'node:crypto'
-import { extractToolStartInput } from './adapters.js'
+import { acpToolNameOf, extractToolStartInput } from './adapters.js'
 
 const MAX_TOOL_NAME = 64
 const MAX_READ_LINES = 5000
 const TERMINAL_STATUS = new Set(['completed', 'failed', 'cancelled', 'canceled'])
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
 const AGENT_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/u
+
+export function decodeByteText(value) {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value) && value.length > 0 && value.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+    return Buffer.from(value).toString('utf8')
+  }
+  return undefined
+}
 
 function slugAgentName(raw) {
   if (typeof raw !== 'string') return ''
@@ -131,55 +139,134 @@ function unwrapProxyMcpCall(toolName, raw) {
   return { server: 'dsh_mcp', name: toolName, wireName: `mcp__dsh_mcp__${toolName}`, args: raw }
 }
 
-function mcpIdentity(tool, options = {}) {
-  const wireName = firstText(tool.name)
-  const metaName = firstText(tool._meta?.claudeCode?.toolName)
-  const raw = tool.rawInput
-  if (wireName && metaName && wireName !== metaName) return null
-  const name = wireName || metaName
-  if (name) {
-    if (name.startsWith('mcp__')) {
-      const index = name.indexOf('__', 5)
-      if (index > 5 && firstText(name.slice(5, index)) && firstText(name.slice(index + 2))) {
-        const server = name.slice(5, index)
-        const toolName = name.slice(index + 2)
-        if (server === 'dsh_mcp' && DSH_PROXY_MCP_TOOLS.has(toolName)) return unwrapProxyMcpCall(toolName, raw)
-        return { server, name: toolName, wireName: name, args: raw }
-      }
-      return null
+function resolveMcpByName(name, raw, options) {
+  if (name.startsWith('mcp__')) {
+    const index = name.indexOf('__', 5)
+    if (index > 5 && firstText(name.slice(5, index)) && firstText(name.slice(index + 2))) {
+      const server = name.slice(5, index)
+      const toolName = name.slice(index + 2)
+      if (server === 'dsh_mcp' && DSH_PROXY_MCP_TOOLS.has(toolName)) return unwrapProxyMcpCall(toolName, raw)
+      return { server, name: toolName, wireName: name, args: raw }
     }
-    const agyPrefix = 'mcp_dsh_agents_'
-    if (name.startsWith(agyPrefix)) {
-      const toolName = name.slice(agyPrefix.length)
-      if (DSH_DELEGATION_TOOLS.has(toolName)) {
-        return { server: 'dsh_agents', name: toolName, wireName: `mcp__dsh_agents__${toolName}`, args: raw }
-      }
+    return null
+  }
+  const agyPrefix = 'mcp_dsh_agents_'
+  if (name.startsWith(agyPrefix)) {
+    const toolName = name.slice(agyPrefix.length)
+    if (DSH_DELEGATION_TOOLS.has(toolName)) {
+      return { server: 'dsh_agents', name: toolName, wireName: `mcp__dsh_agents__${toolName}`, args: raw }
     }
-    const agyProxyPrefix = 'mcp_dsh_mcp_'
-    if (name.startsWith(agyProxyPrefix)) {
-      const toolName = name.slice(agyProxyPrefix.length)
-      if (DSH_PROXY_MCP_TOOLS.has(toolName)) {
-        return unwrapProxyMcpCall(toolName, raw)
-      }
+  }
+  const agyProxyPrefix = 'mcp_dsh_mcp_'
+  if (name.startsWith(agyProxyPrefix)) {
+    const toolName = name.slice(agyProxyPrefix.length)
+    if (DSH_PROXY_MCP_TOOLS.has(toolName)) {
+      return unwrapProxyMcpCall(toolName, raw)
     }
-    if (name.startsWith('mcp_') && Array.isArray(options?.mcpServers) && options.mcpServers.length > 0) {
-      const servers = options.mcpServers.filter(item => typeof item === 'string' && item).toSorted((a, b) => b.length - a.length)
-      for (const server of servers) {
-        const prefixes = [`mcp_${server}_`]
-        const normalized = server.replaceAll('-', '_')
-        if (normalized !== server) prefixes.push(`mcp_${normalized}_`)
-        for (const prefix of prefixes) {
-          if (name.startsWith(prefix)) {
-            const toolName = name.slice(prefix.length)
-            if (toolName) {
-              return { server, name: toolName, wireName: `mcp__${server}__${toolName}`, args: raw }
-            }
+  }
+  if (name.startsWith('mcp_') && Array.isArray(options?.mcpServers) && options.mcpServers.length > 0) {
+    const servers = options.mcpServers.filter(item => typeof item === 'string' && item).toSorted((a, b) => b.length - a.length)
+    for (const server of servers) {
+      const prefixes = [`mcp_${server}_`]
+      const normalized = server.replaceAll('-', '_')
+      if (normalized !== server) prefixes.push(`mcp_${normalized}_`)
+      for (const prefix of prefixes) {
+        if (name.startsWith(prefix)) {
+          const toolName = name.slice(prefix.length)
+          if (toolName) {
+            return { server, name: toolName, wireName: `mcp__${server}__${toolName}`, args: raw }
           }
         }
       }
     }
-    return null
   }
+  return null
+}
+
+function mcpIdentity(tool, options = {}) {
+  const wireName = firstText(tool.name)
+  const metaName = firstText(tool._meta?.claudeCode?.toolName)
+  const raw = tool.rawInput
+  const rawOut = isPlainObject(tool.rawOutput) ? tool.rawOutput : null
+  if (wireName && metaName && wireName !== metaName) return null
+  const name = acpToolNameOf(tool)
+  if (raw?.variant === 'MCPTool' || rawOut?.type === 'MCP' || (name === 'use_tool' && firstText(raw?.tool_name))) {
+    let args = raw?.tool_input ?? raw?.arguments ?? raw?.input
+    if (typeof args === 'string') {
+      try {
+        const parsed = JSON.parse(args)
+        if (isPlainObject(parsed)) args = parsed
+      } catch {}
+    }
+    const rawToolName = firstText(raw?.tool_name, rawOut?.tool_name)
+    const outServer = firstText(rawOut?.server_name, raw?.server_name)
+    const outTool = firstText(rawOut?.tool_name)
+    if (outServer && (outTool || rawToolName)) {
+      let toolName = outTool || rawToolName
+      for (const prefix of [`mcp__${outServer}__`, `${outServer}__`, `${outServer}/`, `${outServer}:`]) {
+        if (toolName.startsWith(prefix) && toolName.length > prefix.length) {
+          toolName = toolName.slice(prefix.length)
+          break
+        }
+      }
+      if (outServer === 'dsh_mcp' && DSH_PROXY_MCP_TOOLS.has(toolName)) return unwrapProxyMcpCall(toolName, args)
+      return { server: outServer, name: toolName, wireName: `mcp__${outServer}__${toolName}`, args }
+    }
+    if (rawToolName) {
+      const fromName = resolveMcpByName(rawToolName, args, options)
+      if (fromName) return fromName
+      if (rawToolName.includes('__')) {
+        const idx = rawToolName.indexOf('__')
+        const server = rawToolName.slice(0, idx).trim()
+        const toolName = rawToolName.slice(idx + 2).trim()
+        if (server && toolName) {
+          if (server === 'dsh_mcp' && DSH_PROXY_MCP_TOOLS.has(toolName)) return unwrapProxyMcpCall(toolName, args)
+          return { server, name: toolName, wireName: `mcp__${server}__${toolName}`, args }
+        }
+      }
+      const sep = rawToolName.includes('/') ? '/' : rawToolName.includes(':') ? ':' : null
+      if (sep) {
+        const idx = rawToolName.indexOf(sep)
+        const server = rawToolName.slice(0, idx).trim()
+        const toolName = rawToolName.slice(idx + 1).trim()
+        if (server && toolName) {
+          if (server === 'dsh_mcp' && DSH_PROXY_MCP_TOOLS.has(toolName)) return unwrapProxyMcpCall(toolName, args)
+          return { server, name: toolName, wireName: `mcp__${server}__${toolName}`, args }
+        }
+      }
+      if (rawToolName.startsWith('dsh_agents_')) {
+        const toolName = rawToolName.slice('dsh_agents_'.length)
+        if (DSH_DELEGATION_TOOLS.has(toolName)) {
+          return { server: 'dsh_agents', name: toolName, wireName: `mcp__dsh_agents__${toolName}`, args }
+        }
+      }
+      if (rawToolName.startsWith('dsh_mcp_')) {
+        const toolName = rawToolName.slice('dsh_mcp_'.length)
+        if (DSH_PROXY_MCP_TOOLS.has(toolName)) return unwrapProxyMcpCall(toolName, args)
+      }
+      if (DSH_DELEGATION_TOOLS.has(rawToolName)) {
+        return { server: 'dsh_agents', name: rawToolName, wireName: `mcp__dsh_agents__${rawToolName}`, args }
+      }
+      if (DSH_PROXY_MCP_TOOLS.has(rawToolName)) {
+        return unwrapProxyMcpCall(rawToolName, args)
+      }
+      if (Array.isArray(options?.mcpServers) && options.mcpServers.length > 0) {
+        const servers = options.mcpServers.filter(item => typeof item === 'string' && item).toSorted((a, b) => b.length - a.length)
+        for (const server of servers) {
+          const normalized = server.replaceAll('-', '_')
+          const prefixes = normalized !== server ? [`${server}_`, `${normalized}_`] : [`${server}_`]
+          for (const prefix of prefixes) {
+            if (rawToolName.startsWith(prefix) && rawToolName.length > prefix.length) {
+              const toolName = rawToolName.slice(prefix.length)
+              return { server, name: toolName, wireName: `mcp__${server}__${toolName}`, args }
+            }
+          }
+        }
+      }
+      return { server: 'mcp', name: rawToolName, wireName: `mcp__mcp__${rawToolName}`, args }
+    }
+  }
+  if (name) return resolveMcpByName(name, raw, options)
   if (firstText(raw?.server) && firstText(raw?.tool) && Object.hasOwn(raw, 'arguments') && tool.title === `Tool: ${raw.server}/${raw.tool}`) {
     return { server: raw.server, name: raw.tool, wireName: `mcp__${raw.server}__${raw.tool}`, args: raw.arguments }
   }
@@ -197,15 +284,15 @@ function webAddress(value) {
 }
 
 function webAction(tool, input) {
-  const name = firstText(tool.name, tool._meta?.claudeCode?.toolName)
+  const name = acpToolNameOf(tool)
   const same = !tool.name || !tool._meta?.claudeCode?.toolName || tool.name === tool._meta.claudeCode.toolName
   const url = firstText(input.url, input.Url)
-  const rawQuery = firstText(input.query, input.Query, input.SearchTerm)
+  const rawQuery = firstText(input.query, input.Query, input.SearchTerm, input.search_term)
   const domain = firstText(input.domain, input.Domain)
   const query = rawQuery && domain && !/\bsite:/iu.test(rawQuery) ? `${rawQuery} site:${domain}` : rawQuery
-  const mode = same && (name === 'WebSearch' || name === 'search_web')
+  const mode = same && (name === 'WebSearch' || name === 'search_web' || name === 'web_search')
     ? 'search'
-    : same && (name === 'WebFetch' || name === 'read_url_content')
+    : same && (name === 'WebFetch' || name === 'read_url_content' || name === 'web_fetch')
       ? 'page'
       : 'unknown'
   const action = input.action
@@ -405,7 +492,7 @@ function validInclude(include) {
 }
 
 function isGlobTool(tool, input) {
-  const rawName = (firstText(tool.name, tool._meta?.claudeCode?.toolName, tool.title) ?? '').toLowerCase()
+  const rawName = (acpToolNameOf(tool) || firstText(tool.title) || '').toLowerCase()
   if (rawName === 'glob' || rawName === 'find_by_name' || rawName === 'list_dir' || rawName === 'ls' || rawName.startsWith('glob ')) return true
   if (rawName === 'grep' || rawName === 'grep_search' || rawName.startsWith('grep ')) return false
   if (typeof input.include === 'string' || typeof input.output_mode === 'string') return false
@@ -461,7 +548,7 @@ export function mapToolCall(tool, terminal, options) {
     }
     return { name: sanitizeToolName(mcp.wireName), argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'mcp' }
   }
-  const rawName = firstText(tool?.name, tool?._meta?.claudeCode?.toolName)
+  const rawName = acpToolNameOf(tool)
   const kind = tool?.kind
   const diffs = diffsFromTool(tool ?? {})
   const path = kind !== 'fetch' ? pathFromTool(tool ?? {}, input) : undefined
@@ -513,7 +600,7 @@ export function mapToolCall(tool, terminal, options) {
     }
   }
 
-  if (rawName === 'Agent' || rawName === 'Task' || rawName === 'invoke_subagent') {
+  if (rawName === 'Agent' || rawName === 'Task' || rawName === 'task' || rawName === 'invoke_subagent') {
     const description = firstText(input.description, input.Role, input.TypeName, tool?.title) ?? 'Subagent'
     const prompt = firstText(input.prompt, input.Prompt) ?? ''
     const model = firstText(input.model, input.Model)
@@ -539,7 +626,7 @@ export function mapToolCall(tool, terminal, options) {
     return { name: 'send_message', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'other' }
   }
 
-  if (rawName === 'AskUserQuestion' || rawName === 'ask_question') {
+  if (rawName === 'AskUserQuestion' || rawName === 'ask_question' || rawName === 'ask_user_question') {
     const questions = normalizeAskQuestions(input.questions)
     if (questions.length > 0) {
       const argsObj = { questions }
@@ -593,7 +680,7 @@ export function mapToolCall(tool, terminal, options) {
   const isWrite = rawName === 'Write'
     || rawName === 'write_to_file'
     || rawName === 'write_file'
-    || (kind === 'edit' && input.old_string === undefined && input.TargetContent === undefined && input.Target === undefined && (
+    || (kind === 'edit' && rawName !== 'search_replace' && rawName !== 'delete_file' && input.old_string === undefined && input.TargetContent === undefined && input.Target === undefined && (
       typeof input.content === 'string'
       || typeof input.Content === 'string'
       || typeof input.CodeContent === 'string'
@@ -612,15 +699,16 @@ export function mapToolCall(tool, terminal, options) {
     return { name: 'write', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'write' }
   }
 
-  if (kind === 'edit' || kind === 'delete' || kind === 'move' || diffs.length > 0 || rawName === 'Edit' || rawName === 'MultiEdit' || rawName === 'NotebookEdit' || rawName === 'edit_file' || rawName === 'replace_file_content' || rawName === 'multi_replace_file_content') {
+  if (kind === 'edit' || kind === 'delete' || kind === 'move' || diffs.length > 0 || rawName === 'Edit' || rawName === 'MultiEdit' || rawName === 'NotebookEdit' || rawName === 'edit_file' || rawName === 'replace_file_content' || rawName === 'multi_replace_file_content' || rawName === 'search_replace' || rawName === 'delete_file') {
+    const effectiveKind = rawName === 'delete_file' ? 'delete' : kind
     const uniquePaths = [...new Set([...diffs.map(item => item.path), ...(path ? [path] : [])])]
-    if (uniquePaths.length > 1 || kind === 'delete' || kind === 'move') {
-      const moveTargets = kind === 'move' ? moveEndpoints(input, uniquePaths) : null
+    if (uniquePaths.length > 1 || effectiveKind === 'delete' || effectiveKind === 'move') {
+      const moveTargets = effectiveKind === 'move' ? moveEndpoints(input, uniquePaths) : null
       const patchPaths = moveTargets ? [moveTargets.from, moveTargets.to] : uniquePaths
       const argsObj = patchPaths.length > 0
-        ? { input: buildMinimalPatch(patchPaths, kind, input, diffs) }
+        ? { input: buildMinimalPatch(patchPaths, effectiveKind, input, diffs) }
         : safeObject(input)
-      return { name: 'apply_patch', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: kind ?? 'edit' }
+      return { name: 'apply_patch', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: effectiveKind ?? 'edit' }
     }
     if (uniquePaths.length === 1) {
       let oldString = typeof input.old_string === 'string'
@@ -662,11 +750,11 @@ export function mapToolCall(tool, terminal, options) {
     }
   }
 
-  if (kind === 'execute' || terminal || command || rawName === 'Bash' || rawName === 'PowerShell' || rawName === 'Shell' || rawName === 'run_command') {
+  if (kind === 'execute' || terminal || command || rawName === 'Bash' || rawName === 'PowerShell' || rawName === 'Shell' || rawName === 'run_command' || rawName === 'run_terminal_command') {
     const cmd = command || stripTitlePrefix(tool?.title) || 'command'
     const description = firstText(input.description, input.command_description, input.toolSummary, tool?.title) || cmd.slice(0, 120)
     const workdir = firstText(input.workdir, input.cwd, input.Cwd, input.working_directory, terminal?.cwd)
-    const background = input.run_in_background === true || input.IsDaemon === true
+    const background = input.run_in_background === true || input.is_background === true || input.IsDaemon === true
     const argsObj = {
       command: cmd,
       description,
@@ -676,7 +764,7 @@ export function mapToolCall(tool, terminal, options) {
     return { name: 'bash', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'execute' }
   }
 
-  if (kind === 'fetch' || rawName === 'WebSearch' || rawName === 'WebFetch' || rawName === 'search_web' || rawName === 'read_url_content') {
+  if (kind === 'fetch' || rawName === 'WebSearch' || rawName === 'WebFetch' || rawName === 'search_web' || rawName === 'read_url_content' || rawName === 'web_search' || rawName === 'web_fetch') {
     const web = webAction(tool ?? {}, input)
     if (web.mode === 'find' && web.url) {
       const pattern = firstText(input.action?.pattern, input.pattern, web.query)
@@ -693,11 +781,29 @@ export function mapToolCall(tool, terminal, options) {
     }
   }
 
-  if (kind === 'search' || rawName === 'Grep' || rawName === 'Glob' || rawName === 'grep_search' || rawName === 'find_by_name' || rawName === 'list_dir' || rawName === 'LS') {
-    const searchPath = firstText(input.path, input.file_path, input.SearchPath, input.SearchDirectory, input.DirectoryPath, input.target_directory, input.directory)
-    const pattern = firstText(input.pattern, input.Pattern, input.query, input.Query, input.SearchTerm, input.glob, (rawName === 'list_dir' || rawName === 'LS') ? '*' : undefined, tool?.title)
+  if (kind === 'search' || rawName === 'Grep' || rawName === 'Glob' || rawName === 'grep_search' || rawName === 'find_by_name' || rawName === 'list_dir' || rawName === 'LS' || rawName === 'grep' || rawName === 'glob') {
+    let searchPath = firstText(input.path, input.file_path, input.SearchPath, input.SearchDirectory, input.DirectoryPath, input.target_directory, input.directory)
+    let explicitPattern = firstText(input.pattern, input.Pattern, input.glob_pattern, input.query, input.Query, input.SearchTerm, input.glob)
+    if (!explicitPattern && typeof searchPath === 'string' && /[*?[\]{}]/u.test(searchPath)) {
+      const normalized = searchPath.replace(/\\/gu, '/')
+      const wildcardIdx = normalized.search(/[*?[\]{}]/u)
+      const slashBefore = normalized.lastIndexOf('/', wildcardIdx)
+      if (slashBefore >= 0) {
+        const dirPart = normalized.slice(0, slashBefore) || '/'
+        const patPart = normalized.slice(slashBefore + 1)
+        if (patPart) {
+          searchPath = dirPart
+          explicitPattern = patPart
+        }
+      } else {
+        explicitPattern = searchPath
+        searchPath = undefined
+      }
+    }
+    const pattern = explicitPattern || firstText((rawName === 'list_dir' || rawName === 'LS' || rawName === 'glob' || input.variant === 'ListDir') ? '*' : undefined, tool?.title)
     if (pattern) {
-      if (isGlobTool(tool ?? {}, input)) {
+      const globCheckInput = explicitPattern && input.pattern === undefined ? { ...input, pattern: explicitPattern } : input
+      if (isGlobTool(tool ?? {}, globCheckInput)) {
         const argsObj = { pattern, ...(searchPath ? { path: searchPath } : {}) }
         return { name: 'glob', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'search' }
       }
@@ -730,13 +836,23 @@ function resultBody(tool, terminal, originalKind) {
   const raw = tool?.rawOutput
   const display = blocks.filter(plainText).map(block => unfence(unwrap(block).text)).join('\n')
   const rawBlocks = Array.isArray(raw) ? raw : Array.isArray(raw?.content) ? raw.content : []
-  const io = [raw?.stdout, raw?.stderr].filter(item => typeof item === 'string' && item).join('\n')
+  const io = [decodeByteText(raw?.stdout), decodeByteText(raw?.stderr)].filter(item => typeof item === 'string' && item).join('\n')
+  const decodedRawOutput = decodeByteText(raw?.output)
   const terminalOutput = (originalKind === 'execute' || terminal) && (raw?.call_id == null || raw?.call_id === tool?.toolCallId)
-    ? firstText(terminal?.text, raw?.aggregated_output) ?? (io || firstText(raw?.output))
+    ? firstText(terminal?.text, raw?.output_for_prompt, raw?.aggregated_output) ?? (io || firstText(decodedRawOutput))
     : undefined
   const patchOutput = originalKind === 'edit' && raw?.call_id === tool?.toolCallId && typeof raw?.success === 'boolean' && isPlainObject(raw?.changes) ? io : undefined
+  const grokText = firstText(
+    raw?.output_for_prompt,
+    raw?.FileContent?.raw_output,
+    raw?.Content?.content,
+    raw?.EditsApplied?.tool_output_for_prompt,
+    raw?.TodosUpdated?.summary_for_prompt,
+    raw?.output?.OkayOutput,
+    raw?.output?.ErrorOutput,
+  )
   const text = terminalOutput
-    ?? (display || patchOutput || firstText(raw, raw?.output, raw?.content, raw?.text, raw?.error?.message, raw?.error, raw?.message)
+    ?? (display || patchOutput || grokText || firstText(raw, decodedRawOutput, raw?.content, raw?.text, raw?.error?.message, raw?.error, raw?.message)
       || rawBlocks.filter(plainText).map(block => unfence(unwrap(block).text)).join('\n'))
   return { text: typeof text === 'string' ? text : '', blocks, rawBlocks }
 }
@@ -806,12 +922,33 @@ function parseSearchResult(raw, text, input = {}) {
   const mode = raw?.mode ?? input.output_mode
     ?? ([true, 'true'].includes(input['-c']) ? 'count' : [true, 'true'].includes(input['-l']) ? 'files_with_matches' : undefined)
   if (mode === 'count') return null
+  if (Array.isArray(raw?.file_matches)) {
+    const files = []
+    let total = 0
+    for (const entry of raw.file_matches) {
+      const filePath = firstText(entry?.path)
+      if (!filePath || !Array.isArray(entry.matches)) continue
+      const matches = []
+      for (const m of entry.matches) {
+        const lineNumber = positiveInt(m?.line_number ?? m?.lineNumber)
+        if (!lineNumber) continue
+        const line = typeof m?.content === 'string' ? m.content : typeof m?.line === 'string' ? m.line : ''
+        matches.push({ lineNumber, line })
+        total++
+      }
+      if (matches.length) files.push({ path: filePath, matches })
+    }
+    if (files.length) {
+      const truncated = raw.truncated === true || (Number.isInteger(raw.total_matches) && raw.total_matches > total)
+      return { shape: 'matches', files, total, truncated }
+    }
+  }
   const paths = raw?.filenames ?? raw?.paths
   const listed = Array.isArray(paths) && paths.every(item => typeof item === 'string' && item.trim())
   if (mode !== 'content' && listed && (paths.length || !text)) {
     return { shape: 'paths', paths: [...paths], total: paths.length, truncated: raw?.truncated === true }
   }
-  const output = mode === 'content' ? firstText(raw?.content, text) : text
+  const output = mode === 'content' ? firstText(raw?.content, text) : firstText(raw?.Content?.content, text)
   if (!output) return null
   let truncated = raw?.truncated === true
   let rows = output.replace(/\r?\n$/u, '').split(/\r?\n/u)
@@ -880,7 +1017,7 @@ function parseStructuredWebSearch(raw, text) {
   }
 }
 
-// external: Claude Code emits "Title (url)" lines; Antigravity/Cursor emit Markdown "[Title](url)" source lines
+// external: Claude Code emits "Title (url)" lines; Antigravity/Grok Build emit Markdown "[Title](url)" source lines
 function parseWebSearchSources(text) {
   if (!text) return null
   const sources = []
@@ -909,6 +1046,8 @@ function parseWebSearchSources(text) {
 function isCallFailed(tool, originalKind, exitCode, signal) {
   const out = tool?.rawOutput
   if (tool?.status === 'failed') return true
+  if (out?.timed_out === true) return true
+  if (out?.output && Object.hasOwn(out.output, 'ErrorOutput') && out.output.ErrorOutput != null) return true
   if (originalKind === 'mcp') return out?.isError === true || out?.is_error === true
   if (out?.isError === true || out?.is_error === true) return true
   if (exitCode !== undefined && exitCode !== 0) return true
@@ -932,7 +1071,7 @@ export function mapToolResult(mappedCall, tool, terminal, { cwd, aborted = false
   const imageBlocks = Array.isArray(savedImages) ? savedImages.filter(Boolean).map(attachment => ({ type: 'image', attachment })) : []
 
   if (name === 'bash') {
-    const resolvedCwd = firstText(terminal?.cwd, argumentsObj.workdir, cwd)
+    const resolvedCwd = firstText(terminal?.cwd, tool?.rawOutput?.current_dir, argumentsObj.workdir, cwd)
     const meta = resolvedCwd && resolvedCwd.startsWith('/') ? { cwd: resolvedCwd } : undefined
     const hasExitSignal = signal !== undefined || exitCode !== undefined
     if (failed && !hasExitSignal && !text) {
@@ -976,12 +1115,15 @@ export function mapToolResult(mappedCall, tool, terminal, { cwd, aborted = false
   if (name === 'read' && !failed) {
     const filePath = argumentsObj.file_path
     const lang = languageForFilePath(filePath)
-    const offsetArg = positiveInt(argumentsObj.offset) ?? 1
-    const numbered = parseNumberedRead(text)
-    const lines = numbered?.lines ?? parsePlainRead(text, offsetArg)
+    const fileContent = isPlainObject(tool?.rawOutput?.FileContent) ? tool.rawOutput.FileContent : null
+    const offsetArg = positiveInt(fileContent?.offset) ?? positiveInt(argumentsObj.offset) ?? 1
+    const rawFileText = typeof fileContent?.raw_output === 'string' ? fileContent.raw_output : undefined
+    const readText = rawFileText ?? text
+    const numbered = parseNumberedRead(readText)
+    const lines = numbered?.lines ?? parsePlainRead(readText, offsetArg)
     if (filePath && lines && lines.length > 0 && imageBlocks.length === 0) {
       const offset = lines[0].number
-      const totalLines = Math.max(lines.at(-1).number, numbered?.declaredTotal ?? 0)
+      const totalLines = Math.max(lines.at(-1).number, positiveInt(fileContent?.total_lines) ?? numbered?.declaredTotal ?? 0)
       const body = lines.map(line => `${line.number}\t${line.text}`).join('\n')
       return {
         content: [{ type: 'text', text: `<path>${filePath}</path>\n<type>file</type>\n<content>\n${body}\n</content>` }],
@@ -990,7 +1132,7 @@ export function mapToolResult(mappedCall, tool, terminal, { cwd, aborted = false
       }
     }
     return {
-      content: [{ type: 'text', text: text || (imageBlocks.length ? 'Image loaded.' : '(empty)') }, ...imageBlocks],
+      content: [{ type: 'text', text: readText || (imageBlocks.length ? 'Image loaded.' : '(empty)') }, ...imageBlocks],
       isError: false,
       ...(filePath ? { meta: { path: filePath, ...(lang ? { lang } : {}) } } : {}),
     }
@@ -1029,8 +1171,11 @@ export function mapToolResult(mappedCall, tool, terminal, { cwd, aborted = false
   if ((name === 'grep' || name === 'glob') && !failed) {
     const parsed = parseSearchResult(tool?.rawOutput, text, isPlainObject(tool?.rawInput) ? tool.rawInput : {})
     if (parsed && ((name === 'grep' && (parsed.shape === 'matches' || parsed.shape === 'paths')) || (name === 'glob' && parsed.shape === 'paths'))) {
+      const fallbackText = parsed.shape === 'paths'
+        ? parsed.paths.join('\n')
+        : parsed.files.flatMap(file => file.matches.map(m => `${file.path}:${m.lineNumber}:${m.line}`)).join('\n')
       return {
-        content: [{ type: 'text', text: text || (parsed.shape === 'paths' ? parsed.paths.join('\n') : '') }],
+        content: [{ type: 'text', text: text || fallbackText }],
         isError: false,
         meta: parsed,
       }

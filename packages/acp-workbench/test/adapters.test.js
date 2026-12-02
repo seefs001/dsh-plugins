@@ -11,7 +11,7 @@ import {
   resolveAdapter,
 } from '../lib/adapters.js'
 
-test('resolveAdapter detects cursor, antigravity, claude-code, and generic providers', () => {
+test('resolveAdapter detects grok-build, antigravity, claude-code, and generic providers', () => {
   assert.equal(resolveAdapter({ agentInfo: { name: 'Antigravity ACP Server' } }).id, 'antigravity')
   assert.equal(resolveAdapter({ capabilities: { _meta: { antigravity: { tier: true } } } }).id, 'antigravity')
   assert.equal(resolveAdapter({ command: '/Users/me/.local/bin/agy' }).id, 'antigravity')
@@ -20,16 +20,17 @@ test('resolveAdapter detects cursor, antigravity, claude-code, and generic provi
   assert.equal(resolveAdapter({ capabilities: { _meta: { claudeCode: { promptQueueing: true } } } }).id, 'claude-code')
   assert.equal(resolveAdapter({ command: '/Users/me/.bun/bin/claude-agent-acp' }).id, 'claude-code')
 
-  assert.equal(resolveAdapter({ agentInfo: { name: 'Cursor ACP' } }).id, 'cursor')
-  assert.equal(resolveAdapter({ command: '/Users/me/.local/bin/cursor-agent' }).id, 'cursor')
+  assert.equal(resolveAdapter({ agentInfo: { name: 'Grok Build ACP' } }).id, 'grok-build')
+  assert.equal(resolveAdapter({ command: '/Users/me/.local/bin/grok' }).id, 'grok-build')
+  assert.equal(resolveAdapter({ capabilities: { _meta: { 'x.ai/capabilities': { supported: true } } } }).id, 'grok-build')
 
   assert.equal(resolveAdapter({ providerId: 'custom', command: '/usr/local/bin/my-agent' }).id, 'generic')
 })
 
-test('isAutoDefaultModel distinguishes Cursor Auto from Claude Default', () => {
-  const cursor = resolveAdapter({ providerId: 'cursor' })
+test('isAutoDefaultModel distinguishes Grok Build Auto from Claude Default', () => {
+  const grokBuild = resolveAdapter({ providerId: 'grok-build' })
   const claude = resolveAdapter({ providerId: 'claude-code' })
-  assert.equal(isAutoDefaultModel({ id: 'default', name: 'Auto' }, cursor), true)
+  assert.equal(isAutoDefaultModel({ id: 'default', name: 'Auto' }, grokBuild), true)
   assert.equal(isAutoDefaultModel({ id: 'default', name: 'Auto' }, claude), true)
   assert.equal(isAutoDefaultModel({ id: 'default', name: 'Default (recommended)' }, claude), false)
   assert.equal(isAutoDefaultModel({ id: 'opus', name: 'Opus 5.5' }, claude), false)

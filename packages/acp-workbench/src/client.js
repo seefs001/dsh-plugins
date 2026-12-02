@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
       tabProviders: 'Providers', tabRecords: 'Activity', live: 'Live', offline: 'Reconnecting…',
       engine: 'ACP engine',
       engineHint: 'Pick an ACP model in the normal model picker to use the standard composer, attachments, and Stop button.',
-      delegateHint: 'Delegate across native DSH and ACP CLIs (Cursor, Antigravity, Claude Code) in any direction via spawn_agent, list_providers, send_message, list_agents, and read_agent_result.',
+      delegateHint: 'Delegate across native DSH and ACP CLIs (Grok Build, Antigravity, Claude Code) in any direction via spawn_agent, list_providers, send_message, list_agents, and read_agent_result.',
       warning: 'External CLIs run outside the DSH sandbox with their own login, tools, and file access.',
       connect: 'Connect', reconnect: 'Reconnect', disconnect: 'Disconnect',
       newContext: 'New external context', newContextConfirm: 'Start a new external context from the next message? DSH history and earlier records are kept.',
@@ -152,10 +152,10 @@ window.__ModuleLoader__.load({
       fieldExcludedMcpPlaceholder: 'Other server name', excludedMcpAdd: 'Add', advancedOptions: 'Advanced',
       excludedMcpInvalid: 'Excluded MCP server names may only contain letters, digits, hyphens, and underscores.',
       fieldSystemAppend: 'Appended system instructions (optional)',
-      fieldSystemAppendHint: 'Sent via _meta.antigravity.systemPrompt.append when advertised by the CLI (takes effect on new/resumed sessions).',
+      fieldSystemAppendHint: 'Sent via _meta.antigravity.systemPrompt.append or Grok Build _meta.rules when supported by the CLI (takes effect on new/resumed sessions).',
       fieldSystemAppendPlaceholder: 'Extra project conventions or guardrails…',
       subHeading: 'Subscription & usage', refreshUsage: 'Refresh usage', refreshingUsage: 'Refreshing…', usageUpdated: 'Subscription and usage updated.', usageUpdatedAt: 'Updated {time}', usageOpenDashboard: 'Usage dashboard ↗',
-      quotaLimit5h: '5-hour window', quotaLimit7d: '7-day window', quotaLimitModel7d: 'Weekly · {model}', quotaLimitDuration: '{hours}h window', quotaLimitExtra: 'Extra usage',
+      quotaLimit5h: '5-hour window', quotaLimit7d: '7-day window', quotaLimitMonthly: 'Monthly window', quotaLimitModel7d: 'Weekly · {model}', quotaLimitDuration: '{hours}h window', quotaLimitExtra: 'Extra usage',
       quotaStatusWarn: 'Near limit', quotaStatusRejected: 'Limit reached', quotaResetsAt: 'Resets {time}',
       quotaResetCredits: '{n} reset credits available', quotaCreditsBalance: 'Credits: {balance}', quotaCreditsUnlimited: 'Unlimited credits',
       quotaExtraEnabled: 'Extra usage enabled', quotaExtraActive: 'Using extra usage',
@@ -186,7 +186,7 @@ window.__ModuleLoader__.load({
       turnShowTrace: 'Show trace', turnHideTrace: 'Hide trace', turnFailed: 'This turn failed.', turnInterrupted: 'This turn was interrupted.',
       stopMaxTokens: 'Reached the output length limit', stopMaxTurnRequests: 'Reached the step limit for one turn', stopRefusal: 'The agent declined to continue', stopCancelled: 'Stopped before finishing', stopEndTurn: 'Finished',
       'tool.grepPaths': 'Search', 'tool.enterPlanMode': 'Enter plan mode', 'tool.exitPlanMode': 'Exit plan mode', 'tool.memoryRecall': 'Memory recall',
-      'tool.semanticSearch': 'Semantic search', 'tool.workflow': 'Workflow', 'tool.task': 'Task', 'tool.schedule': 'Schedule',
+      'tool.semanticSearch': 'Semantic search', 'tool.searchTool': 'Search tools', 'tool.workflow': 'Workflow', 'tool.task': 'Task', 'tool.schedule': 'Schedule',
       'tool.swarm': 'Swarm', 'tool.subagents': 'Subagents', 'tool.defineSubagent': 'Define subagent', 'tool.monitor': 'Monitor',
       'tool.spawnAgent': 'Delegate agent', 'tool.listProviders': 'List engines', 'tool.readAgentResult': 'Read agent result',
       'tool.openPlanFile': 'Open plan file', 'tool.inspect': 'Inspect', 'tool.stopped': 'Stopped',
@@ -237,7 +237,7 @@ window.__ModuleLoader__.load({
       ctxPolicyAgentInstructions: 'Forward workspace instructions (AGENTS.md)',
       ctxPolicyTimeContext: 'Forward time & time zone snapshots',
       ctxPolicyNowledge: 'Forward DSH Nowledge Mem bundle',
-      ctxPolicySystemPromptAppend: 'Append DSH system prompt via ACP _meta (Antigravity)',
+      ctxPolicySystemPromptAppend: 'Append DSH system prompt via ACP _meta (Antigravity / Grok Build)',
       ctxExtraDirsLabel: 'Extra dirs',
       tabApproval: 'Approval',
       tabPlanReview: 'Plan review',
@@ -278,7 +278,7 @@ window.__ModuleLoader__.load({
       tabProviders: '提供方', tabRecords: '活动', live: '实时', offline: '正在重连…',
       engine: 'ACP 引擎',
       engineHint: '在模型选择器中选择 ACP 模型，照常使用输入框、附件和停止按钮。',
-      delegateHint: '原生 DSH 与 ACP CLI（Cursor、Antigravity、Claude Code）之间均可通过 spawn_agent、list_providers、send_message、list_agents、read_agent_result 双向互调。',
+      delegateHint: '原生 DSH 与 ACP CLI（Grok Build、Antigravity、Claude Code）之间均可通过 spawn_agent、list_providers、send_message、list_agents、read_agent_result 双向互调。',
       warning: '外部 CLI 不受 DSH 沙箱限制，使用自身的登录态、工具和文件权限。',
       connect: '连接', reconnect: '重新连接', disconnect: '断开',
       newContext: '新建外部上下文', newContextConfirm: '从下一条消息开始新建外部上下文？DSH 历史和旧记录保留。',
@@ -376,10 +376,10 @@ window.__ModuleLoader__.load({
       fieldExcludedMcpPlaceholder: '其他服务器名称', excludedMcpAdd: '添加', advancedOptions: '高级选项',
       excludedMcpInvalid: '排除的 MCP 名称只能包含字母、数字、连字符和下划线。',
       fieldSystemAppend: '追加系统指令（可选）',
-      fieldSystemAppendHint: '当 CLI 公布 _meta.antigravity.systemPrompt.append 时随会话创建/恢复传入（对新建或重连会话生效）。',
+      fieldSystemAppendHint: '当 CLI 支持 _meta.antigravity.systemPrompt.append 或 Grok Build _meta.rules 时随会话创建/恢复传入（对新建或重连会话生效）。',
       fieldSystemAppendPlaceholder: '补充项目约定或约束说明…',
       subHeading: '订阅与用量', refreshUsage: '刷新用量', refreshingUsage: '刷新中…', usageUpdated: '订阅与用量已刷新。', usageUpdatedAt: '更新于 {time}', usageOpenDashboard: '查看网页用量 ↗',
-      quotaLimit5h: '5 小时窗口', quotaLimit7d: '7 天总量', quotaLimitModel7d: '7 天 · {model}', quotaLimitDuration: '{hours} 小时窗口', quotaLimitExtra: '超额用量',
+      quotaLimit5h: '5 小时窗口', quotaLimit7d: '7 天总量', quotaLimitMonthly: '月度窗口', quotaLimitModel7d: '7 天 · {model}', quotaLimitDuration: '{hours} 小时窗口', quotaLimitExtra: '超额用量',
       quotaStatusWarn: '接近上限', quotaStatusRejected: '已达上限', quotaResetsAt: '重置于 {time}',
       quotaResetCredits: '可用免费重置次数：{n}', quotaCreditsBalance: '额度余额：{balance}', quotaCreditsUnlimited: '无限额度',
       quotaExtraEnabled: '已开启超额用量', quotaExtraActive: '正在使用超额用量',
@@ -409,7 +409,7 @@ window.__ModuleLoader__.load({
       turnShowTrace: '查看轨迹', turnHideTrace: '收起轨迹', turnFailed: '本轮执行失败。', turnInterrupted: '本轮执行已中断。',
       stopMaxTokens: '已达到输出长度上限', stopMaxTurnRequests: '已达到单轮步骤上限', stopRefusal: 'Agent 拒绝继续执行', stopCancelled: '未完成即已停止', stopEndTurn: '已完成',
       'tool.grepPaths': '搜索', 'tool.enterPlanMode': '进入计划模式', 'tool.exitPlanMode': '退出计划模式', 'tool.memoryRecall': '召回记忆',
-      'tool.semanticSearch': '语义搜索', 'tool.workflow': '工作流', 'tool.task': '任务', 'tool.schedule': '定时任务',
+      'tool.semanticSearch': '语义搜索', 'tool.searchTool': '搜索工具', 'tool.workflow': '工作流', 'tool.task': '任务', 'tool.schedule': '定时任务',
       'tool.swarm': '多代理协作', 'tool.subagents': '子代理管理', 'tool.defineSubagent': '定义子代理', 'tool.monitor': '监控',
       'tool.spawnAgent': '委派子智能体', 'tool.listProviders': '查询可用引擎', 'tool.readAgentResult': '读取子任务结果',
       'tool.openPlanFile': '打开计划文件', 'tool.inspect': '查看', 'tool.stopped': '已中止',
@@ -460,7 +460,7 @@ window.__ModuleLoader__.load({
       ctxPolicyAgentInstructions: '转发工作区指令（AGENTS.md）',
       ctxPolicyTimeContext: '转发时间与时区快照',
       ctxPolicyNowledge: '转发 DSH 侧 Nowledge 上下文',
-      ctxPolicySystemPromptAppend: '通过 ACP _meta 追加 DSH 系统提示词（Antigravity）',
+      ctxPolicySystemPromptAppend: '通过 ACP _meta 追加 DSH 系统提示词（Antigravity / Grok Build）',
       ctxExtraDirsLabel: '附加目录',
       tabApproval: '待审批',
       tabPlanReview: '计划待审',
@@ -793,7 +793,7 @@ button.aw-child-trigger:focus-visible{outline:none}
 .aw-engine-row{display:flex;align-items:center;gap:8px;min-width:0;width:100%;flex-wrap:nowrap}
 .aw-engine-rail{display:inline-flex;align-items:center;justify-content:center;width:12px;height:14px;flex:none}
 .aw-engine-badge{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);flex:none}
-.aw-engine-badge[data-engine=cursor]{color:var(--dsw-alias-label-primary)}
+.aw-engine-badge[data-engine=grok-build]{color:var(--dsw-alias-label-primary)}
 .aw-engine-badge[data-engine=antigravity]{color:var(--dsw-alias-state-business-primary)}
 .aw-engine-badge[data-engine=claude-code]{color:var(--dsw-alias-state-warn-primary)}
 .aw-engine-badge[data-engine=codex]{color:var(--dsw-alias-state-success-primary)}
@@ -1267,33 +1267,6 @@ button.aw-child-trigger:focus-visible{outline:none}
         ...(typeof parent === 'string' && parent.trim() && { cliParent: parent }) }
     }
 
-    function cursorTaskToolUpdate(params) {
-      if (!isPlainObj(params)) return null
-      const id = firstText(params.toolCallId, params.taskId, params.id)
-      if (!id) return null
-      const rawStatus = typeof params.status === 'string' ? params.status.toLowerCase() : ''
-      const status = rawStatus === 'completed' || rawStatus === 'done' || rawStatus === 'succeeded' ? 'completed'
-        : rawStatus === 'failed' || rawStatus === 'error' ? 'failed'
-          : rawStatus === 'cancelled' || rawStatus === 'canceled' ? 'cancelled'
-            : rawStatus === 'pending' ? 'pending' : 'in_progress'
-      const description = firstText(params.description, params.title) ?? 'Cursor task'
-      const resultText = firstText(params.result, params.output, params.summary, params.error)
-      return {
-        toolCallId: `cursor_task:${id}`,
-        name: 'Agent',
-        kind: 'think',
-        title: description,
-        status,
-        rawInput: defined({
-          description,
-          prompt: typeof params.prompt === 'string' ? params.prompt : undefined,
-          model: typeof params.model === 'string' ? params.model : undefined,
-          subagent_type: typeof params.subagentType === 'string' ? params.subagentType : typeof params.type === 'string' ? params.type : undefined,
-        }),
-        ...(resultText ? { content: [{ type: 'content', content: { type: 'text', text: resultText } }] } : {}),
-      }
-    }
-
     function timeline(events, remoteId) {
       const rows = []
       const tools = new Map()
@@ -1309,7 +1282,6 @@ button.aw-child-trigger:focus-visible{outline:none}
       for (const event of events) {
         const data = event.data ?? {}
         const update = updateOf(event)
-        const cursorMethod = data.method?.replace(/^_/u, '')
         const agyState = agyStateFor(data.turnId)
         const kind = update?.sessionUpdate, plan = namedPlan(update)
         const parent = cliParentOf(update) ?? resolveAgyParent(agyState.launches, agyState.parents, agySubagentIdOf(update))
@@ -1318,17 +1290,7 @@ button.aw-child-trigger:focus-visible{outline:none}
         const role = event.type === 'user-message' ? 'user' : kind === 'agent_message_chunk' ? 'assistant' : kind === 'agent_thought_chunk' ? 'thinking' : kind === 'user_message_chunk' ? 'user' : null
         const text = update?.content?.type === 'text' ? update.content.text : null
         const previous = rows.at(-1)
-        if (role || plan || kind === 'plan' || cursorMethod === 'cursor/update_todos') section = event.seq
-        if (cursorMethod === 'cursor/task') {
-          const taskUpdate = cursorTaskToolUpdate(data.params)
-          if (taskUpdate) {
-            const key = JSON.stringify([!!data.replay, data.turnId, taskUpdate.toolCallId])
-            let row = tools.get(key)
-            if (!row) { row = { kind: 'tool', seq: event.seq, section, turnId: data.turnId, tool: {}, cliTask: true, replay: !!data.replay }; tools.set(key, row); rows.push(row) }
-            row.tool = mergeToolUpdate(row.tool, taskUpdate)
-          }
-          continue
-        }
+        if (role || plan || kind === 'plan') section = event.seq
         if (role && parent) {
           if (role === 'thinking') continue
           const content = update.content, value = text ?? content?.resource?.text, input = role === 'user'
@@ -1375,12 +1337,11 @@ button.aw-child-trigger:focus-visible{outline:none}
             else if (row.cliParent !== parent) row.cliParent = null
           }
           row.plan = plan
-        } else if (kind === 'plan' || data.method?.replace(/^_/, '') === 'cursor/update_todos') {
+        } else if (kind === 'plan') {
           const key = JSON.stringify([!!data.replay, data.turnId, data.method, data.params?.toolCallId, parent])
           let row = plans.get(key)
           if (!row) { row = { kind: 'plan', seq: event.seq, entries: [], cliParent: parent, turnId: data.turnId, replay: !!data.replay }; plans.set(key, row); rows.push(row) }
-          const entries = update?.entries ?? data.params?.todos ?? []
-          row.entries = data.params?.merge ? [...new Map([...row.entries, ...entries].map(entry => [entry.id, entry])).values()] : entries
+          row.entries = update?.entries ?? []
         } else if (kind === 'notice') {
           const row = noticeReceipt(event, remoteId)
           if (row) { rows.push({ ...row, turnId: data.turnId ?? null }); section = event.seq }
@@ -1594,7 +1555,7 @@ button.aw-child-trigger:focus-visible{outline:none}
         offset: same && name === 'WebFetch' && Number.isSafeInteger(input.offset) && input.offset >= 0 ? input.offset : undefined,
         allowed: mode === 'search' ? textList(input.allowed_domains) : [], blocked: mode === 'search' ? textList(input.blocked_domains) : [] }
     }
-    // external: Claude Code WebSearch emits "Title (url)" lines; Antigravity/Cursor also emit Markdown "[Title](url)" source lines
+    // external: Claude Code WebSearch emits "Title (url)" lines; Antigravity/Grok Build also emit Markdown "[Title](url)" source lines
     function webSections(text, mixed) {
       if (!text) return []
       const sections = [], lines = text.split(/\r?\n/u), seenUrls = new Set()
@@ -6285,6 +6246,7 @@ button.aw-child-trigger:focus-visible{outline:none}
           memory_recall: { icon: IconBrowseOutlineRegular, titleKey: 'tool.memoryRecall', mode: 'memory' },
           SemanticSearch: { icon: IconSearchOutlineRegular, titleKey: 'tool.semanticSearch', mode: 'search' },
           codebase_search: { icon: IconSearchOutlineRegular, titleKey: 'tool.semanticSearch', mode: 'search' },
+          search_tool: { icon: IconSearchOutlineRegular, titleKey: 'tool.searchTool', mode: 'search' },
           run_workflow: { icon: IconCodeOutlineRegular, titleKey: 'tool.workflow', mode: 'workflow' },
           manage_task: { icon: IconChecklistOutlineRegular, titleKey: 'tool.task', mode: 'generic' },
           TaskCreate: { icon: IconChecklistOutlineRegular, titleKey: 'tool.task', mode: 'generic' },

@@ -7,7 +7,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const WEEK_MS = 7 * DAY_MS
 
 export const DASHBOARD_URLS = {
-  cursor: 'https://cursor.com/settings',
+  'grok-build': 'https://cursor.com/settings',
   'claude-code': 'https://claude.ai/settings/usage',
   codex: 'https://chatgpt.com/codex/settings/usage',
 }
@@ -249,31 +249,72 @@ export function mergeRateLimitIntoSubscription(previous, rateLimit, adapterId, f
   return next
 }
 
-export function normalizeCursorCliUsage(aboutJson, statusJson, fetchedAt) {
-  const userInfo = statusJson?.userInfo && typeof statusJson.userInfo === 'object' ? statusJson.userInfo : null
-  const isAuth = typeof statusJson?.isAuthenticated === 'boolean'
-    ? statusJson.isAuthenticated
-    : statusJson?.status === 'authenticated'
-      ? true
-      : Boolean(cleanText(aboutJson?.userEmail) || cleanText(aboutJson?.subscriptionTier))
-  const email = cleanText(userInfo?.email) ?? cleanText(aboutJson?.userEmail)
+export function normalizeGrokCliUsage(usageJson, whoamiJson, fetchedAt) {
+  const userInfo = whoamiJson?.userInfo && typeof whoamiJson.userInfo === 'object' ? whoamiJson.userInfo : null
+  const email = cleanText(userInfo?.email)
   const fullName = [cleanText(userInfo?.firstName), cleanText(userInfo?.lastName)].filter(Boolean).join(' ')
-  const plan = normalizePlanLabel(aboutJson?.subscriptionTier)
-  const state = statusJson || aboutJson ? (isAuth ? 'authenticated' : 'unauthenticated') : 'unknown'
+  const plan = normalizePlanLabel(usageJson?.plan)
+  const isAuth = typeof whoamiJson?.isAuthenticated === 'boolean'
+    ? whoamiJson.isAuthenticated
+    : whoamiJson?.status === 'authenticated'
+      ? true
+      : whoamiJson?.status === 'unauthenticated' || whoamiJson?.status === 'not_authenticated'
+        ? false
+        : Boolean(usageJson?.status === 'ok' || plan || email)
+  const state = whoamiJson || usageJson ? (isAuth ? 'authenticated' : 'unauthenticated') : 'unknown'
+  const account = {
+    state,
+    ...(email ? { email } : {}),
+    ...(fullName ? { name: fullName } : {}),
+    ...(plan ? { plan } : {}),
+  }
+
+  const windows = []
+  const usedPercent = clampPercent(usageJson?.usedPercent)
+  if (usedPercent !== undefined) {
+    const period = cleanText(usageJson?.period)?.toLowerCase()
+    const resetsAt = toIsoTimestamp(usageJson?.resetsAt)
+    const status = usedPercent >= 100 ? 'rejected' : usedPercent >= 80 ? 'allowed_warning' : 'allowed'
+    const spec = period === 'monthly'
+      ? { id: 'monthly', windowKind: 'monthly', label: 'Monthly limit' }
+      : period === 'weekly' || period === 'seven_day'
+        ? { id: 'seven_day', windowKind: 'seven_day', label: '7-day limit', windowMinutes: 10080 }
+        : period === 'five_hour'
+          ? { id: 'five_hour', windowKind: 'five_hour', label: '5-hour limit', windowMinutes: 300 }
+          : { id: slugify(period || 'usage'), windowKind: 'custom', label: period ? `${period[0].toUpperCase()}${period.slice(1)} limit` : 'Usage limit' }
+    windows.push({
+      ...spec,
+      usedPercent,
+      status,
+      ...(resetsAt ? { resetsAt } : {}),
+    })
+  }
+
+  let extraUsage
+  const payg = usageJson?.payAsYouGo
+  if (payg && typeof payg === 'object') {
+    const mode = cleanText(payg.mode)?.toLowerCase()
+    const enabled = payg.enabled === true || (Boolean(mode) && mode !== 'disabled' && mode !== 'off' && mode !== 'none')
+    if (enabled) {
+      extraUsage = {
+        enabled: true,
+        ...(mode === 'active' || payg.active === true ? { active: true } : {}),
+      }
+    }
+  }
+
   return {
     fetchedAt,
-    adapterId: 'cursor',
-    source: 'cli-about',
-    quotaSupported: false,
-    quotaNote: state === 'unauthenticated' ? 'signed_out' : 'cli_not_exposed',
-    dashboardUrl: DASHBOARD_URLS.cursor,
-    account: {
-      state,
-      ...(email ? { email } : {}),
-      ...(fullName ? { name: fullName } : {}),
-      ...(plan ? { plan } : {}),
-    },
-    windows: [],
+    adapterId: 'grok-build',
+    source: 'grok-cli',
+    quotaSupported: true,
+    dashboardUrl: DASHBOARD_URLS['grok-build'],
+    account,
+    windows,
+    ...(extraUsage ? { extraUsage } : {}),
+    ...(windows.length === 0 ? {
+      quotaNote: state === 'unauthenticated' ? 'signed_out' : 'custom_endpoint_or_api',
+    } : {}),
   }
 }
 

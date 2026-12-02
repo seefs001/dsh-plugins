@@ -9,21 +9,55 @@ const KNOWN_CLAUDE_CONTEXT = [
   { match: /\bclaude[-_ ]?sonnet[-_ ]+5\b|\bsonnet\s+5\b/iu, size: 200_000 },
 ]
 
-const INTERACTIVE_TOOLS = new Set(['EnterPlanMode', 'ExitPlanMode', 'AskUserQuestion'])
-const SHELL_TOOL_NAMES = new Set(['Bash', 'PowerShell', 'Shell', 'run_command', 'exec_command'])
-const FETCH_TOOL_NAMES = new Set(['WebFetch', 'read_url_content', 'WebSearch', 'search_web'])
-const SEARCH_TOOL_NAMES = new Set(['Grep', 'Glob', 'grep_search', 'find_by_name', 'list_dir', 'LS'])
+const INTERACTIVE_TOOLS = new Set(['EnterPlanMode', 'ExitPlanMode', 'AskUserQuestion', 'ask_user_question'])
+const SHELL_TOOL_NAMES = new Set(['Bash', 'PowerShell', 'Shell', 'run_command', 'exec_command', 'run_terminal_command'])
+const FETCH_TOOL_NAMES = new Set(['WebFetch', 'read_url_content', 'WebSearch', 'search_web', 'web_fetch', 'web_search'])
+const SEARCH_TOOL_NAMES = new Set(['Grep', 'Glob', 'grep_search', 'find_by_name', 'list_dir', 'LS', 'grep', 'glob'])
 const SHELL_FENCE_LANGS = new Set(['sh', 'bash', 'zsh', 'shell', 'powershell', 'ps1', 'cmd', 'console'])
 
+export function isGrokBuildProtocol(infoOrCaps) {
+  if (!infoOrCaps || typeof infoOrCaps !== 'object') return false
+  const capsMeta = infoOrCaps.agentCapabilities?._meta ?? infoOrCaps._meta
+  if (
+    capsMeta && typeof capsMeta === 'object'
+    && (
+      Boolean(capsMeta['x.ai/capabilities'])
+      || Boolean(capsMeta['x.ai/fs_notify'])
+      || Boolean(capsMeta['x.ai/session/turns/list'])
+    )
+  ) {
+    return true
+  }
+  const rootMeta = infoOrCaps._meta
+  if (
+    rootMeta && typeof rootMeta === 'object'
+    && (
+      (rootMeta.modelState && typeof rootMeta.modelState === 'object')
+      || (typeof rootMeta.agentVersion === 'string' && Boolean(rootMeta.agentVersion.trim()))
+    )
+  ) {
+    return true
+  }
+  return false
+}
+
+export function acpToolNameOf(tool) {
+  for (const candidate of [tool?.name, tool?._meta?.claudeCode?.toolName, tool?._meta?.['x.ai/tool']?.name]) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim()
+  }
+  return ''
+}
+
 const ADAPTERS = {
-  cursor: {
-    id: 'cursor',
-    icon: 'cursor',
-    catalogMode: 'cursor-extension',
+  'grok-build': {
+    id: 'grok-build',
+    icon: 'grok-build',
+    catalogMode: 'grok-build',
     mapDefaultToAuto: true,
     probePerModelConfig: false,
     compactMcpBridge: true,
-    nativeInstructionFiles: ['AGENTS.md', 'CLAUDE.md'],
+    nativeInstructionFiles: ['AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md'],
+    bypassModeOrder: ['default', 'auto'],
   },
   antigravity: {
     id: 'antigravity',
@@ -90,8 +124,16 @@ export function resolveAdapter({ providerId, command, agentInfo, capabilities } 
   if (meta?.claudeCode || agentName.includes('claude') || providerId === 'claude-code' || bin.includes('claude')) {
     return ADAPTERS['claude-code']
   }
-  if (agentName.includes('cursor') || providerId === 'cursor' || bin === 'cursor-agent' || bin === 'agent') {
-    return ADAPTERS.cursor
+  if (
+    agentName.includes('grok')
+    || providerId === 'grok-build'
+    || providerId === 'grok'
+    || bin === 'grok'
+    || bin === 'agent'
+    || bin === 'agent-host'
+    || isGrokBuildProtocol(capabilities)
+  ) {
+    return ADAPTERS['grok-build']
   }
   if (agentName.includes('codex') || providerId === 'codex' || bin === 'codex-acp' || bin === 'codex') {
     return ADAPTERS.codex
@@ -140,11 +182,7 @@ export function extractToolStartInput(tool, adapter) {
   if (adapter?.toolStartInputCarryOver === false) return null
   const rawInput = tool.rawInput && typeof tool.rawInput === 'object' && !Array.isArray(tool.rawInput) ? tool.rawInput : {}
   const kind = tool.kind
-  const name = typeof tool.name === 'string' && tool.name.trim()
-    ? tool.name.trim()
-    : typeof tool._meta?.claudeCode?.toolName === 'string' && tool._meta.claudeCode.toolName.trim()
-      ? tool._meta.claudeCode.toolName.trim()
-      : ''
+  const name = acpToolNameOf(tool)
   const isExecute = kind === 'execute' || SHELL_TOOL_NAMES.has(name)
   const isFetch = kind === 'fetch' || FETCH_TOOL_NAMES.has(name)
   const isSearch = kind === 'search' || SEARCH_TOOL_NAMES.has(name)
@@ -308,10 +346,19 @@ export function extractAgentMeta(info, sessionResult) {
       }))
     if (methods.length) result.authMethods = methods
   }
+  const grokBuild = isGrokBuildProtocol(info)
+  if (grokBuild) {
+    result.grokBuild = true
+    result.systemPromptAppend = true
+    if (!info?.agentCapabilities?.sessionCapabilities?.fork) result.xaiFork = true
+  }
   const agentInfo = info?.agentInfo ?? info?.serverInfo
   if (agentInfo && typeof agentInfo === 'object') {
     const label = [agentInfo.title ?? agentInfo.name, agentInfo.version].filter(v => typeof v === 'string' && v.trim()).join(' ')
     if (label) result.agentLabel = label
+  }
+  if (!result.agentLabel && grokBuild && typeof info?._meta?.agentVersion === 'string' && info._meta.agentVersion.trim()) {
+    result.agentLabel = `Grok Build ${info._meta.agentVersion.trim()}`
   }
   return Object.keys(result).length ? result : undefined
 }
@@ -323,8 +370,8 @@ export function isInteractivePermission(params) {
   const tool = params?.toolCall
   if (!tool) return false
   if (tool.kind === 'switch_mode') return true
-  const name = tool.name ?? tool._meta?.claudeCode?.toolName
-  if (typeof name === 'string' && INTERACTIVE_TOOLS.has(name)) return true
+  const name = acpToolNameOf(tool)
+  if (name && INTERACTIVE_TOOLS.has(name)) return true
   return false
 }
 

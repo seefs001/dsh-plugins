@@ -195,15 +195,15 @@ test('acp-workbench renders compact single-line engine status rows with icon bad
   let stateCallIndex = 0
   const workbenchSnapshot = {
     providers: [
-      { id: 'cursor', label: 'Cursor', command: 'cursor-agent', args: ['acp'], models: [] },
+      { id: 'grok-build', label: 'Grok Build', command: 'grok', args: ['agent', 'stdio'], models: [] },
       { id: 'antigravity', label: 'Antigravity', command: 'agy', args: ['acp'], models: [] },
       { id: 'hermes', label: 'Hermes', command: 'hermes', args: ['acp'], models: [] },
     ],
     providerTemplates: [],
-    activeByProvider: { cursor: { connected: 1, working: 0, waiting: 0 } },
+    activeByProvider: { 'grok-build': { connected: 1, working: 0, waiting: 0 } },
     authByProvider: {},
     probeByProvider: {
-      cursor: { status: 'ready', latencyMs: 42, checkedAt: '2026-11-25T00:00:00Z' },
+      'grok-build': { status: 'ready', latencyMs: 42, checkedAt: '2026-11-25T00:00:00Z' },
       antigravity: { status: 'ready', latencyMs: 1250, checkedAt: '2026-11-25T00:00:00Z' },
       hermes: { status: 'error', latencyMs: 18, error: 'spawn ENOENT', checkedAt: '2026-11-25T00:00:00Z' },
     },
@@ -288,12 +288,12 @@ test('acp-workbench renders compact single-line engine status rows with icon bad
   })
   assert.ok(engineRows.length >= 3)
 
-  const cursorRow = engineRows.find(row => row.props['data-engine'] === 'cursor')
+  const grokRow = engineRows.find(row => row.props['data-engine'] === 'grok-build')
   const agyRow = engineRows.find(row => row.props['data-engine'] === 'antigravity')
   const hermesRow = engineRows.find(row => row.props['data-engine'] === 'hermes')
-  assert.ok(cursorRow && agyRow && hermesRow)
+  assert.ok(grokRow && agyRow && hermesRow)
 
-  assert.match(collectText(cursorRow), /Cursor.*1 connected.*42 ms/u)
+  assert.match(collectText(grokRow), /Grok Build.*1 connected.*42 ms/u)
   assert.match(collectText(agyRow), /Antigravity.*Ready.*1\.3 s/u)
   assert.match(collectText(hermesRow), /Hermes.*Unavailable/u)
   assert.doesNotMatch(collectText(hermesRow), /18 ms/u)
@@ -305,6 +305,6 @@ test('acp-workbench renders compact single-line engine status rows with icon bad
   walkTree(zhTree, node => {
     if (node.props?.className === 'aw-engine-row') zhRows.push(node)
   })
-  assert.match(collectText(zhRows.find(row => row.props['data-engine'] === 'cursor')), /Cursor.*已连接 1.*42 ms/u)
+  assert.match(collectText(zhRows.find(row => row.props['data-engine'] === 'grok-build')), /Grok Build.*已连接 1.*42 ms/u)
   assert.match(collectText(zhRows.find(row => row.props['data-engine'] === 'antigravity')), /Antigravity.*就绪.*1\.3 s/u)
 })
