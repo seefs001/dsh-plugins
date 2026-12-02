@@ -250,9 +250,26 @@ window.__ModuleLoader__.load({
           name: 'tool.call.toolview', key: 'title_model', locale: NS, priority: -10,
         }, TitleModelToolRow))
 
-        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-          name: 'plugins.bundle.config', key: 'dsh-title-model', locale: NS,
+        function SettingsIcon({ size = 16 }) {
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+          },
+          h('path', { d: 'M2.75 3h10.5v7.75h-6L4 13.25v-2.5H2.75Z' }),
+          h('path', { d: 'M5.5 5.75h5M8 5.75v3.25' }))
+        }
+
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: NS,
+          order: 115,
+          label: () => t('title'),
+          locale: NS,
         }, Settings))
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: NS,
+        }, SettingsIcon))
       },
     }
   },

@@ -12,7 +12,6 @@ window.__ModuleLoader__.load({
 
     const NS = 'githubPanel'
     const SECTION_ID = 'github'
-    const CONFIG_KEY = 'dsh-github-panel'
     const CHANNEL_NAME = 'dsh-github-panel'
     const HIGHLIGHT_NAME = 'dsh-github-mention'
     const HIGHLIGHT_MS = 2400
@@ -1697,11 +1696,17 @@ window.__ModuleLoader__.load({
               status.text && h('span', { className: status.tone === 'err' ? 'ghp-cfg-err' : 'ghp-cfg-hint', role: status.tone === 'err' ? 'alert' : 'status' }, status.text)))
         }
 
-        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-          name: 'plugins.bundle.config',
-          key: CONFIG_KEY,
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: 'github-panel',
+          order: 140,
+          label: () => translate('sectionTitle'),
           locale: NS,
         }, ConfigPanel))
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: 'github-panel',
+        }, ({ size = 16 }) => h(IconGitHub, { size })))
 
         ctx.slots.inject('conversation.session.panel.section', function* () {
           yield ctx.slots.register({

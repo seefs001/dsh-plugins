@@ -502,8 +502,11 @@ export default {
     ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
       name: 'conversation.chat.assistant-actions', id: 'message-actions', order: 30, locale: NS,
     }, Action))
-    ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-      name: 'plugins.bundle.config', key: 'dsh-message-actions', locale: NS,
+    ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section', id: 'message-actions', order: 120, label: () => t('settingsTitle'), locale: NS,
     }, Settings))
+    ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+      name: 'settings.section.icon', id: 'message-actions',
+    }, ({ size = 16 }) => h(IconSparkleRegular, { size })))
   },
 }

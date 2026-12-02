@@ -1,7 +1,7 @@
 # Bundle patch layer: the row loads lib/index.js as the Host half (the
 # openai_image / grok_image tools and the settings routes); the `dsh.client`
-# declaration makes the web app load lib/client.js, the settings on this
-# bundle's Plugins page and the image rows in the conversation.
+# declaration makes the web app load lib/client.js, the section in Settings and
+# the image rows in the conversation.
 - insert:
     - id: image-gen
       name: dsh-image-gen

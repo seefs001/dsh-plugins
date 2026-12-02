@@ -20,7 +20,7 @@ dsh plugin --profile web add "github:seefs001/dsh-plugins#main&path:/packages/ba
 
 ## 配置
 
-在 **Plugins** 页面打开 **dsh-bark-notify**：
+在 **设置 → Bark 通知** 中配置：
 
 1. 在 **从 Bark URL 快速填入** 粘贴完整 Bark 链接点击 **解析填入**，或手动填写 **服务器地址**（默认 `https://api.day.app`）与 **Device Key**（也可通过 `DSH_BARK_KEY` 凭据或环境变量提供）。
 2. 保存后点击 **发送测试通知** 验证送达。

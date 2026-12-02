@@ -18,7 +18,7 @@ dsh plugin --profile web add "link:$PWD/packages/auto-review-model"
 
 ### 模型与提示词
 
-在 **Plugins** 页面打开 **dsh-auto-review-model**：
+在 **设置 → 自动审查模型** 中配置：
 
 - **审查模型与推理强度**：选择专用模型，或保持 **跟随会话**。若所选 provider 不可用，自动回退到会话模型并记录警告。
 - **审查提示词**：

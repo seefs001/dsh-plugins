@@ -5,7 +5,6 @@ window.__ModuleLoader__.load({
     const { Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'bark-notify'
-    const KEY = 'dsh-bark-notify'
 
     const en = {
       title: 'Bark notifications',
@@ -445,11 +444,26 @@ window.__ModuleLoader__.load({
               status.kind === 'err' ? h('span', { className: 'bn-note err', role: 'alert' }, status.message) : null))
         }
 
-        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-          name: 'plugins.bundle.config',
-          key: KEY,
+        function SettingsIcon({ size = 16 }) {
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+          },
+          h('path', { d: 'M8 2.25a3.75 3.75 0 0 0-3.75 3.75v3l-1.5 1.85v.9h10.5v-.9L11.75 9V6A3.75 3.75 0 0 0 8 2.25Z' }),
+          h('path', { d: 'M6.4 13a1.75 1.75 0 0 0 3.2 0' }))
+        }
+
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: NS,
+          order: 135,
+          label: () => t('title'),
           locale: NS,
         }, Settings))
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: NS,
+        }, SettingsIcon))
       },
     }
   },

@@ -5,7 +5,6 @@ window.__ModuleLoader__.load({
     const { Button, Switch, Tag } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'pi-mcp'
-    const KEY = 'dsh-pi-mcp'
 
     const DICTS = {
       en: {
@@ -161,11 +160,29 @@ window.__ModuleLoader__.load({
             })))
         }
 
-        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-          name: 'plugins.bundle.config',
-          key: KEY,
+        const translate = ctx.locale.bind(NS)
+
+        function SettingsIcon({ size = 16 }) {
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+          },
+          h('rect', { x: 2, y: 2.5, width: 5.5, height: 4.25, rx: 1 }),
+          h('rect', { x: 2, y: 9.25, width: 5.5, height: 4.25, rx: 1 }),
+          h('path', { d: 'M7.5 4.6h2.25a1.5 1.5 0 0 1 1.5 1.5v3.8a1.5 1.5 0 0 1-1.5 1.5H7.5M11.25 8H14' }))
+        }
+
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: NS,
+          order: 145,
+          label: () => translate('title'),
           locale: NS,
         }, Settings))
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: NS,
+        }, SettingsIcon))
       },
     }
   },

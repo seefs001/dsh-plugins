@@ -12,7 +12,6 @@ window.__ModuleLoader__.load({
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'image-gen'
-    const KEY = 'dsh-image-gen'
     const TURN_DATA_KEY = 'image-gen-created'
     const IMAGE_TOOLS = new Set(['openai_image', 'grok_image'])
     const SEP = '\u0000'
@@ -564,11 +563,27 @@ window.__ModuleLoader__.load({
               status.kind === 'err' ? h('span', { className: 'ig-note err', role: 'alert' }, t('saveFailed') + status.message) : null))
         }
 
-        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-          name: 'plugins.bundle.config',
-          key: KEY,
+        function SettingsIcon({ size = 16 }) {
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+          },
+          h('rect', { x: 2.25, y: 3, width: 11.5, height: 10, rx: 2 }),
+          h('path', { d: 'm3.5 11.5 3-3.2 2.2 2.2 1.6-1.6 2.2 2.6' }),
+          h('circle', { cx: 10.6, cy: 6.1, r: 1, fill: 'currentColor', stroke: 'none' }))
+        }
+
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: NS,
+          order: 130,
+          label: () => t('title'),
           locale: NS,
         }, Settings))
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: NS,
+        }, SettingsIcon))
       },
       _internal: { parseImageBlock, imageGenTurnDefinition, selectTurnImages },
     }

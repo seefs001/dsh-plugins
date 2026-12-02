@@ -8,7 +8,6 @@ window.__ModuleLoader__.load({
     const PAGE_SIZE = 20
     const PANEL_MAX_HEIGHT = 360
     const NS = 'auto-review-model'
-    const KEY = 'dsh-auto-review-model'
     const PACKAGE = 'dsh-auto-review-model'
     const SEP = '\u0000'
 
@@ -683,11 +682,26 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
               status.kind === 'err' ? h('span', { className: 'arm-note err', role: 'alert' }, t('saveFailed') + status.message) : null))
         }
 
-        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-          name: 'plugins.bundle.config',
-          key: KEY,
+        function SettingsIcon({ size = 16 }) {
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+          },
+          h('path', { d: 'M8 1.75 2.75 3.8v3.9c0 3.4 2.2 6 5.25 7.05 3.05-1.05 5.25-3.65 5.25-7.05V3.8L8 1.75Z' }),
+          h('path', { d: 'm5.6 8.1 1.65 1.65 3.35-3.5' }))
+        }
+
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: NS,
+          order: 110,
+          label: () => t('title'),
           locale: NS,
         }, Settings))
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: NS,
+        }, SettingsIcon))
       },
     }
   },

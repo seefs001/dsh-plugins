@@ -13,7 +13,6 @@ window.__ModuleLoader__.load({
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'web-access'
-    const KEY = 'dsh-web-access'
     const SEP = '\u0000'
 
     const en = {
@@ -415,11 +414,17 @@ window.__ModuleLoader__.load({
               status.kind === 'err' ? h('span', { className: 'wa-note err', role: 'alert' }, t('saveFailed') + status.message) : null))
         }
 
-        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-          name: 'plugins.bundle.config',
-          key: KEY,
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: NS,
+          order: 125,
+          label: () => t('title'),
           locale: NS,
         }, Settings))
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: NS,
+        }, ({ size = 16 }) => h(IconGlobeOutlineRegular, { size })))
       },
       _internal: { parseSearchBlock, webLabels },
     }
