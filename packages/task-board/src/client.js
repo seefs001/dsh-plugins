@@ -273,6 +273,8 @@ window.__ModuleLoader__.load({
 .tbc-modal *,.tbc-modal *::before,.tbc-modal *::after{box-sizing:border-box}
 .tbc-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .tbc-fl>span,.tbc-g2>span{width:100%;min-width:0}
+.tbc-input{display:flex;width:100%;min-width:0}
+.tbc-quick .tbc-input{flex:1 1 0;width:auto}
 .tbc-in{box-sizing:border-box;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
 .tbc-in:focus{border-color:var(--dsw-alias-state-business-primary);outline:none}
 textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;line-height:20px}
@@ -319,7 +321,7 @@ span.tbc-sel-menu{display:flex;width:100%;min-width:0}
 @media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-in,.tbc-sel-trigger{font-size:16px;min-height:36px}}
 @media (max-width:520px){.tbc-g2{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:600px){.tbc-dk{max-width:116px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}
-.tbc-b0:focus-visible,.tbc-ins:focus-visible,.tbc-row-btn:focus-visible,.tbc-pill-sel:focus-visible,.tbc-dp:focus-visible,.tbc-dx:focus-visible,.tbc-ac:focus-visible,.tbc-in:focus-visible,.tbc-sel-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.tbc-b0:focus-visible,.tbc-ins:focus-visible,.tbc-row-btn:focus-visible,.tbc-pill-sel:focus-visible,.tbc-dp:focus-visible,.tbc-dx:focus-visible,.tbc-ac:focus-visible,.tbc-sel-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 `
 
     const IconBoard = ({ size = 16 }) => h('svg', {
@@ -1100,6 +1102,7 @@ span.tbc-sel-menu{display:flex;width:100%;min-width:0}
                 quickOpen ? h('div', { className: 'tbc-quick' },
                   h('form', { className: 'tbc-r', onSubmit: createQuick },
                     h(Input, {
+                      className: 'tbc-input',
                       value: draft, disabled: busy, placeholder: tr('newPh'), 'aria-label': tr('newPh'),
                       onChange: e => setDraft(e.target.value),
                       onKeyDown: e => { if (e.key === 'Enter' && isComposingEvent(e)) e.preventDefault() },
@@ -1286,7 +1289,7 @@ span.tbc-sel-menu{display:flex;width:100%;min-width:0}
             }) : null,
             loadingMsg ? h('p', { className: 'tbc-mt' }, tr('loadingMsg')) : null,
             mode === 'create' ? h(React.Fragment, null,
-              field(tr('fTitle'), h(Input, { id: 'tbc-ta-title', value: form.title, disabled: busy, placeholder: tr('newPh'), onChange: e => patch({ title: e.target.value }) }), 'tbc-ta-title'),
+              field(tr('fTitle'), h(Input, { id: 'tbc-ta-title', className: 'tbc-input', value: form.title, disabled: busy, placeholder: tr('newPh'), onChange: e => patch({ title: e.target.value }) }), 'tbc-ta-title'),
               field(tr('fDesc'), h('textarea', { id: 'tbc-ta-desc', className: 'tbc-in', value: form.desc, disabled: busy, onChange: e => patch({ desc: e.target.value }) }), 'tbc-ta-desc'),
               h('div', { className: 'tbc-g2' },
                 projects.length ? field(tr('fPrj'), h(SelectField, {

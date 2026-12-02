@@ -15,7 +15,9 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const memo = typeof React.memo === 'function' ? React.memo : fn => fn
     const NS = 'task-board-page'
-    const PREFS_KEY = 'dsh-task-board.prefs.v2'
+    const PREFS_KEY = 'dsh-task-board.prefs.v3'
+    const PREV_PREFS_KEY = 'dsh-task-board.prefs.v2'
+    const MIGRATED_PREF_KEYS = ['projectFilter', 'layout', 'groupBy', 'subGroupBy', 'sortBy', 'showSubtasks', 'collapsedCols']
 
     const VALID_LAYOUTS = ['board', 'list', 'focus']
     const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
@@ -273,6 +275,8 @@ window.__ModuleLoader__.load({
       embedUnavailable: 'Embedded conversation is unavailable in this host. Open in full chat instead.',
       convViewLabel: 'Conversation view',
       drawerViewLabel: 'Task view',
+      openDetails: 'Open details',
+      menuBack: 'Back',
     }
 
     const ZH = {
@@ -522,6 +526,8 @@ window.__ModuleLoader__.load({
       embedUnavailable: '当前宿主不支持内嵌对话，请在主对话中打开。',
       convViewLabel: '对话视图',
       drawerViewLabel: '任务视图',
+      openDetails: '打开详情',
+      menuBack: '返回',
     }
 
     const CSS = `
@@ -533,8 +539,12 @@ window.__ModuleLoader__.load({
 .tbp-modal.tbp-modal-xl{width:min(600px,100%)}
 .tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{box-sizing:border-box}
-.tbp-root :focus-visible,.tbp-modal :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
+.tbp-input{display:flex;width:100%;min-width:0}
+.tbp-search-input{display:flex;width:100%;min-width:0;padding-right:30px}
+.tbp-col-quick .tbp-input,.tbp-inline-add .tbp-input{flex:1 1 0;width:auto}
 .tbp-top{flex:none;display:flex;flex-direction:column;gap:8px;padding:12px 16px 10px;border-bottom:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base)}
 [data-platform=darwin] .tbp-top{padding-top:calc(12px + var(--dsh-frame-top-clearance,0px))}
 .tbp-row-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
@@ -852,8 +862,23 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 
     function readPrefs() {
       try {
-        const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}')
-        return raw && typeof raw === 'object' ? raw : {}
+        const rawText = localStorage.getItem(PREFS_KEY)
+        if (rawText) {
+          const raw = JSON.parse(rawText)
+          if (raw && typeof raw === 'object' && Object.keys(raw).length > 0) return raw
+        }
+        const prevText = localStorage.getItem(PREV_PREFS_KEY)
+        if (prevText) {
+          const prev = JSON.parse(prevText)
+          if (prev && typeof prev === 'object') {
+            const carried = {}
+            for (const key of MIGRATED_PREF_KEYS) {
+              if (key in prev) carried[key] = prev[key]
+            }
+            return carried
+          }
+        }
+        return {}
       } catch {
         return {}
       }
@@ -1169,6 +1194,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         onChangePriority,
         onMoveOrder,
         onQuickChat,
+        onContextMenu,
         onDragStart,
         onDragOver,
         onDragLeave,
@@ -1210,6 +1236,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           'data-drop': dropMode ?? undefined,
           draggable: true,
           onClick: () => onSelect(task.id),
+          onContextMenu: onContextMenu ? e => onContextMenu(e, task, { canMoveUp, canMoveDown }) : undefined,
           onDragStart: e => onDragStart(e, task),
           onDragOver: e => onDragOver(e, task),
           onDragLeave: e => onDragLeave(e, task),
@@ -1379,6 +1406,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
               h('label', { htmlFor: 'tbp-sc-branch' }, t('startBranchLabel')),
               h(Input, {
                 id: 'tbp-sc-branch',
+                className: 'tbp-input',
                 value: branchName,
                 disabled: busy,
                 placeholder: t('startBranchPlaceholder'),
@@ -1461,6 +1489,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             h('label', { htmlFor: 'tbp-nt-title' }, t('titlePlaceholder')),
             h(Input, {
               id: 'tbp-nt-title',
+              className: 'tbp-input',
               value: title,
               placeholder: t('titlePlaceholder'),
               autoFocus: true,
@@ -1585,14 +1614,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
           h('div', { className: 'tbp-field' },
             h('label', { htmlFor: 'tbp-np-name' }, t('projectName')),
-            h(Input, { id: 'tbp-np-name', value: name, autoFocus: true, onChange: e => setName(e.target.value) })),
+            h(Input, { id: 'tbp-np-name', className: 'tbp-input', value: name, autoFocus: true, onChange: e => setName(e.target.value) })),
           h('div', { className: 'tbp-form-grid' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-np-key' }, t('projectKey')),
-              h(Input, { id: 'tbp-np-key', value: key, placeholder: 'APP', onChange: e => setKey(e.target.value.toUpperCase()) })),
+              h(Input, { id: 'tbp-np-key', className: 'tbp-input', value: key, placeholder: 'APP', onChange: e => setKey(e.target.value.toUpperCase()) })),
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-np-cwd' }, t('projectCwd')),
-              h(Input, { id: 'tbp-np-cwd', value: cwd, placeholder: '~/work/repo', onChange: e => setCwd(e.target.value) }))),
+              h(Input, { id: 'tbp-np-cwd', className: 'tbp-input', value: cwd, placeholder: '~/work/repo', onChange: e => setCwd(e.target.value) }))),
           h('span', { style: { fontSize: 11.5, color: 'var(--tbp-t3)' } }, t('projectKeyHint')),
           h('div', { className: 'tbp-field' },
             h('span', { className: 'tbp-field-label' }, t('projectColor')),
@@ -1662,7 +1691,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
           h('div', { className: 'tbp-field' },
             h('label', { htmlFor: 'tbp-sf-name' }, t('stageName')),
-            h(Input, { id: 'tbp-sf-name', value: name, autoFocus: true, onChange: e => setName(e.target.value) })),
+            h(Input, { id: 'tbp-sf-name', className: 'tbp-input', value: name, autoFocus: true, onChange: e => setName(e.target.value) })),
           h('div', { className: 'tbp-form-grid' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-sf-cat' }, t('stageCategory')),
@@ -1776,6 +1805,60 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
               })),
               onChange: setTargetId,
             })) : null))
+      }
+
+      function DeleteTaskModal({ task, state, onClose, onDeleted, showToast }) {
+        const proj = state.projects.find(p => p.id === task.projectId)
+        const identifier = `${proj?.key ?? 'TASK'}-${task.number}`
+        const subtaskCount = React.useMemo(
+          () => state.tasks.filter(tk => tk.parentTaskId === task.id).length,
+          [state.tasks, task.id],
+        )
+        const [cascade, setCascade] = React.useState(false)
+        const [busy, setBusy] = React.useState(false)
+        const [error, setError] = React.useState(null)
+
+        const confirm = async () => {
+          if (busy) return
+          setBusy(true)
+          setError(null)
+          const res = await execOp({
+            action: 'delete_task',
+            taskId: task.id,
+            expectedVersion: task.version,
+            cascade,
+          })
+          setBusy(false)
+          if (!res.ok) { setError(res.message); return }
+          showToast(t('taskDeleted'))
+          onDeleted?.(task.id)
+          onClose()
+        }
+
+        return h(Modal, {
+          open: true,
+          onClose: () => { if (!busy) onClose() },
+          title: tf('deleteTaskConfirm', { id: identifier }),
+          description: task.title,
+          tone: 'warning',
+          closeLabel: t('cancel'),
+          className: 'tbp-modal tbp-modal-md',
+          contentClassName: 'tbp-modal-content',
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
+            h(Button, {
+              variant: 'primary',
+              className: 'tbp-danger-fill',
+              disabled: busy,
+              onClick: confirm,
+            }, t('delete'))),
+        }, (error || subtaskCount > 0) ? h('div', { className: 'tbp-form' },
+          error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
+          subtaskCount > 0 ? h(React.Fragment, null,
+            h('span', { style: { fontSize: 12, color: 'var(--tbp-t2)' } }, t('deleteTaskSubtasksHint')),
+            Checkbox
+              ? h(Checkbox, { checked: cascade, disabled: busy, onChange: setCascade, label: tf('deleteTaskCascade', { n: subtaskCount }) })
+              : null) : null) : null)
       }
 
       function ManageModal({ state, initialScopeProjectId, onClose, showToast }) {
@@ -2076,6 +2159,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                   editing ? h('div', { className: 'tbp-manage-edit' },
                     h('div', { className: 'tbp-manage-input-row' },
                       h(Input, {
+                        className: 'tbp-input',
                         value: stageDraft.name, 'aria-label': t('stageName'),
                         onChange: e => setStageDraft(d => ({ ...d, name: e.target.value })),
                       }),
@@ -2111,6 +2195,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             h('form', { className: 'tbp-manage-add', onSubmit: createStage },
               h('div', { className: 'tbp-manage-input-row' },
                 h(Input, {
+                  className: 'tbp-input',
                   value: newStageName, placeholder: t('stageName'), 'aria-label': t('stageName'),
                   onChange: e => setNewStageName(e.target.value),
                 }),
@@ -2166,6 +2251,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                         }, h(IconTrashOutlineRegular, { size: 13 })), 'top'))),
                     editing ? h('div', { className: 'tbp-manage-edit' },
                       h(Input, {
+                        className: 'tbp-input',
                         value: labelDraft.name, 'aria-label': t('labelName'),
                         onChange: e => setLabelDraft(d => ({ ...d, name: e.target.value })),
                       }),
@@ -2188,6 +2274,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             h('form', { className: 'tbp-manage-add', onSubmit: createLabel },
               h('div', { className: 'tbp-manage-input-row' },
                 h(Input, {
+                  className: 'tbp-input',
                   value: newLabelName, placeholder: t('labelName'), 'aria-label': t('labelName'),
                   onChange: e => setNewLabelName(e.target.value),
                 }),
@@ -2254,9 +2341,9 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                   prj.cwd && !editing ? h('span', { style: { fontSize: 11, fontFamily: 'var(--tbp-mono)', color: 'var(--tbp-t3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, prj.cwd) : null,
                   editing ? h('div', { className: 'tbp-manage-edit' },
                     h('div', { className: 'tbp-manage-input-row' },
-                      h(Input, { value: projDraft.name, placeholder: t('projectName'), 'aria-label': t('projectName'), onChange: e => setProjDraft(d => ({ ...d, name: e.target.value })) }),
-                      h(Input, { value: projDraft.key, placeholder: 'KEY', 'aria-label': t('projectKey'), onChange: e => setProjDraft(d => ({ ...d, key: e.target.value.toUpperCase() })) })),
-                    h(Input, { value: projDraft.cwd, placeholder: '~/work/repo', 'aria-label': t('projectCwd'), onChange: e => setProjDraft(d => ({ ...d, cwd: e.target.value })) }),
+                      h(Input, { className: 'tbp-input', value: projDraft.name, placeholder: t('projectName'), 'aria-label': t('projectName'), onChange: e => setProjDraft(d => ({ ...d, name: e.target.value })) }),
+                      h(Input, { className: 'tbp-input', value: projDraft.key, placeholder: 'KEY', 'aria-label': t('projectKey'), onChange: e => setProjDraft(d => ({ ...d, key: e.target.value.toUpperCase() })) })),
+                    h(Input, { className: 'tbp-input', value: projDraft.cwd, placeholder: '~/work/repo', 'aria-label': t('projectCwd'), onChange: e => setProjDraft(d => ({ ...d, cwd: e.target.value })) }),
                     h('div', { className: 'tbp-manage-foot-row' },
                       h('div', { className: 'tbp-swatches' },
                         LABEL_COLORS.map(c => h('button', {
@@ -2456,6 +2543,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             h('button', { type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('close'), onClick: onClose }, h(IconCloseOutlineRegular, { size: 13 }))),
           h(Input, {
             ref: inputRef,
+            className: 'tbp-input',
             value: query,
             placeholder: t('paletteFilter'),
             'aria-label': t('paletteFilter'),
@@ -2694,6 +2782,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         onOpenStartChat,
         onOpenParentPalette,
         onOpenSession,
+        onTaskContextMenu,
         confirmDelete = false,
         onCancelDelete,
         onDeleted,
@@ -3052,6 +3141,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                     }, h('span', { className: 'tbp-label-dot' }), lbl.name))) : null,
                   h('div', { className: 'tbp-inline-add' },
                     h(Input, {
+                      className: 'tbp-input',
                       value: newLabelText,
                       disabled: busy,
                       placeholder: t('addLabelPlaceholder'),
@@ -3146,7 +3236,11 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                   const done = subStage?.category === 'completed'
                   const subProj = state.projects.find(p => p.id === sub.projectId)
                   const subRt = getTaskRuntime(sub, runtime)
-                  return h('div', { key: sub.id, className: 'tbp-sub-row' },
+                  return h('div', {
+                    key: sub.id,
+                    className: 'tbp-sub-row',
+                    onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, sub) : undefined,
+                  },
                     Checkbox
                       ? h(Checkbox, { checked: done, disabled: busy, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => void toggleSubtask(sub) })
                       : h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => void toggleSubtask(sub) }),
@@ -3160,6 +3254,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                 })) : null,
               h('div', { className: 'tbp-inline-add' },
                 h(Input, {
+                  className: 'tbp-input',
                   value: newSubtaskText,
                   disabled: busy,
                   placeholder: t('addSubtaskPlaceholder'),
@@ -3253,6 +3348,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         onLinkSession,
         onOpenParentPalette,
         onOpenSession,
+        onTaskContextMenu,
         showToast,
       }) {
         const project = state.projects.find(p => p.id === task.projectId) ?? state.projects[0]
@@ -3358,6 +3454,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                 onOpenStartChat,
                 onOpenParentPalette,
                 onOpenSession,
+                onTaskContextMenu,
                 confirmDelete,
                 onCancelDelete: () => setConfirmDelete(false),
                 onDeleted: onClose,
@@ -3402,6 +3499,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                 onOpenStartChat,
                 onOpenParentPalette,
                 onOpenSession,
+                onTaskContextMenu,
                 confirmDelete,
                 onCancelDelete: () => setConfirmDelete(false),
                 onDeleted: onClose,
@@ -3438,6 +3536,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         onLinkSession,
         onOpenParentPalette,
         onOpenSession,
+        onTaskContextMenu,
         showToast,
       }) {
         const isWide = useMediaQuery('(min-width: 1240px)', false)
@@ -3478,6 +3577,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                     onSelectTask(tk.id)
                     onSetMobileQueueMode(false)
                   },
+                  onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, tk) : undefined,
                 },
                 h('div', { className: 'tbp-focus-item-top' },
                   h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 }),
@@ -3605,6 +3705,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                     onOpenStartChat,
                     onOpenParentPalette,
                     onOpenSession,
+                    onTaskContextMenu,
                     showToast,
                     className: isWide ? 'tbp-focus-details-side' : 'tbp-focus-details-full',
                   }) : null))))
@@ -3633,7 +3734,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         const [groupBy, setGroupBy] = React.useState(['stage', 'priority', 'project', 'label'].includes(initialPrefs.groupBy) ? initialPrefs.groupBy : 'stage')
         const [subGroupBy, setSubGroupBy] = React.useState(['none', 'project', 'priority'].includes(initialPrefs.subGroupBy) ? initialPrefs.subGroupBy : 'none')
         const [sortBy, setSortBy] = React.useState(['manual', 'priority', 'due', 'updated'].includes(initialPrefs.sortBy) ? initialPrefs.sortBy : 'manual')
-        const [showClosed, setShowClosed] = React.useState(initialPrefs.showClosed === true)
+        const [showClosed, setShowClosed] = React.useState(initialPrefs.showClosed !== false)
         const [showSubtasks, setShowSubtasks] = React.useState(initialPrefs.showSubtasks === true)
         const [search, setSearch] = React.useState('')
         const [attentionOnly, setAttentionOnly] = React.useState(false)
@@ -3644,6 +3745,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         const [expandedDefaults, setExpandedDefaults] = React.useState(() => new Set())
         const [collapsedLanes, setCollapsedLanes] = React.useState(() => new Set())
         const [collapsedListGroups, setCollapsedListGroups] = React.useState(() => new Set())
+        const [expandedListDefaults, setExpandedListDefaults] = React.useState(() => new Set())
         const [mobileColKey, setMobileColKey] = React.useState(null)
         const [drawerMode, setDrawerMode] = React.useState('details')
         const [activeSessionByTask, setActiveSessionByTask] = React.useState({})
@@ -3662,11 +3764,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         const [manageOpen, setManageOpen] = React.useState(false)
         const [stageFormState, setStageFormState] = React.useState(null)
         const [deleteStageState, setDeleteStageState] = React.useState(null)
+        const [deleteTaskTarget, setDeleteTaskTarget] = React.useState(null)
+        const [ctxMenu, setCtxMenu] = React.useState(null)
         const [palette, setPalette] = React.useState(null)
         const [toast, setToast] = React.useState(null)
 
         const [draggingId, setDraggingId] = React.useState(null)
         const [dropTarget, setDropTarget] = React.useState(null)
+        const ctxMenuSeqRef = React.useRef(0)
         const dragMetaRef = React.useRef(null)
         const rootRef = React.useRef(null)
         const searchRef = React.useRef(null)
@@ -3935,6 +4040,23 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           }
         }
 
+        const isListGroupCollapsed = col => {
+          if (collapsedListGroups.has(col.key)) return true
+          if (col.stage?.collapsedByDefault && !expandedListDefaults.has(col.key)) return true
+          return false
+        }
+
+        const toggleListGroupCollapse = col => {
+          if (isListGroupCollapsed(col)) {
+            setCollapsedListGroups(prev => { const next = new Set(prev); next.delete(col.key); return next })
+            if (col.stage?.collapsedByDefault) {
+              setExpandedListDefaults(prev => { const next = new Set(prev); next.add(col.key); return next })
+            }
+          } else {
+            setCollapsedListGroups(prev => { const next = new Set(prev); next.add(col.key); return next })
+          }
+        }
+
         const triageUrgencyOf = React.useCallback(tk => {
           let best = 0
           for (const sid of tk.sessionIds ?? []) {
@@ -3947,13 +4069,16 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
         const triageTasks = React.useMemo(() => {
           if (layout !== 'focus' || sortBy !== 'manual') return visibleTasks
           return visibleTasks.toSorted((a, b) => {
+            const aClosed = isClosedCategory(stageById.get(a.statusId)?.category) ? 1 : 0
+            const bClosed = isClosedCategory(stageById.get(b.statusId)?.category) ? 1 : 0
+            if (aClosed !== bClosed) return aClosed - bClosed
             const rtDiff = triageUrgencyOf(b) - triageUrgencyOf(a)
             if (rtDiff !== 0) return rtDiff
             const prioDiff = (PRIORITY_SCORE[a.priority] ?? 4) - (PRIORITY_SCORE[b.priority] ?? 4)
             if (prioDiff !== 0) return prioDiff
             return (b.updatedAt - a.updatedAt) || (a.position - b.position)
           })
-        }, [layout, sortBy, visibleTasks, triageUrgencyOf])
+        }, [layout, sortBy, visibleTasks, stageById, triageUrgencyOf])
 
         React.useEffect(() => {
           if (layout !== 'focus' || !state) return
@@ -4041,6 +4166,138 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           if (idx < 0 || nextIdx < 0 || nextIdx >= peers.length) return
           void runMutate({ action: 'move_task', taskId: task.id, expectedVersion: task.version, statusId: task.statusId, position: nextIdx })
         }, [state, runMutate])
+
+        const openTaskContextMenu = React.useCallback((e, task, opts = {}) => {
+          e.preventDefault()
+          e.stopPropagation()
+          setFocusedTaskId(task.id)
+          setCtxMenu({
+            id: ++ctxMenuSeqRef.current,
+            taskId: task.id,
+            x: e.clientX,
+            y: e.clientY,
+            canMoveUp: Boolean(opts.canMoveUp),
+            canMoveDown: Boolean(opts.canMoveDown),
+            triggerEl: e.currentTarget ?? null,
+          })
+        }, [])
+
+        const buildTaskContextMenu = (task, meta) => {
+          const proj = projectById.get(task.projectId)
+          const identifier = `${proj?.key ?? 'TASK'}-${task.number}`
+          const stage = stageById.get(task.statusId)
+          const projectStages = projectStagesCache.get(task.projectId) ?? []
+          const completedStage = projectStages.find(s => s.category === 'completed') ?? null
+          const hasSessions = task.sessionIds.length > 0
+          const primarySid = task.primarySessionId ?? task.sessionIds[0] ?? null
+          const items = []
+          const handlers = new Map()
+
+          items.push({ id: 'open', label: t('openDetails'), icon: h(IconEditOutlineRegular, { size: 13 }) })
+          handlers.set('open', () => {
+            setFocusedTaskId(task.id)
+            store.selectTask(task.id)
+            if (layout === 'focus') {
+              setFocusDetailsOpen(true)
+              setFocusQueueMobileMode(false)
+            } else {
+              setDrawerMode(prev => (prev === 'split' ? 'split' : 'details'))
+            }
+          })
+
+          items.push({
+            id: 'chat',
+            label: hasSessions ? t('openChat') : t('startChat'),
+            icon: h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 }),
+          })
+          handlers.set('chat', () => handleQuickChat(task))
+
+          if (hasSessions && canEmbedChat) {
+            items.push({ id: 'full-chat', label: t('openFullChat'), icon: h(IconRightUpOutlineRegular, { size: 13 }) })
+            handlers.set('full-chat', () => handleOpenSession(primarySid))
+          }
+
+          items.push({ type: 'separator', id: 'sep-nav' })
+
+          if (completedStage && stage?.category !== 'completed') {
+            items.push({ id: 'mark-done', label: t('markDone'), icon: h(IconCheck, { size: 13 }) })
+            handlers.set('mark-done', () => {
+              void runMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: completedStage.id }).then(ok => {
+                if (ok) showToast(t('markedDone'))
+              })
+            })
+          }
+
+          items.push({
+            id: 'stage',
+            label: t('propStage'),
+            icon: h(StageIcon, { category: stage?.category ?? 'unstarted', color: stage?.color, size: 13 }),
+            submenu: projectStages.map(st => {
+              const sid = `stage:${st.id}`
+              handlers.set(sid, () => handleChangeStage(task, st.id))
+              return {
+                id: sid,
+                label: st.id === task.statusId ? `${st.name} ✓` : st.name,
+                icon: h(StageIcon, { category: st.category, color: st.color, size: 13 }),
+                disabled: st.id === task.statusId,
+              }
+            }),
+          })
+
+          items.push({
+            id: 'priority',
+            label: t('propPriority'),
+            icon: h(PriorityIcon, { priority: task.priority, size: 12 }),
+            submenu: PRIORITY_ORDER.map(p => {
+              const pid = `prio:${p}`
+              handlers.set(pid, () => handleChangePriority(task, p))
+              return {
+                id: pid,
+                label: p === task.priority ? `${t(`prio_${p}`)} ✓` : t(`prio_${p}`),
+                icon: h(PriorityIcon, { priority: p, size: 12 }),
+                disabled: p === task.priority,
+              }
+            }),
+          })
+
+          items.push({ id: 'labels', label: t('propLabels'), icon: h(IconSlidersTwoOutlineRegular, { size: 13 }) })
+          handlers.set('labels', () => setPalette({ mode: 'labels', taskId: task.id }))
+
+          items.push({ id: 'parent', label: t('propParent'), icon: h(IconLinkOutlineRegular, { size: 13 }) })
+          handlers.set('parent', () => setPalette({ mode: 'parent', taskId: task.id }))
+
+          items.push({ type: 'separator', id: 'sep-edit' })
+
+          if (meta.canMoveUp) {
+            items.push({ id: 'move-up', label: t('moveTaskUp'), icon: h(IconChevronUpOutlineRegular, { size: 13 }) })
+            handlers.set('move-up', () => handleMoveOrder(task, -1))
+          }
+          if (meta.canMoveDown) {
+            items.push({ id: 'move-down', label: t('moveTaskDown'), icon: h(IconChevronDownOutlineRegular, { size: 13 }) })
+            handlers.set('move-down', () => handleMoveOrder(task, 1))
+          }
+
+          items.push({ id: 'copy-id', label: `${t('copyId')} (${identifier})`, icon: h(IconCopyOutlineRegular, { size: 13 }) })
+          handlers.set('copy-id', () => {
+            void (async () => {
+              try {
+                if (typeof writeClipboard === 'function') await writeClipboard(identifier)
+                else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) await navigator.clipboard.writeText(identifier)
+                else throw new Error('clipboard unavailable')
+                showToast(tf('copiedId', { id: identifier }))
+              } catch {
+                showToast(t('opFailed'), 'error')
+              }
+            })()
+          })
+
+          items.push({ type: 'separator', id: 'sep-danger' })
+
+          items.push({ id: 'delete', label: t('deleteTask'), icon: h(IconTrashOutlineRegular, { size: 13 }), danger: true })
+          handlers.set('delete', () => setDeleteTaskTarget(task))
+
+          return { items, handlers }
+        }
 
         const resolveTargetStageId = (col, taskProjectId) => {
           if (!col.isStage) return null
@@ -4262,12 +4519,18 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             const inEmbeddedChat = Boolean(active?.closest?.('[data-conversation-content]'))
             if (inEmbeddedChat) return
             const inEditable = Boolean(active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)))
+            const ctxMenuOpen = Boolean(ctxMenu && tasksById.has(ctxMenu.taskId))
             const hasOpenModal = Boolean(
               palette || newTaskInitial || startChatTask || newProjectOpen || manageOpen || stageFormState || deleteStageState
+              || deleteTaskTarget || ctxMenuOpen
               || document.querySelector('[role="dialog"][aria-modal="true"]'),
             )
 
             if (e.key === 'Escape') {
+              if (ctxMenuOpen) {
+                if (!e.defaultPrevented) { e.preventDefault(); setCtxMenu(null) }
+                return
+              }
               if (palette) { e.preventDefault(); setPalette(null); return }
               if (quickAddColKey) { e.preventDefault(); setQuickAddColKey(null); setQuickAddTitle(''); return }
               if (inEditable) { active.blur?.(); return }
@@ -4336,7 +4599,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             }
 
             if (layout === 'list') {
-              const flat = columns.flatMap(c => (collapsedListGroups.has(c.key) ? [] : c.tasks))
+              const flat = columns.flatMap(c => (isListGroupCollapsed(c) ? [] : c.tasks))
               if (flat.length === 0) return
               const curIdx = flat.findIndex(tk => tk.id === focusedTaskId)
               const dir = (lower === 'j' || e.key === 'ArrowDown') ? 1 : -1
@@ -4370,13 +4633,15 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           return () => document.removeEventListener('keydown', onKeyDown)
         }, [
           palette, quickAddColKey, newTaskInitial, startChatTask, newProjectOpen, manageOpen, stageFormState, deleteStageState,
-          selectedTaskId, focusedTaskId, tasksById, handleQuickChat, handleSelectTask, layout, columns, collapsedListGroups,
-          projectFilter, collapsedCols, expandedDefaults, triageTasks, focusDetailsOpen,
+          deleteTaskTarget, ctxMenu, selectedTaskId, focusedTaskId, tasksById, handleQuickChat, handleSelectTask, layout, columns,
+          collapsedListGroups, expandedListDefaults, projectFilter, collapsedCols, expandedDefaults, triageTasks, focusDetailsOpen,
         ])
 
-        const activeFilterCount = (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length
+        const activeFilterCount = (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length + (showClosed ? 0 : 1)
         const selectedTask = selectedTaskId ? tasksById.get(selectedTaskId) ?? null : null
         const paletteTask = palette ? tasksById.get(palette.taskId) ?? null : null
+        const ctxMenuTask = ctxMenu ? tasksById.get(ctxMenu.taskId) ?? null : null
+        const ctxMenuModel = ctxMenu && ctxMenuTask ? buildTaskContextMenu(ctxMenuTask, ctxMenu) : null
         const availFilterLabels = state ? labelsForProject(state, projectFilter) : []
         const BoardIcon = IconBoard ?? IconColumns
         const swimOptions = ['none', 'project', 'priority'].filter(opt => opt === 'none' || opt !== groupBy)
@@ -4416,6 +4681,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             onChangePriority: handleChangePriority,
             onMoveOrder: handleMoveOrder,
             onQuickChat: handleQuickChat,
+            onContextMenu: openTaskContextMenu,
             onDragStart: (e, tObj) => handleCardDragStart(e, tObj, col.key),
             onDragOver: (e, tObj) => handleCardDragOver(e, tObj, col.key, laneKey),
             onDragLeave: e => {
@@ -4436,6 +4702,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           if (quickAddColKey === col.key) {
             return h('div', { className: 'tbp-col-quick' },
               h(Input, {
+                className: 'tbp-input',
                 value: quickAddTitle,
                 autoFocus: true,
                 disabled: quickAddBusy,
@@ -4523,6 +4790,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                 h(Input, {
                   ref: searchRef,
                   type: 'search',
+                  className: 'tbp-search-input',
                   icon: h(IconSearchOutlineRegular, { size: 14 }),
                   value: search,
                   placeholder: t('searchPlaceholder'),
@@ -4622,6 +4890,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                     setLabelFilters([])
                     setAttentionOnly(false)
                     setSearch('')
+                    setShowClosed(true)
                   },
                 }, t('clearFilters')) : null)) : null),
           layout === 'board' && columns.length > 0 ? h('div', { className: 'tbp-mobile-cols', role: 'tablist' },
@@ -4792,19 +5061,15 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                     h('p', { style: { fontWeight: 500, color: 'var(--tbp-t2)' } }, t('emptyBoard')),
                     h('p', { style: { fontSize: 12 } }, t('emptyBoardHint')))
                   : columns.map(col => {
-                    const collapsed = collapsedListGroups.has(col.key)
+                    const collapsed = isListGroupCollapsed(col)
+                    const allowOrder = sortBy === 'manual' && groupBy === 'stage'
                     return h('section', { key: col.key, className: `tbp-list-group${collapsed ? ' is-collapsed' : ''}` },
                       h('div', { className: 'tbp-list-ghead' },
                         h('button', {
                           type: 'button',
                           className: 'tbp-list-gtoggle',
                           'aria-expanded': !collapsed,
-                          onClick: () => setCollapsedListGroups(prev => {
-                            const next = new Set(prev)
-                            if (next.has(col.key)) next.delete(col.key)
-                            else next.add(col.key)
-                            return next
-                          }),
+                          onClick: () => toggleListGroupCollapse(col),
                         },
                         h(collapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular, { size: 13 }),
                         renderColIcon(col),
@@ -4817,7 +5082,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                       !collapsed ? h('div', { className: 'tbp-list-rows' },
                         col.tasks.length === 0
                           ? h('div', { className: 'tbp-col-empty' }, t('emptyColumn'))
-                          : col.tasks.map(tk => {
+                          : col.tasks.map((tk, idx) => {
                             const st = stageById.get(tk.statusId)
                             const proj = projectById.get(tk.projectId)
                             const parent = tk.parentTaskId ? tasksById.get(tk.parentTaskId) ?? null : null
@@ -4827,11 +5092,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                             const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
                             const pStages = projectStagesCache.get(tk.projectId) ?? []
                             const hasSessions = tk.sessionIds.length > 0
+                            const canMoveUp = allowOrder && idx > 0
+                            const canMoveDown = allowOrder && idx < col.tasks.length - 1
                             return h('div', {
                               key: `${col.key}:${tk.id}`,
                               'data-task-id': tk.id,
                               className: `tbp-list-row${selectedTaskId === tk.id ? ' is-selected' : ''}${focusedTaskId === tk.id ? ' is-focused' : ''}`,
                               onClick: () => handleSelectTask(tk.id),
+                              onContextMenu: e => openTaskContextMenu(e, tk, { canMoveUp, canMoveDown }),
                             },
                             h(PortalMenu, {
                               selectedId: tk.statusId,
@@ -4931,6 +5199,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
                 onLinkSession: handleLinkSession,
                 onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
                 onOpenSession: handleOpenSession,
+                onTaskContextMenu: openTaskContextMenu,
                 showToast,
               }) : null),
             layout !== 'focus' && selectedTask && state ? h(TaskDetailDrawer, {
@@ -4951,6 +5220,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
               onLinkSession: handleLinkSession,
               onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
               onOpenSession: handleOpenSession,
+              onTaskContextMenu: openTaskContextMenu,
               showToast,
             }) : null),
           newTaskInitial && state ? h(NewTaskModal, {
@@ -4996,6 +5266,18 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             onClose: () => setDeleteStageState(null),
             showToast,
           }) : null,
+          deleteTaskTarget && state ? h(DeleteTaskModal, {
+            task: tasksById.get(deleteTaskTarget.id) ?? deleteTaskTarget,
+            state,
+            onClose: () => setDeleteTaskTarget(null),
+            onDeleted: deletedId => {
+              if (selectedTaskId === deletedId || (selectedTaskId && !store.getSnapshot().state?.tasks?.some(tk => tk.id === selectedTaskId))) {
+                store.selectTask(null)
+              }
+              if (focusedTaskId === deletedId) setFocusedTaskId(null)
+            },
+            showToast,
+          }) : null,
           manageOpen && state ? h(ManageModal, {
             state,
             initialScopeProjectId: projectFilter,
@@ -5010,6 +5292,24 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
             onClose: () => setPalette(null),
             onMutate: runMutate,
             showToast,
+          }) : null,
+          ctxMenu && ctxMenuModel ? h(Menu, {
+            key: `ctx-${ctxMenu.id}`,
+            open: true,
+            anchor: null,
+            portal: true,
+            dense: true,
+            autoFocus: true,
+            contextual: true,
+            anchorPoint: { x: ctxMenu.x, y: ctxMenu.y },
+            submenuBackLabel: t('menuBack'),
+            returnFocus: () => ctxMenu.triggerEl,
+            items: ctxMenuModel.items,
+            onClose: () => setCtxMenu(null),
+            onSelect: id => {
+              setCtxMenu(null)
+              ctxMenuModel.handlers.get(id)?.()
+            },
           }) : null,
           toast && Toast ? h(Toast, {
             key: `tbp-toast-${toast.id}`,
