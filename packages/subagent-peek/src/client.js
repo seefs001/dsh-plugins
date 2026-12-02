@@ -166,16 +166,20 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    function buildDescendantTree(rootId, list, statuses, seenDoneAt, now = Date.now()) {
+    function buildDescendantTree(rootId, list, statuses, seenDoneAt, now = Date.now(), archivedIds) {
       const rows = []
       const visited = new Set([rootId])
       const walk = (parentId, depth) => {
         for (const entry of catalogEntriesFor(parentId, list)) {
           if (visited.has(entry.id)) continue
           visited.add(entry.id)
+          const external = entry.mode === 'external'
+          if (!external && archivedIds?.has(entry.id)) {
+            walk(entry.id, depth)
+            continue
+          }
           const summary = list?.byId?.[entry.id]
           const status = statuses?.get?.(entry.id)
-          const external = entry.mode === 'external'
           const running = !external && Boolean(status?.running ?? summary?.running)
           const attention = external ? null : pendingKindFor(status)
           const timing = summary?.projectionValues?.subagentTiming
@@ -271,7 +275,7 @@ window.__ModuleLoader__.load({
           }
         }
 
-        function useSubagentRows(sessionId, seenVersion) {
+        function useSubagentRows(sessionId, seenVersion, archivedIds) {
           const cacheRef = React.useRef({
             sessionId: null,
             seenVersion: -1,
@@ -289,10 +293,12 @@ window.__ModuleLoader__.load({
                 cache.rows !== null
                 && cache.sessionId === sessionId
                 && cache.seenVersion === seenVersion
+                && cache.archivedIds === archivedIds
                 && cache.list === list
                 && cache.statuses === statuses
               ) return cache.rows
-              const next = buildDescendantTree(sessionId, list, statuses, seenDoneAt, 0)
+              const next = buildDescendantTree(sessionId, list, statuses, seenDoneAt, 0, archivedIds)
+              cache.archivedIds = archivedIds
               cache.sessionId = sessionId
               cache.seenVersion = seenVersion
               cache.list = list
@@ -304,11 +310,13 @@ window.__ModuleLoader__.load({
           )
         }
 
-        function SubagentPeekControl({ sessionId, useDocumentPortal }) {
+        function SubagentPeekControl({ sessionId, useDocumentPortal, useWorkspaces }) {
           const Portal = useDocumentPortal?.()
           React.useSyncExternalStore(subscribeLocale, getLocaleSnapshot)
           const [seenVersion, markSeen] = React.useReducer(n => n + 1, 0)
-          const rows = useSubagentRows(sessionId, seenVersion)
+          const archivedSessionIds = useWorkspaces?.(state => state.archivedSessionIds)
+          const archivedIds = React.useMemo(() => new Set(archivedSessionIds), [archivedSessionIds])
+          const rows = useSubagentRows(sessionId, seenVersion, archivedIds)
           const [menuRect, setMenuRect] = React.useState(null)
           const [, bump] = React.useReducer(n => n + 1, 0)
           const btnRef = React.useRef(null)
