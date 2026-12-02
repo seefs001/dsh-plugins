@@ -43,9 +43,18 @@
 
 ## UI 对齐与 DSH 0.2.3 运行时判断要点
 
-- **组件与主题**：复用 `@deepseek-ai/dsh-client-ui-primitives` 组件，自定义样式统一使用 `--dsw-*` 语义令牌并兼顾浅色模式；跨插件共享前端入口（如 `#` 菜单）通过 `window.__DSH_*__` 轻量总线协作。
+- **组件、原语实查与主题层次**：复用 `@deepseek-ai/dsh-client-ui-primitives` 真实导出并核实 prop 契约（`Menu` 传 `portal: true` 防容器 `overflow: hidden` 裁切；`Toast` 用 `{ text, tone, onDone, holdMs }` 按需挂载以避免自建浮层被 `Modal` `z-index: 1000` 遮挡；`Tooltip` 用 `{ label, side, portal: true }` 而非 `content`；`MarkdownText` 用 `{ text }` 而非 `children`；`SegmentedTabs` 用 `{ size, label, value, onChange, items: [{ id, panelId, value, label }] }`；`Checkbox` 与 1px `Icon*OutlineRegular`）；本机 `0.2.3-alpha.2` **未导出 `InspectButton`**，工具行需按原生 `ToolRow` 自绘 `<button><IconInspectOutlineRegular />`，且单测 stub 禁止虚构不存在的导出。自定义样式统一使用 `--dsw-*` 语义令牌并兼顾浅色模式；注意深色下 `--dsw-alias-bg-module-platform`（`bluish-800`）比 `--dsw-alias-card-fill`（`neutral-850`）更亮，分列/托盘背景应选更深层级或用 `--dsw-alias-bg-layer-2` 承托卡片以防图底反转。
 - **会话内工具视图（`tool.call.toolview`）**：对齐原生 `ToolRow` / `DisclosureRow`（24px 单行披露、4px 展开缩进、双列 `IN`/`OUT` 卡片、分隔点加 `data-shimmer-decoration`、`Inspect` 默认隐藏且 hover/focus 显现并用 `--dsw-alias-border-l3` 边框），不做大块重边框卡片。
-- **0.2.3 宿主契约细节**：会话流客户端插件需核对 `facets` 声明；会话日志只追加，`surfaceOp: 'replace'` 不会自动隐藏旧界面节点也不会触发续写；`ctx.theme` 通过 `getTheme()` 读快照（`active.colorScheme`）并监听 `theme/change`；`ctx.layout` 切主面板用 `selectPanel(id)`。注册到 `sidebar.panellist` 等启动期槽位的 `label: () => ...` 会在 `@deepseek-ai/dsh-client-ui-sidebar` 激活执行 `syncPanels()` 时同步求值，抛错会导致整个 Web 启动失败。写 `client.js` 前务必查实对应 `@deepseek-ai/dsh-client-*` 源码。
+- **常用槽位与总线约定**：
+  - `conversation.chat.assistant-actions` 接收 `{ sessionId, messageId }`；禁止通过 `[data-turn-tail].previousElementSibling` 抓取回复文本（`TurnTailNodeView` 位于独立容器内，恒为 `null`），应经 Host 调 `sessionQuery.readSession()` 读取真实消息；按钮做 `28×28` 图标按钮配 `Tooltip`，由宿主 `[data-actions-reveal]` 控制显隐。
+  - `sidebar.panellist.trailing` 在侧栏收起态宿主已声明 `position: absolute`，角标不要叠第二层绝对定位。
+  - 面向用户的插件配置应接入原生 `settings.section` + `settings.section.icon`；跨插件共享总线（如 `window.__DSH_HASH_MENU__`）须自带兜底宿主（`registerHost` + `isActiveHost`），保证单装可用且零硬依赖。
+- **0.2.3 宿主契约细节**：
+  - 客户端 `ClientSessions` **无 `.get(sid)` 方法**，按需查单会话元数据（`cwd` / `title`）在事件或辅助函数中读 `ctx.get('sessions')?.list?.getSnapshot?.()?.byId?.[sid]`（禁做响应式整表订阅）。
+  - 服务端只读接口禁止调用 `sessionController.resolveAgent()`（会把冷会话唤醒进内存），冷会话记录改走 `sessionQuery.readSession()`。
+  - 程序化创建归属指定目录的会话时，先经 `workspaceController.create({ path })` 拿 `workspaceId` 再传 `sessionController.create()`；`worktrees.create(agent, { name })` 会原地切换调用会话的 `cwd` 并记录归属，禁止建临时 helper 会话后立刻归档（会触发 `WorktreeReclamation` 删除新建工作树）。
+  - 会话流客户端插件需核对 `facets` 声明；会话日志只追加，`surfaceOp: 'replace'` 不会自动隐藏旧界面节点也不会触发续写；`ctx.theme` 通过 `getTheme()` 读快照（`active.colorScheme`）并监听 `theme/change`；`ctx.layout` 切主面板用 `selectPanel(id)`。注册到 `sidebar.panellist` 等启动期槽位的 `label: () => ...` 会在 `@deepseek-ai/dsh-client-ui-sidebar` 激活执行 `syncPanels()` 时同步求值，抛错会导致整个 Web 启动失败。写 `client.js` 前务必查实对应 `@deepseek-ai/dsh-client-*` 源码。
+- **输入法、键盘与移动端细节**：所有 `Enter` / `Escape` 监听先判 `event.isComposing || event.keyCode === 229` 防中文输入法误提交；全局快捷键排除 `BUTTON` / `A` / 菜单与打开中的 `Modal`；悬停样式包裹在 `@media (hover: hover)` 内；移动端粗指针可编辑输入保持 `>= 16px` 字号避免 iOS Safari 聚焦放大。
 - **查源码与本机联调**：优先使用 `cordis_inspect`，其次直读 `/Users/seefs/.bun/install/global/node_modules/@deepseek-ai/` 对应包（部分包无 `src/`，先看包顶层目录）。本机 `web` profile 通过 `link:` 软链直连本仓并禁用 `hmr`/`client-hmr`：改 `cordis.patch.yml`、`package.json` 或服务端 `lib/*.js` 需重启 `dsh --profile web`；改浏览器端 `src/client*.js` 后运行 `pnpm run build:clients` 再刷新页面生效。
 
 ## 构建与验证（cwd: `/Users/seefs/work/dsh-plugins`）
