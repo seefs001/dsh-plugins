@@ -55,7 +55,7 @@
   - 程序化创建归属指定目录的会话时，先经 `workspaceController.create({ path })` 拿 `workspaceId` 再传 `sessionController.create()`；`worktrees.create(agent, { name })` 会原地切换调用会话的 `cwd` 并记录归属，禁止建临时 helper 会话后立刻归档（会触发 `WorktreeReclamation` 删除新建工作树）。
   - 会话流客户端插件需核对 `facets` 声明；会话日志只追加，`surfaceOp: 'replace'` 不会自动隐藏旧界面节点也不会触发续写；`ctx.theme` 通过 `getTheme()` 读快照（`active.colorScheme`）并监听 `theme/change`；`ctx.layout` 切主面板用 `selectPanel(id)`。注册到 `sidebar.panellist` 等启动期槽位的 `label: () => ...` 会在 `@deepseek-ai/dsh-client-ui-sidebar` 激活执行 `syncPanels()` 时同步求值，抛错会导致整个 Web 启动失败。写 `client.js` 前务必查实对应 `@deepseek-ai/dsh-client-*` 源码。
 - **输入法、键盘与移动端细节**：所有 `Enter` / `Escape` 监听先判 `event.isComposing || event.keyCode === 229` 防中文输入法误提交；全局快捷键排除 `BUTTON` / `A` / 菜单与打开中的 `Modal`；悬停样式包裹在 `@media (hover: hover)` 内；移动端粗指针可编辑输入保持 `>= 16px` 字号避免 iOS Safari 聚焦放大。
-- **查源码与本机联调**：优先使用 `cordis_inspect`，其次直读 `/Users/seefs/.bun/install/global/node_modules/@deepseek-ai/` 对应包（部分包无 `src/`，先看包顶层目录）。本机 `web` profile 通过 `link:` 软链直连本仓并禁用 `hmr`/`client-hmr`：改 `cordis.patch.yml`、`package.json` 或服务端 `lib/*.js` 需重启 `dsh --profile web`；改浏览器端 `src/client*.js` 后运行 `pnpm run build:clients` 再刷新页面生效。
+- **查源码与本机联调**：优先使用 `cordis_inspect`，其次直读 `/Users/seefs/.bun/install/global/node_modules/@deepseek-ai/` 对应包（部分包无 `src/`，先看包顶层目录）。本机 `web` profile 通过 `link:` 软链直连本仓并禁用 `hmr`/`client-hmr`：`ClientModuleRegistry` 在启动或插件条目重启时将 `lib/client*.js` 一次读入内存并按 `(mtimeMs, ctimeMs, size)` 哈希以 `immutable` 提供服务，禁用 `client-hmr` 时不会调用 `rebuilt()`；因此改 `cordis.patch.yml`、`package.json`、服务端 `lib/*.js` 或重建浏览器端 `lib/client*.js`（`pnpm run build:clients`）后，都必须重启 `dsh --profile web`（或在插件管理中重开关对应插件触发条目重启）再刷新页面生效。
 
 ## 构建与验证（cwd: `/Users/seefs/work/dsh-plugins`）
 
