@@ -15,6 +15,7 @@ import {
   Modal,
   TextShimmer,
   Tooltip,
+  writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 
 const h = React.createElement
@@ -428,15 +429,26 @@ export default {
       }, [])
       const copy = async event => {
         const trigger = event.currentTarget
-        try {
-          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(result.text)
-          else {
+        let ok = false
+        if (typeof writeClipboard === 'function') {
+          try { ok = (await writeClipboard(result.text)) !== false } catch {}
+        }
+        if (!ok && typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+          try {
+            await navigator.clipboard.writeText(result.text)
+            ok = true
+          } catch {}
+        }
+        if (!ok && copyArea.current && typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+          try {
             copyArea.current.select()
-            if (!document.execCommand('copy')) throw new Error('Copy unavailable')
-            trigger.focus({ preventScroll: true })
-          }
-          if (alive.current) setCopied(true)
-        } catch { if (alive.current) setError(t('copyFailed')) }
+            ok = Boolean(document.execCommand('copy'))
+            trigger?.focus?.({ preventScroll: true })
+          } catch {}
+        }
+        if (!alive.current) return
+        if (ok) { setCopied(true); setError('') }
+        else setError(t('copyFailed'))
       }
       const waiting = phase === 'loading' || phase === 'generating'
       const displayText = phase === 'generating' ? stream : result?.text

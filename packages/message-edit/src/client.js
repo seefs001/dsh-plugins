@@ -9,12 +9,41 @@ window.__ModuleLoader__.load({
       Button,
       Checkbox,
       Tooltip,
+      writeClipboard,
       IconEditOutlineRegular,
       IconCloseOutlineRegular,
       IconCopyOutlineRegular,
       IconCheckOutlineRegular,
     } = prim
     const h = React.createElement
+    async function copyToClipboard(text) {
+      if (typeof writeClipboard === 'function') {
+        try { return (await writeClipboard(text)) !== false } catch {}
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text)
+          return true
+        } catch {}
+      }
+      if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
+      const active = document.activeElement
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.left = '-9999px'
+      try {
+        document.body.appendChild(area)
+        area.select()
+        return Boolean(document.execCommand('copy'))
+      } catch {
+        return false
+      } finally {
+        area.remove()
+        if (typeof HTMLElement !== 'undefined' && active instanceof HTMLElement) active.focus({ preventScroll: true })
+      }
+    }
     const NS = 'messageEdit'
     const EN = {
       edit: 'Edit', editHint: 'Edit this message', title: 'Edit message', cancel: 'Cancel', close: 'Close',
@@ -514,10 +543,11 @@ window.__ModuleLoader__.load({
             return () => clearTimeout(timer)
           }, [copyError])
           const copy = async () => {
-            try {
-              await navigator.clipboard.writeText(content.text)
+            if (await copyToClipboard(content.text)) {
               setCopied(true); setCopyError(false)
-            } catch { setCopyError(true) }
+            } else {
+              setCopyError(true)
+            }
           }
           const date = new Date(data.time)
           const clock = date.toDateString() === new Date().toDateString()

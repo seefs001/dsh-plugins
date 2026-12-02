@@ -4,13 +4,42 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, CodeBlock, DisclosureRow, HoverCard, HoverCardGroup, Menu, StateDot, Tooltip,
+      Button, CodeBlock, DisclosureRow, HoverCard, HoverCardGroup, Menu, StateDot, Tooltip, writeClipboard,
       IconCheckCircleOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular,
       IconCodeOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular,
       IconEyeOffOutlineRegular, IconGoalOutlineRegular, IconLinkOutlineRegular,
       IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconSparkleRegular,
       IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
+
+    async function copyToClipboard(text) {
+      if (typeof writeClipboard === 'function') {
+        try { return (await writeClipboard(text)) !== false } catch {}
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text)
+          return true
+        } catch {}
+      }
+      if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
+      const active = document.activeElement
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.left = '-9999px'
+      try {
+        document.body.appendChild(area)
+        area.select()
+        return Boolean(document.execCommand('copy'))
+      } catch {
+        return false
+      } finally {
+        area.remove()
+        if (typeof HTMLElement !== 'undefined' && active instanceof HTMLElement) active.focus({ preventScroll: true })
+      }
+    }
 
     const NS = 'githubPanel'
     const SECTION_ID = 'github'
@@ -1030,12 +1059,8 @@ window.__ModuleLoader__.load({
         }
 
         async function copyText(text, t) {
-          try {
-            await navigator.clipboard.writeText(text)
-            notify(t('copied'), true)
-          } catch {
-            notify(t('copyFailed'), false)
-          }
+          const ok = await copyToClipboard(text)
+          notify(t(ok ? 'copied' : 'copyFailed'), ok)
         }
 
         function insertReference(inputActions, text, t) {

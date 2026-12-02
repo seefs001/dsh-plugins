@@ -14,6 +14,34 @@ window.__ModuleLoader__.load({
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const memo = typeof React.memo === 'function' ? React.memo : fn => fn
+    async function copyToClipboard(text) {
+      if (typeof writeClipboard === 'function') {
+        try { return (await writeClipboard(text)) !== false } catch {}
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text)
+          return true
+        } catch {}
+      }
+      if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
+      const active = document.activeElement
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.left = '-9999px'
+      try {
+        document.body.appendChild(area)
+        area.select()
+        return Boolean(document.execCommand('copy'))
+      } catch {
+        return false
+      } finally {
+        area.remove()
+        if (typeof HTMLElement !== 'undefined' && active instanceof HTMLElement) active.focus({ preventScroll: true })
+      }
+    }
     const NS = 'task-board-page'
     const PREFS_KEY = 'dsh-task-board.prefs.v3'
     const PREV_PREFS_KEY = 'dsh-task-board.prefs.v2'
@@ -3374,13 +3402,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           : t('tabChat')
 
         const copyIdentifier = async () => {
-          try {
-            if (typeof writeClipboard === 'function') await writeClipboard(identifier)
-            else await navigator.clipboard.writeText(identifier)
-            showToast(tf('copiedId', { id: identifier }))
-          } catch {
-            showToast(t('opFailed'), 'error')
-          }
+          if (await copyToClipboard(identifier)) showToast(tf('copiedId', { id: identifier }))
+          else showToast(t('opFailed'), 'error')
         }
 
         const focusSessionInDrawer = sid => {
@@ -4280,14 +4303,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
           items.push({ id: 'copy-id', label: `${t('copyId')} (${identifier})`, icon: h(IconCopyOutlineRegular, { size: 13 }) })
           handlers.set('copy-id', () => {
             void (async () => {
-              try {
-                if (typeof writeClipboard === 'function') await writeClipboard(identifier)
-                else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) await navigator.clipboard.writeText(identifier)
-                else throw new Error('clipboard unavailable')
-                showToast(tf('copiedId', { id: identifier }))
-              } catch {
-                showToast(t('opFailed'), 'error')
-              }
+              if (await copyToClipboard(identifier)) showToast(tf('copiedId', { id: identifier }))
+              else showToast(t('opFailed'), 'error')
             })()
           })
 

@@ -4,11 +4,40 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, Input, Menu, Modal, PathLabel, StateDot, Tag, Toast,
+      Button, Checkbox, Input, Menu, Modal, PathLabel, StateDot, Tag, Toast, writeClipboard,
       IconChevronDownOutlineRegular, IconCopyOutlineRegular, IconRefreshOutlineRegular,
       IconSearchOutlineRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
+
+    async function copyToClipboard(text) {
+      if (typeof writeClipboard === 'function') {
+        try { return (await writeClipboard(text)) !== false } catch {}
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text)
+          return true
+        } catch {}
+      }
+      if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
+      const active = document.activeElement
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.left = '-9999px'
+      try {
+        document.body.appendChild(area)
+        area.select()
+        return Boolean(document.execCommand('copy'))
+      } catch {
+        return false
+      } finally {
+        area.remove()
+        if (typeof HTMLElement !== 'undefined' && active instanceof HTMLElement) active.focus({ preventScroll: true })
+      }
+    }
 
     const isInvalid = status => status === 'missing' || status === 'not-directory'
     const STATUS_ORDER = { missing: 0, 'not-directory': 1, unavailable: 2, unchecked: 3, directory: 4 }
@@ -301,10 +330,9 @@ window.__ModuleLoader__.load({
         }
 
         const copyPath = async path => {
-          try {
-            await navigator.clipboard.writeText(path)
+          if (await copyToClipboard(path)) {
             setToast({ id: ++toastSeq, text: t('copied'), tone: 'success' })
-          } catch {}
+          }
         }
 
         const sortOptions = [

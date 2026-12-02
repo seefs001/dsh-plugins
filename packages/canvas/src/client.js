@@ -5,6 +5,34 @@ window.__ModuleLoader__.load({
     let primitives = null
     try { primitives = require('@deepseek-ai/dsh-client-ui-primitives') } catch {}
     const h = React.createElement
+    async function copyToClipboard(text) {
+      if (typeof primitives?.writeClipboard === 'function') {
+        try { return (await primitives.writeClipboard(text)) !== false } catch {}
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text)
+          return true
+        } catch {}
+      }
+      if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
+      const active = document.activeElement
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.left = '-9999px'
+      try {
+        document.body.appendChild(area)
+        area.select()
+        return Boolean(document.execCommand('copy'))
+      } catch {
+        return false
+      } finally {
+        area.remove()
+        if (typeof HTMLElement !== 'undefined' && active instanceof HTMLElement) active.focus({ preventScroll: true })
+      }
+    }
     const KEY = 'dsh-canvas'
     const NS = 'canvas'
     const VIEWS = ['preview', 'source', 'history', 'inspect']
@@ -1297,10 +1325,9 @@ window.__ModuleLoader__.load({
                 if (resolved) ctx.sidebarRight.openResource(fileAddress(sessionId, resolved))
               } else if (action.type === 'askInChat' && typeof action.prompt === 'string') {
                 if (inputActions) insertPrompt(action.prompt)
-                else navigator.clipboard?.writeText(action.prompt).then(() => flash(t('actionNotice'))).catch(() => {})
+                else void copyToClipboard(action.prompt).then(ok => { if (ok) flash(t('actionNotice')) })
               } else if (action.type === 'copyText' && typeof action.text === 'string') {
-                await navigator.clipboard?.writeText(action.text)
-                flash(t('actionNotice'))
+                if (await copyToClipboard(action.text)) flash(t('actionNotice'))
               } else if (action.type === 'patchData' && typeof action.uri === 'string') {
                 await op({ action: 'patchData', ...action })
                 flash(t('dataPatched'))

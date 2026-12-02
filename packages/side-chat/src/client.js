@@ -5,6 +5,34 @@ window.__ModuleLoader__.load({
     let prim = {}
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const h = React.createElement
+    async function copyToClipboard(text) {
+      if (typeof prim.writeClipboard === 'function') {
+        try { return (await prim.writeClipboard(text)) !== false } catch {}
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text)
+          return true
+        } catch {}
+      }
+      if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
+      const active = document.activeElement
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.left = '-9999px'
+      try {
+        document.body.appendChild(area)
+        area.select()
+        return Boolean(document.execCommand('copy'))
+      } catch {
+        return false
+      } finally {
+        area.remove()
+        if (typeof HTMLElement !== 'undefined' && active instanceof HTMLElement) active.focus({ preventScroll: true })
+      }
+    }
     const KIND = 'side-chat'
     const BODY = 'dsh-side-chat/conversation'
     const NS = 'sideChat'
@@ -861,11 +889,8 @@ window.__ModuleLoader__.load({
           const latestStat = latestTurn ? formatTurnStat(latestTurn, t) : null
 
           const copyReply = async turn => {
-            if (!turn?.reply || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return
-            try {
-              await navigator.clipboard.writeText(turn.reply)
-              setCopiedId(turn.id)
-            } catch {}
+            if (!turn?.reply) return
+            if (await copyToClipboard(turn.reply)) setCopiedId(turn.id)
           }
 
           const quoteToMainDraft = turn => {

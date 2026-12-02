@@ -17,8 +17,37 @@ window.__ModuleLoader__.load({
       Switch,
       TextShimmer,
       Tooltip,
+      writeClipboard,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
+    async function copyToClipboard(text) {
+      if (typeof writeClipboard === 'function') {
+        try { return (await writeClipboard(text)) !== false } catch {}
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text)
+          return true
+        } catch {}
+      }
+      if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
+      const active = document.activeElement
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.left = '-9999px'
+      try {
+        document.body.appendChild(area)
+        area.select()
+        return Boolean(document.execCommand('copy'))
+      } catch {
+        return false
+      } finally {
+        area.remove()
+        if (typeof HTMLElement !== 'undefined' && active instanceof HTMLElement) active.focus({ preventScroll: true })
+      }
+    }
     const NS = 'image-gen'
     const TURN_DATA_KEY = 'image-gen-created'
     const IMAGE_TOOLS = new Set(['openai_image', 'grok_image'])
@@ -355,8 +384,7 @@ window.__ModuleLoader__.load({
             if (!expanded) toggle()
           }, [autoOpen])
           const copyPath = (path, index) => {
-            const done = navigator.clipboard?.writeText?.(path)
-            if (done) done.then(() => setCopied(index), () => {})
+            void copyToClipboard(path).then(ok => { if (ok) setCopied(index) })
           }
 
           let summary = firstLine(parsed.prompt)

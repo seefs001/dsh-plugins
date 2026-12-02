@@ -4,13 +4,41 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, CodeBlock, Input, JsonBlock, Menu, Modal, PathLabel, SegmentedTabs, StateDot, Switch, Tag, Toast,
+      Button, CodeBlock, Input, JsonBlock, Menu, Modal, PathLabel, SegmentedTabs, StateDot, Switch, Tag, Toast, writeClipboard,
       IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular,
       IconCloseOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular,
       IconPlusOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular,
       IconSearchOutlineRegular, IconSettingsOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
+    async function copyToClipboard(text) {
+      if (typeof writeClipboard === 'function') {
+        try { return (await writeClipboard(text)) !== false } catch {}
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text)
+          return true
+        } catch {}
+      }
+      if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
+      const active = document.activeElement
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.left = '-9999px'
+      try {
+        document.body.appendChild(area)
+        area.select()
+        return Boolean(document.execCommand('copy'))
+      } catch {
+        return false
+      } finally {
+        area.remove()
+        if (typeof HTMLElement !== 'undefined' && active instanceof HTMLElement) active.focus({ preventScroll: true })
+      }
+    }
     const NS = 'paseo-hub-page'
     const PAGE_SIZES = [10, 20, 50]
 
@@ -1783,7 +1811,8 @@ window.__ModuleLoader__.load({
             runOp: async (action, sessionId) => { const failed = await op({ action, sessionId }); if (!failed) showToast('ok', t('done')); return failed },
             confirm: setDialog,
             copy: async text => {
-              try { await navigator.clipboard.writeText(text); showToast('ok', t('copied')) } catch { showToast('error', t('opFailed')) }
+              if (await copyToClipboard(text)) showToast('ok', t('copied'))
+              else showToast('error', t('opFailed'))
             },
             goto: (next, args = null) => { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('paseo-hub:tab', next); setTab(next); setTabArgs(args) },
           }
