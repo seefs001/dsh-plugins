@@ -6,36 +6,19 @@ const MAX_MESSAGE_CHARS = 3_600
 const MAX_TURNS = 24
 
 export const DEFAULT_GENERATE_PROMPT = [
-  'Read the session transcript and artifacts below and produce a concise, decision-ready Memorial brief (奏折) as a single JSON object.',
+  'Read the session transcript and artifacts below and write a clean, human-readable Memorial brief (奏折) in Markdown.',
   '',
-  'Rules:',
-  '1. Lead with the conclusion and concrete user impact in plain, short sentences.',
-  '2. State unverified surfaces and gaps honestly. Never mark something "verified" unless the transcript shows real execution or direct inspection.',
-  '3. Leave summary.decisionPrompt empty and omit decision sections when no human decision is needed.',
-  '4. Use only the four section types: "markdown", "comparison", "evidence-list", "decision". Keep sections focused and avoid filler or decorative KPI counts.',
-  '5. Write in the primary language used by the user in the session.',
-  '6. Output ONLY valid JSON matching the schema below, with no extra commentary outside the JSON.',
+  'Style and structure:',
+  '1. Start with a single `# Title` line, then lead immediately with a 1-2 sentence blockquote conclusion and concrete impact.',
+  '2. Write clear, scannable Markdown using headings, short paragraphs, bullet points, and Markdown tables. Avoid boilerplate and fluff.',
+  '3. Include visual charts inline whenever architecture, flow, comparison, or metrics are clearer visually:',
+  '   - Use ```chart blocks with JSON `{ "type": "hbar"|"bar"|"line"|"donut", "title": "...", "unit": "ms", "items": [{"label": "...", "value": 18}] }` for metrics or comparisons.',
+  '   - Use ```mermaid blocks (`flowchart LR` or `flowchart TD`) for flows and architecture.',
+  '   - Use ```svg blocks only when a custom diagram is genuinely clearer.',
+  '4. End with a short "Verification & Gaps" section honestly distinguishing what was verified vs unverified. Never fabricate numbers or test passes.',
+  '5. Only include a "Decision Needed" section if the user genuinely needs to pick an option.',
+  '6. Match the user’s primary language in the session. Output clean Markdown directly (no outer wrapper commentary).',
 ].join('\n')
-
-const OUTPUT_SCHEMA_GUIDE = `JSON Schema:
-{
-  "title": "Short title",
-  "summary": {
-    "conclusion": "1-2 sentences main conclusion",
-    "impact": "Concrete user impact and scope boundaries",
-    "unverified": "What was not tested or remains unknown",
-    "decisionPrompt": "Single decision needed from the user, or empty string if none"
-  },
-  "sections": [
-    { "id": "sec-1", "type": "markdown", "title": "Section title", "body": "Concise markdown" },
-    { "id": "sec-2", "type": "comparison", "title": "Options", "dimensions": ["Dim A", "Dim B"], "candidates": [{ "id": "c1", "title": "Option 1", "cells": ["Val A", "Unverified"] }] },
-    { "id": "sec-3", "type": "evidence-list", "title": "Evidence", "evidenceIds": ["ev-1"] },
-    { "id": "sec-4", "type": "decision", "title": "Decision", "prompt": "Pick one", "multiSelect": false, "options": [{ "id": "o1", "title": "Choice A", "description": "Tradeoff", "recommended": true }] }
-  ],
-  "evidence": [
-    { "id": "ev-1", "claim": "Specific claim", "status": "verified|observed|reported|unverified|inconclusive|stale", "detail": "Command, file path, or gap note", "scope": "What this covers" }
-  ]
-}`
 
 function extractTextBlocks(content) {
   if (typeof content === 'string') return content.trim()
@@ -91,25 +74,35 @@ export function extractSessionContext(events) {
 }
 
 export function parseGeneratedMemorial(rawText) {
-  const text = String(rawText ?? '').trim()
+  const text = String(rawText ?? '').replace(/\r\n?/g, '\n').trim()
   if (!text) throw new Error('Model returned empty output')
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)
-  const candidate = fenced ? fenced[1].trim() : text
-  const firstBrace = candidate.indexOf('{')
-  const lastBrace = candidate.lastIndexOf('}')
-  if (firstBrace < 0 || lastBrace <= firstBrace) {
-    throw new Error('Model output did not contain a JSON object')
+
+  const unwrapped = /^```(?:markdown|md)\s*\n([\s\S]*?)\n```\s*$/i.exec(text)?.[1]?.trim() || text
+
+  if (unwrapped.startsWith('{') && unwrapped.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(unwrapped)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed
+      }
+    } catch {}
   }
-  let parsed
-  try {
-    parsed = JSON.parse(candidate.slice(firstBrace, lastBrace + 1))
-  } catch (error) {
-    throw new Error(`Invalid JSON returned by model: ${error.message}`, { cause: error })
+
+  let title = ''
+  let body = unwrapped
+  const firstHeading = /^#\s+(.+?)\s*(?:\n+|$)/.exec(unwrapped)
+  if (firstHeading) {
+    title = firstHeading[1].replace(/\*\*/g, '').trim()
+    body = unwrapped.slice(firstHeading[0].length).trim() || unwrapped
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Model output must be a JSON object')
+
+  return {
+    title,
+    body,
+    summary: {},
+    sections: [],
+    evidence: [],
   }
-  return parsed
 }
 
 export async function generateMemorialFromSession(ctx, { sessionId, existingMemorial, settings, override, signal }) {
@@ -136,21 +129,21 @@ export async function generateMemorialFromSession(ctx, { sessionId, existingMemo
   const reqEffort = typeof override?.reasoningEffort === 'string' ? override.reasoningEffort.trim() : ''
 
   let route = null
-  if (reqProvider && reqModel) {
+  if (reqProvider && reqModel && !reqProvider.startsWith('acp-')) {
     route = { provider: reqProvider, model: reqModel, ...(reqEffort ? { reasoningEffort: reqEffort } : {}) }
-  } else if (settings?.provider && settings?.model) {
+  } else if (settings?.provider && settings?.model && !settings.provider.startsWith('acp-')) {
     route = {
       provider: settings.provider,
       model: settings.model,
       ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
     }
-  } else if (lastRoute) {
+  } else if (lastRoute && !lastRoute.provider.startsWith('acp-')) {
     route = lastRoute
   }
 
   if (!route) {
     const catalog = await ctx.sessionController.modelCatalog?.()
-    const firstGroup = catalog?.groups?.find(g => Array.isArray(g.models) && g.models.length > 0)
+    const firstGroup = catalog?.groups?.find(g => typeof g?.id === 'string' && !g.id.startsWith('acp-') && Array.isArray(g.models) && g.models.length > 0)
     if (firstGroup) {
       route = { provider: firstGroup.id, model: firstGroup.models[0].id }
     }
@@ -174,12 +167,10 @@ export async function generateMemorialFromSession(ctx, { sessionId, existingMemo
   const promptParts = [
     instructions,
     '',
-    OUTPUT_SCHEMA_GUIDE,
-    '',
     `Session title: ${collected.sessionTitle || sessionId}`,
     ...(collected.cwd ? [`Workspace: ${collected.cwd}`] : []),
     ...(artifactLines.length > 0 ? ['', 'Existing session artifacts:', ...artifactLines] : []),
-    ...(prevRev?.summary?.conclusion ? ['', `Previous memorial v${prevRev.version} conclusion: ${prevRev.summary.conclusion}`] : []),
+    ...(prevRev?.summary?.conclusion ? ['', `Previous memorial v${prevRev.version} summary: ${prevRev.summary.conclusion}`] : []),
     '',
     'Session transcript (most recent turns):',
     transcript || '(No text messages)',

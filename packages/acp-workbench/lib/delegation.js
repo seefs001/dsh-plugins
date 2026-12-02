@@ -409,6 +409,11 @@ export class DelegationHub {
       } else {
         lines.push(`- Additional DSH MCP servers mounted for this session: ${list}${more}.`)
       }
+      if (forwarded.includes('memorial')) {
+        lines.push(resolvedAdapter?.compactMcpBridge
+          ? '- Memorial briefs: when delivering a memorial or handling `<memorial-feedback>`, call `dsh_mcp` `call_tool` with `server: "memorial"`, `tool: "memorial_submit"` or `"memorial_read"`.'
+          : '- Memorial briefs: when delivering a memorial or handling `<memorial-feedback>`, call `memorial_submit` or `memorial_read` on the `memorial` MCP server.')
+      }
     }
     return lines.join('\n')
   }

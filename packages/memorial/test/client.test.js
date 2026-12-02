@@ -18,6 +18,7 @@ const primitives = {
   Modal: ({ open, title, children, footer, ...props }) => (open ? { type: 'Modal', props, children: [title, children, footer] } : null),
   PathLabel: ({ path, ...props }) => ({ type: 'PathLabel', props, children: [path] }),
   QuotePreview: ({ text, ...props }) => ({ type: 'QuotePreview', props, children: [text] }),
+  ReferenceChip: ({ label, detail, ...props }) => ({ type: 'ReferenceChip', props, children: [label, detail] }),
   SegmentedTabs: ({ items = [], ...props }) => ({ type: 'SegmentedTabs', props, children: items.map(i => i.label) }),
   StateDot: props => ({ type: 'StateDot', props, children: [] }),
   Tag: ({ children, ...props }) => ({ type: 'Tag', props, children: [children] }),
@@ -30,25 +31,24 @@ const primitives = {
   IconChevronDownOutlineRegular: noop,
   IconChevronLeftOutlineRegular: noop,
   IconCloseOutlineRegular: noop,
-  IconCopyOutlineRegular: noop,
+  IconCodeOutlineRegular: noop,
   IconEditOutlineRegular: noop,
+  IconEllipsisOutlineRegular: noop,
+  IconEyeOffOutlineRegular: noop,
+  IconEyeOutlineRegular: noop,
   IconFilesDiffOutlineRegular: noop,
-  IconInfoOutlineRegular: noop,
   IconInspectOutlineRegular: noop,
-  IconLayersOutlineRegular: noop,
-  IconListPenOutlineRegular: noop,
   IconNewChatOutlineRegular: noop,
   IconPaperPlaneOutlineRegular: noop,
   IconPaperclipOutlineRegular: noop,
+  IconPinOutlineRegular: noop,
   IconPlanOutlineRegular: noop,
-  IconPlusOutlineRegular: noop,
   IconQuestionOutlineRegular: noop,
   IconRefreshOutlineRegular: noop,
   IconRightUpOutlineRegular: noop,
   IconSearchOutlineRegular: noop,
   IconSparkleRegular: noop,
   IconTrashOutlineRegular: noop,
-  IconWarningTriangleOutlineRegular: noop,
 }
 
 function collectText(node, out = []) {
@@ -139,6 +139,17 @@ function samplePayload() {
               version: 2,
               capturedAt: 1_700_000_060_000,
               author: 'agent',
+              body: [
+                '## Summary',
+                '',
+                'Recommend rotating refresh tokens with 15m access TTL.',
+                '',
+                'Cross-tab race under offline resume is not tested yet.',
+                '',
+                '```chart',
+                '{"type":"hbar","title":"Auth Latency","unit":"ms","items":[{"label":"Rotating","value":12},{"label":"Sliding","value":9}]}',
+                '```',
+              ].join('\n'),
               summary: {
                 conclusion: 'Recommend rotating refresh tokens with 15m access TTL.',
                 impact: 'Affects web login and CLI token exchange.',
@@ -189,6 +200,7 @@ function samplePayload() {
               targetId: 'sec:sec-md',
               targetLabel: 'Architecture Notes',
               quote: 'serialize per browser tab',
+              shape: { kind: 'rect', color: 'vermilion', x: 0.1, y: 120, w: 0.45, h: 44 },
               intent: 'question',
               note: 'How do two tabs coordinate lock release?',
               state: 'draft',
@@ -288,6 +300,8 @@ function setupClient({ fetchImpl, preExistingCommands = [], withSideChat = false
   const openedResources = []
   const openedTabs = []
   const openedSessions = []
+  const activatedViews = []
+  const userTextRules = []
   const fetchCalls = []
 
   const locale = {
@@ -336,6 +350,17 @@ function setupClient({ fetchImpl, preExistingCommands = [], withSideChat = false
   const services = {
     fetch: fetchImpl ?? defaultFetch,
     uiWorkspace: { openSession: id => openedSessions.push(id) },
+    uiConversation: {
+      userText: {
+        register: rule => {
+          userTextRules.push(rule)
+          return () => {}
+        },
+      },
+      binding: id => ({
+        activate: view => activatedViews.push({ id, view }),
+      }),
+    },
     sidebarRightTabs: { get: kind => (withSideChat && kind === 'side-chat' ? { id: 'side-chat', kind: 'side-chat' } : undefined) },
   }
 
@@ -346,7 +371,7 @@ function setupClient({ fetchImpl, preExistingCommands = [], withSideChat = false
     get: name => services[name] ?? null,
     effect: (fn, label) => (label === 'memorial: cleanup' ? undefined : fn()),
     inject: (_deps, cb) => {
-      cb({ ...ctx, commandUi })
+      cb({ ...ctx, commandUi, uiConversation: services.uiConversation })
     },
     slots: {
       inject: (_name, fn) => {
@@ -371,13 +396,15 @@ function setupClient({ fetchImpl, preExistingCommands = [], withSideChat = false
     openedResources,
     openedTabs,
     openedSessions,
+    activatedViews,
+    userTextRules,
     fetchCalls,
     setLocale: lang => { active = lang },
   }
 }
 
-test('memorial client registers aligned en/zh dicts, sidebar, conversation.view, toolviews, and /memorial command', () => {
-  const { id, dicts, slots, commands, selectedPanels, setLocale } = setupClient()
+test('memorial client registers aligned en/zh dicts, sidebar, conversation.view, toolviews, clickable chat chip, and /memorial command', () => {
+  const { id, dicts, slots, commands, selectedPanels, openedSessions, activatedViews, userTextRules, setLocale } = setupClient()
   assert.equal(id, 'dsh-memorial')
 
   const baseDict = dicts.get('memorial')
@@ -444,6 +471,25 @@ test('memorial client registers aligned en/zh dicts, sidebar, conversation.view,
   assert.equal(typeof cmd.icon, 'function')
   cmd.ui.run({ sessionId: 'sess-1' })
   assert.deepEqual(selectedPanels, ['memorial'])
+
+  assert.equal(userTextRules.length, 1)
+  const parsedChip = userTextRules[0].match('[[memorial:mem_1@v2#Z1|Token Refresh Strategy]] ok', 0)
+  assert.ok(parsedChip)
+  assert.equal(parsedChip.data.memorialId, 'mem_1')
+  assert.equal(parsedChip.data.version, 2)
+  assert.deepEqual(Array.from(parsedChip.data.focusIds), ['Z1'])
+  assert.equal(parsedChip.data.title, 'Token Refresh Strategy')
+
+  const chipSlot = slots.get('conversation.user.text.node:memorial')
+  assert.ok(chipSlot)
+  const chipEl = chipSlot.component({ node: parsedChip, sessionId: 'sess-1', interactive: true })
+  assert.match(collectText(chipEl).join(' '), /Token Refresh Strategy/)
+  const refChip = findNode(chipEl, node => node.type === 'ReferenceChip')
+  assert.ok(refChip)
+  assert.equal(typeof refChip.props.onActivate, 'function')
+  refChip.props.onActivate()
+  assert.deepEqual(openedSessions, ['sess-1'])
+  assert.deepEqual(activatedViews, [{ id: 'sess-1', view: 'memorial' }])
 })
 
 test('memorial /memorial command falls back to memorial-inbox when name is taken', () => {
@@ -483,15 +529,15 @@ test('main inbox, sidebar badge, and conversation.view render hydrated memorials
   assert.match(inboxText, /Token Refresh Strategy/)
   assert.match(inboxText, /Recommend rotating refresh tokens/)
   assert.match(inboxText, /Cross-tab race under offline resume/)
-  assert.match(inboxText, /Strategy Comparison/)
-  assert.match(inboxText, /Verification Evidence/)
+  assert.match(inboxText, /Auth Latency/)
   assert.match(inboxText, /Select Refresh Mode/)
   assert.match(inboxText, /Rotating Tokens/)
-  assert.match(inboxText, /How do two tabs coordinate lock release/)
   assert.match(inboxText, /Mark Reviewed/)
-  assert.match(inboxText, /Send Back for Revision/)
-  assert.match(inboxText, /Ask Only \(Read-Only\)/)
-  assert.match(inboxText, /Ask in Side Chat/)
+  assert.match(inboxText, /Update/)
+  assert.match(inboxText, /Send Revision/)
+  assert.match(inboxText, /Ask Only/)
+  const sideChatBtn = findNode(inboxTree, node => node.type === 'button' && node.props?.['aria-label'] === 'Side Chat')
+  assert.ok(sideChatBtn)
 
   const convViewEntry = slots.get('conversation.view:memorial')
   const populatedConv = convViewEntry.component({ sessionId: 'sess-1' })
@@ -500,9 +546,9 @@ test('main inbox, sidebar badge, and conversation.view render hydrated memorials
   const emptyConv = convViewEntry.component({ sessionId: 'sess-empty' })
   const emptyText = collectText(emptyConv).join(' ')
   assert.match(emptyText, /No Memorial for This Session Yet/)
-  assert.match(emptyText, /Generate with Model/)
-  assert.match(emptyText, /Collect Session Artifacts/)
-  const collectBtn = findNode(emptyConv, node => node.type === 'button' && collectText(node).join(' ').includes('Collect Session Artifacts'))
+  assert.match(emptyText, /Generate Memorial/)
+  assert.match(emptyText, /Collect Artifacts/)
+  const collectBtn = findNode(emptyConv, node => node.type === 'button' && collectText(node).join(' ').includes('Collect Artifacts'))
   assert.ok(collectBtn)
 
   const settingsEntry = slots.get('settings.section:memorial')

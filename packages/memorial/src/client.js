@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, DisclosureRow, TextShimmer, Tooltip,
+      Button, DisclosureRow, ReferenceChip, TextShimmer, Tooltip,
       IconEditOutlineRegular, IconInspectOutlineRegular, IconRightUpOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -18,6 +18,8 @@ window.__ModuleLoader__.load({
     const DISPATCH_URL = '/memorial/dispatch'
     const SETTINGS_URL = '/memorial/settings'
     const GENERATE_URL = '/memorial/generate'
+
+    const MEMORIAL_REF_RE = /\[\[memorial:([A-Za-z0-9_-]+)@v(\d+)(?:#([A-Za-z0-9_,.-]+))?\|([^\]\r\n]+?)\]\]/gu
 
     const EN = {
       panel: 'Memorials',
@@ -39,6 +41,8 @@ window.__ModuleLoader__.load({
       tvOpen: 'Open Memorial',
       tvVersion: 'v{v}',
       tvCount: '{n} memorials',
+      chipPrefix: 'Memorial',
+      chipTip: 'Click to jump back to this memorial',
     }
 
     const ZH = {
@@ -61,11 +65,34 @@ window.__ModuleLoader__.load({
       tvOpen: '打开奏折',
       tvVersion: 'v{v}',
       tvCount: '{n} 份奏折',
+      chipPrefix: '奏折',
+      chipTip: '点击跳回对应奏折与朱批位置',
     }
 
     const errMsg = err => (err && typeof err === 'object' && 'message' in err ? String(err.message) : String(err || 'Error'))
     const tf = (tr, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), tr(key))
     const shallowEq = (a, b) => Object.is(a, b) || (Boolean(a && b) && typeof a === 'object' && typeof b === 'object' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.is(a[k], b[k])))
+
+    const memorialSentRule = {
+      id: 'memorial',
+      order: 25,
+      match(text, index) {
+        MEMORIAL_REF_RE.lastIndex = index
+        const m = MEMORIAL_REF_RE.exec(text)
+        if (!m) return undefined
+        return {
+          id: 'memorial',
+          start: m.index,
+          end: m.index + m[0].length,
+          data: {
+            memorialId: m[1],
+            version: Number(m[2]) || 1,
+            focusIds: m[3] ? m[3].split(',').filter(Boolean) : [],
+            title: m[4],
+          },
+        }
+      },
+    }
 
     function IconMemorial({ size = 16, className }) {
       return h('svg', {
@@ -113,11 +140,15 @@ window.__ModuleLoader__.load({
         state: { version: 1, rev: 0, memorials: [] },
         runtime: {},
         selectedMemorialId: null,
+        focusTarget: null,
+        generating: {},
       }
       const listeners = new Set()
+      const genControllers = new Map()
       let channel = null
       let lastWakeAt = 0
       let reqSeq = 0
+      let focusSeq = 0
       let inFlight = null
       let inFlightKey = ''
       let refreshTimer = null
@@ -271,17 +302,50 @@ window.__ModuleLoader__.load({
         return json
       }
 
+      function setGenerating(key, value) {
+        const next = { ...snap.generating }
+        if (value) next[key] = value
+        else delete next[key]
+        emit({ ...snap, generating: next })
+      }
+
+      function cancelGenerate(sessionId) {
+        const ctrl = genControllers.get(sessionId)
+        if (ctrl) {
+          ctrl.abort()
+          genControllers.delete(sessionId)
+        }
+        setGenerating(sessionId, null)
+      }
+
       async function generate(payload) {
-        const json = await requestJson(GENERATE_URL, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(payload ?? {}),
-        })
-        reqSeq += 1
-        applyJson(json)
-        if (json?.memorial?.id) selectMemorial(json.memorial.id)
-        broadcast(snap.rev)
-        return json
+        const sid = String(payload?.sessionId || '')
+        if (!sid) throw new Error('sessionId is required')
+        const prevCtrl = genControllers.get(sid)
+        if (prevCtrl) prevCtrl.abort()
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null
+        if (ctrl) genControllers.set(sid, ctrl)
+        setGenerating(sid, { startedAt: Date.now(), error: null })
+        try {
+          const json = await requestJson(GENERATE_URL, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload ?? {}),
+            ...(ctrl ? { signal: ctrl.signal } : {}),
+          })
+          reqSeq += 1
+          applyJson(json)
+          if (json?.memorial?.id) selectMemorial(json.memorial.id)
+          broadcast(snap.rev)
+          setGenerating(sid, null)
+          return json
+        } catch (err) {
+          const aborted = err?.name === 'AbortError'
+          setGenerating(sid, aborted ? null : { startedAt: 0, error: errMsg(err) })
+          throw err
+        } finally {
+          if (ctrl && genControllers.get(sid) === ctrl) genControllers.delete(sid)
+        }
       }
 
       function selectMemorial(id) {
@@ -289,19 +353,52 @@ window.__ModuleLoader__.load({
         if (snap.selectedMemorialId !== nextId) emit({ ...snap, selectedMemorialId: nextId })
       }
 
-      function openPanel(memorialId) {
-        if (memorialId) selectMemorial(memorialId)
+      function setFocusTarget(target) {
+        focusSeq += 1
+        emit({
+          ...snap,
+          ...(target?.memorialId ? { selectedMemorialId: target.memorialId } : {}),
+          focusTarget: target ? { ...target, seq: focusSeq } : null,
+        })
+      }
+
+      function openPanel(memorialId, target = null) {
+        if (target) setFocusTarget({ ...target, memorialId: memorialId || target.memorialId })
+        else if (memorialId) selectMemorial(memorialId)
         ctx.layout?.selectPanel?.(PANEL_ID)
         void refresh({ force: true })
       }
 
-      function openSession(sessionId) {
+      function openSession(sessionId, view = 'chat') {
         if (!sessionId) return
         const uiWorkspace = ctx.get?.('uiWorkspace')
         const sessions = ctx.get?.('sessions')
         if (typeof uiWorkspace?.openSession === 'function') uiWorkspace.openSession(sessionId)
         else if (typeof sessions?.open === 'function') sessions.open(sessionId)
         ctx.layout?.selectPanel?.('conversation')
+        if (view) {
+          try { ctx.get?.('uiConversation')?.binding?.(sessionId)?.activate?.(view) } catch {}
+        }
+      }
+
+      function jumpToMemorial({ memorialId, version, focusIds = [], sessionId = '' }) {
+        setFocusTarget({ memorialId, version, focusIds })
+        const existing = (snap.state?.memorials ?? []).find(m => m.id === memorialId)
+        const targetSid = sessionId || existing?.sessionId || ''
+        if (targetSid && ctx.get?.('uiConversation')?.binding) {
+          try {
+            const uiWorkspace = ctx.get?.('uiWorkspace')
+            if (typeof uiWorkspace?.openSession === 'function') uiWorkspace.openSession(targetSid)
+            const binding = ctx.get('uiConversation').binding(targetSid)
+            if (typeof binding?.activate === 'function') {
+              binding.activate(VIEW_ID)
+              ctx.layout?.selectPanel?.('conversation')
+              void refresh({ force: true, sessionId: targetSid })
+              return
+            }
+          } catch {}
+        }
+        openPanel(memorialId, { memorialId, version, focusIds })
       }
 
       const onWake = () => {
@@ -342,11 +439,16 @@ window.__ModuleLoader__.load({
         getSettings,
         saveSettings,
         generate,
+        cancelGenerate,
         selectMemorial,
+        setFocusTarget,
         openPanel,
         openSession,
+        jumpToMemorial,
         dispose() {
           disposed = true
+          for (const ctrl of genControllers.values()) ctrl.abort()
+          genControllers.clear()
           if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null }
           if (channel) { try { channel.close() } catch {} channel = null }
           if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
@@ -461,6 +563,48 @@ window.__ModuleLoader__.load({
           return wrapTip(tipText, badge, 'right')
         }
 
+        function SentMemorialChip({ node, interactive, sessionId }) {
+          const data = node?.data ?? {}
+          const focusSuffix = Array.isArray(data.focusIds) && data.focusIds.length > 0
+            ? ` · ${data.focusIds.slice(0, 3).join(', ')}`
+            : ''
+          const label = `${t('chipPrefix')} · ${data.title || data.memorialId} v${data.version || 1}${focusSuffix}`
+          const activate = () => store.jumpToMemorial({
+            memorialId: data.memorialId,
+            version: data.version || 1,
+            focusIds: data.focusIds ?? [],
+            sessionId: sessionId || '',
+          })
+          if (ReferenceChip) {
+            return h('span', { className: 'mmc-ref-wrap' },
+              h(ReferenceChip, {
+                label,
+                title: t('chipTip'),
+                onActivate: interactive === false ? undefined : activate,
+              }))
+          }
+          return h('button', {
+            type: 'button',
+            className: 'mmc-ref-btn',
+            title: t('chipTip'),
+            onClick: activate,
+          }, h(IconMemorial, { size: 12 }), label)
+        }
+
+        ctx.inject?.(['uiConversation'], convCtx => {
+          if (typeof convCtx.uiConversation?.userText?.register === 'function') {
+            convCtx.effect(() => convCtx.uiConversation.userText.register(memorialSentRule), 'memorial: userText rule')
+          }
+        })
+
+        ctx.slots.inject('conversation.user.text.node', () => ctx.slots.register({
+          name: 'conversation.user.text.node',
+          key: 'memorial',
+          priority: 100,
+          locale: NS,
+          inject: sessionId => ({ sessionId }),
+        }, SentMemorialChip))
+
         function MemorialToolRow({ toolName, phase, block, inspect, sessionId, useDisclosure, t: stT }) {
           const tr = stT ?? t
           const { expanded, toggle } = useDisclosure()
@@ -476,7 +620,7 @@ window.__ModuleLoader__.load({
             : ''
           let payload = null
           if (text) { try { payload = JSON.parse(text) } catch {} }
-          const isSubmit = toolName === 'memorial_submit'
+          const isSubmit = toolName === 'memorial_submit' || toolName === 'mcp__memorial__memorial_submit'
           const st = phase === 'preparing' ? 'preparing'
             : !settled ? 'running'
               : block.error?.code === 'interrupted' ? 'stopped'
@@ -539,7 +683,7 @@ window.__ModuleLoader__.load({
                   size: 'sm',
                   variant: 'outline',
                   icon: h(IconRightUpOutlineRegular, { size: 13 }),
-                  onClick: () => store.openPanel(memorialId),
+                  onClick: () => store.jumpToMemorial({ memorialId, version: payload?.version, sessionId: sessionId ?? '' }),
                 }, tr('tvOpen'))) : null,
               h('div', { className: 'mmc-io' },
                 inText ? h('div', { className: 'mmc-is' }, h('span', { className: 'mmc-il' }, tr('tvIn')), h('span', { className: 'mmc-t' }, inText)) : null,
@@ -573,7 +717,7 @@ window.__ModuleLoader__.load({
           }, 'memorial: /memorial')
         })
 
-        for (const key of ['memorial_submit', 'memorial_read']) {
+        for (const key of ['memorial_submit', 'memorial_read', 'mcp__memorial__memorial_submit', 'mcp__memorial__memorial_read']) {
           ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
             name: 'tool.call.toolview',
             key,
@@ -624,7 +768,7 @@ window.__ModuleLoader__.load({
           id: PANEL_ID,
         }, ({ size = 16 }) => h(IconMemorial, { size })))
       },
-      _internal: { createMemorialStore, countPendingBreakdown, IconMemorial },
+      _internal: { createMemorialStore, countPendingBreakdown, IconMemorial, memorialSentRule },
     }
   },
   meta: () => ({
@@ -635,6 +779,8 @@ window.__ModuleLoader__.load({
 .mmc-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .mmc-loading{padding:24px;font-size:13px;color:var(--dsw-alias-label-secondary)}
 .mmc-loading[data-error]{color:var(--dsw-alias-state-error-primary)}
+.mmc-ref-wrap{display:inline-flex;vertical-align:middle}
+.mmc-ref-btn{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer}
 .mmc-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
 .mmc-sum{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .mmc-sum.is-e,.mmc-t[data-error]{color:var(--dsw-alias-state-error-primary)}
@@ -652,8 +798,8 @@ window.__ModuleLoader__.load({
 .mmc-ins{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;opacity:0;transition:opacity 120ms,background-color 120ms,color 120ms}
 [data-inspect-scope]:is(:hover,:focus-within) .mmc-ins,.mmc-ins:focus-visible{opacity:1}
 @media (pointer:coarse){.mmc-ins{opacity:1}}
-@media (hover:hover){.mmc-ins:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-.mmc-ins:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+@media (hover:hover){.mmc-ins:hover,.mmc-ref-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+.mmc-ins:focus-visible,.mmc-ref-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .mmc-bd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-weight:600;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
 .mmc-bd[data-tone=decision]{background:var(--dsw-alias-state-error-tertiary,var(--dsw-alias-state-warn-tertiary));color:var(--dsw-alias-state-error-primary)}
 .mmc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}

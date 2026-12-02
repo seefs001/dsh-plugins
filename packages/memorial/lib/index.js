@@ -477,11 +477,12 @@ export function apply(ctx) {
         try {
           const state = await readState()
           const catalog = await ctx.sessionController.modelCatalog?.().catch(() => ({ groups: [], failures: [] }))
+          const groups = (catalog?.groups ?? []).filter(g => typeof g?.id === 'string' && !g.id.startsWith('acp-'))
           sendJson(res, 200, {
             ok: true,
             settings: state.settings,
             defaultPrompt: DEFAULT_GENERATE_PROMPT,
-            groups: catalog?.groups ?? [],
+            groups,
             failures: catalog?.failures ?? [],
           })
         } catch (error) {
@@ -502,6 +503,9 @@ export function apply(ctx) {
           throw new OpError('Select both a provider and a model, or clear both to follow the session')
         }
         if (provider) {
+          if (provider.startsWith('acp-')) {
+            throw new OpError('ACP execution engines cannot be used as background Memorial generators; choose a standard LLM model')
+          }
           const catalog = await ctx.sessionController.modelCatalog?.()
           const selected = catalog?.groups?.find(g => g.id === provider)?.models?.find(m => m.id === model)
           if (!selected) {
@@ -538,8 +542,8 @@ export function apply(ctx) {
         return sendJson(res, 400, { ok: false, code: 'invalid_session', message: 'sessionId is required' })
       }
       const controller = new AbortController()
-      const abort = () => controller.abort()
-      req.on?.('close', abort)
+      const abort = () => { if (!res.writableEnded) controller.abort() }
+      res.on?.('close', abort)
       try {
         const currentState = await readState()
         const existing = body.memorialId
@@ -558,6 +562,17 @@ export function apply(ctx) {
           signal: controller.signal,
         })
         const parsed = generated.parsed
+        const rawSummary = parsed.summary && typeof parsed.summary === 'object' ? parsed.summary : {}
+        const parsedBody = typeof parsed.body === 'string' && parsed.body.trim()
+          ? parsed.body.trim()
+          : (typeof parsed.markdown === 'string' && parsed.markdown.trim() ? parsed.markdown.trim() : '')
+        const fallbackConclusion = parsed.title || generated.collected.fallbackConclusion || 'Generated memorial summary.'
+        const summary = {
+          ...rawSummary,
+          conclusion: typeof rawSummary.conclusion === 'string' && rawSummary.conclusion.trim()
+            ? rawSummary.conclusion
+            : (parsedBody ? '' : fallbackConclusion),
+        }
         const mergedAttachments = [
           ...(Array.isArray(parsed.attachments) ? parsed.attachments : []),
           ...generated.collected.attachments,
@@ -570,7 +585,8 @@ export function apply(ctx) {
           workspacePath: generated.collected.cwd || undefined,
           title: parsed.title || existing?.title || generated.collected.sessionTitle || 'Session Memorial',
           author: 'agent',
-          summary: parsed.summary ?? { conclusion: 'Generated memorial summary.' },
+          body: parsedBody,
+          summary,
           sections: Array.isArray(parsed.sections) ? parsed.sections : [],
           evidence: Array.isArray(parsed.evidence) ? parsed.evidence : [],
           attachments: mergedAttachments,
@@ -592,7 +608,7 @@ export function apply(ctx) {
       } catch (error) {
         sendOpError(res, error, 'generate_failed')
       } finally {
-        req.off?.('close', abort)
+        res.off?.('close', abort)
       }
     },
   }), `memorial: POST ${GENERATE_PATH}`)
@@ -613,17 +629,6 @@ export function apply(ctx) {
         if (!validSessionId(memorial.sessionId)) {
           throw new OpError('Memorial is not linked to a session', 'missing_session', 400)
         }
-        const runtimeSnap = runtime.snapshotFor([memorial.sessionId])
-        const liveState = runtimeSnap[memorial.sessionId]?.state ?? 'idle'
-        if ((liveState === 'running' || liveState === 'needs_attention') && body.force !== true) {
-          return sendJson(res, 409, {
-            ok: false,
-            code: 'session_busy',
-            message: 'Target session is currently active or waiting for input',
-            runtime: runtimeSnap,
-          })
-        }
-
         const draftItems = memorial.annotations.filter(a => a.state === 'draft' && a.enabled)
         const formatted = formatFeedbackBlock(memorial, draftItems, {
           mode,
@@ -634,7 +639,10 @@ export function apply(ctx) {
           throw new OpError('Add at least one annotation, decision pick, or follow-up note first')
         }
 
-        const promptText = buildDispatchPrompt(memorial, mode, body.extraNote, draftItems.length)
+        const promptText = buildDispatchPrompt(memorial, mode, body.extraNote, draftItems.length, {
+          observedVersion: formatted.observedVersion,
+          shortIds: formatted.shortIds,
+        })
         pendingDispatches.set(memorial.sessionId, { memorialId: memorial.id, formatted })
         try {
           await ctx.sessionController.prompt({
@@ -684,27 +692,38 @@ export function apply(ctx) {
   ctx.inject(['tools'], toolCtx => {
     toolCtx.effect(() => toolCtx.tools.register({
       name: SUBMIT_TOOL,
-      description: 'Submit or update a structured Memorial brief (奏折) for the current session so the user can review conclusions, specs, comparisons, evidence gaps, and decisions without reading chat history.',
+      description: 'Submit or update a Markdown-first Memorial brief (奏折) with inline charts (```chart, ```mermaid, ```svg) for the current session so the user can review, draw freehand annotations, and reply without reading chat history.',
       parameters: {
         type: 'object',
         properties: {
           memorialId: { type: 'string', description: 'Optional existing memorial id to publish a new version for (defaults to current session memorial).' },
           title: { type: 'string', description: 'Short clear title for the memorial brief.' },
+          body: { type: 'string', description: 'Main Markdown document (lead with conclusion, mix in ```chart / ```mermaid / ```svg blocks where useful, end with honest verification gaps).' },
+          conclusion: { type: 'string', description: 'Optional one-line summary for the inbox sidebar (auto-derived from body when omitted).' },
+          decision: {
+            type: 'object',
+            description: 'Optional lightweight decision bar when the user must choose an option.',
+            properties: {
+              title: { type: 'string' },
+              prompt: { type: 'string' },
+              multiSelect: { type: 'boolean' },
+              options: { type: 'array', items: { type: 'object' } },
+            },
+          },
           summary: {
             type: 'object',
-            description: 'First-screen four-question summary.',
+            description: 'Optional legacy structured summary.',
             properties: {
-              conclusion: { type: 'string', description: 'One-to-two sentence main conclusion.' },
-              impact: { type: 'string', description: 'Concrete user impact and scope boundaries.' },
-              unverified: { type: 'string', description: 'Explicit list of unverified surfaces or open gaps.' },
-              decisionPrompt: { type: 'string', description: 'What the user needs to decide (leave empty if no decision is needed).' },
+              conclusion: { type: 'string' },
+              impact: { type: 'string' },
+              unverified: { type: 'string' },
+              decisionPrompt: { type: 'string' },
             },
-            required: ['conclusion'],
             additionalProperties: false,
           },
           sections: {
             type: 'array',
-            description: 'Structured blocks: markdown, comparison, evidence-list, or decision.',
+            description: 'Optional legacy structured blocks.',
             items: {
               type: 'object',
               properties: {
@@ -724,7 +743,7 @@ export function apply(ctx) {
           },
           evidence: {
             type: 'array',
-            description: 'Evidence claims with honest verification labels.',
+            description: 'Optional legacy evidence items.',
             items: {
               type: 'object',
               properties: {
@@ -762,7 +781,6 @@ export function apply(ctx) {
           reviewStatus: { type: 'string', enum: REVIEW_STATUSES },
           keepPreviousAttachments: { type: 'boolean', description: 'Keep attachments from previous revision (default true).' },
         },
-        required: ['summary'],
         additionalProperties: false,
       },
       output: {

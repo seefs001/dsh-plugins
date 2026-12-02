@@ -34,6 +34,9 @@ const MAX_SUMMARY_DESC_CHARS = 160
 const DEFAULT_LIST_LIMIT = 50
 const MAX_LIST_LIMIT = 200
 const MAX_DESC_SERVERS = 12
+const HOST_VIRTUAL_MCP_SERVERS = new Map([
+  ['memorial', new Set(['memorial_submit', 'memorial_read'])],
+])
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -276,7 +279,15 @@ export function discoverDshMcpServers(ctx, caller, excludedNames = new Set()) {
   }
 
   for (const definition of visibleDefinitions(ctx, caller)) {
-    const parsed = parseMcpToolName(definition?.name, knownServers)
+    const defName = definition?.name
+    if (typeof defName === 'string') {
+      for (const [virtualServer, toolSet] of HOST_VIRTUAL_MCP_SERVERS) {
+        if (!excludedNames.has(virtualServer) && toolSet.has(defName)) {
+          servers.add(virtualServer)
+        }
+      }
+    }
+    const parsed = parseMcpToolName(defName, knownServers)
     if (!parsed || excludedNames.has(parsed.server)) continue
     const info = states.get(parsed.server)
     if (info && (!info.configured || BLOCKED_MANAGER_STATES.has(info.state))) continue
@@ -298,6 +309,20 @@ export function listForwardedMcpTools(ctx, serverName, caller) {
   const info = states.get(serverName)
   if (info && (!info.configured || BLOCKED_MANAGER_STATES.has(info.state))) return []
 
+  const virtualTools = HOST_VIRTUAL_MCP_SERVERS.get(serverName)
+  if (virtualTools) {
+    const listed = []
+    for (const definition of visibleDefinitions(ctx, caller)) {
+      if (typeof definition?.name !== 'string' || !virtualTools.has(definition.name)) continue
+      listed.push({
+        name: definition.name,
+        description: typeof definition.description === 'string' ? definition.description : '',
+        inputSchema: normalizeInputSchema(definition.parameters),
+      })
+    }
+    return listed.toSorted((a, b) => a.name.localeCompare(b.name))
+  }
+
   const knownServers = sortedNames(new Set([...states.keys(), serverName]))
   const listed = []
   for (const definition of visibleDefinitions(ctx, caller)) {
@@ -314,6 +339,20 @@ export function listForwardedMcpTools(ctx, serverName, caller) {
 
 function findForwardedDefinition(ctx, serverName, toolName, caller) {
   const tools = ctx?.get?.('tools')
+  const virtualTools = HOST_VIRTUAL_MCP_SERVERS.get(serverName)
+  if (virtualTools) {
+    if (!virtualTools.has(toolName)) return null
+    if (typeof tools?.get === 'function') {
+      try {
+        const direct = tools.get(toolName, caller)
+        if (direct) return direct
+      } catch {}
+    }
+    for (const definition of visibleDefinitions(ctx, caller)) {
+      if (definition?.name === toolName) return definition
+    }
+    return null
+  }
   const directName = `${MCP_TOOL_PREFIX}${serverName}__${toolName}`
   if (typeof tools?.get === 'function') {
     try {

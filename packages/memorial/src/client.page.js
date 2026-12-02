@@ -8,20 +8,19 @@ window.__ModuleLoader__.load({
       Menu, Modal, PathLabel, QuotePreview, SegmentedTabs, StateDot, Tag, Toast, Tooltip,
       writeClipboard,
       IconCheckCircleOutlineRegular, IconCheckOutlineRegular, IconChevronDownOutlineRegular,
-      IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular,
-      IconEditOutlineRegular, IconFilesDiffOutlineRegular, IconInfoOutlineRegular,
-      IconLayersOutlineRegular, IconListPenOutlineRegular, IconNewChatOutlineRegular,
-      IconPaperPlaneOutlineRegular, IconPaperclipOutlineRegular, IconPlanOutlineRegular,
-      IconPlusOutlineRegular, IconQuestionOutlineRegular, IconRefreshOutlineRegular,
-      IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular,
-      IconWarningTriangleOutlineRegular,
+      IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular,
+      IconEditOutlineRegular, IconEllipsisOutlineRegular,
+      IconEyeOffOutlineRegular, IconEyeOutlineRegular, IconFilesDiffOutlineRegular,
+      IconNewChatOutlineRegular, IconPaperPlaneOutlineRegular, IconPaperclipOutlineRegular,
+      IconPinOutlineRegular, IconPlanOutlineRegular,
+      IconQuestionOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular,
+      IconSearchOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'memorial-page'
 
     const EN = {
       inboxTitle: 'Memorials',
-      inboxSubtitle: 'Result-first briefs, specs, and workspace artifacts across sessions',
       refresh: 'Refresh',
       searchPh: 'Search memorials…',
       filterLabel: 'Filter memorials',
@@ -30,368 +29,306 @@ window.__ModuleLoader__.load({
       fDecision: 'Decision',
       fDone: 'Done',
       emptyInboxTitle: 'No Memorials Yet',
-      emptyInboxDesc: 'When an agent finishes research, design, or delivery via memorial_submit, its structured brief appears here. You can also open the Memorial tab inside any conversation and collect its existing artifacts in one click.',
+      emptyInboxDesc: 'Generate a clean Markdown brief from any conversation or let an agent publish via memorial_submit.',
       emptyFilter: 'No memorials match this filter.',
       emptySessionTitle: 'No Memorial for This Session Yet',
-      emptySessionDesc: 'Agents can publish a structured brief with memorial_submit, or you can collect this session’s existing plans, presented files, canvas previews, and workspace changes right now.',
-      collectBtn: 'Collect Session Artifacts',
+      emptySessionDesc: 'Generate a scannable Markdown brief with inline charts in the background, or collect existing plans and deliverables with zero tokens.',
+      generateBtn: 'Generate Memorial',
+      updateBtn: 'Update',
+      generating: 'Generating…',
+      cancelGen: 'Cancel',
+      genCustomItem: 'Choose model or prompt…',
+      collectBtn: 'Collect Artifacts',
       collecting: 'Collecting…',
-      recollectTip: 'Re-collect plans, deliverables, canvases, and changes from this session',
       openInbox: 'All Memorials',
-      backToList: 'Back to list',
-      openSession: 'Source Session',
-      copyBrief: 'Copy Summary',
-      copied: 'Summary copied',
+      backToList: 'Back',
+      openChat: 'Chat',
+      moreActions: 'More actions',
+      copyMd: 'Copy Markdown',
+      copied: 'Markdown copied',
       copyFailed: 'Could not copy',
+      addFileBtn: 'Attach File…',
+      recollectItem: 'Re-collect session artifacts',
       deleteMemorial: 'Delete Memorial',
       deleteConfirmTitle: 'Delete this Memorial?',
-      deleteConfirmBody: 'This removes the stored memorial brief and its local annotations. The original conversation and workspace files are untouched.',
+      deleteConfirmBody: 'Removes the stored memorial and annotations. Original chat and files stay untouched.',
       deleteBtn: 'Delete',
       cancel: 'Cancel',
       save: 'Save',
       add: 'Add',
       close: 'Close',
-      statusNeedsDecision: 'Needs Decision',
+      done: 'Done',
+      statusNeedsDecision: 'Decision',
       statusUnread: 'Unread',
       statusDone: 'Reviewed',
-      evSummaryNone: 'No evidence items',
-      evSummaryVerified: '{v} verified',
-      evSummaryMixed: '{v} verified · {u} unverified',
-      evSummaryReported: '{r} reported',
-      rtRunning: 'Session running',
+      rtRunning: 'Running',
       rtAttention: 'Needs attention',
-      rtIdle: 'Session idle',
-      rtUnlinked: 'Not linked to a session',
-      versionSwitchLabel: 'Revision v{v}',
-      newVersionBanner: 'New version v{latest} submitted. You are reading v{viewed}; draft annotations are preserved.',
-      switchToLatest: 'Switch to v{latest}',
-      qConclusion: 'Conclusion',
-      qImpact: 'Impact & Scope',
-      qUnverified: 'Unverified Boundary',
-      qDecision: 'Decision Needed',
-      noImpact: 'No impact notes provided.',
-      noUnverified: 'No explicit unverified gaps listed.',
-      noDecision: 'No decision needed',
-      annotateSummary: 'Annotate Summary',
-      annotate: 'Annotate',
-      annotateSelection: 'Annotate Selection',
-      requestEvidence: 'Request Evidence',
-      tabsLabel: 'Memorial content and artifacts',
-      tabBrief: 'Memorial Brief',
-      addFileBtn: 'Add File',
+      rtIdle: 'Idle',
+      rtUnlinked: 'Standalone',
+      versionSwitchLabel: 'v{v}',
+      newVersionBanner: 'New revision v{latest} arrived while viewing v{viewed}.',
+      switchToLatest: 'View v{latest}',
+      tabsLabel: 'Document and attached artifacts',
+      tabBrief: 'Brief',
+      toolRead: 'Read / Select (V)',
+      toolFreehand: 'Freehand Pen (P)',
+      toolRect: 'Box Region (R)',
+      toolEllipse: 'Circle (O)',
+      toolArrow: 'Arrow (A)',
+      toolPin: 'Pin Note (T)',
+      toolUndo: 'Undo last mark',
+      toolHideLayer: 'Hide annotations layer',
+      toolShowLayer: 'Show annotations layer',
+      colorVermilion: 'Vermilion ink',
+      colorAmber: 'Amber highlight',
+      colorBlue: 'Blue ink',
+      annotateSelection: 'Annotate selection',
+      notePh: 'Add a quick note (optional for drawings)…',
+      intentFix: 'Fix',
+      intentSpec: 'Spec',
+      intentEvidence: 'Proof',
+      intentQuestion: 'Ask',
+      annStateDraft: 'Draft',
+      annStateSent: 'Sent',
+      annRequeue: 'Requeue',
+      annDelete: 'Delete',
+      annJump: 'Locate',
+      trayToggle: 'Notes ({n})',
+      trayClear: 'Clear drafts',
+      traySentTitle: 'Sent ({n})',
+      trayEmpty: 'Draw directly on the document or select text to add annotations.',
+      trayEnableLabel: 'Include {id}',
+      replyPh: 'Add a note or send directly with annotations (Enter to send)…',
+      sendRevise: 'Send Revision',
+      sendAsk: 'Ask Only',
+      sendSideChat: 'Side Chat',
+      sending: 'Sending…',
+      queueHint: 'Session is active; message will queue cleanly.',
+      needFeedback: 'Draw an annotation, select an option, or type a message first.',
+      sentToast: 'Sent to conversation',
+      viewInChat: 'View in chat',
+      markReviewed: 'Mark Reviewed',
+      reopenReview: 'Reopen',
+      approvedToast: 'Marked as reviewed',
+      reopenedToast: 'Reopened for review',
+      collectedToast: 'Collected session artifacts',
+      generatedToast: 'Updated to v{v} ({model})',
+      chartSource: 'Source',
+      chartPreview: 'Chart',
+      chartParseErr: 'Could not render chart JSON',
+      decisionTitle: 'Decision',
+      decisionLocalHint: 'Select preference, then send back when ready',
+      decisionRecommended: 'Recommended',
       addFileTitle: 'Attach Workspace File',
       addFilePathLabel: 'File path (workspace-relative or absolute)',
       addFilePathPh: 'e.g. docs/spec.md or .dsh/canvases/demo.canvas.tsx',
       addFileLabelLabel: 'Display label (optional)',
       addFileLabelPh: 'Defaults to file name',
       addFilePathReq: 'Enter a file path.',
-      artifactLoading: 'Loading artifact preview…',
-      artifactError: 'Could not load artifact preview',
-      artifactTruncated: 'Preview truncated at 256 KB',
-      artifactBinary: 'Binary file ({size}). Open in DSH right sidebar to inspect.',
-      openInSidebar: 'Open in Right Sidebar',
-      openCanvasInSidebar: 'Open Canvas in Right Sidebar',
-      openDiffInSidebar: 'Open Native Diff in Right Sidebar',
-      diffCardDesc: 'Inspect file-level diffs directly inside DSH’s native Changes Review tab.',
-      diffFilesCount: '{n} files changed',
+      artifactLoading: 'Loading file…',
+      artifactError: 'Could not load file',
+      artifactTruncated: 'Truncated at 256 KB',
+      artifactBinary: 'Binary file ({size}). Open in DSH right sidebar.',
+      openInSidebar: 'Open in Sidebar',
+      openCanvasInSidebar: 'Open Canvas',
+      openDiffInSidebar: 'Open Native Diff',
+      diffCardDesc: 'View file-level diffs in DSH native Changes Review.',
+      diffFilesCount: '{n} files',
       removeAttachment: 'Remove attachment',
-      sectionEmpty: 'No structured sections in this revision.',
-      evidenceSectionTitle: 'Evidence & Verification',
-      evVerified: 'Verified',
-      evObserved: 'Observed',
-      evReported: 'Reported',
-      evUnverified: 'Unverified',
-      evInconclusive: 'Inconclusive',
-      evStale: 'Stale',
-      evReportedBy: 'Source: {by}',
-      evScope: 'Scope: {scope}',
-      evSubject: 'Subject: {subject}',
-      evOpenSource: 'Open source file',
-      decisionLocalHint: 'Local preference, not dispatched until confirmed',
-      decisionRecommended: 'Recommended',
-      decisionMultiHint: 'Multiple choices allowed',
-      decisionSingleHint: 'Single choice',
-      compDimension: 'Dimension',
-      annModalAddTitle: 'Add Annotation',
-      annModalEditTitle: 'Edit Annotation',
-      annTarget: 'Target',
-      annIntentLabel: 'Annotation Intent',
-      annNoteLabel: 'Instruction or question',
-      annNotePh: 'State what should change, what evidence is missing, or what you want explained…',
-      annNoteReq: 'Enter an annotation note.',
-      annShortcutHint: 'Ctrl/Cmd + Enter to save',
-      intentFix: 'Fix',
-      intentFixDesc: 'Repair defect under existing requirement',
-      intentSpec: 'Spec Change',
-      intentSpecDesc: 'Change requirement, behavior, or direction',
-      intentEvidence: 'Need Evidence',
-      intentEvidenceDesc: 'Verify or provide proof without expanding scope',
-      intentQuestion: 'Question',
-      intentQuestionDesc: 'Explain rationale only; do not edit files',
-      annStateDraft: 'Draft',
-      annStateSent: 'Sent',
-      annStateResolved: 'Resolved',
-      annEdit: 'Edit',
-      annDelete: 'Remove',
-      annRequeue: 'Requeue as draft',
-      trayTitle: 'Annotations Tray',
-      traySummary: '{enabled} active draft(s) · {sent} sent',
-      trayEmpty: 'Select any text or click Annotate on a section to queue structured feedback.',
-      trayClearDrafts: 'Clear Drafts',
-      traySentHistory: 'Sent History ({n})',
-      trayEnableLabel: 'Include {id} in next dispatch',
-      actionApprove: 'Mark Reviewed',
-      actionReopen: 'Reopen Review',
-      actionRevise: 'Send Back for Revision',
-      actionAskOnly: 'Ask Only (Read-Only)',
-      actionSideChat: 'Ask in Side Chat',
-      busyTip: 'Target session is currently active or waiting for input. Open the source session or wait until idle.',
-      unlinkedTip: 'This memorial is not linked to a session.',
-      approvedToast: 'Marked as reviewed (local only, zero tokens).',
-      reopenedToast: 'Reopened memorial for review.',
-      collectedToast: 'Collected session artifacts.',
-      dispatchReviseTitle: 'Confirm Dispatch · Revision',
-      dispatchAskTitle: 'Confirm Dispatch · Read-Only Follow-Up',
-      dispatchTarget: 'Target Session',
-      dispatchObserved: 'Observed Version',
-      dispatchBoundaryRevise: 'Scope boundary: Agent will address only the selected options and active draft annotations, keeping untouched requirements intact, and submit a new memorial revision.',
-      dispatchBoundaryAsk: 'Scope boundary: Read-only follow-up. Agent is instructed to explain rationale or evidence without editing workspace files or running Git write commands.',
-      dispatchExtraLabel: 'Additional note (optional)',
-      dispatchExtraPh: 'Add a short summary or direct question…',
-      dispatchPreviewLabel: 'Feedback Payload Preview',
-      dispatchNeedContent: 'Add at least one active annotation, select a decision option, or enter an additional note.',
-      dispatchSending: 'Dispatching…',
-      dispatchConfirmRevise: 'Confirm & Dispatch Revision',
-      dispatchConfirmAsk: 'Confirm & Ask (Read-Only)',
-      dispatchSentToast: 'Feedback dispatched to source session.',
-      dispatchBusyErr: 'Target session is busy or awaiting attention. Switch to the source session first.',
-      justNow: 'just now',
-      minsAgo: '{n}m ago',
-      hoursAgo: '{n}h ago',
-      daysAgo: '{n}d ago',
-      draftCountTag: '{n} draft',
-      copyCode: 'Copy',
-      copiedCode: 'Copied',
-      lastDispatchLabel: 'Last sent: {summary}',
-      generateBtn: 'Generate with Model',
-      regenerateBtn: 'Regenerate',
-      generating: 'Generating…',
-      generatedToast: 'Generated memorial v{v} using {model}.',
-      genModalTitle: 'Generate Memorial with Model',
-      genModalHint: 'Reads recent turns and existing session artifacts in the background without adding messages to the conversation.',
-      genModelLabel: 'Generator Model',
+      genModalTitle: 'Generate with Custom Model or Prompt',
+      genModelLabel: 'Model',
       genEffortLabel: 'Reasoning Effort',
-      genPromptLabel: 'Custom Prompt Override (optional for this run)',
-      genPromptPh: 'Leave blank to use your saved prompt (or built-in default)…',
-      genConfirm: 'Generate Memorial',
-      modelFollowSession: 'Follow session model',
+      genPromptLabel: 'Prompt Override (optional for this run)',
+      genPromptPh: 'Leave blank to use saved settings or built-in default…',
+      genConfirm: 'Start Generating',
+      modelFollowSession: 'Auto (default LLM)',
       effortDefault: 'Model default',
       modelMissing: '(unavailable)',
       settingsTitle: 'Memorial Generator',
-      settingsDesc: 'Choose a separate model and custom prompt for generating Memorial briefs. Custom prompts also apply when the main agent loads the memorial skill.',
+      settingsDesc: 'Pick a dedicated model and custom prompt for generating Memorial briefs. Custom prompts also apply to the memorial skill.',
       settingsModelLabel: 'Default Generator Model',
       settingsEffortLabel: 'Reasoning Effort',
       settingsPromptLabel: 'Custom Memorial Prompt',
-      settingsPromptPh: 'Leave empty to use the built-in default prompt…',
-      settingsPromptNote: 'Leave empty for the built-in 4-question result-first prompt. Custom prompts apply to both independent generation and the memorial skill.',
-      settingsLoadDefault: 'Fill Default Prompt',
-      settingsClearPrompt: 'Use Built-In Default',
-      settingsSaved: 'Settings saved.',
+      settingsPromptPh: 'Leave empty to use the built-in Markdown + charts prompt…',
+      settingsPromptNote: 'Applies to both background generation and the memorial skill.',
+      settingsLoadDefault: 'Load Default',
+      settingsClearPrompt: 'Reset to Built-In',
+      settingsSaved: 'Saved.',
       settingsSaving: 'Saving…',
-      settingsLoading: 'Loading settings…',
-      settingsPartial: 'Some providers failed to load their model list.',
+      settingsLoading: 'Loading…',
+      settingsPartial: 'Some providers failed to load models.',
+      copyCode: 'Copy',
+      copiedCode: 'Copied',
+      justNow: 'just now',
+      minsAgo: '{n}m',
+      hoursAgo: '{n}h',
+      daysAgo: '{n}d',
+      draftCountTag: '{n}',
+      lastDispatchLabel: 'Sent: {summary}',
     }
 
     const ZH = {
       inboxTitle: '奏折箱',
-      inboxSubtitle: '跨会话结果优先简报、Spec 与工作区产物审阅台',
       refresh: '刷新',
       searchPh: '搜索奏折…',
       filterLabel: '筛选奏折状态',
       fAll: '全部',
       fPending: '待阅',
       fDecision: '待批示',
-      fDone: '已阅毕',
+      fDone: '已阅',
       emptyInboxTitle: '暂无奏折',
-      emptyInboxDesc: '当 Agent 完成调研、设计或交付并调用 memorial_submit 后，结构化奏折会自动出现在这里。你也可以在任意会话内切到「奏折」视图，一键收纳已有产物。',
-      emptyFilter: '当前筛选条件下没有匹配的奏折。',
+      emptyInboxDesc: '在任意会话中一键生成带图表的 Markdown 奏折，或由 Agent 调用 memorial_submit 呈报。',
+      emptyFilter: '当前筛选下无奏折。',
       emptySessionTitle: '本会话暂无奏折',
-      emptySessionDesc: 'Agent 可通过 memorial_submit 呈报结构化奏折；你也可以立刻收纳本会话已有的计划、交付文件、Canvas 与代码变更。',
-      collectBtn: '收纳本会话已有产物',
-      collecting: '正在收纳…',
-      recollectTip: '重新收纳本会话的计划、交付文件、Canvas 与变更记录',
+      emptySessionDesc: '点一下即可在后台生成清爽的 Markdown + 图表奏折（不卡界面、不污染对话），或零 Token 收纳已有计划与产物。',
+      generateBtn: '生成奏折',
+      updateBtn: '更新奏折',
+      generating: '生成中…',
+      cancelGen: '取消',
+      genCustomItem: '选择模型或自定义提示词…',
+      collectBtn: '收纳已有产物',
+      collecting: '收纳中…',
       openInbox: '全部奏折',
-      backToList: '返回列表',
-      openSession: '查看原会话',
-      copyBrief: '复制摘要',
-      copied: '已复制摘要',
+      backToList: '返回',
+      openChat: '对话',
+      moreActions: '更多操作',
+      copyMd: '复制 Markdown',
+      copied: '已复制 Markdown',
       copyFailed: '复制失败',
+      addFileBtn: '关联文件…',
+      recollectItem: '重新收纳本会话产物',
       deleteMemorial: '删除奏折',
-      deleteConfirmTitle: '确认删除此份奏折？',
-      deleteConfirmBody: '仅移除已保存的奏折记录与本地朱批，不会影响原会话或工作区文件。',
+      deleteConfirmTitle: '删除此份奏折？',
+      deleteConfirmBody: '仅删除已存奏折与标注，不影响原对话与工作区文件。',
       deleteBtn: '删除',
       cancel: '取消',
       save: '保存',
       add: '添加',
       close: '关闭',
+      done: '完成',
       statusNeedsDecision: '待批示',
       statusUnread: '未阅',
-      statusDone: '已阅毕',
-      evSummaryNone: '暂无证据清单',
-      evSummaryVerified: '已核实 {v} 项',
-      evSummaryMixed: '已核实 {v} · 未验证 {u}',
-      evSummaryReported: '仅转述 {r} 项',
-      rtRunning: '会话运行中',
-      rtAttention: '等待处理',
-      rtIdle: '会话空闲',
-      rtUnlinked: '未绑定会话',
-      versionSwitchLabel: '版本 v{v}',
-      newVersionBanner: '已提交新版本 v{latest}，当前正在阅读 v{viewed}，草稿朱批已保留。',
-      switchToLatest: '切换到 v{latest}',
-      qConclusion: '核心结论',
-      qImpact: '影响与边界',
-      qUnverified: '未验证边界',
-      qDecision: '需要拍板',
-      noImpact: '未补充影响说明。',
-      noUnverified: '未列出显式未验证项。',
-      noDecision: '无需批示',
-      annotateSummary: '朱批摘要',
-      annotate: '朱批',
-      annotateSelection: '朱批选中文本',
-      requestEvidence: '要求补证据',
-      tabsLabel: '奏折正文与关联产物',
-      tabBrief: '奏折正文',
-      addFileBtn: '添加工作区文件',
+      statusDone: '已阅',
+      rtRunning: '运行中',
+      rtAttention: '待处理',
+      rtIdle: '空闲',
+      rtUnlinked: '独立',
+      versionSwitchLabel: 'v{v}',
+      newVersionBanner: '新版本 v{latest} 已呈递（当前正看 v{viewed}）。',
+      switchToLatest: '查看 v{latest}',
+      tabsLabel: '文档与关联产物',
+      tabBrief: '正文',
+      toolRead: '阅读 / 划词 (V)',
+      toolFreehand: '自由红笔 (P)',
+      toolRect: '画框 (R)',
+      toolEllipse: '画圈 (O)',
+      toolArrow: '箭头 (A)',
+      toolPin: '图钉便签 (T)',
+      toolUndo: '撤销上一笔',
+      toolHideLayer: '隐藏批注层',
+      toolShowLayer: '显示批注层',
+      colorVermilion: '朱红',
+      colorAmber: '琥珀黄',
+      colorBlue: '标蓝',
+      annotateSelection: '划词朱批',
+      notePh: '写一句批示（纯画图可留空直接回车）…',
+      intentFix: '修',
+      intentSpec: '改需求',
+      intentEvidence: '补证',
+      intentQuestion: '追问',
+      annStateDraft: '待发',
+      annStateSent: '已发',
+      annRequeue: '重发',
+      annDelete: '删除',
+      annJump: '定位',
+      trayToggle: '朱批 ({n})',
+      trayClear: '清空待发',
+      traySentTitle: '已发 ({n})',
+      trayEmpty: '可直接在文档或图表上自由画圈、框选、拉箭头，或划选文字批注。',
+      trayEnableLabel: '包含 {id}',
+      replyPh: '直接输入批示或留空按朱批发回（Enter 发送）…',
+      sendRevise: '发回修改',
+      sendAsk: '仅追问',
+      sendSideChat: '侧聊',
+      sending: '发送中…',
+      queueHint: '原会话正在运行，发送后会自动排队处理。',
+      needFeedback: '请先画标注、选择方案或输入批示内容。',
+      sentToast: '已发回对话（对话中可点击胶囊跳回本页）',
+      viewInChat: '去对话查看',
+      markReviewed: '阅毕',
+      reopenReview: '重新待阅',
+      approvedToast: '已标为阅毕',
+      reopenedToast: '已重新标为待阅',
+      collectedToast: '已收纳本会话产物',
+      generatedToast: '已更新到 v{v}（{model}）',
+      chartSource: '源码',
+      chartPreview: '图表',
+      chartParseErr: '无法解析图表 JSON',
+      decisionTitle: '需要拍板',
+      decisionLocalHint: '点选偏好后，从底部一步发回即可',
+      decisionRecommended: '推荐',
       addFileTitle: '关联工作区文件',
-      addFilePathLabel: '文件路径（工作区相对路径或绝对路径）',
+      addFilePathLabel: '文件路径（相对工作区或绝对路径）',
       addFilePathPh: '例如 docs/spec.md 或 .dsh/canvases/demo.canvas.tsx',
       addFileLabelLabel: '显示名称（可选）',
       addFileLabelPh: '默认使用文件名',
       addFilePathReq: '请输入文件路径。',
-      artifactLoading: '正在加载产物预览…',
-      artifactError: '加载产物预览失败',
-      artifactTruncated: '内容超过 256 KB，已截断预览',
-      artifactBinary: '二进制文件（{size}），可在右侧栏原生查看。',
-      openInSidebar: '在右侧栏打开',
-      openCanvasInSidebar: '在右侧栏打开 Canvas',
-      openDiffInSidebar: '在右侧栏打开原生 Diff',
-      diffCardDesc: '在 DSH 原生变更审阅标签页中查看完整文件级 Diff。',
-      diffFilesCount: '变更 {n} 个文件',
+      artifactLoading: '正在加载文件…',
+      artifactError: '加载文件失败',
+      artifactTruncated: '超过 256 KB，已截断预览',
+      artifactBinary: '二进制文件（{size}），请在右侧栏查看。',
+      openInSidebar: '右侧栏打开',
+      openCanvasInSidebar: '打开画布',
+      openDiffInSidebar: '打开原生 Diff',
+      diffCardDesc: '在 DSH 原生变更审阅页中查看完整文件 Diff。',
+      diffFilesCount: '{n} 个文件',
       removeAttachment: '移除附件',
-      sectionEmpty: '当前版本暂无结构化正文分节。',
-      evidenceSectionTitle: '证据与核实状态',
-      evVerified: '已核实',
-      evObserved: '已观测',
-      evReported: '转述',
-      evUnverified: '未验证',
-      evInconclusive: '未定论',
-      evStale: '已过期',
-      evReportedBy: '来源：{by}',
-      evScope: '范围：{scope}',
-      evSubject: '对象：{subject}',
-      evOpenSource: '打开源文件',
-      decisionLocalHint: '本地暂存偏好，确认发回后才生效',
-      decisionRecommended: '推荐',
-      decisionMultiHint: '可多选',
-      decisionSingleHint: '单选',
-      compDimension: '对比维度',
-      annModalAddTitle: '添加朱批',
-      annModalEditTitle: '编辑朱批',
-      annTarget: '批注对象',
-      annIntentLabel: '朱批意图',
-      annNoteLabel: '批注说明或追问',
-      annNotePh: '写明要修改的细节、待补证的问题，或想追问的取舍原因…',
-      annNoteReq: '请输入朱批内容。',
-      annShortcutHint: 'Ctrl/Cmd + Enter 保存',
-      intentFix: '修正缺陷',
-      intentFixDesc: '在现有需求内修复问题或错误',
-      intentSpec: '变更需求',
-      intentSpecDesc: '调整方案方向、交互或需求边界',
-      intentEvidence: '要求补证据',
-      intentEvidenceDesc: '仅补充验证与实证，不扩大改动范围',
-      intentQuestion: '仅追问',
-      intentQuestionDesc: '仅解释原因与取舍，不动手改文件',
-      annStateDraft: '草稿',
-      annStateSent: '已发出',
-      annStateResolved: '已解决',
-      annEdit: '编辑',
-      annDelete: '删除',
-      annRequeue: '重新入队',
-      trayTitle: '朱批托盘',
-      traySummary: '{enabled} 条待发草稿 · {sent} 条已发',
-      trayEmpty: '在正文中划词，或点击任意分节上的「朱批」收集批注。',
-      trayClearDrafts: '清空草稿',
-      traySentHistory: '已发记录 ({n})',
-      trayEnableLabel: '下次发送包含 {id}',
-      actionApprove: '阅毕 / 准奏',
-      actionReopen: '重新待阅',
-      actionRevise: '发回修改',
-      actionAskOnly: '仅追问不动手',
-      actionSideChat: '侧聊追问',
-      busyTip: '原会话正在运行或等待处理，请先查看原会话或等待空闲后再发回。',
-      unlinkedTip: '此奏折未关联具体会话。',
-      approvedToast: '已标记阅毕（纯本地状态，零 Token 消耗）。',
-      reopenedToast: '已重新标为待阅。',
-      collectedToast: '已收纳本会话产物。',
-      dispatchReviseTitle: '确认发回修改',
-      dispatchAskTitle: '确认发起只读追问',
-      dispatchTarget: '目标会话',
-      dispatchObserved: '当前审阅版本',
-      dispatchBoundaryRevise: '范围边界：Agent 仅处理已选方案与启用中的草稿朱批，不改动未点名需求，完成后通过 memorial_submit 提交新版本。',
-      dispatchBoundaryAsk: '范围边界：只读追问。要求 Agent 直接解释原因、依据或权衡，禁止编辑工作区文件或执行 Git 写入操作。',
-      dispatchExtraLabel: '补充说明（可选）',
-      dispatchExtraPh: '可附一句总结说明或直接追问的问题…',
-      dispatchPreviewLabel: '发送内容预览',
-      dispatchNeedContent: '请先添加至少一条启用的朱批、勾选决策选项，或填写补充说明。',
-      dispatchSending: '正在发送…',
-      dispatchConfirmRevise: '确认发回修改',
-      dispatchConfirmAsk: '确认只读追问',
-      dispatchSentToast: '已发回原会话处理。',
-      dispatchBusyErr: '目标会话正忙或等待确认，请先切换到原会话查看。',
-      justNow: '刚刚',
-      minsAgo: '{n} 分钟前',
-      hoursAgo: '{n} 小时前',
-      daysAgo: '{n} 天前',
-      draftCountTag: '{n} 条朱批',
-      copyCode: '复制',
-      copiedCode: '已复制',
-      lastDispatchLabel: '上次发回：{summary}',
-      generateBtn: '用模型生成奏折',
-      regenerateBtn: '用模型更新',
-      generating: '正在生成…',
-      generatedToast: '已用 {model} 生成奏折 v{v}。',
-      genModalTitle: '用模型生成奏折',
-      genModalHint: '在后台读取本会话最近轮次与已有产物生成结构化奏折，不往原对话插入消息。',
-      genModelLabel: '生成模型',
+      genModalTitle: '指定模型或自定义提示词生成',
+      genModelLabel: '模型',
       genEffortLabel: '推理强度',
       genPromptLabel: '本次临时提示词覆盖（可选）',
-      genPromptPh: '留空则使用设置中保存的提示词（或内置默认提示词）…',
-      genConfirm: '开始生成奏折',
-      modelFollowSession: '跟随会话模型',
+      genPromptPh: '留空则沿用设置中的提示词或内置默认…',
+      genConfirm: '开始生成',
+      modelFollowSession: '自动（默认模型）',
       effortDefault: '模型默认',
       modelMissing: '（不可用）',
       settingsTitle: '奏折生成设置',
-      settingsDesc: '单独指定生成奏折所使用的模型与自定义提示词。自定义提示词也会同步作用于主会话调用的 memorial 技能。',
+      settingsDesc: '单独指定生成奏折所使用的模型与自定义提示词。自定义提示词会同时生效于主会话的 memorial 技能。',
       settingsModelLabel: '默认生成模型',
       settingsEffortLabel: '推理强度',
       settingsPromptLabel: '自定义奏折提示词',
-      settingsPromptPh: '留空则使用内置的结论先行四问提示词…',
-      settingsPromptNote: '留空时使用内置默认提示词。填写后同时作用于独立模型生成与主会话的 memorial 技能。',
-      settingsLoadDefault: '填入默认提示词',
+      settingsPromptPh: '留空则使用内置的 Markdown + 图表提示词…',
+      settingsPromptNote: '留空时使用内置默认模板，保存后同时作用于后台生成与 memorial 技能。',
+      settingsLoadDefault: '填入默认',
       settingsClearPrompt: '恢复内置默认',
-      settingsSaved: '设置已保存。',
+      settingsSaved: '已保存。',
       settingsSaving: '保存中…',
-      settingsLoading: '正在加载设置…',
-      settingsPartial: '部分 provider 的模型列表加载失败。',
+      settingsLoading: '加载中…',
+      settingsPartial: '部分 provider 加载模型列表失败。',
+      copyCode: '复制',
+      copiedCode: '已复制',
+      justNow: '刚刚',
+      minsAgo: '{n}分钟',
+      hoursAgo: '{n}小时',
+      daysAgo: '{n}天',
+      draftCountTag: '{n}',
+      lastDispatchLabel: '已发回：{summary}',
     }
 
     const INTENTS = ['fix', 'spec', 'evidence', 'question']
-    const INTENT_LABELS_PREVIEW = {
-      fix: 'FIX (repair under existing requirement)',
-      spec: 'SPEC (change requirement or direction)',
-      evidence: 'EVIDENCE (verify or add proof only, do not expand scope)',
-      question: 'QUESTION (explain rationale only, do not edit files)',
+    const SHAPE_COLORS = ['vermilion', 'amber', 'blue']
+    const COLOR_CSS = {
+      vermilion: 'var(--dsw-alias-state-error-primary)',
+      amber: 'var(--dsw-alias-state-warn-primary)',
+      blue: 'var(--dsw-alias-state-business-primary)',
     }
+    const CHART_PALETTE = [
+      'var(--dsw-alias-state-business-primary)',
+      'var(--dsw-alias-state-success-primary)',
+      'var(--dsw-alias-state-warn-primary)',
+      'var(--dsw-alias-state-error-primary)',
+      'var(--dsw-alias-label-secondary)',
+    ]
 
     const tf = (t, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), t(key))
     const isImeComposing = e => Boolean(e?.isComposing || e?.nativeEvent?.isComposing || e?.keyCode === 229)
@@ -401,10 +338,7 @@ window.__ModuleLoader__.load({
         try { return (await writeClipboard(text)) !== false } catch {}
       }
       if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
-        try {
-          await navigator.clipboard.writeText(text)
-          return true
-        } catch {}
+        try { await navigator.clipboard.writeText(text); return true } catch {}
       }
       if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
       const active = document.activeElement
@@ -426,7 +360,7 @@ window.__ModuleLoader__.load({
     }
 
     function formatRelTime(ts, t) {
-      if (!Number.isFinite(ts) || ts <= 0) return ''
+      if (!ts) return ''
       const diff = Math.max(0, Date.now() - ts)
       const mins = Math.floor(diff / 60_000)
       if (mins < 1) return t('justNow')
@@ -436,1517 +370,535 @@ window.__ModuleLoader__.load({
       return tf(t, 'daysAgo', { n: Math.floor(hours / 24) })
     }
 
-    function formatBytes(bytes) {
-      if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes ?? 0} B`
-      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
-    }
-
-    function resolveAbsPath(workspacePath, rawPath) {
-      const clean = String(rawPath ?? '').trim()
-      if (!clean) return ''
-      if (/^(?:\/|[A-Za-z]:[\\/])/.test(clean) || !workspacePath) return clean
-      return `${String(workspacePath).replace(/[\\/]+$/, '')}/${clean.replace(/^[\\/]+/, '')}`
-    }
-
-    function fileAddress(sessionId, workspacePath, rawPath) {
-      const abs = resolveAbsPath(workspacePath, rawPath)
-      if (!sessionId || !abs) return ''
-      const normalized = abs.replace(/\\/g, '/').replace(/^\/+/, '')
-      return `dsh-resource://file/session/${encodeURIComponent(sessionId)}/${normalized.split('/').map(encodeURIComponent).join('/')}`
+    function fileAddress(sessionId, path) {
+      if (!sessionId || !path) return ''
+      const normalized = String(path).replace(/\\/g, '/')
+      const clean = normalized.startsWith('/') ? normalized : `/${normalized}`
+      return `dsh-resource://file/session/${encodeURIComponent(sessionId)}${clean.split('/').map(encodeURIComponent).join('/')}`
     }
 
     function diffAddress(sessionId, att) {
       if (!sessionId) return ''
-      if (Number.isInteger(att?.seq)) {
-        return `dsh-resource://changes-review/session/${encodeURIComponent(sessionId)}/${att.seq}/${att.turn ?? 0}`
+      return `dsh-resource://changes-review/session/${encodeURIComponent(sessionId)}/${att.seq ?? 0}/${att.turn ?? 0}`
+    }
+
+    function splitMarkdownSegments(markdown) {
+      const text = String(markdown ?? '').replace(/\r\n?/g, '\n')
+      const re = /```(chart|mermaid|mmd|svg)[ \t]*\n([\s\S]*?)```/gi
+      const segments = []
+      let last = 0
+      let match
+      let idx = 0
+      while ((match = re.exec(text)) !== null) {
+        if (match.index > last) {
+          const chunk = text.slice(last, match.index).trim()
+          if (chunk) segments.push({ key: `md-${idx++}`, kind: 'markdown', text: chunk })
+        }
+        const lang = match[1].toLowerCase()
+        segments.push({
+          key: `vis-${idx++}`,
+          kind: lang === 'mmd' ? 'mermaid' : lang,
+          code: match[2].trim(),
+        })
+        last = match.index + match[0].length
       }
-      return `dsh-resource://forge-changes/${encodeURIComponent(sessionId)}/local`
-    }
-
-    function langFromPath(path) {
-      const match = /\.([a-z0-9]+)$/i.exec(String(path ?? ''))
-      const ext = match ? match[1].toLowerCase() : ''
-      if (ext === 'ts' || ext === 'tsx') return 'typescript'
-      if (ext === 'js' || ext === 'jsx' || ext === 'mjs' || ext === 'cjs') return 'javascript'
-      if (ext === 'md' || ext === 'markdown') return 'markdown'
-      if (ext === 'yml' || ext === 'yaml') return 'yaml'
-      if (ext === 'json' || ext === 'css' || ext === 'html' || ext === 'svg' || ext === 'sql' || ext === 'sh' || ext === 'py') return ext
-      return 'text'
-    }
-
-    function summarizeEvidence(evidence, t) {
-      const list = Array.isArray(evidence) ? evidence : []
-      if (list.length === 0) return { tone: 'quiet', text: t('evSummaryNone') }
-      let verified = 0
-      let reported = 0
-      let unverified = 0
-      for (const item of list) {
-        if (item.status === 'verified' || item.status === 'observed') verified += 1
-        else if (item.status === 'reported') reported += 1
-        else unverified += 1
+      if (last < text.length) {
+        const tail = text.slice(last).trim()
+        if (tail) segments.push({ key: `md-${idx++}`, kind: 'markdown', text: tail })
       }
-      if (unverified > 0) return { tone: 'warning', text: tf(t, 'evSummaryMixed', { v: verified, u: unverified }) }
-      if (verified > 0) return { tone: 'success', text: tf(t, 'evSummaryVerified', { v: verified }) }
-      return { tone: 'neutral', text: tf(t, 'evSummaryReported', { r: reported }) }
+      return segments
     }
 
-    function evidenceTone(status) {
-      if (status === 'verified' || status === 'observed') return 'success'
-      if (status === 'reported') return 'neutral'
-      return 'warning'
-    }
-
-    function evidenceLabel(status, t) {
-      if (status === 'verified') return t('evVerified')
-      if (status === 'observed') return t('evObserved')
-      if (status === 'reported') return t('evReported')
-      if (status === 'unverified') return t('evUnverified')
-      if (status === 'inconclusive') return t('evInconclusive')
-      if (status === 'stale') return t('evStale')
-      return status
-    }
-
-    function reviewStatusMeta(status, t) {
-      if (status === 'needs-decision') return { tone: 'warning', text: t('statusNeedsDecision'), isDecision: true }
-      if (status === 'done') return { tone: 'success', text: t('statusDone'), isDecision: false }
-      return { tone: 'neutral', text: t('statusUnread'), isDecision: false }
-    }
-
-    function runtimeMeta(sessionId, rt, t) {
-      if (!sessionId) return { dot: 'idle', label: t('rtUnlinked'), busy: false }
-      const state = rt?.state ?? 'idle'
-      if (state === 'running') return { dot: 'running', label: t('rtRunning'), busy: true }
-      if (state === 'needs_attention') {
-        return { dot: 'warning', label: rt?.detail ? `${t('rtAttention')} · ${rt.detail}` : t('rtAttention'), busy: true }
+    function sanitizeSvgMarkup(raw) {
+      const clean = String(raw ?? '').trim()
+      if (!clean || !clean.includes('<svg')) return ''
+      if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') return ''
+      try {
+        const doc = new DOMParser().parseFromString(clean, 'image/svg+xml')
+        if (doc.querySelector('parsererror')) return ''
+        const root = doc.documentElement
+        if (!root || root.localName.toLowerCase() !== 'svg') return ''
+        for (const bad of root.querySelectorAll('script,foreignObject,iframe,object,embed')) bad.remove()
+        for (const el of root.querySelectorAll('*')) {
+          const toRemove = []
+          for (const attr of el.attributes) {
+            const name = attr.name.toLowerCase()
+            const val = attr.value.trim().toLowerCase()
+            if (name.startsWith('on') || val.startsWith('javascript:')) toRemove.push(attr.name)
+          }
+          for (const name of toRemove) el.removeAttribute(name)
+        }
+        if (!root.getAttribute('xmlns')) root.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+        return new XMLSerializer().serializeToString(root)
+      } catch {
+        return ''
       }
-      return { dot: 'idle', label: t('rtIdle'), busy: false }
     }
 
-    function hasDecisionInRevision(rev) {
-      if (!rev) return false
-      if (rev.summary?.decisionPrompt) return true
-      return Array.isArray(rev.sections) && rev.sections.some(s => s.type === 'decision' && s.options?.length > 0)
-    }
-
-    function buildFeedbackPreview(memorial, draftItems, mode, extraNote, observedVersion) {
-      if (!memorial) return ''
-      const revs = memorial.revisions ?? []
-      const rev = revs.find(r => r.version === observedVersion) ?? revs[revs.length - 1]
-      const pickedLines = []
-      if (mode !== 'ask-only' && rev && memorial.pickedOptions) {
-        for (const sec of rev.sections ?? []) {
-          if (sec.type !== 'decision') continue
-          const picked = memorial.pickedOptions[sec.id]
-          if (!Array.isArray(picked) || picked.length === 0) continue
-          const titles = picked.map(oid => sec.options?.find(o => o.id === oid)?.title).filter(Boolean)
-          if (titles.length > 0) pickedLines.push(`- ${sec.title}: ${titles.join(', ')}`)
+    function parseSimpleMermaidFlow(code) {
+      const lines = String(code ?? '').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('%%'))
+      if (lines.length === 0) return null
+      const head = /^(?:flowchart|graph)\s+(LR|RL|TD|TB|BT)\b/i.exec(lines[0])
+      if (!head) return null
+      const dir = head[1].toUpperCase()
+      const horizontal = dir === 'LR' || dir === 'RL'
+      const nodes = new Map()
+      const edges = []
+      const parseNode = raw => {
+        const s = raw.trim()
+        const m = /^([A-Za-z0-9_.-]+)\s*(?:\[\s*"?([^"\]]+)"?\s*\]|\(\s*"?([^")]+)"?\s*\)|\{\s*"?([^"}]+)"?\s*\})?$/.exec(s)
+        if (!m) return null
+        const id = m[1]
+        const label = (m[2] ?? m[3] ?? m[4] ?? id).trim()
+        const shape = m[4] ? 'diamond' : (m[3] ? 'round' : 'rect')
+        if (!nodes.has(id)) nodes.set(id, { id, label, shape })
+        else if (m[2] || m[3] || m[4]) nodes.set(id, { id, label, shape })
+        return id
+      }
+      for (const line of lines.slice(1)) {
+        if (/^(?:subgraph|end|classDef|class|style|linkStyle)\b/i.test(line)) continue
+        const edgeMatch = /^(.+?)\s*(?:-->|-\.->|==>)(?:\|([^|]+)\|)?\s*(.+)$/.exec(line)
+        if (edgeMatch) {
+          const from = parseNode(edgeMatch[1])
+          const to = parseNode(edgeMatch[3])
+          if (from && to) edges.push({ from, to, label: (edgeMatch[2] ?? '').trim() })
+        } else {
+          parseNode(line)
         }
       }
-      const cleanExtra = String(extraNote ?? '').trim()
-      if (draftItems.length === 0 && pickedLines.length === 0 && !cleanExtra) return ''
-      const lines = [
-        `<memorial-feedback memorialId="${memorial.id}" title="${memorial.title.replace(/"/g, "'")}" observedVersion="v${observedVersion}" mode="${mode}">`,
-        mode === 'ask-only'
-          ? 'Scope boundary: Read-only follow-up. Explain rationale, evidence, or trade-offs directly. Do not edit workspace files or run Git write commands.'
-          : 'Scope boundary: Address only the picked decisions and annotations below. Keep untouched requirements intact and submit an updated memorial revision via memorial_submit when finished.',
-      ]
-      if (pickedLines.length > 0) {
-        lines.push('Selected decision preferences:', ...pickedLines)
-      }
-      if (draftItems.length > 0) {
-        lines.push('Annotations:')
-        for (const item of draftItems) {
-          lines.push(`- [${item.shortId}][v${item.observedVersion}][${INTENT_LABELS_PREVIEW[item.intent] ?? item.intent}] Target: ${item.targetLabel}`)
-          if (item.quote) lines.push(`  Quote: ${item.quote}`)
-          lines.push(`  Note: ${item.note}`)
+      if (nodes.size === 0 || nodes.size > 24) return null
+      const depth = new Map([...nodes.keys()].map(id => [id, 0]))
+      for (let pass = 0; pass < nodes.size; pass += 1) {
+        let moved = false
+        for (const e of edges) {
+          const next = (depth.get(e.from) ?? 0) + 1
+          if (next > (depth.get(e.to) ?? 0) && next < nodes.size) {
+            depth.set(e.to, next)
+            moved = true
+          }
         }
+        if (!moved) break
       }
-      if (cleanExtra) lines.push(`Additional note: ${cleanExtra}`)
-      lines.push('</memorial-feedback>')
-      return lines.join('\n')
+      const columns = new Map()
+      for (const node of nodes.values()) {
+        const d = depth.get(node.id) ?? 0
+        if (!columns.has(d)) columns.set(d, [])
+        columns.get(d).push(node)
+      }
+      const positions = new Map()
+      const nw = 148
+      const nh = 42
+      const gx = horizontal ? 56 : 28
+      const gy = horizontal ? 24 : 52
+      let maxW = 0
+      let maxH = 0
+      for (const [layer, list] of [...columns.entries()].toSorted((a, b) => a[0] - b[0])) {
+        list.forEach((node, i) => {
+          const x = horizontal ? 20 + layer * (nw + gx) : 20 + i * (nw + gx)
+          const y = horizontal ? 20 + i * (nh + gy) : 20 + layer * (nh + gy)
+          positions.set(node.id, { x, y, w: nw, h: nh, cx: x + nw / 2, cy: y + nh / 2, ...node })
+          maxW = Math.max(maxW, x + nw + 20)
+          maxH = Math.max(maxH, y + nh + 20)
+        })
+      }
+      return { horizontal, positions, edges, width: Math.max(320, maxW), height: Math.max(120, maxH) }
+    }
+
+    function ChartBlock({ code, t }) {
+      const [showSource, setShowSource] = React.useState(false)
+      const [hoverIdx, setHoverIdx] = React.useState(-1)
+      let spec = null
+      let parseErr = ''
+      try {
+        spec = JSON.parse(code)
+      } catch (e) {
+        parseErr = e?.message || t('chartParseErr')
+      }
+      const items = Array.isArray(spec?.items)
+        ? spec.items.filter(it => it && typeof it.label === 'string' && Number.isFinite(Number(it.value)))
+        : []
+      const kind = ['hbar', 'bar', 'line', 'donut'].includes(spec?.type) ? spec.type : 'hbar'
+      const unit = typeof spec?.unit === 'string' ? spec.unit : ''
+      const title = typeof spec?.title === 'string' ? spec.title : ''
+      const summaryAttr = `${title || 'Chart'}: ${items.map(i => `${i.label}=${i.value}${unit}`).join(', ')}`
+
+      if (showSource || parseErr || items.length === 0) {
+        return h('div', { className: 'mmp-vis', 'data-chart-summary': summaryAttr },
+          h('div', { className: 'mmp-vis-bar' },
+            h('span', { className: 'mmp-vis-title' }, title || 'Chart'),
+            !parseErr && items.length > 0 ? h(Button, {
+              size: 'sm', variant: 'ghost', onClick: () => setShowSource(false),
+            }, t('chartPreview')) : null),
+          parseErr ? h('p', { className: 'mmp-err' }, `${t('chartParseErr')}: ${parseErr}`) : null,
+          h(CodeBlock, { code, lang: 'json', showHeader: false, copyLabel: t('copyCode'), copiedLabel: t('copiedCode') }))
+      }
+
+      const maxVal = Math.max(1, ...items.map(i => Math.abs(Number(i.value))))
+      const totalVal = Math.max(1, items.reduce((s, i) => s + Math.max(0, Number(i.value)), 0))
+      let chartEl = null
+
+      if (kind === 'hbar') {
+        chartEl = h('div', { className: 'mmp-hbar-list' },
+          items.map((it, i) => {
+            const val = Number(it.value)
+            const pct = Math.max(2, Math.round((Math.abs(val) / maxVal) * 100))
+            const color = CHART_PALETTE[i % CHART_PALETTE.length]
+            return h('div', {
+              key: `${it.label}-${i}`,
+              className: `mmp-hbar-row${hoverIdx === i ? ' is-hi' : ''}`,
+              onMouseEnter: () => setHoverIdx(i),
+              onMouseLeave: () => setHoverIdx(-1),
+            },
+            h('span', { className: 'mmp-hbar-lbl mmp-ellip', title: it.label }, it.label),
+            h('div', { className: 'mmp-hbar-track' },
+              h('div', { className: 'mmp-hbar-fill', style: { width: `${pct}%`, background: color } })),
+            h('span', { className: 'mmp-hbar-val' }, `${val}${unit}`))
+          }))
+      } else if (kind === 'bar') {
+        const w = Math.max(360, items.length * 76 + 40)
+        const chartH = 160
+        chartEl = h('div', { className: 'mmp-svg-scroll' },
+          h('svg', { viewBox: `0 0 ${w} ${chartH + 46}`, className: 'mmp-chart-svg', role: 'img', 'aria-label': title || 'Bar chart' },
+            h('line', { x1: 20, y1: chartH + 14, x2: w - 20, y2: chartH + 14, stroke: 'var(--dsw-alias-border-l2)', strokeWidth: 1 }),
+            items.map((it, i) => {
+              const val = Number(it.value)
+              const bh = Math.max(4, Math.round((Math.abs(val) / maxVal) * (chartH - 18)))
+              const x = 30 + i * 76
+              const y = chartH + 14 - bh
+              const color = CHART_PALETTE[i % CHART_PALETTE.length]
+              return h('g', {
+                key: `${it.label}-${i}`,
+                onMouseEnter: () => setHoverIdx(i),
+                onMouseLeave: () => setHoverIdx(-1),
+              },
+              h('rect', { x, y, width: 42, height: bh, rx: 5, fill: color, opacity: hoverIdx === -1 || hoverIdx === i ? 0.9 : 0.45 }),
+              h('text', { x: x + 21, y: y - 6, textAnchor: 'middle', className: 'mmp-svg-val' }, `${val}${unit}`),
+              h('text', { x: x + 21, y: chartH + 32, textAnchor: 'middle', className: 'mmp-svg-lbl' }, it.label.slice(0, 10)))
+            })))
+      } else if (kind === 'line') {
+        const w = Math.max(380, items.length * 72 + 48)
+        const chartH = 156
+        const pts = items.map((it, i) => {
+          const val = Number(it.value)
+          const x = 34 + (items.length === 1 ? (w - 68) / 2 : (i * (w - 68)) / (items.length - 1))
+          const y = 20 + (chartH - 20) * (1 - Math.abs(val) / maxVal)
+          return { x, y, val, label: it.label }
+        })
+        const poly = pts.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
+        chartEl = h('div', { className: 'mmp-svg-scroll' },
+          h('svg', { viewBox: `0 0 ${w} ${chartH + 36}`, className: 'mmp-chart-svg', role: 'img', 'aria-label': title || 'Line chart' },
+            h('line', { x1: 20, y1: chartH, x2: w - 20, y2: chartH, stroke: 'var(--dsw-alias-border-l2)', strokeWidth: 1 }),
+            h('polyline', { fill: 'none', stroke: CHART_PALETTE[0], strokeWidth: 2.2, strokeLinejoin: 'round', strokeLinecap: 'round', points: poly }),
+            pts.map((p, i) => h('g', {
+              key: `${p.label}-${i}`,
+              onMouseEnter: () => setHoverIdx(i),
+              onMouseLeave: () => setHoverIdx(-1),
+            },
+            h('circle', { cx: p.x, cy: p.y, r: hoverIdx === i ? 5.5 : 4, fill: CHART_PALETTE[0], stroke: 'var(--dsw-alias-bg-base)', strokeWidth: 2 }),
+            h('text', { x: p.x, y: p.y - 10, textAnchor: 'middle', className: 'mmp-svg-val' }, `${p.val}${unit}`),
+            h('text', { x: p.x, y: chartH + 22, textAnchor: 'middle', className: 'mmp-svg-lbl' }, p.label.slice(0, 10))))))
+      } else {
+        const r = 56
+        const c = 2 * Math.PI * r
+        let offset = 0
+        chartEl = h('div', { className: 'mmp-donut-wrap' },
+          h('svg', { viewBox: '0 0 156 156', className: 'mmp-donut-svg', role: 'img', 'aria-label': title || 'Donut chart' },
+            items.map((it, i) => {
+              const frac = Math.max(0, Number(it.value)) / totalVal
+              const seg = frac * c
+              const curOffset = offset
+              offset += seg
+              return h('circle', {
+                key: `${it.label}-${i}`,
+                cx: 78, cy: 78, r,
+                fill: 'none',
+                stroke: CHART_PALETTE[i % CHART_PALETTE.length],
+                strokeWidth: hoverIdx === i ? 22 : 18,
+                strokeDasharray: `${seg} ${c}`,
+                strokeDashoffset: -curOffset,
+                transform: 'rotate(-90 78 78)',
+                onMouseEnter: () => setHoverIdx(i),
+                onMouseLeave: () => setHoverIdx(-1),
+              })
+            })),
+          h('div', { className: 'mmp-donut-legend' },
+            items.map((it, i) => {
+              const pct = Math.round((Math.max(0, Number(it.value)) / totalVal) * 100)
+              return h('div', {
+                key: `${it.label}-${i}`,
+                className: `mmp-donut-row${hoverIdx === i ? ' is-hi' : ''}`,
+                onMouseEnter: () => setHoverIdx(i),
+                onMouseLeave: () => setHoverIdx(-1),
+              },
+              h('span', { className: 'mmp-donut-dot', style: { background: CHART_PALETTE[i % CHART_PALETTE.length] } }),
+              h('span', { className: 'mmp-ellip' }, it.label),
+              h('span', { className: 'mmp-hbar-val' }, `${it.value}${unit} (${pct}%)`))
+            })))
+      }
+
+      return h('figure', { className: 'mmp-vis', 'data-chart-summary': summaryAttr },
+        h('figcaption', { className: 'mmp-vis-bar' },
+          h('span', { className: 'mmp-vis-title' }, title || 'Chart'),
+          h(Button, {
+            size: 'sm', variant: 'ghost', icon: h(IconCodeOutlineRegular, { size: 13 }),
+            onClick: () => setShowSource(true),
+          }, t('chartSource'))),
+        chartEl)
+    }
+
+    function MermaidBlock({ code, t }) {
+      const [showSource, setShowSource] = React.useState(false)
+      const parsed = React.useMemo(() => parseSimpleMermaidFlow(code), [code])
+      const summaryAttr = parsed
+        ? `Mermaid diagram: ${[...parsed.positions.values()].map(n => n.label).join(' -> ')}`
+        : 'Mermaid diagram'
+      if (showSource || !parsed) {
+        return h('div', { className: 'mmp-vis', 'data-chart-summary': summaryAttr },
+          h('div', { className: 'mmp-vis-bar' },
+            h('span', { className: 'mmp-vis-title' }, 'Mermaid'),
+            parsed ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => setShowSource(false) }, t('chartPreview')) : null),
+          h(CodeBlock, { code, lang: 'mermaid', showHeader: false, copyLabel: t('copyCode'), copiedLabel: t('copiedCode') }))
+      }
+      const markerId = React.useId()
+      return h('figure', { className: 'mmp-vis', 'data-chart-summary': summaryAttr },
+        h('figcaption', { className: 'mmp-vis-bar' },
+          h('span', { className: 'mmp-vis-title' }, 'Mermaid'),
+          h(Button, {
+            size: 'sm', variant: 'ghost', icon: h(IconCodeOutlineRegular, { size: 13 }),
+            onClick: () => setShowSource(true),
+          }, t('chartSource'))),
+        h('div', { className: 'mmp-svg-scroll' },
+          h('svg', { viewBox: `0 0 ${parsed.width} ${parsed.height}`, className: 'mmp-chart-svg', role: 'img', 'aria-label': 'Mermaid diagram' },
+            h('defs', null,
+              h('marker', { id: markerId, viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse' },
+                h('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: 'var(--dsw-alias-label-tertiary)' }))),
+            parsed.edges.map((e, i) => {
+              const a = parsed.positions.get(e.from)
+              const b = parsed.positions.get(e.to)
+              if (!a || !b) return null
+              const x1 = parsed.horizontal ? a.x + a.w : a.cx
+              const y1 = parsed.horizontal ? a.cy : a.y + a.h
+              const x2 = parsed.horizontal ? b.x : b.cx
+              const y2 = parsed.horizontal ? b.cy : b.y
+              const mx = (x1 + x2) / 2
+              const my = (y1 + y2) / 2
+              return h('g', { key: `e-${i}` },
+                h('path', {
+                  d: parsed.horizontal ? `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}` : `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`,
+                  fill: 'none', stroke: 'var(--dsw-alias-label-tertiary)', strokeWidth: 1.5, markerEnd: `url(#${markerId})`,
+                }),
+                e.label ? h('text', { x: mx, y: my - 4, textAnchor: 'middle', className: 'mmp-svg-lbl' }, e.label) : null)
+            }),
+            [...parsed.positions.values()].map(node => h('g', { key: node.id },
+              h('rect', {
+                x: node.x, y: node.y, width: node.w, height: node.h,
+                rx: node.shape === 'round' ? 20 : 8,
+                fill: 'var(--dsw-alias-bg-layer-2)',
+                stroke: node.shape === 'diamond' ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-border-l2)',
+                strokeWidth: 1.2,
+              }),
+              h('text', { x: node.cx, y: node.cy + 4, textAnchor: 'middle', className: 'mmp-svg-node' }, node.label.slice(0, 18)))))))
+    }
+
+    function SvgBlock({ code, t }) {
+      const [showSource, setShowSource] = React.useState(false)
+      const safeMarkup = React.useMemo(() => sanitizeSvgMarkup(code), [code])
+      const dataUrl = safeMarkup ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeMarkup)}` : ''
+      if (showSource || !dataUrl) {
+        return h('div', { className: 'mmp-vis', 'data-chart-summary': 'SVG diagram' },
+          h('div', { className: 'mmp-vis-bar' },
+            h('span', { className: 'mmp-vis-title' }, 'SVG'),
+            dataUrl ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => setShowSource(false) }, t('chartPreview')) : null),
+          h(CodeBlock, { code, lang: 'svg', showHeader: false, copyLabel: t('copyCode'), copiedLabel: t('copiedCode') }))
+      }
+      return h('figure', { className: 'mmp-vis', 'data-chart-summary': 'SVG diagram' },
+        h('figcaption', { className: 'mmp-vis-bar' },
+          h('span', { className: 'mmp-vis-title' }, 'SVG'),
+          h(Button, {
+            size: 'sm', variant: 'ghost', icon: h(IconCodeOutlineRegular, { size: 13 }),
+            onClick: () => setShowSource(true),
+          }, t('chartSource'))),
+        h('div', { className: 'mmp-svg-img-wrap' },
+          h('img', { src: dataUrl, alt: 'SVG diagram', className: 'mmp-svg-img' })))
+    }
+
+    function RichMarkdown({ text, t }) {
+      const segments = React.useMemo(() => splitMarkdownSegments(text), [text])
+      return h('div', { className: 'mmp-doc-flow' },
+        segments.map(seg => {
+          if (seg.kind === 'chart') return h(ChartBlock, { key: seg.key, code: seg.code, t })
+          if (seg.kind === 'mermaid') return h(MermaidBlock, { key: seg.key, code: seg.code, t })
+          if (seg.kind === 'svg') return h(SvgBlock, { key: seg.key, code: seg.code, t })
+          return h('div', { key: seg.key, className: 'mmp-md-seg' }, h(MarkdownText, { text: seg.text }))
+        }))
+    }
+
+    function extractSpatialAnchor(paperEl, box) {
+      if (!paperEl || typeof paperEl.getBoundingClientRect !== 'function') {
+        return { quote: '', targetLabel: 'Document' }
+      }
+      const pRect = paperEl.getBoundingClientRect()
+      const left = pRect.left + box.x * pRect.width
+      const right = pRect.left + (box.x + Math.max(box.w, 0.04)) * pRect.width
+      const top = pRect.top + box.y
+      const bottom = pRect.top + box.y + Math.max(box.h, 24)
+      const candidates = paperEl.querySelectorAll('[data-chart-summary], h1, h2, h3, h4, p, li, tr, blockquote, pre')
+      const hits = []
+      let heading = ''
+      for (const el of candidates) {
+        const r = el.getBoundingClientRect()
+        if (r.width === 0 || r.height === 0) continue
+        if (r.bottom < top - 8) {
+          if (/^H[1-4]$/.test(el.tagName)) heading = (el.textContent || '').trim().slice(0, 60)
+          continue
+        }
+        if (r.top > bottom + 8) continue
+        if (r.right < left - 12 || r.left > right + 12) continue
+        const txt = (el.getAttribute('data-chart-summary') || el.textContent || '').replace(/\s+/g, ' ').trim()
+        if (txt && !hits.includes(txt)) hits.push(txt)
+        if (hits.join(' ').length >= 240) break
+      }
+      const quote = hits.join(' · ').slice(0, 320)
+      return {
+        quote,
+        targetLabel: heading || (quote ? quote.slice(0, 42) : 'Canvas mark'),
+      }
+    }
+
+    function renderShapeSvg(shape, width, keyPrefix, markerId, active, highlighted) {
+      if (!shape || width <= 0) return null
+      const color = COLOR_CSS[shape.color] || COLOR_CSS.vermilion
+      const sw = highlighted ? 3.5 : (active ? 2.8 : 2.2)
+      const cls = highlighted ? 'mmp-shape-pulse' : undefined
+
+      if (shape.kind === 'freehand' && Array.isArray(shape.points) && shape.points.length > 1) {
+        const d = shape.points.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${(pt[0] * width).toFixed(1)} ${pt[1].toFixed(1)}`).join(' ')
+        return h('path', {
+          key: keyPrefix,
+          d,
+          fill: 'none',
+          stroke: color,
+          strokeWidth: sw,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          className: cls,
+        })
+      }
+      if (shape.kind === 'rect') {
+        return h('rect', {
+          key: keyPrefix,
+          x: shape.x * width,
+          y: shape.y,
+          width: Math.max(12, (shape.w || 0) * width),
+          height: Math.max(12, shape.h || 0),
+          rx: 6,
+          fill: color,
+          fillOpacity: active || highlighted ? 0.14 : 0.08,
+          stroke: color,
+          strokeWidth: sw,
+          className: cls,
+        })
+      }
+      if (shape.kind === 'ellipse') {
+        const rw = Math.max(8, ((shape.w || 0) * width) / 2)
+        const rh = Math.max(8, (shape.h || 0) / 2)
+        return h('ellipse', {
+          key: keyPrefix,
+          cx: shape.x * width + rw,
+          cy: shape.y + rh,
+          rx: rw,
+          ry: rh,
+          fill: color,
+          fillOpacity: active || highlighted ? 0.14 : 0.07,
+          stroke: color,
+          strokeWidth: sw,
+          className: cls,
+        })
+      }
+      if (shape.kind === 'arrow') {
+        const pts = shape.points
+        const x1 = (pts?.[0]?.[0] ?? shape.x) * width
+        const y1 = pts?.[0]?.[1] ?? shape.y
+        const x2 = (pts?.[1]?.[0] ?? (shape.x + (shape.w || 0.08))) * width
+        const y2 = pts?.[1]?.[1] ?? (shape.y + (shape.h || 24))
+        return h('line', {
+          key: keyPrefix,
+          x1, y1, x2, y2,
+          stroke: color,
+          strokeWidth: sw,
+          strokeLinecap: 'round',
+          markerEnd: `url(#${markerId})`,
+          className: cls,
+        })
+      }
+      return null
+    }
+
+    function shapeAnchorPos(shape, width) {
+      if (!shape) return { x: 16, y: 16 }
+      if (shape.kind === 'freehand' && shape.points?.length) {
+        return { x: shape.points[0][0] * width, y: shape.points[0][1] }
+      }
+      if (shape.kind === 'arrow' && shape.points?.length >= 2) {
+        return { x: shape.points[0][0] * width, y: shape.points[0][1] }
+      }
+      return { x: shape.x * width, y: shape.y }
+    }
+
+    function IconTool({ kind, size = 14 }) {
+      const common = { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }
+      if (kind === 'read') return h('svg', common, h('path', { d: 'M3.5 2.5L12.5 8l-4.2 1.1L6.8 13.5 3.5 2.5Z' }))
+      if (kind === 'freehand') return h('svg', common, h('path', { d: 'M2.5 11.5c1.8-4.2 3.8-4.2 5.2-1 1.4 3.2 3.4 2.2 5.8-5' }))
+      if (kind === 'rect') return h('svg', common, h('rect', { x: 2.5, y: 3.5, width: 11, height: 9, rx: 1.5 }))
+      if (kind === 'ellipse') return h('svg', common, h('ellipse', { cx: 8, cy: 8, rx: 5.5, ry: 4.2 }))
+      if (kind === 'arrow') return h('svg', common, h('path', { d: 'M3 13L13 3M7 3h6v6' }))
+      return h(IconPinOutlineRegular, { size })
     }
 
     function createMemorialViews({ ctx, store, IconMemorial, useSlice, shallowEq }) {
       const disposeEn = ctx.locale.register(NS, 'en', EN)
       const disposeZh = ctx.locale.register(NS, 'zh', ZH)
-      const tBase = ctx.locale.bind(NS)
-
       const useT = () => {
         React.useSyncExternalStore(
           fn => ctx.locale.subscribe(fn),
           () => ctx.locale.getSnapshot(),
         )
-        return tBase
+        return ctx.locale.bind(NS)
       }
 
       const wrapTip = (label, child, side = 'top') => (Tooltip
-        ? h(Tooltip, { label, side, portal: true, delayMs: 350 }, child)
+        ? h(Tooltip, { label, side, portal: true, delayMs: 300 }, child)
         : child)
 
-      const hasSidebarTab = kind => {
-        try {
-          const tabs = ctx.get?.('sidebarRightTabs')
-          return Boolean(tabs?.get?.(kind))
-        } catch {
-          return false
-        }
+      const hasSideChatTab = () => {
+        const tabs = ctx.get?.('sidebarRightTabs')
+        if (!tabs) return false
+        if (typeof tabs.has === 'function') return Boolean(tabs.has('side-chat'))
+        if (typeof tabs.list === 'function') return tabs.list().some(item => item?.key === 'side-chat' || item?.id === 'side-chat')
+        if (typeof tabs.get === 'function') return Boolean(tabs.get('side-chat'))
+        return false
       }
 
-      const openFileInSidebar = (memorial, rawPath) => {
-        const uri = fileAddress(memorial?.sessionId, memorial?.workspacePath, rawPath)
-        if (uri && typeof ctx.sidebarRight?.openResource === 'function') {
-          ctx.sidebarRight.openResource(uri)
-        }
+      const openFileInSidebar = (memorial, path) => {
+        if (!memorial?.sessionId || !path) return
+        ctx.sidebarRight?.openResource?.(fileAddress(memorial.sessionId, path))
       }
 
       const openAttachmentInSidebar = (memorial, att) => {
         if (!memorial?.sessionId || !att) return
         if (att.kind === 'diff') {
-          const uri = diffAddress(memorial.sessionId, att)
-          if (uri) ctx.sidebarRight?.openResource?.(uri)
+          ctx.sidebarRight?.openResource?.(diffAddress(memorial.sessionId, att))
           return
         }
         if (att.kind === 'canvas' && att.path) {
-          if (hasSidebarTab('canvas') && typeof ctx.sidebarRight?.openTab === 'function') {
-            ctx.sidebarRight.openTab('canvas', { params: { path: resolveAbsPath(memorial.workspacePath, att.path) } })
+          const tabs = ctx.get?.('sidebarRightTabs')
+          const hasCanvas = Boolean(tabs && (tabs.has?.('canvas') || tabs.get?.('canvas') || tabs.list?.().some(i => i?.key === 'canvas')))
+          if (hasCanvas && typeof ctx.sidebarRight?.openTab === 'function') {
+            ctx.sidebarRight.openTab('canvas', { params: { path: att.path } })
             return
           }
-          openFileInSidebar(memorial, att.path)
-          return
         }
         if (att.path) openFileInSidebar(memorial, att.path)
-      }
-
-      function intentLabel(intent, t) {
-        if (intent === 'fix') return t('intentFix')
-        if (intent === 'spec') return t('intentSpec')
-        if (intent === 'evidence') return t('intentEvidence')
-        return t('intentQuestion')
-      }
-
-      function intentDesc(intent, t) {
-        if (intent === 'fix') return t('intentFixDesc')
-        if (intent === 'spec') return t('intentSpecDesc')
-        if (intent === 'evidence') return t('intentEvidenceDesc')
-        return t('intentQuestionDesc')
-      }
-
-      function intentTone(intent) {
-        if (intent === 'fix') return 'warning'
-        if (intent === 'spec') return 'neutral'
-        if (intent === 'evidence') return 'warning'
-        return 'quiet'
-      }
-
-      function InlineAnnotations({ items, onEdit, onDelete, onRequeue, busy, t }) {
-        if (!items || items.length === 0) return null
-        return h('div', { className: 'mmp-ann-inline-list' },
-          items.map(ann => h('div', {
-            key: ann.id,
-            className: `mmp-ann-card${ann.state === 'sent' ? ' is-sent' : ''}${ann.enabled ? '' : ' is-muted'}`,
-          },
-          h('div', { className: 'mmp-ann-head' },
-            h('div', { className: 'mmp-row' },
-              h('span', { className: 'mmp-ann-id' }, ann.shortId),
-              h(Tag, { tone: 'quiet' }, `v${ann.observedVersion}`),
-              h(Tag, { tone: intentTone(ann.intent) }, intentLabel(ann.intent, t)),
-              h(Tag, { tone: ann.state === 'sent' ? 'success' : 'neutral' },
-                ann.state === 'sent' ? t('annStateSent') : (ann.state === 'resolved' ? t('annStateResolved') : t('annStateDraft')))),
-            h('div', { className: 'mmp-row' },
-              ann.state === 'sent'
-                ? h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: () => onRequeue(ann) }, t('annRequeue'))
-                : h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: () => onEdit(ann) }, t('annEdit')),
-              wrapTip(t('annDelete'), h(Button, {
-                size: 'sm', variant: 'ghost', disabled: busy,
-                'aria-label': t('annDelete'),
-                icon: h(IconTrashOutlineRegular, { size: 13 }),
-                onClick: () => onDelete(ann),
-              })))),
-          ann.quote ? h('div', { className: 'mmp-ann-quote' }, h(QuotePreview, { text: ann.quote })) : null,
-          h('p', { className: 'mmp-ann-note' }, ann.note))))
-      }
-
-      function AnnotationModal({ draft, onClose, onSave, busy, t }) {
-        const [intent, setIntent] = React.useState(draft.intent || 'fix')
-        const [note, setNote] = React.useState(draft.note || '')
-        const [err, setErr] = React.useState('')
-
-        const submit = async () => {
-          const clean = note.trim()
-          if (!clean) { setErr(t('annNoteReq')); return }
-          setErr('')
-          try {
-            await onSave({ ...draft, intent, note: clean })
-          } catch (error) {
-            setErr(error?.message || String(error))
-          }
-        }
-
-        const onKeyDown = e => {
-          if (isImeComposing(e)) return
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            if (!busy) onClose()
-            return
-          }
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault()
-            if (!busy) void submit()
-          }
-        }
-
-        return h(Modal, {
-          open: true,
-          onClose: () => { if (!busy) onClose() },
-          title: draft.annotationId ? t('annModalEditTitle') : t('annModalAddTitle'),
-          closeLabel: t('close'),
-          className: 'mmp-modal',
-          contentClassName: 'mmp-modal-body',
-          footer: h(React.Fragment, null,
-            h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: onClose }, t('cancel')),
-            h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => void submit() }, t('save'))),
-        },
-        h('div', { className: 'mmp-col mmp-gap-md' },
-          h('div', { className: 'mmp-meta-line' },
-            h('span', { className: 'mmp-field-lbl' }, t('annTarget')),
-            h('span', { className: 'mmp-target-val' }, draft.targetLabel || t('tabBrief'))),
-          draft.quote ? h(QuotePreview, { text: draft.quote }) : null,
-          h('div', { className: 'mmp-col mmp-gap-xs' },
-            h('span', { className: 'mmp-field-lbl' }, t('annIntentLabel')),
-            h('div', { className: 'mmp-intent-grid' },
-              INTENTS.map(item => h(Button, {
-                key: item,
-                size: 'sm',
-                variant: intent === item ? 'primary' : 'outline',
-                onClick: () => setIntent(item),
-              }, intentLabel(item, t)))),
-            h('span', { className: 'mmp-caption' }, intentDesc(intent, t))),
-          h('div', { className: 'mmp-col mmp-gap-xs' },
-            h('label', { className: 'mmp-field-lbl', htmlFor: 'mmp-ann-note' }, t('annNoteLabel')),
-            h('textarea', {
-              id: 'mmp-ann-note',
-              className: 'mmp-textarea',
-              value: note,
-              placeholder: t('annNotePh'),
-              rows: 4,
-              autoFocus: true,
-              disabled: busy,
-              onChange: e => { setNote(e.target.value); if (err) setErr('') },
-              onKeyDown,
-            }),
-            h('span', { className: 'mmp-caption' }, t('annShortcutHint'))),
-          err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null))
-      }
-
-      function AttachFileModal({ onClose, onAdd, busy, t }) {
-        const [path, setPath] = React.useState('')
-        const [label, setLabel] = React.useState('')
-        const [err, setErr] = React.useState('')
-
-        const submit = async () => {
-          const cleanPath = path.trim()
-          if (!cleanPath) { setErr(t('addFilePathReq')); return }
-          setErr('')
-          try {
-            await onAdd({ path: cleanPath, label: label.trim() || undefined })
-          } catch (error) {
-            setErr(error?.message || String(error))
-          }
-        }
-
-        const onKeyDown = e => {
-          if (isImeComposing(e)) return
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            if (!busy) onClose()
-            return
-          }
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            if (!busy) void submit()
-          }
-        }
-
-        return h(Modal, {
-          open: true,
-          onClose: () => { if (!busy) onClose() },
-          title: t('addFileTitle'),
-          closeLabel: t('close'),
-          className: 'mmp-modal',
-          contentClassName: 'mmp-modal-body',
-          footer: h(React.Fragment, null,
-            h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: onClose }, t('cancel')),
-            h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => void submit() }, t('add'))),
-        },
-        h('div', { className: 'mmp-col mmp-gap-md' },
-          h('div', { className: 'mmp-col mmp-gap-xs' },
-            h('label', { className: 'mmp-field-lbl', htmlFor: 'mmp-att-path' }, t('addFilePathLabel')),
-            h(Input, {
-              id: 'mmp-att-path',
-              value: path,
-              placeholder: t('addFilePathPh'),
-              disabled: busy,
-              onChange: e => { setPath(e.target.value); if (err) setErr('') },
-              onKeyDown,
-            })),
-          h('div', { className: 'mmp-col mmp-gap-xs' },
-            h('label', { className: 'mmp-field-lbl', htmlFor: 'mmp-att-lbl' }, t('addFileLabelLabel')),
-            h(Input, {
-              id: 'mmp-att-lbl',
-              value: label,
-              placeholder: t('addFileLabelPh'),
-              disabled: busy,
-              onChange: e => setLabel(e.target.value),
-              onKeyDown,
-            })),
-          err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null))
-      }
-
-      function DispatchModal({ memorial, mode, observedVersion, draftItems, rt, onClose, onConfirm, onOpenSession, busy, t }) {
-        const [extraNote, setExtraNote] = React.useState('')
-        const [err, setErr] = React.useState('')
-        const preview = buildFeedbackPreview(memorial, draftItems, mode, extraNote, observedVersion)
-        const isAsk = mode === 'ask-only'
-        const rtInfo = runtimeMeta(memorial.sessionId, rt, t)
-
-        const confirm = async () => {
-          if (!preview) { setErr(t('dispatchNeedContent')); return }
-          setErr('')
-          try {
-            await onConfirm({ mode, extraNote: extraNote.trim(), observedVersion })
-          } catch (error) {
-            setErr(error?.code === 'session_busy' ? t('dispatchBusyErr') : (error?.message || String(error)))
-          }
-        }
-
-        const onKeyDown = e => {
-          if (isImeComposing(e)) return
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            if (!busy) onClose()
-            return
-          }
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault()
-            if (!busy && preview && !rtInfo.busy) void confirm()
-          }
-        }
-
-        return h(Modal, {
-          open: true,
-          onClose: () => { if (!busy) onClose() },
-          title: isAsk ? t('dispatchAskTitle') : t('dispatchReviseTitle'),
-          closeLabel: t('close'),
-          className: 'mmp-modal mmp-modal-lg',
-          contentClassName: 'mmp-modal-body',
-          footer: h(React.Fragment, null,
-            h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: onClose }, t('cancel')),
-            h(Button, {
-              size: 'sm',
-              variant: 'primary',
-              disabled: busy || !preview || rtInfo.busy,
-              icon: h(IconPaperPlaneOutlineRegular, { size: 14 }),
-              onClick: () => void confirm(),
-            }, busy ? t('dispatchSending') : (isAsk ? t('dispatchConfirmAsk') : t('dispatchConfirmRevise')))),
-        },
-        h('div', { className: 'mmp-col mmp-gap-md' },
-          h('div', { className: 'mmp-dispatch-facts' },
-            h('div', { className: 'mmp-fact' },
-              h('span', { className: 'mmp-field-lbl' }, t('dispatchTarget')),
-              h('span', { className: 'mmp-fact-val' }, memorial.sessionTitle || memorial.sessionId)),
-            h('div', { className: 'mmp-fact' },
-              h('span', { className: 'mmp-field-lbl' }, t('dispatchObserved')),
-              h('span', { className: 'mmp-fact-val' }, `v${observedVersion}`))),
-          h('div', { className: `mmp-boundary${isAsk ? ' is-ask' : ''}` },
-            h(IconInfoOutlineRegular, { size: 15 }),
-            h('span', null, isAsk ? t('dispatchBoundaryAsk') : t('dispatchBoundaryRevise'))),
-          rtInfo.busy ? h('div', { className: 'mmp-warn-box', role: 'alert' },
-            h('span', null, t('dispatchBusyErr')),
-            h(Button, { size: 'sm', variant: 'outline', onClick: () => { onClose(); onOpenSession() } }, t('openSession'))) : null,
-          h('div', { className: 'mmp-col mmp-gap-xs' },
-            h('label', { className: 'mmp-field-lbl', htmlFor: 'mmp-disp-extra' }, t('dispatchExtraLabel')),
-            h('textarea', {
-              id: 'mmp-disp-extra',
-              className: 'mmp-textarea',
-              value: extraNote,
-              placeholder: t('dispatchExtraPh'),
-              rows: 3,
-              disabled: busy,
-              onChange: e => { setExtraNote(e.target.value); if (err) setErr('') },
-              onKeyDown,
-            })),
-          h('div', { className: 'mmp-col mmp-gap-xs' },
-            h('span', { className: 'mmp-field-lbl' }, t('dispatchPreviewLabel')),
-            preview
-              ? h(CodeBlock, {
-                code: preview,
-                lang: 'markdown',
-                showHeader: false,
-                copyLabel: t('copyCode'),
-                copiedLabel: t('copiedCode'),
-                className: 'mmp-preview-code',
-              })
-              : h('p', { className: 'mmp-caption' }, t('dispatchNeedContent'))),
-          err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null))
-      }
-
-      function ArtifactPane({ memorial, revision, att, cache, onLoadArtifact, onRemoveAttachment, onAnnotate, annotations, onEditAnn, onDeleteAnn, onRequeueAnn, busy, t }) {
-        const cacheKey = `${memorial.id}:${revision.version}:${att.id}`
-        const entry = cache[cacheKey]
-
-        React.useEffect(() => {
-          if (att.kind === 'diff') return
-          if (!entry) onLoadArtifact(memorial.id, att.id, revision.version)
-        }, [cacheKey, att.kind, entry])
-
-        const targetId = `att:${att.id}`
-        const inlineAnns = annotations.filter(a => a.targetId === targetId)
-
-        if (att.kind === 'diff') {
-          return h('section', {
-            className: 'mmp-section-card',
-            'data-memorial-target-id': targetId,
-            'data-memorial-target-label': att.label,
-          },
-          h('div', { className: 'mmp-sec-head' },
-            h('div', { className: 'mmp-row' },
-              h(IconFilesDiffOutlineRegular, { size: 16 }),
-              h('h3', { className: 'mmp-sec-title' }, att.label),
-              att.fileCount !== undefined ? h(Tag, { tone: 'neutral' }, tf(t, 'diffFilesCount', { n: att.fileCount })) : null),
-            h('div', { className: 'mmp-row' },
-              h(Button, {
-                size: 'sm', variant: 'ghost', icon: h(IconEditOutlineRegular, { size: 13 }),
-                onClick: () => onAnnotate({ targetId, targetLabel: att.label, quote: '', intent: 'fix' }),
-              }, t('annotate')),
-              wrapTip(t('removeAttachment'), h(Button, {
-                size: 'sm', variant: 'ghost', disabled: busy, 'aria-label': t('removeAttachment'),
-                icon: h(IconTrashOutlineRegular, { size: 13 }),
-                onClick: () => onRemoveAttachment(att.id),
-              })))),
-          h('p', { className: 'mmp-body-note' }, t('diffCardDesc')),
-          h('div', { className: 'mmp-row' },
-            h(Button, {
-              size: 'sm', variant: 'primary',
-              disabled: !memorial.sessionId,
-              icon: h(IconRightUpOutlineRegular, { size: 14 }),
-              onClick: () => openAttachmentInSidebar(memorial, att),
-            }, t('openDiffInSidebar'))),
-          h(InlineAnnotations, { items: inlineAnns, onEdit: onEditAnn, onDelete: onDeleteAnn, onRequeue: onRequeueAnn, busy, t }))
-        }
-
-        const artifact = entry?.data ?? null
-        return h('section', {
-          className: 'mmp-section-card',
-          'data-memorial-target-id': targetId,
-          'data-memorial-target-label': att.label,
-        },
-        h('div', { className: 'mmp-sec-head' },
-          h('div', { className: 'mmp-row mmp-min0' },
-            att.kind === 'plan'
-              ? h(IconPlanOutlineRegular, { size: 16 })
-              : h(FileTypeIcon, { path: att.path || att.label, size: 16 }),
-            h('h3', { className: 'mmp-sec-title mmp-ellip' }, att.label),
-            artifact?.truncated ? h(Tag, { tone: 'warning' }, t('artifactTruncated')) : null),
-          h('div', { className: 'mmp-row' },
-            att.path && memorial.sessionId ? h(Button, {
-              size: 'sm', variant: 'outline',
-              icon: h(IconRightUpOutlineRegular, { size: 13 }),
-              onClick: () => openAttachmentInSidebar(memorial, att),
-            }, att.kind === 'canvas' ? t('openCanvasInSidebar') : t('openInSidebar')) : null,
-            h(Button, {
-              size: 'sm', variant: 'ghost',
-              icon: h(IconEditOutlineRegular, { size: 13 }),
-              onClick: () => onAnnotate({ targetId, targetLabel: att.label, quote: '', intent: 'fix' }),
-            }, t('annotate')),
-            wrapTip(t('removeAttachment'), h(Button, {
-              size: 'sm', variant: 'ghost', disabled: busy, 'aria-label': t('removeAttachment'),
-              icon: h(IconTrashOutlineRegular, { size: 13 }),
-              onClick: () => onRemoveAttachment(att.id),
-            })))),
-        att.path ? h('div', { className: 'mmp-path-row' }, h(PathLabel, { path: att.path })) : null,
-        att.description ? h('p', { className: 'mmp-body-note' }, att.description) : null,
-        entry?.loading ? h('p', { className: 'mmp-caption' }, t('artifactLoading'))
-          : entry?.error ? h('p', { className: 'mmp-err', role: 'alert' }, entry.error || t('artifactError'))
-            : artifact?.kind === 'binary'
-              ? h('p', { className: 'mmp-body-note' }, tf(t, 'artifactBinary', { size: formatBytes(artifact.size) }))
-              : artifact?.kind === 'markdown'
-                ? h('div', { className: 'mmp-md-wrap' }, h(MarkdownText, { text: artifact.content || '' }))
-                : artifact?.content
-                  ? h(CodeBlock, {
-                    code: artifact.content,
-                    lang: langFromPath(artifact.path || att.path || att.label),
-                    copyLabel: t('copyCode'),
-                    copiedLabel: t('copiedCode'),
-                    className: 'mmp-art-code',
-                  })
-                  : null,
-        h(InlineAnnotations, { items: inlineAnns, onEdit: onEditAnn, onDelete: onDeleteAnn, onRequeue: onRequeueAnn, busy, t }))
-      }
-
-      function MemorialReader({ memorial, rt, onBack, showInboxLink, t }) {
-        const [viewedVersionById, setViewedVersionById] = React.useState({})
-        const [activeTab, setActiveTab] = React.useState('brief')
-        const [versionMenuOpen, setVersionMenuOpen] = React.useState(false)
-        const [artifactCache, setArtifactCache] = React.useState({})
-        const [annModal, setAnnModal] = React.useState(null)
-        const [attachModal, setAttachModal] = React.useState(false)
-        const [generateModal, setGenerateModal] = React.useState(false)
-        const [dispatchMode, setDispatchMode] = React.useState(null)
-        const [deleteModal, setDeleteModal] = React.useState(false)
-        const [trayExpanded, setTrayExpanded] = React.useState(false)
-        const [busy, setBusy] = React.useState(false)
-        const [toast, setToast] = React.useState(null)
-        const [selectionPill, setSelectionPill] = React.useState(null)
-        const readerRef = React.useRef(null)
-        const toastSeqRef = React.useRef(0)
-
-        const showToast = (text, tone) => {
-          toastSeqRef.current += 1
-          setToast({ id: toastSeqRef.current, text, tone })
-        }
-
-        const revisions = memorial.revisions ?? []
-        const latestRev = revisions[revisions.length - 1]
-        const trackedVer = viewedVersionById[memorial.id]
-        const viewedVersion = trackedVer && revisions.some(r => r.version === trackedVer)
-          ? trackedVer
-          : memorial.currentVersion
-
-        React.useEffect(() => {
-          setViewedVersionById(prev => (prev[memorial.id] ? prev : { ...prev, [memorial.id]: memorial.currentVersion }))
-          setActiveTab('brief')
-          setSelectionPill(null)
-        }, [memorial.id])
-
-        const revision = revisions.find(r => r.version === viewedVersion) ?? latestRev
-        const hasNewerVersion = memorial.currentVersion > viewedVersion
-
-        const attachments = revision?.attachments ?? []
-        const activeAtt = activeTab.startsWith('att:')
-          ? attachments.find(a => `att:${a.id}` === activeTab) ?? null
-          : null
-
-        React.useEffect(() => {
-          if (activeTab !== 'brief' && !activeAtt) setActiveTab('brief')
-        }, [activeTab, activeAtt])
-
-        const loadArtifact = React.useCallback((memorialId, attachmentId, version) => {
-          const key = `${memorialId}:${version}:${attachmentId}`
-          setArtifactCache(prev => (prev[key] ? prev : { ...prev, [key]: { loading: true, data: null, error: null } }))
-          void store.readArtifact(memorialId, attachmentId, version).then(
-            data => setArtifactCache(prev => ({ ...prev, [key]: { loading: false, data, error: null } })),
-            error => setArtifactCache(prev => ({ ...prev, [key]: { loading: false, data: null, error: error?.message || t('artifactError') } })),
-          )
-        }, [t])
-
-        const handleSelection = React.useCallback(() => {
-          if (typeof window === 'undefined') return
-          const root = readerRef.current
-          const sel = window.getSelection?.()
-          if (!root || !sel || sel.rangeCount === 0 || sel.isCollapsed) {
-            setSelectionPill(null)
-            return
-          }
-          const quote = sel.toString().trim()
-          if (quote.length < 2) { setSelectionPill(null); return }
-          const anchorNode = sel.anchorNode
-          if (!anchorNode || !root.contains(anchorNode)) { setSelectionPill(null); return }
-          const hostEl = anchorNode.nodeType === 1 ? anchorNode : anchorNode.parentElement
-          const targetEl = hostEl?.closest?.('[data-memorial-target-id]') ?? null
-          const targetId = targetEl?.getAttribute('data-memorial-target-id') || 'brief'
-          const targetLabel = targetEl?.getAttribute('data-memorial-target-label') || memorial.title
-          const range = sel.getRangeAt(0)
-          const rect = range.getBoundingClientRect?.()
-          const rootRect = root.getBoundingClientRect?.()
-          if (!rect || !rootRect || (rect.width === 0 && rect.height === 0)) { setSelectionPill(null); return }
-          setSelectionPill({
-            quote: quote.slice(0, 1000),
-            targetId,
-            targetLabel,
-            top: Math.max(8, rect.top - rootRect.top + root.scrollTop - 38),
-            left: Math.min(Math.max(12, rect.left - rootRect.left), Math.max(12, rootRect.width - 170)),
-          })
-        }, [memorial.title])
-
-        const runOp = async (op, successToast) => {
-          setBusy(true)
-          try {
-            const res = await store.operate(op)
-            if (successToast) showToast(successToast, 'success')
-            return res
-          } catch (error) {
-            showToast(error?.message || String(error))
-            throw error
-          } finally {
-            setBusy(false)
-          }
-        }
-
-        const handleToggleOption = async (sec, optionId) => {
-          const current = Array.isArray(memorial.pickedOptions?.[sec.id]) ? memorial.pickedOptions[sec.id] : []
-          let next
-          if (sec.multiSelect) {
-            next = current.includes(optionId) ? current.filter(id => id !== optionId) : [...current, optionId]
-          } else {
-            next = current.includes(optionId) ? [] : [optionId]
-          }
-          await runOp({ action: 'set_picked_options', memorialId: memorial.id, sectionId: sec.id, optionIds: next })
-        }
-
-        const handleSaveAnnotation = async draft => {
-          if (draft.annotationId) {
-            await runOp({
-              action: 'update_annotation',
-              memorialId: memorial.id,
-              annotationId: draft.annotationId,
-              intent: draft.intent,
-              note: draft.note,
-            })
-          } else {
-            await runOp({
-              action: 'add_annotation',
-              memorialId: memorial.id,
-              observedVersion: viewedVersion,
-              targetId: draft.targetId,
-              targetLabel: draft.targetLabel,
-              quote: draft.quote,
-              intent: draft.intent,
-              note: draft.note,
-            })
-          }
-          setAnnModal(null)
-          setSelectionPill(null)
-        }
-
-        const handleToggleReviewStatus = async () => {
-          const nextStatus = memorial.reviewStatus === 'done'
-            ? (hasDecisionInRevision(latestRev) ? 'needs-decision' : 'unread')
-            : 'done'
-          await runOp(
-            { action: 'set_review_status', memorialId: memorial.id, reviewStatus: nextStatus },
-            nextStatus === 'done' ? t('approvedToast') : t('reopenedToast'),
-          )
-        }
-
-        const handleCollect = async () => {
-          if (!memorial.sessionId) return
-          setBusy(true)
-          try {
-            await store.collect(memorial.sessionId)
-            showToast(t('collectedToast'), 'success')
-          } catch (error) {
-            showToast(error?.message || String(error))
-          } finally {
-            setBusy(false)
-          }
-        }
-
-        const handleDispatch = async ({ mode, extraNote, observedVersion: obsVer }) => {
-          setBusy(true)
-          try {
-            await store.dispatch({ memorialId: memorial.id, mode, extraNote, observedVersion: obsVer })
-            setDispatchMode(null)
-            showToast(t('dispatchSentToast'), 'success')
-          } finally {
-            setBusy(false)
-          }
-        }
-
-        const handleCopySummary = async () => {
-          const s = revision?.summary ?? {}
-          const lines = [
-            `# ${memorial.title} (v${revision?.version ?? memorial.currentVersion})`,
-            s.conclusion ? `Conclusion: ${s.conclusion}` : '',
-            s.impact ? `Impact: ${s.impact}` : '',
-            s.unverified ? `Unverified: ${s.unverified}` : '',
-            s.decisionPrompt ? `Decision: ${s.decisionPrompt}` : '',
-          ].filter(Boolean).join('\n\n')
-          const ok = await copyToClipboard(lines)
-          showToast(ok ? t('copied') : t('copyFailed'), ok ? 'success' : undefined)
-        }
-
-        const allAnns = memorial.annotations ?? []
-        const draftAnns = allAnns.filter(a => a.state === 'draft')
-        const enabledDrafts = draftAnns.filter(a => a.enabled)
-        const sentAnns = allAnns.filter(a => a.state === 'sent')
-        const reviewMeta = reviewStatusMeta(memorial.reviewStatus, t)
-        const evMeta = summarizeEvidence(revision?.evidence, t)
-        const rtInfo = runtimeMeta(memorial.sessionId, rt, t)
-        const sideChatAvailable = hasSidebarTab('side-chat')
-        const dispatchDisabled = busy || !memorial.sessionId || rtInfo.busy
-        const dispatchTip = !memorial.sessionId ? t('unlinkedTip') : (rtInfo.busy ? t('busyTip') : '')
-
-        const evidenceById = new Map((revision?.evidence ?? []).map(item => [item.id, item]))
-        const hasEvidenceSection = (revision?.sections ?? []).some(s => s.type === 'evidence-list')
-
-        const renderEvidenceList = (items, targetId, targetLabel) => {
-          const inlineAnns = allAnns.filter(a => a.targetId === targetId)
-          return h('section', {
-            key: targetId,
-            className: 'mmp-section-card',
-            'data-memorial-target-id': targetId,
-            'data-memorial-target-label': targetLabel,
-          },
-          h('div', { className: 'mmp-sec-head' },
-            h('div', { className: 'mmp-row' },
-              h(IconCheckCircleOutlineRegular, { size: 15 }),
-              h('h3', { className: 'mmp-sec-title' }, targetLabel)),
-            h(Button, {
-              size: 'sm', variant: 'ghost', icon: h(IconEditOutlineRegular, { size: 13 }),
-              onClick: () => setAnnModal({ targetId, targetLabel, quote: '', intent: 'evidence' }),
-            }, t('annotate'))),
-          h('div', { className: 'mmp-ev-list' },
-            items.map(ev => {
-              const evAnns = allAnns.filter(a => a.targetId === `ev:${ev.id}`)
-              return h('div', {
-                key: ev.id,
-                className: `mmp-ev-item is-${evidenceTone(ev.status)}`,
-                'data-memorial-target-id': `ev:${ev.id}`,
-                'data-memorial-target-label': ev.claim.slice(0, 60),
-              },
-              h('div', { className: 'mmp-ev-top' },
-                h(Tag, { tone: evidenceTone(ev.status) }, evidenceLabel(ev.status, t)),
-                h('span', { className: 'mmp-ev-claim' }, ev.claim)),
-              ev.detail ? h('p', { className: 'mmp-ev-detail' }, ev.detail) : null,
-              h('div', { className: 'mmp-ev-meta' },
-                ev.reportedBy ? h('span', null, tf(t, 'evReportedBy', { by: ev.reportedBy })) : null,
-                ev.subject ? h('span', null, tf(t, 'evSubject', { subject: ev.subject })) : null,
-                ev.scope ? h('span', null, tf(t, 'evScope', { scope: ev.scope })) : null,
-                ev.sourcePath && memorial.sessionId
-                  ? h(Button, {
-                    size: 'sm', variant: 'ghost',
-                    icon: h(IconRightUpOutlineRegular, { size: 12 }),
-                    onClick: () => openFileInSidebar(memorial, ev.sourcePath),
-                  }, h(PathLabel, { path: ev.sourcePath }))
-                  : (ev.sourcePath ? h(PathLabel, { path: ev.sourcePath }) : null),
-                ev.sourceUrl
-                  ? h('a', { href: ev.sourceUrl, target: '_blank', rel: 'noopener noreferrer', className: 'mmp-link' }, ev.sourceUrl)
-                  : null),
-              h('div', { className: 'mmp-ev-actions' },
-                h(Button, {
-                  size: 'sm', variant: 'ghost',
-                  icon: h(IconEditOutlineRegular, { size: 12 }),
-                  onClick: () => setAnnModal({ targetId: `ev:${ev.id}`, targetLabel: ev.claim.slice(0, 60), quote: ev.claim, intent: 'fix' }),
-                }, t('annotate')),
-                h(Button, {
-                  size: 'sm', variant: 'ghost',
-                  icon: h(IconWarningTriangleOutlineRegular, { size: 12 }),
-                  onClick: () => setAnnModal({ targetId: `ev:${ev.id}`, targetLabel: ev.claim.slice(0, 60), quote: ev.claim, intent: 'evidence' }),
-                }, t('requestEvidence'))),
-              h(InlineAnnotations, {
-                items: evAnns,
-                onEdit: a => setAnnModal({ annotationId: a.id, targetId: a.targetId, targetLabel: a.targetLabel, quote: a.quote, intent: a.intent, note: a.note }),
-                onDelete: a => void runOp({ action: 'remove_annotation', memorialId: memorial.id, annotationId: a.id }),
-                onRequeue: a => void runOp({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }),
-                busy, t,
-              }))
-            })),
-          h(InlineAnnotations, {
-            items: inlineAnns,
-            onEdit: a => setAnnModal({ annotationId: a.id, targetId: a.targetId, targetLabel: a.targetLabel, quote: a.quote, intent: a.intent, note: a.note }),
-            onDelete: a => void runOp({ action: 'remove_annotation', memorialId: memorial.id, annotationId: a.id }),
-            onRequeue: a => void runOp({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }),
-            busy, t,
-          }))
-        }
-
-        const renderSection = sec => {
-          const targetId = `sec:${sec.id}`
-          const inlineAnns = allAnns.filter(a => a.targetId === targetId)
-
-          if (sec.type === 'evidence-list') {
-            const list = sec.evidenceIds?.length
-              ? sec.evidenceIds.map(id => evidenceById.get(id)).filter(Boolean)
-              : (revision?.evidence ?? [])
-            return renderEvidenceList(list, targetId, sec.title)
-          }
-
-          if (sec.type === 'markdown') {
-            return h('section', {
-              key: sec.id,
-              className: 'mmp-section-card',
-              'data-memorial-target-id': targetId,
-              'data-memorial-target-label': sec.title,
-            },
-            h('div', { className: 'mmp-sec-head' },
-              h('div', { className: 'mmp-row' },
-                h(IconListPenOutlineRegular, { size: 15 }),
-                h('h3', { className: 'mmp-sec-title' }, sec.title)),
-              h(Button, {
-                size: 'sm', variant: 'ghost', icon: h(IconEditOutlineRegular, { size: 13 }),
-                onClick: () => setAnnModal({ targetId, targetLabel: sec.title, quote: '', intent: 'fix' }),
-              }, t('annotate'))),
-            h('div', { className: 'mmp-md-wrap' }, h(MarkdownText, { text: sec.body || '' })),
-            h(InlineAnnotations, {
-              items: inlineAnns,
-              onEdit: a => setAnnModal({ annotationId: a.id, targetId: a.targetId, targetLabel: a.targetLabel, quote: a.quote, intent: a.intent, note: a.note }),
-              onDelete: a => void runOp({ action: 'remove_annotation', memorialId: memorial.id, annotationId: a.id }),
-              onRequeue: a => void runOp({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }),
-              busy, t,
-            }))
-          }
-
-          if (sec.type === 'comparison') {
-            const dims = sec.dimensions ?? []
-            const cands = sec.candidates ?? []
-            return h('section', {
-              key: sec.id,
-              className: 'mmp-section-card',
-              'data-memorial-target-id': targetId,
-              'data-memorial-target-label': sec.title,
-            },
-            h('div', { className: 'mmp-sec-head' },
-              h('div', { className: 'mmp-row' },
-                h(IconLayersOutlineRegular, { size: 15 }),
-                h('h3', { className: 'mmp-sec-title' }, sec.title)),
-              h(Button, {
-                size: 'sm', variant: 'ghost', icon: h(IconEditOutlineRegular, { size: 13 }),
-                onClick: () => setAnnModal({ targetId, targetLabel: sec.title, quote: '', intent: 'spec' }),
-              }, t('annotate'))),
-            h('div', { className: 'mmp-table-wrap' },
-              h('table', { className: 'mmp-comp-table' },
-                h('thead', null,
-                  h('tr', null,
-                    h('th', null, t('compDimension')),
-                    cands.map(c => h('th', { key: c.id },
-                      h('div', { className: 'mmp-comp-cand' },
-                        h('span', { className: 'mmp-comp-title' }, c.title),
-                        c.summary ? h('span', { className: 'mmp-comp-sub' }, c.summary) : null))))),
-                h('tbody', null,
-                  dims.length > 0
-                    ? dims.map((dim, di) => h('tr', { key: `${sec.id}-d-${di}` },
-                      h('th', { scope: 'row' }, dim),
-                      cands.map(c => h('td', { key: `${c.id}-${di}` }, c.cells?.[di] ?? '—'))))
-                    : h('tr', null,
-                      h('th', { scope: 'row' }, t('qConclusion')),
-                      cands.map(c => h('td', { key: c.id }, c.summary || c.cells?.join(' · ') || '—')))))),
-            h(InlineAnnotations, {
-              items: inlineAnns,
-              onEdit: a => setAnnModal({ annotationId: a.id, targetId: a.targetId, targetLabel: a.targetLabel, quote: a.quote, intent: a.intent, note: a.note }),
-              onDelete: a => void runOp({ action: 'remove_annotation', memorialId: memorial.id, annotationId: a.id }),
-              onRequeue: a => void runOp({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }),
-              busy, t,
-            }))
-          }
-
-          if (sec.type === 'decision') {
-            const picked = Array.isArray(memorial.pickedOptions?.[sec.id]) ? memorial.pickedOptions[sec.id] : []
-            return h('section', {
-              key: sec.id,
-              className: 'mmp-section-card mmp-decision-card',
-              'data-memorial-target-id': targetId,
-              'data-memorial-target-label': sec.title,
-            },
-            h('div', { className: 'mmp-sec-head' },
-              h('div', { className: 'mmp-row mmp-wrap' },
-                h(IconCheckOutlineRegular, { size: 15 }),
-                h('h3', { className: 'mmp-sec-title' }, sec.title),
-                h(Tag, { tone: 'quiet' }, sec.multiSelect ? t('decisionMultiHint') : t('decisionSingleHint'))),
-              h(Button, {
-                size: 'sm', variant: 'ghost', icon: h(IconEditOutlineRegular, { size: 13 }),
-                onClick: () => setAnnModal({ targetId, targetLabel: sec.title, quote: '', intent: 'spec' }),
-              }, t('annotate'))),
-            sec.prompt ? h('p', { className: 'mmp-body-note' }, sec.prompt) : null,
-            h('div', { className: 'mmp-local-hint' }, h(Tag, { tone: 'quiet' }, t('decisionLocalHint'))),
-            h('div', { className: 'mmp-opt-grid' },
-              (sec.options ?? []).map(opt => {
-                const selected = picked.includes(opt.id)
-                return h('button', {
-                  key: opt.id,
-                  type: 'button',
-                  className: `mmp-opt-card${selected ? ' is-picked' : ''}`,
-                  'aria-pressed': selected,
-                  disabled: busy,
-                  onClick: () => void handleToggleOption(sec, opt.id),
-                },
-                h('div', { className: 'mmp-opt-top' },
-                  h('span', { className: `mmp-opt-mark${selected ? ' is-picked' : ''}`, 'aria-hidden': true },
-                    selected ? h(IconCheckOutlineRegular, { size: 12 }) : null),
-                  h('span', { className: 'mmp-opt-title' }, opt.title),
-                  opt.recommended ? h(Tag, { tone: 'success' }, t('decisionRecommended')) : null),
-                opt.description ? h('p', { className: 'mmp-opt-desc' }, opt.description) : null)
-              })),
-            h(InlineAnnotations, {
-              items: inlineAnns,
-              onEdit: a => setAnnModal({ annotationId: a.id, targetId: a.targetId, targetLabel: a.targetLabel, quote: a.quote, intent: a.intent, note: a.note }),
-              onDelete: a => void runOp({ action: 'remove_annotation', memorialId: memorial.id, annotationId: a.id }),
-              onRequeue: a => void runOp({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }),
-              busy, t,
-            }))
-          }
-
-          return null
-        }
-
-        const tabItems = [
-          { id: 'mmp-tab-brief', panelId: 'mmp-panel-body', value: 'brief', label: t('tabBrief') },
-          ...attachments.map(att => ({
-            id: `mmp-tab-${att.id}`,
-            panelId: 'mmp-panel-body',
-            value: `att:${att.id}`,
-            label: att.label,
-          })),
-        ]
-
-        const heroAnns = allAnns.filter(a => a.targetId === 'brief')
-
-        const reviseBtn = h(Button, {
-          size: 'sm',
-          variant: 'primary',
-          disabled: dispatchDisabled,
-          icon: h(IconPaperPlaneOutlineRegular, { size: 14 }),
-          onClick: () => setDispatchMode('revise'),
-        }, t('actionRevise'))
-
-        const askBtn = h(Button, {
-          size: 'sm',
-          variant: 'outline',
-          disabled: dispatchDisabled,
-          icon: h(IconQuestionOutlineRegular, { size: 14 }),
-          onClick: () => setDispatchMode('ask-only'),
-        }, t('actionAskOnly'))
-
-        return h('div', { className: 'mmp-reader-shell' },
-          toast && Toast ? h(Toast, {
-            key: toast.id,
-            text: toast.text,
-            tone: toast.tone,
-            holdMs: 2600,
-            onDone: () => setToast(null),
-          }) : null,
-          h('div', {
-            ref: readerRef,
-            className: 'mmp-reader-scroll',
-            onMouseUp: handleSelection,
-            onKeyUp: handleSelection,
-          },
-          selectionPill ? h('div', {
-            className: 'mmp-sel-float',
-            style: { top: `${selectionPill.top}px`, left: `${selectionPill.left}px` },
-          },
-          h(Button, {
-            size: 'sm',
-            variant: 'primary',
-            icon: h(IconEditOutlineRegular, { size: 13 }),
-            onMouseDown: e => e.preventDefault(),
-            onClick: () => setAnnModal({
-              targetId: selectionPill.targetId,
-              targetLabel: selectionPill.targetLabel,
-              quote: selectionPill.quote,
-              intent: 'fix',
-            }),
-          }, t('annotateSelection'))) : null,
-
-          h('div', { className: 'mmp-reader-inner' },
-            hasNewerVersion ? h('div', { className: 'mmp-version-banner', role: 'status' },
-              h('span', null, tf(t, 'newVersionBanner', { latest: memorial.currentVersion, viewed: viewedVersion })),
-              h(Button, {
-                size: 'sm', variant: 'primary',
-                onClick: () => setViewedVersionById(prev => ({ ...prev, [memorial.id]: memorial.currentVersion })),
-              }, tf(t, 'switchToLatest', { latest: memorial.currentVersion }))) : null,
-
-            h('div', { className: 'mmp-topbar' },
-              h('div', { className: 'mmp-row mmp-min0' },
-                onBack ? h(Button, {
-                  size: 'sm', variant: 'ghost', className: 'mmp-mobile-back',
-                  icon: h(IconChevronLeftOutlineRegular, { size: 15 }),
-                  onClick: onBack,
-                }, t('backToList')) : null,
-                showInboxLink ? h(Button, {
-                  size: 'sm', variant: 'ghost',
-                  icon: h(IconMemorial, { size: 14 }),
-                  onClick: () => store.openPanel(memorial.id),
-                }, t('openInbox')) : null),
-              h('div', { className: 'mmp-row mmp-wrap' },
-                revisions.length > 1 ? h(Menu, {
-                  open: versionMenuOpen,
-                  onClose: () => setVersionMenuOpen(false),
-                  portal: true,
-                  dense: true,
-                  selectedId: `v:${viewedVersion}`,
-                  anchor: h(Button, {
-                    size: 'sm', variant: 'outline',
-                    onClick: () => setVersionMenuOpen(v => !v),
-                  }, tf(t, 'versionSwitchLabel', { v: viewedVersion }), h(IconChevronDownOutlineRegular, { size: 12 })),
-                  items: revisions.toReversed().map(r => ({
-                    id: `v:${r.version}`,
-                    label: `v${r.version} · ${formatRelTime(r.capturedAt, t)}`,
-                  })),
-                  onSelect: itemId => {
-                    setVersionMenuOpen(false)
-                    const nextV = Number.parseInt(itemId.replace(/^v:/, ''), 10)
-                    if (Number.isInteger(nextV)) setViewedVersionById(prev => ({ ...prev, [memorial.id]: nextV }))
-                  },
-                }) : h(Tag, { tone: 'quiet' }, `v${revision?.version ?? memorial.currentVersion}`),
-                memorial.sessionId ? h(Button, {
-                  size: 'sm', variant: 'outline', disabled: busy,
-                  icon: h(IconSparkleRegular, { size: 13 }),
-                  onClick: () => setGenerateModal(true),
-                }, t('regenerateBtn')) : null,
-                memorial.sessionId ? h(Button, {
-                  size: 'sm', variant: 'ghost',
-                  icon: h(IconRightUpOutlineRegular, { size: 13 }),
-                  onClick: () => store.openSession(memorial.sessionId),
-                }, t('openSession')) : null,
-                wrapTip(t('copyBrief'), h(Button, {
-                  size: 'sm', variant: 'ghost', 'aria-label': t('copyBrief'),
-                  icon: h(IconCopyOutlineRegular, { size: 14 }),
-                  onClick: () => void handleCopySummary(),
-                })),
-                wrapTip(t('deleteMemorial'), h(Button, {
-                  size: 'sm', variant: 'ghost', 'aria-label': t('deleteMemorial'),
-                  icon: h(IconTrashOutlineRegular, { size: 14 }),
-                  onClick: () => setDeleteModal(true),
-                })))),
-
-            h('header', {
-              className: 'mmp-hero',
-              'data-memorial-target-id': 'brief',
-              'data-memorial-target-label': memorial.title,
-            },
-            h('div', { className: 'mmp-hero-head' },
-              h('div', { className: 'mmp-col mmp-gap-xs mmp-min0' },
-                h('h1', { className: 'mmp-title' }, memorial.title),
-                h('div', { className: 'mmp-status-strip' },
-                  h(Tag, { tone: reviewMeta.tone, className: reviewMeta.isDecision ? 'mmp-decision-tag' : undefined }, reviewMeta.text),
-                  h(Tag, { tone: evMeta.tone }, evMeta.text),
-                  h('span', { className: 'mmp-rt-pill' },
-                    h(StateDot, { state: rtInfo.dot, size: rtInfo.dot === 'running' ? 10 : 7 }),
-                    h('span', null, rtInfo.label)),
-                  revision?.capturedAt ? h('span', { className: 'mmp-caption' }, formatRelTime(revision.capturedAt, t)) : null)),
-              h(Button, {
-                size: 'sm', variant: 'ghost',
-                icon: h(IconEditOutlineRegular, { size: 13 }),
-                onClick: () => setAnnModal({ targetId: 'brief', targetLabel: memorial.title, quote: '', intent: 'fix' }),
-              }, t('annotateSummary'))),
-
-            h('div', { className: 'mmp-hero-grid' },
-              h('div', { className: 'mmp-q-card is-conclusion' },
-                h('span', { className: 'mmp-q-lbl' }, t('qConclusion')),
-                h('div', { className: 'mmp-q-body' }, h(MarkdownText, { text: revision?.summary?.conclusion || '' }))),
-              h('div', { className: 'mmp-q-card' },
-                h('span', { className: 'mmp-q-lbl' }, t('qImpact')),
-                revision?.summary?.impact
-                  ? h('div', { className: 'mmp-q-body' }, h(MarkdownText, { text: revision.summary.impact }))
-                  : h('p', { className: 'mmp-caption' }, t('noImpact'))),
-              h('div', { className: `mmp-q-card${revision?.summary?.unverified ? ' is-warn' : ''}` },
-                h('span', { className: 'mmp-q-lbl' }, t('qUnverified')),
-                revision?.summary?.unverified
-                  ? h('div', { className: 'mmp-q-body' }, h(MarkdownText, { text: revision.summary.unverified }))
-                  : h('p', { className: 'mmp-caption' }, t('noUnverified'))),
-              h('div', { className: `mmp-q-card${revision?.summary?.decisionPrompt ? ' is-decision' : ''}` },
-                h('span', { className: 'mmp-q-lbl' }, t('qDecision')),
-                revision?.summary?.decisionPrompt
-                  ? h('div', { className: 'mmp-q-body' }, h(MarkdownText, { text: revision.summary.decisionPrompt }))
-                  : h('p', { className: 'mmp-caption' }, t('noDecision')))),
-            memorial.lastDispatch?.summary ? h('div', { className: 'mmp-last-dispatch' },
-              h('span', { className: 'mmp-caption' }, tf(t, 'lastDispatchLabel', { summary: memorial.lastDispatch.summary }))) : null,
-            h(InlineAnnotations, {
-              items: heroAnns,
-              onEdit: a => setAnnModal({ annotationId: a.id, targetId: a.targetId, targetLabel: a.targetLabel, quote: a.quote, intent: a.intent, note: a.note }),
-              onDelete: a => void runOp({ action: 'remove_annotation', memorialId: memorial.id, annotationId: a.id }),
-              onRequeue: a => void runOp({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }),
-              busy, t,
-            })),
-
-            h('div', { className: 'mmp-switcher-bar' },
-              h('div', { className: 'mmp-switcher-tabs' },
-                h(SegmentedTabs, {
-                  size: 'sm',
-                  label: t('tabsLabel'),
-                  value: activeTab,
-                  items: tabItems,
-                  onChange: setActiveTab,
-                })),
-              h('div', { className: 'mmp-row' },
-                h(Button, {
-                  size: 'sm', variant: 'ghost',
-                  icon: h(IconPlusOutlineRegular, { size: 13 }),
-                  onClick: () => setAttachModal(true),
-                }, t('addFileBtn')),
-                memorial.sessionId ? wrapTip(t('recollectTip'), h(Button, {
-                  size: 'sm', variant: 'ghost', disabled: busy,
-                  icon: h(IconRefreshOutlineRegular, { size: 13 }),
-                  onClick: () => void handleCollect(),
-                })) : null)),
-
-            h('div', { id: 'mmp-panel-body', className: 'mmp-col mmp-gap-md' },
-              activeAtt
-                ? h(ArtifactPane, {
-                  memorial, revision, att: activeAtt, cache: artifactCache,
-                  onLoadArtifact: loadArtifact,
-                  onRemoveAttachment: attachmentId => void runOp({ action: 'remove_attachment', memorialId: memorial.id, attachmentId }),
-                  onAnnotate: setAnnModal,
-                  annotations: allAnns,
-                  onEditAnn: a => setAnnModal({ annotationId: a.id, targetId: a.targetId, targetLabel: a.targetLabel, quote: a.quote, intent: a.intent, note: a.note }),
-                  onDeleteAnn: a => void runOp({ action: 'remove_annotation', memorialId: memorial.id, annotationId: a.id }),
-                  onRequeueAnn: a => void runOp({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }),
-                  busy, t,
-                })
-                : h(React.Fragment, null,
-                  (revision?.sections ?? []).length > 0
-                    ? revision.sections.map(renderSection)
-                    : (!revision?.evidence?.length ? h('p', { className: 'mmp-caption' }, t('sectionEmpty')) : null),
-                  !hasEvidenceSection && (revision?.evidence?.length ?? 0) > 0
-                    ? renderEvidenceList(revision.evidence, 'ev-default', t('evidenceSectionTitle'))
-                    : null)))),
-
-          h('footer', { className: 'mmp-tray' },
-            trayExpanded ? h('div', { className: 'mmp-tray-drawer' },
-              h('div', { className: 'mmp-tray-drawer-head' },
-                h('span', { className: 'mmp-field-lbl' }, t('trayTitle')),
-                h('div', { className: 'mmp-row' },
-                  draftAnns.length > 0 ? h(Button, {
-                    size: 'sm', variant: 'ghost', disabled: busy,
-                    onClick: () => void runOp({ action: 'clear_draft_annotations', memorialId: memorial.id }),
-                  }, t('trayClearDrafts')) : null,
-                  h(Button, {
-                    size: 'sm', variant: 'ghost', 'aria-label': t('close'),
-                    icon: h(IconCloseOutlineRegular, { size: 14 }),
-                    onClick: () => setTrayExpanded(false),
-                  }))),
-              draftAnns.length > 0
-                ? h('div', { className: 'mmp-tray-list' },
-                  draftAnns.map(ann => h('div', { key: ann.id, className: 'mmp-tray-item' },
-                    h(Checkbox, {
-                      checked: ann.enabled,
-                      label: h('span', { className: 'mmp-sr' }, tf(t, 'trayEnableLabel', { id: ann.shortId })),
-                      onChange: checked => void runOp({
-                        action: 'update_annotation',
-                        memorialId: memorial.id,
-                        annotationId: ann.id,
-                        enabled: checked,
-                      }),
-                    }),
-                    h('div', { className: 'mmp-tray-copy' },
-                      h('div', { className: 'mmp-row mmp-wrap' },
-                        h('span', { className: 'mmp-ann-id' }, ann.shortId),
-                        h(Tag, { tone: intentTone(ann.intent) }, intentLabel(ann.intent, t)),
-                        h('span', { className: 'mmp-caption mmp-ellip' }, ann.targetLabel)),
-                      h('p', { className: 'mmp-tray-note' }, ann.note)),
-                    h('div', { className: 'mmp-row' },
-                      h(Button, {
-                        size: 'sm', variant: 'ghost', disabled: busy,
-                        onClick: () => setAnnModal({ annotationId: ann.id, targetId: ann.targetId, targetLabel: ann.targetLabel, quote: ann.quote, intent: ann.intent, note: ann.note }),
-                      }, t('annEdit')),
-                      h(Button, {
-                        size: 'sm', variant: 'ghost', disabled: busy, 'aria-label': t('annDelete'),
-                        icon: h(IconTrashOutlineRegular, { size: 13 }),
-                        onClick: () => void runOp({ action: 'remove_annotation', memorialId: memorial.id, annotationId: ann.id }),
-                      })))))
-                : h('p', { className: 'mmp-caption' }, t('trayEmpty')),
-              sentAnns.length > 0 ? h(DisclosureRow, {
-                title: tf(t, 'traySentHistory', { n: sentAnns.length }),
-                expandable: true,
-                expandOnRowClick: true,
-              },
-              h('div', { className: 'mmp-tray-list mmp-sent-list' },
-                sentAnns.map(ann => h('div', { key: ann.id, className: 'mmp-tray-item is-sent' },
-                  h('div', { className: 'mmp-tray-copy' },
-                    h('div', { className: 'mmp-row mmp-wrap' },
-                      h('span', { className: 'mmp-ann-id' }, ann.shortId),
-                      h(Tag, { tone: 'quiet' }, `v${ann.observedVersion}`),
-                      h(Tag, { tone: intentTone(ann.intent) }, intentLabel(ann.intent, t))),
-                    h('p', { className: 'mmp-tray-note' }, ann.note)),
-                  h(Button, {
-                    size: 'sm', variant: 'outline', disabled: busy,
-                    onClick: () => void runOp({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: ann.id }),
-                  }, t('annRequeue')))))) : null) : null,
-
-            h('div', { className: 'mmp-tray-bar' },
-              h(Button, {
-                size: 'sm',
-                variant: 'ghost',
-                icon: h(IconEditOutlineRegular, { size: 14 }),
-                onClick: () => setTrayExpanded(v => !v),
-              }, tf(t, 'traySummary', { enabled: enabledDrafts.length, sent: sentAnns.length })),
-              h('div', { className: 'mmp-tray-actions' },
-                h(Button, {
-                  size: 'sm',
-                  variant: memorial.reviewStatus === 'done' ? 'ghost' : 'outline',
-                  disabled: busy,
-                  icon: h(IconCheckCircleOutlineRegular, { size: 14 }),
-                  onClick: () => void handleToggleReviewStatus(),
-                }, memorial.reviewStatus === 'done' ? t('actionReopen') : t('actionApprove')),
-                rtInfo.busy && memorial.sessionId ? h(Button, {
-                  size: 'sm', variant: 'outline',
-                  icon: h(IconRightUpOutlineRegular, { size: 13 }),
-                  onClick: () => store.openSession(memorial.sessionId),
-                }, t('openSession')) : null,
-                dispatchTip ? wrapTip(dispatchTip, askBtn, 'top') : askBtn,
-                sideChatAvailable ? h(Button, {
-                  size: 'sm', variant: 'ghost',
-                  icon: h(IconNewChatOutlineRegular, { size: 14 }),
-                  onClick: () => ctx.sidebarRight?.openTab?.('side-chat'),
-                }, t('actionSideChat')) : null,
-                dispatchTip ? wrapTip(dispatchTip, reviseBtn, 'top') : reviseBtn))),
-
-          annModal ? h(AnnotationModal, {
-            draft: annModal,
-            onClose: () => setAnnModal(null),
-            onSave: handleSaveAnnotation,
-            busy, t,
-          }) : null,
-
-          attachModal ? h(AttachFileModal, {
-            onClose: () => setAttachModal(false),
-            onAdd: async ({ path, label }) => {
-              await runOp({ action: 'add_attachment', memorialId: memorial.id, path, label })
-              setAttachModal(false)
-            },
-            busy, t,
-          }) : null,
-
-          generateModal && memorial.sessionId ? h(GenerateModal, {
-            sessionId: memorial.sessionId,
-            memorialId: memorial.id,
-            onClose: () => setGenerateModal(false),
-            onDone: json => {
-              setGenerateModal(false)
-              if (json?.memorial?.currentVersion) {
-                setViewedVersionById(prev => ({ ...prev, [json.memorial.id]: json.memorial.currentVersion }))
-              }
-              const modelLabel = json?.route?.model || t('modelFollowSession')
-              notify(tf(t, 'generatedToast', { v: json?.memorial?.currentVersion ?? memorial.currentVersion, model: modelLabel }), 'success')
-            },
-            t,
-          }) : null,
-
-          dispatchMode ? h(DispatchModal, {
-            memorial,
-            mode: dispatchMode,
-            observedVersion: viewedVersion,
-            draftItems: enabledDrafts,
-            rt,
-            onClose: () => setDispatchMode(null),
-            onConfirm: handleDispatch,
-            onOpenSession: () => store.openSession(memorial.sessionId),
-            busy, t,
-          }) : null,
-
-          deleteModal ? h(Modal, {
-            open: true,
-            onClose: () => { if (!busy) setDeleteModal(false) },
-            title: t('deleteConfirmTitle'),
-            tone: 'warning',
-            closeLabel: t('cancel'),
-            className: 'mmp-modal',
-            contentClassName: 'mmp-modal-body',
-            footer: h(React.Fragment, null,
-              h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: () => setDeleteModal(false) }, t('cancel')),
-              h(Button, {
-                size: 'sm', variant: 'primary', disabled: busy,
-                onClick: async () => {
-                  await runOp({ action: 'delete_memorial', memorialId: memorial.id })
-                  setDeleteModal(false)
-                },
-              }, t('deleteBtn'))),
-          }, h('p', { className: 'mmp-body-note' }, t('deleteConfirmBody'))) : null)
-      }
-
-      function InboxPage() {
-        const t = useT()
-        const snap = useSlice(store, s => ({
-          loaded: s.loaded,
-          loading: s.loading,
-          error: s.error,
-          memorials: s.state?.memorials ?? [],
-          runtime: s.runtime ?? {},
-          selectedId: s.selectedMemorialId,
-        }), shallowEq)
-        const [filter, setFilter] = React.useState('all')
-        const [query, setQuery] = React.useState('')
-        const [mobileView, setMobileView] = React.useState('list')
-
-        React.useEffect(() => {
-          if (!store.getSnapshot().loaded) void store.refresh()
-        }, [])
-
-        const filtered = React.useMemo(() => {
-          const q = query.trim().toLowerCase()
-          return snap.memorials.filter(item => {
-            if (filter === 'pending' && item.reviewStatus === 'done') return false
-            if (filter === 'decision' && item.reviewStatus !== 'needs-decision') return false
-            if (filter === 'done' && item.reviewStatus !== 'done') return false
-            if (!q) return true
-            const latest = item.revisions?.[item.revisions.length - 1]
-            return item.title.toLowerCase().includes(q)
-              || (latest?.summary?.conclusion ?? '').toLowerCase().includes(q)
-              || (item.sessionTitle ?? '').toLowerCase().includes(q)
-          })
-        }, [snap.memorials, filter, query])
-
-        const active = snap.memorials.find(m => m.id === snap.selectedId) ?? filtered[0] ?? null
-
-        const filterItems = [
-          { id: 'mmp-f-all', panelId: 'mmp-inbox-list', value: 'all', label: t('fAll') },
-          { id: 'mmp-f-pending', panelId: 'mmp-inbox-list', value: 'pending', label: t('fPending') },
-          { id: 'mmp-f-decision', panelId: 'mmp-inbox-list', value: 'decision', label: t('fDecision') },
-          { id: 'mmp-f-done', panelId: 'mmp-inbox-list', value: 'done', label: t('fDone') },
-        ]
-
-        const onSearchKeyDown = e => {
-          if (isImeComposing(e)) return
-          if (e.key === 'Escape' && query) {
-            e.preventDefault()
-            setQuery('')
-          }
-        }
-
-        return h('section', {
-          className: `mmp-inbox${mobileView === 'detail' && active ? ' is-detail' : ''}`,
-          'aria-label': t('inboxTitle'),
-        },
-        h('aside', { className: 'mmp-sidebar' },
-          h('div', { className: 'mmp-side-head' },
-            h('div', { className: 'mmp-col mmp-min0' },
-              h('div', { className: 'mmp-row' },
-                h(IconMemorial, { size: 17 }),
-                h('h2', { className: 'mmp-side-title' }, t('inboxTitle'))),
-              h('span', { className: 'mmp-caption mmp-ellip' }, t('inboxSubtitle'))),
-            wrapTip(t('refresh'), h(Button, {
-              size: 'sm', variant: 'ghost', disabled: snap.loading, 'aria-label': t('refresh'),
-              icon: h(IconRefreshOutlineRegular, { size: 15 }),
-              onClick: () => void store.refresh({ force: true }),
-            }))),
-          h('div', { className: 'mmp-side-controls' },
-            h(SegmentedTabs, {
-              size: 'sm',
-              label: t('filterLabel'),
-              value: filter,
-              items: filterItems,
-              onChange: setFilter,
-            }),
-            h('div', { className: 'mmp-search-wrap' },
-              h(IconSearchOutlineRegular, { size: 14, className: 'mmp-search-ico' }),
-              h(Input, {
-                className: 'mmp-search-in',
-                value: query,
-                placeholder: t('searchPh'),
-                'aria-label': t('searchPh'),
-                onChange: e => setQuery(e.target.value),
-                onKeyDown: onSearchKeyDown,
-              }))),
-          snap.error ? h('p', { className: 'mmp-err mmp-pad-x', role: 'alert' }, snap.error) : null,
-          h('div', { id: 'mmp-inbox-list', className: 'mmp-list' },
-            filtered.length === 0
-              ? h('div', { className: 'mmp-empty-list' },
-                h('p', { className: 'mmp-caption' }, snap.memorials.length === 0 ? t('emptyInboxTitle') : t('emptyFilter')))
-              : filtered.map(item => {
-                const latest = item.revisions?.[item.revisions.length - 1]
-                const status = reviewStatusMeta(item.reviewStatus, t)
-                const rtInfo = runtimeMeta(item.sessionId, snap.runtime[item.sessionId], t)
-                const draftCount = (item.annotations ?? []).filter(a => a.state === 'draft' && a.enabled).length
-                const isSelected = active?.id === item.id
-                return h('button', {
-                  key: item.id,
-                  type: 'button',
-                  className: `mmp-list-card${isSelected ? ' is-active' : ''}`,
-                  'aria-current': isSelected ? 'true' : undefined,
-                  onClick: () => { store.selectMemorial(item.id); setMobileView('detail') },
-                },
-                h('div', { className: 'mmp-list-top' },
-                  h('span', { className: 'mmp-list-title mmp-ellip' }, item.title),
-                  h('span', { className: 'mmp-caption' }, formatRelTime(item.updatedAt, t))),
-                latest?.summary?.conclusion ? h('p', { className: 'mmp-list-excerpt' }, latest.summary.conclusion) : null,
-                h('div', { className: 'mmp-list-foot' },
-                  h(Tag, { tone: status.tone, className: status.isDecision ? 'mmp-decision-tag' : undefined }, status.text),
-                  h(Tag, { tone: 'quiet' }, `v${item.currentVersion}`),
-                  draftCount > 0 ? h(Tag, { tone: 'warning' }, tf(t, 'draftCountTag', { n: draftCount })) : null,
-                  h(StateDot, { state: rtInfo.dot, size: rtInfo.dot === 'running' ? 9 : 6 })))
-              }))),
-
-        h('main', { className: 'mmp-detail' },
-          active
-            ? h(MemorialReader, {
-              memorial: active,
-              rt: snap.runtime[active.sessionId],
-              onBack: () => setMobileView('list'),
-              showInboxLink: false,
-              t,
-            })
-            : h('div', { className: 'mmp-empty-state' },
-              h(IconMemorial, { size: 32, className: 'mmp-empty-ico' }),
-              h('h3', { className: 'mmp-empty-title' }, t('emptyInboxTitle')),
-              h('p', { className: 'mmp-empty-desc' }, t('emptyInboxDesc')))))
-      }
-
-      function ConversationMemorialView({ sessionId }) {
-        const t = useT()
-        const snap = useSlice(store, s => {
-          const hit = sessionId ? (s.state?.memorials ?? []).find(m => m.sessionId === sessionId) ?? null : null
-          return {
-            loaded: s.loaded,
-            memorial: hit,
-            rt: sessionId ? (s.runtime?.[sessionId] ?? null) : null,
-          }
-        }, shallowEq)
-        const [collecting, setCollecting] = React.useState(false)
-        const [generateOpen, setGenerateOpen] = React.useState(false)
-        const [err, setErr] = React.useState('')
-
-        React.useEffect(() => {
-          if (sessionId) void store.refresh({ sessionId })
-        }, [sessionId])
-
-        const handleCollect = async () => {
-          if (!sessionId) return
-          setCollecting(true)
-          setErr('')
-          try {
-            await store.collect(sessionId)
-          } catch (error) {
-            setErr(error?.message || String(error))
-          } finally {
-            setCollecting(false)
-          }
-        }
-
-        if (snap.memorial) {
-          return h('section', { className: 'mmp-conv-root', 'aria-label': t('tabBrief') },
-            h(MemorialReader, {
-              memorial: snap.memorial,
-              rt: snap.rt,
-              onBack: null,
-              showInboxLink: true,
-              t,
-            }))
-        }
-
-        return h('section', { className: 'mmp-conv-root mmp-empty-state', 'aria-label': t('tabBrief') },
-          h(IconMemorial, { size: 32, className: 'mmp-empty-ico' }),
-          h('h3', { className: 'mmp-empty-title' }, t('emptySessionTitle')),
-          h('p', { className: 'mmp-empty-desc' }, t('emptySessionDesc')),
-          err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null,
-          h('div', { className: 'mmp-row mmp-wrap' },
-            h(Button, {
-              size: 'sm',
-              variant: 'primary',
-              disabled: collecting || !sessionId,
-              icon: h(IconSparkleRegular, { size: 14 }),
-              onClick: () => setGenerateOpen(true),
-            }, t('generateBtn')),
-            h(Button, {
-              size: 'sm',
-              variant: 'outline',
-              disabled: collecting || !sessionId,
-              icon: h(IconPaperclipOutlineRegular, { size: 14 }),
-              onClick: () => void handleCollect(),
-            }, collecting ? t('collecting') : t('collectBtn')),
-            h(Button, {
-              size: 'sm',
-              variant: 'ghost',
-              icon: h(IconMemorial, { size: 14 }),
-              onClick: () => store.openPanel(null),
-            }, t('openInbox'))),
-          generateOpen && sessionId ? h(GenerateModal, {
-            sessionId,
-            memorialId: null,
-            onClose: () => setGenerateOpen(false),
-            onDone: () => setGenerateOpen(false),
-            t,
-          }) : null)
       }
 
       const routeKey = (provider, model) => (!provider ? '' : JSON.stringify([provider, model]))
@@ -1978,7 +930,6 @@ window.__ModuleLoader__.load({
           autoFocus: true,
           minWidthFromAnchor: true,
           maxVisibleRows,
-          className: 'mmp-sel-menu',
           anchor: h(Button, {
             ref: triggerRef,
             variant: 'outline',
@@ -2029,14 +980,117 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function GenerateModal({ sessionId, memorialId, onClose, onDone, t }) {
+      function intentLabel(t, intent) {
+        if (intent === 'spec') return t('intentSpec')
+        if (intent === 'evidence') return t('intentEvidence')
+        if (intent === 'question') return t('intentQuestion')
+        return t('intentFix')
+      }
+
+      function InlineNotePopover({ item, pos, paperWidth, onUpdate, onDelete, onClose, t }) {
+        const [note, setNote] = React.useState(item.note || '')
+        const [intent, setIntent] = React.useState(item.intent || 'fix')
+        const inputRef = React.useRef(null)
+
+        React.useEffect(() => {
+          setNote(item.note || '')
+          setIntent(item.intent || 'fix')
+        }, [item.id, item.note, item.intent])
+
+        React.useEffect(() => {
+          inputRef.current?.focus({ preventScroll: true })
+        }, [item.id])
+
+        const save = () => {
+          const trimmed = note.trim()
+          if (trimmed !== (item.note || '') || intent !== item.intent) {
+            void onUpdate(item.id, { note: trimmed, intent })
+          }
+          onClose()
+        }
+
+        const onKeyDown = e => {
+          if (isImeComposing(e)) return
+          if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save() }
+        }
+
+        const left = Math.max(8, Math.min(Math.max(8, paperWidth - 310), pos.x + 14))
+        const top = Math.max(8, pos.y + 8)
+
+        return h('div', {
+          className: 'mmp-pop',
+          style: { left: `${left}px`, top: `${top}px` },
+          onPointerDown: e => e.stopPropagation(),
+        },
+        h('div', { className: 'mmp-pop-head' },
+          h('span', { className: 'mmp-pop-id' }, item.shortId),
+          h('div', { className: 'mmp-pop-intents' },
+            INTENTS.map(code => h(Button, {
+              key: code,
+              size: 'sm',
+              variant: intent === code ? 'primary' : 'ghost',
+              onClick: () => setIntent(code),
+            }, intentLabel(t, code)))),
+          h(Button, {
+            size: 'sm', variant: 'ghost', 'aria-label': t('annDelete'),
+            icon: h(IconTrashOutlineRegular, { size: 13 }),
+            onClick: () => { void onDelete(item.id); onClose() },
+          })),
+        item.quote ? h('div', { className: 'mmp-pop-quote' }, h(QuotePreview, { text: item.quote })) : null,
+        h('div', { className: 'mmp-pop-row' },
+          h(Input, {
+            ref: inputRef,
+            value: note,
+            placeholder: t('notePh'),
+            onChange: e => setNote(e.target.value),
+            onKeyDown,
+          }),
+          h(Button, { size: 'sm', variant: 'primary', onClick: save }, t('done'))))
+      }
+
+      function AttachFileModal({ onClose, onAdd, busy, t }) {
+        const [path, setPath] = React.useState('')
+        const [label, setLabel] = React.useState('')
+        const [err, setErr] = React.useState('')
+        const submit = async () => {
+          const clean = path.trim()
+          if (!clean) { setErr(t('addFilePathReq')); return }
+          setErr('')
+          await onAdd({ path: clean, label: label.trim() })
+        }
+        const onKeyDown = e => {
+          if (isImeComposing(e)) return
+          if (e.key === 'Escape') { e.preventDefault(); if (!busy) onClose(); return }
+          if (e.key === 'Enter') { e.preventDefault(); if (!busy) void submit() }
+        }
+        return h(Modal, {
+          open: true,
+          onClose: () => { if (!busy) onClose() },
+          title: t('addFileTitle'),
+          closeLabel: t('close'),
+          className: 'mmp-modal',
+          contentClassName: 'mmp-modal-body',
+          footer: h(React.Fragment, null,
+            h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: onClose }, t('cancel')),
+            h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => void submit() }, t('add'))),
+        },
+        h('div', { className: 'mmp-col mmp-gap-md' },
+          h('div', { className: 'mmp-col mmp-gap-xs' },
+            h('label', { className: 'mmp-field-lbl', htmlFor: 'mmp-att-path' }, t('addFilePathLabel')),
+            h(Input, { id: 'mmp-att-path', value: path, placeholder: t('addFilePathPh'), disabled: busy, onChange: e => { setPath(e.target.value); if (err) setErr('') }, onKeyDown })),
+          h('div', { className: 'mmp-col mmp-gap-xs' },
+            h('label', { className: 'mmp-field-lbl', htmlFor: 'mmp-att-lbl' }, t('addFileLabelLabel')),
+            h(Input, { id: 'mmp-att-lbl', value: label, placeholder: t('addFileLabelPh'), disabled: busy, onChange: e => setLabel(e.target.value), onKeyDown })),
+          err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null))
+      }
+
+      function CustomGenerateModal({ sessionId, memorialId, onClose, onStart, t }) {
         const [loadingCfg, setLoadingCfg] = React.useState(true)
         const [groups, setGroups] = React.useState([])
         const [routeVal, setRouteVal] = React.useState('')
         const [effort, setEffort] = React.useState('')
         const [promptOverride, setPromptOverride] = React.useState('')
-        const [running, setRunning] = React.useState(false)
-        const [err, setErr] = React.useState('')
 
         React.useEffect(() => {
           let alive = true
@@ -2047,74 +1101,49 @@ window.__ModuleLoader__.load({
             setRouteVal(routeKey(s.provider, s.model))
             setEffort(s.reasoningEffort ?? '')
             setLoadingCfg(false)
-          }, () => {
-            if (alive) setLoadingCfg(false)
-          })
+          }, () => { if (alive) setLoadingCfg(false) })
           return () => { alive = false }
         }, [])
 
         const efforts = effortsForRoute(groups, routeVal)
-        const effortOptions = [
-          { value: '', label: t('effortDefault') },
-          ...efforts.map(e => ({ value: e.id, label: e.label || e.id })),
-        ]
+        const effortOptions = [{ value: '', label: t('effortDefault') }, ...efforts.map(e => ({ value: e.id, label: e.label || e.id }))]
 
-        const submit = async () => {
-          setRunning(true)
-          setErr('')
-          try {
-            const [provider, model] = routeVal ? JSON.parse(routeVal) : ['', '']
-            const json = await store.generate({
-              sessionId,
-              ...(memorialId ? { memorialId } : {}),
-              ...(provider && model ? { provider, model, ...(effort ? { reasoningEffort: effort } : {}) } : {}),
-              ...(promptOverride.trim() ? { customPrompt: promptOverride.trim() } : {}),
-            })
-            onDone(json)
-          } catch (error) {
-            setErr(error?.message || String(error))
-          } finally {
-            setRunning(false)
-          }
+        const trigger = () => {
+          const [provider, model] = routeVal ? JSON.parse(routeVal) : ['', '']
+          onClose()
+          onStart({
+            sessionId,
+            ...(memorialId ? { memorialId } : {}),
+            ...(provider && model ? { provider, model, ...(effort ? { reasoningEffort: effort } : {}) } : {}),
+            ...(promptOverride.trim() ? { customPrompt: promptOverride.trim() } : {}),
+          })
         }
 
         const onKeyDown = e => {
           if (isImeComposing(e)) return
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            if (!running) onClose()
-            return
-          }
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault()
-            if (!running) void submit()
-          }
+          if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); trigger() }
         }
 
         return h(Modal, {
           open: true,
-          onClose: () => { if (!running) onClose() },
+          onClose,
           title: t('genModalTitle'),
           closeLabel: t('close'),
           className: 'mmp-modal',
           contentClassName: 'mmp-modal-body',
           footer: h(React.Fragment, null,
-            h(Button, { size: 'sm', variant: 'ghost', disabled: running, onClick: onClose }, t('cancel')),
-            h(Button, {
-              size: 'sm', variant: 'primary', disabled: running || loadingCfg,
-              icon: h(IconSparkleRegular, { size: 14 }),
-              onClick: () => void submit(),
-            }, running ? t('generating') : t('genConfirm'))),
+            h(Button, { size: 'sm', variant: 'ghost', onClick: onClose }, t('cancel')),
+            h(Button, { size: 'sm', variant: 'primary', disabled: loadingCfg, icon: h(IconSparkleRegular, { size: 14 }), onClick: trigger }, t('genConfirm'))),
         },
         h('div', { className: 'mmp-col mmp-gap-md' },
-          h('p', { className: 'mmp-body-note' }, t('genModalHint')),
           h('div', { className: 'mmp-set-grid' },
             h('div', { className: 'mmp-col mmp-gap-xs' },
               h('span', { className: 'mmp-field-lbl' }, t('genModelLabel')),
               h(NativeSelect, {
                 value: routeVal,
                 options: buildModelOptions(groups, routeVal, t),
-                disabled: running || loadingCfg,
+                disabled: loadingCfg,
                 ariaLabel: t('genModelLabel'),
                 onChange: next => { setRouteVal(next); setEffort('') },
               })),
@@ -2123,7 +1152,7 @@ window.__ModuleLoader__.load({
               h(NativeSelect, {
                 value: effort,
                 options: effortOptions,
-                disabled: running || loadingCfg,
+                disabled: loadingCfg,
                 ariaLabel: t('genEffortLabel'),
                 onChange: setEffort,
               })) : null),
@@ -2133,13 +1162,981 @@ window.__ModuleLoader__.load({
               id: 'mmp-gen-prompt',
               className: 'mmp-textarea',
               rows: 4,
-              disabled: running,
               value: promptOverride,
               placeholder: t('genPromptPh'),
               onChange: e => setPromptOverride(e.target.value),
               onKeyDown,
-            })),
-          err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null))
+            }))))
+      }
+
+      function MemorialReader({ memorial, rt, onBack, showInboxLink, focusTarget, generatingInfo, t }) {
+        const [viewedVersionById, setViewedVersionById] = React.useState({})
+        const [activeTab, setActiveTab] = React.useState('brief')
+        const [versionMenuOpen, setVersionMenuOpen] = React.useState(false)
+        const [moreMenuOpen, setMoreMenuOpen] = React.useState(false)
+        const [genMenuOpen, setGenMenuOpen] = React.useState(false)
+        const [artifactCache, setArtifactCache] = React.useState({})
+        const [attachModal, setAttachModal] = React.useState(false)
+        const [customGenModal, setCustomGenModal] = React.useState(false)
+        const [deleteModal, setDeleteModal] = React.useState(false)
+        const [tool, setTool] = React.useState('read')
+        const [inkColor, setInkColor] = React.useState('vermilion')
+        const [showLayer, setShowLayer] = React.useState(true)
+        const [drawing, setDrawing] = React.useState(null)
+        const [activeAnnId, setActiveAnnId] = React.useState(null)
+        const [flashAnnId, setFlashAnnId] = React.useState(null)
+        const [selectionPill, setSelectionPill] = React.useState(null)
+        const [trayOpen, setTrayOpen] = React.useState(false)
+        const [replyText, setReplyText] = React.useState('')
+        const [sending, setSending] = React.useState(false)
+        const [toast, setToast] = React.useState(null)
+        const [paperWidth, setPaperWidth] = React.useState(760)
+        const scrollRef = React.useRef(null)
+        const paperRef = React.useRef(null)
+        const toastSeqRef = React.useRef(0)
+        const markerPrefix = React.useId()
+
+        const showToast = (text, tone, action = null) => {
+          toastSeqRef.current += 1
+          setToast({ id: toastSeqRef.current, text, tone, action })
+        }
+
+        const revisions = memorial.revisions ?? []
+        const latestRev = revisions[revisions.length - 1]
+        const trackedVer = viewedVersionById[memorial.id]
+        const viewedVersion = trackedVer && revisions.some(r => r.version === trackedVer)
+          ? trackedVer
+          : memorial.currentVersion
+        const revision = revisions.find(r => r.version === viewedVersion) ?? latestRev
+        const hasNewerVersion = memorial.currentVersion > viewedVersion
+        const attachments = revision?.attachments ?? []
+        const activeAtt = activeTab.startsWith('att:')
+          ? attachments.find(a => `att:${a.id}` === activeTab) ?? null
+          : null
+
+        React.useEffect(() => {
+          setViewedVersionById(prev => (prev[memorial.id] ? prev : { ...prev, [memorial.id]: memorial.currentVersion }))
+          setActiveTab('brief')
+          setActiveAnnId(null)
+          setSelectionPill(null)
+          setTool('read')
+        }, [memorial.id])
+
+        React.useEffect(() => {
+          if (activeTab !== 'brief' && !activeAtt) setActiveTab('brief')
+        }, [activeTab, activeAtt])
+
+        React.useEffect(() => {
+          const el = paperRef.current
+          if (!el) return undefined
+          const measure = () => {
+            const w = el.clientWidth
+            if (w > 0) setPaperWidth(w)
+          }
+          measure()
+          if (typeof ResizeObserver === 'function') {
+            const ro = new ResizeObserver(measure)
+            ro.observe(el)
+            return () => ro.disconnect()
+          }
+          return undefined
+        }, [memorial.id, activeTab])
+
+        React.useEffect(() => {
+          if (!focusTarget || focusTarget.memorialId !== memorial.id) return
+          if (focusTarget.version && revisions.some(r => r.version === focusTarget.version)) {
+            setViewedVersionById(prev => ({ ...prev, [memorial.id]: focusTarget.version }))
+          }
+          setActiveTab('brief')
+          setShowLayer(true)
+          const wanted = focusTarget.focusIds?.[0]
+          if (!wanted) return
+          const hit = (memorial.annotations ?? []).find(a => a.shortId === wanted || a.id === wanted)
+          if (!hit) return
+          setActiveAnnId(hit.id)
+          setFlashAnnId(hit.id)
+          const timer = setTimeout(() => setFlashAnnId(cur => (cur === hit.id ? null : cur)), 2200)
+          const scrollEl = scrollRef.current
+          if (scrollEl && hit.shape?.y !== undefined) {
+            scrollEl.scrollTo?.({ top: Math.max(0, hit.shape.y - 120), behavior: 'smooth' })
+          }
+          return () => clearTimeout(timer)
+        }, [focusTarget?.seq, memorial.id])
+
+        const allAnns = memorial.annotations ?? []
+        const visibleAnns = allAnns.filter(a => a.observedVersion === viewedVersion)
+        const canvasAnns = visibleAnns.filter(a => a.shape && ((activeTab === 'brief' && !a.targetId.startsWith('att:')) || a.targetId === activeTab))
+        const draftAnns = allAnns.filter(a => a.state === 'draft')
+        const enabledDrafts = draftAnns.filter(a => a.enabled)
+        const sentAnns = allAnns.filter(a => a.state !== 'draft')
+        const decisionSections = (revision?.sections ?? []).filter(s => s.type === 'decision' && s.options?.length > 0)
+
+        const loadArtifact = React.useCallback((memorialId, attachmentId, version) => {
+          const key = `${memorialId}:${version}:${attachmentId}`
+          setArtifactCache(prev => (prev[key] ? prev : { ...prev, [key]: { loading: true, data: null, error: null } }))
+          void store.readArtifact(memorialId, attachmentId, version).then(
+            data => setArtifactCache(prev => ({ ...prev, [key]: { loading: false, data, error: null } })),
+            error => setArtifactCache(prev => ({ ...prev, [key]: { loading: false, data: null, error: error?.message || t('artifactError') } })),
+          )
+        }, [t])
+
+        React.useEffect(() => {
+          if (!activeAtt || activeAtt.kind === 'diff') return
+          const key = `${memorial.id}:${viewedVersion}:${activeAtt.id}`
+          if (!artifactCache[key]) loadArtifact(memorial.id, activeAtt.id, viewedVersion)
+        }, [activeAtt?.id, memorial.id, viewedVersion])
+
+        const runGenerateBg = React.useCallback(payload => {
+          void store.generate(payload).then(json => {
+            if (json?.memorial?.currentVersion) {
+              setViewedVersionById(prev => ({ ...prev, [json.memorial.id]: json.memorial.currentVersion }))
+            }
+            showToast(tf(t, 'generatedToast', {
+              v: json?.memorial?.currentVersion ?? memorial.currentVersion,
+              model: json?.route?.model || t('modelFollowSession'),
+            }), 'success')
+          }, err => {
+            if (err?.name !== 'AbortError') showToast(err?.message || String(err))
+          })
+        }, [memorial.currentVersion, t])
+
+        const undoLastDraft = React.useCallback(() => {
+          const lastDraft = draftAnns[draftAnns.length - 1]
+          if (!lastDraft) return
+          void store.operate({ action: 'remove_annotation', memorialId: memorial.id, annotationId: lastDraft.id }).catch(e => showToast(e?.message || String(e)))
+          if (activeAnnId === lastDraft.id) setActiveAnnId(null)
+        }, [draftAnns, memorial.id, activeAnnId])
+
+        React.useEffect(() => {
+          if (typeof window === 'undefined') return undefined
+          const onKeyDown = e => {
+            if (isImeComposing(e)) return
+            const tag = e.target?.tagName
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return
+            if (document.querySelector('[role="dialog"]')) return
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+              if (draftAnns.length > 0) { e.preventDefault(); undoLastDraft() }
+              return
+            }
+            if (e.metaKey || e.ctrlKey || e.altKey) return
+            const k = e.key.toLowerCase()
+            if (k === 'v') setTool('read')
+            else if (k === 'p') { setTool('freehand'); setShowLayer(true) }
+            else if (k === 'r') { setTool('rect'); setShowLayer(true) }
+            else if (k === 'o') { setTool('ellipse'); setShowLayer(true) }
+            else if (k === 'a') { setTool('arrow'); setShowLayer(true) }
+            else if (k === 't') { setTool('pin'); setShowLayer(true) }
+            else if (k === 'escape') { setTool('read'); setActiveAnnId(null); setSelectionPill(null) }
+          }
+          window.addEventListener('keydown', onKeyDown)
+          return () => window.removeEventListener('keydown', onKeyDown)
+        }, [draftAnns.length, undoLastDraft])
+
+        const getPaperPoint = e => {
+          const el = paperRef.current
+          if (!el) return null
+          const rect = el.getBoundingClientRect()
+          if (rect.width <= 0) return null
+          const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
+          const y = Math.max(0, e.clientY - rect.top)
+          return { x, y }
+        }
+
+        const onCanvasPointerDown = e => {
+          if (tool === 'read' || e.button !== 0) return
+          const pt = getPaperPoint(e)
+          if (!pt) return
+          e.preventDefault()
+          setActiveAnnId(null)
+          setSelectionPill(null)
+          if (tool === 'pin') {
+            const shape = { kind: 'pin', color: inkColor, x: pt.x, y: pt.y }
+            const anchor = extractSpatialAnchor(paperRef.current, { x: Math.max(0, pt.x - 0.05), y: Math.max(0, pt.y - 12), w: 0.12, h: 28 })
+            void store.operate({
+              action: 'add_annotation',
+              memorialId: memorial.id,
+              observedVersion: viewedVersion,
+              targetId: activeTab,
+              targetLabel: anchor.targetLabel,
+              quote: anchor.quote,
+              intent: 'fix',
+              note: '',
+              shape,
+            }).then(res => {
+              if (res?.result?.annotation?.id) setActiveAnnId(res.result.annotation.id)
+            }, err => showToast(err?.message || String(err)))
+            return
+          }
+          e.currentTarget.setPointerCapture?.(e.pointerId)
+          setDrawing({
+            kind: tool,
+            color: inkColor,
+            startX: pt.x,
+            startY: pt.y,
+            x: pt.x,
+            y: pt.y,
+            w: 0,
+            h: 0,
+            points: tool === 'freehand' ? [[pt.x, pt.y]] : [[pt.x, pt.y], [pt.x, pt.y]],
+          })
+        }
+
+        const onCanvasPointerMove = e => {
+          if (!drawing) return
+          const pt = getPaperPoint(e)
+          if (!pt) return
+          setDrawing(prev => {
+            if (!prev) return null
+            if (prev.kind === 'freehand') {
+              const last = prev.points[prev.points.length - 1]
+              if (last && Math.hypot((pt.x - last[0]) * paperWidth, pt.y - last[1]) < 4) return prev
+              return { ...prev, points: [...prev.points, [pt.x, pt.y]] }
+            }
+            if (prev.kind === 'arrow') {
+              return { ...prev, points: [[prev.startX, prev.startY], [pt.x, pt.y]] }
+            }
+            return {
+              ...prev,
+              x: Math.min(prev.startX, pt.x),
+              y: Math.min(prev.startY, pt.y),
+              w: Math.abs(pt.x - prev.startX),
+              h: Math.abs(pt.y - prev.startY),
+            }
+          })
+        }
+
+        const onCanvasPointerUp = () => {
+          if (!drawing) return
+          const d = drawing
+          setDrawing(null)
+          let shape = null
+          let box = { x: d.x, y: d.y, w: d.w, h: d.h }
+          if (d.kind === 'freehand') {
+            if (d.points.length < 2) return
+            const xs = d.points.map(p => p[0])
+            const ys = d.points.map(p => p[1])
+            box = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }
+            shape = { kind: 'freehand', color: d.color, x: box.x, y: box.y, w: box.w, h: box.h, points: d.points }
+          } else if (d.kind === 'arrow') {
+            const p0 = d.points[0]
+            const p1 = d.points[1]
+            if (Math.hypot((p1[0] - p0[0]) * paperWidth, p1[1] - p0[1]) < 12) return
+            box = { x: Math.min(p0[0], p1[0]), y: Math.min(p0[1], p1[1]), w: Math.abs(p1[0] - p0[0]), h: Math.abs(p1[1] - p0[1]) }
+            shape = { kind: 'arrow', color: d.color, x: box.x, y: box.y, w: box.w, h: box.h, points: [p0, p1] }
+          } else {
+            if (d.w * paperWidth < 10 && d.h < 10) return
+            shape = { kind: d.kind, color: d.color, x: d.x, y: d.y, w: d.w, h: d.h }
+          }
+          const anchor = extractSpatialAnchor(paperRef.current, box)
+          void store.operate({
+            action: 'add_annotation',
+            memorialId: memorial.id,
+            observedVersion: viewedVersion,
+            targetId: activeTab,
+            targetLabel: anchor.targetLabel,
+            quote: anchor.quote,
+            intent: 'fix',
+            note: '',
+            shape,
+          }).then(res => {
+            if (res?.result?.annotation?.id) setActiveAnnId(res.result.annotation.id)
+          }, err => showToast(err?.message || String(err)))
+        }
+
+        const handleTextSelection = () => {
+          if (tool !== 'read' || typeof window === 'undefined') return
+          const paper = paperRef.current
+          const sel = window.getSelection?.()
+          if (!paper || !sel || sel.rangeCount === 0 || sel.isCollapsed) {
+            setSelectionPill(null)
+            return
+          }
+          const quote = sel.toString().trim()
+          if (quote.length < 2 || !paper.contains(sel.anchorNode)) {
+            setSelectionPill(null)
+            return
+          }
+          const range = sel.getRangeAt(0)
+          const rect = range.getBoundingClientRect?.()
+          const pRect = paper.getBoundingClientRect?.()
+          if (!rect || !pRect || pRect.width <= 0) { setSelectionPill(null); return }
+          setSelectionPill({
+            quote: quote.slice(0, 800),
+            x: Math.min(0.95, Math.max(0.02, (rect.left - pRect.left) / pRect.width)),
+            y: Math.max(4, rect.top - pRect.top),
+            w: Math.min(1, Math.max(0.05, rect.width / pRect.width)),
+            h: Math.max(18, rect.height),
+          })
+        }
+
+        const addSelectionAnnotation = () => {
+          if (!selectionPill) return
+          const s = selectionPill
+          setSelectionPill(null)
+          setShowLayer(true)
+          void store.operate({
+            action: 'add_annotation',
+            memorialId: memorial.id,
+            observedVersion: viewedVersion,
+            targetId: activeTab,
+            targetLabel: s.quote.slice(0, 44),
+            quote: s.quote,
+            intent: 'fix',
+            note: '',
+            shape: { kind: 'rect', color: inkColor, x: s.x, y: s.y, w: s.w, h: s.h },
+          }).then(res => {
+            if (res?.result?.annotation?.id) setActiveAnnId(res.result.annotation.id)
+          }, err => showToast(err?.message || String(err)))
+        }
+
+        const handleQuickDispatch = async mode => {
+          if (!memorial.sessionId) return
+          const hasPicked = Object.values(memorial.pickedOptions ?? {}).some(list => Array.isArray(list) && list.length > 0)
+          if (enabledDrafts.length === 0 && !replyText.trim() && !(mode !== 'ask-only' && hasPicked)) {
+            showToast(t('needFeedback'))
+            return
+          }
+          setSending(true)
+          try {
+            await store.dispatch({
+              memorialId: memorial.id,
+              mode,
+              extraNote: replyText.trim(),
+              observedVersion: viewedVersion,
+            })
+            setReplyText('')
+            setActiveAnnId(null)
+            showToast(t('sentToast'), 'success', {
+              label: t('viewInChat'),
+              onClick: () => store.openSession(memorial.sessionId, 'chat'),
+            })
+          } catch (err) {
+            showToast(err?.message || String(err))
+          } finally {
+            setSending(false)
+          }
+        }
+
+        const onReplyKeyDown = e => {
+          if (isImeComposing(e)) return
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            if (!sending) void handleQuickDispatch('revise')
+          }
+        }
+
+        const isGenerating = Boolean(generatingInfo && generatingInfo.startedAt > 0)
+        const docMarkdown = revision?.body || revision?.summary?.conclusion || ''
+        const activeAnn = allAnns.find(a => a.id === activeAnnId) ?? null
+        const isRunning = rt?.state === 'running' || rt?.state === 'needs_attention'
+        const rtDot = rt?.state === 'running' ? 'running' : rt?.state === 'needs_attention' ? 'needs_attention' : 'idle'
+
+        const tabItems = attachments.length > 0
+          ? [
+              { id: 'mmp-tab-brief', panelId: 'mmp-doc-panel', value: 'brief', label: t('tabBrief') },
+              ...attachments.map(att => ({ id: `mmp-tab-${att.id}`, panelId: 'mmp-doc-panel', value: `att:${att.id}`, label: att.label })),
+            ]
+          : []
+
+        const moreItems = [
+          { id: 'copy', label: t('copyMd') },
+          { id: 'attach', label: t('addFileBtn') },
+          ...(memorial.sessionId ? [{ id: 'recollect', label: t('recollectItem') }] : []),
+          { type: 'separator', id: 'sep-del' },
+          { id: 'delete', label: t('deleteMemorial') },
+        ]
+
+        const onMoreSelect = id => {
+          setMoreMenuOpen(false)
+          if (id === 'copy') {
+            void copyToClipboard(`# ${memorial.title}\n\n${docMarkdown}`).then(ok => showToast(ok ? t('copied') : t('copyFailed'), ok ? 'success' : undefined))
+          } else if (id === 'attach') {
+            setAttachModal(true)
+          } else if (id === 'recollect' && memorial.sessionId) {
+            void store.collect(memorial.sessionId).then(() => showToast(t('collectedToast'), 'success'), err => showToast(err?.message || String(err)))
+          } else if (id === 'delete') {
+            setDeleteModal(true)
+          }
+        }
+
+        const renderArtifactBody = () => {
+          if (!activeAtt) return null
+          if (activeAtt.kind === 'diff') {
+            return h('div', { className: 'mmp-att-diff' },
+              h('div', { className: 'mmp-row' },
+                h(IconFilesDiffOutlineRegular, { size: 16 }),
+                h('strong', null, activeAtt.label),
+                activeAtt.fileCount !== undefined ? h(Tag, { tone: 'quiet' }, tf(t, 'diffFilesCount', { n: activeAtt.fileCount })) : null),
+              h('p', { className: 'mmp-body-note' }, t('diffCardDesc')),
+              h('div', { className: 'mmp-row' },
+                h(Button, { size: 'sm', variant: 'primary', icon: h(IconRightUpOutlineRegular, { size: 14 }), onClick: () => openAttachmentInSidebar(memorial, activeAtt) }, t('openDiffInSidebar')),
+                h(Button, { size: 'sm', variant: 'ghost', onClick: () => void store.operate({ action: 'remove_attachment', memorialId: memorial.id, attachmentId: activeAtt.id }) }, t('removeAttachment'))))
+          }
+          const cacheKey = `${memorial.id}:${viewedVersion}:${activeAtt.id}`
+          const entry = artifactCache[cacheKey]
+          const art = entry?.data
+          return h('div', { className: 'mmp-col mmp-gap-md' },
+            h('div', { className: 'mmp-att-bar' },
+              h('div', { className: 'mmp-row mmp-min0' },
+                activeAtt.kind === 'plan' ? h(IconPlanOutlineRegular, { size: 15 }) : h(FileTypeIcon, { path: activeAtt.path || activeAtt.label, size: 15 }),
+                activeAtt.path ? h(PathLabel, { path: activeAtt.path }) : h('span', { className: 'mmp-ellip' }, activeAtt.label),
+                art?.truncated ? h(Tag, { tone: 'warning' }, t('artifactTruncated')) : null),
+              h('div', { className: 'mmp-row' },
+                activeAtt.path && memorial.sessionId ? h(Button, {
+                  size: 'sm', variant: 'outline', icon: h(IconRightUpOutlineRegular, { size: 13 }),
+                  onClick: () => openAttachmentInSidebar(memorial, activeAtt),
+                }, activeAtt.kind === 'canvas' ? t('openCanvasInSidebar') : t('openInSidebar')) : null,
+                h(Button, {
+                  size: 'sm', variant: 'ghost', 'aria-label': t('removeAttachment'),
+                  icon: h(IconTrashOutlineRegular, { size: 13 }),
+                  onClick: () => void store.operate({ action: 'remove_attachment', memorialId: memorial.id, attachmentId: activeAtt.id }),
+                }))),
+            entry?.loading ? h('p', { className: 'mmp-caption' }, t('artifactLoading')) : null,
+            entry?.error ? h('p', { className: 'mmp-err' }, entry.error) : null,
+            art?.kind === 'binary' ? h('p', { className: 'mmp-body-note' }, tf(t, 'artifactBinary', { size: `${Math.round((art.size ?? 0) / 1024)} KB` })) : null,
+            art?.kind === 'markdown' ? h(RichMarkdown, { text: art.content || '', t }) : null,
+            art && art.kind !== 'markdown' && art.kind !== 'binary'
+              ? h(CodeBlock, { code: art.content || '', lang: activeAtt.kind === 'canvas' ? 'tsx' : 'text', showHeader: false, copyLabel: t('copyCode'), copiedLabel: t('copiedCode') })
+              : null)
+        }
+
+        const tools = [
+          { id: 'read', label: t('toolRead') },
+          { id: 'freehand', label: t('toolFreehand') },
+          { id: 'rect', label: t('toolRect') },
+          { id: 'ellipse', label: t('toolEllipse') },
+          { id: 'arrow', label: t('toolArrow') },
+          { id: 'pin', label: t('toolPin') },
+        ]
+
+        return h('div', { className: 'mmp-reader-shell' },
+          toast && Toast ? h(Toast, {
+            key: toast.id,
+            text: toast.text,
+            tone: toast.tone,
+            holdMs: 3200,
+            onDone: () => setToast(null),
+          }) : null,
+
+          h('header', { className: 'mmp-doc-topbar' },
+            h('div', { className: 'mmp-row mmp-min0' },
+              onBack ? h(Button, { size: 'sm', variant: 'ghost', className: 'mmp-mobile-back', icon: h(IconChevronLeftOutlineRegular, { size: 15 }), onClick: onBack }, t('backToList')) : null,
+              showInboxLink ? h(Button, { size: 'sm', variant: 'ghost', icon: h(IconMemorial, { size: 14 }), onClick: () => store.openPanel(memorial.id) }, t('openInbox')) : null,
+              revisions.length > 1 ? h(Menu, {
+                open: versionMenuOpen,
+                onClose: () => setVersionMenuOpen(false),
+                portal: true,
+                dense: true,
+                selectedId: `v:${viewedVersion}`,
+                anchor: h(Button, { size: 'sm', variant: 'ghost', onClick: () => setVersionMenuOpen(v => !v) },
+                  tf(t, 'versionSwitchLabel', { v: viewedVersion }), h(IconChevronDownOutlineRegular, { size: 12 })),
+                items: revisions.toReversed().map(r => ({ id: `v:${r.version}`, label: `v${r.version} · ${formatRelTime(r.capturedAt, t)}` })),
+                onSelect: itemId => {
+                  setVersionMenuOpen(false)
+                  const nextV = Number.parseInt(itemId.replace(/^v:/, ''), 10)
+                  if (Number.isInteger(nextV)) setViewedVersionById(prev => ({ ...prev, [memorial.id]: nextV }))
+                },
+              }) : h('span', { className: 'mmp-ver-pill' }, `v${viewedVersion}`),
+              h(Tag, { tone: memorial.reviewStatus === 'done' ? 'success' : (memorial.reviewStatus === 'needs-decision' ? 'warning' : 'neutral') },
+                memorial.reviewStatus === 'done' ? t('statusDone') : (memorial.reviewStatus === 'needs-decision' ? t('statusNeedsDecision') : t('statusUnread'))),
+              h('span', { className: 'mmp-rt-pill' },
+                h(StateDot, { state: rtDot, size: rtDot === 'running' ? 9 : 6 }),
+                h('span', { className: 'mmp-hide-sm' }, rt?.state === 'running' ? t('rtRunning') : rt?.state === 'needs_attention' ? t('rtAttention') : t('rtIdle'))),
+              revision?.capturedAt ? h('span', { className: 'mmp-caption mmp-hide-sm' }, formatRelTime(revision.capturedAt, t)) : null),
+
+            h('div', { className: 'mmp-row' },
+              memorial.sessionId ? (isGenerating
+                ? h(Button, {
+                  size: 'sm', variant: 'outline',
+                  icon: h(IconCloseOutlineRegular, { size: 13 }),
+                  onClick: () => store.cancelGenerate(memorial.sessionId),
+                }, `${t('generating')} (${t('cancelGen')})`)
+                : h('div', { className: 'mmp-split-btn' },
+                  h(Button, {
+                    size: 'sm', variant: 'outline',
+                    icon: h(IconSparkleRegular, { size: 13 }),
+                    onClick: () => runGenerateBg({ sessionId: memorial.sessionId, memorialId: memorial.id }),
+                  }, t('updateBtn')),
+                  h(Menu, {
+                    open: genMenuOpen,
+                    onClose: () => setGenMenuOpen(false),
+                    portal: true,
+                    dense: true,
+                    anchor: h(Button, {
+                      size: 'sm', variant: 'outline', 'aria-label': t('genCustomItem'),
+                      icon: h(IconChevronDownOutlineRegular, { size: 12 }),
+                      onClick: () => setGenMenuOpen(v => !v),
+                    }),
+                    items: [{ id: 'custom', label: t('genCustomItem') }],
+                    onSelect: () => { setGenMenuOpen(false); setCustomGenModal(true) },
+                  }))) : null,
+              h(Button, {
+                size: 'sm', variant: 'ghost',
+                icon: h(IconCheckCircleOutlineRegular, { size: 14 }),
+                onClick: () => {
+                  const next = memorial.reviewStatus === 'done' ? 'unread' : 'done'
+                  void store.operate({ action: 'set_review_status', memorialId: memorial.id, reviewStatus: next })
+                    .then(() => showToast(next === 'done' ? t('approvedToast') : t('reopenedToast'), 'success'))
+                },
+              }, memorial.reviewStatus === 'done' ? t('reopenReview') : t('markReviewed')),
+              memorial.sessionId ? h(Button, {
+                size: 'sm', variant: 'ghost',
+                icon: h(IconRightUpOutlineRegular, { size: 13 }),
+                onClick: () => store.openSession(memorial.sessionId, 'chat'),
+              }, t('openChat')) : null,
+              h(Menu, {
+                open: moreMenuOpen,
+                onClose: () => setMoreMenuOpen(false),
+                portal: true,
+                dense: true,
+                anchor: h(Button, {
+                  size: 'sm', variant: 'ghost', 'aria-label': t('moreActions'),
+                  icon: h(IconEllipsisOutlineRegular, { size: 15 }),
+                  onClick: () => setMoreMenuOpen(v => !v),
+                }),
+                items: moreItems,
+                onSelect: onMoreSelect,
+              }))),
+
+          hasNewerVersion ? h('div', { className: 'mmp-update-strip', role: 'status' },
+            h('span', null, tf(t, 'newVersionBanner', { latest: memorial.currentVersion, viewed: viewedVersion })),
+            h(Button, { size: 'sm', variant: 'primary', onClick: () => setViewedVersionById(prev => ({ ...prev, [memorial.id]: memorial.currentVersion })) }, tf(t, 'switchToLatest', { latest: memorial.currentVersion }))) : null,
+
+          generatingInfo?.error ? h('div', { className: 'mmp-err-strip', role: 'alert' },
+            h('span', null, generatingInfo.error),
+            h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(memorial.sessionId) })) : null,
+
+          h('div', { className: 'mmp-tool-dock' },
+            h('div', { className: 'mmp-tool-pill', role: 'toolbar', 'aria-label': 'Annotation tools' },
+              tools.map(item => wrapTip(item.label, h(Button, {
+                key: item.id,
+                size: 'sm',
+                variant: tool === item.id ? 'primary' : 'ghost',
+                'aria-label': item.label,
+                'aria-pressed': tool === item.id,
+                icon: h(IconTool, { kind: item.id, size: 14 }),
+                onClick: () => { setTool(item.id); if (item.id !== 'read') setShowLayer(true) },
+              }), 'bottom')),
+              h('span', { className: 'mmp-tool-sep', 'aria-hidden': true }),
+              SHAPE_COLORS.map(c => wrapTip(t(c === 'amber' ? 'colorAmber' : c === 'blue' ? 'colorBlue' : 'colorVermilion'), h('button', {
+                key: c,
+                type: 'button',
+                className: `mmp-color-dot${inkColor === c ? ' is-active' : ''}`,
+                style: { '--ink': COLOR_CSS[c] },
+                'aria-label': c,
+                'aria-pressed': inkColor === c,
+                onClick: () => setInkColor(c),
+              }), 'bottom')),
+              h('span', { className: 'mmp-tool-sep', 'aria-hidden': true }),
+              wrapTip(t('toolUndo'), h(Button, {
+                size: 'sm', variant: 'ghost', disabled: draftAnns.length === 0, 'aria-label': t('toolUndo'),
+                icon: h(IconRefreshOutlineRegular, { size: 13 }),
+                onClick: undoLastDraft,
+              }), 'bottom'),
+              wrapTip(showLayer ? t('toolHideLayer') : t('toolShowLayer'), h(Button, {
+                size: 'sm', variant: 'ghost', 'aria-label': showLayer ? t('toolHideLayer') : t('toolShowLayer'),
+                icon: h(showLayer ? IconEyeOutlineRegular : IconEyeOffOutlineRegular, { size: 14 }),
+                onClick: () => setShowLayer(v => !v),
+              }), 'bottom'))),
+
+          h('div', { ref: scrollRef, className: 'mmp-doc-scroll' },
+            h('article', {
+              ref: paperRef,
+              className: `mmp-paper${tool !== 'read' ? ' is-drawing' : ''}`,
+              onMouseUp: handleTextSelection,
+              onKeyUp: handleTextSelection,
+            },
+            h('div', { className: 'mmp-paper-head' },
+              h('h1', { className: 'mmp-doc-title' }, memorial.title),
+              tabItems.length > 0 ? h('div', { className: 'mmp-att-tabs' },
+                h(SegmentedTabs, { size: 'sm', label: t('tabsLabel'), value: activeTab, items: tabItems, onChange: setActiveTab })) : null),
+
+            h('div', { id: 'mmp-doc-panel', className: 'mmp-doc-body' },
+              activeAtt ? renderArtifactBody() : h(RichMarkdown, { text: docMarkdown, t }),
+
+              !activeAtt && decisionSections.length > 0 ? h('div', { className: 'mmp-decisions' },
+                decisionSections.map(sec => {
+                  const picked = Array.isArray(memorial.pickedOptions?.[sec.id]) ? memorial.pickedOptions[sec.id] : []
+                  return h('div', { key: sec.id, className: 'mmp-dec-block' },
+                    h('div', { className: 'mmp-row mmp-wrap' },
+                      h('strong', null, sec.title || t('decisionTitle')),
+                      h('span', { className: 'mmp-caption' }, sec.prompt || t('decisionLocalHint'))),
+                    h('div', { className: 'mmp-dec-opts' },
+                      sec.options.map(opt => {
+                        const selected = picked.includes(opt.id)
+                        return h(Button, {
+                          key: opt.id,
+                          size: 'sm',
+                          variant: selected ? 'primary' : 'outline',
+                          icon: selected ? h(IconCheckOutlineRegular, { size: 13 }) : undefined,
+                          onClick: () => {
+                            const next = sec.multiSelect
+                              ? (selected ? picked.filter(id => id !== opt.id) : [...picked, opt.id])
+                              : (selected ? [] : [opt.id])
+                            void store.operate({ action: 'set_picked_options', memorialId: memorial.id, sectionId: sec.id, optionIds: next })
+                          },
+                        }, opt.title, opt.recommended ? ` · ${t('decisionRecommended')}` : '')
+                      })))
+                })) : null),
+
+            selectionPill && tool === 'read' ? h('div', {
+              className: 'mmp-sel-pop',
+              style: { left: `${Math.max(8, Math.min(paperWidth - 140, selectionPill.x * paperWidth))}px`, top: `${Math.max(4, selectionPill.y - 36)}px` },
+            },
+            h(Button, {
+              size: 'sm', variant: 'primary',
+              icon: h(IconEditOutlineRegular, { size: 13 }),
+              onMouseDown: e => e.preventDefault(),
+              onClick: addSelectionAnnotation,
+            }, t('annotateSelection'))) : null,
+
+            showLayer ? h('div', {
+              className: `mmp-overlay${tool !== 'read' ? ' is-active' : ''}`,
+              onPointerDown: onCanvasPointerDown,
+              onPointerMove: onCanvasPointerMove,
+              onPointerUp: onCanvasPointerUp,
+            },
+            h('svg', { className: 'mmp-overlay-svg', width: '100%', height: '100%' },
+              h('defs', null,
+                SHAPE_COLORS.map(c => h('marker', {
+                  key: c,
+                  id: `${markerPrefix}-arr-${c}`,
+                  viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse',
+                }, h('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: COLOR_CSS[c] })))),
+              canvasAnns.map(a => renderShapeSvg(
+                a.shape,
+                paperWidth,
+                a.id,
+                `${markerPrefix}-arr-${a.shape.color || 'vermilion'}`,
+                activeAnnId === a.id,
+                flashAnnId === a.id,
+              )),
+              drawing ? renderShapeSvg(
+                drawing,
+                paperWidth,
+                'live-drawing',
+                `${markerPrefix}-arr-${drawing.color || 'vermilion'}`,
+                true,
+                false,
+              ) : null),
+            canvasAnns.map(a => {
+              const pos = shapeAnchorPos(a.shape, paperWidth)
+              const color = COLOR_CSS[a.shape.color] || COLOR_CSS.vermilion
+              return h('button', {
+                key: `pin-${a.id}`,
+                type: 'button',
+                className: `mmp-pin-badge${activeAnnId === a.id ? ' is-open' : ''}${flashAnnId === a.id ? ' is-flash' : ''}${a.state !== 'draft' ? ' is-sent' : ''}`,
+                style: { left: `${Math.max(4, Math.min(paperWidth - 30, pos.x - 10))}px`, top: `${Math.max(4, pos.y - 12)}px`, '--ink': color },
+                title: a.note || a.quote || a.shortId,
+                onPointerDown: e => e.stopPropagation(),
+                onClick: () => setActiveAnnId(cur => (cur === a.id ? null : a.id)),
+              }, a.shortId)
+            }),
+            activeAnn && activeAnn.shape ? h(InlineNotePopover, {
+              item: activeAnn,
+              pos: shapeAnchorPos(activeAnn.shape, paperWidth),
+              paperWidth,
+              onUpdate: (annId, patch) => store.operate({ action: 'update_annotation', memorialId: memorial.id, annotationId: annId, ...patch }),
+              onDelete: annId => store.operate({ action: 'remove_annotation', memorialId: memorial.id, annotationId: annId }),
+              onClose: () => setActiveAnnId(null),
+              t,
+            }) : null) : null)),
+
+          h('footer', { className: 'mmp-reply-dock' },
+            trayOpen ? h('div', { className: 'mmp-tray-sheet' },
+              h('div', { className: 'mmp-tray-head' },
+                h('span', { className: 'mmp-field-lbl' }, tf(t, 'trayToggle', { n: draftAnns.length })),
+                draftAnns.length > 0 ? h(Button, {
+                  size: 'sm', variant: 'ghost',
+                  onClick: () => void store.operate({ action: 'clear_draft_annotations', memorialId: memorial.id }),
+                }, t('trayClear')) : null),
+              draftAnns.length === 0 ? h('p', { className: 'mmp-caption' }, t('trayEmpty')) : h('div', { className: 'mmp-tray-items' },
+                draftAnns.map(a => h('div', { key: a.id, className: 'mmp-tray-row' },
+                  h(Checkbox, {
+                    checked: a.enabled,
+                    label: tf(t, 'trayEnableLabel', { id: a.shortId }),
+                    onChange: () => void store.operate({ action: 'toggle_annotation', memorialId: memorial.id, annotationId: a.id }),
+                  }),
+                  h('button', {
+                    type: 'button',
+                    className: 'mmp-tray-jump',
+                    onClick: () => {
+                      setShowLayer(true)
+                      setActiveAnnId(a.id)
+                      setFlashAnnId(a.id)
+                      setTimeout(() => setFlashAnnId(cur => (cur === a.id ? null : cur)), 1800)
+                      if (a.shape?.y !== undefined) scrollRef.current?.scrollTo?.({ top: Math.max(0, a.shape.y - 120), behavior: 'smooth' })
+                    },
+                  },
+                  h('span', { className: 'mmp-tray-tag' }, `${a.shortId} · ${intentLabel(t, a.intent)}`),
+                  h('span', { className: 'mmp-ellip' }, a.note || a.quote || a.targetLabel)),
+                  h(Button, {
+                    size: 'sm', variant: 'ghost', 'aria-label': t('annDelete'),
+                    icon: h(IconTrashOutlineRegular, { size: 12 }),
+                    onClick: () => void store.operate({ action: 'remove_annotation', memorialId: memorial.id, annotationId: a.id }),
+                  })))),
+              sentAnns.length > 0 ? h(DisclosureRow, { title: tf(t, 'traySentTitle', { n: sentAnns.length }), expandOnRowClick: true },
+                h('div', { className: 'mmp-tray-items' },
+                  sentAnns.map(a => h('div', { key: a.id, className: 'mmp-tray-row is-sent' },
+                    h('span', { className: 'mmp-tray-tag' }, a.shortId),
+                    h('span', { className: 'mmp-ellip' }, a.note || a.quote || a.targetLabel),
+                    h(Button, { size: 'sm', variant: 'ghost', onClick: () => void store.operate({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }) }, t('annRequeue')))))) : null) : null,
+
+            h('div', { className: 'mmp-reply-bar' },
+              h(Button, {
+                size: 'sm',
+                variant: enabledDrafts.length > 0 ? 'outline' : 'ghost',
+                onClick: () => setTrayOpen(v => !v),
+              }, tf(t, 'trayToggle', { n: enabledDrafts.length })),
+              h('div', { className: 'mmp-reply-input-wrap' },
+                h(Input, {
+                  value: replyText,
+                  disabled: sending || !memorial.sessionId,
+                  placeholder: isRunning ? t('queueHint') : t('replyPh'),
+                  onChange: e => setReplyText(e.target.value),
+                  onKeyDown: onReplyKeyDown,
+                })),
+              h('div', { className: 'mmp-row' },
+                hasSideChatTab() ? wrapTip(t('sendSideChat'), h(Button, {
+                  size: 'sm', variant: 'ghost', 'aria-label': t('sendSideChat'),
+                  icon: h(IconNewChatOutlineRegular, { size: 14 }),
+                  onClick: () => ctx.sidebarRight?.openTab?.('side-chat'),
+                })) : null,
+                h(Button, {
+                  size: 'sm', variant: 'outline', disabled: sending || !memorial.sessionId,
+                  icon: h(IconQuestionOutlineRegular, { size: 13 }),
+                  onClick: () => void handleQuickDispatch('ask-only'),
+                }, t('sendAsk')),
+                h(Button, {
+                  size: 'sm', variant: 'primary', disabled: sending || !memorial.sessionId,
+                  icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
+                  onClick: () => void handleQuickDispatch('revise'),
+                }, sending ? t('sending') : t('sendRevise'))))),
+
+          toast?.action ? h('div', { className: 'mmp-toast-jump' },
+            h(Button, { size: 'sm', variant: 'outline', icon: h(IconRightUpOutlineRegular, { size: 12 }), onClick: () => { toast.action.onClick(); setToast(null) } }, toast.action.label)) : null,
+
+          attachModal ? h(AttachFileModal, {
+            onClose: () => setAttachModal(false),
+            onAdd: async ({ path, label }) => {
+              await store.operate({ action: 'add_attachment', memorialId: memorial.id, path, label })
+              setAttachModal(false)
+            },
+            busy: false, t,
+          }) : null,
+
+          customGenModal && memorial.sessionId ? h(CustomGenerateModal, {
+            sessionId: memorial.sessionId,
+            memorialId: memorial.id,
+            onClose: () => setCustomGenModal(false),
+            onStart: runGenerateBg,
+            t,
+          }) : null,
+
+          deleteModal ? h(Modal, {
+            open: true,
+            onClose: () => setDeleteModal(false),
+            title: t('deleteConfirmTitle'),
+            tone: 'warning',
+            closeLabel: t('cancel'),
+            className: 'mmp-modal',
+            contentClassName: 'mmp-modal-body',
+            footer: h(React.Fragment, null,
+              h(Button, { size: 'sm', variant: 'ghost', onClick: () => setDeleteModal(false) }, t('cancel')),
+              h(Button, { size: 'sm', variant: 'primary', onClick: () => { void store.operate({ action: 'delete_memorial', memorialId: memorial.id }); setDeleteModal(false) } }, t('deleteBtn'))),
+          }, h('p', { className: 'mmp-body-note' }, t('deleteConfirmBody'))) : null)
+      }
+
+      function InboxPage() {
+        const t = useT()
+        const snap = useSlice(store, s => ({
+          loaded: s.loaded,
+          loading: s.loading,
+          error: s.error,
+          memorials: s.state?.memorials ?? [],
+          runtime: s.runtime ?? {},
+          selectedId: s.selectedMemorialId,
+          focusTarget: s.focusTarget,
+          generating: s.generating ?? {},
+        }), shallowEq)
+        const [filter, setFilter] = React.useState('all')
+        const [query, setQuery] = React.useState('')
+        const [mobileView, setMobileView] = React.useState('list')
+
+        React.useEffect(() => {
+          if (!store.getSnapshot().loaded) void store.refresh()
+        }, [])
+
+        const filtered = React.useMemo(() => {
+          const q = query.trim().toLowerCase()
+          return snap.memorials.filter(item => {
+            if (filter === 'pending' && item.reviewStatus === 'done') return false
+            if (filter === 'decision' && item.reviewStatus !== 'needs-decision') return false
+            if (filter === 'done' && item.reviewStatus !== 'done') return false
+            if (!q) return true
+            const latest = item.revisions?.[item.revisions.length - 1]
+            return item.title.toLowerCase().includes(q)
+              || (latest?.summary?.conclusion ?? '').toLowerCase().includes(q)
+              || (latest?.body ?? '').toLowerCase().includes(q)
+          })
+        }, [snap.memorials, filter, query])
+
+        const active = snap.memorials.find(m => m.id === snap.selectedId) ?? filtered[0] ?? null
+
+        const filterItems = [
+          { id: 'mmp-f-all', panelId: 'mmp-inbox-list', value: 'all', label: t('fAll') },
+          { id: 'mmp-f-pending', panelId: 'mmp-inbox-list', value: 'pending', label: t('fPending') },
+          { id: 'mmp-f-decision', panelId: 'mmp-inbox-list', value: 'decision', label: t('fDecision') },
+          { id: 'mmp-f-done', panelId: 'mmp-inbox-list', value: 'done', label: t('fDone') },
+        ]
+
+        const onSearchKeyDown = e => {
+          if (isImeComposing(e)) return
+          if (e.key === 'Escape' && query) { e.preventDefault(); setQuery('') }
+        }
+
+        return h('section', {
+          className: `mmp-inbox${mobileView === 'detail' && active ? ' is-detail' : ''}`,
+          'aria-label': t('inboxTitle'),
+        },
+        h('aside', { className: 'mmp-sidebar' },
+          h('div', { className: 'mmp-side-head' },
+            h('div', { className: 'mmp-row' },
+              h(IconMemorial, { size: 16 }),
+              h('h2', { className: 'mmp-side-title' }, t('inboxTitle'))),
+            wrapTip(t('refresh'), h(Button, {
+              size: 'sm', variant: 'ghost', disabled: snap.loading, 'aria-label': t('refresh'),
+              icon: h(IconRefreshOutlineRegular, { size: 14 }),
+              onClick: () => void store.refresh({ force: true }),
+            }))),
+          h('div', { className: 'mmp-side-controls' },
+            h(SegmentedTabs, { size: 'sm', label: t('filterLabel'), value: filter, items: filterItems, onChange: setFilter }),
+            h('div', { className: 'mmp-search-wrap' },
+              h(IconSearchOutlineRegular, { size: 14, className: 'mmp-search-ico' }),
+              h(Input, { className: 'mmp-search-in', value: query, placeholder: t('searchPh'), 'aria-label': t('searchPh'), onChange: e => setQuery(e.target.value), onKeyDown: onSearchKeyDown }))),
+          snap.error ? h('p', { className: 'mmp-err mmp-pad-x', role: 'alert' }, snap.error) : null,
+          h('div', { id: 'mmp-inbox-list', className: 'mmp-list' },
+            filtered.length === 0
+              ? h('div', { className: 'mmp-empty-list' }, h('p', { className: 'mmp-caption' }, snap.memorials.length === 0 ? t('emptyInboxTitle') : t('emptyFilter')))
+              : filtered.map(item => {
+                const latest = item.revisions?.[item.revisions.length - 1]
+                const draftCount = (item.annotations ?? []).filter(a => a.state === 'draft' && a.enabled).length
+                const isSelected = active?.id === item.id
+                const rtInfo = snap.runtime[item.sessionId]
+                const dot = rtInfo?.state === 'running' ? 'running' : rtInfo?.state === 'needs_attention' ? 'needs_attention' : 'idle'
+                return h('button', {
+                  key: item.id,
+                  type: 'button',
+                  className: `mmp-list-item${isSelected ? ' is-active' : ''}`,
+                  'aria-current': isSelected ? 'true' : undefined,
+                  onClick: () => { store.selectMemorial(item.id); setMobileView('detail') },
+                },
+                h('div', { className: 'mmp-list-top' },
+                  h('span', { className: 'mmp-list-title mmp-ellip' }, item.title),
+                  h('span', { className: 'mmp-caption' }, formatRelTime(item.updatedAt, t))),
+                latest?.summary?.conclusion ? h('p', { className: 'mmp-list-excerpt' }, latest.summary.conclusion) : null,
+                h('div', { className: 'mmp-list-foot' },
+                  h('span', { className: 'mmp-caption' }, `v${item.currentVersion}`),
+                  item.reviewStatus !== 'done' ? h('span', { className: `mmp-dot-lbl${item.reviewStatus === 'needs-decision' ? ' is-warn' : ''}` },
+                    item.reviewStatus === 'needs-decision' ? t('statusNeedsDecision') : t('statusUnread')) : null,
+                  draftCount > 0 ? h('span', { className: 'mmp-dot-lbl is-ink' }, tf(t, 'trayToggle', { n: draftCount })) : null,
+                  h(StateDot, { state: dot, size: dot === 'running' ? 8 : 5 })))
+              }))),
+
+        h('main', { className: 'mmp-detail' },
+          active
+            ? h(MemorialReader, {
+              memorial: active,
+              rt: snap.runtime[active.sessionId],
+              onBack: () => setMobileView('list'),
+              showInboxLink: false,
+              focusTarget: snap.focusTarget,
+              generatingInfo: snap.generating[active.sessionId] ?? null,
+              t,
+            })
+            : h('div', { className: 'mmp-empty-state' },
+              h(IconMemorial, { size: 28, className: 'mmp-empty-ico' }),
+              h('h3', { className: 'mmp-empty-title' }, t('emptyInboxTitle')),
+              h('p', { className: 'mmp-empty-desc' }, t('emptyInboxDesc')))))
+      }
+
+      function ConversationMemorialView({ sessionId }) {
+        const t = useT()
+        const snap = useSlice(store, s => {
+          const hit = sessionId ? (s.state?.memorials ?? []).find(m => m.sessionId === sessionId) ?? null : null
+          return {
+            loaded: s.loaded,
+            memorial: hit,
+            rt: sessionId ? (s.runtime?.[sessionId] ?? null) : null,
+            focusTarget: s.focusTarget,
+            generatingInfo: sessionId ? (s.generating?.[sessionId] ?? null) : null,
+          }
+        }, shallowEq)
+        const [collecting, setCollecting] = React.useState(false)
+        const [customOpen, setCustomOpen] = React.useState(false)
+        const [err, setErr] = React.useState('')
+
+        React.useEffect(() => {
+          if (sessionId) void store.refresh({ sessionId })
+        }, [sessionId])
+
+        const handleCollect = async () => {
+          if (!sessionId) return
+          setCollecting(true)
+          setErr('')
+          try { await store.collect(sessionId) }
+          catch (error) { setErr(error?.message || String(error)) }
+          finally { setCollecting(false) }
+        }
+
+        const startGenerate = payload => {
+          setErr('')
+          void store.generate(payload).catch(error => {
+            if (error?.name !== 'AbortError') setErr(error?.message || String(error))
+          })
+        }
+
+        if (snap.memorial) {
+          return h('section', { className: 'mmp-conv-root', 'aria-label': t('tabBrief') },
+            h(MemorialReader, {
+              memorial: snap.memorial,
+              rt: snap.rt,
+              onBack: null,
+              showInboxLink: true,
+              focusTarget: snap.focusTarget,
+              generatingInfo: snap.generatingInfo,
+              t,
+            }))
+        }
+
+        const isGen = Boolean(snap.generatingInfo && snap.generatingInfo.startedAt > 0)
+        return h('section', { className: 'mmp-conv-root mmp-empty-state', 'aria-label': t('tabBrief') },
+          h(IconMemorial, { size: 28, className: 'mmp-empty-ico' }),
+          h('h3', { className: 'mmp-empty-title' }, t('emptySessionTitle')),
+          h('p', { className: 'mmp-empty-desc' }, t('emptySessionDesc')),
+          (err || snap.generatingInfo?.error) ? h('p', { className: 'mmp-err', role: 'alert' }, err || snap.generatingInfo.error) : null,
+          h('div', { className: 'mmp-row mmp-wrap' },
+            isGen
+              ? h(Button, { size: 'sm', variant: 'outline', icon: h(IconCloseOutlineRegular, { size: 13 }), onClick: () => store.cancelGenerate(sessionId) }, `${t('generating')} (${t('cancelGen')})`)
+              : h(Button, {
+                size: 'sm', variant: 'primary', disabled: collecting || !sessionId,
+                icon: h(IconSparkleRegular, { size: 14 }),
+                onClick: () => startGenerate({ sessionId }),
+              }, t('generateBtn')),
+            !isGen ? h(Button, { size: 'sm', variant: 'ghost', disabled: !sessionId, onClick: () => setCustomOpen(true) }, t('genCustomItem')) : null,
+            h(Button, {
+              size: 'sm', variant: 'outline', disabled: collecting || !sessionId,
+              icon: h(IconPaperclipOutlineRegular, { size: 14 }),
+              onClick: () => void handleCollect(),
+            }, collecting ? t('collecting') : t('collectBtn')),
+            h(Button, { size: 'sm', variant: 'ghost', icon: h(IconMemorial, { size: 14 }), onClick: () => store.openPanel(null) }, t('openInbox'))),
+          customOpen && sessionId ? h(CustomGenerateModal, {
+            sessionId,
+            memorialId: null,
+            onClose: () => setCustomOpen(false),
+            onStart: startGenerate,
+            t,
+          }) : null)
       }
 
       function SettingsSection() {
@@ -2182,10 +2179,7 @@ window.__ModuleLoader__.load({
         React.useEffect(() => { void load() }, [load])
 
         const efforts = effortsForRoute(groups, routeVal)
-        const effortOptions = [
-          { value: '', label: t('effortDefault') },
-          ...efforts.map(e => ({ value: e.id, label: e.label || e.id })),
-        ]
+        const effortOptions = [{ value: '', label: t('effortDefault') }, ...efforts.map(e => ({ value: e.id, label: e.label || e.id }))]
         const dirty = routeVal !== savedSnap.routeVal || effort !== savedSnap.effort || customPrompt !== savedSnap.customPrompt
 
         const save = async () => {
@@ -2229,61 +2223,27 @@ window.__ModuleLoader__.load({
             h('div', { className: 'mmp-col mmp-gap-xs mmp-min0' },
               h('h3', { className: 'mmp-set-title' }, t('settingsTitle')),
               h('p', { className: 'mmp-body-note' }, t('settingsDesc'))),
-            h(Button, {
-              size: 'sm', variant: 'ghost', disabled: loading || saving,
-              icon: h(IconRefreshOutlineRegular, { size: 14 }),
-              onClick: () => void load(),
-            }, t('refresh'))),
+            h(Button, { size: 'sm', variant: 'ghost', disabled: loading || saving, icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: () => void load() }, t('refresh'))),
           loading ? h('p', { className: 'mmp-caption' }, t('settingsLoading')) : h('div', { className: 'mmp-col mmp-gap-md' },
             failures.length > 0 ? h('p', { className: 'mmp-caption' }, t('settingsPartial')) : null,
             h('div', { className: 'mmp-set-card' },
               h('div', { className: 'mmp-set-grid' },
                 h('div', { className: 'mmp-col mmp-gap-xs' },
                   h('span', { className: 'mmp-field-lbl' }, t('settingsModelLabel')),
-                  h(NativeSelect, {
-                    value: routeVal,
-                    options: buildModelOptions(groups, routeVal, t),
-                    disabled: saving,
-                    ariaLabel: t('settingsModelLabel'),
-                    onChange: next => { setRouteVal(next); setEffort(''); setStatusMsg('') },
-                  })),
+                  h(NativeSelect, { value: routeVal, options: buildModelOptions(groups, routeVal, t), disabled: saving, ariaLabel: t('settingsModelLabel'), onChange: next => { setRouteVal(next); setEffort(''); setStatusMsg('') } })),
                 efforts.length > 0 ? h('div', { className: 'mmp-col mmp-gap-xs' },
                   h('span', { className: 'mmp-field-lbl' }, t('settingsEffortLabel')),
-                  h(NativeSelect, {
-                    value: effort,
-                    options: effortOptions,
-                    disabled: saving,
-                    ariaLabel: t('settingsEffortLabel'),
-                    onChange: next => { setEffort(next); setStatusMsg('') },
-                  })) : null)),
+                  h(NativeSelect, { value: effort, options: effortOptions, disabled: saving, ariaLabel: t('settingsEffortLabel'), onChange: next => { setEffort(next); setStatusMsg('') } })) : null)),
             h('div', { className: 'mmp-set-card mmp-col mmp-gap-xs' },
               h('div', { className: 'mmp-sec-head' },
                 h('label', { className: 'mmp-field-lbl', htmlFor: 'mmp-set-prompt' }, t('settingsPromptLabel')),
                 h('div', { className: 'mmp-row' },
-                  defaultPrompt ? h(Button, {
-                    size: 'sm', variant: 'ghost', disabled: saving,
-                    onClick: () => { setCustomPrompt(defaultPrompt); setStatusMsg('') },
-                  }, t('settingsLoadDefault')) : null,
-                  customPrompt ? h(Button, {
-                    size: 'sm', variant: 'ghost', disabled: saving,
-                    onClick: () => { setCustomPrompt(''); setStatusMsg('') },
-                  }, t('settingsClearPrompt')) : null)),
-              h('textarea', {
-                id: 'mmp-set-prompt',
-                className: 'mmp-textarea',
-                rows: 8,
-                disabled: saving,
-                value: customPrompt,
-                placeholder: t('settingsPromptPh'),
-                onChange: e => { setCustomPrompt(e.target.value); setStatusMsg('') },
-                onKeyDown: onPromptKeyDown,
-              }),
+                  defaultPrompt ? h(Button, { size: 'sm', variant: 'ghost', disabled: saving, onClick: () => { setCustomPrompt(defaultPrompt); setStatusMsg('') } }, t('settingsLoadDefault')) : null,
+                  customPrompt ? h(Button, { size: 'sm', variant: 'ghost', disabled: saving, onClick: () => { setCustomPrompt(''); setStatusMsg('') } }, t('settingsClearPrompt')) : null)),
+              h('textarea', { id: 'mmp-set-prompt', className: 'mmp-textarea', rows: 8, disabled: saving, value: customPrompt, placeholder: t('settingsPromptPh'), onChange: e => { setCustomPrompt(e.target.value); setStatusMsg('') }, onKeyDown: onPromptKeyDown }),
               h('p', { className: 'mmp-caption' }, t('settingsPromptNote'))),
             h('div', { className: 'mmp-row mmp-wrap' },
-              h(Button, {
-                size: 'sm', variant: 'primary', disabled: saving || !dirty,
-                onClick: () => void save(),
-              }, saving ? t('settingsSaving') : t('save')),
+              h(Button, { size: 'sm', variant: 'primary', disabled: saving || !dirty, onClick: () => void save() }, saving ? t('settingsSaving') : t('save')),
               statusMsg ? h('span', { className: 'mmp-caption' }, statusMsg) : null,
               err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null)))
       }
@@ -2305,140 +2265,135 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.page.css': { text: () => `
 .mmp-col{display:flex;flex-direction:column;min-width:0}
-.mmp-row{display:flex;align-items:center;gap:8px;min-width:0}
+.mmp-row{display:flex;align-items:center;gap:6px;min-width:0}
 .mmp-wrap{flex-wrap:wrap}
 .mmp-min0{min-width:0}
 .mmp-gap-xs{gap:6px}
 .mmp-gap-md{gap:14px}
 .mmp-pad-x{padding:0 14px}
 .mmp-ellip{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.mmp-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .mmp-caption{font-size:12px;color:var(--dsw-alias-label-tertiary);line-height:1.45}
 .mmp-err{margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary)}
 .mmp-body-note{margin:0;font-size:13px;line-height:1.55;color:var(--dsw-alias-label-secondary)}
 .mmp-field-lbl{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
-.mmp-link{font-size:12px;color:var(--dsw-alias-state-business-primary);text-decoration:none;word-break:break-all}
 
-.mmp-inbox{display:grid;grid-template-columns:310px minmax(0,1fr);height:100%;min-height:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+.mmp-inbox{display:grid;grid-template-columns:272px minmax(0,1fr);height:100%;min-height:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
 .mmp-conv-root{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
 .mmp-sidebar{display:flex;flex-direction:column;min-height:0;border-right:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
-.mmp-side-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:16px 14px 10px}
-.mmp-side-title{margin:0;font-size:15px;font-weight:600;color:var(--dsw-alias-label-primary)}
-.mmp-side-controls{display:flex;flex-direction:column;gap:8px;padding:0 14px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.mmp-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 12px 8px}
+.mmp-side-title{margin:0;font-size:14.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
+.mmp-side-controls{display:flex;flex-direction:column;gap:8px;padding:0 12px 10px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .mmp-search-wrap{position:relative;display:flex;align-items:center}
 .mmp-search-ico{position:absolute;left:10px;color:var(--dsw-alias-label-tertiary);pointer-events:none}
 .mmp-search-in{width:100%;padding-left:30px}
-.mmp-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px}
+.mmp-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:2px}
 .mmp-empty-list{padding:24px 12px;text-align:center}
-.mmp-list-card{display:flex;flex-direction:column;gap:6px;width:100%;padding:11px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-layer-2));color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color 120ms,background-color 120ms}
-.mmp-list-card.is-active{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-layer-2)}
+.mmp-list-item{display:flex;flex-direction:column;gap:4px;width:100%;padding:9px 10px;border:0;border-radius:var(--dsw-radius-md,10px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms}
+.mmp-list-item.is-active{background:var(--dsw-alias-interactive-bg-hover)}
 .mmp-list-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
-.mmp-list-title{font-size:13.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
-.mmp-list-excerpt{margin:0;font-size:12px;line-height:1.45;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.mmp-list-foot{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mmp-list-title{font-size:13.5px;font-weight:500;color:var(--dsw-alias-label-primary)}
+.mmp-list-item.is-active .mmp-list-title{font-weight:600}
+.mmp-list-excerpt{margin:0;font-size:12px;line-height:1.4;color:var(--dsw-alias-label-tertiary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.mmp-list-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mmp-dot-lbl{font-size:11px;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.mmp-dot-lbl.is-warn{color:var(--dsw-alias-state-warn-primary)}
+.mmp-dot-lbl.is-ink{color:var(--dsw-alias-state-error-primary)}
 
 .mmp-detail{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--dsw-alias-bg-base)}
 .mmp-reader-shell{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0}
-.mmp-reader-scroll{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;padding:18px 24px 28px}
-.mmp-reader-inner{display:flex;flex-direction:column;gap:16px;max-width:920px;margin:0 auto;min-width:0}
-.mmp-topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.mmp-doc-topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 18px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);flex-wrap:wrap}
+.mmp-ver-pill{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary);padding:2px 6px}
+.mmp-rt-pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.mmp-split-btn{display:inline-flex;align-items:center;gap:2px}
 .mmp-mobile-back{display:none}
-.mmp-version-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 14px;border:.5px solid var(--dsw-alias-state-warn-primary);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-label-primary);font-size:12.5px}
+.mmp-update-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 18px;background:var(--dsw-alias-state-warn-tertiary);font-size:12.5px;color:var(--dsw-alias-label-primary)}
+.mmp-err-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 18px;background:var(--dsw-alias-state-error-tertiary,var(--dsw-alias-bg-layer-2));font-size:12.5px;color:var(--dsw-alias-state-error-primary)}
 
-.mmp-hero{display:flex;flex-direction:column;gap:14px;padding:18px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-layer-2))}
-.mmp-hero-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.mmp-title{margin:0;font-size:19px;font-weight:600;line-height:1.35;color:var(--dsw-alias-label-primary)}
-.mmp-status-strip{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mmp-decision-tag{color:var(--dsw-alias-state-error-primary)}
-.mmp-rt-pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary)}
-.mmp-hero-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.mmp-q-card{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
-.mmp-q-card.is-conclusion{grid-column:1/-1;border-color:var(--dsw-alias-border-l2)}
-.mmp-q-card.is-warn{border-color:var(--dsw-alias-state-warn-primary);background:var(--dsw-alias-state-warn-tertiary)}
-.mmp-q-card.is-decision{border-color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-state-error-tertiary,var(--dsw-alias-bg-layer-1))}
-.mmp-q-lbl{font-size:11.5px;font-weight:600;letter-spacing:.02em;color:var(--dsw-alias-label-tertiary)}
-.mmp-q-body{font-size:13.5px;line-height:1.55;color:var(--dsw-alias-label-primary)}
-.mmp-last-dispatch{padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.mmp-tool-dock{display:flex;justify-content:center;padding:8px 14px 2px;pointer-events:none}
+.mmp-tool-pill{pointer-events:auto;display:inline-flex;align-items:center;gap:2px;padding:3px 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent);flex-wrap:wrap}
+.mmp-tool-sep{width:.5px;height:16px;margin:0 4px;background:var(--dsw-alias-border-l2)}
+.mmp-color-dot{width:16px;height:16px;padding:0;margin:0 2px;border:2px solid transparent;border-radius:999px;background:var(--ink);cursor:pointer;transition:transform 100ms}
+.mmp-color-dot.is-active{border-color:var(--dsw-alias-label-primary);transform:scale(1.12)}
 
-.mmp-switcher-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.mmp-switcher-tabs{flex:1 1 auto;min-width:0;overflow-x:auto}
+.mmp-doc-scroll{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;padding:12px 24px 48px}
+.mmp-paper{position:relative;max-width:820px;margin:0 auto;padding:12px 16px 64px;min-height:100%}
+.mmp-paper.is-drawing{user-select:none;-webkit-user-select:none}
+.mmp-paper-head{display:flex;flex-direction:column;gap:12px;margin-bottom:20px;padding-bottom:14px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.mmp-doc-title{margin:0;font-size:24px;font-weight:650;line-height:1.3;letter-spacing:-0.015em;color:var(--dsw-alias-label-primary)}
+.mmp-att-tabs{display:flex;overflow-x:auto}
+.mmp-doc-body{display:flex;flex-direction:column;gap:14px}
+.mmp-doc-flow{display:flex;flex-direction:column;gap:14px}
+.mmp-md-seg{font-size:15px;line-height:1.75;color:var(--dsw-alias-label-primary)}
 
-.mmp-section-card{display:flex;flex-direction:column;gap:12px;padding:16px 18px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-layer-2))}
-.mmp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.mmp-sec-title{margin:0;font-size:15px;font-weight:600;color:var(--dsw-alias-label-primary)}
-.mmp-md-wrap{font-size:13.5px;line-height:1.65;color:var(--dsw-alias-label-primary)}
-.mmp-path-row{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;color:var(--dsw-alias-label-tertiary)}
-.mmp-art-code,.mmp-preview-code{max-height:520px;overflow:auto}
+.mmp-vis{margin:4px 0;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
+.mmp-vis-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.mmp-vis-title{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-secondary)}
+.mmp-hbar-list{display:flex;flex-direction:column;gap:8px}
+.mmp-hbar-row{display:grid;grid-template-columns:minmax(72px,140px) minmax(0,1fr) auto;align-items:center;gap:10px;font-size:13px;padding:2px 4px;border-radius:6px}
+.mmp-hbar-row.is-hi{background:var(--dsw-alias-interactive-bg-hover)}
+.mmp-hbar-lbl{color:var(--dsw-alias-label-primary)}
+.mmp-hbar-track{height:12px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
+.mmp-hbar-fill{height:100%;border-radius:999px;transition:width 180ms ease}
+.mmp-hbar-val{font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.mmp-svg-scroll{overflow-x:auto}
+.mmp-chart-svg{display:block;width:100%;max-height:300px;height:auto}
+.mmp-svg-val{font-size:11px;font-weight:600;fill:var(--dsw-alias-label-primary)}
+.mmp-svg-lbl{font-size:11px;fill:var(--dsw-alias-label-tertiary)}
+.mmp-svg-node{font-size:12px;font-weight:500;fill:var(--dsw-alias-label-primary)}
+.mmp-donut-wrap{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.mmp-donut-svg{width:144px;height:144px;flex:none}
+.mmp-donut-legend{flex:1 1 180px;display:flex;flex-direction:column;gap:6px}
+.mmp-donut-row{display:flex;align-items:center;gap:8px;font-size:12.5px;padding:2px 6px;border-radius:6px}
+.mmp-donut-row.is-hi{background:var(--dsw-alias-interactive-bg-hover)}
+.mmp-donut-dot{width:9px;height:9px;border-radius:999px;flex:none}
+.mmp-svg-img-wrap{display:flex;justify-content:center;overflow-x:auto}
+.mmp-svg-img{max-width:100%;height:auto}
 
-.mmp-table-wrap{width:100%;overflow-x:auto}
-.mmp-comp-table{width:100%;border-collapse:collapse;font-size:13px}
-.mmp-comp-table th,.mmp-comp-table td{padding:10px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);text-align:left;vertical-align:top}
-.mmp-comp-table thead th{background:var(--dsw-alias-bg-layer-1);font-weight:600;color:var(--dsw-alias-label-primary)}
-.mmp-comp-table tbody th{width:140px;font-weight:500;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-1)}
-.mmp-comp-cand{display:flex;flex-direction:column;gap:2px}
-.mmp-comp-sub{font-size:11.5px;font-weight:400;color:var(--dsw-alias-label-tertiary)}
+.mmp-decisions{display:flex;flex-direction:column;gap:12px;margin-top:12px;padding-top:16px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.mmp-dec-block{display:flex;flex-direction:column;gap:8px}
+.mmp-dec-opts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mmp-att-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.mmp-att-diff{display:flex;flex-direction:column;gap:10px;padding:16px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
 
-.mmp-ev-list{display:flex;flex-direction:column;gap:10px}
-.mmp-ev-item{display:flex;flex-direction:column;gap:6px;padding:12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
-.mmp-ev-item.is-warning{border-color:var(--dsw-alias-state-warn-primary)}
-.mmp-ev-top{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}
-.mmp-ev-claim{flex:1 1 200px;font-size:13.5px;font-weight:500;line-height:1.45;color:var(--dsw-alias-label-primary)}
-.mmp-ev-detail{margin:0;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
-.mmp-ev-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-tertiary)}
-.mmp-ev-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.mmp-overlay{position:absolute;inset:0;pointer-events:none;z-index:10}
+.mmp-overlay.is-active{pointer-events:auto;cursor:crosshair;touch-action:none}
+.mmp-overlay-svg{display:block;width:100%;height:100%;overflow:visible}
+.mmp-pin-badge{position:absolute;pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 5px;border:1.5px solid var(--dsw-alias-bg-base);border-radius:999px;background:var(--ink);color:#fff;font:600 10.5px/1 var(--ds-font-family-code,ui-monospace,monospace);cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.22);z-index:12;transition:transform 120ms}
+.mmp-pin-badge.is-sent{opacity:.72}
+.mmp-pin-badge.is-open{transform:scale(1.12)}
+.mmp-pin-badge.is-flash,.mmp-shape-pulse{animation:mmp-pulse 1.8s ease-out}
+@keyframes mmp-pulse{0%{filter:drop-shadow(0 0 8px var(--dsw-alias-state-error-primary))}100%{filter:none}}
 
-.mmp-local-hint{display:flex;align-items:center}
-.mmp-opt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
-.mmp-opt-card{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color 120ms,background-color 120ms}
-.mmp-opt-card.is-picked{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-layer-2)}
-.mmp-opt-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mmp-opt-mark{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:none;border:1px solid var(--dsw-alias-border-l3);border-radius:999px;color:var(--dsw-alias-bg-base)}
-.mmp-opt-mark.is-picked{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-primary)}
-.mmp-opt-title{font-size:13.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
-.mmp-opt-desc{margin:0;font-size:12.5px;line-height:1.45;color:var(--dsw-alias-label-secondary)}
+.mmp-sel-pop{position:absolute;z-index:20;padding:3px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent)}
+.mmp-pop{position:absolute;z-index:25;width:min(300px,calc(100% - 16px));padding:10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent);display:flex;flex-direction:column;gap:8px;pointer-events:auto}
+.mmp-pop-head{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.mmp-pop-id{font:600 11.5px/1 var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-state-error-primary)}
+.mmp-pop-intents{display:flex;align-items:center;gap:2px;flex-wrap:wrap}
+.mmp-pop-quote{max-height:56px;overflow:hidden}
+.mmp-pop-row{display:flex;align-items:center;gap:6px}
+.mmp-pop-row>*:first-child{flex:1 1 auto;min-width:0}
 
-.mmp-ann-inline-list{display:flex;flex-direction:column;gap:8px;margin-top:4px;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.mmp-ann-card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:.5px solid var(--dsw-alias-state-error-primary);border-left:3px solid var(--dsw-alias-state-error-primary);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1)}
-.mmp-ann-card.is-sent{border-color:var(--dsw-alias-border-l2);border-left-color:var(--dsw-alias-state-success-primary)}
-.mmp-ann-card.is-muted{opacity:.65}
-.mmp-ann-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.mmp-ann-id{font:600 11.5px/1 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-state-error-primary)}
-.mmp-ann-card.is-sent .mmp-ann-id{color:var(--dsw-alias-state-success-primary)}
-.mmp-ann-quote{max-width:100%}
-.mmp-ann-note{margin:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary);white-space:pre-wrap}
+.mmp-reply-dock{flex:none;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}
+.mmp-reply-bar{max-width:852px;margin:0 auto;display:flex;align-items:center;gap:8px;padding:10px 16px;flex-wrap:wrap}
+.mmp-reply-input-wrap{flex:1 1 220px;min-width:0}
+.mmp-tray-sheet{max-width:852px;margin:0 auto;max-height:220px;overflow-y:auto;padding:10px 16px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;gap:8px}
+.mmp-tray-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mmp-tray-items{display:flex;flex-direction:column;gap:6px}
+.mmp-tray-row{display:flex;align-items:center;gap:8px;min-width:0}
+.mmp-tray-row.is-sent{opacity:.75}
+.mmp-tray-jump{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:8px;padding:4px 6px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
+.mmp-tray-tag{flex:none;font:600 11px/1 var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-state-error-primary)}
+.mmp-toast-jump{position:fixed;right:20px;bottom:76px;z-index:40}
 
-.mmp-sel-float{position:absolute;z-index:20;padding:3px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent)}
-
-.mmp-tray{flex:none;border-top:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
-.mmp-tray-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 20px}
-.mmp-tray-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mmp-tray-drawer{display:flex;flex-direction:column;gap:10px;max-height:300px;overflow-y:auto;padding:12px 20px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
-.mmp-tray-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.mmp-tray-list{display:flex;flex-direction:column;gap:8px}
-.mmp-sent-list{margin-top:6px}
-.mmp-tray-item{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1)}
-.mmp-tray-copy{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:4px}
-.mmp-tray-note{margin:0;font-size:12.5px;color:var(--dsw-alias-label-primary);white-space:pre-wrap;word-break:break-word}
-
-.mmp-empty-state{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:36px 24px;text-align:center;max-width:520px;margin:0 auto}
+.mmp-empty-state{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:36px 24px;text-align:center;max-width:500px;margin:0 auto}
 .mmp-empty-ico{color:var(--dsw-alias-label-tertiary)}
 .mmp-empty-title{margin:0;font-size:16px;font-weight:600;color:var(--dsw-alias-label-primary)}
 .mmp-empty-desc{margin:0;font-size:13px;line-height:1.55;color:var(--dsw-alias-label-secondary)}
 
-[role="dialog"].mmp-modal{box-sizing:border-box;width:min(520px,100%);max-height:calc(100dvh - 48px)}
-[role="dialog"].mmp-modal-lg{width:min(640px,100%)}
+[role="dialog"].mmp-modal{box-sizing:border-box;width:min(500px,100%);max-height:calc(100dvh - 48px)}
 .mmp-modal-body{min-height:0;overflow-y:auto}
-.mmp-meta-line{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1)}
-.mmp-target-val{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.mmp-intent-grid{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .mmp-textarea{box-sizing:border-box;width:100%;min-width:0;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:1.5;resize:vertical}
 .mmp-textarea:focus{border-color:var(--dsw-alias-state-business-primary);outline:none}
-.mmp-dispatch-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.mmp-fact{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1)}
-.mmp-fact-val{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.mmp-boundary{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
-.mmp-boundary.is-ask{border-color:var(--dsw-alias-state-business-primary)}
-.mmp-warn-box{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border:.5px solid var(--dsw-alias-state-warn-primary);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-state-warn-tertiary);font-size:12.5px;color:var(--dsw-alias-label-primary)}
 .mmp-set-root{display:flex;flex-direction:column;gap:14px;max-width:640px}
 .mmp-set-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .mmp-set-title{margin:0;font-size:16px;font-weight:600;color:var(--dsw-alias-label-primary)}
@@ -2446,20 +2401,21 @@ window.__ModuleLoader__.load({
 .mmp-set-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 .mmp-sel-btn{width:100%;justify-content:space-between}
 .mmp-sel-lbl{flex:1 1 auto;text-align:left}
+.mmp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 
 @media (hover:hover){
-  .mmp-list-card:hover{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}
-  .mmp-opt-card:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}
+  .mmp-list-item:hover,.mmp-tray-jump:hover{background:var(--dsw-alias-interactive-bg-hover)}
+  .mmp-pin-badge:hover{transform:scale(1.12)}
 }
-.mmp-list-card:focus-visible,.mmp-opt-card:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media (max-width:860px){
   .mmp-inbox{grid-template-columns:minmax(0,1fr)}
   .mmp-inbox:not(.is-detail) .mmp-detail{display:none}
   .mmp-inbox.is-detail .mmp-sidebar{display:none}
   .mmp-mobile-back{display:inline-flex}
-  .mmp-reader-scroll{padding:14px 14px 24px}
-  .mmp-hero-grid,.mmp-dispatch-facts{grid-template-columns:minmax(0,1fr)}
-  .mmp-tray-bar{padding:10px 14px}
+  .mmp-hide-sm{display:none}
+  .mmp-doc-scroll{padding:8px 10px 40px}
+  .mmp-paper{padding:8px 10px 56px}
+  .mmp-reply-bar{padding:8px 12px}
 }
 @media (max-width:768px),(pointer:coarse){
   .mmp-textarea,.mmp-search-in{font-size:16px}

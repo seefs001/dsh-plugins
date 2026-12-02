@@ -5,6 +5,8 @@ export const EVIDENCE_STATUSES = ['verified', 'observed', 'reported', 'unverifie
 export const SECTION_TYPES = ['markdown', 'comparison', 'evidence-list', 'decision']
 export const ANNOTATION_INTENTS = ['fix', 'spec', 'evidence', 'question']
 export const ANNOTATION_STATES = ['draft', 'sent', 'resolved']
+export const SHAPE_KINDS = ['freehand', 'rect', 'ellipse', 'arrow', 'pin']
+export const SHAPE_COLORS = ['vermilion', 'amber', 'blue']
 export const ATTACHMENT_KINDS = ['file', 'plan', 'canvas', 'diff']
 export const DISPATCH_MODES = ['revise', 'ask-only']
 
@@ -13,15 +15,17 @@ export const MAX_REVISIONS = 6
 export const MAX_SECTIONS = 16
 export const MAX_EVIDENCE = 40
 export const MAX_ATTACHMENTS = 24
-export const MAX_ANNOTATIONS = 60
+export const MAX_ANNOTATIONS = 80
 export const MAX_TITLE_CHARS = 180
 export const MAX_SUMMARY_CHARS = 1600
+export const MAX_BODY_BYTES = 64 * 1024
 export const MAX_SECTION_BYTES = 24 * 1024
 export const MAX_NOTE_CHARS = 2000
 export const MAX_QUOTE_CHARS = 1200
 export const MAX_PATH_CHARS = 512
 export const MAX_FEEDBACK_BYTES = 24 * 1024
 export const MAX_CUSTOM_PROMPT_CHARS = 12_000
+export const MAX_SHAPE_POINTS = 120
 
 export const DEFAULT_SETTINGS = {
   provider: '',
@@ -50,6 +54,12 @@ export class OpError extends Error {
 }
 
 const isRecord = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+const round3 = n => Math.round(n * 1000) / 1000
+const clampNum = (v, min, max, fallback = 0) => {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return fallback
+  return round3(Math.min(max, Math.max(min, n)))
+}
 
 function makeId(prefix) {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
@@ -79,6 +89,79 @@ function clampId(value, fallbackPrefix, maxLen = 120) {
 
 export function validSessionId(value) {
   return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= 200
+}
+
+function extractFirstLineSummary(markdown) {
+  const clean = String(markdown ?? '').replace(/\r\n?/g, '\n').trim()
+  if (!clean) return ''
+  let inFence = false
+  for (const rawLine of clean.split('\n')) {
+    const line = rawLine.trim()
+    if (line.startsWith('```')) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence || !line || line.startsWith('#') || line.startsWith('---') || line.startsWith('|')) continue
+    const plain = line.replace(/^>\s*/, '').replace(/^[-*+]\s+/, '').replace(/\*\*/g, '').replace(/`/g, '').trim()
+    if (plain.length >= 6) return clampText(plain, 260)
+  }
+  return clampText(clean.replace(/[#*`>]/g, ''), 260)
+}
+
+function extractHeadingTitle(markdown) {
+  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n')
+  for (const rawLine of lines) {
+    const match = /^#{1,2}\s+(.+)$/.exec(rawLine.trim())
+    if (match) return clampText(match[1].replace(/\*\*/g, ''), MAX_TITLE_CHARS)
+  }
+  return ''
+}
+
+export function composeMarkdownFromStructured(rev) {
+  if (!rev) return ''
+  const parts = []
+  const s = rev.summary ?? {}
+  if (s.conclusion) parts.push(`> **结论**  \n> ${s.conclusion}`)
+  const metaLines = []
+  if (s.impact) metaLines.push(`- **影响与边界**：${s.impact}`)
+  if (s.unverified) metaLines.push(`- **尚未验证**：${s.unverified}`)
+  if (s.decisionPrompt) metaLines.push(`- **待拍板**：${s.decisionPrompt}`)
+  if (metaLines.length > 0) parts.push(metaLines.join('\n'))
+
+  const evById = new Map((rev.evidence ?? []).map(e => [e.id, e]))
+  let renderedEvidence = false
+  for (const sec of rev.sections ?? []) {
+    if (sec.type === 'markdown' && sec.body) {
+      parts.push(`## ${sec.title}\n\n${sec.body}`)
+    } else if (sec.type === 'comparison' && sec.candidates?.length) {
+      const dims = sec.dimensions ?? []
+      const header = ['维度', ...sec.candidates.map(c => c.title)]
+      const sep = header.map(() => '---')
+      const rows = dims.length > 0
+        ? dims.map((d, di) => [d, ...sec.candidates.map(c => c.cells?.[di] ?? '-')])
+        : [['摘要', ...sec.candidates.map(c => c.summary || '-')]]
+      const mdTable = [
+        `| ${header.join(' | ')} |`,
+        `| ${sep.join(' | ')} |`,
+        ...rows.map(r => `| ${r.map(v => String(v).replace(/\|/g, '\\|')).join(' | ')} |`),
+      ].join('\n')
+      parts.push(`## ${sec.title}\n\n${mdTable}`)
+    } else if (sec.type === 'evidence-list') {
+      renderedEvidence = true
+      const list = sec.evidenceIds?.length
+        ? sec.evidenceIds.map(id => evById.get(id)).filter(Boolean)
+        : (rev.evidence ?? [])
+      if (list.length > 0) {
+        const lines = list.map(ev => `- \`${ev.status}\` ${ev.claim}${ev.detail ? `（${ev.detail}）` : ''}`)
+        parts.push(`## ${sec.title}\n\n${lines.join('\n')}`)
+      }
+    }
+  }
+  if (!renderedEvidence && (rev.evidence ?? []).length > 0) {
+    const lines = rev.evidence.map(ev => `- \`${ev.status}\` ${ev.claim}${ev.detail ? `（${ev.detail}）` : ''}`)
+    parts.push(`## 依据与未验证边界\n\n${lines.join('\n')}`)
+  }
+  return parts.join('\n\n').trim()
 }
 
 function normalizeSummary(raw) {
@@ -239,6 +322,37 @@ function dedupeAttachments(list) {
   return out
 }
 
+function normalizeShape(raw) {
+  if (!isRecord(raw)) return null
+  const kind = SHAPE_KINDS.includes(raw.kind) ? raw.kind : null
+  if (!kind) return null
+  const color = SHAPE_COLORS.includes(raw.color) ? raw.color : 'vermilion'
+  const x = clampNum(raw.x, 0, 1, 0)
+  const y = clampNum(raw.y, 0, 200_000, 0)
+  const w = clampNum(raw.w, 0, 1, 0)
+  const h = clampNum(raw.h, 0, 200_000, 0)
+  const rawPts = Array.isArray(raw.points) ? raw.points : []
+  const points = []
+  if (rawPts.length > 0) {
+    const step = rawPts.length > MAX_SHAPE_POINTS ? rawPts.length / MAX_SHAPE_POINTS : 1
+    for (let i = 0; i < rawPts.length && points.length < MAX_SHAPE_POINTS; i += step) {
+      const pt = rawPts[Math.min(rawPts.length - 1, Math.floor(i))]
+      if (Array.isArray(pt) && pt.length >= 2) {
+        points.push([clampNum(pt[0], 0, 1, 0), clampNum(pt[1], 0, 200_000, 0)])
+      }
+    }
+  }
+  return {
+    kind,
+    color,
+    x,
+    y,
+    ...(w > 0 ? { w } : {}),
+    ...(h > 0 ? { h } : {}),
+    ...(points.length > 0 ? { points } : {}),
+  }
+}
+
 function normalizeRevision(raw, fallbackVersion) {
   if (!isRecord(raw)) return null
   const version = Number.isInteger(raw.version) && raw.version > 0 ? raw.version : fallbackVersion
@@ -252,11 +366,17 @@ function normalizeRevision(raw, fallbackVersion) {
     ? raw.evidence.map((e, i) => normalizeEvidence(e, i)).filter(Boolean).slice(0, MAX_EVIDENCE)
     : []
   const attachments = dedupeAttachments(Array.isArray(raw.attachments) ? raw.attachments : [])
+  const explicitBody = clampBytes(raw.body ?? raw.markdown ?? '', MAX_BODY_BYTES).trim()
+  const body = explicitBody || composeMarkdownFromStructured({ summary, sections, evidence })
+  const finalSummary = summary.conclusion
+    ? summary
+    : { ...summary, conclusion: extractFirstLineSummary(body) }
   return {
     version,
     capturedAt,
     author,
-    summary,
+    body,
+    summary: finalSummary,
     sections,
     evidence,
     attachments,
@@ -265,8 +385,9 @@ function normalizeRevision(raw, fallbackVersion) {
 
 function normalizeAnnotation(raw, index = 0) {
   if (!isRecord(raw)) return null
+  const shape = normalizeShape(raw.shape)
   const note = clampText(raw.note, MAX_NOTE_CHARS)
-  if (!note) return null
+  if (!note && !shape) return null
   const id = clampId(raw.id, `ann${index}`)
   const shortId = clampText(raw.shortId, 16) || `Z${index + 1}`
   const observedVersion = Number.isInteger(raw.observedVersion) && raw.observedVersion > 0 ? raw.observedVersion : 1
@@ -288,6 +409,7 @@ function normalizeAnnotation(raw, index = 0) {
     quote,
     intent,
     note,
+    ...(shape ? { shape } : {}),
     state,
     enabled,
     createdAt,
@@ -320,7 +442,6 @@ function normalizeMemorial(raw) {
   const workspacePath = typeof raw.workspacePath === 'string' && raw.workspacePath.trim()
     ? clampText(raw.workspacePath, MAX_PATH_CHARS)
     : null
-  const title = clampText(raw.title, MAX_TITLE_CHARS) || sessionTitle || 'Memorial'
   const rawRevs = Array.isArray(raw.revisions) ? raw.revisions : []
   const revisions = rawRevs
     .map((rev, idx) => normalizeRevision(rev, idx + 1))
@@ -328,6 +449,10 @@ function normalizeMemorial(raw) {
     .slice(-MAX_REVISIONS)
   if (revisions.length === 0) return null
   const latestRev = revisions[revisions.length - 1]
+  const title = clampText(raw.title, MAX_TITLE_CHARS)
+    || extractHeadingTitle(latestRev.body)
+    || sessionTitle
+    || 'Memorial'
   const currentVersion = Number.isInteger(raw.currentVersion) && raw.currentVersion >= latestRev.version
     ? raw.currentVersion
     : latestRev.version
@@ -482,6 +607,14 @@ const INTENT_LABELS = {
   question: 'QUESTION (explain rationale only, do not edit files)',
 }
 
+const SHAPE_LABELS = {
+  freehand: 'freehand stroke',
+  rect: 'boxed region',
+  ellipse: 'circled region',
+  arrow: 'arrow pointer',
+  pin: 'pinned spot',
+}
+
 export function formatFeedbackBlock(memorial, items, options = {}) {
   if (!memorial) return null
   const mode = DISPATCH_MODES.includes(options.mode) ? options.mode : 'revise'
@@ -513,7 +646,7 @@ export function formatFeedbackBlock(memorial, items, options = {}) {
     `<memorial-feedback memorialId="${memorial.id}" title="${memorial.title.replace(/"/g, "'")}" observedVersion="v${observedVersion}" mode="${mode}">`,
     mode === 'ask-only'
       ? 'Scope boundary: Read-only follow-up. Explain rationale, evidence, or trade-offs directly. Do not edit workspace files or run Git write commands.'
-      : 'Scope boundary: Address only the picked decisions and annotations below. Keep untouched requirements intact and submit an updated memorial revision via memorial_submit when finished.',
+      : 'Scope boundary: Address only the picked decisions and annotations below. Keep untouched requirements intact and submit an updated Markdown memorial revision via memorial_submit (or via dsh_mcp server="memorial" tool="memorial_submit" in ACP sessions) when finished.',
   ]
 
   if (pickedLines.length > 0) {
@@ -525,9 +658,10 @@ export function formatFeedbackBlock(memorial, items, options = {}) {
     lines.push('Annotations:')
     for (const item of validItems) {
       const intentTag = INTENT_LABELS[item.intent] ?? item.intent
-      lines.push(`- [${item.shortId}][v${item.observedVersion}][${intentTag}] Target: ${item.targetLabel}`)
-      if (item.quote) lines.push(`  Quote: ${item.quote}`)
-      lines.push(`  Note: ${item.note}`)
+      const shapeTag = item.shape ? ` · ${SHAPE_LABELS[item.shape.kind] ?? item.shape.kind}` : ''
+      lines.push(`- [${item.shortId}][v${item.observedVersion}][${intentTag}${shapeTag}] Target: ${item.targetLabel}`)
+      if (item.quote) lines.push(`  Anchored excerpt: ${item.quote}`)
+      if (item.note) lines.push(`  Note: ${item.note}`)
     }
   }
 
@@ -539,6 +673,7 @@ export function formatFeedbackBlock(memorial, items, options = {}) {
 
   const text = clampBytes(lines.join('\n'), MAX_FEEDBACK_BYTES)
   const annotationIds = validItems.map(i => i.id)
+  const shortIds = validItems.map(i => i.shortId)
   const summaryParts = []
   if (mode === 'ask-only') summaryParts.push('Read-only follow-up')
   else summaryParts.push(`Memorial v${observedVersion} feedback`)
@@ -547,23 +682,30 @@ export function formatFeedbackBlock(memorial, items, options = {}) {
   return {
     text,
     annotationIds,
+    shortIds,
     summary: summaryParts.join(' · ').slice(0, 120),
     observedVersion,
   }
 }
 
-export function buildDispatchPrompt(memorial, mode, extraNote = '', count = 0) {
+export function buildMemorialRefToken(memorial, observedVersion, shortIds = []) {
+  const safeTitle = String(memorial?.title || 'Memorial').replace(/[[\]\r\n|]+/g, ' ').trim().slice(0, 60) || 'Memorial'
+  const ver = Number.isInteger(observedVersion) && observedVersion > 0 ? observedVersion : (memorial?.currentVersion ?? 1)
+  const tags = Array.isArray(shortIds) && shortIds.length > 0
+    ? `#${shortIds.slice(0, 8).map(s => String(s).replace(/[^A-Za-z0-9_-]/g, '')).filter(Boolean).join(',')}`
+    : ''
+  return `[[memorial:${memorial.id}@v${ver}${tags}|${safeTitle}]]`
+}
+
+export function buildDispatchPrompt(memorial, mode, extraNote = '', count = 0, options = {}) {
   const cleanExtra = clampText(extraNote, MAX_NOTE_CHARS)
+  const ref = buildMemorialRefToken(memorial, options.observedVersion ?? memorial.currentVersion, options.shortIds ?? [])
   if (mode === 'ask-only') {
-    if (cleanExtra) {
-      return `[Memorial "${memorial.title}" v${memorial.currentVersion} · Read-only follow-up] ${cleanExtra}`
-    }
-    return `[Memorial "${memorial.title}" v${memorial.currentVersion} · Read-only follow-up] Please answer the attached memorial annotations without editing files.`
+    if (cleanExtra) return `${ref} ${cleanExtra}`
+    return `${ref} 请仅针对附带的奏折标注做只读解答，不要改动文件。`
   }
-  if (cleanExtra) {
-    return `[Memorial "${memorial.title}" v${memorial.currentVersion} · Revision] ${cleanExtra}`
-  }
-  return `[Memorial "${memorial.title}" v${memorial.currentVersion} · Revision] Please address the ${count > 0 ? `${count} attached annotation(s)` : 'selected decision(s)'} in the memorial feedback and submit an updated memorial revision.`
+  if (cleanExtra) return `${ref} ${cleanExtra}`
+  return `${ref} 请按附带的 ${count > 0 ? `${count} 条朱批` : '已选方案'} 修改，完成后更新奏折新版本。`
 }
 
 export function markAnnotationsSent(rawState, memorialId, ids, options = {}) {
@@ -630,14 +772,15 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
       ? findMemorial(state, rawOp.memorialId)
       : (sessionId ? findMemorialBySession(state, sessionId) : null)
 
+    const bodyInput = clampBytes(rawOp.body ?? rawOp.markdown ?? '', MAX_BODY_BYTES).trim()
     const summary = normalizeSummary(rawOp.summary ?? {
       conclusion: rawOp.conclusion,
       impact: rawOp.impact,
       unverified: rawOp.unverified,
       decisionPrompt: rawOp.decisionPrompt,
     })
-    if (!summary.conclusion) {
-      throw new OpError('summary.conclusion is required when submitting a memorial')
+    if (!bodyInput && !summary.conclusion) {
+      throw new OpError('body (Markdown) or summary.conclusion is required when submitting a memorial')
     }
 
     const nextVersion = existing ? existing.currentVersion + 1 : 1
@@ -647,17 +790,34 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
       : []
     const mergedAttachments = dedupeAttachments([...rawAttachments, ...prevAttachments])
 
+    const rawSections = Array.isArray(rawOp.sections) ? rawOp.sections.slice() : []
+    if (isRecord(rawOp.decision) && Array.isArray(rawOp.decision.options) && rawOp.decision.options.length > 0) {
+      rawSections.push({
+        id: rawOp.decision.id || 'decision',
+        type: 'decision',
+        title: rawOp.decision.title || '需要你拍板',
+        prompt: rawOp.decision.prompt || '',
+        multiSelect: Boolean(rawOp.decision.multiSelect),
+        options: rawOp.decision.options,
+      })
+    }
+
     const revision = normalizeRevision({
       version: nextVersion,
       capturedAt: now,
       author: rawOp.author ?? opCtx.author ?? 'agent',
+      body: bodyInput,
       summary,
-      sections: Array.isArray(rawOp.sections) ? rawOp.sections : [],
+      sections: rawSections,
       evidence: Array.isArray(rawOp.evidence) ? rawOp.evidence : [],
       attachments: mergedAttachments,
     }, nextVersion)
 
-    const title = clampText(rawOp.title, MAX_TITLE_CHARS) || existing?.title || clampText(summary.conclusion, 64)
+    const title = clampText(rawOp.title, MAX_TITLE_CHARS)
+      || extractHeadingTitle(revision.body)
+      || existing?.title
+      || clampText(revision.summary.conclusion, 64)
+      || 'Memorial'
     const sessionTitle = clampText(rawOp.sessionTitle ?? opCtx.sessionTitle ?? existing?.sessionTitle ?? '', MAX_TITLE_CHARS)
     const workspacePath = typeof rawOp.workspacePath === 'string' && rawOp.workspacePath.trim()
       ? clampText(rawOp.workspacePath, MAX_PATH_CHARS)
@@ -742,8 +902,9 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
   }
 
   if (action === 'add_annotation') {
+    const shape = normalizeShape(rawOp.shape)
     const note = clampText(rawOp.note, MAX_NOTE_CHARS)
-    if (!note) throw new OpError('note is required')
+    if (!note && !shape) throw new OpError('note or shape is required')
     const observedVersion = Number.isInteger(rawOp.observedVersion) && rawOp.observedVersion > 0
       ? rawOp.observedVersion
       : target.currentVersion
@@ -756,6 +917,7 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
       quote: rawOp.quote,
       intent: rawOp.intent,
       note,
+      ...(shape ? { shape } : {}),
       state: 'draft',
       enabled: true,
       createdAt: now,
@@ -774,17 +936,21 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
     const idx = target.annotations.findIndex(a => a.id === annId)
     if (idx < 0) throw new OpError('Annotation not found', 'not_found', 404)
     const prev = target.annotations[idx]
+    const nextShape = rawOp.shape !== undefined ? normalizeShape(rawOp.shape) : prev.shape
     const nextNote = rawOp.note !== undefined ? clampText(rawOp.note, MAX_NOTE_CHARS) : prev.note
-    if (!nextNote) throw new OpError('note cannot be empty')
+    if (!nextNote && !nextShape) throw new OpError('note cannot be empty without a shape')
     const nextIntent = rawOp.intent !== undefined && ANNOTATION_INTENTS.includes(rawOp.intent) ? rawOp.intent : prev.intent
     const nextEnabled = rawOp.enabled !== undefined ? Boolean(rawOp.enabled) : prev.enabled
     const nextStateVal = rawOp.state !== undefined && ANNOTATION_STATES.includes(rawOp.state) ? rawOp.state : prev.state
+    const nextQuote = rawOp.quote !== undefined ? clampText(rawOp.quote, MAX_QUOTE_CHARS) : prev.quote
     const nextItem = {
       ...prev,
       note: nextNote,
+      quote: nextQuote,
       intent: nextIntent,
       enabled: nextEnabled,
       state: nextStateVal,
+      ...(nextShape ? { shape: nextShape } : {}),
       updatedAt: now,
     }
     const nextAnns = target.annotations.slice()
