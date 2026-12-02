@@ -108,6 +108,7 @@ window.__ModuleLoader__.load({
           { id: 'grok-build', label: 'Grok Build', bin: 'grok', command: 'grok', args: ['agent', 'stdio'] },
           { id: 'antigravity', label: 'Antigravity', bin: 'agy', command: 'agy', args: ['acp'] },
           { id: 'claude-code', label: 'Claude Code', bin: 'claude-agent-acp', command: 'claude-agent-acp', args: [] },
+          { id: 'pi', label: 'Pi', bin: 'pi', command: 'pi', args: ['--mode', 'rpc'] },
           { id: 'codex', label: 'Codex', bin: 'codex-acp', command: 'codex-acp', args: [] },
           { id: 'gemini', label: 'Gemini CLI', bin: 'gemini', command: 'gemini', args: ['--acp'] },
           { id: 'opencode', label: 'OpenCode', bin: 'opencode', command: 'opencode', args: ['acp'] },
@@ -326,7 +327,7 @@ window.__ModuleLoader__.load({
             ['cap.additionalDirs', sess.additionalDirectories],
             ['cap.steering', info._meta?.steering?.supported],
             ['cap.authLogout', agent.auth?.logout],
-            ['cap.systemPromptAppend', agent._meta?.antigravity?.systemPrompt?.append ?? (info.agentMeta?.systemPromptAppend || grokBuild ? true : undefined)],
+            ['cap.systemPromptAppend', agent._meta?.antigravity?.systemPrompt?.append ?? agent._meta?.piRpc?.systemPrompt?.append ?? (info.agentMeta?.systemPromptAppend || grokBuild ? true : undefined)],
             ['cap.image', agent.promptCapabilities?.image],
             ['cap.audio', agent.promptCapabilities?.audio],
             ['cap.embeddedContext', agent.promptCapabilities?.embeddedContext],
@@ -350,6 +351,7 @@ window.__ModuleLoader__.load({
           if (id.includes('grok') || cmd === 'grok' || cmd === 'agent' || cmd === 'agent-host' || label.includes('grok')) return 'grok-build'
           if (id.includes('codex') || cmd.includes('codex') || label.includes('codex')) return 'codex'
           if (id.includes('hermes') || cmd === 'hermes' || label.includes('hermes')) return 'hermes'
+          if (id === 'pi' || id.startsWith('pi-') || cmd === 'pi' || label === 'pi' || label.startsWith('pi ')) return 'pi'
           if (id.includes('gemini') || cmd === 'gemini' || label.includes('gemini')) return 'gemini'
           if (id.includes('opencode') || cmd === 'opencode' || label.includes('opencode')) return 'opencode'
           if (id.includes('copilot') || cmd === 'copilot' || label.includes('copilot')) return 'copilot'
@@ -362,6 +364,7 @@ window.__ModuleLoader__.load({
           if (family === 'claude-code') return h('svg', svgProps, h('path', { d: 'M8 2v12M2 8h12M3.8 3.8l8.4 8.4M12.2 3.8l-8.4 8.4' }))
           if (family === 'codex') return h('svg', svgProps, h('circle', { cx: 8, cy: 8, r: 5.5 }), h('path', { d: 'M6 6.2 8.2 8 6 9.8M9 9.8h1.8' }))
           if (family === 'hermes') return h('svg', svgProps, h('path', { d: 'M2.5 10.5c2.2-4.8 6.4-6.5 11-7-1.6 3.8-4.2 6.2-8.2 7.2M4 12.5h8' }))
+          if (family === 'pi') return h('svg', svgProps, h('path', { d: 'M3 4.5h10M6 4.5v7.5M10.5 4.5v5.5a2 2 0 0 0 2 2' }))
           if (family === 'gemini') return h('svg', svgProps, h('path', { d: 'M8 2c.7 3.2 2.8 5.3 6 6-3.2.7-5.3 2.8-6 6-.7-3.2-2.8-5.3-6-6 3.2-.7 5.3-2.8 6-6Z' }))
           if (family === 'copilot') return h('svg', svgProps, h('rect', { x: 2.5, y: 4.5, width: 11, height: 7.5, rx: 3 }), h('path', { d: 'M6 8.2h.01M10 8.2h.01' }))
           return h('svg', svgProps, h('rect', { x: 2, y: 3, width: 12, height: 10, rx: 2 }), h('path', { d: 'm5 6.5 2 1.5-2 1.5M8.5 9.5H11' }))
@@ -407,7 +410,7 @@ window.__ModuleLoader__.load({
               onClose ? h(Button, { size: 'sm', variant: 'ghost', onClick: onClose }, tt('closeDiag')) : null),
             h('dl', { className: 'aw-facts' },
               agentLabel ? h(React.Fragment, null, h('dt', null, tt('agent')), h('dd', null, agentLabel)) : null,
-              h('dt', null, tt('protocol')), h('dd', null, `ACP v${info.protocolVersion ?? '?'}`),
+              h('dt', null, tt('protocol')), h('dd', null, info._meta?.piRpc?.supported ? 'Pi RPC (ACP v1)' : `ACP v${info.protocolVersion ?? '?'}`),
               latencyText ? h(React.Fragment, null, h('dt', null, tt('probeLatency')), h('dd', null, latencyText)) : null,
               info.agentMeta?.tier?.name ? h(React.Fragment, null, h('dt', null, tt('tierLabel')), h('dd', null, info.agentMeta.tier.name)) : null,
               authText ? h(React.Fragment, null, h('dt', null, tt('authLabel')), h('dd', null, authText)) : null,

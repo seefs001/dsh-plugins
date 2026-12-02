@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
       tabProviders: 'Providers', tabRecords: 'Activity', live: 'Live', offline: 'Reconnecting…',
       engine: 'ACP engine',
       engineHint: 'Pick an ACP model in the normal model picker to use the standard composer, attachments, and Stop button.',
-      delegateHint: 'Delegate across native DSH and ACP CLIs (Grok Build, Antigravity, Claude Code) in any direction via spawn_agent, list_providers, send_message, list_agents, and read_agent_result.',
+      delegateHint: 'Delegate across native DSH and ACP CLIs (Grok Build, Antigravity, Claude Code, Pi) in any direction via spawn_agent, list_providers, send_message, list_agents, and read_agent_result.',
       warning: 'External CLIs run outside the DSH sandbox with their own login, tools, and file access.',
       connect: 'Connect', reconnect: 'Reconnect', disconnect: 'Disconnect',
       newContext: 'New external context', newContextConfirm: 'Start a new external context from the next message? DSH history and earlier records are kept.',
@@ -152,7 +152,7 @@ window.__ModuleLoader__.load({
       fieldExcludedMcpPlaceholder: 'Other server name', excludedMcpAdd: 'Add', advancedOptions: 'Advanced',
       excludedMcpInvalid: 'Excluded MCP server names may only contain letters, digits, hyphens, and underscores.',
       fieldSystemAppend: 'Appended system instructions (optional)',
-      fieldSystemAppendHint: 'Sent via _meta.antigravity.systemPrompt.append or Grok Build _meta.rules when supported by the CLI (takes effect on new/resumed sessions).',
+      fieldSystemAppendHint: 'Sent via Antigravity/Pi _meta or Grok Build _meta.rules when supported by the CLI (new/resumed sessions).',
       fieldSystemAppendPlaceholder: 'Extra project conventions or guardrails…',
       subHeading: 'Subscription & usage', refreshUsage: 'Refresh usage', refreshingUsage: 'Refreshing…', usageUpdated: 'Subscription and usage updated.', usageUpdatedAt: 'Updated {time}', usageOpenDashboard: 'Usage dashboard ↗',
       quotaLimit5h: '5-hour window', quotaLimit7d: '7-day window', quotaLimitMonthly: 'Monthly window', quotaLimitModel7d: 'Weekly · {model}', quotaLimitDuration: '{hours}h window', quotaLimitExtra: 'Extra usage',
@@ -186,7 +186,7 @@ window.__ModuleLoader__.load({
       turnShowTrace: 'Show trace', turnHideTrace: 'Hide trace', turnFailed: 'This turn failed.', turnInterrupted: 'This turn was interrupted.',
       stopMaxTokens: 'Reached the output length limit', stopMaxTurnRequests: 'Reached the step limit for one turn', stopRefusal: 'The agent declined to continue', stopCancelled: 'Stopped before finishing', stopEndTurn: 'Finished',
       'tool.grepPaths': 'Search', 'tool.enterPlanMode': 'Enter plan mode', 'tool.exitPlanMode': 'Exit plan mode', 'tool.memoryRecall': 'Memory recall',
-      'tool.semanticSearch': 'Semantic search', 'tool.searchTool': 'Search tools', 'tool.workflow': 'Workflow', 'tool.task': 'Task', 'tool.schedule': 'Schedule',
+      'tool.semanticSearch': 'Semantic search', 'tool.searchTool': 'Search tools', 'tool.toolSearch': 'Search tools', 'tool.codemode': 'Code mode', 'tool.workflow': 'Workflow', 'tool.task': 'Task', 'tool.schedule': 'Schedule',
       'tool.swarm': 'Swarm', 'tool.subagents': 'Subagents', 'tool.defineSubagent': 'Define subagent', 'tool.monitor': 'Monitor',
       'tool.spawnAgent': 'Delegate agent', 'tool.listProviders': 'List engines', 'tool.readAgentResult': 'Read agent result',
       'tool.openPlanFile': 'Open plan file', 'tool.inspect': 'Inspect', 'tool.stopped': 'Stopped',
@@ -239,7 +239,7 @@ window.__ModuleLoader__.load({
       ctxPolicyAgentInstructions: 'Forward workspace instructions (AGENTS.md)',
       ctxPolicyTimeContext: 'Forward time & time zone snapshots',
       ctxPolicyNowledge: 'Forward DSH Nowledge Mem bundle',
-      ctxPolicySystemPromptAppend: 'Append DSH system prompt via ACP _meta (Antigravity / Grok Build)',
+      ctxPolicySystemPromptAppend: 'Append DSH system prompt via ACP _meta (Antigravity / Grok Build / Pi)',
       ctxExtraDirsLabel: 'Extra dirs',
       tabApproval: 'Approval',
       tabPlanReview: 'Plan review',
@@ -280,7 +280,7 @@ window.__ModuleLoader__.load({
       tabProviders: '提供方', tabRecords: '活动', live: '实时', offline: '正在重连…',
       engine: 'ACP 引擎',
       engineHint: '在模型选择器中选择 ACP 模型，照常使用输入框、附件和停止按钮。',
-      delegateHint: '原生 DSH 与 ACP CLI（Grok Build、Antigravity、Claude Code）之间均可通过 spawn_agent、list_providers、send_message、list_agents、read_agent_result 双向互调。',
+      delegateHint: '原生 DSH 与 ACP CLI（Grok Build、Antigravity、Claude Code、Pi）之间均可通过 spawn_agent、list_providers、send_message、list_agents、read_agent_result 双向互调。',
       warning: '外部 CLI 不受 DSH 沙箱限制，使用自身的登录态、工具和文件权限。',
       connect: '连接', reconnect: '重新连接', disconnect: '断开',
       newContext: '新建外部上下文', newContextConfirm: '从下一条消息开始新建外部上下文？DSH 历史和旧记录保留。',
@@ -378,7 +378,7 @@ window.__ModuleLoader__.load({
       fieldExcludedMcpPlaceholder: '其他服务器名称', excludedMcpAdd: '添加', advancedOptions: '高级选项',
       excludedMcpInvalid: '排除的 MCP 名称只能包含字母、数字、连字符和下划线。',
       fieldSystemAppend: '追加系统指令（可选）',
-      fieldSystemAppendHint: '当 CLI 支持 _meta.antigravity.systemPrompt.append 或 Grok Build _meta.rules 时随会话创建/恢复传入（对新建或重连会话生效）。',
+      fieldSystemAppendHint: '当 CLI 支持 Antigravity/Pi _meta 或 Grok Build _meta.rules 时随会话创建/恢复传入（对新建或重连会话生效）。',
       fieldSystemAppendPlaceholder: '补充项目约定或约束说明…',
       subHeading: '订阅与用量', refreshUsage: '刷新用量', refreshingUsage: '刷新中…', usageUpdated: '订阅与用量已刷新。', usageUpdatedAt: '更新于 {time}', usageOpenDashboard: '查看网页用量 ↗',
       quotaLimit5h: '5 小时窗口', quotaLimit7d: '7 天总量', quotaLimitMonthly: '月度窗口', quotaLimitModel7d: '7 天 · {model}', quotaLimitDuration: '{hours} 小时窗口', quotaLimitExtra: '超额用量',
@@ -411,7 +411,7 @@ window.__ModuleLoader__.load({
       turnShowTrace: '查看轨迹', turnHideTrace: '收起轨迹', turnFailed: '本轮执行失败。', turnInterrupted: '本轮执行已中断。',
       stopMaxTokens: '已达到输出长度上限', stopMaxTurnRequests: '已达到单轮步骤上限', stopRefusal: 'Agent 拒绝继续执行', stopCancelled: '未完成即已停止', stopEndTurn: '已完成',
       'tool.grepPaths': '搜索', 'tool.enterPlanMode': '进入计划模式', 'tool.exitPlanMode': '退出计划模式', 'tool.memoryRecall': '召回记忆',
-      'tool.semanticSearch': '语义搜索', 'tool.searchTool': '搜索工具', 'tool.workflow': '工作流', 'tool.task': '任务', 'tool.schedule': '定时任务',
+      'tool.semanticSearch': '语义搜索', 'tool.searchTool': '搜索工具', 'tool.toolSearch': '搜索工具', 'tool.codemode': '代码执行', 'tool.workflow': '工作流', 'tool.task': '任务', 'tool.schedule': '定时任务',
       'tool.swarm': '多代理协作', 'tool.subagents': '子代理管理', 'tool.defineSubagent': '定义子代理', 'tool.monitor': '监控',
       'tool.spawnAgent': '委派子智能体', 'tool.listProviders': '查询可用引擎', 'tool.readAgentResult': '读取子任务结果',
       'tool.openPlanFile': '打开计划文件', 'tool.inspect': '查看', 'tool.stopped': '已中止',
@@ -464,7 +464,7 @@ window.__ModuleLoader__.load({
       ctxPolicyAgentInstructions: '转发工作区指令（AGENTS.md）',
       ctxPolicyTimeContext: '转发时间与时区快照',
       ctxPolicyNowledge: '转发 DSH 侧 Nowledge 上下文',
-      ctxPolicySystemPromptAppend: '通过 ACP _meta 追加 DSH 系统提示词（Antigravity / Grok Build）',
+      ctxPolicySystemPromptAppend: '通过 ACP _meta 追加 DSH 系统提示词（Antigravity / Grok Build / Pi）',
       ctxExtraDirsLabel: '附加目录',
       tabApproval: '待审批',
       tabPlanReview: '计划待审',
@@ -5907,6 +5907,8 @@ window.__ModuleLoader__.load({
           SemanticSearch: { icon: IconSearchOutlineRegular, titleKey: 'tool.semanticSearch', mode: 'search' },
           codebase_search: { icon: IconSearchOutlineRegular, titleKey: 'tool.semanticSearch', mode: 'search' },
           search_tool: { icon: IconSearchOutlineRegular, titleKey: 'tool.searchTool', mode: 'search' },
+          tool_search: { icon: IconSearchOutlineRegular, titleKey: 'tool.toolSearch', mode: 'search' },
+          codemode: { icon: IconCodeOutlineRegular, titleKey: 'tool.codemode', mode: 'workflow' },
           run_workflow: { icon: IconCodeOutlineRegular, titleKey: 'tool.workflow', mode: 'workflow' },
           manage_task: { icon: IconChecklistOutlineRegular, titleKey: 'tool.task', mode: 'generic' },
           TaskCreate: { icon: IconChecklistOutlineRegular, titleKey: 'tool.task', mode: 'generic' },
@@ -5967,7 +5969,7 @@ window.__ModuleLoader__.load({
             return firstText(args.query) || paths.slice(0, 3).join(', ')
           }
           if (mode === 'search') return firstText(args.query, args.Query, args.pattern) || ''
-          if (mode === 'workflow') return firstText(args.Description, args.ScriptPath) || ''
+          if (mode === 'workflow') return firstText(args.Description, args.ScriptPath) || tvFirstLine(args.code) || ''
           if (mode === 'schedule') {
             const timing = firstText(args.CronExpression)
               ?? (Number.isFinite(args.DurationSeconds) ? `${args.DurationSeconds}s` : undefined)
@@ -6023,7 +6025,7 @@ window.__ModuleLoader__.load({
           const planPath = mode === 'plan' ? firstText(args?.planFilePath) : undefined
           const planText = mode === 'plan' ? firstText(args?.plan) : undefined
           const memoryPaths = mode === 'memory' && Array.isArray(args?.paths) ? args.paths.filter(p => typeof p === 'string' && p.trim()) : EMPTY
-          const workflowScript = mode === 'workflow' ? firstText(args?.Script) : undefined
+          const workflowScript = mode === 'workflow' ? firstText(args?.Script, args?.code) : undefined
           const workflowPath = mode === 'workflow' ? firstText(args?.ScriptPath) : undefined
           const spawned = mode === 'spawn_agent' ? parseJsonSafe(output) : null
           const spawnedId = typeof spawned?.sessionId === 'string' && spawned.sessionId ? spawned.sessionId : null
@@ -6035,7 +6037,7 @@ window.__ModuleLoader__.load({
             ?? (mode === 'spawn_agent' ? firstText(args?.prompt) : undefined)
           const omitted = new Set(
             mode === 'plan' ? ['plan', 'planFilePath']
-              : mode === 'workflow' ? ['Script', 'ScriptPath']
+              : mode === 'workflow' ? ['Script', 'ScriptPath', 'code']
                 : mode === 'swarm' ? ['brief']
                   : mode === 'subagent_def' ? ['SystemPrompt']
                     : mode === 'spawn_agent' ? ['prompt']
@@ -6573,7 +6575,7 @@ window.__ModuleLoader__.load({
 .aw-engine-badge[data-engine=grok-build]{color:var(--dsw-alias-label-primary)}
 .aw-engine-badge[data-engine=antigravity]{color:var(--dsw-alias-state-business-primary)}
 .aw-engine-badge[data-engine=claude-code]{color:var(--dsw-alias-state-warn-primary)}
-.aw-engine-badge[data-engine=codex]{color:var(--dsw-alias-state-success-primary)}
+.aw-engine-badge[data-engine=codex],.aw-engine-badge[data-engine=pi]{color:var(--dsw-alias-state-success-primary)}
 .aw-engine-badge[data-engine=hermes]{color:var(--dsw-alias-state-business-primary)}
 .aw-engine-main{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}
 .aw-engine-sep{color:var(--dsw-alias-label-tertiary);flex:none;opacity:.6}

@@ -52,6 +52,7 @@ test('resolveProviderTemplates exposes verified ACP templates and defaultProvide
       ['grok-build', 'grok', ['agent', 'stdio']],
       ['antigravity', 'agy', ['acp']],
       ['claude-code', 'claude-agent-acp', []],
+      ['pi', 'pi', ['--mode', 'rpc']],
       ['codex', 'codex-acp', []],
       ['gemini', 'gemini', ['--acp']],
       ['opencode', 'opencode', ['acp']],
@@ -61,7 +62,7 @@ test('resolveProviderTemplates exposes verified ACP templates and defaultProvide
   assert.equal(templates.length, PROVIDER_TEMPLATES.length)
 
   const defaults = defaultProviders(opts)
-  assert.deepEqual(defaults.map(item => item.id), ['grok-build', 'antigravity', 'claude-code'])
+  assert.deepEqual(defaults.map(item => item.id), ['grok-build', 'antigravity', 'claude-code', 'pi'])
   assert.ok(defaults.every(item => Array.isArray(item.models) && item.models.length === 0))
 })
 
@@ -76,10 +77,10 @@ test('Workbench snapshot includes providerTemplates and initializes default prov
   await manager.initialize()
 
   const snap = manager.snapshot()
-  assert.deepEqual(snap.providers.map(item => item.id), ['grok-build', 'antigravity', 'claude-code'])
+  assert.deepEqual(snap.providers.map(item => item.id), ['grok-build', 'antigravity', 'claude-code', 'pi'])
   assert.deepEqual(
     snap.providerTemplates.map(item => item.id),
-    ['grok-build', 'antigravity', 'claude-code', 'codex', 'gemini', 'opencode', 'copilot'],
+    ['grok-build', 'antigravity', 'claude-code', 'pi', 'codex', 'gemini', 'opencode', 'copilot'],
   )
 
   await manager.close()

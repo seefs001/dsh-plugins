@@ -15,3 +15,9 @@
 
 - `chunks` 落盘裁剪 >32 KB 的大 `diff` 并剥离同 chunk 内同 `toolCallId` 的中间态重复 `diff`（`liveEvent` 保持原文）；flush 使用浅数组拷贝与防抖，避免整块 `structuredClone`。
 - 非 ACP 会话不连接 `/acp-workbench/events` SSE；可恢复的空闲子进程受 `idleDisconnectMs` 与 `maxIdleRuntimes` 自动回收，保留 `remoteId` 供透明重连。
+
+## Pi RPC 桥接约定（`lib/pi-rpc.js`、`lib/pi-bridge-extension.mjs`）
+
+- `pi --mode rpc` 通过 `PiRpcConnection` 适配为与 `AcpConnection` 同契约的客户端，规范化模型 ID 为 `${provider}/${id}`，通过 `_meta.piRpc` 声明系统提示追加与会话文件能力。
+- 非临时探测连接自动挂载 `lib/pi-bridge-extension.mjs`（`-e`），经 `/__dsh_bridge` 同步执行模式（`default` / `accept-edits` / `plan` / `ask`）、追加系统指令、附加目录及 DSH MCP 服务器注册，并在 `tool_call` 中将权限审批映射为 `extension_ui_request`（`__DSH_PERMISSION__:`）回传至 ACP `session/request_permission`。
+- 临时探测（`diagnose` / `models` / `usage`）附加 `--no-session` 且不挂载桥接扩展，避免产生空会话文件。

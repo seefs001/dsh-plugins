@@ -546,6 +546,7 @@ export function advertisedModels(result, capabilities, catalog = null, adapter =
   const listed = Array.isArray(result?.models?.availableModels) ? result.models.availableModels : []
   const defaultThoughtConfigId = (result?.configOptions ?? [])
     .find(item => item?.category === 'thought_level' && item.type === 'select' && typeof item.id === 'string' && item.id)?.id
+    ?? (adapter?.catalogMode === 'pi-rpc' ? 'thought_level' : undefined)
 
   if (Array.isArray(catalog?.models) && catalog.models.length > 0) {
     const listedById = new Map(listed.filter(item => typeof item?.modelId === 'string').map(item => [item.modelId, item]))
@@ -596,10 +597,15 @@ export function advertisedModels(result, capabilities, catalog = null, adapter =
       }
     })
     const hasExplicitAuto = source.some(item => item?.id === 'auto')
+    const sharedPiConfigOptions = adapter?.catalogMode === 'pi-rpc'
+      ? (result?.configOptions ?? []).filter(item => item?.category !== 'model' && item?.category !== 'mode' && item?.category !== 'thought_level')
+      : null
     const models = source
       .map(model => {
         const configOptions = model.configOptions
-          ?? (model.id === current ? result?.configOptions : deriveSuffixThoughtConfig(model.id, listed, result?.configOptions))
+          ?? (sharedPiConfigOptions
+            ? sharedPiConfigOptions
+            : (model.id === current ? result?.configOptions : deriveSuffixThoughtConfig(model.id, listed, result?.configOptions)))
         return buildAdvertisedEntry(model, {
           configOptions,
           defaultThoughtConfigId,

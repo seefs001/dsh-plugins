@@ -3,7 +3,9 @@ import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import { fileURLToPath } from 'node:url'
 import { AcpConnection, RpcError } from './transport.js'
+import { PiRpcConnection } from './pi-rpc.js'
 import { WorkbenchStore } from './store.js'
 import { advertisedModels, advertisedModes, inputModalities, modelContextWindow, modelDetails, parseContextSize, resolveInitialConfigOptions, resolveModeId } from './models.js'
 import { acpToolNameOf, compactContextPolicy, extractAgentMeta, extractToolStartInput, isGrokBuildProtocol, resolveAdapter } from './adapters.js'
@@ -17,6 +19,7 @@ import {
   normalizeAntigravityUsage,
   normalizeCodexRateLimits,
   normalizeGrokCliUsage,
+  normalizePiUsage,
   probeCodexAppServer,
   runJsonCli,
 } from './subscription.js'
@@ -29,6 +32,14 @@ import { defaultProviders, resolveProviderTemplates } from './templates.js'
 export { advertisedModels }
 
 const ACTIVE = new Set(['starting', 'idle', 'running', 'waiting', 'canceling'])
+const PI_BRIDGE_EXTENSION_PATH = fileURLToPath(new URL('./pi-bridge-extension.mjs', import.meta.url))
+function hasModeRpcArgs(args) {
+  if (!Array.isArray(args)) return false
+  for (let i = 0; i < args.length; i++) {
+    if ((args[i] === '--mode' && args[i + 1] === 'rpc') || args[i] === '--mode=rpc') return true
+  }
+  return false
+}
 const now = () => new Date().toISOString()
 const str = (value, name, max = 1000) => {
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error(`${name} must be non-empty text (max ${max})`)
@@ -370,12 +381,20 @@ export class Workbench {
   }
 
   async initialize() {
-    const global = this.store.domain.global.get()
-    if (!global.initialized) {
+    let currentGlobal = this.store.domain.global.get()
+    if (!currentGlobal.initialized) {
       for (const provider of defaultProviders()) {
         if (!this.store.providers.has(provider.id)) await this.store.saveProvider(provider)
       }
-      await this.store.domain.global.set({ ...global, initialized: true })
+      currentGlobal = { ...currentGlobal, initialized: true, piSeeded: true }
+      await this.store.domain.global.set(currentGlobal)
+    } else if (!currentGlobal.piSeeded) {
+      const piDefault = defaultProviders().find(provider => provider.id === 'pi')
+      if (piDefault && !this.store.providers.has('pi')) {
+        await this.store.saveProvider(piDefault)
+      }
+      currentGlobal = { ...currentGlobal, piSeeded: true }
+      await this.store.domain.global.set(currentGlobal)
     }
     for (const session of this.store.sessions.values()) {
       if (ACTIVE.has(session.state)) {
@@ -1016,13 +1035,27 @@ export class Workbench {
     return this.detail(session)
   }
 
-  async spawn(provider, cwd, handlers) {
+  async spawn(provider, cwd, handlers, options = {}) {
     const command = await this.subprocess.resolveExecutable(provider.command, undefined, AbortSignal.timeout(10_000))
     if (this.closed) throw new Error('ACP Workbench is unloading')
     const extraEnv = typeof this.spawnEnvFor === 'function' ? this.spawnEnvFor(provider) : undefined
-    const child = this.subprocess.spawn({ argv: [command, ...provider.args], cwd,
+    const adapter = resolveAdapter({ providerId: provider.id, command })
+    const isPiRpc = adapter.protocol === 'pi-rpc' || hasModeRpcArgs(provider.args)
+    const spawnArgs = [...provider.args]
+    if (isPiRpc) {
+      if (!hasModeRpcArgs(spawnArgs)) spawnArgs.push('--mode', 'rpc')
+      if (options.ephemeral === true) {
+        if (!spawnArgs.includes('--no-session')) spawnArgs.push('--no-session')
+      } else {
+        spawnArgs.push('-e', PI_BRIDGE_EXTENSION_PATH)
+      }
+    }
+    const child = this.subprocess.spawn({ argv: [command, ...spawnArgs], cwd,
       ...(extraEnv ? { env: extraEnv } : {}),
       stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' }, graceMs: 3000 })
+    if (isPiRpc) {
+      return new PiRpcConnection(child, { ...handlers, cwd, args: spawnArgs, command, ephemeral: Boolean(options.ephemeral) })
+    }
     return new AcpConnection(child, handlers)
   }
 
@@ -1129,7 +1162,7 @@ export class Workbench {
           options.onNotification?.(method, params)
         },
         onRequest: () => { throw new RpcError('Client operations are unavailable during CLI setup', -32601) },
-      })
+      }, { ephemeral: options.ephemeral === true })
     } catch (error) {
       this.recordProbeStatus(provider.id, { status: 'error', latencyMs: performance.now() - startedAt, error: formatErrorMessage(error, 'ACP probe failed') })
       throw error
@@ -1230,7 +1263,7 @@ export class Workbench {
           await this.noteAdvertised(provider.id, models, info.agentCapabilities, {
             modes,
             meta,
-            authoritative: !!catalog || adapter.catalogMode === 'config-variants',
+            authoritative: !!catalog || adapter.catalogMode === 'config-variants' || adapter.catalogMode === 'pi-rpc',
           })
           return { models, modes, meta, latencyMs, sessionId: result.sessionId ?? null }
         } finally {
@@ -1238,7 +1271,7 @@ export class Workbench {
         }
       }
       return this.historyPage(connection, info, cwd, cursor)
-    })
+    }, { ephemeral: mode === 'diagnose' || mode === 'models' })
   }
 
   async refreshUsage(providerId, rawCwd) {
@@ -1272,6 +1305,32 @@ export class Workbench {
       } catch (error) {
         if (!provider.command) throw error
       }
+    }
+
+    if (adapter.id === 'pi') {
+      return this.withProbe(provider.id, cwd, async ({ connection, info }) => {
+        const result = await connection.request('session/new', { cwd, mcpServers: [] }, 60_000)
+        const available = Array.isArray(result?.models?.availableModels) ? result.models.availableModels : []
+        const providersCount = new Set(available.map(item => item?._meta?.piProvider).filter(Boolean)).size
+        const models = advertisedModels(result, info.agentCapabilities, null, adapter)
+        const modes = advertisedModes(result, adapter, provider)
+        const meta = extractAgentMeta(info, result)
+        if (models.length || modes || meta) {
+          await this.noteAdvertised(provider.id, models, info.agentCapabilities, {
+            modes,
+            meta,
+            authoritative: true,
+          })
+        }
+        const subscription = normalizePiUsage({
+          models: available,
+          currentModel: result?.models?.currentModelId,
+          providersCount,
+          fetchedAt,
+        })
+        await this.saveProviderSubscription(provider.id, subscription)
+        return subscription
+      }, { ephemeral: true })
     }
 
     if (adapter.id === 'claude-code') {
@@ -1540,7 +1599,10 @@ export class Workbench {
       const useGrokRulesAppend = Boolean(
         !useAntigravityAppend && combinedAppend && isGrokBuild,
       )
-      const useSystemPromptAppend = useAntigravityAppend || useGrokRulesAppend
+      const usePiRpcAppend = Boolean(
+        !useAntigravityAppend && !useGrokRulesAppend && combinedAppend && session.capabilities._meta?.piRpc?.systemPrompt?.append === true,
+      )
+      const useSystemPromptAppend = useAntigravityAppend || useGrokRulesAppend || usePiRpcAppend
       const grokMeta = isGrokBuild
         ? {
             ...(useGrokRulesAppend ? { rules: combinedAppend } : {}),
@@ -1557,9 +1619,11 @@ export class Workbench {
         ...(validExtraDirs.length ? { additionalDirectories: validExtraDirs } : {}),
         ...(useAntigravityAppend
           ? { _meta: { antigravity: { systemPrompt: { append: combinedAppend } }, ...(hasGrokMeta ? grokMeta : {}) } }
-          : hasGrokMeta
-            ? { _meta: grokMeta }
-            : {}),
+          : usePiRpcAppend
+            ? { _meta: { piRpc: { systemPrompt: { append: combinedAppend } } } }
+            : hasGrokMeta
+              ? { _meta: grokMeta }
+              : {}),
       })
       const hasExtensions = useInitialConfig || validExtraDirs.length > 0 || useSystemPromptAppend || hasGrokMeta
       const params = hasExtensions ? withExtensions(baseParams) : baseParams
@@ -1644,7 +1708,7 @@ export class Workbench {
       await this.noteAdvertised(session.providerId, advertisedModels(result, session.capabilities, catalog, runtime.adapter), session.capabilities, {
         modes: liveModes,
         meta: session.agentMeta ?? undefined,
-        authoritative: !!catalog || runtime.adapter.catalogMode === 'config-variants',
+        authoritative: !!catalog || runtime.adapter.catalogMode === 'config-variants' || runtime.adapter.catalogMode === 'pi-rpc',
       })
       await this.transition(session, 'idle')
     } catch (error) {

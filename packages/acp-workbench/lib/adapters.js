@@ -10,9 +10,9 @@ const KNOWN_CLAUDE_CONTEXT = [
 ]
 
 const INTERACTIVE_TOOLS = new Set(['EnterPlanMode', 'ExitPlanMode', 'AskUserQuestion', 'ask_user_question'])
-const SHELL_TOOL_NAMES = new Set(['Bash', 'PowerShell', 'Shell', 'run_command', 'exec_command', 'run_terminal_command'])
+const SHELL_TOOL_NAMES = new Set(['Bash', 'PowerShell', 'Shell', 'bash', 'powershell', 'run_command', 'exec_command', 'run_terminal_command'])
 const FETCH_TOOL_NAMES = new Set(['WebFetch', 'read_url_content', 'WebSearch', 'search_web', 'web_fetch', 'web_search'])
-const SEARCH_TOOL_NAMES = new Set(['Grep', 'Glob', 'grep_search', 'find_by_name', 'list_dir', 'LS', 'grep', 'glob'])
+const SEARCH_TOOL_NAMES = new Set(['Grep', 'Glob', 'grep_search', 'find_by_name', 'list_dir', 'LS', 'grep', 'glob', 'find', 'ls'])
 const SHELL_FENCE_LANGS = new Set(['sh', 'bash', 'zsh', 'shell', 'powershell', 'ps1', 'cmd', 'console'])
 
 export function isGrokBuildProtocol(infoOrCaps) {
@@ -112,6 +112,27 @@ const ADAPTERS = {
       dont_ask: 'session',
     },
   },
+  pi: {
+    id: 'pi',
+    icon: 'pi',
+    protocol: 'pi-rpc',
+    catalogMode: 'pi-rpc',
+    mapDefaultToAuto: false,
+    probePerModelConfig: false,
+    compactMcpBridge: true,
+    promptUsageScope: 'turn',
+    nativeInstructionFiles: ['AGENTS.md', 'CLAUDE.md'],
+    bypassModeOrder: ['default', 'accept-edits'],
+    defaultModes: {
+      currentModeId: 'default',
+      options: [
+        { value: 'default', name: 'Agent' },
+        { value: 'accept-edits', name: 'Accept edits' },
+        { value: 'plan', name: 'Plan' },
+        { value: 'ask', name: 'Ask' },
+      ],
+    },
+  },
   generic: {
     id: 'generic',
     icon: 'generic',
@@ -148,6 +169,10 @@ export function resolveAdapter({ providerId, command, agentInfo, capabilities } 
   }
   if (agentName.includes('hermes') || providerId === 'hermes' || bin === 'hermes') {
     return ADAPTERS.hermes
+  }
+  const trimmedAgentName = agentName.trim()
+  if (meta?.piRpc || providerId === 'pi' || bin === 'pi' || trimmedAgentName === 'pi' || trimmedAgentName.startsWith('pi ')) {
+    return ADAPTERS.pi
   }
   return ADAPTERS.generic
 }
@@ -340,6 +365,8 @@ export function extractAgentMeta(info, sessionResult) {
   if (info?._meta?.steering?.supported === true) result.steering = true
   if (info?.agentCapabilities?._meta?.claudeCode?.promptQueueing === true) result.promptQueueing = true
   if (info?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append === true) result.systemPromptAppend = true
+  if (info?.agentCapabilities?._meta?.piRpc?.systemPrompt?.append === true) result.systemPromptAppend = true
+  if (info?._meta?.piRpc?.supported === true) result.piRpc = true
   if (info?.agentCapabilities?.sessionCapabilities?.additionalDirectories) result.additionalDirectories = true
   if (info?.agentCapabilities?.promptCapabilities?.embeddedContext === true) result.embeddedContext = true
   if (info?.agentCapabilities?.auth?.logout) result.authLogout = true

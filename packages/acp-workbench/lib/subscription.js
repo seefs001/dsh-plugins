@@ -335,6 +335,36 @@ export function normalizeAntigravityUsage(tier, authStatus, fetchedAt) {
   }
 }
 
+export function normalizePiUsage({ models = [], currentModel, providersCount, fetchedAt } = {}) {
+  const list = Array.isArray(models) ? models : []
+  const count = list.length
+  const providers = Number.isInteger(providersCount) && providersCount >= 0
+    ? providersCount
+    : new Set(list.map(item => cleanText(item?._meta?.piProvider)).filter(Boolean)).size
+  const activeId = cleanText(currentModel)
+  const activeEntry = list.find(item => item?.modelId === activeId || item?.id === activeId)
+  const activeProvider = cleanText(activeEntry?._meta?.piProvider) ?? (activeId?.includes('/') ? cleanText(activeId.split('/')[0]) : undefined)
+  const activeName = cleanText(activeEntry?.name) ?? activeId
+  const detailParts = [
+    count > 0 ? `${count} model${count === 1 ? '' : 's'}` : 'No models configured',
+    providers > 0 ? `${providers} provider${providers === 1 ? '' : 's'}` : '',
+  ].filter(Boolean)
+  return {
+    fetchedAt,
+    adapterId: 'pi',
+    source: 'pi-rpc',
+    quotaSupported: false,
+    quotaNote: count > 0 ? 'acp_not_exposed' : 'signed_out',
+    account: {
+      state: count > 0 ? 'authenticated' : 'unauthenticated',
+      ...(activeName ? { label: activeName } : {}),
+      ...(activeProvider ? { plan: activeProvider } : {}),
+      ...(detailParts.length ? { authDetail: detailParts.join(' · ') } : {}),
+    },
+    windows: [],
+  }
+}
+
 function codexWindowSpec(bucket, slot, entry) {
   const mins = Number.isFinite(entry.windowDurationMins) && entry.windowDurationMins > 0 ? Math.round(entry.windowDurationMins) : undefined
   const limitId = cleanText(bucket.limitId) ?? 'codex'

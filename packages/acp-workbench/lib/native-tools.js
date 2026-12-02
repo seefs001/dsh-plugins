@@ -73,22 +73,26 @@ function extractEditEntries(input) {
       ? item.old_string
       : typeof item.old_str === 'string'
         ? item.old_str
-        : typeof item.TargetContent === 'string'
-          ? item.TargetContent
-          : typeof item.Target === 'string'
-            ? item.Target
-            : undefined
+        : typeof item.oldText === 'string'
+          ? item.oldText
+          : typeof item.TargetContent === 'string'
+            ? item.TargetContent
+            : typeof item.Target === 'string'
+              ? item.Target
+              : undefined
     const newString = typeof item.new_string === 'string'
       ? item.new_string
       : typeof item.new_str === 'string'
         ? item.new_str
-        : typeof item.ReplacementContent === 'string'
-          ? item.ReplacementContent
-          : typeof item.Replacement === 'string'
-            ? item.Replacement
-            : typeof item.new_source === 'string'
-              ? item.new_source
-              : undefined
+        : typeof item.newText === 'string'
+          ? item.newText
+          : typeof item.ReplacementContent === 'string'
+            ? item.ReplacementContent
+            : typeof item.Replacement === 'string'
+              ? item.Replacement
+              : typeof item.new_source === 'string'
+                ? item.new_source
+                : undefined
     const replaceAll = typeof item.replace_all === 'boolean'
       ? item.replace_all
       : typeof item.AllowMultiple === 'boolean'
@@ -540,7 +544,7 @@ function validInclude(include) {
 
 function isGlobTool(tool, input) {
   const rawName = (acpToolNameOf(tool) || firstText(tool.title) || '').toLowerCase()
-  if (rawName === 'glob' || rawName === 'find_by_name' || rawName === 'list_dir' || rawName === 'ls' || rawName.startsWith('glob ')) return true
+  if (rawName === 'glob' || rawName === 'find' || rawName === 'find_by_name' || rawName === 'list_dir' || rawName === 'ls' || rawName.startsWith('glob ')) return true
   if (rawName === 'grep' || rawName === 'grep_search' || rawName.startsWith('grep ')) return false
   if (typeof input.include === 'string' || typeof input.output_mode === 'string') return false
   return typeof input.glob === 'string' || (typeof input.pattern === 'string' && /[*?[\]{}]/u.test(input.pattern) && input.query === undefined)
@@ -702,7 +706,7 @@ export function mapToolCall(tool, terminal, options) {
     return { name: 'SemanticSearch', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'search' }
   }
 
-  if (kind === 'read' || rawName === 'Read' || rawName === 'view_file' || rawName === 'read_file') {
+  if (kind === 'read' || rawName === 'Read' || rawName === 'read' || rawName === 'view_file' || rawName === 'read_file') {
     const target = path
     if (target) {
       if (isImageFilePath(target)) {
@@ -725,9 +729,10 @@ export function mapToolCall(tool, terminal, options) {
   }
 
   const isWrite = rawName === 'Write'
+    || rawName === 'write'
     || rawName === 'write_to_file'
     || rawName === 'write_file'
-    || (kind === 'edit' && rawName !== 'search_replace' && rawName !== 'delete_file' && input.old_string === undefined && input.TargetContent === undefined && input.Target === undefined && !Array.isArray(input.Edits) && !Array.isArray(input.edits) && !Array.isArray(input.ReplacementChunks) && (
+    || (kind === 'edit' && rawName !== 'edit' && rawName !== 'search_replace' && rawName !== 'delete_file' && input.old_string === undefined && input.oldText === undefined && input.TargetContent === undefined && input.Target === undefined && !Array.isArray(input.Edits) && !Array.isArray(input.edits) && !Array.isArray(input.ReplacementChunks) && (
       typeof input.content === 'string'
       || typeof input.Content === 'string'
       || typeof input.CodeContent === 'string'
@@ -746,7 +751,7 @@ export function mapToolCall(tool, terminal, options) {
     return { name: 'write', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'write' }
   }
 
-  if (kind === 'edit' || kind === 'delete' || kind === 'move' || diffs.length > 0 || rawName === 'Edit' || rawName === 'MultiEdit' || rawName === 'NotebookEdit' || rawName === 'edit_file' || rawName === 'replace_file_content' || rawName === 'multi_replace_file_content' || rawName === 'search_replace' || rawName === 'delete_file') {
+  if (kind === 'edit' || kind === 'delete' || kind === 'move' || diffs.length > 0 || rawName === 'Edit' || rawName === 'edit' || rawName === 'MultiEdit' || rawName === 'NotebookEdit' || rawName === 'edit_file' || rawName === 'replace_file_content' || rawName === 'multi_replace_file_content' || rawName === 'search_replace' || rawName === 'delete_file') {
     const effectiveKind = rawName === 'delete_file' ? 'delete' : kind
     const uniquePaths = [...new Set([...diffs.map(item => item.path), ...(path ? [path] : [])])]
     if (uniquePaths.length > 1 || effectiveKind === 'delete' || effectiveKind === 'move') {
@@ -762,22 +767,26 @@ export function mapToolCall(tool, terminal, options) {
         ? input.old_string
         : typeof input.old_str === 'string'
           ? input.old_str
-          : typeof input.TargetContent === 'string'
-            ? input.TargetContent
-            : typeof input.Target === 'string'
-              ? input.Target
-              : undefined
+          : typeof input.oldText === 'string'
+            ? input.oldText
+            : typeof input.TargetContent === 'string'
+              ? input.TargetContent
+              : typeof input.Target === 'string'
+                ? input.Target
+                : undefined
       let newString = typeof input.new_string === 'string'
         ? input.new_string
         : typeof input.new_str === 'string'
           ? input.new_str
-          : typeof input.ReplacementContent === 'string'
-            ? input.ReplacementContent
-            : typeof input.Replacement === 'string'
-              ? input.Replacement
-              : typeof input.new_source === 'string'
-                ? input.new_source
-                : undefined
+          : typeof input.newText === 'string'
+            ? input.newText
+            : typeof input.ReplacementContent === 'string'
+              ? input.ReplacementContent
+              : typeof input.Replacement === 'string'
+                ? input.Replacement
+                : typeof input.new_source === 'string'
+                  ? input.new_source
+                  : undefined
       let replaceAll = typeof input.replace_all === 'boolean'
         ? input.replace_all
         : typeof input.AllowMultiple === 'boolean'
@@ -804,7 +813,7 @@ export function mapToolCall(tool, terminal, options) {
     }
   }
 
-  if (kind === 'execute' || terminal || command || rawName === 'Bash' || rawName === 'PowerShell' || rawName === 'Shell' || rawName === 'run_command' || rawName === 'run_terminal_command') {
+  if (kind === 'execute' || terminal || command || rawName === 'Bash' || rawName === 'bash' || rawName === 'PowerShell' || rawName === 'powershell' || rawName === 'Shell' || rawName === 'run_command' || rawName === 'run_terminal_command') {
     const cmd = command || stripTitlePrefix(tool?.title) || 'command'
     const description = firstText(input.description, input.command_description, input.toolSummary, tool?.title) || cmd.slice(0, 120)
     const workdir = firstText(input.workdir, input.cwd, input.Cwd, input.working_directory, terminal?.cwd)
@@ -835,7 +844,7 @@ export function mapToolCall(tool, terminal, options) {
     }
   }
 
-  if (kind === 'search' || rawName === 'Grep' || rawName === 'Glob' || rawName === 'grep_search' || rawName === 'find_by_name' || rawName === 'list_dir' || rawName === 'LS' || rawName === 'grep' || rawName === 'glob') {
+  if (kind === 'search' || rawName === 'Grep' || rawName === 'Glob' || rawName === 'grep_search' || rawName === 'find_by_name' || rawName === 'list_dir' || rawName === 'LS' || rawName === 'grep' || rawName === 'glob' || rawName === 'find' || rawName === 'ls') {
     let searchPath = firstText(input.path, input.file_path, input.SearchPath, input.SearchDirectory, input.DirectoryPath, input.target_directory, input.directory)
     let explicitPattern = firstText(input.pattern, input.Pattern, input.glob_pattern, input.query, input.Query, input.SearchTerm, input.glob)
     if (!explicitPattern && typeof searchPath === 'string' && /[*?[\]{}]/u.test(searchPath)) {
@@ -854,7 +863,7 @@ export function mapToolCall(tool, terminal, options) {
         searchPath = undefined
       }
     }
-    const pattern = explicitPattern || firstText((rawName === 'list_dir' || rawName === 'LS' || rawName === 'glob' || input.variant === 'ListDir') ? '*' : undefined, tool?.title)
+    const pattern = explicitPattern || firstText((rawName === 'list_dir' || rawName === 'LS' || rawName === 'ls' || rawName === 'glob' || input.variant === 'ListDir') ? '*' : undefined, tool?.title)
     if (pattern) {
       const globCheckInput = explicitPattern && input.pattern === undefined ? { ...input, pattern: explicitPattern } : input
       if (isGlobTool(tool ?? {}, globCheckInput)) {
