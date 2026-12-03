@@ -41,12 +41,14 @@ export const usageColorSequence = ['blue', 'teal', 'violet', 'amber', 'green', '
 
 export const canvasPaletteDark = {
   bgEditor: '#111318',
+  mask: 'rgba(0,0,0,0.5)',
+  thumb: '#eceff4',
   bgChrome: '#171a21',
   bgElevated: '#1e222b',
   textPrimary: '#eceff4',
   textSecondary: '#b2bac9',
   textTertiary: '#818b9e',
-  textQuaternary: '#5b6475',
+  textQuaternary: '#818b9e',
   textLink: '#6ea8fe',
   textOnAccent: '#ffffff',
   fillPrimary: 'rgba(255, 255, 255, 0.10)',
@@ -57,7 +59,10 @@ export const canvasPaletteDark = {
   strokeSecondary: 'rgba(255, 255, 255, 0.11)',
   strokeTertiary: 'rgba(255, 255, 255, 0.06)',
   accentPrimary: '#4f8ff7',
-  accentControl: '#3b82f6',
+  accentControl: '#285db7',
+  chartBlue: '#60a5fa',
+  chartViolet: '#a78bfa',
+  chartNeutral: '#94a3b8',
   success: '#34d399',
   warn: '#fbbf24',
   error: '#f87171',
@@ -70,12 +75,14 @@ export const canvasPaletteDark = {
 
 export const canvasPaletteLight = {
   bgEditor: '#ffffff',
+  mask: 'rgba(0,0,0,0.24)',
+  thumb: '#ffffff',
   bgChrome: '#f6f7f9',
   bgElevated: '#ffffff',
   textPrimary: '#111827',
   textSecondary: '#4b5563',
   textTertiary: '#6b7280',
-  textQuaternary: '#9ca3af',
+  textQuaternary: '#626976',
   textLink: '#2563eb',
   textOnAccent: '#ffffff',
   fillPrimary: 'rgba(17, 24, 39, 0.08)',
@@ -87,6 +94,9 @@ export const canvasPaletteLight = {
   strokeTertiary: 'rgba(17, 24, 39, 0.06)',
   accentPrimary: '#2563eb',
   accentControl: '#2563eb',
+  chartBlue: '#2563eb',
+  chartViolet: '#7c3aed',
+  chartNeutral: '#64748b',
   success: '#16a34a',
   warn: '#d97706',
   error: '#dc2626',
@@ -113,39 +123,35 @@ const TYPOGRAPHY = {
 function buildTheme(kind, basePalette, overrides = {}) {
   const palette = { ...basePalette, ...overrides }
   const isDark = kind === 'dark'
-  const chartPalette = isDark
-    ? {
-      primary: palette.accentPrimary,
-      secondary: '#2dd4bf',
-      tertiary: '#a78bfa',
-      quaternary: '#fbbf24',
-      positive: '#34d399',
-      negative: '#f87171',
-      neutral: '#94a3b8',
-      grid: palette.strokeTertiary,
-      axis: palette.textTertiary,
-    }
-    : {
-      primary: palette.accentPrimary,
-      secondary: '#0d9488',
-      tertiary: '#7c3aed',
-      quaternary: '#d97706',
-      positive: '#16a34a',
-      negative: '#dc2626',
-      neutral: '#64748b',
-      grid: palette.strokeTertiary,
-      axis: palette.textTertiary,
-    }
-  const sequence = [
-    chartPalette.primary,
-    chartPalette.secondary,
-    chartPalette.tertiary,
-    chartPalette.quaternary,
-    chartPalette.positive,
-    '#f97316',
-    '#ec4899',
-    chartPalette.neutral,
-  ]
+  const mix = (a, weight, b) => `color-mix(in srgb, ${a} ${weight}%, ${b})`
+  const colors = {
+    blue: palette.chartBlue,
+    indigo: mix(palette.chartBlue, 50, palette.chartViolet),
+    violet: palette.chartViolet,
+    teal: mix(palette.chartBlue, 45, palette.success),
+    green: palette.success,
+    amber: palette.warn,
+    orange: mix(palette.warn, 65, palette.error),
+    red: palette.error,
+    pink: mix(palette.error, 50, palette.chartViolet),
+    slate: palette.chartNeutral,
+  }
+  const readable = color => mix(color, isDark ? 80 : 55, palette.textPrimary)
+  const categories = Object.fromEntries(Object.entries(colors).map(([key, color]) => [key, {
+    fg: readable(color), bg: mix(color, isDark ? 16 : 10, 'transparent'), border: mix(color, 34, 'transparent'),
+  }]))
+  const chartPalette = {
+    primary: palette.accentPrimary,
+    secondary: colors.teal,
+    tertiary: colors.violet,
+    quaternary: colors.amber,
+    positive: colors.green,
+    negative: colors.red,
+    neutral: colors.slate,
+    grid: palette.strokeSecondary,
+    axis: palette.textSecondary,
+  }
+  const sequence = [chartPalette.primary, ...usageColorSequence.slice(1).map(name => colors[name])]
   const tokens = {
     bg: { editor: palette.bgEditor, chrome: palette.bgChrome, elevated: palette.bgElevated },
     text: {
@@ -172,16 +178,16 @@ function buildTheme(kind, basePalette, overrides = {}) {
       control: palette.accentControl,
     },
     status: {
-      success: palette.success,
-      warn: palette.warn,
-      error: palette.error,
-      info: palette.info,
+      success: categories.green.fg,
+      warn: categories.amber.fg,
+      error: categories.red.fg,
+      info: readable(palette.info),
     },
     diff: {
       addedBg: palette.diffAddedBg,
-      addedText: palette.diffAddedText,
+      addedText: readable(palette.diffAddedText),
       removedBg: palette.diffRemovedBg,
-      removedText: palette.diffRemovedText,
+      removedText: readable(palette.diffRemovedText),
     },
   }
   return {
@@ -189,7 +195,7 @@ function buildTheme(kind, basePalette, overrides = {}) {
     ...tokens,
     tokens,
     palette,
-    categories: isDark ? categoryPaletteDark : categoryPaletteLight,
+    categories,
     radius: RADIUS,
     typography: TYPOGRAPHY,
     chart: { palette: chartPalette, sequence },

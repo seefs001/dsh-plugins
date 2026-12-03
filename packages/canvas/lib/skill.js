@@ -47,6 +47,7 @@ export default function StarterCanvas() {
           <Button
             size="sm"
             variant={metric === 'requests' ? 'primary' : 'secondary'}
+            aria-pressed={metric === 'requests'}
             onClick={() => setMetric('requests')}
           >
             Requests
@@ -54,6 +55,7 @@ export default function StarterCanvas() {
           <Button
             size="sm"
             variant={metric === 'errors' ? 'primary' : 'secondary'}
+            aria-pressed={metric === 'errors'}
             onClick={() => setMetric('errors')}
           >
             Errors

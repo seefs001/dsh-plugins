@@ -21,9 +21,6 @@ window.__ModuleLoader__.load({
 
     const EN = {
       inboxTitle: 'Memorials',
-      viewDoc: 'Document',
-      viewBoard: 'Canvas',
-      viewSwitchLabel: 'View mode',
       openAsBoard: 'Open as free canvas',
       backToDoc: 'Back to document',
       newBoardItem: 'New blank canvas',
@@ -38,11 +35,17 @@ window.__ModuleLoader__.load({
       fDecision: 'Decision',
       fDone: 'Done',
       emptyInboxTitle: 'No Memorials Yet',
-      emptyInboxDesc: 'Generate a clean Markdown brief from any conversation or let an agent publish via memorial_submit.',
+      emptyInboxDesc: 'Open Memorial in a conversation to create your first brief.',
+      loadingMemorials: 'Loading memorials…',
+      failedMemorials: 'Could not load memorials: {msg}',
+      retryLoad: 'Retry',
+      memorialActions: 'Actions for {title}',
+      sessionActions: 'Actions for group {title}',
+      bulkReviewGroup: 'Mark all standalone memorials reviewed',
       emptyFilter: 'No memorials match this filter.',
       resetFilter: 'Show all',
       emptySessionTitle: 'No Memorial for This Session Yet',
-      emptySessionDesc: 'Generate a clean Markdown brief silently in the background without posting to this chat.',
+      emptySessionDesc: 'Summarize this conversation, collect its files, or start with a blank canvas.',
       createFocusLabel: 'Focus topic (optional)',
       createFocusPh: 'Optional focus or topic (e.g. latency analysis, design trade-offs)…',
       createQuietHint: 'Runs silently in the background without modifying this conversation.',
@@ -50,14 +53,10 @@ window.__ModuleLoader__.load({
       generateBtn: 'Generate Memorial',
       updateBtn: 'Update',
       newMemorialBtn: 'New Memorial',
-      newMemorialTip: 'Generate another Memorial in this session',
       generating: 'Generating…',
       cancelGen: 'Cancel',
-      genCustomItem: 'Choose model or prompt…',
       updateCustomItem: 'Update with custom model/prompt…',
-      newMemorialCollectItem: 'Collect artifacts as new Memorial',
       sessionSwitcherLabel: 'Memorials in this session',
-      sessionCountBadge: '{n} briefs',
       siblingCountBtn: '{n} in session',
       fromSessionCount: '{title} · {n} briefs',
       collectBtn: 'Collect Artifacts',
@@ -66,13 +65,16 @@ window.__ModuleLoader__.load({
       backToList: 'Back',
       openChat: 'Chat',
       moreActions: 'More actions',
+      readerCreate: 'Create',
       copyMd: 'Copy Markdown',
       copied: 'Markdown copied',
       copyFailed: 'Could not copy',
       addFileBtn: 'Attach File…',
+      readerFiles: 'Attachments',
       uploadAssetBtn: 'Upload Image / Asset…',
       uploadBtnShort: 'Upload',
       uploadingToast: 'Uploading…',
+      fileTooLarge: '“{name}” exceeds the 10 MiB upload limit.',
       uploadedToast: 'Uploaded {name}',
       uploadFailedToast: 'Upload failed: {msg}',
       dropAssetHint: 'Drop image or file to attach to this Memorial',
@@ -112,7 +114,9 @@ window.__ModuleLoader__.load({
       rtUnlinked: 'Standalone',
       versionSwitchLabel: 'v{v}',
       newVersionBanner: 'New revision v{latest} arrived while viewing v{viewed}.',
+      revisionNotes: 'Addressed annotations:',
       switchToLatest: 'View v{latest}',
+      revisionNoNotes: 'No annotations linked to this revision.',
       tabsLabel: 'Document and attached artifacts',
       tabBrief: 'Brief',
       toolRead: 'Select / Read (V)',
@@ -128,9 +132,10 @@ window.__ModuleLoader__.load({
       toolShowLayer: 'Show annotations layer',
       toolDrag: 'Drag to move (double-click to reset)',
       toolCollapse: 'Collapse toolbar',
-      toolExpand: 'Expand annotation tools',
       toolAnnotate: 'Annotate',
+      annotationTools: 'Annotation tools',
       widthMenuLabel: 'Reading width',
+      readerView: 'Reading options',
       widthNarrow: 'Narrow',
       widthMedium: 'Comfortable',
       widthWide: 'Wide',
@@ -141,7 +146,7 @@ window.__ModuleLoader__.load({
       colorBlue: 'Blue ink',
       annotateSelection: 'Annotate selection',
       selAnnotate: 'Annotate',
-      selAsk: 'Ask',
+      selAsk: 'Add question',
       selCopy: 'Copy quote',
       selCopied: 'Quote copied',
       selToolbarLabel: 'Selection actions',
@@ -151,20 +156,23 @@ window.__ModuleLoader__.load({
       intentFix: 'Fix',
       intentSpec: 'Spec',
       intentEvidence: 'Proof',
-      intentQuestion: 'Ask',
+      intentQuestion: 'Question',
       annStateDraft: 'Draft',
       annStateSent: 'Sent',
-      annRequeue: 'Requeue',
+      annRequeue: 'Return to drafts',
+      requeued: 'Returned to drafts',
       annDelete: 'Delete',
       annJump: 'Locate',
       trayToggle: 'Notes ({n})',
       trayClear: 'Clear drafts',
+      clearDraftsConfirm: 'Delete all {n} draft annotations? Sent annotations will be kept.',
       traySentTitle: 'Sent ({n})',
       trayEmpty: 'Draw directly on the document or select text to add annotations.',
       trayEnableLabel: 'Include {id}',
       replyPh: 'Add a note or send directly with annotations (Enter to send)…',
       sendRevise: 'Send Revision',
       sendAsk: 'Ask Only',
+      askOnlyHint: 'Send a question without requesting changes',
       sendSideChat: 'Side Chat',
       sending: 'Sending…',
       queueHint: 'Session is active; message will queue cleanly.',
@@ -211,6 +219,7 @@ window.__ModuleLoader__.load({
       genModalUpdateTitle: 'Update Memorial (Custom Model or Prompt)',
       genAdvancedOptions: 'Advanced: model & prompt',
       genModelLabel: 'Model',
+      modelLoadFailed: 'Could not load model choices: {msg}',
       genEffortLabel: 'Reasoning Effort',
       genPromptLabel: 'Prompt Override (optional for this run)',
       genPromptPh: 'Leave blank to use saved settings or built-in default…',
@@ -223,7 +232,7 @@ window.__ModuleLoader__.load({
       settingsTitle: 'Memorial Generator',
       settingsDesc: 'Follow each session’s active model by default, or pick a dedicated model and custom prompt. Custom prompts also apply to the memorial skill.',
       settingsModelLabel: 'Default Generator Model',
-      settingsModelHint: 'Follows each session’s model silently in the background (ACP sessions match or fall back to a standard background LLM without posting to chat). Pick a fixed model to always use it.',
+      settingsModelHint: 'Uses the session model when available, or another available model. Choose a model here to always use it. Generation does not post to chat.',
       settingsEffortLabel: 'Reasoning Effort',
       settingsPromptLabel: 'Custom Memorial Prompt',
       settingsPromptPh: 'Leave empty to use the built-in Markdown + charts prompt…',
@@ -248,7 +257,7 @@ window.__ModuleLoader__.load({
       sidebarResizeHint: 'Drag to resize list (double-click to reset)',
       inboxGroupView: 'Group by session',
       inboxFlatView: 'Ungrouped list',
-      inboxShortcutsHint: 'J/K navigate · E review',
+      inboxShortcutsHint: 'J/K navigate · M mark reviewed or unread',
       clearSearch: 'Clear search',
       justNow: 'just now',
       minsAgo: '{n}m',
@@ -276,7 +285,6 @@ window.__ModuleLoader__.load({
       dropFilesToCard: 'Drop to attach',
       movedStatusToast: 'Moved to {status}',
       reorderedToast: 'Order updated',
-      newInSessionItem: 'New Memorial in this session…',
       sessionFilterClear: 'Show all sessions',
       dropStatusPending: 'Unread',
       dropStatusDecision: 'Decision',
@@ -297,9 +305,6 @@ window.__ModuleLoader__.load({
 
     const ZH = {
       inboxTitle: '奏折箱',
-      viewDoc: '文档',
-      viewBoard: '画布',
-      viewSwitchLabel: '视图模式',
       openAsBoard: '在自由画布中展开',
       backToDoc: '回到文档',
       newBoardItem: '新建空白画布',
@@ -311,29 +316,31 @@ window.__ModuleLoader__.load({
       filterLabel: '筛选奏折状态',
       fAll: '全部',
       fPending: '待阅',
-      fDecision: '待批示',
+      fDecision: '待决策',
       fDone: '已阅',
       emptyInboxTitle: '暂无奏折',
-      emptyInboxDesc: '在任意会话中一键生成带图表的 Markdown 奏折，或由 Agent 调用 memorial_submit 呈报。',
+      emptyInboxDesc: '打开任一会话的「奏折」页，即可创建第一份奏折。',
+      loadingMemorials: '正在加载奏折…',
+      failedMemorials: '加载奏折失败：{msg}',
+      retryLoad: '重试',
+      memorialActions: '「{title}」的操作',
+      sessionActions: '「{title}」分组操作',
+      bulkReviewGroup: '全部独立奏折标为已阅',
       emptyFilter: '当前筛选下无奏折。',
       resetFilter: '查看全部',
       emptySessionTitle: '本会话暂无奏折',
-      emptySessionDesc: '后台静默提炼成清晰可读的 Markdown 奏折，不向原对话发送任何消息。',
+      emptySessionDesc: '可以总结这段对话、收纳已有文件，或从空白画布开始。',
       createFocusLabel: '聚焦主题（可选）',
       createFocusPh: '可选：指定想聚焦的主题（如「性能排查」「方案取舍」），留空则整场总结…',
-      createQuietHint: '全程在后台静默生成，不会污染原对话记录。',
+      createQuietHint: '后台生成，不会向对话发送消息。',
       creatingSilentStatus: '正在后台静默生成奏折，不影响原对话…',
       generateBtn: '生成奏折',
       updateBtn: '更新奏折',
       newMemorialBtn: '新建奏折',
-      newMemorialTip: '在本会话新建一份奏折',
       generating: '生成中…',
       cancelGen: '取消',
-      genCustomItem: '选择模型或自定义提示词…',
       updateCustomItem: '指定模型或提示词更新当前奏折…',
-      newMemorialCollectItem: '收纳产物为新奏折',
       sessionSwitcherLabel: '本会话奏折列表',
-      sessionCountBadge: '{n} 份',
       siblingCountBtn: '同会话 {n} 份',
       fromSessionCount: '{title} · {n} 份',
       collectBtn: '收纳已有产物',
@@ -342,13 +349,16 @@ window.__ModuleLoader__.load({
       backToList: '返回',
       openChat: '对话',
       moreActions: '更多操作',
+      readerCreate: '新建',
       copyMd: '复制 Markdown',
       copied: '已复制 Markdown',
       copyFailed: '复制失败',
       addFileBtn: '关联文件…',
+      readerFiles: '附件',
       uploadAssetBtn: '上传图片 / 资产…',
       uploadBtnShort: '上传',
       uploadingToast: '正在上传…',
+      fileTooLarge: '“{name}”超过 10 MiB 上传限制。',
       uploadedToast: '已上传 {name}',
       uploadFailedToast: '上传失败：{msg}',
       dropAssetHint: '松开即可上传图片或资产到此奏折',
@@ -378,7 +388,7 @@ window.__ModuleLoader__.load({
       add: '添加',
       close: '关闭',
       done: '完成',
-      statusNeedsDecision: '待批示',
+      statusNeedsDecision: '待决策',
       statusUnread: '未阅',
       statusAwaiting: '待修订',
       statusDone: '已阅',
@@ -388,7 +398,9 @@ window.__ModuleLoader__.load({
       rtUnlinked: '独立',
       versionSwitchLabel: 'v{v}',
       newVersionBanner: '新版本 v{latest} 已呈递（当前正看 v{viewed}）。',
+      revisionNotes: '本版已处理的朱批：',
       switchToLatest: '查看 v{latest}',
+      revisionNoNotes: '本版没有关联的朱批。',
       tabsLabel: '文档与关联产物',
       tabBrief: '正文',
       toolRead: '选择 / 阅读 (V)',
@@ -400,13 +412,14 @@ window.__ModuleLoader__.load({
       toolEraser: '橡皮擦 (E)',
       toolDeleteSel: '删除选中 (Del)',
       toolUndo: '撤销上一笔 (⌘Z)',
-      toolHideLayer: '隐藏批注层',
-      toolShowLayer: '显示批注层',
+      toolHideLayer: '隐藏朱批',
+      toolShowLayer: '显示朱批',
       toolDrag: '拖动移动位置（双击复位）',
       toolCollapse: '折叠工具栏',
-      toolExpand: '展开批注工具栏',
-      toolAnnotate: '批注',
+      toolAnnotate: '朱批',
+      annotationTools: '朱批工具栏',
       widthMenuLabel: '阅读宽度',
+      readerView: '阅读选项',
       widthNarrow: '窄版',
       widthMedium: '适中',
       widthWide: '宽版',
@@ -417,34 +430,37 @@ window.__ModuleLoader__.load({
       colorBlue: '标蓝',
       annotateSelection: '划词朱批',
       selAnnotate: '朱批',
-      selAsk: '追问',
+      selAsk: '标记问题',
       selCopy: '复制摘录',
       selCopied: '已复制摘录',
       selToolbarLabel: '划词操作',
-      notePh: '写一句批示（纯画图可留空直接回车）…',
-      marginNotesLabel: '旁批朱批',
-      clickToEditNote: '点击编辑批示',
+      notePh: '写下朱批（仅画图可留空）…',
+      marginNotesLabel: '页边朱批',
+      clickToEditNote: '编辑朱批',
       intentFix: '修',
       intentSpec: '改需求',
       intentEvidence: '补证',
-      intentQuestion: '追问',
+      intentQuestion: '问题',
       annStateDraft: '待发',
       annStateSent: '已发',
-      annRequeue: '重发',
+      annRequeue: '移回待发',
+      requeued: '已移回待发朱批',
       annDelete: '删除',
       annJump: '定位',
       trayToggle: '朱批 ({n})',
       trayClear: '清空待发',
+      clearDraftsConfirm: '删除全部 {n} 条待发朱批？已发送的朱批会保留。',
       traySentTitle: '已发 ({n})',
-      trayEmpty: '可直接在文档或图表上自由画圈、框选、拉箭头，或划选文字批注。',
+      trayEmpty: '在文档或图表上画圈、框选、拉箭头，或选中文字添加朱批。',
       trayEnableLabel: '包含 {id}',
-      replyPh: '直接输入批示或留空按朱批发回（Enter 发送）…',
+      replyPh: '补充说明，或直接发回朱批（Enter 发送）…',
       sendRevise: '发回修改',
-      sendAsk: '仅追问',
+      sendAsk: '仅提问',
+      askOnlyHint: '只提问，不要求修改',
       sendSideChat: '侧聊',
       sending: '发送中…',
       queueHint: '原会话正在运行，发送后会自动排队处理。',
-      needFeedback: '请先画标注、选择方案或输入批示内容。',
+      needFeedback: '请先添加朱批、选择方案或输入说明。',
       sentToast: '已发回对话（对话中可点击胶囊跳回本页）',
       viewInChat: '去对话查看',
       markReviewed: '阅毕',
@@ -463,8 +479,8 @@ window.__ModuleLoader__.load({
       chartSource: '源码',
       chartPreview: '图表',
       chartParseErr: '无法解析图表 JSON',
-      decisionTitle: '需要拍板',
-      decisionLocalHint: '点选偏好后，从底部一步发回即可',
+      decisionTitle: '待决策',
+      decisionLocalHint: '选择方案后，点「发回修改」。',
       decisionRecommended: '推荐',
       addFileTitle: '关联工作区文件',
       addFilePathLabel: '文件路径（相对工作区或绝对路径）',
@@ -487,6 +503,7 @@ window.__ModuleLoader__.load({
       genModalUpdateTitle: '更新当前奏折（指定模型或提示词）',
       genAdvancedOptions: '高级：切换模型或自定义提示词',
       genModelLabel: '模型',
+      modelLoadFailed: '未能载入模型选项：{msg}',
       genEffortLabel: '推理强度',
       genPromptLabel: '本次临时提示词覆盖（可选）',
       genPromptPh: '留空则沿用设置中的提示词或内置默认…',
@@ -499,7 +516,7 @@ window.__ModuleLoader__.load({
       settingsTitle: '奏折生成设置',
       settingsDesc: '默认跟随各会话当前使用的模型，也可单独指定固定模型与自定义提示词。自定义提示词会同时生效于主会话的 memorial 技能。',
       settingsModelLabel: '默认生成模型',
-      settingsModelHint: '留空则自动匹配后台模型静默生成（原生会话沿用当前模型，ACP 会话自动映射或回退到可用后台 LLM，绝不向原对话发消息）。也可固定指定独立模型。',
+      settingsModelHint: '默认沿用会话模型；不可用时会选择其他可用模型。也可在这里指定固定模型。生成奏折不会向对话发送消息。',
       settingsEffortLabel: '推理强度',
       settingsPromptLabel: '自定义奏折提示词',
       settingsPromptPh: '留空则使用内置的 Markdown + 图表提示词…',
@@ -509,7 +526,7 @@ window.__ModuleLoader__.load({
       settingsSaved: '已保存。',
       settingsSaving: '保存中…',
       settingsLoading: '加载中…',
-      settingsPartial: '部分 provider 加载模型列表失败。',
+      settingsPartial: '部分模型列表未能载入。',
       copyCode: '复制',
       copiedCode: '已复制',
       codeLabel: '代码',
@@ -524,7 +541,7 @@ window.__ModuleLoader__.load({
       sidebarResizeHint: '拖动调节列表宽度（双击恢复默认）',
       inboxGroupView: '按会话分组',
       inboxFlatView: '取消分组',
-      inboxShortcutsHint: 'J/K 切换 · E 阅毕',
+      inboxShortcutsHint: 'J/K 切换 · M 切换已阅或未阅',
       clearSearch: '清空搜索',
       justNow: '刚刚',
       minsAgo: '{n}分钟',
@@ -542,7 +559,7 @@ window.__ModuleLoader__.load({
       renameReq: '标题不能为空。',
       renameHint: '双击可重命名标题',
       renamedToast: '已重命名',
-      markNeedsDecision: '标为待批示',
+      markNeedsDecision: '标为待决策',
       markUnread: '标为未阅',
       filterThisSession: '仅看此会话奏折',
       bulkReviewSession: '本会话全部标为阅毕',
@@ -552,10 +569,9 @@ window.__ModuleLoader__.load({
       dropFilesToCard: '松开即可附加到该奏折',
       movedStatusToast: '已切换为「{status}」',
       reorderedToast: '排序已更新',
-      newInSessionItem: '在此会话新建奏折…',
       sessionFilterClear: '清除会话筛选',
-      dropStatusPending: '标为待阅',
-      dropStatusDecision: '标为待批示',
+      dropStatusPending: '标为未阅',
+      dropStatusDecision: '标为待决策',
       dropStatusDone: '标为已阅',
       quadTopLeft: '左上',
       quadTopCenter: '中上',
@@ -567,12 +583,13 @@ window.__ModuleLoader__.load({
       quadBottomCenter: '中下',
       quadBottomRight: '右下',
       imageRegionLabel: '图片 · {quad}（横向 {x1}-{x2}%，纵向 {y1}-{y2}%）',
-      dragNoteHint: '按住拖动批注位置（双击复位）',
+      dragNoteHint: '拖动朱批位置（双击复位）',
       resetNotePos: '复位位置',
     }
 
     const INTENTS = ['fix', 'spec', 'evidence', 'question']
-    const SHAPE_COLORS = ['vermilion', 'amber', 'blue']
+    const COLOR_LABELS = { vermilion: 'colorVermilion', amber: 'colorAmber', blue: 'colorBlue' }
+    const SHAPE_COLORS = Object.keys(COLOR_LABELS)
     const MEMORIAL_DRAG_MIME = 'application/x-dsh-memorial'
     const STORAGE_WIDTH = 'dsh.memorial.paperWidth'
     const STORAGE_TOOLBAR_COLLAPSED = 'dsh.memorial.toolbarCollapsed'
@@ -736,13 +753,12 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function shouldIgnoreShortcut(e) {
-      if (isImeComposing(e)) return true
+    function shouldIgnoreShortcut(e, allowListCard = false) {
+      if (e.defaultPrevented || isImeComposing(e)) return true
       const activeEl = typeof document !== 'undefined' ? document.activeElement : null
       for (const el of [e.target, activeEl]) {
-        if (!el) continue
-        const tag = el.tagName
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A' || el.isContentEditable) {
+        if (!el || (allowListCard && el.closest?.('button.mmp-list-item'))) continue
+        if (el.isContentEditable || el.closest?.('input, textarea, select, button, a, [role=button], [role=menuitem], [contenteditable=true]')) {
           return true
         }
       }
@@ -864,7 +880,8 @@ window.__ModuleLoader__.load({
       return out
     }
 
-    function readFileAsDataUrl(file) {
+    function readFileAsDataUrl(file, t) {
+      if (file.size > 10 * 1024 * 1024) throw new Error(tf(t, 'fileTooLarge', { name: file.name }))
       return new Promise((resolve, reject) => {
         if (typeof FileReader !== 'function') {
           reject(new Error('FileReader unavailable'))
@@ -1950,7 +1967,7 @@ window.__ModuleLoader__.load({
       const initBoard = mod => {
         if (!boardViews) {
           const factory = mod?.createBoardViews ?? mod?.default?.createBoardViews
-          if (typeof factory === 'function') boardViews = factory({ ctx, store })
+          if (typeof factory === 'function') boardViews = factory({ ctx, store, shouldIgnoreShortcut })
         }
         return boardViews
       }
@@ -2132,10 +2149,10 @@ window.__ModuleLoader__.load({
           if (editing) inputRef.current?.focus({ preventScroll: true })
         }, [editing, item.id])
 
-        const save = () => {
+        const save = async () => {
           const trimmed = note.trim()
           if (trimmed !== (item.note || '') || intent !== item.intent) {
-            void onUpdate(item.id, { note: trimmed, intent })
+            if (!await onUpdate(item.id, { note: trimmed, intent })) return
           }
           onClose()
         }
@@ -2172,10 +2189,8 @@ window.__ModuleLoader__.load({
                 key: code,
                 size: 'sm',
                 variant: intent === code ? 'primary' : 'ghost',
-                onClick: () => {
-                  setIntent(code)
-                  void onUpdate(item.id, { intent: code })
-                },
+                'aria-pressed': intent === code,
+                onClick: () => setIntent(code),
               }, intentLabel(t, code)))),
             customPos ? h(Button, {
               size: 'sm', variant: 'ghost', 'aria-label': t('resetNotePos'), title: t('resetNotePos'),
@@ -2185,7 +2200,7 @@ window.__ModuleLoader__.load({
             h(Button, {
               size: 'sm', variant: 'ghost', 'aria-label': t('annDelete'),
               icon: h(IconTrashOutlineRegular, { size: 12 }),
-              onClick: () => { void onDelete(item.id); onClose() },
+              onClick: () => void onDelete(item.id),
             })),
           imgLoc ? h('div', { className: 'mmp-margin-img-loc mmp-ellip', title: item.imageAnchor.path }, imgLoc) : null,
           item.quote ? h('div', { className: 'mmp-margin-quote mmp-ellip', title: item.quote }, item.quote) : null,
@@ -2254,10 +2269,10 @@ window.__ModuleLoader__.load({
           inputRef.current?.focus({ preventScroll: true })
         }, [item.id])
 
-        const save = () => {
+        const save = async () => {
           const trimmed = note.trim()
           if (trimmed !== (item.note || '') || intent !== item.intent) {
-            void onUpdate(item.id, { note: trimmed, intent })
+            if (!await onUpdate(item.id, { note: trimmed, intent })) return
           }
           onClose()
         }
@@ -2293,15 +2308,13 @@ window.__ModuleLoader__.load({
               key: code,
               size: 'sm',
               variant: intent === code ? 'primary' : 'ghost',
-              onClick: () => {
-                setIntent(code)
-                void onUpdate(item.id, { intent: code })
-              },
+              'aria-pressed': intent === code,
+              onClick: () => setIntent(code),
             }, intentLabel(t, code)))),
           h(Button, {
             size: 'sm', variant: 'ghost', 'aria-label': t('annDelete'),
             icon: h(IconTrashOutlineRegular, { size: 13 }),
-            onClick: () => { void onDelete(item.id); onClose() },
+            onClick: () => void onDelete(item.id),
           })),
         imgLoc ? h('div', { className: 'mmp-margin-img-loc mmp-ellip', title: item.imageAnchor.path }, imgLoc) : null,
         item.quote ? h('div', { className: 'mmp-pop-quote-line mmp-ellip', title: item.quote }, item.quote) : null,
@@ -2456,7 +2469,8 @@ window.__ModuleLoader__.load({
           err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null))
       }
 
-      function AttachFileModal({ onClose, onAdd, busy, t }) {
+      function AttachFileModal({ onClose, onAdd, t }) {
+        const [busy, setBusy] = React.useState(false)
         const [path, setPath] = React.useState('')
         const [label, setLabel] = React.useState('')
         const [err, setErr] = React.useState('')
@@ -2464,7 +2478,15 @@ window.__ModuleLoader__.load({
           const clean = path.trim()
           if (!clean) { setErr(t('addFilePathReq')); return }
           setErr('')
-          await onAdd({ path: clean, label: label.trim() })
+          if (busy) return
+          setBusy(true)
+          try {
+            await onAdd({ path: clean, label: label.trim() })
+          } catch (error) {
+            setErr(error?.message || String(error))
+          } finally {
+            setBusy(false)
+          }
         }
         const onKeyDown = e => {
           if (isImeComposing(e)) return
@@ -2495,6 +2517,7 @@ window.__ModuleLoader__.load({
       function CustomGenerateModal({ sessionId, memorialId, mode = 'update', onClose, onStart, onCollectNew = null, t }) {
         const isCreate = mode === 'create' || !memorialId
         const [loadingCfg, setLoadingCfg] = React.useState(true)
+        const [modelError, setModelError] = React.useState('')
         const [groups, setGroups] = React.useState([])
         const [sessionRouteLabel, setSessionRouteLabel] = React.useState('')
         const [routeVal, setRouteVal] = React.useState('')
@@ -2518,7 +2541,12 @@ window.__ModuleLoader__.load({
             setRouteVal(routeKey(s.provider, s.model))
             setEffort(s.reasoningEffort ?? '')
             setLoadingCfg(false)
-          }, () => { if (alive) setLoadingCfg(false) })
+          }, error => {
+            if (alive) {
+              setLoadingCfg(false)
+              setModelError(error?.message || String(error))
+            }
+          })
           return () => { alive = false }
         }, [sessionId])
 
@@ -2550,6 +2578,7 @@ window.__ModuleLoader__.load({
         }
 
         const renderAdvancedFields = () => h('div', { className: 'mmp-col mmp-gap-md' },
+          modelError ? h('p', { className: 'mmp-err', role: 'alert' }, tf(t, 'modelLoadFailed', { msg: modelError })) : null,
           h('div', { className: 'mmp-set-grid' },
             h('div', { className: 'mmp-col mmp-gap-xs' },
               h('span', { className: 'mmp-field-lbl' }, t('genModelLabel')),
@@ -2628,7 +2657,8 @@ window.__ModuleLoader__.load({
         const [viewedVersionById, setViewedVersionById] = React.useState({})
         const [versionMenuOpen, setVersionMenuOpen] = React.useState(false)
         const [moreMenuOpen, setMoreMenuOpen] = React.useState(false)
-        const [genMenuOpen, setGenMenuOpen] = React.useState(false)
+        const [confirmClear, setConfirmClear] = React.useState(false)
+        const [clearingDrafts, setClearingDrafts] = React.useState(false)
         const [sessionJumpMenuOpen, setSessionJumpMenuOpen] = React.useState(false)
         const [attachModal, setAttachModal] = React.useState(false)
         const [customGenModal, setCustomGenModal] = React.useState(null)
@@ -2855,6 +2885,7 @@ window.__ModuleLoader__.load({
           setReaderCtx(null)
           setTabDragId(null)
           setTabDropTarget(null)
+          setConfirmClear(false)
           setDragOver(false)
           dragDepthRef.current = 0
           setTool('read')
@@ -2887,11 +2918,12 @@ window.__ModuleLoader__.load({
           try {
             await store.operate({ action: 'rename_memorial', memorialId: memorial.id, title: clean })
             showToast(t('renamedToast'), 'success')
+            setEditingTitle(false)
           } catch (err) {
+            titleCommittedRef.current = false
             showToast(err?.message || String(err))
           } finally {
             setSavingTitle(false)
-            setEditingTitle(false)
           }
         }
 
@@ -2961,13 +2993,14 @@ window.__ModuleLoader__.load({
           setSelectedAnnId(hit.id)
           setEditingAnnId(hit.id)
           setFlashAnnId(hit.id)
-          const timer = setTimeout(() => setFlashAnnId(cur => (cur === hit.id ? null : cur)), 2200)
-          const scrollEl = findScrollContainer(scrollRef.current)
-          if (scrollEl && hit.shape?.y !== undefined) {
-            scrollEl.scrollTo?.({ top: Math.max(0, hit.shape.y - 160), behavior: 'smooth' })
-          }
-          return () => clearTimeout(timer)
         }, [focusTarget?.seq, memorial.id])
+
+        React.useEffect(() => {
+          if (!flashAnnId) return undefined
+          document.getElementById(`${markerPrefix}-pin-${flashAnnId}`)?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+          const timer = setTimeout(() => setFlashAnnId(null), 2200)
+          return () => clearTimeout(timer)
+        }, [flashAnnId, viewedVersion, markerPrefix])
 
         const allAnns = memorial.annotations ?? []
         const visibleAnns = allAnns.filter(a => a.observedVersion === viewedVersion)
@@ -2977,7 +3010,8 @@ window.__ModuleLoader__.load({
         const sentAnns = allAnns.filter(a => a.state !== 'draft')
         const decisionSections = (revision?.sections ?? []).filter(s => s.type === 'decision' && s.options?.length > 0)
         const pickedCount = Object.values(memorial.pickedOptions ?? {}).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0)
-        const hasPendingFeedback = enabledDrafts.length > 0 || pickedCount > 0
+        const canAsk = enabledDrafts.length > 0 || Boolean(replyText.trim())
+        const hasPendingFeedback = canAsk || pickedCount > 0
         const awaitingRevision = isAwaitingRevision(memorial)
 
         const runGenerateBg = React.useCallback(payload => {
@@ -2995,10 +3029,22 @@ window.__ModuleLoader__.load({
           })
         }, [memorial.currentVersion, t])
 
-        const removeAnn = React.useCallback(annId => {
-          if (!annId) return
-          void store.operate({ action: 'remove_annotation', memorialId: memorial.id, annotationId: annId })
-            .catch(e => showToast(e?.message || String(e)))
+        const tryEdit = React.useCallback(async op => {
+          try {
+            await store.operate({ ...op, memorialId: memorial.id })
+            return true
+          } catch (err) {
+            showToast(err?.message || String(err))
+            return false
+          }
+        }, [memorial.id])
+
+        const updateAnn = (annotationId, patch) => tryEdit({ action: 'update_annotation', annotationId, ...patch })
+        const requeueAnn = async annotationId => {
+          if (await tryEdit({ action: 'requeue_annotation', annotationId })) showToast(t('requeued'), 'success')
+        }
+        const removeAnn = React.useCallback(async annId => {
+          if (!annId || !await tryEdit({ action: 'remove_annotation', annotationId: annId })) return
           setSelectedAnnId(cur => (cur === annId ? null : cur))
           setEditingAnnId(cur => (cur === annId ? null : cur))
           setHoveredAnnId(cur => (cur === annId ? null : cur))
@@ -3009,7 +3055,7 @@ window.__ModuleLoader__.load({
             writeStoredNotePos(next)
             return next
           })
-        }, [memorial.id])
+        }, [tryEdit])
 
         const undoLastDraft = React.useCallback(() => {
           const lastDraft = draftAnns[draftAnns.length - 1]
@@ -3018,9 +3064,9 @@ window.__ModuleLoader__.load({
         }, [draftAnns, removeAnn])
 
         React.useEffect(() => {
-          if (typeof window === 'undefined') return undefined
+          if (memorial.kind === 'board' || typeof window === 'undefined') return undefined
           const onKeyDown = e => {
-            if (shouldIgnoreShortcut(e)) return
+            if (shellRef.current?.getClientRects().length === 0 || shouldIgnoreShortcut(e)) return
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
               if (draftAnns.length > 0) { e.preventDefault(); undoLastDraft() }
               return
@@ -3033,7 +3079,8 @@ window.__ModuleLoader__.load({
             else if (k === 'o') { expandToolbar(); setTool('ellipse'); setShowLayer(true); setEditingAnnId(null) }
             else if (k === 'a') { expandToolbar(); setTool('arrow'); setShowLayer(true); setEditingAnnId(null) }
             else if (k === 't') { expandToolbar(); setTool('pin'); setShowLayer(true); setEditingAnnId(null) }
-            else if (k === 'e' && (showInboxLink || !toolbarCollapsed)) {
+            else if (k === 'e') {
+              e.preventDefault()
               expandToolbar()
               setTool('eraser')
               setShowLayer(true)
@@ -3054,7 +3101,7 @@ window.__ModuleLoader__.load({
           }
           window.addEventListener('keydown', onKeyDown)
           return () => window.removeEventListener('keydown', onKeyDown)
-        }, [draftAnns.length, undoLastDraft, selectedAnnId, editingAnnId, removeAnn, tocPopoverOpen, expandToolbar, showInboxLink, toolbarCollapsed])
+        }, [draftAnns.length, undoLastDraft, selectedAnnId, editingAnnId, removeAnn, tocPopoverOpen, expandToolbar, memorial.kind])
 
         const getPaperPoint = e => {
           const el = paperRef.current
@@ -3151,9 +3198,8 @@ window.__ModuleLoader__.load({
                 h: finalShape.h || 24,
               }
               const anchor = extractSpatialAnchor(paperRef.current, box)
-              void store.operate({
+              void tryEdit({
                 action: 'update_annotation',
-                memorialId: memorial.id,
                 annotationId: annId,
                 shape: finalShape,
                 quote: anchor.quote,
@@ -3174,7 +3220,7 @@ window.__ModuleLoader__.load({
             window.removeEventListener('pointermove', onMove)
             window.removeEventListener('pointerup', onUp)
           }
-        }, [dragOp, paperWidth, memorial.id])
+        }, [dragOp, paperWidth, tryEdit])
 
         const onCanvasPointerDown = e => {
           if (tool === 'read' || e.button !== 0) return
@@ -3309,7 +3355,7 @@ window.__ModuleLoader__.load({
           let uploadedCount = 0
           try {
             for (const file of files) {
-              const dataUrl = await readFileAsDataUrl(file)
+              const dataUrl = await readFileAsDataUrl(file, t)
               const res = await store.uploadAsset({
                 memorialId: memorial.id,
                 filename: file.name || 'image.png',
@@ -3685,7 +3731,7 @@ window.__ModuleLoader__.load({
           }
           if (!hasTocMargin) setTocPopoverOpen(false)
         }, [hasTocMargin, hasSessionStrip, toolbarCollapsed, toolbarPos])
-        const editingAnn = allAnns.find(a => a.id === editingAnnId) ?? null
+        const editingAnn = visibleAnns.find(a => a.id === editingAnnId) ?? null
         const selectedAnn = canvasAnns.find(a => a.id === selectedAnnId) ?? null
         const isRunning = rt?.state === 'running' || rt?.state === 'needs_attention'
         const rtDot = rt?.state === 'running' ? 'running' : rt?.state === 'needs_attention' ? 'needs_attention' : 'idle'
@@ -3706,25 +3752,36 @@ window.__ModuleLoader__.load({
             }, err => showToast(err?.message || String(err)))
         }
 
+        const compact = shellWidth <= 600
+        const viewItems = [
+          ...(hasDocBody ? [{ id: 'kind', label: isBoard ? t('backToDoc') : t('openAsBoard') }] : []),
+          ...(!isBoard && hasToc ? [{ id: 'toc', label: tocDockedVisible || tocPopoverVisible ? t('tocHide') : t('tocShow') }] : []),
+          ...(!isBoard ? [
+            { type: 'label', id: 'width-label', text: t('widthMenuLabel') },
+            ...WIDTH_PRESETS.map(p => ({ id: `width:${p.id}`, label: `${t(p.key)} · ${p.detail}${paperMaxWidth === p.value ? ' ✓' : ''}` })),
+          ] : []),
+        ]
         const moreItems = [
+          ...(memorial.sessionId ? [{ id: 'create', label: t('readerCreate'), submenu: [
+            { id: isCreatingNew ? 'cancel-new' : 'new', label: isCreatingNew ? `${t('generating')} (${t('cancelGen')})` : t('newMemorialBtn') },
+            { id: 'new-board', label: t('newBoardItem') },
+          ] }] : []),
+          ...(compact && !isBoard && memorial.sessionId ? [{ id: 'update', label: isGenerating ? t('cancelGen') : t('updateBtn') }] : []),
+          ...(!isBoard && memorial.sessionId && !isGenerating ? [{ id: 'update-custom', label: t('updateCustomItem') }] : []),
+          ...(viewItems.length ? [{ id: 'view', label: t('readerView'), submenu: viewItems }] : []),
+          ...(!isBoard || attachments.length ? [{ id: 'files', label: t('readerFiles'), submenu: [
+            ...(!isBoard ? [
+              { id: 'upload', label: t('uploadAssetBtn') },
+              { id: 'attach', label: t('addFileBtn') },
+              ...(memorial.sessionId ? [{ id: 'recollect', label: t('recollectItem') }] : []),
+            ] : []),
+            ...attachments.map(att => ({ id: `att:${att.id}`, label: att.label })),
+          ] }] : []),
+          ...(!showInboxLink && memorial.sessionId ? [{ id: 'chat', label: t('openChat') }] : []),
+          { type: 'separator', id: 'sep-edit' },
           { id: 'pin', label: memorial.pinned ? t('unpinItem') : t('pinItem') },
           { id: 'rename', label: t('renameItem') },
-          ...(isBoard && !hasDocBody ? [] : [{ id: 'kind', label: isBoard ? t('backToDoc') : t('openAsBoard') }]),
-          ...(memorial.sessionId ? [{ id: 'new-board', label: t('newBoardItem') }] : []),
-          { type: 'separator', id: 'sep-edit' },
-          ...(isBoard ? [] : [
-            { id: 'copy', label: t('copyMd') },
-            { id: 'upload', label: t('uploadAssetBtn') },
-            { id: 'attach', label: t('addFileBtn') },
-            ...(memorial.sessionId ? [{ id: 'recollect', label: t('recollectItem') }] : []),
-            { type: 'separator', id: 'sep-w' },
-            ...WIDTH_PRESETS.map(p => ({
-              id: `width:${p.id}`,
-              label: `${t(p.key)} · ${p.detail}${paperMaxWidth === p.value ? ' ✓' : ''}`,
-            })),
-          ]),
-          ...(attachments.length > 0 ? [{ type: 'separator', id: 'sep-att' }, ...attachments.map(att => ({ id: `att:${att.id}`, label: att.label }))] : []),
-          { type: 'separator', id: 'sep-del' },
+          ...(isBoard ? [] : [{ id: 'copy', label: t('copyMd') }]),
           { id: 'delete', label: t('deleteMemorial'), danger: true },
         ]
 
@@ -3738,6 +3795,19 @@ window.__ModuleLoader__.load({
             setRenameTarget(memorial)
           } else if (id === 'kind') {
             switchKind(isBoard ? 'doc' : 'board')
+          } else if (id === 'toc') {
+            toggleToc()
+          } else if (id === 'new') {
+            setCustomGenModal('create')
+          } else if (id === 'cancel-new') {
+            store.cancelGenerate(`new:${memorial.sessionId}`)
+          } else if (id === 'update') {
+            if (isGenerating) store.cancelGenerate(memorial.id)
+            else runGenerateBg({ sessionId: memorial.sessionId, memorialId: memorial.id })
+          } else if (id === 'update-custom') {
+            setCustomGenModal('update')
+          } else if (id === 'chat') {
+            store.openSession(memorial.sessionId, 'chat')
           } else if (id === 'new-board') {
             createBlankBoard()
           } else if (id === 'copy') {
@@ -3892,32 +3962,47 @@ window.__ModuleLoader__.load({
         const alignedContainerStyle = paperMaxWidth === 'full' ? undefined : { maxWidth: `${paperMaxWidth + 64}px`, marginInline: 'auto' }
         const hasFloatingBar = !toolbarCollapsed && !toolbarPos
 
+        const jumpToAnnotation = item => {
+          setViewedVersionById(prev => ({ ...prev, [memorial.id]: item.observedVersion }))
+          setShowLayer(true)
+          setTool('read')
+          setSelectedAnnId(item.id)
+          setEditingAnnId(item.id)
+          setFlashAnnId(item.id)
+        }
+        const renderRevisionNotes = rev => {
+          if (!rev || rev.version <= 1) return null
+          const notes = rev.addressedAnnotations ?? []
+          return h('span', { className: 'mmp-revision-notes' },
+            notes.length ? t('revisionNotes') : t('revisionNoNotes'),
+            notes.map(ref => {
+              const item = allAnns.find(a => a.id === ref.id)
+              const text = (item?.note || item?.quote || '').trim()
+              const label = text ? `${ref.shortId} · ${text.length > 48 ? `${text.slice(0, 48)}…` : text}` : ref.shortId
+              return item?.shape && revisions.some(r => r.version === item.observedVersion)
+                ? h('button', { type: 'button', key: ref.id, title: text || ref.shortId, onClick: () => jumpToAnnotation(item) }, label)
+                : h('span', { key: ref.id }, label)
+            }))
+        }
+
         const renderTraySheet = () => h('div', { className: `mmp-tray-sheet${isConvView ? ' is-top' : ''}`, style: alignedContainerStyle },
           h('div', { className: 'mmp-tray-head' },
             h('span', { className: 'mmp-field-lbl' }, tf(t, 'trayToggle', { n: draftAnns.length })),
             draftAnns.length > 0 ? h(Button, {
               size: 'sm', variant: 'ghost',
-              onClick: () => void store.operate({ action: 'clear_draft_annotations', memorialId: memorial.id }),
+              onClick: () => setConfirmClear(true),
             }, t('trayClear')) : null),
           draftAnns.length === 0 ? h('p', { className: 'mmp-caption' }, t('trayEmpty')) : h('div', { className: 'mmp-tray-items' },
             draftAnns.map(a => h('div', { key: a.id, className: 'mmp-tray-row' },
               h(Checkbox, {
                 checked: a.enabled,
                 label: tf(t, 'trayEnableLabel', { id: a.shortId }),
-                onChange: () => void store.operate({ action: 'toggle_annotation', memorialId: memorial.id, annotationId: a.id }),
+                onChange: () => void tryEdit({ action: 'toggle_annotation', annotationId: a.id }),
               }),
               h('button', {
                 type: 'button',
                 className: 'mmp-tray-jump',
-                onClick: () => {
-                  setShowLayer(true)
-                  setSelectedAnnId(a.id)
-                  setEditingAnnId(a.id)
-                  setFlashAnnId(a.id)
-                  setTimeout(() => setFlashAnnId(cur => (cur === a.id ? null : cur)), 1800)
-                  const scroller = findScrollContainer(scrollRef.current)
-                  if (a.shape?.y !== undefined) scroller?.scrollTo?.({ top: Math.max(0, a.shape.y - 160), behavior: 'smooth' })
-                },
+                onClick: () => jumpToAnnotation(a),
               },
               h('span', { className: 'mmp-tray-tag' }, `${a.shortId} · ${intentLabel(t, a.intent)}`),
               h('span', { className: 'mmp-ellip' }, a.note || a.quote || a.targetLabel)),
@@ -3931,7 +4016,7 @@ window.__ModuleLoader__.load({
               sentAnns.map(a => h('div', { key: a.id, className: 'mmp-tray-row is-sent' },
                 h('span', { className: 'mmp-tray-tag' }, a.shortId),
                 h('span', { className: 'mmp-ellip' }, a.note || a.quote || a.targetLabel),
-                h(Button, { size: 'sm', variant: 'ghost', onClick: () => void store.operate({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }) }, t('annRequeue')))))) : null)
+                h(Button, { size: 'sm', variant: 'ghost', onClick: () => void requeueAnn(a.id) }, t('annRequeue')))))) : null)
 
         return h('div', {
           ref: shellRef,
@@ -3942,7 +4027,7 @@ window.__ModuleLoader__.load({
           ref: fileInputRef,
           type: 'file',
           multiple: true,
-          accept: 'image/*,.svg,.pdf,.mp4,.webm,.md,.txt',
+          accept: '.png,.jpg,.jpeg,.webp,.gif,.avif,.bmp,.ico,.svg,.pdf,.mp4,.webm,.md,.txt',
           className: 'mmp-sr',
           tabIndex: -1,
           'aria-hidden': true,
@@ -4022,38 +4107,7 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'mmp-sess-tab-title' }, m.title),
                   h('span', { className: 'mmp-ver-chip' }, `v${m.currentVersion}`),
                   draftCnt > 0 ? h('span', { className: 'mmp-dot-lbl is-ink' }, tf(t, 'draftCountTag', { n: draftCnt })) : null)
-                })),
-              h('div', { className: 'mmp-sess-strip-end' },
-                sessionMemorials.length >= 4 ? h(Menu, {
-                  open: sessionJumpMenuOpen,
-                  onClose: () => setSessionJumpMenuOpen(false),
-                  portal: true,
-                  dense: true,
-                  selectedId: memorial.id,
-                  anchor: h(Button, {
-                    size: 'sm',
-                    variant: 'ghost',
-                    onClick: () => setSessionJumpMenuOpen(v => !v),
-                  }, tf(t, 'sessionCountBadge', { n: sessionMemorials.length }), h(IconChevronDownOutlineRegular, { size: 12 })),
-                  items: sessionMemorials.map(m => ({ id: m.id, label: `${m.title} · v${m.currentVersion}` })),
-                  onSelect: id => {
-                    setSessionJumpMenuOpen(false)
-                    onSelectSessionMemorial?.(id)
-                  },
-                }) : null,
-                memorial.sessionId ? (isCreatingNew
-                  ? h(Button, {
-                    size: 'sm',
-                    variant: 'outline',
-                    icon: h(IconCloseOutlineRegular, { size: 13 }),
-                    onClick: () => store.cancelGenerate(`new:${memorial.sessionId}`),
-                  }, `${t('generating')} (${t('cancelGen')})`)
-                  : h(Button, {
-                    size: 'sm',
-                    variant: 'ghost',
-                    icon: h(IconTool, { kind: 'plus', size: 13 }),
-                    onClick: () => setCustomGenModal('create'),
-                  }, t('newMemorialBtn'))) : null)) : null,
+                }))) : null,
 
             h('header', { className: 'mmp-doc-topbar' },
               h('div', { className: 'mmp-row mmp-min0' },
@@ -4109,25 +4163,6 @@ window.__ModuleLoader__.load({
                 revision?.capturedAt ? h('span', { className: 'mmp-caption mmp-hide-sm' }, formatRelTime(revision.capturedAt, t)) : null),
 
               h('div', { className: 'mmp-row' },
-                hasDocBody ? h(SegmentedTabs, {
-                  size: 'sm',
-                  label: t('viewSwitchLabel'),
-                  value: isBoard ? 'board' : 'doc',
-                  items: [
-                    { id: 'mmp-v-doc', value: 'doc', label: t('viewDoc') },
-                    { id: 'mmp-v-board', value: 'board', label: t('viewBoard') },
-                  ],
-                  onChange: switchKind,
-                }) : null,
-                !isBoard && hasToc ? h(Button, {
-                  size: 'sm',
-                  variant: tocDockedVisible || tocPopoverVisible ? 'outline' : 'ghost',
-                  title: tocDockedVisible || tocPopoverVisible ? t('tocHide') : t('tocShow'),
-                  'aria-label': tocDockedVisible || tocPopoverVisible ? t('tocHide') : t('tocShow'),
-                  'aria-expanded': tocDockedVisible || tocPopoverVisible,
-                  icon: h(IconTool, { kind: 'toc', size: 13 }),
-                  onClick: toggleToc,
-                }, t('tocTitle')) : null,
                 isBoard ? null : h(Button, {
                   size: 'sm',
                   variant: toolbarCollapsed ? 'ghost' : 'outline',
@@ -4135,66 +4170,15 @@ window.__ModuleLoader__.load({
                   icon: h(IconEditOutlineRegular, { size: 13 }),
                   onClick: toggleToolbarCollapse,
                 }, t('toolAnnotate')),
-                !isBoard && memorial.sessionId ? (isGenerating
-                  ? h(Button, {
-                    size: 'sm', variant: 'outline',
-                    icon: h(IconCloseOutlineRegular, { size: 13 }),
-                    onClick: () => store.cancelGenerate(memorial.id),
-                  }, `${t('generating')} (${t('cancelGen')})`)
-                  : h('div', { className: 'mmp-split-btn' },
-                    h(Button, {
-                      size: 'sm', variant: 'outline',
-                      icon: h(IconSparkleRegular, { size: 13 }),
-                      onClick: () => runGenerateBg({ sessionId: memorial.sessionId, memorialId: memorial.id }),
-                    }, t('updateBtn')),
-                    h(Menu, {
-                      open: genMenuOpen,
-                      onClose: () => setGenMenuOpen(false),
-                      portal: true,
-                      dense: true,
-                      anchor: h(Button, {
-                        size: 'sm', variant: 'outline', 'aria-label': t('genCustomItem'),
-                        icon: h(IconChevronDownOutlineRegular, { size: 12 }),
-                        onClick: () => setGenMenuOpen(v => !v),
-                      }),
-                      items: [
-                        { id: 'new', label: t('newMemorialBtn') },
-                        { id: 'update-custom', label: t('updateCustomItem') },
-                        { type: 'separator', id: 'sep-gen' },
-                        { id: 'new-collect', label: t('newMemorialCollectItem') },
-                        { id: 'new-board', label: t('newBoardItem') },
-                      ],
-                      onSelect: itemId => {
-                        setGenMenuOpen(false)
-                        if (itemId === 'new') {
-                          setCustomGenModal('create')
-                        } else if (itemId === 'update-custom') {
-                          setCustomGenModal('update')
-                        } else if (itemId === 'new-board') {
-                          createBlankBoard()
-                        } else if (itemId === 'new-collect') {
-                          void store.collect(memorial.sessionId, { createNew: true })
-                            .then(() => showToast(t('collectedToast'), 'success'), err => showToast(err?.message || String(err)))
-                        }
-                      },
-                    }))) : null,
-                showInboxLink && sessionMemorials.length === 1 && memorial.sessionId
-                  ? (isCreatingNew
-                    ? h(Button, {
-                      size: 'sm', variant: 'outline',
-                      icon: h(IconCloseOutlineRegular, { size: 13 }),
-                      onClick: () => store.cancelGenerate(`new:${memorial.sessionId}`),
-                    }, `${t('generating')} (${t('cancelGen')})`)
-                    : wrapTip(t('newMemorialTip'), h(Button, {
-                      size: 'sm', variant: 'ghost',
-                      'aria-label': t('newMemorialTip'),
-                      icon: h(IconTool, { kind: 'plus', size: 14 }),
-                      onClick: () => setCustomGenModal('create'),
-                    }), 'bottom'))
-                  : null,
+                !compact && !isBoard && memorial.sessionId ? h(Button, {
+                  size: 'sm', variant: 'outline',
+                  icon: h(isGenerating ? IconCloseOutlineRegular : IconSparkleRegular, { size: 13 }),
+                  onClick: () => onMoreSelect('update'),
+                }, isGenerating ? `${t('generating')} (${t('cancelGen')})` : t('updateBtn')) : null,
                 h(Button, {
                   size: 'sm', variant: 'ghost',
                   icon: h(IconCheckCircleOutlineRegular, { size: 14 }),
+                  'aria-pressed': memorial.reviewStatus === 'done',
                   onClick: () => {
                     const next = memorial.reviewStatus === 'done' ? 'unread' : 'done'
                     void store.operate({ action: 'set_review_status', memorialId: memorial.id, reviewStatus: next })
@@ -4204,11 +4188,6 @@ window.__ModuleLoader__.load({
                       }, err => showToast(err?.message || String(err)))
                   },
                 }, memorial.reviewStatus === 'done' ? t('reopenReview') : t('markReviewed')),
-                memorial.sessionId && !showInboxLink ? h(Button, {
-                  size: 'sm', variant: 'ghost',
-                  icon: h(IconRightUpOutlineRegular, { size: 13 }),
-                  onClick: () => store.openSession(memorial.sessionId, 'chat'),
-                }, t('openChat')) : null,
                 h(Menu, {
                   open: moreMenuOpen,
                   onClose: () => setMoreMenuOpen(false),
@@ -4220,15 +4199,17 @@ window.__ModuleLoader__.load({
                     onClick: () => setMoreMenuOpen(v => !v),
                   }),
                   items: moreItems,
+                  submenuBackLabel: t('menuBack'),
                   onSelect: onMoreSelect,
                 }))),
 
-            !isBoard && isConvView && (hasPendingFeedback || trayOpen) ? h('div', { className: 'mmp-conv-dispatch' },
+            !isBoard && isConvView && (hasPendingFeedback || allAnns.length > 0 || trayOpen) ? h('div', { className: 'mmp-conv-dispatch' },
               h('div', { className: 'mmp-conv-dispatch-inner', style: alignedContainerStyle },
                 h('div', { className: 'mmp-row mmp-min0 mmp-wrap' },
                   (draftAnns.length > 0 || sentAnns.length > 0 || trayOpen) ? h(Button, {
                     size: 'sm',
                     variant: enabledDrafts.length > 0 || trayOpen ? 'outline' : 'ghost',
+                    'aria-expanded': trayOpen,
                     onClick: () => setTrayOpen(v => !v),
                   }, tf(t, 'trayToggle', { n: enabledDrafts.length })) : null,
                   pickedCount > 0 ? h(Tag, { tone: 'neutral', className: 'mmp-picked-tag' }, tf(t, 'pickedCountTag', { n: pickedCount })) : null,
@@ -4240,12 +4221,13 @@ window.__ModuleLoader__.load({
                     onClick: () => ctx.sidebarRight?.openTab?.('side-chat'),
                   }), 'bottom') : null,
                   h(Button, {
-                    size: 'sm', variant: 'outline', disabled: sending || !memorial.sessionId,
+                    size: 'sm', variant: 'outline', disabled: sending || !memorial.sessionId || !canAsk,
+                    title: t('askOnlyHint'),
                     icon: h(IconQuestionOutlineRegular, { size: 13 }),
                     onClick: () => void handleQuickDispatch('ask-only'),
                   }, t('sendAsk')),
                   h(Button, {
-                    size: 'sm', variant: 'primary', disabled: sending || !memorial.sessionId,
+                    size: 'sm', variant: 'primary', disabled: sending || !memorial.sessionId || !hasPendingFeedback,
                     icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
                     onClick: () => void handleQuickDispatch('revise'),
                   }, sending ? t('sending') : t('sendRevise'))))) : null,
@@ -4253,16 +4235,18 @@ window.__ModuleLoader__.load({
             isConvView && trayOpen ? renderTraySheet() : null,
 
             hasNewerVersion ? h('div', { className: 'mmp-update-strip', role: 'status' },
-              h('span', null, tf(t, 'newVersionBanner', { latest: memorial.currentVersion, viewed: viewedVersion })),
+              h('div', { className: 'mmp-col' },
+                h('span', null, tf(t, 'newVersionBanner', { latest: memorial.currentVersion, viewed: viewedVersion })),
+                renderRevisionNotes(latestRev)),
               h(Button, { size: 'sm', variant: 'primary', onClick: () => setViewedVersionById(prev => ({ ...prev, [memorial.id]: memorial.currentVersion })) }, tf(t, 'switchToLatest', { latest: memorial.currentVersion }))) : null,
 
             generatingInfo?.error ? h('div', { className: 'mmp-err-strip', role: 'alert' },
               h('span', null, generatingInfo.error),
-              h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(memorial.id) })) : null,
+              h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('close'), icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(memorial.id) })) : null,
 
             newGeneratingInfo?.error && memorial.sessionId ? h('div', { className: 'mmp-err-strip', role: 'alert' },
               h('span', null, newGeneratingInfo.error),
-              h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(`new:${memorial.sessionId}`) })) : null,
+              h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('close'), icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(`new:${memorial.sessionId}`) })) : null,
 
             !isBoard && !toolbarCollapsed ? h('div', {
               ref: dockRef,
@@ -4272,7 +4256,7 @@ window.__ModuleLoader__.load({
               ref: pillRef,
               className: `mmp-tool-pill${toolbarDragging ? ' is-dragging' : ''}`,
               role: 'toolbar',
-              'aria-label': 'Annotation tools',
+              'aria-label': t('annotationTools'),
               style: toolbarPos ? { transform: `translate3d(${toolbarPos.x}px, ${toolbarPos.y}px, 0)` } : undefined,
             },
             wrapTip(t('toolDrag'), h('button', {
@@ -4296,12 +4280,12 @@ window.__ModuleLoader__.load({
               },
             }), 'bottom')),
             h('span', { className: 'mmp-tool-sep', 'aria-hidden': true }),
-            SHAPE_COLORS.map(c => wrapTip(t(c === 'amber' ? 'colorAmber' : c === 'blue' ? 'colorBlue' : 'colorVermilion'), h('button', {
+            SHAPE_COLORS.map(c => wrapTip(t(COLOR_LABELS[c]), h('button', {
               key: c,
               type: 'button',
               className: `mmp-color-dot${inkColor === c ? ' is-active' : ''}`,
               style: { '--ink': COLOR_CSS[c] },
-              'aria-label': c,
+              'aria-label': t(COLOR_LABELS[c]),
               'aria-pressed': inkColor === c,
               onClick: () => setInkColor(c),
             }), 'bottom')),
@@ -4318,6 +4302,7 @@ window.__ModuleLoader__.load({
             }), 'bottom'),
             wrapTip(showLayer ? t('toolHideLayer') : t('toolShowLayer'), h(Button, {
               size: 'sm', variant: 'ghost', 'aria-label': showLayer ? t('toolHideLayer') : t('toolShowLayer'),
+              'aria-pressed': showLayer,
               icon: h(showLayer ? IconEyeOutlineRegular : IconEyeOffOutlineRegular, { size: 14 }),
               onClick: () => setShowLayer(v => !v),
             }), 'bottom'),
@@ -4416,7 +4401,8 @@ window.__ModuleLoader__.load({
                   className: 'mmp-doc-title',
                   title: t('renameHint'),
                   onDoubleClick: e => { e.stopPropagation(); startInlineTitleEdit() },
-                }, memorial.title)),
+                }, memorial.title),
+              renderRevisionNotes(revision)),
 
             h('div', { id: 'mmp-doc-panel', className: 'mmp-doc-body' },
               h(RichMarkdown, { text: docMarkdown, memorialId: memorial.id, workspacePath: memorial.workspacePath, t }),
@@ -4502,12 +4488,13 @@ window.__ModuleLoader__.load({
                           key: opt.id,
                           size: 'sm',
                           variant: selected ? 'primary' : 'outline',
+                          'aria-pressed': selected,
                           icon: selected ? h(IconCheckOutlineRegular, { size: 13 }) : undefined,
                           onClick: () => {
                             const next = sec.multiSelect
                               ? (selected ? picked.filter(id => id !== opt.id) : [...picked, opt.id])
                               : (selected ? [] : [opt.id])
-                            void store.operate({ action: 'set_picked_options', memorialId: memorial.id, sectionId: sec.id, optionIds: next })
+                            void tryEdit({ action: 'set_picked_options', sectionId: sec.id, optionIds: next })
                           },
                         }, opt.title, opt.recommended ? ` · ${t('decisionRecommended')}` : '')
                       })))
@@ -4672,6 +4659,7 @@ window.__ModuleLoader__.load({
                   : Math.max(2, b.y - 9)
               return h('button', {
                 key: `pin-${a.id}`,
+                id: `${markerPrefix}-pin-${a.id}`,
                 type: 'button',
                 className: `mmp-pin-badge${editingAnnId === a.id || selectedAnnId === a.id ? ' is-open' : ''}${flashAnnId === a.id ? ' is-flash' : ''}${a.state !== 'draft' ? ' is-sent' : ''}`,
                 style: { left: `${badgeLeft}px`, top: `${badgeTop}px`, '--ink': color },
@@ -4707,9 +4695,9 @@ window.__ModuleLoader__.load({
                 setSelectedAnnId(card.ann.id)
                 setEditingAnnId(card.ann.id)
               },
-              onUpdate: (annId, patch) => store.operate({ action: 'update_annotation', memorialId: memorial.id, annotationId: annId, ...patch }),
+              onUpdate: updateAnn,
               onDelete: removeAnn,
-              onRequeue: annId => void store.operate({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: annId }),
+              onRequeue: requeueAnn,
               onClose: () => setEditingAnnId(null),
               onEnter: () => setHoveredAnnId(card.ann.id),
               onLeave: () => setHoveredAnnId(cur => (cur === card.ann.id ? null : cur)),
@@ -4720,7 +4708,7 @@ window.__ModuleLoader__.load({
               bounds: shapeBounds(effectiveShapeOf(editingAnn), paperWidth),
               paperWidth,
               rightMargin: rightMarginWidth,
-              onUpdate: (annId, patch) => store.operate({ action: 'update_annotation', memorialId: memorial.id, annotationId: annId, ...patch }),
+              onUpdate: updateAnn,
               onDelete: removeAnn,
               onClose: () => setEditingAnnId(null),
               t,
@@ -4746,9 +4734,9 @@ window.__ModuleLoader__.load({
                 const scroller = findScrollContainer(scrollRef.current)
                 if (card.bounds?.y !== undefined) scroller?.scrollTo?.({ top: Math.max(0, card.bounds.y - 160), behavior: 'smooth' })
               },
-              onUpdate: (annId, patch) => store.operate({ action: 'update_annotation', memorialId: memorial.id, annotationId: annId, ...patch }),
+              onUpdate: updateAnn,
               onDelete: removeAnn,
-              onRequeue: annId => void store.operate({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: annId }),
+              onRequeue: requeueAnn,
               onClose: () => setEditingAnnId(null),
               onEnter: () => setHoveredAnnId(card.ann.id),
               onLeave: () => setHoveredAnnId(cur => (cur === card.ann.id ? null : cur)),
@@ -4761,6 +4749,7 @@ window.__ModuleLoader__.load({
               h(Button, {
                 size: 'sm',
                 variant: enabledDrafts.length > 0 ? 'outline' : 'ghost',
+                'aria-expanded': trayOpen,
                 onClick: () => setTrayOpen(v => !v),
               }, tf(t, 'trayToggle', { n: enabledDrafts.length })),
               pickedCount > 0 ? h(Tag, { tone: 'neutral', className: 'mmp-picked-tag' }, tf(t, 'pickedCountTag', { n: pickedCount })) : null,
@@ -4779,12 +4768,13 @@ window.__ModuleLoader__.load({
                   onClick: () => ctx.sidebarRight?.openTab?.('side-chat'),
                 })) : null,
                 h(Button, {
-                  size: 'sm', variant: 'outline', disabled: sending || !memorial.sessionId,
+                  size: 'sm', variant: 'outline', disabled: sending || !memorial.sessionId || !canAsk,
+                  title: t('askOnlyHint'),
                   icon: h(IconQuestionOutlineRegular, { size: 13 }),
                   onClick: () => void handleQuickDispatch('ask-only'),
                 }, t('sendAsk')),
                 h(Button, {
-                  size: 'sm', variant: 'primary', disabled: sending || !memorial.sessionId,
+                  size: 'sm', variant: 'primary', disabled: sending || !memorial.sessionId || !hasPendingFeedback,
                   icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
                   onClick: () => void handleQuickDispatch('revise'),
                 }, sending ? t('sending') : t('sendRevise'))))) : null,
@@ -4808,13 +4798,29 @@ window.__ModuleLoader__.load({
               contentClassName: 'mmp-modal-body',
             }, h('img', { src: lightbox.src, alt: lightbox.alt || '', className: 'mmp-lightbox-fallback' }))) : null,
 
+          confirmClear && draftAnns.length ? h(Modal, {
+            open: true,
+            title: t('trayClear'),
+            tone: 'warning',
+            closeLabel: t('cancel'),
+            onClose: () => { if (!clearingDrafts) setConfirmClear(false) },
+            footer: h(React.Fragment, null,
+              h(Button, { size: 'sm', variant: 'ghost', disabled: clearingDrafts, onClick: () => setConfirmClear(false) }, t('cancel')),
+              h(Button, { size: 'sm', variant: 'primary', disabled: clearingDrafts, onClick: async () => {
+                setClearingDrafts(true)
+                await tryEdit({ action: 'clear_draft_annotations' })
+                setClearingDrafts(false)
+                setConfirmClear(false)
+              } }, t('trayClear'))),
+          }, tf(t, 'clearDraftsConfirm', { n: draftAnns.length })) : null,
+
           attachModal ? h(AttachFileModal, {
             onClose: () => setAttachModal(false),
             onAdd: async ({ path, label }) => {
               await store.operate({ action: 'add_attachment', memorialId: memorial.id, path, label })
               setAttachModal(false)
             },
-            busy: false, t,
+            t,
           }) : null,
 
           customGenModal && memorial.sessionId ? h(CustomGenerateModal, {
@@ -4883,6 +4889,14 @@ window.__ModuleLoader__.load({
           }) : null)
       }
 
+      function MemorialLoadNotice({ error, onRetry, t }) {
+        return h('div', { className: 'mmp-load-notice' },
+          error ? h(React.Fragment, null,
+            h('p', { role: 'alert', className: 'mmp-err' }, tf(t, 'failedMemorials', { msg: error })),
+            h(Button, { size: 'sm', variant: 'outline', onClick: onRetry }, t('retryLoad')))
+            : h('p', { role: 'status', className: 'mmp-caption' }, t('loadingMemorials')))
+      }
+
       function InboxPage() {
         const t = useT()
         const snap = useSlice(store, s => ({
@@ -4910,7 +4924,7 @@ window.__ModuleLoader__.load({
         const [ctxMenu, setCtxMenu] = React.useState(null)
         const [renameTarget, setRenameTarget] = React.useState(null)
         const [deleteTarget, setDeleteTarget] = React.useState(null)
-        const [createSessionTarget, setCreateSessionTarget] = React.useState(null)
+        const listRef = React.useRef(null)
         const [inboxToast, setInboxToast] = React.useState(null)
         const inboxToastSeqRef = React.useRef(0)
         const ctxSeqRef = React.useRef(0)
@@ -4934,7 +4948,7 @@ window.__ModuleLoader__.load({
           let uploadedCount = 0
           try {
             for (const file of files) {
-              const dataUrl = await readFileAsDataUrl(file)
+              const dataUrl = await readFileAsDataUrl(file, t)
               const res = await store.uploadAsset({
                 memorialId,
                 filename: file.name || 'image.png',
@@ -4954,8 +4968,7 @@ window.__ModuleLoader__.load({
 
         const runInboxGenerate = React.useCallback(payload => {
           void store.generate(payload).then(json => {
-            const isCreated = Boolean(payload?.createNew || json?.created)
-            showInboxToast(tf(t, isCreated ? 'createdToast' : 'generatedToast', {
+            showInboxToast(tf(t, 'generatedToast', {
               v: json?.memorial?.currentVersion ?? 1,
               model: json?.routeLabel || json?.route?.model || t('modelFollowSession'),
             }), 'success')
@@ -5088,7 +5101,7 @@ window.__ModuleLoader__.load({
           [active?.sessionId, snap.memorials],
         )
 
-        const onAfterMarkReviewed = React.useCallback((memorialId, nextStatus) => {
+        const onAfterMarkReviewed = React.useCallback((memorialId, nextStatus, focusNext = false) => {
           if (nextStatus !== 'done') {
             showInboxToast(t('reopenedToast'), 'success')
             return
@@ -5097,6 +5110,7 @@ window.__ModuleLoader__.load({
           const nextItem = idx >= 0 ? (displayList[idx + 1] ?? displayList[idx - 1] ?? null) : null
           if (nextItem && nextItem.id !== memorialId) {
             store.selectMemorial(nextItem.id)
+            if (focusNext) document.getElementById(`mmp-card-${nextItem.id}`)?.focus()
             showInboxToast(t('approvedNextToast'), 'success')
           } else {
             showInboxToast(filter !== 'all' ? t('approvedAllDoneToast') : t('approvedToast'), 'success')
@@ -5106,28 +5120,29 @@ window.__ModuleLoader__.load({
         React.useEffect(() => {
           if (typeof window === 'undefined') return undefined
           const onKeyDown = e => {
-            if (shouldIgnoreShortcut(e)) return
-            if (e.metaKey || e.ctrlKey || e.altKey) return
+            if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
             const k = e.key.toLowerCase()
-            if (k === 'j' || e.key === 'ArrowDown') {
-              if (displayList.length === 0) return
-              e.preventDefault()
-              const idx = active ? displayList.findIndex(m => m.id === active.id) : -1
-              const nextIdx = idx < 0 ? 0 : Math.min(displayList.length - 1, idx + 1)
+            const step = k === 'j' || k === 'arrowdown' ? 1 : (k === 'k' || k === 'arrowup' ? -1 : 0)
+            if ((!step && k !== 'm') || (k === 'm' && e.repeat) || shouldIgnoreShortcut(e, true)) return
+            const list = listRef.current
+            const root = list?.closest('.mmp-inbox')
+            if (!root || root.closest('[inert], [hidden], [aria-hidden="true"]') || !root.getClientRects().length) return
+            if (e.target !== document.body && !root.contains(e.target)) return
+            if (active?.kind === 'board' && !list.contains(e.target)) return
+            const cards = list.querySelectorAll('button.mmp-list-item')
+            const focusedIdx = cards ? Array.prototype.indexOf.call(cards, document.activeElement) : -1
+            const current = displayList[focusedIdx] ?? active
+            if (!current) return
+            e.preventDefault()
+            if (step) {
+              const idx = focusedIdx >= 0 ? focusedIdx : displayList.indexOf(current)
+              const nextIdx = Math.max(0, Math.min(displayList.length - 1, idx + step))
               store.selectMemorial(displayList[nextIdx].id)
-            } else if (k === 'k' || e.key === 'ArrowUp') {
-              if (displayList.length === 0) return
-              e.preventDefault()
-              const idx = active ? displayList.findIndex(m => m.id === active.id) : -1
-              const prevIdx = idx < 0 ? 0 : Math.max(0, idx - 1)
-              store.selectMemorial(displayList[prevIdx].id)
-            } else if (k === 'e') {
-              if (!active) return
-              if (typeof document !== 'undefined' && document.querySelector('.mmp-tool-pill')) return
-              e.preventDefault()
-              const next = active.reviewStatus === 'done' ? 'unread' : 'done'
-              void store.operate({ action: 'set_review_status', memorialId: active.id, reviewStatus: next })
-                .then(() => onAfterMarkReviewed(active.id, next), err => showInboxToast(err?.message || String(err)))
+              if (focusedIdx >= 0) cards[nextIdx]?.focus()
+            } else {
+              const next = current.reviewStatus === 'done' ? 'unread' : 'done'
+              void store.operate({ action: 'set_review_status', memorialId: current.id, reviewStatus: next })
+                .then(() => onAfterMarkReviewed(current.id, next, focusedIdx >= 0), err => showInboxToast(err?.message || String(err)))
             }
           }
           window.addEventListener('keydown', onKeyDown)
@@ -5187,8 +5202,6 @@ window.__ModuleLoader__.load({
             if (m.sessionId) {
               items.push({ id: 'update', label: t('updateBtn'), icon: h(IconSparkleRegular, { size: 13 }) })
               handlers.set('update', () => runInboxGenerate({ sessionId: m.sessionId, memorialId: m.id }))
-              items.push({ id: 'new-in-sess', label: t('newInSessionItem'), icon: h(IconTool, { kind: 'plus', size: 13 }) })
-              handlers.set('new-in-sess', () => setCreateSessionTarget(m.sessionId))
             }
             items.push({ id: 'copy', label: t('copyMd'), icon: h(IconTool, { kind: 'copy', size: 13 }) })
             handlers.set('copy', () => {
@@ -5205,11 +5218,17 @@ window.__ModuleLoader__.load({
             items.push({ id: 'delete', label: t('deleteMemorial'), icon: h(IconTrashOutlineRegular, { size: 13 }), danger: true })
             handlers.set('delete', () => setDeleteTarget(m))
           } else if (ctxMenu.kind === 'group') {
-            const grpItems = Array.isArray(ctxMenu.items) ? ctxMenu.items : []
-            const pendingIds = grpItems.filter(m => m.reviewStatus !== 'done').map(m => m.id)
+            if (ctxMenu.sessionId) {
+              items.push({ id: 'grp-chat', label: t('openChat'), icon: h(IconRightUpOutlineRegular, { size: 13 }) })
+              handlers.set('grp-chat', () => store.openSession(ctxMenu.sessionId, 'chat'))
+            }
+          }
+          const sessionId = ctxMenu.memorial?.sessionId || ctxMenu.sessionId
+          if (sessionId || ctxMenu.kind === 'group') {
+            const pendingIds = snap.memorials.filter(m => (m.sessionId || '') === (sessionId || '') && m.reviewStatus !== 'done').map(m => m.id)
             items.push({
               id: 'bulk-done',
-              label: t('bulkReviewSession'),
+              label: t(sessionId ? 'bulkReviewSession' : 'bulkReviewGroup'),
               icon: h(IconCheckCircleOutlineRegular, { size: 13 }),
               ...(pendingIds.length === 0 ? { disabled: true } : {}),
             })
@@ -5221,12 +5240,6 @@ window.__ModuleLoader__.load({
                   if (n > 0) showInboxToast(tf(t, 'bulkReviewedToast', { n }), 'success')
                 }, err => showInboxToast(err?.message || String(err)))
             })
-            if (ctxMenu.sessionId) {
-              items.push({ id: 'grp-new', label: t('newInSessionItem'), icon: h(IconTool, { kind: 'plus', size: 13 }) })
-              handlers.set('grp-new', () => setCreateSessionTarget(ctxMenu.sessionId))
-              items.push({ id: 'grp-chat', label: t('openChat'), icon: h(IconRightUpOutlineRegular, { size: 13 }) })
-              handlers.set('grp-chat', () => store.openSession(ctxMenu.sessionId, 'chat'))
-            }
           }
           return items.length > 0 ? { items, handlers } : null
         }, [ctxMenu, snap.memorials, onAfterMarkReviewed, runInboxGenerate, showInboxToast, t])
@@ -5234,6 +5247,15 @@ window.__ModuleLoader__.load({
         const onSearchKeyDown = e => {
           if (isImeComposing(e)) return
           if (e.key === 'Escape' && query) { e.preventDefault(); setQuery('') }
+        }
+
+        const openInboxMenu = (e, target) => {
+          e.preventDefault()
+          e.stopPropagation()
+          const triggerEl = e.currentTarget
+          const { left, bottom } = triggerEl.getBoundingClientRect()
+          const atPointer = e.type === 'contextmenu' && (e.clientX || e.clientY)
+          setCtxMenu({ id: ++ctxSeqRef.current, ...target, x: atPointer ? e.clientX : left, y: atPointer ? e.clientY : bottom, triggerEl })
         }
 
         const renderCard = (item, hideSessionLabel = false) => {
@@ -5255,9 +5277,9 @@ window.__ModuleLoader__.load({
           const isDragging = dragId === item.id
           const isFileDrop = fileDropCardId === item.id
           const dropCls = dropTarget?.id === item.id ? ` is-drop-${dropTarget.pos}` : ''
-          return h('button', {
-            key: item.id,
-            type: 'button',
+          const menuTarget = { kind: 'memorial', memorial: item }
+          return h('div', { key: item.id, className: 'mmp-card-row' }, h('button', {
+            id: `mmp-card-${item.id}`, type: 'button',
             draggable: true,
             className: `mmp-list-item${isSelected ? ' is-active' : ''}${isActionable ? ' is-unread' : ''}${isDragging ? ' is-dragging' : ''}${dropCls}${isFileDrop ? ' is-file-drop' : ''}`,
             'aria-current': isSelected ? 'true' : undefined,
@@ -5312,12 +5334,7 @@ window.__ModuleLoader__.load({
               void store.operate({ action: 'reorder_memorials', orderedIds, movedId: srcId, pinned: Boolean(item.pinned) })
                 .then(() => showInboxToast(t('reorderedToast'), 'success'), err => showInboxToast(err?.message || String(err)))
             },
-            onContextMenu: e => {
-              e.preventDefault()
-              e.stopPropagation()
-              ctxSeqRef.current += 1
-              setCtxMenu({ id: ctxSeqRef.current, kind: 'memorial', memorial: item, x: e.clientX, y: e.clientY, triggerEl: e.currentTarget })
-            },
+            onContextMenu: e => openInboxMenu(e, menuTarget),
           },
           h('div', { className: 'mmp-list-head' },
             isActionable ? h('span', { className: `mmp-status-dot is-${statusTone}`, 'aria-hidden': true }) : null,
@@ -5337,10 +5354,21 @@ window.__ModuleLoader__.load({
               activeRt ? h('span', { className: 'mmp-rt-mini' },
                 h(StateDot, { state: rtInfo.state, size: 7 }),
                 rtInfo.state === 'running' ? t('rtRunning') : t('rtAttention')) : null),
-            h('span', { className: 'mmp-list-time' }, formatRelTime(item.updatedAt, t))))
+            h('span', { className: 'mmp-list-time' }, formatRelTime(item.updatedAt, t)))),
+          h(Button, {
+            className: 'mmp-card-menu', size: 'sm', variant: 'ghost',
+            'aria-label': tf(t, 'memorialActions', { title: item.title }),
+            'aria-haspopup': 'menu', 'aria-expanded': ctxMenu?.memorial?.id === item.id,
+            icon: h(IconEllipsisOutlineRegular, { size: 14 }),
+            onClick: e => openInboxMenu(e, menuTarget),
+          }))
         }
 
-        return h('section', {
+        const retryLoad = () => void store.refresh({ force: true })
+        if (!snap.loaded) return h(MemorialLoadNotice, { error: snap.error, onRetry: retryLoad, t })
+        return h('div', { className: 'mmp-inbox-frame' },
+          snap.error ? h(MemorialLoadNotice, { error: snap.error, onRetry: retryLoad, t }) : null,
+          h('section', {
           className: `mmp-inbox${mobileView === 'detail' && active ? ' is-detail' : ''}${sidebarCollapsed ? ' is-collapsed' : ''}${resizingSide ? ' is-resizing-side' : ''}`,
           style: sidebarCollapsed ? undefined : { '--mmp-side-w': `${sidebarWidth}px` },
           'aria-label': t('inboxTitle'),
@@ -5418,8 +5446,7 @@ window.__ModuleLoader__.load({
                 'aria-label': t('sessionFilterClear'),
                 onClick: () => setSessionFilter(null),
               }, h(IconCloseOutlineRegular, { size: 12 })), 'top')) : null),
-          snap.error ? h('p', { className: 'mmp-err mmp-pad-x', role: 'alert' }, snap.error) : null,
-          h('div', { id: 'mmp-inbox-list', className: 'mmp-list' },
+          h('div', { id: 'mmp-inbox-list', ref: listRef, className: 'mmp-list', role: 'tabpanel', 'aria-labelledby': `mmp-f-${filter}` },
             filtered.length === 0
               ? h('div', { className: 'mmp-empty-list' }, h('p', { className: 'mmp-caption' }, snap.memorials.length === 0 ? t('emptyInboxTitle') : t('emptyFilter')))
               : (groupedSections
@@ -5427,27 +5454,17 @@ window.__ModuleLoader__.load({
                   const grpRt = grp.sessionId ? snap.runtime[grp.sessionId] : null
                   const grpActiveRt = grpRt?.state === 'running' || grpRt?.state === 'needs_attention'
                   return h('div', { key: grp.key, className: 'mmp-group' },
-                    h('div', {
-                      className: 'mmp-group-head',
-                      onContextMenu: e => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        ctxSeqRef.current += 1
-                        setCtxMenu({
-                          id: ctxSeqRef.current,
-                          kind: 'group',
-                          sessionId: grp.sessionId,
-                          sessionTitle: grp.title,
-                          items: grp.items,
-                          x: e.clientX,
-                          y: e.clientY,
-                          triggerEl: e.currentTarget,
-                        })
-                      },
+                    h('button', {
+                      type: 'button', className: 'mmp-group-head',
+                      'aria-label': tf(t, 'sessionActions', { title: grp.title }),
+                      'aria-haspopup': 'menu', 'aria-expanded': ctxMenu?.kind === 'group' && ctxMenu.sessionId === grp.sessionId,
+                      onClick: e => openInboxMenu(e, { kind: 'group', sessionId: grp.sessionId }),
+                      onContextMenu: e => openInboxMenu(e, { kind: 'group', sessionId: grp.sessionId }),
                     },
                       grpActiveRt ? h(StateDot, { state: grpRt.state, size: 7 }) : null,
                       h('span', { className: 'mmp-group-title mmp-ellip', title: grp.title }, grp.title),
-                      h('span', { className: 'mmp-group-count' }, String(grp.items.length))),
+                      h('span', { className: 'mmp-group-count' }, String(grp.items.length)),
+                      h(IconEllipsisOutlineRegular, { size: 14, 'aria-hidden': true })),
                     grp.items.map(item => renderCard(item, true)))
                 })
                 : filtered.map(item => renderCard(item, false)))),
@@ -5515,18 +5532,6 @@ window.__ModuleLoader__.load({
           },
           t,
         }) : null,
-        createSessionTarget ? h(CustomGenerateModal, {
-          sessionId: createSessionTarget,
-          memorialId: null,
-          mode: 'create',
-          onClose: () => setCreateSessionTarget(null),
-          onStart: runInboxGenerate,
-          onCollectNew: () => {
-            void store.collect(createSessionTarget, { createNew: true })
-              .then(() => showInboxToast(t('collectedToast'), 'success'), err => showInboxToast(err?.message || String(err)))
-          },
-          t,
-        }) : null,
         deleteTarget ? h(DeleteMemorialModal, {
           memorial: deleteTarget,
           onClose: () => setDeleteTarget(null),
@@ -5545,7 +5550,7 @@ window.__ModuleLoader__.load({
             }
           },
           t,
-        }) : null)
+        }) : null))
       }
 
       const sameMemorialList = (a, b) => a === b
@@ -5554,6 +5559,7 @@ window.__ModuleLoader__.load({
       const convSnapEq = (a, b) => Object.is(a, b)
         || (Boolean(a && b)
           && Object.is(a.loaded, b.loaded)
+          && Object.is(a.error, b.error)
           && Object.is(a.memorial, b.memorial)
           && Object.is(a.rt, b.rt)
           && Object.is(a.focusTarget, b.focusTarget)
@@ -5562,6 +5568,10 @@ window.__ModuleLoader__.load({
           && sameMemorialList(a.sessionMemorials, b.sessionMemorials))
 
       function ConversationMemorialView({ sessionId }) {
+        return h(SessionMemorialView, { key: sessionId, sessionId })
+      }
+
+      function SessionMemorialView({ sessionId }) {
         const t = useT()
         const snap = useSlice(store, s => {
           const sessionMemorials = sessionId ? (s.state?.memorials ?? []).filter(m => m.sessionId === sessionId) : []
@@ -5569,6 +5579,7 @@ window.__ModuleLoader__.load({
           const active = (preferredId ? sessionMemorials.find(m => m.id === preferredId) : null) ?? sessionMemorials[0] ?? null
           return {
             loaded: s.loaded,
+            error: s.error,
             memorial: active,
             sessionMemorials,
             rt: sessionId ? (s.runtime?.[sessionId] ?? null) : null,
@@ -5579,7 +5590,6 @@ window.__ModuleLoader__.load({
         }, convSnapEq)
         const [collecting, setCollecting] = React.useState(false)
         const [customOpen, setCustomOpen] = React.useState(false)
-        const [focusInput, setFocusInput] = React.useState('')
         const [err, setErr] = React.useState('')
 
         React.useEffect(() => {
@@ -5597,27 +5607,17 @@ window.__ModuleLoader__.load({
 
         const startGenerate = payload => {
           setErr('')
-          void store.generate(payload).then(() => {
-            setFocusInput('')
-          }, error => {
+          void store.generate(payload).catch(error => {
             if (error?.name !== 'AbortError') setErr(error?.message || String(error))
           })
         }
 
-        const onFocusKeyDown = e => {
-          if (isImeComposing(e)) return
-          if (e.key === 'Enter' && !e.shiftKey && sessionId && !collecting) {
-            e.preventDefault()
-            startGenerate({
-              sessionId,
-              createNew: true,
-              ...(focusInput.trim() ? { focus: focusInput.trim() } : {}),
-            })
-          }
-        }
-
+        const retryLoad = () => void store.refresh({ force: true, sessionId })
+        if (!snap.loaded) return h(MemorialLoadNotice, { error: snap.error, onRetry: retryLoad, t })
+        const loadError = snap.error ? h(MemorialLoadNotice, { error: snap.error, onRetry: retryLoad, t }) : null
         if (snap.memorial) {
-          return h('section', { className: 'mmp-conv-root', 'aria-label': t('tabBrief') },
+          return h('section', { className: 'mmp-conv-root', 'aria-label': t('inboxTitle') },
+            loadError,
             h(MemorialReader, {
               memorial: snap.memorial,
               sessionMemorials: snap.sessionMemorials,
@@ -5633,7 +5633,8 @@ window.__ModuleLoader__.load({
         }
 
         const isGen = Boolean(snap.newGeneratingInfo && snap.newGeneratingInfo.startedAt > 0)
-        return h('section', { className: 'mmp-conv-root mmp-create-wrap', 'aria-label': t('tabBrief') },
+        return h('section', { className: 'mmp-conv-root mmp-create-wrap', 'aria-label': t('inboxTitle') },
+          loadError,
           h('div', { className: 'mmp-create-card' },
             h('div', { className: 'mmp-create-head' },
               h('div', { className: 'mmp-create-badge', 'aria-hidden': true }, h(IconMemorial, { size: 20 })),
@@ -5650,45 +5651,25 @@ window.__ModuleLoader__.load({
                   icon: h(IconCloseOutlineRegular, { size: 13 }),
                   onClick: () => store.cancelGenerate(`new:${sessionId}`),
                 }, t('cancelGen')))
-              : h(React.Fragment, null,
-                h('div', { className: 'mmp-create-input-row' },
-                  h(Input, {
-                    className: 'mmp-create-input',
-                    value: focusInput,
-                    disabled: collecting || !sessionId,
-                    placeholder: t('createFocusPh'),
-                    'aria-label': t('createFocusPh'),
-                    onChange: e => setFocusInput(e.target.value),
-                    onKeyDown: onFocusKeyDown,
-                  })),
-                h('div', { className: 'mmp-create-actions' },
-                  h('div', { className: 'mmp-row mmp-wrap' },
-                    h(Button, {
-                      size: 'sm', variant: 'primary', disabled: collecting || !sessionId,
-                      icon: h(IconSparkleRegular, { size: 14 }),
-                      onClick: () => startGenerate({
-                        sessionId,
-                        createNew: true,
-                        ...(focusInput.trim() ? { focus: focusInput.trim() } : {}),
-                      }),
-                    }, t('generateBtn')),
-                    h(Button, {
-                      size: 'sm', variant: 'outline', disabled: collecting || !sessionId,
-                      icon: h(IconPaperclipOutlineRegular, { size: 14 }),
-                      onClick: () => void handleCollect(),
-                    }, collecting ? t('collecting') : t('collectBtn')),
-                    h(Button, {
-                      size: 'sm', variant: 'outline', disabled: collecting || !sessionId,
-                      onClick: () => void store.operate({ action: 'create_board', sessionId })
-                        .then(res => {
-                          const createdId = res?.result?.memorial?.id
-                          if (createdId) store.selectSessionMemorial(sessionId, createdId)
-                        }, e2 => setErr(e2?.message || String(e2))),
-                    }, t('newBoardItem'))),
-                  h(Button, {
-                    size: 'sm', variant: 'ghost', disabled: !sessionId,
-                    onClick: () => setCustomOpen(true),
-                  }, t('genCustomItem')))),
+              : h('div', { className: 'mmp-row mmp-wrap' },
+                h(Button, {
+                  size: 'sm', variant: 'primary', disabled: collecting || !sessionId,
+                  icon: h(IconSparkleRegular, { size: 14 }),
+                  onClick: () => setCustomOpen(true),
+                }, t('generateBtn')),
+                h(Button, {
+                  size: 'sm', variant: 'outline', disabled: collecting || !sessionId,
+                  icon: h(IconPaperclipOutlineRegular, { size: 14 }),
+                  onClick: () => void handleCollect(),
+                }, collecting ? t('collecting') : t('collectBtn')),
+                h(Button, {
+                  size: 'sm', variant: 'outline', disabled: collecting || !sessionId,
+                  onClick: () => void store.operate({ action: 'create_board', sessionId })
+                    .then(res => {
+                      const createdId = res?.result?.memorial?.id
+                      if (createdId) store.selectSessionMemorial(sessionId, createdId)
+                    }, error => setErr(error?.message || String(error))),
+                }, t('newBoardItem'))),
             (err || snap.newGeneratingInfo?.error)
               ? h('p', { className: 'mmp-err', role: 'alert' }, err || snap.newGeneratingInfo.error)
               : null,
@@ -5705,7 +5686,6 @@ window.__ModuleLoader__.load({
             mode: 'create',
             onClose: () => setCustomOpen(false),
             onStart: startGenerate,
-            onCollectNew: () => void handleCollect(),
             t,
           }) : null)
       }
@@ -5850,7 +5830,10 @@ window.__ModuleLoader__.load({
 .mmp-body-note{margin:0;font-size:13px;line-height:1.55;color:var(--dsw-alias-label-secondary)}
 .mmp-field-lbl{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 
-.mmp-inbox{display:grid;grid-template-columns:var(--mmp-side-w,328px) minmax(0,1fr);height:100%;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+.mmp-inbox-frame{container:mmp-inbox / inline-size;display:flex;flex-direction:column;width:100%;height:100%;min-height:0;min-width:0}
+.mmp-load-notice{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 16px;overflow-wrap:anywhere}
+.mmp-load-notice p{margin:0}
+.mmp-inbox{flex:1 1 auto;display:grid;grid-template-columns:var(--mmp-side-w,328px) minmax(0,1fr);height:100%;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
 .mmp-inbox.is-collapsed{grid-template-columns:minmax(0,1fr)}
 .mmp-inbox.is-collapsed .mmp-sidebar{display:none}
 .mmp-inbox.is-resizing-side{user-select:none;-webkit-user-select:none;cursor:col-resize}
@@ -5880,10 +5863,12 @@ window.__ModuleLoader__.load({
 .mmp-side-foot{flex:none;padding:6px 12px;border-top:.5px solid var(--dsw-alias-border-l1);font-size:11px;color:var(--dsw-alias-label-tertiary);text-align:center}
 .mmp-group{display:flex;flex-direction:column;gap:4px}
 .mmp-group+.mmp-group{margin-top:6px;padding-top:8px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.mmp-group-head{display:flex;align-items:center;gap:6px;padding:2px 8px 4px;min-width:0}
+.mmp-group-head{display:flex;align-items:center;gap:6px;padding:2px 8px;min-height:32px;width:100%;min-width:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;text-align:left;cursor:pointer}
 .mmp-group-title{flex:1 1 auto;font-size:11.5px;font-weight:600;color:var(--dsw-alias-label-secondary)}
 .mmp-group-count{flex:none;font-size:11px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);padding:0 5px;border-radius:999px;background:var(--dsw-alias-bg-layer-2)}
 .mmp-empty-list{padding:24px 12px;text-align:center}
+.mmp-card-row{position:relative;min-width:0}
+.mmp-card-menu{position:absolute;right:5px;top:5px}
 .mmp-list-item{position:relative;display:flex;flex-direction:column;gap:6px;width:100%;padding:11px 12px;border:.5px solid transparent;border-radius:var(--dsw-radius-md,11px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms,border-color 120ms,opacity 120ms}
 .mmp-list-item.is-active{background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l2)}
 .mmp-list-item.is-active::before{content:'';position:absolute;left:0;top:10px;bottom:10px;width:2.5px;border-radius:0 2px 2px 0;background:var(--dsw-alias-state-business-primary)}
@@ -5894,7 +5879,7 @@ window.__ModuleLoader__.load({
 .mmp-list-item.is-file-drop{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-tertiary,var(--dsw-alias-interactive-bg-hover))}
 .mmp-card-drop-hint{font-size:11.5px;font-weight:500;color:var(--dsw-alias-state-business-primary)}
 .mmp-pin-ico{flex:none;margin-top:3px;color:var(--dsw-alias-state-business-primary)}
-.mmp-list-head{display:flex;align-items:flex-start;gap:7px;min-width:0}
+.mmp-list-head{display:flex;align-items:flex-start;gap:7px;padding-right:24px;min-width:0}
 .mmp-status-dot{flex:none;width:6px;height:6px;margin-top:6px;border-radius:999px;background:var(--dsw-alias-state-business-primary)}
 .mmp-status-dot.is-decision{background:var(--dsw-alias-state-warn-primary)}
 .mmp-list-title{flex:1 1 auto;min-width:0;font-size:13.5px;font-weight:500;line-height:1.42;color:var(--dsw-alias-label-primary);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
@@ -5916,7 +5901,7 @@ window.__ModuleLoader__.load({
 .mmp-dot-lbl.is-ink{color:var(--dsw-alias-state-error-primary)}
 
 .mmp-detail{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-base)}
-.mmp-reader-shell{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0}
+.mmp-reader-shell{container:mmp-reader / inline-size;position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0}
 .mmp-reader-shell.is-dragging-ui{user-select:none;-webkit-user-select:none}
 .mmp-sticky-top{position:sticky;top:0;z-index:30;flex:none;background:var(--dsw-alias-bg-base);will-change:transform}
 .mmp-doc-topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 18px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);flex-wrap:wrap}
@@ -5932,14 +5917,14 @@ window.__ModuleLoader__.load({
 .mmp-sess-tab:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .mmp-sess-tab .mmp-status-dot,.mmp-sess-tab .mmp-pin-ico{margin-top:0}
 .mmp-sess-tab-title{max-width:220px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.mmp-sess-strip-end{flex:none;display:inline-flex;align-items:center;gap:4px}
 .mmp-ver-pill{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary);padding:2px 6px}
 .mmp-rt-pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
-.mmp-split-btn{display:inline-flex;align-items:center;gap:2px}
 .mmp-mobile-back{display:none}
 .mmp-conv-dispatch{border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
 .mmp-conv-dispatch-inner{width:100%;margin:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 32px;flex-wrap:wrap;box-sizing:border-box}
 .mmp-picked-tag{flex:none}
+.mmp-revision-notes{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.mmp-revision-notes button{border:0;border-radius:4px;padding:2px 4px;font:inherit;text-decoration:underline;color:var(--dsw-alias-state-business-primary);background:transparent;cursor:pointer}
 .mmp-update-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 18px;background:var(--dsw-alias-state-warn-tertiary);font-size:12.5px;color:var(--dsw-alias-label-primary)}
 .mmp-err-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 18px;background:var(--dsw-alias-state-error-tertiary,var(--dsw-alias-bg-layer-2));font-size:12.5px;color:var(--dsw-alias-state-error-primary)}
 
@@ -6134,9 +6119,6 @@ window.__ModuleLoader__.load({
 .mmp-create-badge{flex:none;width:40px;height:40px;border-radius:12px;border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);display:inline-flex;align-items:center;justify-content:center}
 .mmp-create-title{margin:0;font-size:15.5px;font-weight:600;line-height:1.35;color:var(--dsw-alias-label-primary)}
 .mmp-create-desc{margin:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
-.mmp-create-input-row{display:flex;width:100%}
-.mmp-create-input-row>*{width:100%;min-width:0}
-.mmp-create-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .mmp-create-progress{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2)}
 .mmp-create-status{font-size:13px;color:var(--dsw-alias-label-primary)}
 .mmp-create-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l1);flex-wrap:wrap}
@@ -6164,20 +6146,22 @@ window.__ModuleLoader__.load({
 .mmp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 
 @media (hover:hover){
-  .mmp-list-item:hover,.mmp-tray-jump:hover,.mmp-tool-grip:hover,.mmp-toc-btn:hover,.mmp-toc-mini:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover{background:var(--dsw-alias-interactive-bg-hover)}
+  .mmp-group-head:hover,.mmp-list-item:hover,.mmp-tray-jump:hover,.mmp-tool-grip:hover,.mmp-toc-btn:hover,.mmp-toc-mini:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover{background:var(--dsw-alias-interactive-bg-hover)}
   .mmp-margin-card:not(.is-editing):hover{border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
   .mmp-margin-card:hover .mmp-margin-acts{opacity:1}
   .mmp-toc-btn:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover{color:var(--dsw-alias-label-primary)}
   .mmp-pin-badge:hover{transform:scale(1.12)}
   .mmp-width-rail:hover::after,.mmp-side-resizer:hover::after{background:var(--dsw-alias-border-l2)}
 }
-@media (max-width:860px){
+@container mmp-inbox (max-width:860px){
   .mmp-inbox,.mmp-inbox.is-collapsed{grid-template-columns:minmax(0,1fr)}
   .mmp-inbox.is-collapsed .mmp-sidebar{display:flex}
   .mmp-inbox:not(.is-detail) .mmp-detail{display:none}
   .mmp-inbox.is-detail .mmp-sidebar{display:none}
   .mmp-mobile-back{display:inline-flex}
-  .mmp-hide-sm,.mmp-side-resizer{display:none}
+  .mmp-inbox .mmp-hide-sm,.mmp-side-resizer{display:none}
+}
+@container mmp-reader (max-width:860px){
   .mmp-width-rail{display:none}
   .mmp-sess-strip{padding:6px 10px}
   .mmp-sess-tab{max-width:190px;padding:0 8px}
@@ -6186,14 +6170,23 @@ window.__ModuleLoader__.load({
   .mmp-doc-scroll.has-float-bar{padding-top:58px}
   .mmp-paper{padding:8px 10px 56px}
   .mmp-assets-grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
-  .mmp-reply-bar,.mmp-conv-dispatch-inner{padding:8px 12px}
+  .mmp-reply-bar,.mmp-conv-dispatch-inner,.mmp-tray-sheet{padding:8px 12px}
+}
+@container mmp-reader (max-width:600px){
+  .mmp-doc-topbar{padding:6px 8px;gap:4px}
+  .mmp-doc-topbar>.mmp-row{flex-wrap:wrap;gap:2px}
+  .mmp-doc-topbar .mmp-caption,.mmp-rt-pill .mmp-hide-sm,.mmp-conv-dispatch .mmp-hide-sm{display:none}
+  .mmp-tool-pill{gap:0;max-width:calc(100% - 8px);padding:3px;box-sizing:border-box}
+  .mmp-update-strip{align-items:flex-start;flex-wrap:wrap}
+  .mmp-assets-grid{grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),1fr))}
+  .mmp-reply-input-wrap{flex:1 1 140px}
 }
 @media (pointer:coarse){
   .mmp-width-rail,.mmp-side-resizer{display:none}
   .mmp-margin-acts{opacity:1}
 }
 @media (max-width:768px),(pointer:coarse){
-  .mmp-textarea,.mmp-search-in,.mmp-create-input,.mmp-gen-focus,.mmp-title-input,.mmp-rename-input,.mmp-margin-input{font-size:16px}
+  .mmp-textarea,.mmp-search-in,.mmp-gen-focus,.mmp-title-input,.mmp-rename-input,.mmp-margin-input,.mmp-reader-shell input:not([type]),.mmp-reader-shell input[type="text"],.mmp-modal input:not([type]),.mmp-modal input[type="text"]{font-size:16px}
 }
 ` },
     },

@@ -181,38 +181,8 @@ class CanvasErrorBoundary extends React.Component {
     if (this.state.error) {
       const theme = this.props.theme
       const message = String(this.state.error?.message ?? this.state.error)
-      const stack = typeof this.state.error?.stack === 'string' ? this.state.error.stack.slice(0, 1200) : ''
       return (
-        <div
-          style={{
-            padding: 16,
-            borderRadius: theme.radius.md,
-            background: theme.categories.red.bg,
-            border: `1px solid ${theme.categories.red.border}`,
-            color: theme.text.primary,
-            fontFamily: theme.typography.sans,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 }}>
-            <div style={{ fontSize: 13, fontWeight: 600, color: theme.categories.red.fg }}>
-              Canvas runtime error
-            </div>
-            <button
-              type="button"
-              onClick={() => this.props.onAskFix?.(message, stack)}
-              style={{
-                padding: '4px 10px',
-                borderRadius: 6,
-                border: `1px solid ${theme.categories.red.border}`,
-                background: theme.bg.editor,
-                color: theme.text.primary,
-                fontSize: 12,
-                cursor: 'pointer',
-              }}
-            >
-              Ask agent to fix
-            </button>
-          </div>
+        <div style={{ padding: 16, borderRadius: theme.radius.md, background: theme.categories.red.bg, border: `1px solid ${theme.categories.red.border}` }}>
           <pre style={{ margin: 0, fontSize: 12, fontFamily: theme.typography.mono, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: theme.text.secondary }}>
             {message}
           </pre>
@@ -243,6 +213,11 @@ function applyThemeVars(theme) {
   document.body.style.fontFamily = theme.typography.sans
 }
 
+function PreviewRevision({ revision, store }) {
+  React.useLayoutEffect(() => { store.commitPreview(revision) }, [revision, store])
+  return <revision.Component />
+}
+
 function CanvasShell({ store }) {
   const snapshot = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
   const theme = snapshot.theme
@@ -269,7 +244,6 @@ function CanvasShell({ store }) {
     return (
       <div style={{ padding: 20 }}>
         <div style={{ padding: 14, borderRadius: theme.radius.md, background: theme.categories.red.bg, border: `1px solid ${theme.categories.red.border}` }}>
-          <div style={{ fontSize: 13, fontWeight: 600, color: theme.categories.red.fg, marginBottom: 6 }}>Failed to load Canvas</div>
           <pre style={{ margin: 0, fontSize: 12, fontFamily: theme.typography.mono, whiteSpace: 'pre-wrap', color: theme.text.secondary }}>
             {snapshot.loadError}
           </pre>
@@ -278,8 +252,8 @@ function CanvasShell({ store }) {
     )
   }
 
-  const Component = snapshot.Component
-  if (!Component) return null
+  const revisions = [snapshot.active, snapshot.candidate].filter(Boolean)
+  if (!revisions.length) return null
 
   return (
     <ThemeContext.Provider value={theme}>
@@ -287,17 +261,11 @@ function CanvasShell({ store }) {
         <DataContext.Provider value={dataContext}>
           <ActionContext.Provider value={store.dispatchAction}>
             <div style={{ padding: '18px 20px 32px', minHeight: '100vh', boxSizing: 'border-box', background: theme.bg.editor, color: theme.text.primary }}>
-              <CanvasErrorBoundary
-                key={snapshot.revisionKey}
-                theme={theme}
-                onError={store.reportError}
-                onAskFix={(message, stack) => store.dispatchAction({
-                  type: 'askInChat',
-                  prompt: `Fix the runtime error in the active canvas:\n${message}${stack ? `\n\nStack:\n${stack}` : ''}`,
-                })}
-              >
-                <Component />
-              </CanvasErrorBoundary>
+              {revisions.map(revision => (
+                <CanvasErrorBoundary key={revision.key} theme={theme} onError={error => store.failPreview(revision, error)}>
+                  <PreviewRevision revision={revision} store={store} />
+                </CanvasErrorBoundary>
+              ))}
             </div>
           </ActionContext.Provider>
         </DataContext.Provider>
@@ -311,8 +279,8 @@ function createBridgeStore(port) {
     theme: resolveTheme(null),
     state: {},
     data: { files: {}, globs: {}, host: {} },
-    Component: null,
-    revisionKey: 0,
+    active: null,
+    candidate: null,
     loadError: '',
   }
   const listeners = new Set()
@@ -323,6 +291,36 @@ function createBridgeStore(port) {
   const globSubs = new Map()
   const hostSubs = new Map()
   let syncTimer = null
+  let stateTimer = null
+  let nextBatch = 0
+  let confirmed = {}
+  let confirmedVersion = 0
+  const pending = new Map()
+  const batches = new Map()
+
+  const flushState = () => {
+    clearTimeout(stateTimer)
+    stateTimer = null
+    if (!pending.size) return
+    const changes = Object.fromEntries(pending)
+    pending.clear()
+    const id = ++nextBatch
+    batches.set(id, { changes, version: Infinity })
+    port.postMessage({ type: 'state/set', id, changes })
+  }
+  const reconcile = () => {
+    let state = { ...confirmed }
+    for (const [id, batch] of batches) {
+      if (batch.version <= confirmedVersion) batches.delete(id)
+      else state = { ...state, ...batch.changes }
+    }
+    update({ state: { ...state, ...Object.fromEntries(pending) } })
+  }
+  window.addEventListener('pagehide', () => {
+    clearTimeout(syncTimer)
+    flushState()
+    port.postMessage({ type: 'state/closed' })
+  }, { once: true })
 
   const scheduleSyncSubs = () => {
     if (syncTimer !== null) return
@@ -369,8 +367,23 @@ function createBridgeStore(port) {
     setTheme(raw) {
       update({ theme: resolveTheme(raw) })
     },
-    replaceState(nextState) {
-      update({ state: nextState && typeof nextState === 'object' ? { ...nextState } : {} })
+    replaceState(nextState, version = 0) {
+      if (version < confirmedVersion) return
+      confirmed = nextState ?? {}
+      confirmedVersion = version
+      reconcile()
+    },
+    patchState(changes, removed, version) {
+      if (version < confirmedVersion) return
+      const state = { ...confirmed, ...changes }
+      for (const key of removed) delete state[key]
+      store.replaceState(state, version)
+    },
+    acknowledgeState(id, version) {
+      const batch = batches.get(id)
+      if (!batch) return
+      batch.version = version
+      if (version <= confirmedVersion) reconcile()
     },
     replaceData(nextData) {
       if (!nextData || typeof nextData !== 'object') return
@@ -394,9 +407,15 @@ function createBridgeStore(port) {
     refreshData() {
       port.postMessage({ type: 'data/refresh' })
     },
-    setStateKey(key, value) {
+    setStateKey(key, action, defaultValue) {
+      const current = Object.hasOwn(snap.state, key) ? snap.state[key] : defaultValue
+      const value = typeof action === 'function' ? action(current) : action
+      if (Object.hasOwn(snap.state, key) && Object.is(current, value)) return
       update({ state: { ...snap.state, [key]: value } })
-      port.postMessage({ type: 'state/set', key, value })
+      if (port.localOnly) return
+      pending.set(key, value)
+      clearTimeout(stateTimer)
+      stateTimer = setTimeout(flushState, 300)
     },
     dispatchAction(action) {
       if (!action || typeof action !== 'object' || typeof action.type !== 'string') return
@@ -409,7 +428,23 @@ function createBridgeStore(port) {
         stack: typeof error?.stack === 'string' ? error.stack.slice(0, 2000) : '',
       })
     },
+    commitPreview(revision) {
+      if (snap.candidate !== revision) return
+      update({ active: revision, candidate: null })
+      port.postMessage({ type: 'runtime/ready' })
+    },
+    failPreview(revision, error) {
+      if (snap.candidate === revision) {
+        update({ candidate: null, loadError: snap.active ? '' : String(error?.message ?? error) })
+      }
+      store.reportError(error)
+    },
     mountFactory(factory, revisionKey) {
+      if (snap.active && snap.active.key === revisionKey) {
+        update({ candidate: null, loadError: '' })
+        port.postMessage({ type: 'runtime/ready' })
+        return
+      }
       const moduleObj = { exports: {} }
       const canvasRequire = id => {
         if (id === 'dsh/canvas') return SDK
@@ -423,10 +458,9 @@ function createBridgeStore(port) {
         if (typeof exported !== 'function') {
           throw new Error('Canvas default export must be a React component function.')
         }
-        update({ Component: exported, revisionKey: revisionKey ?? snap.revisionKey + 1, loadError: '' })
-        port.postMessage({ type: 'runtime/ready' })
+        update({ candidate: { Component: exported, key: revisionKey }, loadError: '' })
       } catch (err) {
-        update({ Component: null, loadError: String(err?.message ?? err) })
+        update({ candidate: null, loadError: snap.active ? '' : String(err?.message ?? err) })
         store.reportError(err)
       }
     },
@@ -439,10 +473,10 @@ let activeRoot = null
 let activeStore = null
 
 window.__DSH_CANVAS_RUNTIME__ = {
-  init(port, initialTheme, initialState, initialData) {
+  init(port, initialTheme, initialState, initialData, stateVersion) {
     activeStore = createBridgeStore(port)
     activeStore.setTheme(initialTheme)
-    activeStore.replaceState(initialState)
+    activeStore.replaceState(initialState, stateVersion)
     if (initialData) activeStore.replaceData(initialData)
     let container = document.getElementById('dsh-canvas-root')
     if (!container) {
@@ -456,8 +490,11 @@ window.__DSH_CANVAS_RUNTIME__ = {
   setTheme(raw) {
     activeStore?.setTheme(raw)
   },
-  replaceState(nextState) {
-    activeStore?.replaceState(nextState)
+  patchState(changes, removed, version) {
+    activeStore?.patchState(changes, removed, version)
+  },
+  acknowledgeState(id, version) {
+    activeStore?.acknowledgeState(id, version)
   },
   replaceData(nextData) {
     activeStore?.replaceData(nextData)

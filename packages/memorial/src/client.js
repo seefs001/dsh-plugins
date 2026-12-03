@@ -27,6 +27,7 @@ window.__ModuleLoader__.load({
       view: 'Memorial',
       loading: 'Loading Memorials…',
       loadFailed: 'Could not load Memorial view',
+      retryLoad: 'Retry',
       cmdDesc: 'Open Memorial briefs inbox',
       badgePending: '{n} memorials to review',
       badgeDecision: '{n} need decision',
@@ -43,7 +44,8 @@ window.__ModuleLoader__.load({
       tvVersion: 'v{v}',
       tvCount: '{n} memorials',
       chipPrefix: 'Memorial',
-      chipTip: 'Click to jump back to this memorial',
+      chipTip: 'Open this memorial and its annotations',
+      chipAnnotations: 'Annotations: {n}',
     }
 
     const ZH = {
@@ -51,10 +53,11 @@ window.__ModuleLoader__.load({
       view: '奏折',
       loading: '正在加载奏折…',
       loadFailed: '加载奏折视图失败',
+      retryLoad: '重试',
       cmdDesc: '打开奏折箱',
       badgePending: '{n} 份奏折待阅',
-      badgeDecision: '{n} 份待批示',
-      badgeBoth: '{d} 份待批示 · {u} 份未阅',
+      badgeDecision: '{n} 份待决策',
+      badgeBoth: '{d} 份待决策 · {u} 份未阅',
       tvSubmit: '呈报奏折',
       tvRead: '查阅奏折',
       tvRunning: '运行中',
@@ -67,7 +70,8 @@ window.__ModuleLoader__.load({
       tvVersion: 'v{v}',
       tvCount: '{n} 份奏折',
       chipPrefix: '奏折',
-      chipTip: '点击跳回对应奏折与朱批位置',
+      chipTip: '打开对应奏折与朱批位置',
+      chipAnnotations: '{n} 条朱批',
     }
 
     const errMsg = err => (err && typeof err === 'object' && 'message' in err ? String(err.message) : String(err || 'Error'))
@@ -176,7 +180,7 @@ window.__ModuleLoader__.load({
       }
 
       const applyJson = json => {
-        if (!json || typeof json !== 'object') return
+        if (!json || typeof json !== 'object' || (typeof json.rev === 'number' && json.rev < snap.rev)) return
         const nextState = !json.unchanged && json.state ? json.state : snap.state
         const memorials = nextState?.memorials ?? []
         const idSet = new Set(memorials.map(m => m.id))
@@ -213,6 +217,7 @@ window.__ModuleLoader__.load({
           const error = new Error(json?.message || json?.error || `HTTP ${res.status}`)
           error.status = res.status
           error.code = json?.code
+          if (json?.code === 'board_conflict') error.board = json.board
           if (json?.runtime) error.runtime = json.runtime
           throw error
         }
@@ -225,7 +230,7 @@ window.__ModuleLoader__.load({
         const key = `${force ? 1 : 0}:${sessionId}`
         if (inFlight && inFlightKey === key && !force) return inFlight
         const seq = ++reqSeq
-        if (!snap.loading) emit({ ...snap, loading: true })
+        if (!snap.loading) emit({ ...snap, loading: true, error: null })
         const params = new URLSearchParams()
         if (!force && snap.loaded && snap.rev > 0) params.set('sinceRev', String(snap.rev))
         if (sessionId) params.set('sessionId', sessionId)
@@ -258,11 +263,13 @@ window.__ModuleLoader__.load({
         }, 220)
       }
 
-      async function operate(op) {
+      async function operate(op, { keepalive = false } = {}) {
+        const body = JSON.stringify(op ?? {})
         const json = await requestJson(OP_URL, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(op ?? {}),
+          body,
+          ...(keepalive && new TextEncoder().encode(body).length <= 65536 ? { keepalive: true } : {}),
         })
         reqSeq += 1
         applyJson(json)
@@ -301,9 +308,11 @@ window.__ModuleLoader__.load({
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(payload ?? {}),
         })
-        reqSeq += 1
-        applyJson(json)
-        broadcast(snap.rev)
+        if (json.state) {
+          reqSeq += 1
+          applyJson(json)
+          broadcast(snap.rev)
+        }
         return json
       }
 
@@ -661,15 +670,21 @@ window.__ModuleLoader__.load({
           function ViewLoader(props) {
             const [err, setErr] = React.useState(null)
             const [, setTick] = React.useState(0)
+            const load = () => {
+              setErr(null)
+              loadViews()?.catch(e => setErr(e?.message || t('loadFailed')))
+            }
             React.useEffect(() => {
               const onReady = () => setTick(n => n + 1)
               pageListeners.add(onReady)
-              if (!viewsObj) loadViews()?.catch(e => setErr(e?.message || t('loadFailed')))
+              if (!viewsObj) load()
               return () => { pageListeners.delete(onReady) }
             }, [])
             const Comp = viewsObj?.[pickName]
             if (Comp) return h(Comp, props)
-            return h('div', { className: 'mmc-loading', 'data-error': err ? '' : undefined }, err || t('loading'))
+            return h('div', { className: 'mmc-loading', 'data-error': err ? '' : undefined },
+              h('span', { role: err ? 'alert' : 'status' }, err || t('loading')),
+              err ? h(Button, { size: 'sm', variant: 'outline', onClick: load }, t('retryLoad')) : null)
           }
           return function LazyMemorialView(props) {
             if (typeof require.syncChunk === 'function') {
@@ -701,7 +716,7 @@ window.__ModuleLoader__.load({
               ? tf(tr, 'badgeDecision', { n: counts.decision })
               : tf(tr, 'badgePending', { n: counts.unread })
           const badge = h('span', {
-            className: 'mmc-bd',
+            className: 'mmc-bd', role: 'img', 'aria-label': tipText,
             'data-wide': wide ? '' : undefined,
             'data-tone': counts.decision > 0 ? 'decision' : 'unread',
           }, counts.total > 99 ? '99+' : String(counts.total))
@@ -711,7 +726,7 @@ window.__ModuleLoader__.load({
         function SentMemorialChip({ node, interactive, sessionId }) {
           const data = node?.data ?? {}
           const focusSuffix = Array.isArray(data.focusIds) && data.focusIds.length > 0
-            ? ` · ${data.focusIds.slice(0, 3).join(', ')}`
+            ? ` · ${tf(t, 'chipAnnotations', { n: data.focusIds.length })}`
             : ''
           const label = `${t('chipPrefix')} · ${data.title || data.memorialId} v${data.version || 1}${focusSuffix}`
           const activate = () => store.jumpToMemorial({
@@ -733,6 +748,7 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'mmc-ref-btn',
             title: t('chipTip'),
+            disabled: interactive === false,
             onClick: activate,
           }, h(IconMemorial, { size: 12 }), label)
         }
@@ -971,7 +987,7 @@ window.__ModuleLoader__.load({
 .mmc-c{display:flex;flex-direction:column;min-width:0}
 .mmc-e{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mmc-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.mmc-loading{padding:24px;font-size:13px;color:var(--dsw-alias-label-secondary)}
+.mmc-loading{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:24px;font-size:13px;color:var(--dsw-alias-label-secondary)}
 .mmc-loading[data-error]{color:var(--dsw-alias-state-error-primary)}
 .mmc-ref-wrap{display:inline-flex;vertical-align:middle}
 .mmc-ref-btn{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer}

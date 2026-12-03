@@ -1,6 +1,6 @@
 import React from 'react'
 import { useHostTheme } from './context.js'
-import { colorPalette, usageColorSequence } from './tokens.js'
+import { usageColorSequence } from './tokens.js'
 
 function formatTick(value) {
   if (!Number.isFinite(value)) return ''
@@ -24,7 +24,8 @@ function niceMax(rawMax) {
 function resolveColor(tone, index, theme) {
   if (typeof tone === 'string') {
     if (tone in theme.chart.palette) return theme.chart.palette[tone]
-    if (tone in colorPalette) return colorPalette[tone]
+    if (tone in theme.categories) return theme.categories[tone].fg
+    if (tone === 'warn') return theme.status.warn
     if (tone.startsWith('#') || tone.startsWith('rgb') || tone.startsWith('hsl')) return tone
   }
   return theme.chart.sequence[index % theme.chart.sequence.length]
@@ -57,6 +58,63 @@ function ChartCaption({ caption, theme }) {
   return <div style={{ fontSize: 11, color: theme.text.tertiary, marginTop: 8, lineHeight: '16px' }}>{caption}</div>
 }
 
+function useChartWidth(hasData) {
+  const ref = React.useRef(null)
+  const [width, setWidth] = React.useState(320)
+  React.useLayoutEffect(() => {
+    const svg = ref.current
+    if (!svg) return undefined
+    const update = value => { if (value > 0) setWidth(Math.round(value)) }
+    update(svg.getBoundingClientRect().width)
+    const observer = new ResizeObserver(entries => update(entries[0].contentRect.width))
+    observer.observe(svg)
+    return () => observer.disconnect()
+  }, [hasData])
+  return [ref, width]
+}
+
+function pointProps(index, label, setActive) {
+  return {
+    role: 'button', tabIndex: index === 0 ? 0 : -1, 'aria-label': label, 'data-cv-point': '', style: { cursor: 'pointer' },
+    onFocus: () => setActive(index), onBlur: () => setActive(null), onClick: () => setActive(index),
+    onPointerEnter: e => { if (e.pointerType === 'mouse') setActive(index) },
+    onPointerLeave: e => { if (e.pointerType === 'mouse' && e.currentTarget !== document.activeElement) setActive(null) },
+    onKeyDown: e => {
+      const group = e.currentTarget.ownerSVGElement
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setActive(index); return }
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
+      e.preventDefault()
+      const points = group.querySelectorAll('[data-cv-point]')
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? points.length - 1 : index + (e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1)
+      points[Math.max(0, Math.min(points.length - 1, next))]?.focus()
+    },
+  }
+}
+
+function pointLabel(label, row, series, format) {
+  return [label, ...series.map(s => `${s.label}: ${format(Number(row[s.key]) || 0)}`)].join(', ')
+}
+
+function PointValues({ row, index, series, format, theme }) {
+  if (!row) return null
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', marginTop: 6, padding: '6px 10px', borderRadius: theme.radius.sm, background: theme.fill.tertiary, fontSize: 12, color: theme.text.secondary }}>
+      <strong style={{ color: theme.text.primary }}>{String(row.label ?? row.x ?? index)}</strong>
+      {series.map(s => <span key={s.key}>{s.label}: <strong style={{ color: theme.text.primary, fontFamily: theme.typography.mono }}>{format(Number(row[s.key]) || 0)}</strong></span>)}
+    </div>
+  )
+}
+
+function shortLabel(label, width) {
+  const chars = Array.from(label)
+  let used = 0
+  for (let i = 0; i < chars.length; i++) {
+    used += chars[i].codePointAt(0) > 255 ? 11 : 7
+    if (used > width - 4) return chars.slice(0, Math.max(0, i - 1)).join('') + '…'
+  }
+  return label
+}
+
 export function BarChart({
   data = [],
   series,
@@ -74,6 +132,7 @@ export function BarChart({
 }) {
   const theme = useHostTheme()
   const [hovered, setHovered] = React.useState(null)
+  const [svgRef, viewW] = useChartWidth(Array.isArray(data) && data.length > 0)
 
   const resolvedSeries = React.useMemo(() => {
     if (Array.isArray(series) && series.length > 0) {
@@ -90,7 +149,7 @@ export function BarChart({
 
   const formatVal = valueFormatter ?? formatTick
   const rawMax = data.reduce((max, row) => {
-    if (stacked) {
+    if (stacked || horizontal) {
       const sum = resolvedSeries.reduce((s, ser) => s + Math.max(0, Number(row[ser.key]) || 0), 0)
       return Math.max(max, sum)
     }
@@ -100,25 +159,25 @@ export function BarChart({
   const yMax = niceMax(Math.max(rawMax, refMax))
 
   if (horizontal) {
-    const labelW = 112
-    const valueW = 54
+    const labelW = Math.min(112, Math.round(viewW * 0.32))
+    const valueW = Math.min(62, Math.round(viewW * 0.20))
     const rowH = 30
-    const viewW = 600
-    const plotW = viewW - labelW - valueW - 16
+    const plotW = Math.max(1, viewW - labelW - valueW - 16)
     const svgH = Math.max(height, data.length * rowH + 28)
     return (
       <div style={{ width: '100%', ...style }}>
         <ChartHeader title={title} subtitle={subtitle} legend={resolvedSeries.length > 1 ? resolvedSeries : []} theme={theme} />
-        <svg viewBox={`0 0 ${viewW} ${svgH}`} style={{ width: '100%', height: 'auto', display: 'block', overflow: 'visible' }}>
+        <svg ref={svgRef} viewBox={`0 0 ${viewW} ${svgH}`} style={{ width: '100%', height: svgH, display: 'block' }}>
           {data.map((row, idx) => {
             const y = 8 + idx * rowH
             const label = String(row.label ?? row.x ?? idx)
             const total = resolvedSeries.reduce((sum, s) => sum + Math.max(0, Number(row[s.key]) || 0), 0)
             let cursor = labelW
             return (
-              <g key={`${label}-${idx}`} onMouseEnter={() => setHovered(idx)} onMouseLeave={() => setHovered(null)}>
+              <g key={`${label}-${idx}`} {...pointProps(idx, pointLabel(label, row, resolvedSeries, valueFormatter ?? String), setHovered)}>
+                <rect x={0} y={y} width={viewW} height={rowH} fill="transparent" />
                 <text x={labelW - 8} y={y + 15} textAnchor="end" fill={theme.text.secondary} fontSize={11} fontFamily={theme.typography.sans}>
-                  {label.length > 16 ? `${label.slice(0, 15)}…` : label}
+                  {shortLabel(label, labelW - 12)}
                 </text>
                 <rect x={labelW} y={y + 4} width={plotW} height={16} rx={3} fill={theme.fill.tertiary} />
                 {resolvedSeries.map(ser => {
@@ -136,20 +195,21 @@ export function BarChart({
           })}
           {xLabel ? <text x={labelW + plotW / 2} y={svgH - 4} textAnchor="middle" fill={theme.text.tertiary} fontSize={11}>{xLabel}</text> : null}
         </svg>
+        <PointValues row={data[hovered]} index={hovered} series={resolvedSeries} format={valueFormatter ?? String} theme={theme} />
         <ChartCaption caption={caption} theme={theme} />
       </div>
     )
   }
 
-  const viewW = 620
   const padL = yLabel ? 58 : 46
   const padR = 16
   const padT = 14
   const padB = xLabel ? 44 : 28
-  const plotW = viewW - padL - padR
+  const plotW = Math.max(1, viewW - padL - padR)
   const plotH = Math.max(120, height - padT - padB)
   const svgH = plotH + padT + padB
   const ticks = [0, 0.25, 0.5, 0.75, 1]
+  const labelStep = Math.max(1, Math.ceil(data.length * 56 / plotW))
   const groupW = plotW / data.length
   const groupPad = Math.min(18, groupW * 0.24)
   const innerW = Math.max(4, groupW - groupPad)
@@ -157,13 +217,13 @@ export function BarChart({
   return (
     <div style={{ width: '100%', ...style }}>
       <ChartHeader title={title} subtitle={subtitle} legend={resolvedSeries.length > 1 ? resolvedSeries : []} theme={theme} />
-      <svg viewBox={`0 0 ${viewW} ${svgH}`} style={{ width: '100%', height: 'auto', display: 'block', overflow: 'visible' }}>
+      <svg ref={svgRef} viewBox={`0 0 ${viewW} ${svgH}`} style={{ width: '100%', height: svgH, display: 'block' }}>
         {ticks.map(t => {
           const y = padT + plotH * (1 - t)
           return (
             <g key={t}>
               <line x1={padL} y1={y} x2={viewW - padR} y2={y} stroke={theme.chart.palette.grid} strokeWidth={1} />
-              <text x={padL - 8} y={y + 4} textAnchor="end" fill={theme.chart.palette.axis} fontSize={10} fontFamily={theme.typography.mono}>
+              <text x={padL - 8} y={y + 4} textAnchor="end" fill={theme.chart.palette.axis} fontSize={11} fontFamily={theme.typography.mono}>
                 {formatVal(yMax * t)}
               </text>
             </g>
@@ -175,17 +235,18 @@ export function BarChart({
           return (
             <g key={`ref-${idx}`}>
               <line x1={padL} y1={y} x2={viewW - padR} y2={y} stroke={stroke} strokeWidth={1} strokeDasharray="4 3" />
-              {ref.label ? <text x={viewW - padR} y={y - 4} textAnchor="end" fill={stroke} fontSize={10}>{ref.label}</text> : null}
+              {ref.label ? <text x={viewW - padR} y={y - 4} textAnchor="end" fill={stroke} fontSize={11}>{ref.label}</text> : null}
             </g>
           )
         })}
         {data.map((row, idx) => {
           const x0 = padL + idx * groupW + groupPad / 2
           const label = String(row.label ?? row.x ?? idx)
-          const showLabel = data.length <= 12 || idx % Math.ceil(data.length / 10) === 0
+          const showLabel = idx % labelStep === 0
           let stackY = padT + plotH
           return (
-            <g key={`${label}-${idx}`} onMouseEnter={() => setHovered(idx)} onMouseLeave={() => setHovered(null)}>
+            <g key={`${label}-${idx}`} {...pointProps(idx, pointLabel(label, row, resolvedSeries, valueFormatter ?? String), setHovered)}>
+              <rect x={padL + idx * groupW} y={padT} width={groupW} height={plotH} fill="transparent" />
               {stacked
                 ? resolvedSeries.map(ser => {
                   const val = Math.max(0, Number(row[ser.key]) || 0)
@@ -212,8 +273,8 @@ export function BarChart({
                   )
                 })}
               {showLabel ? (
-                <text x={x0 + innerW / 2} y={padT + plotH + 16} textAnchor="middle" fill={theme.chart.palette.axis} fontSize={10}>
-                  {label.length > 12 ? `${label.slice(0, 11)}…` : label}
+                <text x={x0 + innerW / 2} y={padT + plotH + 16} textAnchor="middle" fill={theme.chart.palette.axis} fontSize={11}>
+                  {shortLabel(label, Math.min(groupW * labelStep, 2 * (x0 + innerW / 2), 2 * (viewW - x0 - innerW / 2)))}
                 </text>
               ) : null}
             </g>
@@ -225,26 +286,15 @@ export function BarChart({
             y={padT + plotH / 2}
             textAnchor="middle"
             fill={theme.text.tertiary}
-            fontSize={10}
+            fontSize={11}
             transform={`rotate(-90 14 ${padT + plotH / 2})`}
           >
             {yLabel}
           </text>
         ) : null}
-        {xLabel ? <text x={padL + plotW / 2} y={svgH - 6} textAnchor="middle" fill={theme.text.tertiary} fontSize={10}>{xLabel}</text> : null}
+        {xLabel ? <text x={padL + plotW / 2} y={svgH - 6} textAnchor="middle" fill={theme.text.tertiary} fontSize={11}>{xLabel}</text> : null}
       </svg>
-      {hovered !== null && data[hovered] ? (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', marginTop: 6, padding: '6px 10px', borderRadius: theme.radius.sm, background: theme.fill.tertiary, border: `1px solid ${theme.stroke.tertiary}`, fontSize: 11, color: theme.text.secondary }}>
-          <strong style={{ color: theme.text.primary }}>{String(data[hovered].label ?? data[hovered].x ?? hovered)}</strong>
-          {resolvedSeries.map(ser => (
-            <span key={ser.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <span style={{ width: 6, height: 6, borderRadius: 99, background: ser.color }} />
-              <span>{ser.label}:</span>
-              <strong style={{ color: theme.text.primary, fontFamily: theme.typography.mono }}>{formatVal(Number(data[hovered][ser.key]) || 0)}</strong>
-            </span>
-          ))}
-        </div>
-      ) : null}
+      <PointValues row={data[hovered]} index={hovered} series={resolvedSeries} format={valueFormatter ?? String} theme={theme} />
       <ChartCaption caption={caption} theme={theme} />
     </div>
   )
@@ -266,6 +316,7 @@ export function LineChart({
 }) {
   const theme = useHostTheme()
   const [hovered, setHovered] = React.useState(null)
+  const [svgRef, viewW] = useChartWidth(Array.isArray(data) && data.length > 0)
 
   const resolvedSeries = React.useMemo(() => {
     if (Array.isArray(series) && series.length > 0) {
@@ -300,14 +351,14 @@ export function LineChart({
   const yMin = minVal < 0 ? -niceMax(Math.abs(minVal)) : 0
   const span = Math.max(1e-9, yMax - yMin)
 
-  const viewW = 620
   const padL = yLabel ? 58 : 46
   const padR = 16
   const padT = 14
   const padB = xLabel ? 44 : 28
-  const plotW = viewW - padL - padR
+  const plotW = Math.max(1, viewW - padL - padR)
   const plotH = Math.max(120, height - padT - padB)
   const svgH = plotH + padT + padB
+  const labelStep = Math.max(1, Math.ceil(Math.max(1, data.length - 1) * 60 / plotW))
   const xAt = idx => (data.length === 1 ? padL + plotW / 2 : padL + (idx / (data.length - 1)) * plotW)
   const yAt = val => padT + plotH * (1 - (val - yMin) / span)
   const ticks = [0, 0.25, 0.5, 0.75, 1]
@@ -315,14 +366,14 @@ export function LineChart({
   return (
     <div style={{ width: '100%', ...style }}>
       <ChartHeader title={title} subtitle={subtitle} legend={resolvedSeries.length > 1 ? resolvedSeries : []} theme={theme} />
-      <svg viewBox={`0 0 ${viewW} ${svgH}`} style={{ width: '100%', height: 'auto', display: 'block', overflow: 'visible' }}>
+      <svg ref={svgRef} viewBox={`0 0 ${viewW} ${svgH}`} style={{ width: '100%', height: svgH, display: 'block' }}>
         {ticks.map(t => {
           const val = yMin + span * t
           const y = yAt(val)
           return (
             <g key={t}>
               <line x1={padL} y1={y} x2={viewW - padR} y2={y} stroke={theme.chart.palette.grid} strokeWidth={1} />
-              <text x={padL - 8} y={y + 4} textAnchor="end" fill={theme.chart.palette.axis} fontSize={10} fontFamily={theme.typography.mono}>
+              <text x={padL - 8} y={y + 4} textAnchor="end" fill={theme.chart.palette.axis} fontSize={11} fontFamily={theme.typography.mono}>
                 {formatVal(val)}
               </text>
             </g>
@@ -334,7 +385,7 @@ export function LineChart({
           return (
             <g key={`ref-${idx}`}>
               <line x1={padL} y1={y} x2={viewW - padR} y2={y} stroke={stroke} strokeWidth={1} strokeDasharray="4 3" />
-              {ref.label ? <text x={viewW - padR} y={y - 4} textAnchor="end" fill={stroke} fontSize={10}>{ref.label}</text> : null}
+              {ref.label ? <text x={viewW - padR} y={y - 4} textAnchor="end" fill={stroke} fontSize={11}>{ref.label}</text> : null}
             </g>
           )
         })}
@@ -365,45 +416,33 @@ export function LineChart({
           const x = xAt(idx)
           const step = data.length > 1 ? plotW / (data.length - 1) : plotW
           const label = String(row.label ?? row.x ?? idx)
-          const showLabel = data.length <= 10 || idx % Math.ceil(data.length / 8) === 0 || idx === data.length - 1
+          const last = data.length - 1
+          const showLabel = idx === last || (idx % labelStep === 0 && last - idx >= labelStep)
           return (
-            <g key={`hit-${idx}`}>
+            <g key={`hit-${idx}`} {...pointProps(idx, pointLabel(label, row, resolvedSeries, valueFormatter ?? String), setHovered)}>
               <rect
                 x={Math.max(padL, x - step / 2)}
                 y={padT}
-                width={step}
+                width={Math.min(padL + plotW, x + step / 2) - Math.max(padL, x - step / 2)}
                 height={plotH}
                 fill="transparent"
-                onMouseEnter={() => setHovered(idx)}
-                onMouseLeave={() => setHovered(null)}
               />
               {showLabel ? (
-                <text x={x} y={padT + plotH + 16} textAnchor="middle" fill={theme.chart.palette.axis} fontSize={10}>
-                  {label.length > 12 ? `${label.slice(0, 11)}…` : label}
+                <text x={x} y={padT + plotH + 16} textAnchor={data.length === 1 ? 'middle' : idx === 0 ? 'start' : idx === last ? 'end' : 'middle'} fill={theme.chart.palette.axis} fontSize={11}>
+                  {shortLabel(label, Math.min(step * labelStep, 80))}
                 </text>
               ) : null}
             </g>
           )
         })}
         {yLabel ? (
-          <text x={14} y={padT + plotH / 2} textAnchor="middle" fill={theme.text.tertiary} fontSize={10} transform={`rotate(-90 14 ${padT + plotH / 2})`}>
+          <text x={14} y={padT + plotH / 2} textAnchor="middle" fill={theme.text.tertiary} fontSize={11} transform={`rotate(-90 14 ${padT + plotH / 2})`}>
             {yLabel}
           </text>
         ) : null}
-        {xLabel ? <text x={padL + plotW / 2} y={svgH - 6} textAnchor="middle" fill={theme.text.tertiary} fontSize={10}>{xLabel}</text> : null}
+        {xLabel ? <text x={padL + plotW / 2} y={svgH - 6} textAnchor="middle" fill={theme.text.tertiary} fontSize={11}>{xLabel}</text> : null}
       </svg>
-      {hovered !== null && data[hovered] ? (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', marginTop: 6, padding: '6px 10px', borderRadius: theme.radius.sm, background: theme.fill.tertiary, border: `1px solid ${theme.stroke.tertiary}`, fontSize: 11, color: theme.text.secondary }}>
-          <strong style={{ color: theme.text.primary }}>{String(data[hovered].label ?? data[hovered].x ?? hovered)}</strong>
-          {resolvedSeries.map(ser => (
-            <span key={ser.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <span style={{ width: 6, height: 6, borderRadius: 99, background: ser.color }} />
-              <span>{ser.label}:</span>
-              <strong style={{ color: theme.text.primary, fontFamily: theme.typography.mono }}>{formatVal(Number(data[hovered][ser.key]) || 0)}</strong>
-            </span>
-          ))}
-        </div>
-      ) : null}
+      <PointValues row={data[hovered]} index={hovered} series={resolvedSeries} format={valueFormatter ?? String} theme={theme} />
       <ChartCaption caption={caption} theme={theme} />
     </div>
   )
@@ -425,7 +464,7 @@ export function PieChart({
   if (items.length === 0) return null
 
   const total = items.reduce((s, d) => s + Number(d.value), 0)
-  const formatVal = valueFormatter ?? formatTick
+  const formatVal = valueFormatter ?? String
   const r = size / 2 - 6
   const innerR = donut ? r * 0.56 : 0
   const cx = size / 2
@@ -465,7 +504,7 @@ export function PieChart({
     <div style={{ width: '100%', ...style }}>
       <ChartHeader title={title} subtitle={subtitle} theme={theme} />
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 20 }}>
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ flex: 'none' }}>
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ maxWidth: '100%', height: 'auto', flex: '0 1 auto' }}>
           {slices.map(s => (
             <path
               key={s.idx}
@@ -474,9 +513,7 @@ export function PieChart({
               opacity={hovered === null || hovered === s.idx ? 1 : 0.45}
               stroke={theme.bg.editor}
               strokeWidth={1.5}
-              onMouseEnter={() => setHovered(s.idx)}
-              onMouseLeave={() => setHovered(null)}
-              style={{ cursor: 'pointer' }}
+              {...pointProps(s.idx, `${s.label}: ${(valueFormatter ?? String)(s.val)}, ${(s.frac * 100).toFixed(1)}%`, setHovered)}
             />
           ))}
           {donut ? (
@@ -522,6 +559,7 @@ export function PieChart({
 
 export function UsageBar({ segments = [], total, title, showLegend = true, height = 8, style }) {
   const theme = useHostTheme()
+  const [active, setActive] = React.useState(null)
   const valid = segments.filter(s => Number(s?.value) > 0)
   if (valid.length === 0) return null
   const sum = valid.reduce((acc, s) => acc + Number(s.value), 0)
@@ -535,9 +573,14 @@ export function UsageBar({ segments = [], total, title, showLegend = true, heigh
           const colorKey = seg.color ?? usageColorSequence[idx % usageColorSequence.length]
           const bg = resolveColor(colorKey, idx, theme)
           const pct = (Number(seg.value) / denom) * 100
-          return <div key={seg.label ?? idx} title={`${seg.label ?? ''}: ${seg.value}`} style={{ width: `${pct}%`, background: bg, minWidth: 2 }} />
+          const label = [seg.label, seg.displayValue ?? String(seg.value)].filter(Boolean).join(': ')
+          const segmentStyle = { width: `${pct}%`, background: bg, minWidth: 2 }
+          return showLegend ? <div key={seg.label ?? idx} title={label} style={segmentStyle} /> : (
+            <button key={seg.label ?? idx} type="button" aria-label={label} title={label} onClick={() => setActive(idx)} onFocus={() => setActive(idx)} style={{ ...segmentStyle, border: 0, padding: 0, cursor: 'pointer' }} />
+          )
         })}
       </div>
+      {!showLegend && valid[active] ? <div style={{ marginTop: 6, fontSize: 12, color: theme.text.secondary }}>{[valid[active].label, valid[active].displayValue ?? String(valid[active].value)].filter(Boolean).join(': ')}</div> : null}
       {showLegend ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginTop: 8, fontSize: 11, color: theme.text.secondary }}>
           {valid.map((seg, idx) => {
@@ -547,7 +590,7 @@ export function UsageBar({ segments = [], total, title, showLegend = true, heigh
               <span key={seg.label ?? idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <span style={{ width: 8, height: 8, borderRadius: 2, background: bg }} />
                 <span>{seg.label}</span>
-                <span style={{ color: theme.text.tertiary, fontFamily: theme.typography.mono }}>{seg.displayValue ?? formatTick(Number(seg.value))}</span>
+                <span style={{ color: theme.text.tertiary, fontFamily: theme.typography.mono }}>{seg.displayValue ?? String(seg.value)}</span>
               </span>
             )
           })}

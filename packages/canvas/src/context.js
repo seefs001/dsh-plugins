@@ -25,12 +25,7 @@ export function useCanvasState(key, defaultValue) {
   const ctx = React.useContext(StateContext)
   const hasStored = Object.prototype.hasOwnProperty.call(ctx.values, key)
   const value = hasStored ? ctx.values[key] : defaultValue
-  const latestRef = React.useRef(value)
-  latestRef.current = value
-  const setValue = React.useCallback(action => {
-    const next = typeof action === 'function' ? action(latestRef.current) : action
-    ctx.setKey(key, next)
-  }, [ctx, key])
+  const setValue = React.useCallback(action => ctx.setKey(key, action, defaultValue), [ctx.setKey, key, defaultValue])
   return [value, setValue]
 }
 
@@ -45,7 +40,7 @@ export function useCanvasFile(uri, options = {}) {
   React.useEffect(() => {
     if (!uri) return undefined
     return ctx.subscribeFile(key, { uri, parse })
-  }, [ctx, key, uri, parse])
+  }, [ctx.subscribeFile, key, uri, parse])
   const entry = ctx.files[key]
   return React.useMemo(() => ({
     loading: !entry,
@@ -69,7 +64,7 @@ export function useCanvasGlob(pattern, options = {}) {
   React.useEffect(() => {
     if (!pattern) return undefined
     return ctx.subscribeGlob(key, { pattern, parse, limit })
-  }, [ctx, key, pattern, parse, limit])
+  }, [ctx.subscribeGlob, key, pattern, parse, limit])
   const entry = ctx.globs[key]
   return React.useMemo(() => ({
     loading: !entry,
@@ -86,7 +81,7 @@ export function useHostData(source, params = {}) {
   React.useEffect(() => {
     if (!source) return undefined
     return ctx.subscribeHost(key, { source, params: JSON.parse(paramsJson) })
-  }, [ctx, key, source, paramsJson])
+  }, [ctx.subscribeHost, key, source, paramsJson])
   const entry = ctx.host[key]
   return React.useMemo(() => ({
     loading: !entry,

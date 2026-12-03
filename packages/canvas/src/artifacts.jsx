@@ -320,7 +320,7 @@ export function Modal({ open, title, subtitle, onClose, width = 560, footer, chi
         position: 'fixed',
         inset: 0,
         zIndex: 1000,
-        background: 'rgba(0,0,0,0.48)',
+        background: theme.palette.mask,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -340,7 +340,7 @@ export function Modal({ open, title, subtitle, onClose, width = 560, footer, chi
           border: `1px solid ${theme.stroke.primary}`,
           background: theme.bg.editor,
           color: theme.text.primary,
-          boxShadow: '0 20px 50px rgba(0,0,0,0.35)',
+          boxShadow: `0 20px 50px ${theme.palette.mask}`,
           overflow: 'hidden',
         }}
       >
@@ -385,7 +385,7 @@ export function Drawer({ open, title, subtitle, onClose, width = 420, side = 'ri
         position: 'fixed',
         inset: 0,
         zIndex: 1000,
-        background: 'rgba(0,0,0,0.4)',
+        background: theme.palette.mask,
         display: 'flex',
         justifyContent: side === 'left' ? 'flex-start' : 'flex-end',
       }}
@@ -403,7 +403,7 @@ export function Drawer({ open, title, subtitle, onClose, width = 420, side = 'ri
           borderRight: side === 'left' ? `1px solid ${theme.stroke.primary}` : 'none',
           background: theme.bg.editor,
           color: theme.text.primary,
-          boxShadow: '0 0 40px rgba(0,0,0,0.3)',
+          boxShadow: `0 0 40px ${theme.palette.mask}`,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: `1px solid ${theme.stroke.secondary}` }}>

@@ -28,7 +28,7 @@ const ASSET_MIME_MAP = {
   '.pdf': 'application/pdf',
 }
 const UPLOAD_ALLOWED_EXTS = new Set([
-  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.svg',
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif', '.bmp', '.ico', '.svg',
   '.mp4', '.webm', '.pdf', '.md', '.txt',
 ])
 const MIME_TO_EXT = {
@@ -38,6 +38,9 @@ const MIME_TO_EXT = {
   'image/webp': '.webp',
   'image/gif': '.gif',
   'image/avif': '.avif',
+  'image/bmp': '.bmp',
+  'image/x-icon': '.ico',
+  'image/vnd.microsoft.icon': '.ico',
   'image/svg+xml': '.svg',
   'video/mp4': '.mp4',
   'video/webm': '.webm',
@@ -158,20 +161,17 @@ async function discoverWorkspaceCanvases(cwd) {
   }
 }
 
+export async function readMemorialSession(ctx, sessionId) {
+  const record = await ctx.get?.('sessionQuery')?.readSession?.(sessionId).catch(() => null)
+  const events = record?.events ?? []
+  const cwd = events.findLast(e => e.type === 'workspace-root/change')?.data?.cwd
+    ?? record?.session?.cwd ?? (record ? ctx.get?.('workingDirectory')?.defaultDirectory : '')
+  const sessionTitle = events.findLast(e => e.type === 'session/title')?.data?.title
+  return { events, cwd: cwd || '', sessionTitle: sessionTitle || '' }
+}
+
 export async function collectSessionArtifacts(ctx, sessionId) {
-  const sessionQuery = ctx.get?.('sessionQuery')
-  let record = null
-  if (typeof sessionQuery?.readSession === 'function') {
-    try {
-      record = await sessionQuery.readSession(sessionId)
-    } catch {
-      record = null
-    }
-  }
-  const header = record?.header ?? {}
-  const events = Array.isArray(record?.events) ? record.events : []
-  const cwd = typeof header.cwd === 'string' ? header.cwd : ''
-  const sessionTitle = typeof header.title === 'string' ? header.title.trim() : ''
+  const { events, cwd, sessionTitle } = await readMemorialSession(ctx, sessionId)
 
   const attachments = []
   let latestAssistantText = ''
@@ -538,19 +538,19 @@ export async function saveUploadedAsset(cwd, { filename = '', mime = '', dataBas
     .replace(/[^a-zA-Z0-9._-]+/g, '-')
     .replace(/^[.-]+|[.-]+$/g, '')
     .slice(0, 48) || 'asset'
-  const safeDisplayName = `${cleanStem}${ext}`
+  const displayName = rawName || `${cleanStem}${ext}`
   const rand4 = randomBytes(2).toString('hex')
   const dir = join(cleanCwd, '.dsh', 'memorial-assets')
   await mkdir(dir, { recursive: true })
   const fullPath = join(dir, `${Date.now()}-${rand4}-${cleanStem}${ext}`)
-  await writeFile(fullPath, buf)
+  await writeFile(fullPath, buf, { flag: 'wx' })
 
   const kind = IMAGE_FILE_RE.test(ext) || ext === '.svg' ? 'image' : 'file'
   const resolvedMime = ASSET_MIME_MAP[ext] ?? (ext === '.md' ? 'text/markdown' : 'text/plain')
   return {
     path: fullPath,
     relativePath: relative(cleanCwd, fullPath).replace(/\\/g, '/'),
-    label: safeDisplayName,
+    label: displayName,
     kind,
     mime: resolvedMime,
     size: buf.byteLength,

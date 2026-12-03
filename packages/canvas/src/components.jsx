@@ -1,7 +1,6 @@
 import React from 'react'
 import { useHostTheme } from './context.js'
 import { computeDAGLayout } from './dag.js'
-import { colorPalette } from './tokens.js'
 
 export function mergeStyle(...styles) {
   return Object.assign({}, ...styles.filter(Boolean))
@@ -281,7 +280,7 @@ export function Stat({ label, value, detail, tone = 'neutral', style }) {
 
 export function Swatch({ color = 'blue', size = 10, label, style }) {
   const theme = useHostTheme()
-  const fill = color in colorPalette ? colorPalette[color] : color
+  const fill = theme.categories[color]?.fg ?? color
   return (
     <span style={mergeStyle({ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: theme.text.secondary }, style)}>
       <span style={{ width: size, height: size, borderRadius: 2, background: fill, flex: 'none' }} />
@@ -290,13 +289,14 @@ export function Swatch({ color = 'blue', size = 10, label, style }) {
   )
 }
 
-export function Button({ variant = 'secondary', size = 'md', disabled = false, onClick, style, children }) {
+export function Button({ 'aria-pressed': pressed, variant = 'secondary', size = 'md', disabled = false, onClick, style, children }) {
   const theme = useHostTheme()
   const isPrimary = variant === 'primary'
   const isGhost = variant === 'ghost'
   return (
     <button
       type="button"
+      aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
       style={mergeStyle(
@@ -326,12 +326,13 @@ export function Button({ variant = 'secondary', size = 'md', disabled = false, o
   )
 }
 
-export function IconButton({ label, disabled = false, onClick, style, children }) {
+export function IconButton({ 'aria-pressed': pressed, label, disabled = false, onClick, style, children }) {
   const theme = useHostTheme()
   return (
     <button
       type="button"
       aria-label={label}
+      aria-pressed={pressed}
       title={label}
       disabled={disabled}
       onClick={onClick}
@@ -479,14 +480,14 @@ export function Toggle({ checked = false, onChange, label, disabled = false, sty
           height: 17,
           borderRadius: 999,
           padding: 2,
-          background: checked ? theme.accent.control : theme.fill.primary,
+          background: checked ? theme.accent.control : theme.stroke.primary,
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: checked ? 'flex-end' : 'flex-start',
           transition: 'background 120ms',
         }}
       >
-        <span style={{ width: 13, height: 13, borderRadius: 999, background: theme.text.onAccent }} />
+        <span style={{ width: 13, height: 13, borderRadius: 999, background: checked ? theme.text.onAccent : theme.palette.thumb }} />
       </span>
       {label ? <span>{label}</span> : null}
     </button>

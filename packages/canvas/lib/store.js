@@ -44,13 +44,9 @@ export function normalizeStateEntry(raw) {
     throw new TypeError('canvas state entry must be an object')
   }
   const path = typeof raw.path === 'string' && raw.path.trim() ? raw.path.trim().slice(0, 1024) : undefined
-  const values = {}
-  if (raw.values && typeof raw.values === 'object' && !Array.isArray(raw.values)) {
-    const entries = Object.entries(raw.values).slice(0, MAX_STATE_KEYS)
-    for (const [key, val] of entries) {
-      if (typeof key === 'string' && key.length > 0 && key.length <= 128) values[key] = val
-    }
-  }
+  const values = raw.values && typeof raw.values === 'object' && !Array.isArray(raw.values)
+    ? Object.fromEntries(Object.entries(raw.values).slice(0, MAX_STATE_KEYS).filter(([key]) => key.length > 0 && key.length <= 128))
+    : {}
   const encoded = JSON.stringify(values)
   if (Buffer.byteLength(encoded, 'utf8') > MAX_STATE_JSON_BYTES) {
     throw new TypeError(`canvas state exceeds ${MAX_STATE_JSON_BYTES} bytes`)

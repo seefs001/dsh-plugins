@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { compileFunction } from 'node:vm'
 
 export const ALLOWED_IMPORT = 'dsh/canvas'
 export const ALLOWED_IMPORTS = new Set(['dsh/canvas', 'react', 'lucide-react'])
@@ -177,6 +178,17 @@ function validatePolicy(ts, sourceFile) {
   return errors
 }
 
+const RUNTIME_BINDING_ERRORS = new Set([1192, 1361, 1362, 2304, 2305, 2307, 2448, 2449, 2450, 2451, 2459, 2552, 2613, 2614, 2693, 2724, 18004])
+
+function semanticSeverity(ts, program, diag) {
+  if (!RUNTIME_BINDING_ERRORS.has(diag.code) || !diag.file || diag.start === undefined) return 'warning'
+  const token = ts.getTokenAtPosition(diag.file, diag.start)
+  if (ts.isPartOfTypeNode(token) || ts.findAncestor(token, n => n.isTypeOnly)) return 'warning'
+  const alias = ts.findAncestor(token, n => ts.isImportSpecifier(n) || ts.isImportClause(n))
+  if (alias && !program.getTypeChecker().getEmitResolver(diag.file).isReferencedAliasDeclaration(alias)) return 'warning'
+  return 'error'
+}
+
 function typeCheck(runtime, entrySourceFile) {
   const { ts, libDir, compilerOptions } = runtime
   const sdkSourceFile = getSdkSourceFile(ts)
@@ -206,23 +218,22 @@ function typeCheck(runtime, entrySourceFile) {
   const program = ts.createProgram([VIRTUAL_SDK, VIRTUAL_ENTRY], compilerOptions, host, previousProgram)
   previousProgram = program
 
-  const raw = [
-    ...program.getSyntacticDiagnostics(entrySourceFile),
-    ...program.getSemanticDiagnostics(entrySourceFile),
-  ]
-
-  return raw.map(diag => {
+  const format = (diag, severity) => {
     const loc = diag.file && typeof diag.start === 'number'
       ? positionOf(diag.file, diag.start)
       : { line: 1, column: 1 }
     return {
-      severity: diag.category === ts.DiagnosticCategory.Warning ? 'warning' : 'error',
+      severity,
       line: loc.line,
       column: loc.column,
       code: `TS${diag.code}`,
       message: ts.flattenDiagnosticMessageText(diag.messageText, '\n'),
     }
-  })
+  }
+  return [
+    ...program.getSyntacticDiagnostics(entrySourceFile).map(d => format(d, 'error')),
+    ...program.getSemanticDiagnostics(entrySourceFile).map(d => format(d, semanticSeverity(ts, program, d))),
+  ]
 }
 
 export function compileCanvas(source) {
@@ -274,6 +285,14 @@ export function compileCanvas(source) {
 
   if (transpileErrors.length > 0) {
     return { ok: false, compiled: null, diagnostics: [...diagnostics, ...transpileErrors] }
+  }
+
+  if (diagnostics.length) {
+    try {
+      compileFunction(transpiled.outputText, ['require', 'module', 'exports', 'React'])
+    } catch (error) {
+      return { ok: false, compiled: null, diagnostics: [...diagnostics, { severity: 'error', line: 1, column: 1, code: 'CANVAS_EMIT', message: error.message }] }
+    }
   }
 
   return {

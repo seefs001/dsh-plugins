@@ -387,15 +387,17 @@ export function normalizeAttachment(raw, index = 0) {
   }
 }
 
+function attachmentKey(item) {
+  return item.kind === 'diff' ? `diff:${item.seq ?? ''}:${item.turn ?? ''}` : `${item.kind}:${item.path || item.callId || item.label}`
+}
+
 function dedupeAttachments(list) {
   const out = []
   const seen = new Set()
   for (const raw of list) {
     const item = normalizeAttachment(raw, out.length)
     if (!item) continue
-    const key = item.kind === 'diff'
-      ? `diff:${item.seq ?? ''}:${item.turn ?? ''}`
-      : (item.path ? `${item.kind}:${item.path}` : `${item.kind}:${item.callId ?? item.label}`)
+    const key = attachmentKey(item)
     if (seen.has(key)) continue
     seen.add(key)
     out.push(item)
@@ -476,6 +478,10 @@ function normalizeRevision(raw, fallbackVersion) {
     ? raw.evidence.map((e, i) => normalizeEvidence(e, i)).filter(Boolean).slice(0, MAX_EVIDENCE)
     : []
   const attachments = dedupeAttachments(Array.isArray(raw.attachments) ? raw.attachments : [])
+  const addressedAnnotations = Array.isArray(raw.addressedAnnotations)
+    ? raw.addressedAnnotations.slice(0, MAX_ANNOTATIONS).filter(isRecord)
+      .map(a => ({ id: clampText(a.id, 120), shortId: clampText(a.shortId, 16) })).filter(a => a.id && a.shortId)
+    : []
   const explicitBody = clampBytes(raw.body ?? raw.markdown ?? '', MAX_BODY_BYTES).trim()
   const body = explicitBody || composeMarkdownFromStructured({ summary, sections, evidence })
   const finalSummary = summary.conclusion
@@ -487,6 +493,7 @@ function normalizeRevision(raw, fallbackVersion) {
     author,
     body,
     summary: finalSummary,
+    ...(addressedAnnotations.length ? { addressedAnnotations } : {}),
     sections,
     evidence,
     attachments,
@@ -845,10 +852,11 @@ export function formatFeedbackBlock(memorial, items, options = {}) {
   if (validItems.length > 0) {
     const pct = n => Math.round(Math.min(1, Math.max(0, Number(n) || 0)) * 100)
     lines.push('Annotations:')
+    if (mode === 'revise') lines.push('When submitting the revision, include addressedAnnotationIds for only the annotations you addressed. Use the annotation IDs listed below.')
     for (const item of validItems) {
       const intentTag = INTENT_LABELS[item.intent] ?? item.intent
       const shapeTag = item.shape ? ` · ${SHAPE_LABELS[item.shape.kind] ?? item.shape.kind}` : ''
-      lines.push(`- [${item.shortId}][v${item.observedVersion}][${intentTag}${shapeTag}] Target: ${item.targetLabel}`)
+      lines.push(`- [${item.shortId}][v${item.observedVersion}][${intentTag}${shapeTag}] Target: ${item.targetLabel} (annotation ID: ${item.id})`)
       if (item.quote) lines.push(`  Anchored excerpt: ${item.quote}`)
       if (item.imageAnchor) {
         const ia = item.imageAnchor
@@ -980,7 +988,7 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
     const id = makeId('mem')
     const title = clampText(rawOp.title, MAX_TITLE_CHARS) || (sessionTitle ? `${sessionTitle} · Board` : 'Free Canvas Board')
     const baseBoard = isRecord(rawOp.board)
-      ? normalizeBoard(rawOp.board, title)
+      ? normalizeBoard({ ...rawOp.board, updatedAt: now }, title, true)
       : (Array.isArray(rawOp.nodes)
           ? applyBoardPatch(createEmptyBoard(title), { title, add: rawOp.nodes })
           : createEmptyBoard(title))
@@ -1065,8 +1073,12 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
       || 'Memorial'
     const cleanBodyInput = bodyInput ? stripLeadingH1(bodyInput, resolvedTitle) : ''
 
+    const requestedIds = new Set(Array.isArray(rawOp.addressedAnnotationIds) ? rawOp.addressedAnnotationIds : [])
+    const addressedAnnotations = (existing?.annotations ?? []).filter(a => requestedIds.has(a.id))
+    if (addressedAnnotations.length !== requestedIds.size) throw new OpError('Unknown annotation ID for this memorial')
     const revision = normalizeRevision({
       version: nextVersion,
+      addressedAnnotations,
       capturedAt: now,
       author: rawOp.author ?? opCtx.author ?? 'agent',
       body: cleanBodyInput,
@@ -1230,12 +1242,16 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
   }
 
   if (action === 'update_board') {
-    const nextBoard = normalizeBoard(rawOp.board, target.title)
+    if (rawOp.expectedBoardUpdatedAt !== undefined && rawOp.expectedBoardUpdatedAt !== (target.board?.updatedAt ?? 0)) {
+      throw new OpError('Board changed since this edit', 'board_conflict', 409, { board: target.board })
+    }
+    const updatedAt = Math.max(now, (target.board?.updatedAt ?? 0) + 1)
+    const nextBoard = isRecord(rawOp.board) && normalizeBoard({ ...rawOp.board, updatedAt }, target.title, true)
     if (!nextBoard) throw new OpError('Valid board payload is required')
     const nextBoardPath = target.boardPath || (target.workspacePath ? resolveBoardFilePath(target.workspacePath, target.id, target.title) : '')
     const updated = {
       ...target,
-      board: { ...nextBoard, updatedAt: now },
+      board: nextBoard,
       ...(nextBoardPath ? { boardPath: nextBoardPath } : {}),
       updatedAt: now,
     }
@@ -1245,12 +1261,12 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
   if (action === 'patch_board') {
     const baseBoard = target.board ?? seedBoardFromMemorial(target)
     const patch = isRecord(rawOp.patch) ? rawOp.patch : rawOp
-    const nextBoard = applyBoardPatch(baseBoard, patch)
+    const nextBoard = applyBoardPatch(baseBoard, patch, Math.max(now, (target.board?.updatedAt ?? 0) + 1))
     const nextBoardPath = target.boardPath || (target.workspacePath ? resolveBoardFilePath(target.workspacePath, target.id, target.title) : '')
     const updated = {
       ...target,
       kind: rawOp.switchToBoard === true ? 'board' : target.kind,
-      board: { ...nextBoard, updatedAt: now },
+      board: nextBoard,
       ...(nextBoardPath ? { boardPath: nextBoardPath } : {}),
       updatedAt: now,
     }
@@ -1425,10 +1441,10 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
     if (!att) throw new OpError('Valid attachment is required')
     const revisions = target.revisions.slice()
     const last = revisions[revisions.length - 1]
-    revisions[revisions.length - 1] = {
-      ...last,
-      attachments: dedupeAttachments([...last.attachments, att]),
-    }
+    const existing = last.attachments.find(item => attachmentKey(item) === attachmentKey(att))
+    if (existing) return { state, result: { memorial: target, attachment: existing } }
+    if (last.attachments.length >= MAX_ATTACHMENTS) throw new OpError(`Attachment limit reached (${MAX_ATTACHMENTS})`, 'attachment_limit', 409)
+    revisions[revisions.length - 1] = { ...last, attachments: [...last.attachments, att] }
     const updated = { ...target, revisions, updatedAt: now }
     return { state: replaceMemorial(updated), result: { memorial: updated, attachment: att } }
   }

@@ -165,6 +165,7 @@ export function apply(ctx) {
   let closed = false
   let tail = Promise.resolve()
   let dataTick = 0
+  let cursor = Date.now()
 
   const sessionMap = new Map()
   const stateMap = new Map()
@@ -204,20 +205,22 @@ export function apply(ctx) {
 
   const isEnabled = sessionId => Boolean(sessionMap.get(sessionId)?.enabled)
 
-  function broadcastDataTick() {
+  function broadcast(event, payload, matches) {
     if (closed) return
-    const payload = `event: data\ndata: ${JSON.stringify({ dataTick })}\n\n`
+    const message = `event: ${event}\ndata: ${JSON.stringify({ ...payload, cursor: ++cursor })}\n\n`
     for (const stream of streams) {
       if (stream.res.destroyed || stream.res.writableEnded) {
         streams.delete(stream)
         continue
       }
-      try {
-        stream.res.write(payload)
-      } catch {
-        streams.delete(stream)
+      if (!matches || matches(stream)) {
+        try { stream.res.write(message) } catch { streams.delete(stream) }
       }
     }
+  }
+
+  function broadcastDataTick() {
+    broadcast('data', { dataTick })
   }
 
   function registerWatchedDir(dir) {
@@ -284,7 +287,7 @@ export function apply(ctx) {
     if (Buffer.byteLength(JSON.stringify(values), 'utf8') > MAX_STATE_JSON_BYTES) {
       throw new OpError(`Canvas state exceeds ${MAX_STATE_JSON_BYTES} bytes`)
     }
-    const next = { path: filePath, values, updatedAt: Date.now() }
+    const next = { path: filePath, values, updatedAt: Math.max(Date.now(), (stateMap.get(filePath)?.updatedAt ?? 0) + 1) }
     await domain.table('states').put(storageKeyOf(filePath), next)
     stateMap.set(filePath, next)
     await pruneMapTable(stateMap, domain.table('states'), MAX_STATES)
@@ -307,8 +310,8 @@ export function apply(ctx) {
 
   const MAX_COMPILE_CACHE = 64
 
-  function compileCached(filePath, source, kind) {
-    const cacheKey = `${filePath}::${kind}`
+  function compileCached(filePath, source, kind, slot = kind) {
+    const cacheKey = `${filePath}::${slot}`
     const cached = compileCache.get(cacheKey)
     if (cached && cached.source === source) {
       compileCache.delete(cacheKey)
@@ -363,7 +366,7 @@ export function apply(ctx) {
     }
   }
 
-  async function buildCanvasRecord(cwd, filePath, reason) {
+  async function buildCanvasRecord(cwd, filePath, reason, detail = false) {
     const file = await readCanvasFile(cwd, filePath)
     const kind = file.kind ?? getArtifactKind(file.path)
     const compiled = compileCached(file.path, file.source, kind)
@@ -371,22 +374,32 @@ export function apply(ctx) {
     const revEntry = await recordRevision(file.path, file.source, reason ?? 'Disk sync', errorCount)
     const state = stateMap.get(file.path)?.values ?? {}
     const revisions = cachedRevisionSummaries(file.path, revEntry.entries)
+    const revision = revEntry.entries.at(-1)?.revision ?? 1
+    let preview = compiled.compiled
+    let previewRevision = revision
+    if (detail && !compiled.ok) {
+      const lastGood = revEntry.entries.findLast(r => r.revision < revision && r.errorCount === 0)
+      if (lastGood) {
+        preview = compileCached(file.path, lastGood.source, kind, kind + ':preview').compiled
+        previewRevision = lastGood.revision
+      }
+    }
     return {
       path: file.path,
       relativePath: file.relativePath,
       name: file.name,
       kind,
       title: file.title,
-      source: file.source,
-      compiled: compiled.compiled,
+      ...(detail ? { source: file.source, compiled: preview, previewRevision } : {}),
       ok: compiled.ok,
       diagnostics: compiled.diagnostics,
       errorCount,
       mtimeMs: file.mtimeMs,
       size: file.size,
       state,
-      revision: revEntry.entries[revEntry.entries.length - 1]?.revision ?? 1,
-      revisions,
+      stateVersion: stateMap.get(file.path)?.updatedAt ?? 0,
+      revision,
+      revisions: detail ? revisions : revisions.map(({ diff, ...r }) => ({ ...r, diff: { added: diff.added, removed: diff.removed } })),
     }
   }
 
@@ -396,7 +409,7 @@ export function apply(ctx) {
     if (!entry) {
       entry = {
         watcher: createWorkspaceWatcher(cwd, () => {
-          broadcastForCwd(cwd).catch(() => {})
+          broadcastForCwd(cwd)
         }),
       }
       watchers.set(cwd, entry)
@@ -406,6 +419,7 @@ export function apply(ctx) {
 
   async function snapshotForSession(sessionId, fallbackCwd = '') {
     await ready
+    const snapshotCursor = cursor
     const entry = sessionMap.get(sessionId) ?? { enabled: false, cwd: '', activePath: '', updatedAt: 0 }
     const cwd = resolveSessionCwd(sessionId, fallbackCwd)
     const files = cwd ? await discoverCanvasFiles(cwd) : []
@@ -430,49 +444,16 @@ export function apply(ctx) {
       activePath,
       canvases,
       dataTick,
+      cursor: snapshotCursor,
     }
   }
 
-  async function broadcastSession(sessionId, precomputed = null) {
-    const byCwd = new Map()
-    if (precomputed) byCwd.set(precomputed.cwd ?? '', precomputed)
-    for (const stream of streams) {
-      if (stream.sessionId !== sessionId) continue
-      if (stream.res.destroyed || stream.res.writableEnded) {
-        streams.delete(stream)
-        continue
-      }
-      try {
-        const targetCwd = resolveSessionCwd(stream.sessionId, stream.cwd)
-        let snap = byCwd.get(targetCwd)
-        if (!snap) {
-          snap = await snapshotForSession(stream.sessionId, stream.cwd)
-          byCwd.set(targetCwd, snap)
-        }
-        if (stream.res.destroyed || stream.res.writableEnded) {
-          streams.delete(stream)
-          continue
-        }
-        stream.res.write(`data: ${JSON.stringify(snap)}\n\n`)
-      } catch {
-        streams.delete(stream)
-      }
-    }
+  function broadcastSession(sessionId) {
+    broadcast('invalidate', {}, stream => stream.sessionId === sessionId)
   }
 
-  async function broadcastForCwd(cwd, precomputedSessionId = '', precomputedSnap = null) {
-    const seen = new Set()
-    if (precomputedSessionId) {
-      seen.add(precomputedSessionId)
-      await broadcastSession(precomputedSessionId, precomputedSnap)
-    }
-    for (const stream of streams) {
-      if (seen.has(stream.sessionId)) continue
-      const streamCwd = resolveSessionCwd(stream.sessionId, stream.cwd)
-      if (streamCwd !== cwd) continue
-      seen.add(stream.sessionId)
-      await broadcastSession(stream.sessionId)
-    }
+  function broadcastForCwd(cwd) {
+    broadcast('invalidate', {}, stream => resolveSessionCwd(stream.sessionId, stream.cwd) === cwd)
   }
 
   async function retargetSessions(fromPath, toPath) {
@@ -641,7 +622,7 @@ export function apply(ctx) {
           clearCompileCache(saved.path)
           const record = await buildCanvasRecord(cwd, saved.path, args.reason ?? 'Agent update')
           await saveSessionEntry(targetSid, { cwd, activePath: saved.path })
-          await broadcastSession(targetSid)
+          broadcastSession(targetSid)
           return {
             ok: record.ok,
             path: record.path,
@@ -882,6 +863,13 @@ export function apply(ctx) {
     const sessionId = op.sessionId
     if (!isSessionId(sessionId)) throw new OpError('sessionId is required')
 
+    if (op.action === 'detail') {
+      await ready
+      const cwd = resolveSessionCwd(sessionId, op.cwd)
+      if (!cwd || !op.path) throw new OpError('Canvas path and workspace are required.')
+      return asOpError(() => buildCanvasRecord(cwd, resolveCanvasPath(cwd, op.path), undefined, true))
+    }
+
     if (op.action === 'queryData') {
       await ready
       const cwd = resolveSessionCwd(sessionId, op.cwd)
@@ -946,7 +934,7 @@ export function apply(ctx) {
           injectCanvasNotice(sessionId, text, text)
         }
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastSession(sessionId, snap)
+        broadcastSession(sessionId)
         return snap
       }
 
@@ -954,7 +942,7 @@ export function apply(ctx) {
         const nextPath = typeof op.path === 'string' ? op.path : ''
         await saveSessionEntry(sessionId, { activePath: nextPath, ...(cwd ? { cwd } : {}) })
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastSession(sessionId, snap)
+        broadcastSession(sessionId)
         return snap
       }
 
@@ -968,7 +956,7 @@ export function apply(ctx) {
         dataTick += 1
         broadcastDataTick()
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastSession(sessionId, snap)
+        broadcastSession(sessionId)
         return snap
       }
 
@@ -999,7 +987,7 @@ export function apply(ctx) {
         const record = await buildCanvasRecord(cwd, saved.path, 'Created')
         await saveSessionEntry(sessionId, { cwd, activePath: saved.path })
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastForCwd(cwd, sessionId, snap)
+        broadcastForCwd(cwd)
         return { ...snap, created: record.path }
       }
 
@@ -1018,7 +1006,7 @@ export function apply(ctx) {
           `The user edited canvas "${rel}" directly in the Canvas panel (revision ${record.revision}, compile errors: ${record.errorCount}). Read it before making further edits.`,
         )
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastSession(sessionId, snap)
+        broadcastSession(sessionId)
         return snap
       }
 
@@ -1036,7 +1024,7 @@ export function apply(ctx) {
         const summary = `User restored canvas ${rel} to revision ${revNum}`
         injectCanvasNotice(sessionId, summary, `The user restored canvas "${rel}" to revision ${revNum}.`)
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastSession(sessionId, snap)
+        broadcastSession(sessionId)
         return snap
       }
 
@@ -1068,7 +1056,7 @@ export function apply(ctx) {
           deleted.push(full)
         }
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastForCwd(cwd, sessionId, snap)
+        broadcastForCwd(cwd)
         return { ...snap, deleted }
       }
 
@@ -1097,7 +1085,7 @@ export function apply(ctx) {
         if (restored.length === 0) throw new OpError('No valid canvas items to restore.')
         await saveSessionEntry(sessionId, { cwd, activePath: restored[0] })
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastForCwd(cwd, sessionId, snap)
+        broadcastForCwd(cwd)
         return { ...snap, restored }
       }
 
@@ -1118,7 +1106,7 @@ export function apply(ctx) {
           await buildCanvasRecord(cwd, newPath, 'Renamed')
         }
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastForCwd(cwd, sessionId, snap)
+        broadcastForCwd(cwd)
         return { ...snap, renamed: { from: oldPath, to: newPath } }
       }
 
@@ -1135,41 +1123,28 @@ export function apply(ctx) {
         await buildCanvasRecord(cwd, saved.path, `Duplicated from ${file.name}`)
         await saveSessionEntry(sessionId, { cwd, activePath: saved.path })
         const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastForCwd(cwd, sessionId, snap)
+        broadcastForCwd(cwd)
         return { ...snap, duplicated: saved.path }
       }
 
-      if (op.action === 'setState') {
+      if (op.action === 'setState' || op.action === 'resetState') {
         if (!cwd) throw new OpError('Session workspace directory (cwd) is unavailable.')
         const full = resolveCanvasPath(cwd, op.path)
-        if (typeof op.key !== 'string' || !op.key || op.key.length > 128) throw new OpError('Invalid state key')
-        const prev = stateMap.get(full)?.values ?? {}
-        const nextValues = { ...prev, [op.key]: op.value }
-        await saveStateEntry(full, nextValues)
-        const rel = relativeDisplayPath(cwd, full)
-        const preview = compactStatePreview(nextValues)
-        const summary = `User updated canvas state ${rel} (${op.key})`
-        injectCanvasNotice(
-          sessionId,
-          summary,
-          `The user updated interactive state "${op.key}" in canvas "${rel}". Current state: ${preview || '{}'}`,
-        )
-        await broadcastSession(sessionId)
-        return { path: full, values: nextValues }
-      }
-
-      if (op.action === 'resetState') {
-        if (!cwd) throw new OpError('Session workspace directory (cwd) is unavailable.')
-        const full = resolveCanvasPath(cwd, op.path)
-        const domain = await ready
-        await domain.table('states').delete(storageKeyOf(full))
-        stateMap.delete(full)
-        const rel = relativeDisplayPath(cwd, full)
-        const summary = `User reset canvas state for ${rel}`
-        injectCanvasNotice(sessionId, summary, `The user reset interactive state for canvas "${rel}".`)
-        const snap = await snapshotForSession(sessionId, cwd)
-        await broadcastSession(sessionId, snap)
-        return snap
+        if (!await canvasFileExists(cwd, full)) throw new OpError('Canvas no longer exists.')
+        const reset = op.action === 'resetState'
+        const changes = reset ? {} : op.changes ?? (typeof op.key === 'string' ? { [op.key]: op.value } : null)
+        if (!changes || typeof changes !== 'object' || Array.isArray(changes) || Object.keys(changes).some(key => !key || key.length > 128)) {
+          throw new OpError('Invalid canvas state changes')
+        }
+        const values = reset ? {} : { ...stateMap.get(full)?.values, ...changes }
+        const stored = await saveStateEntry(full, values)
+        const patch = { path: full, changes, reset, stateVersion: stored.updatedAt }
+        broadcast('state', patch, stream => resolveSessionCwd(stream.sessionId, stream.cwd) === cwd)
+        if (reset) {
+          const rel = relativeDisplayPath(cwd, full)
+          injectCanvasNotice(sessionId, `User reset canvas state for ${rel}`, `The user reset interactive state for canvas "${rel}".`)
+        }
+        return op.key !== undefined ? { ...patch, values } : patch
       }
 
       throw new OpError(`Unknown action: ${String(op.action)}`)
@@ -1263,14 +1238,7 @@ export function apply(ctx) {
       }
       res.once('close', drop)
       streams.add(stream)
-      try {
-        const initial = await snapshotForSession(sessionId, cwd)
-        if (streamClosed || closed || res.destroyed || res.writableEnded) {
-          drop()
-          return
-        }
-        res.write(`retry: 3000\ndata: ${JSON.stringify(initial)}\n\n`)
-      } catch {}
+      res.write(`retry: 3000\nevent: sync\ndata: ${JSON.stringify({ cursor, activePath: sessionMap.get(sessionId)?.activePath ?? '' })}\n\n`)
       if (streamClosed || closed || res.destroyed || res.writableEnded) {
         drop()
         return

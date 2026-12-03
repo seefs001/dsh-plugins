@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, unlink } from 'node:fs/promises'
 import {
   collectSessionArtifacts,
   deleteMemorialFiles,
   readArtifactPreview,
+  readMemorialSession,
   resolveMemorialAssetFile,
   saveUploadedAsset,
 } from './artifacts.js'
 import {
   BOARD_COLORS,
   BOARD_NODE_TYPES,
+  BoardCapacityError,
   formatBoardFeedback,
   syncBoardToDisk,
 } from './board.js'
@@ -164,7 +166,7 @@ async function readJsonObject(req, res, maxBytes = MAX_BODY_BYTES) {
 }
 
 function sendOpError(res, error, fallbackCode = 'internal_error') {
-  if (error instanceof OpError) {
+  if (error instanceof OpError || error instanceof BoardCapacityError) {
     sendJson(res, error.status ?? 400, {
       ok: false,
       code: error.code,
@@ -264,6 +266,10 @@ export function apply(ctx) {
       const current = normalizeState(domain.global.get())
       const next = fn(current)
       if (next.state !== current) await domain.global.set(next.state)
+      const item = next.result?.memorial
+      if (item?.board && item.workspacePath && item.boardPath && item.board.updatedAt !== findMemorial(current, item.id)?.board?.updatedAt) {
+        await syncBoardToDisk(item.workspacePath, item.boardPath, item.board).catch(() => {})
+      }
       return next
     })
     tail = task.catch(() => {})
@@ -468,22 +474,12 @@ export function apply(ctx) {
         const opCtx = { author: 'user' }
         if (body.action === 'create_board' && typeof body.sessionId === 'string' && validSessionId(body.sessionId.trim())) {
           const sid = body.sessionId.trim()
-          try {
-            const sessionData = await ctx.get?.('sessionQuery')?.readSession?.(sid)
-            if (typeof sessionData?.header?.cwd === 'string' && sessionData.header.cwd.trim()) {
-              opCtx.cwd = sessionData.header.cwd.trim()
-            }
-            if (typeof sessionData?.header?.title === 'string' && sessionData.header.title.trim()) {
-              opCtx.sessionTitle = sessionData.header.title.trim()
-            }
-          } catch {}
+          const { cwd, sessionTitle } = await readMemorialSession(ctx, sid)
+          Object.assign(opCtx, { cwd, sessionTitle })
         }
         const { state, result } = await runOp(body, opCtx)
         if (deleteFileCtx && result?.deleted) {
           result.fileCleanup = await deleteMemorialFiles(deleteFileCtx.cwd, body.deleteFilePaths, deleteFileCtx.allowedPaths)
-        }
-        if (result?.memorial?.board && result.memorial.workspacePath && result.memorial.boardPath) {
-          await syncBoardToDisk(result.memorial.workspacePath, result.memorial.boardPath, result.memorial.board).catch(() => {})
         }
         const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, body.sessionId ? [body.sessionId] : []))
         sendJson(res, 200, { ok: true, rev: state.rev, result, state, runtime: runtimeSnap })
@@ -671,16 +667,7 @@ export function apply(ctx) {
         const currentState = await readState()
         const memorial = findMemorial(currentState, body.memorialId)
         if (!memorial) return sendJson(res, 404, { ok: false, code: 'not_found', message: 'Memorial not found' })
-        let cwd = typeof memorial.workspacePath === 'string' ? memorial.workspacePath.trim() : ''
-        if (!cwd && memorial.sessionId) {
-          const sq = ctx.get?.('sessionQuery')
-          if (typeof sq?.readSession === 'function') {
-            try {
-              const rec = await sq.readSession(memorial.sessionId)
-              if (typeof rec?.header?.cwd === 'string' && rec.header.cwd.trim()) cwd = rec.header.cwd.trim()
-            } catch {}
-          }
-        }
+        const cwd = memorial.workspacePath || (memorial.sessionId ? (await readMemorialSession(ctx, memorial.sessionId)).cwd : '')
         if (!cwd) {
           return sendJson(res, 400, { ok: false, code: 'missing_workspace', message: 'Workspace path is required to store uploaded assets' })
         }
@@ -692,11 +679,25 @@ export function apply(ctx) {
         if (saved.error) {
           return sendJson(res, saved.status ?? 400, { ok: false, code: 'upload_failed', message: saved.error })
         }
-        const { state, result } = await runOp({
-          action: 'add_attachment',
-          memorialId: memorial.id,
-          attachment: { kind: saved.kind, label: saved.label, path: saved.path },
-        }, { author: 'user' })
+        const attach = body.attach !== false
+        if (!attach && memorial.workspacePath) return sendJson(res, 200, { ok: true, asset: saved })
+        const { state, result } = await mutate(current => {
+          const target = findMemorial(current, memorial.id)
+          if (!target) throw new OpError('Memorial not found', 'not_found', 404)
+          const withWorkspace = target.workspacePath ? current : {
+            ...current,
+            rev: current.rev + 1,
+            memorials: current.memorials.map(m => m === target ? { ...m, workspacePath: cwd } : m),
+          }
+          if (!attach) return { state: withWorkspace, result: {} }
+          return applyOp(withWorkspace, {
+            action: 'add_attachment', memorialId: memorial.id,
+            attachment: { kind: saved.kind, label: saved.label, path: saved.path },
+          }, { author: 'user' })
+        }).catch(async error => {
+          await unlink(saved.path).catch(() => {})
+          throw error
+        })
         const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, memorial.sessionId ? [memorial.sessionId] : []))
         sendJson(res, 200, {
           ok: true,
@@ -1090,6 +1091,7 @@ export function apply(ctx) {
             },
           },
           reviewStatus: { type: 'string', enum: REVIEW_STATUSES },
+          addressedAnnotationIds: { type: 'array', items: { type: 'string' }, description: 'IDs from this memorial’s feedback that this revision addresses. Omit for unrelated updates.' },
           keepPreviousAttachments: { type: 'boolean', description: 'Keep attachments from previous revision (default true).' },
         },
         additionalProperties: false,
@@ -1266,9 +1268,6 @@ export function apply(ctx) {
             title: args.title,
             nodes: args.nodes,
           }, { author: 'agent', sessionId, cwd, sessionTitle })
-          if (result.memorial.workspacePath && result.memorial.boardPath && result.memorial.board) {
-            await syncBoardToDisk(result.memorial.workspacePath, result.memorial.boardPath, result.memorial.board).catch(() => {})
-          }
           return {
             ok: true,
             rev: state.rev,
@@ -1293,9 +1292,6 @@ export function apply(ctx) {
               },
             }
         const { state, result } = await runOp(op, { author: 'agent', sessionId, cwd, sessionTitle })
-        if (result.memorial.workspacePath && result.memorial.boardPath && result.memorial.board) {
-          await syncBoardToDisk(result.memorial.workspacePath, result.memorial.boardPath, result.memorial.board).catch(() => {})
-        }
         return {
           ok: true,
           rev: state.rev,

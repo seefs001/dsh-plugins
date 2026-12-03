@@ -19,6 +19,20 @@ window.__ModuleLoader__.load({
     const STROKE_WIDTHS = [2, 3.5, 6]
     const FONT_SIZES = [14, 18, 24, 32]
     const MAX_HISTORY = 50
+    const MAX_BOARD_NODES = 240
+    const MAX_BOARD_BYTES = 384 * 1024
+    const nodeSizes = new WeakMap()
+    const encoder = new TextEncoder()
+    const jsonBytes = value => encoder.encode(JSON.stringify(value)).byteLength
+    const boardFits = board => {
+      if (board.nodes.length > MAX_BOARD_NODES) return false
+      let size = jsonBytes({ ...board, nodes: [] }) + Math.max(0, board.nodes.length - 1)
+      for (const node of board.nodes) {
+        if (!nodeSizes.has(node)) nodeSizes.set(node, jsonBytes(node))
+        size += nodeSizes.get(node)
+      }
+      return size <= MAX_BOARD_BYTES
+    }
     const MIN_ZOOM = 0.15
     const MAX_ZOOM = 4
 
@@ -101,15 +115,21 @@ window.__ModuleLoader__.load({
       deleteSel: 'Delete',
       dashed: 'Dashed',
       curved: 'Curved',
-      openCanvas: 'Open file',
+      openCanvas: 'Open file', openConversation: 'Open conversation', frameTitle: 'Frame title', boardTools: 'Board tools',
+      vermilion: 'Vermilion', amber: 'Amber', blue: 'Blue', emerald: 'Emerald', violet: 'Violet', slate: 'Slate',
+      thin: 'Thin stroke', medium: 'Medium stroke', thick: 'Thick stroke', fontSize: 'Font size: {n}', closeImage: 'Close image',
       dropImagesHint: 'Drop images onto canvas',
       uploading: 'Uploading…',
+      fileTooLarge: '“{name}” exceeds the 10 MiB upload limit.',
       exportedToast: 'Board PNG exported',
       sentToast: 'Sent board snapshot to conversation',
       needContent: 'Add an image, note, or drawing before sending',
       boardPathTip: 'Synced to {path}',
       saving: 'Saving…',
       saved: 'Synced',
+      unsaved: 'Not synced',
+      boardLimit: 'Board limit: 240 items or 384 KiB. Remove items or shorten text to continue.',
+      remoteConflict: 'The board changed elsewhere. Conflicting edits were not applied.',
       done: 'Done',
       addLabel: 'Label',
     }
@@ -144,7 +164,7 @@ window.__ModuleLoader__.load({
       sendSelection: '已选 {n} 项',
       sendBoard: '整块画布',
       sendRevise: '发给 Agent',
-      sendAsk: '仅追问',
+      sendAsk: '仅提问',
       promptPh: '补充修改要求，回车直接带图发回…',
       frameSend: '发给 Agent',
       frameDefault: '画板 {n}',
@@ -165,15 +185,21 @@ window.__ModuleLoader__.load({
       deleteSel: '删除',
       dashed: '虚线',
       curved: '曲线',
-      openCanvas: '打开文件',
+      openCanvas: '打开文件', openConversation: '打开会话', frameTitle: '画板标题', boardTools: '画板工具',
+      vermilion: '朱红色', amber: '琥珀色', blue: '蓝色', emerald: '翠绿色', violet: '紫色', slate: '灰蓝色',
+      thin: '细线', medium: '中等线宽', thick: '粗线', fontSize: '字号：{n}', closeImage: '关闭图片',
       dropImagesHint: '松开即可将图片放到此处',
       uploading: '上传中…',
+      fileTooLarge: '“{name}”超过 10 MiB 上传限制。',
       exportedToast: '已导出高清 PNG',
       sentToast: '已将画布截图与结构化坐标发回对话',
       needContent: '请先在画布添加图片、标注或补充说明',
       boardPathTip: '已同步至 {path}',
       saving: '同步中…',
       saved: '已同步',
+      unsaved: '未同步',
+      boardLimit: '画布最多容纳 240 项、384 KiB。请删除部分项目或缩短文字。',
+      remoteConflict: '画布已在其他位置修改。有冲突的更改未应用。',
       done: '完成',
       addLabel: '文字',
     }
@@ -242,11 +268,13 @@ window.__ModuleLoader__.load({
     }
 
     function resolveConnectorPts(conn, nodeById) {
+      return connectorEndpoints(conn, nodeById.get(conn.fromBinding?.nodeId), nodeById.get(conn.toBinding?.nodeId))
+    }
+
+    function connectorEndpoints(conn, fromNode, toNode) {
       const rawPts = Array.isArray(conn.points) && conn.points.length >= 2
         ? conn.points
         : [[conn.x, conn.y], [conn.x + conn.w, conn.y + conn.h]]
-      const fromNode = conn.fromBinding?.nodeId ? nodeById.get(conn.fromBinding.nodeId) : null
-      const toNode = conn.toBinding?.nodeId ? nodeById.get(conn.toBinding.nodeId) : null
       const targetForFrom = toNode ? [toNode.x + toNode.w / 2, toNode.y + toNode.h / 2] : rawPts[1]
       const p0 = fromNode ? resolveAnchorPoint(fromNode, conn.fromBinding.anchor, targetForFrom) : rawPts[0]
       const p1 = toNode ? resolveAnchorPoint(toNode, conn.toBinding.anchor, p0) : rawPts[1]
@@ -711,8 +739,241 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function rebaseBoard(base, draft, remote) {
+      const before = new Map(base.nodes.map(n => [n.id, n]))
+      const after = new Map(draft.nodes.map(n => [n.id, n]))
+      const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b)
+      let conflict = false
+      const nodes = remote.nodes.flatMap(node => {
+        const old = before.get(node.id)
+        const next = after.get(node.id)
+        after.delete(node.id)
+        if (same(next, old)) return [node]
+        if (same(old, node)) return next ? [next] : []
+        if (!old || !next) {
+          if (!next || Object.keys(next).some(k => k in node && !same(next[k], node[k]))) conflict = true
+          return [node]
+        }
+        const merged = { ...node }
+        for (const field of new Set([...Object.keys(old), ...Object.keys(next)])) {
+          if (same(old[field], next[field]) || same(node[field], next[field])) continue
+          if (!same(old[field], node[field])) { conflict = true; continue }
+          if (field in next) merged[field] = next[field]
+          else delete merged[field]
+        }
+        return [merged]
+      })
+      for (const [id, node] of after) {
+        if (!before.has(id)) nodes.push(node)
+        else if (!same(before.get(id), node)) conflict = true
+      }
+      return { board: { ...remote, viewport: draft.viewport, nodes }, conflict }
+    }
+
+    function createBoardWriter(id, initial, store, release) {
+      const key = `dsh.memorial.board-draft.${id}`
+      const listeners = new Set()
+      let base = initial
+      let draft = null
+      let journal = null
+      let timer = null
+      let running = null
+      let newest = null
+      let sent = null
+      let durable = false
+      let status = 'idle'
+      let leaving = false
+      let conflict = false
+      try {
+        journal = localStorage.getItem(key)
+        const copy = journal && JSON.parse(journal)
+        if (Array.isArray(copy?.draft?.nodes) && Array.isArray(copy?.base?.nodes)) {
+          base = copy.base
+          draft = copy.draft
+          if (Array.isArray(copy.sent?.nodes) && initial.updatedAt > base.updatedAt) {
+            const first = rebaseBoard(base, copy.sent, initial)
+            const last = rebaseBoard(copy.sent, draft, first.board)
+            base = initial
+            draft = last.board
+            conflict = last.conflict
+          }
+        }
+      } catch {}
+      const notify = (kind, error) => { for (const fn of listeners) fn(kind, error) }
+      const checkpoint = () => {
+        try {
+          if (draft) {
+            const data = JSON.stringify({ base, draft, ...(sent && sent !== draft ? { sent } : {}) })
+            localStorage.setItem(key, data)
+            journal = data
+            durable = true
+          } else if (journal) {
+            if (localStorage.getItem(key) === journal) localStorage.removeItem(key)
+            journal = null
+          }
+        } catch {}
+      }
+      const adopt = remote => {
+        if (!remote || remote.updatedAt <= base.updatedAt) return
+        if (draft) {
+          const merged = rebaseBoard(base, draft, remote)
+          conflict ||= merged.conflict
+          draft = JSON.stringify(merged.board.nodes) === JSON.stringify(remote.nodes) ? null : merged.board
+        }
+        base = remote
+        durable = false
+        status = draft ? 'saving' : 'saved'
+        notify('remote')
+        if (conflict && listeners.size) { notify('conflict'); conflict = false }
+      }
+      adopt(initial)
+      const writer = {
+        get board() { return draft || base },
+        get status() { return status },
+        subscribe(fn) {
+          listeners.add(fn)
+          leaving = false
+          if (conflict) { fn('conflict'); conflict = false }
+          if (draft) void writer.flush()
+          else if (journal) checkpoint()
+          return () => { listeners.delete(fn) }
+        },
+        receive(remote) {
+          if (running) {
+            if (!newest || remote?.updatedAt > newest.updatedAt) newest = remote
+          } else adopt(remote)
+        },
+        edit(board, owner) {
+          draft = board
+          leaving = false
+          durable = false
+          status = 'saving'
+          notify('edit', owner)
+          clearTimeout(timer)
+          timer = setTimeout(() => { void writer.flush() }, 450)
+        },
+        leave() {
+          leaving = true
+          checkpoint()
+          return writer.flush()
+        },
+        flush() {
+          clearTimeout(timer)
+          timer = null
+          if (running) return running
+          if (!draft) {
+            if (!listeners.size) release(writer)
+            return Promise.resolve(true)
+          }
+          const drain = async () => {
+            status = 'saving'
+            notify('saving')
+            while (draft) {
+              const sending = draft
+              sent = sending
+              try {
+                const res = await store.operate({ action: 'update_board', memorialId: id, expectedBoardUpdatedAt: base.updatedAt, board: sending }, { keepalive: leaving })
+                const server = res.result.memorial.board
+                const byId = new Map(sending.nodes.map(n => [n.id, n]))
+                base = { ...server, nodes: server.nodes.map(n => {
+                  const known = byId.get(n.id)
+                  return known && JSON.stringify(known) === JSON.stringify(n) ? known : n
+                }) }
+                draft = draft === sending ? null : rebaseBoard(sending, draft, base).board
+                sent = null
+                if (journal) checkpoint()
+              } catch (err) {
+                if (err?.code === 'board_conflict' && err.board?.updatedAt > base.updatedAt) {
+                  adopt(err.board)
+                } else {
+                  status = 'error'
+                  checkpoint()
+                  notify('error', err)
+                  return false
+                }
+              }
+              if (newest) { adopt(newest); newest = null }
+              if (conflict && listeners.size) { notify('conflict'); conflict = false }
+            }
+            status = 'saved'
+            checkpoint()
+            notify('saved')
+            return true
+          }
+          running = drain().finally(() => {
+            sent = null
+            running = null
+            if (!listeners.size && (!draft || durable)) release(writer)
+          })
+          return running
+        },
+      }
+      return writer
+    }
+
+    function fitTextArea(el) {
+      if (!el) return 0
+      el.style.height = 'auto'
+      const height = el.scrollHeight
+      el.style.height = height + 'px'
+      return Math.max(32, height + 8)
+    }
+
+    const mountTextArea = el => { fitTextArea(el) }
+
+    function zoomAround(vp, factor, x, y) {
+      const zoom = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, vp.zoom * factor)) * 1000) / 1000
+      return { x: round2(x - (x - vp.x) * zoom / vp.zoom), y: round2(y - (y - vp.y) * zoom / vp.zoom), zoom }
+    }
+
+    function trackPointer(active, event, onMove, onEnd, everyMove = false) {
+      active.current?.()
+      const { pointerId } = event
+      let frame = 0
+      let latest = null
+      const flush = () => {
+        frame = 0
+        if (latest) onMove(latest)
+        latest = null
+      }
+      const move = e => {
+        if (e.pointerId !== pointerId) return
+        latest = e
+        if (everyMove) flush()
+        else if (!frame) frame = requestAnimationFrame(flush)
+      }
+      const finish = cancelled => {
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', up)
+        window.removeEventListener('pointercancel', interrupted)
+        window.removeEventListener('blur', cancel)
+        active.current = null
+        if (frame) cancelAnimationFrame(frame)
+        if (!cancelled) flush()
+        onEnd(cancelled)
+      }
+      const up = e => { if (e.pointerId === pointerId) finish(false) }
+      const interrupted = e => { if (e.pointerId === pointerId) finish(true) }
+      const cancel = () => finish(true)
+      active.current = cancel
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', up)
+      window.addEventListener('pointercancel', interrupted)
+      window.addEventListener('blur', cancel)
+    }
+
     function createBoardViews(api) {
-      const { ctx, store } = api
+      const { ctx, store, shouldIgnoreShortcut } = api
+      const writers = new Map()
+      const getWriter = memorial => {
+        if (writers.has(memorial.id)) return writers.get(memorial.id)
+        const initial = memorial.board || { schema: BOARD_SCHEMA, version: 1, title: memorial.title || 'Board', viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], updatedAt: 0 }
+        const writer = createBoardWriter(memorial.id, initial, store, old => {
+          if (writers.get(memorial.id) === old) writers.delete(memorial.id)
+        })
+        writers.set(memorial.id, writer)
+        return writer
+      }
       const regEn = ctx.locale.register(NS_BOARD, 'en', EN)
       const regZh = ctx.locale.register(NS_BOARD, 'zh', ZH)
 
@@ -720,16 +981,259 @@ window.__ModuleLoader__.load({
         ? h(Tooltip, { key: child?.key ?? undefined, label, side, portal: true, delayMs: 360 }, child)
         : child)
 
-      function BoardWorkspace({ memorial, onToast }) {
-        const t = ctx.locale.bind(NS_BOARD)
-        const initialBoard = React.useMemo(() => (
-          memorial?.board && Array.isArray(memorial.board.nodes)
-            ? memorial.board
-            : { schema: BOARD_SCHEMA, version: 1, title: memorial?.title || 'Board', viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], updatedAt: 0 }
-        ), [memorial?.id])
+      const BoardCard = React.memo(function BoardCard({ node: n, isSel, isEdit, actions, t, canDispatch, memorialId, workspacePath }) {
+        const cm = COLOR_META[n.color] || COLOR_META.slate
 
-        const [nodes, setNodes] = React.useState(() => initialBoard.nodes)
-        const [viewport, setViewport] = React.useState(() => initialBoard.viewport || { x: 0, y: 0, zoom: 1 })
+        if (n.type === 'frame') {
+          return h('div', {
+            key: n.id,
+            className: `mmb-node mmb-frame${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+            style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 0 },
+            onPointerDown: e => actions.current.startNodeMove(e, n),
+          },
+          h('div', { className: 'mmb-frame-head', onDoubleClick: e => { e.stopPropagation(); actions.current.beginEditing(n) } },
+            isEdit
+              ? h(Input, {
+                  value: n.title || '',
+                  className: 'mmb-frame-input',
+                  autoFocus: true,
+                  'aria-label': t('frameTitle'), maxLength: 120,
+                  onChange: e => actions.current.editField(n, 'title', e.target.value),
+                  onBlur: () => actions.current.finishEditing(n.id),
+                  onKeyDown: e => { if (!isImeComposing(e) && (e.key === 'Enter' || e.key === 'Escape')) actions.current.finishEditing(n.id) },
+                  onPointerDown: e => e.stopPropagation(),
+                })
+              : h('span', { className: 'mmb-frame-title' }, n.title || t('frameTitle')),
+            canDispatch ? h('button', {
+              type: 'button',
+              className: 'mmb-frame-send',
+              onPointerDown: e => e.stopPropagation(),
+              onClick: e => { e.stopPropagation(); void actions.current.handleDispatch('revise', [n.id]) },
+            }, t('frameSend')) : null))
+        }
+
+        if (n.type === 'image') {
+          const url = resolveAssetUrl(memorialId, n.path, workspacePath)
+          return h('div', {
+            key: n.id,
+            className: `mmb-node mmb-image${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+            style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 1 },
+            onPointerDown: e => actions.current.startNodeMove(e, n),
+            onDoubleClick: e => { e.stopPropagation(); if (url) actions.current.setLightbox({ src: url, alt: n.caption || n.alt || '' }) },
+          },
+          url ? h('img', {
+            src: url,
+            alt: n.alt || '',
+            draggable: false,
+            'data-board-node-id': n.id,
+            className: 'mmb-img-el',
+          }) : h('div', { className: 'mmb-img-missing' }, n.path),
+          (n.caption || n.alt) ? h('div', { className: 'mmb-img-cap mmp-ellip' }, n.caption || n.alt) : null)
+        }
+
+        if (n.type === 'sticky') {
+          return h('div', {
+            key: n.id,
+            className: `mmb-node mmb-sticky${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+            style: {
+              left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 2,
+              '--mmb-ink': cm.stroke,
+            },
+            onPointerDown: e => actions.current.startNodeMove(e, n),
+            onDoubleClick: e => { e.stopPropagation(); actions.current.beginEditing(n) },
+          },
+          n.shortId ? h('span', { className: 'mmb-badge', style: { background: cm.stroke } }, n.shortId) : null,
+          isEdit
+            ? h('textarea', {
+                className: 'mmb-sticky-ta',
+                value: n.text || '',
+                placeholder: t('stickyPh'), 'aria-label': t('stickyPh'), maxLength: 1200,
+                autoFocus: true,
+                onPointerDown: e => e.stopPropagation(),
+                onChange: e => actions.current.editField(n, 'text', e.target.value),
+                onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') actions.current.finishEditing(n.id) },
+                onBlur: () => actions.current.finishEditing(n.id),
+              })
+            : h('div', { className: 'mmb-sticky-body' }, n.text || h('span', { className: 'mmb-ph' }, t('stickyPh'))))
+        }
+
+        if (n.type === 'text') {
+          return h('div', {
+            key: n.id,
+            className: `mmb-node mmb-text${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+            style: {
+              left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, minHeight: `${n.h}px`, zIndex: n.zIndex || 3,
+              fontSize: `${n.fontSize || 18}px`,
+              color: n.color === 'slate' ? 'var(--dsw-alias-label-primary)' : cm.stroke,
+            },
+            onPointerDown: e => actions.current.startNodeMove(e, n),
+            onDoubleClick: e => { e.stopPropagation(); actions.current.beginEditing(n) },
+          },
+          isEdit
+            ? h('textarea', {
+                className: 'mmb-text-ta',
+                ref: mountTextArea,
+                rows: 1,
+                value: n.text || '',
+                placeholder: t('textPh'), 'aria-label': t('textPh'), maxLength: 1200,
+                autoFocus: true,
+                onPointerDown: e => e.stopPropagation(),
+                onChange: e => {
+                  const el = e.currentTarget
+                  actions.current.editField(n, 'text', el.value, { h: fitTextArea(el) })
+                },
+                onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') actions.current.finishEditing(n.id) },
+                onBlur: () => actions.current.finishEditing(n.id),
+              })
+            : h('div', { className: 'mmb-text-body' }, n.text || h('span', { className: 'mmb-ph' }, t('textPh'))))
+        }
+
+        if (n.type === 'markdown') {
+          return h('div', {
+            key: n.id,
+            className: `mmb-node mmb-md${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+            onBlur: e => { if (isEdit && !e.currentTarget.contains(e.relatedTarget)) actions.current.finishEditing(n.id) },
+            style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 2 },
+            onPointerDown: e => actions.current.startNodeMove(e, n),
+            onDoubleClick: e => { e.stopPropagation(); actions.current.beginEditing(n) },
+          },
+          h('div', { className: 'mmb-md-head' },
+            isEdit
+              ? h(Input, {
+                  value: n.title || '',
+                  placeholder: t('mdTitlePh'), 'aria-label': t('mdTitlePh'), maxLength: 140,
+                  onPointerDown: e => e.stopPropagation(),
+                  onChange: e => actions.current.editField(n, 'title', e.target.value),
+                  onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') actions.current.finishEditing(n.id) },
+                })
+              : h('span', { className: 'mmb-md-title mmp-ellip' }, n.title || t('mdTitlePh')),
+            isEdit ? h(Button, { size: 'sm', variant: 'primary', onPointerDown: e => e.stopPropagation(), onClick: () => actions.current.finishEditing(n.id) }, t('done')) : null),
+          isEdit
+            ? h('textarea', {
+                className: 'mmb-md-ta',
+                value: n.text || '',
+                placeholder: t('mdBodyPh'), 'aria-label': t('mdBodyPh'), maxLength: 8000,
+                autoFocus: true,
+                onPointerDown: e => e.stopPropagation(),
+                onChange: e => actions.current.editField(n, 'text', e.target.value),
+                onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') actions.current.finishEditing(n.id) },
+              })
+            : h('div', { className: 'mmb-md-body' },
+                MarkdownText
+                  ? h(MarkdownText, { text: n.text || '', labels: markdownLabels(t) })
+                  : h('pre', { className: 'mmb-md-pre' }, n.text || '')))
+        }
+
+        if (n.type === 'canvas') {
+          return h('div', {
+            key: n.id,
+            className: `mmb-node mmb-canvas${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+            style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 2 },
+            onPointerDown: e => actions.current.startNodeMove(e, n),
+          },
+          h('div', { className: 'mmb-md-head' },
+            h('span', { className: 'mmb-md-title mmp-ellip' }, h(IconCodeOutlineRegular, { size: 13 }), ' ', n.title || n.path),
+            h(Button, {
+              size: 'sm',
+              variant: 'ghost',
+              icon: h(IconRightUpOutlineRegular, { size: 12 }),
+              onPointerDown: e => e.stopPropagation(),
+              onClick: e => {
+                e.stopPropagation()
+                ctx.sidebarRight?.openResource?.({ kind: 'file', path: n.path }, { title: n.title || n.path })
+              },
+            }, t('openCanvas'))),
+          h('div', { className: 'mmb-canvas-body' },
+            h('code', { className: 'mmb-canvas-path' }, n.path)))
+        }
+        return null
+      })
+
+      const BoardShape = React.memo(function BoardShape({ node: n, isSel, actions, fromNode, toNode, zoom }) {
+        const cm = COLOR_META[n.color] || COLOR_META.vermilion
+        const sw = n.strokeWidth || 2.5
+        const dash = n.dashed ? '8 5' : undefined
+
+        if (n.type === 'rect') {
+          return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => actions.current.startNodeMove(e, n) },
+            h('rect', {
+              x: n.x, y: n.y, width: n.w, height: n.h, rx: 8,
+              fill: cm.fill, stroke: cm.stroke, strokeWidth: sw, strokeDasharray: dash,
+              className: 'mmb-hit-shape',
+            }),
+            n.shortId ? h('g', { transform: `translate(${n.x}, ${n.y - 22})` },
+              h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
+              h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null,
+            isSel ? h('rect', { x: n.x - 2, y: n.y - 2, width: n.w + 4, height: n.h + 4, rx: 9, fill: 'none', stroke: 'var(--dsw-alias-state-business-primary)', vectorEffect: 'non-scaling-stroke', strokeWidth: 1.4, strokeDasharray: '4 3', pointerEvents: 'none' }) : null)
+        }
+
+        if (n.type === 'ellipse') {
+          return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => actions.current.startNodeMove(e, n) },
+            h('ellipse', {
+              cx: n.x + n.w / 2, cy: n.y + n.h / 2, rx: Math.max(2, n.w / 2), ry: Math.max(2, n.h / 2),
+              fill: cm.fill, stroke: cm.stroke, strokeWidth: sw, strokeDasharray: dash,
+              className: 'mmb-hit-shape',
+            }),
+            n.shortId ? h('g', { transform: `translate(${n.x}, ${n.y - 22})` },
+              h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
+              h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null)
+        }
+
+        if (n.type === 'freehand') {
+          const d = smoothPath(n.points)
+          return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => actions.current.startNodeMove(e, n) },
+            h('path', { d, fill: 'none', stroke: 'transparent', strokeWidth: Math.max(14, sw * 4), className: 'mmb-hit-stroke' }),
+            h('path', { d, fill: 'none', stroke: cm.stroke, strokeWidth: sw, strokeLinecap: 'round', strokeLinejoin: 'round', pointerEvents: 'none' }),
+            n.shortId ? h('g', { transform: `translate(${n.x}, ${n.y - 22})` },
+              h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
+              h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null)
+        }
+
+        if (n.type === 'line' || n.type === 'arrow') {
+          const [p0, p1] = connectorEndpoints(n, fromNode, toNode)
+          const geom = connectorPathData(p0, p1, n.curved)
+          const handleR = 5.5 / Math.max(0.35, zoom)
+          return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => actions.current.startNodeMove(e, n), onDoubleClick: e => { e.stopPropagation(); actions.current.beginEditing(n) } },
+            h('path', { d: geom.d, fill: 'none', stroke: 'transparent', strokeWidth: Math.max(16, sw * 4), className: 'mmb-hit-stroke' }),
+            h('path', {
+              d: geom.d, fill: 'none', stroke: cm.stroke, strokeWidth: sw, strokeLinecap: 'round', strokeDasharray: dash,
+              markerEnd: n.type === 'arrow' ? `url(#mmb-arr-${n.color || 'vermilion'})` : undefined,
+              pointerEvents: 'none',
+            }),
+            n.label ? h('g', { transform: `translate(${geom.mid[0]}, ${geom.mid[1]})`, pointerEvents: 'none' },
+              h('rect', { x: -(n.label.length * 4.5 + 10), y: -11, width: n.label.length * 9 + 20, height: 22, rx: 6, fill: 'var(--dsw-alias-bg-layer-2)', stroke: cm.stroke, strokeWidth: 1 }),
+              h('text', { x: 0, y: 4, textAnchor: 'middle', fill: cm.stroke, fontSize: 12, fontWeight: 600 }, n.label)) : null,
+            n.shortId ? h('g', { transform: `translate(${geom.mid[0] - 12}, ${geom.mid[1] - (n.label ? 32 : 22)})`, pointerEvents: 'none' },
+              h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
+              h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null,
+            isSel && !n.locked ? h('circle', {
+              cx: p0[0], cy: p0[1], r: handleR, className: 'mmb-end-handle',
+              onPointerDown: e => actions.current.startConnectorEndDrag(e, n, 0),
+            }) : null,
+            isSel && !n.locked ? h('circle', {
+              cx: p1[0], cy: p1[1], r: handleR, className: 'mmb-end-handle',
+              onPointerDown: e => actions.current.startConnectorEndDrag(e, n, 1),
+            }) : null)
+        }
+        return null
+      })
+
+      const subscribeLocale = fn => ctx.locale.subscribe(fn)
+      const localeRevision = () => ctx.locale.getSnapshot().revision
+
+      function BoardWorkspace({ memorial, onToast }) {
+        const revision = React.useSyncExternalStore(subscribeLocale, localeRevision)
+        const t = React.useMemo(() => ctx.locale.bind(NS_BOARD), [revision])
+        const writer = React.useMemo(() => getWriter(memorial), [memorial.id])
+        const viewportKey = 'dsh.memorial.board-view.' + memorial.id
+        const [nodes, setNodes] = React.useState(() => writer.board.nodes)
+        const [viewport, setViewport] = React.useState(() => {
+          try {
+            const local = JSON.parse(sessionStorage.getItem(viewportKey))
+            if (local && [local.x, local.y, local.zoom].every(Number.isFinite)) return local
+          } catch {}
+          return writer.board.viewport
+        })
         const [tool, setTool] = React.useState('select')
         const [color, setColor] = React.useState('vermilion')
         const [strokeWidth, setStrokeWidth] = React.useState(2.5)
@@ -737,6 +1241,11 @@ window.__ModuleLoader__.load({
         const [editingId, setEditingId] = React.useState(null)
         const [marquee, setMarquee] = React.useState(null)
         const [drawing, setDrawing] = React.useState(null)
+        const [preview, setPreview] = React.useState(null)
+        const [pendingText, setPendingText] = React.useState(null)
+        const editSession = React.useRef(null)
+        const pointerGesture = React.useRef(null)
+        const actions = React.useRef(null)
         const [snapTarget, setSnapTarget] = React.useState(null)
         const [guides, setGuides] = React.useState([])
         const [spaceDown, setSpaceDown] = React.useState(false)
@@ -753,116 +1262,84 @@ window.__ModuleLoader__.load({
         const nodesRef = React.useRef(nodes)
         const viewportRef = React.useRef(viewport)
         const historyRef = React.useRef({ past: [], future: [] })
-        const dirtyRef = React.useRef(false)
-        const saveTimerRef = React.useRef(null)
-        const lastServerTsRef = React.useRef(memorial?.board?.updatedAt ?? 0)
+        const mounted = React.useRef(false)
+        const message = React.useRef(null)
+        message.current = (kind, err) => onToast?.(kind === 'conflict' ? t('remoteConflict') : err?.code === 'board_capacity' ? t('boardLimit') : err?.message || String(err))
         const [histTick, setHistTick] = React.useState(0)
-
-        nodesRef.current = nodes
         viewportRef.current = viewport
 
         React.useEffect(() => {
-          const srv = memorial?.board
-          if (!srv) return
-          const srvTs = srv.updatedAt ?? 0
-          if (srvTs > lastServerTsRef.current && !dirtyRef.current) {
-            lastServerTsRef.current = srvTs
-            setNodes(srv.nodes ?? [])
-            if (srv.viewport) setViewport(srv.viewport)
-          }
-        }, [memorial?.id, memorial?.board?.updatedAt])
-
-        React.useEffect(() => {
-          const srv = memorial?.board
-          lastServerTsRef.current = srv?.updatedAt ?? 0
-          dirtyRef.current = false
-          historyRef.current = { past: [], future: [] }
-          setNodes(srv?.nodes ?? [])
-          setViewport(srv?.viewport || { x: 0, y: 0, zoom: 1 })
-          setSelectedIds(new Set())
-          setEditingId(null)
-          setHistTick(v => v + 1)
-        }, [memorial?.id])
-
-        const flushSave = React.useCallback(async () => {
-          if (saveTimerRef.current) {
-            clearTimeout(saveTimerRef.current)
-            saveTimerRef.current = null
-          }
-          if (!dirtyRef.current || !memorial?.id) return
-          dirtyRef.current = false
-          setSyncState('saving')
-          const payload = {
-            schema: BOARD_SCHEMA,
-            version: 1,
-            title: memorial.title || 'Board',
-            viewport: viewportRef.current,
-            nodes: nodesRef.current,
-            updatedAt: Date.now(),
-          }
-          try {
-            const res = await store.operate({
-              action: 'update_board',
-              memorialId: memorial.id,
-              board: payload,
-            })
-            lastServerTsRef.current = res?.result?.memorial?.board?.updatedAt ?? Date.now()
-            setSyncState('saved')
-          } catch (err) {
-            dirtyRef.current = true
-            setSyncState('idle')
-            onToast?.(err?.message || String(err))
-          }
-        }, [memorial?.id, memorial?.title])
-
-        const scheduleSave = React.useCallback(() => {
-          dirtyRef.current = true
-          if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-          saveTimerRef.current = setTimeout(() => { void flushSave() }, 450)
-        }, [flushSave])
-
-        React.useEffect(() => () => {
-          if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-        }, [])
-
-        const commitNodes = React.useCallback((updater, { recordHistory = true } = {}) => {
-          setNodes(prev => {
-            const next = typeof updater === 'function' ? updater(prev) : updater
-            if (next === prev) return prev
-            if (recordHistory) {
-              historyRef.current.past = [...historyRef.current.past.slice(-(MAX_HISTORY - 1)), prev]
-              historyRef.current.future = []
+          mounted.current = true
+          writers.set(memorial.id, writer)
+          const update = (kind, err) => {
+            if (kind === 'error' || kind === 'conflict') message.current(kind, err)
+            setSyncState(writer.status)
+            if (kind === 'remote' || (kind === 'edit' && err !== mounted)) {
+              pointerGesture.current?.()
+              setPendingText(null)
+              editSession.current = null
+              historyRef.current = { past: [], future: [] }
               setHistTick(v => v + 1)
+              setEditingId(null)
+              setSelectedIds(new Set())
             }
-            nodesRef.current = next
-            scheduleSave()
-            return next
-          })
-        }, [scheduleSave])
+            nodesRef.current = writer.board.nodes
+            setNodes(nodesRef.current)
+          }
+          const unsub = writer.subscribe(update)
+          update('open')
+          const leave = () => {
+            try { sessionStorage.setItem(viewportKey, JSON.stringify(viewportRef.current)) } catch {}
+            void writer.leave()
+          }
+          window.addEventListener('pagehide', leave)
+          return () => {
+            mounted.current = false
+            window.removeEventListener('pagehide', leave)
+            unsub()
+            leave()
+          }
+        }, [writer])
+
+        React.useEffect(() => { writer.receive(memorial.board) }, [writer, memorial.board?.updatedAt])
+
+        const commitNodes = React.useCallback((updater, { recordHistory = true, historyBase } = {}) => {
+          const activeWriter = mounted.current ? writer : getWriter(store.getSnapshot().state.memorials.find(item => item.id === memorial.id) || memorial)
+          const prev = activeWriter.board.nodes
+          const next = typeof updater === 'function' ? updater(prev) : updater
+          if (next === prev && !historyBase) return false
+          const board = { ...activeWriter.board, nodes: next, viewport: viewportRef.current, updatedAt: Date.now() }
+          if (!boardFits(board)) { message.current('error', { code: 'board_capacity' }); return false }
+          if (mounted.current && recordHistory) {
+            historyRef.current.past = [...historyRef.current.past.slice(-(MAX_HISTORY - 1)), historyBase || prev]
+            historyRef.current.future = []
+            setHistTick(v => v + 1)
+          }
+          nodesRef.current = next
+          activeWriter.edit(board, mounted)
+          if (!mounted.current) void activeWriter.leave()
+          return true
+        }, [writer])
 
         const undo = React.useCallback(() => {
           const hist = historyRef.current
-          if (hist.past.length === 0) return
-          const prev = hist.past[hist.past.length - 1]
-          hist.past = hist.past.slice(0, -1)
-          hist.future = [nodesRef.current, ...hist.future.slice(0, MAX_HISTORY - 1)]
-          nodesRef.current = prev
-          setNodes(prev)
+          const current = nodesRef.current
+          const prev = hist.past.at(-1)
+          if (!prev || !commitNodes(prev, { recordHistory: false })) return
+          hist.past.pop()
+          hist.future = [current, ...hist.future.slice(0, MAX_HISTORY - 1)]
           setHistTick(v => v + 1)
-          scheduleSave()
-        }, [scheduleSave])
+        }, [commitNodes])
 
         const redo = React.useCallback(() => {
           const hist = historyRef.current
-          if (hist.future.length === 0) return
+          const current = nodesRef.current
           const next = hist.future[0]
-          hist.future = hist.future.slice(1)
-          hist.past = [...hist.past.slice(-(MAX_HISTORY - 1)), nodesRef.current]
-          nodesRef.current = next
-          setNodes(next)
+          if (!next || !commitNodes(next, { recordHistory: false })) return
+          hist.future.shift()
+          hist.past = [...hist.past.slice(-(MAX_HISTORY - 1)), current]
           setHistTick(v => v + 1)
-          scheduleSave()
-        }, [scheduleSave])
+        }, [commitNodes])
 
         const screenToWorld = React.useCallback((clientX, clientY) => {
           const rect = stageRef.current?.getBoundingClientRect()
@@ -915,36 +1392,27 @@ window.__ModuleLoader__.load({
             y: round2(rect.height / 2 - cy * zoom),
             zoom: Math.round(zoom * 1000) / 1000,
           })
-          scheduleSave()
-        }, [scheduleSave])
+        }, [])
 
         const zoomBy = React.useCallback((factor, anchorClient) => {
           const rect = stageRef.current?.getBoundingClientRect()
           if (!rect) return
           const ax = anchorClient ? anchorClient.x - rect.left : rect.width / 2
           const ay = anchorClient ? anchorClient.y - rect.top : rect.height / 2
-          setViewport(prev => {
-            const nextZoom = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, prev.zoom * factor)) * 1000) / 1000
-            const worldX = (ax - prev.x) / prev.zoom
-            const worldY = (ay - prev.y) / prev.zoom
-            return {
-              x: round2(ax - worldX * nextZoom),
-              y: round2(ay - worldY * nextZoom),
-              zoom: nextZoom,
-            }
-          })
-          scheduleSave()
-        }, [scheduleSave])
+          setViewport(prev => zoomAround(prev, factor, ax, ay))
+        }, [])
 
         const uploadImagesAt = React.useCallback(async (files, dropWorld = null) => {
-          const imgs = Array.from(files || []).filter(f => f && /^image\//i.test(f.type))
+          const imgs = Array.from(files || []).filter(f => f && (/^image\//i.test(f.type) || /\.(?:png|jpe?g|webp|gif|avif|bmp|ico|svg)$/i.test(f.name)))
           if (imgs.length === 0 || !memorial?.id) return
+          if (nodesRef.current.length + imgs.length > MAX_BOARD_NODES) { onToast?.(t('boardLimit')); return }
           setUploading(true)
           const origin = dropWorld || viewportCenterWorld()
           const added = []
           try {
             for (let i = 0; i < imgs.length; i += 1) {
               const file = imgs[i]
+              if (file.size > 10 * 1024 * 1024) throw new Error(tf(t, 'fileTooLarge', { name: file.name }))
               const dataUrl = await new Promise((resolveUrl, rejectUrl) => {
                 const reader = new FileReader()
                 reader.addEventListener('load', () => resolveUrl(String(reader.result || '')))
@@ -959,8 +1427,8 @@ window.__ModuleLoader__.load({
               })
               const res = await store.uploadAsset({
                 memorialId: memorial.id,
-                fileName: file.name || `board-image-${Date.now()}.png`,
-                mimeType: file.type || 'image/png',
+                filename: file.name || 'board-image',
+                mime: file.type,
                 dataBase64: dataUrl,
                 attach: false,
               })
@@ -987,25 +1455,63 @@ window.__ModuleLoader__.load({
                 color: 'blue',
               })
             }
-            if (added.length > 0) {
-              commitNodes(prev => [...prev, ...added])
-              setSelectedIds(new Set(added.map(n => n.id)))
-              setTool('select')
-            }
           } catch (err) {
             onToast?.(err?.message || String(err))
           } finally {
+            if (added.length > 0 && commitNodes(prev => [...prev, ...added])) {
+              setSelectedIds(new Set(added.map(n => n.id)))
+              setTool('select')
+            }
             setUploading(false)
           }
-        }, [memorial?.id, viewportCenterWorld, commitNodes])
+        }, [memorial?.id, viewportCenterWorld, commitNodes, onToast, t])
+
+        const finishEditing = React.useCallback((id = editSession.current?.id) => {
+          const session = editSession.current
+          if (!session || session.id !== id) return
+          editSession.current = null
+          const n = nodesRef.current.find(item => item.id === id)
+          if (n?.type === 'text' && !n.text?.trim()) commitNodes(prev => prev.filter(item => item.id !== id), { recordHistory: !session.recorded })
+          if (!n || (n.type === 'text' && !n.text?.trim())) setSelectedIds(ids => {
+            const next = new Set(ids)
+            next.delete(id)
+            return next
+          })
+          setPendingText(null)
+          setEditingId(null)
+        }, [commitNodes])
+
+        const beginEditing = n => {
+          if (n.locked || editSession.current?.id === n.id) return
+          finishEditing()
+          editSession.current = { id: n.id, recorded: false }
+          setEditingId(n.id)
+        }
+
+        const editField = (n, field, value, patch = {}) => {
+          const session = editSession.current
+          if (session?.id !== n.id) return
+          const current = nodesRef.current.find(item => item.id === n.id)
+          const next = { ...(current ?? n), [field]: value, ...patch }
+          if (n.type === 'text' && !value.trim()) {
+            if (current) {
+              if (!commitNodes(prev => prev.filter(item => item.id !== n.id), { recordHistory: !session.recorded })) return
+              session.recorded = true
+            }
+            setPendingText(next)
+          } else if (commitNodes(prev => current ? prev.map(item => item.id === n.id ? next : item) : [...prev, next], { recordHistory: !session.recorded })) {
+            setPendingText(null)
+            session.recorded = true
+          }
+        }
 
         const deleteSelected = React.useCallback(() => {
           if (selectedIds.size === 0) return
           const drop = new Set(selectedIds)
           commitNodes(prev => prev.filter(n => !drop.has(n.id) || n.locked))
           setSelectedIds(new Set())
-          setEditingId(null)
-        }, [selectedIds, commitNodes])
+          finishEditing()
+        }, [selectedIds, commitNodes, finishEditing])
 
         const duplicateSelected = React.useCallback(() => {
           if (selectedIds.size === 0) return
@@ -1027,45 +1533,106 @@ window.__ModuleLoader__.load({
             if (copy.shortId) copy.shortId = nextShortId([...nodesRef.current, copy])
             return copy
           })
-          commitNodes(prev => [...prev, ...clones])
-          setSelectedIds(new Set(clones.map(c => c.id)))
+          if (commitNodes(prev => [...prev, ...clones])) setSelectedIds(new Set(clones.map(c => c.id)))
         }, [selectedIds, commitNodes])
 
         React.useEffect(() => {
           const el = stageRef.current
           if (!el) return undefined
+          let frame = 0
+          let next = null
+          const touches = new Map()
+          let pinch = null
+          const show = vp => {
+            next = vp
+            if (!frame) frame = requestAnimationFrame(() => {
+              frame = 0
+              setViewport(next)
+              next = null
+            })
+          }
           const onWheel = e => {
+            if (e.defaultPrevented || e.target.closest?.('.mmb-inspector, .mmb-dock, .mmb-ai-bar, .mmb-zoom-hud, .mmb-lb')) return
+            const zoom = e.ctrlKey || e.metaKey
+            if (!zoom) {
+              for (let scroll = e.target.closest?.('.mmb-md-body *, .mmb-md-body, .mmb-sticky-body, textarea'); scroll; scroll = scroll.parentElement) {
+                if ((e.deltaY && scroll.scrollHeight > scroll.clientHeight) || (e.deltaX && scroll.scrollWidth > scroll.clientWidth)) return
+                if (scroll.matches('.mmb-md-body, .mmb-sticky-body, textarea')) break
+              }
+            }
             e.preventDefault()
-            if (e.ctrlKey || e.metaKey) {
-              const factor = Math.exp(-e.deltaY * 0.008)
-              zoomBy(factor, { x: e.clientX, y: e.clientY })
+            const prev = next ?? viewportRef.current
+            if (zoom) {
+              const rect = el.getBoundingClientRect()
+              show(zoomAround(prev, Math.exp(-e.deltaY * .008), e.clientX - rect.left, e.clientY - rect.top))
             } else {
-              setViewport(prev => ({
-                ...prev,
-                x: round2(prev.x - e.deltaX),
-                y: round2(prev.y - e.deltaY),
-              }))
-              scheduleSave()
+              show({ ...prev, x: round2(prev.x - e.deltaX), y: round2(prev.y - e.deltaY) })
             }
           }
+          const pair = () => {
+            const [a, b] = touches.values()
+            return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)) }
+          }
+          const move = e => {
+            if (!touches.has(e.pointerId)) return
+            touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+            if (!pinch) return
+            const p = pair()
+            const base = zoomAround(pinch.vp, p.distance / pinch.distance, pinch.x - pinch.left, pinch.y - pinch.top)
+            show({ ...base, x: round2(base.x + p.x - pinch.x), y: round2(base.y + p.y - pinch.y) })
+          }
+          const clear = () => {
+            touches.clear()
+            pinch = null
+            window.removeEventListener('pointermove', move)
+            window.removeEventListener('pointerup', end)
+            window.removeEventListener('pointercancel', end)
+            window.removeEventListener('blur', clear)
+          }
+          const end = e => {
+            if (!touches.delete(e.pointerId)) return
+            pinch = null
+            if (!touches.size) clear()
+          }
+          const down = e => {
+            if (e.pointerType !== 'touch' || e.target.closest?.('input, textarea, button, a, .mmb-inspector, .mmb-dock, .mmb-ai-bar, .mmb-zoom-hud, .mmb-lb')) return
+            if (!touches.size) {
+              window.addEventListener('pointermove', move)
+              window.addEventListener('pointerup', end)
+              window.addEventListener('pointercancel', end)
+              window.addEventListener('blur', clear)
+            }
+            if (touches.size < 2) touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+            if (touches.size < 2) return
+            e.preventDefault()
+            e.stopPropagation()
+            if (pinch) return
+            pointerGesture.current?.()
+            const { left, top } = el.getBoundingClientRect()
+            pinch = { ...pair(), left, top, vp: next ?? viewportRef.current }
+          }
           el.addEventListener('wheel', onWheel, { passive: false })
-          return () => el.removeEventListener('wheel', onWheel)
-        }, [zoomBy, scheduleSave])
+          el.addEventListener('pointerdown', down, true)
+          return () => {
+            el.removeEventListener('wheel', onWheel)
+            el.removeEventListener('pointerdown', down, true)
+            clear()
+            pointerGesture.current?.()
+            if (frame) cancelAnimationFrame(frame)
+          }
+        }, [])
 
         React.useEffect(() => {
           if (typeof window === 'undefined') return undefined
-          const isTypingTarget = target => {
-            const tag = target?.tagName
-            return tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable
-          }
+          const el = stageRef.current
+          if (!el) return undefined
           const onKeyDown = e => {
-            if (isImeComposing(e)) return
-            if (e.code === 'Space' && !isTypingTarget(e.target)) {
+            if (shouldIgnoreShortcut(e) || lightbox) return
+            if (e.code === 'Space') {
               e.preventDefault()
               setSpaceDown(true)
               return
             }
-            if (isTypingTarget(e.target)) return
             const mod = e.metaKey || e.ctrlKey
             const k = e.key.toLowerCase()
             if (mod && k === 'z') {
@@ -1077,7 +1644,7 @@ window.__ModuleLoader__.load({
             if (mod && k === 'd') { e.preventDefault(); duplicateSelected(); return }
             if (mod && k === 'a') { e.preventDefault(); setSelectedIds(new Set(nodesRef.current.map(n => n.id))); return }
             if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return }
-            if (e.key === 'Escape') { setSelectedIds(new Set()); setEditingId(null); setTool('select'); return }
+            if (e.key === 'Escape') { setSelectedIds(new Set()); finishEditing(); setTool('select'); return }
             if (e.shiftKey && e.key === '!') { e.preventDefault(); fitNodes(); return }
             if (e.shiftKey && e.key === '@') {
               e.preventDefault()
@@ -1086,15 +1653,14 @@ window.__ModuleLoader__.load({
             }
             if (!mod && !e.altKey) {
               const map = { v: 'select', h: 'hand', p: 'freehand', a: 'arrow', l: 'line', r: 'rect', o: 'ellipse', s: 'sticky', t: 'text', m: 'markdown', f: 'frame' }
-              if (map[k]) { setTool(map[k]); setEditingId(null) }
+              if (map[k]) { setTool(map[k]); finishEditing() }
               else if (k === 'i') fileInputRef.current?.click()
             }
           }
-          const onKeyUp = e => {
-            if (e.code === 'Space') setSpaceDown(false)
-          }
+          const releaseSpace = () => setSpaceDown(false)
+          const onKeyUp = e => { if (e.code === 'Space') releaseSpace() }
           const onPaste = e => {
-            if (isTypingTarget(e.target)) return
+            if (shouldIgnoreShortcut(e) || lightbox) return
             const items = e.clipboardData?.items
             if (!items) return
             const imgs = []
@@ -1109,18 +1675,20 @@ window.__ModuleLoader__.load({
               void uploadImagesAt(imgs)
             }
           }
-          window.addEventListener('keydown', onKeyDown)
+          el.addEventListener('keydown', onKeyDown)
           window.addEventListener('keyup', onKeyUp)
-          window.addEventListener('paste', onPaste)
+          window.addEventListener('blur', releaseSpace)
+          el.addEventListener('paste', onPaste)
           return () => {
-            window.removeEventListener('keydown', onKeyDown)
+            el.removeEventListener('keydown', onKeyDown)
             window.removeEventListener('keyup', onKeyUp)
-            window.removeEventListener('paste', onPaste)
+            window.removeEventListener('blur', releaseSpace)
+            el.removeEventListener('paste', onPaste)
           }
-        }, [undo, redo, duplicateSelected, deleteSelected, fitNodes, selectedIds, uploadImagesAt])
+        }, [undo, redo, duplicateSelected, deleteSelected, fitNodes, selectedIds, uploadImagesAt, lightbox, finishEditing])
 
         const nodeById = React.useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes])
-        const selectedNodes = React.useMemo(() => nodes.filter(n => selectedIds.has(n.id)), [nodes, selectedIds])
+        const selectedNodes = React.useMemo(() => [...selectedIds].map(id => preview?.get(id) ?? nodeById.get(id) ?? (pendingText?.id === id ? pendingText : null)).filter(Boolean), [nodeById, preview, pendingText, selectedIds])
         const sortedNodes = React.useMemo(() => (
           nodes.toSorted((a, b) => (a.type === 'frame' ? -1 : 0) - (b.type === 'frame' ? -1 : 0) || (a.zIndex - b.zIndex))
         ), [nodes])
@@ -1135,14 +1703,7 @@ window.__ModuleLoader__.load({
           const onMove = ev => {
             setViewport(prev => ({ ...prev, x: round2(ox + (ev.clientX - sx)), y: round2(oy + (ev.clientY - sy)) }))
           }
-          const onUp = () => {
-            window.removeEventListener('pointermove', onMove)
-            window.removeEventListener('pointerup', onUp)
-            setPanning(false)
-            scheduleSave()
-          }
-          window.addEventListener('pointermove', onMove)
-          window.addEventListener('pointerup', onUp)
+          trackPointer(pointerGesture, e, onMove, () => setPanning(false))
         }
 
         const addQuickCard = (kind, worldPt) => {
@@ -1189,9 +1750,10 @@ window.__ModuleLoader__.load({
             }
           }
           if (!created) return
-          commitNodes(prev => [...prev, created])
+          if (kind === 'text') setPendingText(created)
+          else if (!commitNodes(prev => [...prev, created])) return
+          beginEditing(created)
           setSelectedIds(new Set([created.id]))
-          setEditingId(created.id)
           setTool('select')
         }
 
@@ -1202,10 +1764,12 @@ window.__ModuleLoader__.load({
           }
           if (e.button !== 0) return
           const pt = screenToWorld(e.clientX, e.clientY)
-          setEditingId(null)
+          finishEditing()
 
           if (tool === 'sticky' || tool === 'text' || tool === 'markdown') {
-            addQuickCard(tool, pt)
+            if (e.pointerType === 'touch') {
+              trackPointer(pointerGesture, e, () => {}, cancelled => { if (!cancelled) addQuickCard(tool, pt) })
+            } else addQuickCard(tool, pt)
             return
           }
 
@@ -1224,20 +1788,16 @@ window.__ModuleLoader__.load({
                 h: Math.abs(cur.y - sy),
               }
               setMarquee(box)
-              const map = new Map(nodesRef.current.map(n => [n.id, n]))
               const hits = new Set()
               for (const n of nodesRef.current) {
-                if (rectsIntersect(box, nodeBounds(n, map))) hits.add(n.id)
+                if (rectsIntersect(box, nodeBounds(n, nodeById))) hits.add(n.id)
               }
               setSelectedIds(hits)
             }
-            const onUp = () => {
-              window.removeEventListener('pointermove', onMove)
-              window.removeEventListener('pointerup', onUp)
+            trackPointer(pointerGesture, e, onMove, cancelled => {
               setMarquee(null)
-            }
-            window.addEventListener('pointermove', onMove)
-            window.addEventListener('pointerup', onUp)
+              if (cancelled) setSelectedIds(selectedIds)
+            })
             return
           }
 
@@ -1295,11 +1855,10 @@ window.__ModuleLoader__.load({
             setDrawing(draft)
           }
 
-          const onUp = () => {
-            window.removeEventListener('pointermove', onMove)
-            window.removeEventListener('pointerup', onUp)
+          const onUp = cancelled => {
             setDrawing(null)
             setSnapTarget(null)
+            if (cancelled) return
             const maxZ = nodesRef.current.reduce((acc, n) => Math.max(acc, n.zIndex || 0), 0) + 1
             let created = null
             if (draft.kind === 'freehand') {
@@ -1367,15 +1926,35 @@ window.__ModuleLoader__.load({
                 shortId: nextShortId(nodesRef.current),
               }
             }
-            if (created) {
-              commitNodes(prev => [...prev, created])
+            if (created && commitNodes(prev => [...prev, created])) {
               setSelectedIds(new Set([created.id]))
               if (draft.kind !== 'freehand') setTool('select')
             }
           }
 
-          window.addEventListener('pointermove', onMove)
-          window.addEventListener('pointerup', onUp)
+          trackPointer(pointerGesture, e, onMove, onUp, tool === 'freehand')
+        }
+
+        const finishPreview = (snapshot, changes, cancelled) => {
+          setPreview(null)
+          if (cancelled || !changes) return
+          const current = nodesRef.current
+          if (current === snapshot) {
+            commitNodes(current.map(n => changes.get(n.id) ?? n))
+            return
+          }
+          const original = new Map(snapshot.map(n => [n.id, n]))
+          commitNodes(current.map(n => {
+            const change = changes.get(n.id)
+            if (!change) return n
+            const next = { ...n }
+            for (const key of ['x', 'y', 'w', 'h', 'points', 'fromBinding', 'toBinding']) {
+              if (change[key] === original.get(n.id)?.[key]) continue
+              if (key in change) next[key] = change[key]
+              else delete next[key]
+            }
+            return next
+          }))
         }
 
         const startNodeMove = (e, node) => {
@@ -1414,7 +1993,7 @@ window.__ModuleLoader__.load({
           const staticNodes = snapshot.filter(n => !moveIds.has(n.id) && n.type !== 'freehand' && n.type !== 'line' && n.type !== 'arrow')
           const anchorOrig = origMap.get(node.id)
           let moved = false
-          let latestList = snapshot
+          let changes = null
 
           const onMove = ev => {
             const cur = screenToWorld(ev.clientX, ev.clientY)
@@ -1430,31 +2009,19 @@ window.__ModuleLoader__.load({
             } else {
               setGuides([])
             }
-            latestList = snapshot.map(n => {
-              if (!moveIds.has(n.id)) return n
-              const o = origMap.get(n.id)
+            changes = new Map()
+            for (const [id, o] of origMap) {
               const next = { ...o, x: round2(o.x + dx), y: round2(o.y + dy) }
               if (Array.isArray(o.points)) next.points = o.points.map(pt => [round2(pt[0] + dx), round2(pt[1] + dy)])
-              return next
-            })
-            nodesRef.current = latestList
-            setNodes(latestList)
-          }
-
-          const onUp = () => {
-            window.removeEventListener('pointermove', onMove)
-            window.removeEventListener('pointerup', onUp)
-            setGuides([])
-            if (moved) {
-              historyRef.current.past = [...historyRef.current.past.slice(-(MAX_HISTORY - 1)), snapshot]
-              historyRef.current.future = []
-              setHistTick(v => v + 1)
-              scheduleSave()
+              changes.set(id, next)
             }
+            setPreview(changes)
           }
 
-          window.addEventListener('pointermove', onMove)
-          window.addEventListener('pointerup', onUp)
+          trackPointer(pointerGesture, e, onMove, cancelled => {
+            setGuides([])
+            finishPreview(snapshot, changes, cancelled)
+          })
         }
 
         const startResize = (e, node, handle) => {
@@ -1465,13 +2032,12 @@ window.__ModuleLoader__.load({
           const snapshot = nodesRef.current
           const orig = node
           const ratio = orig.h > 0 ? orig.w / orig.h : 1
-          let moved = false
+          let changes = null
 
           const onMove = ev => {
             const cur = screenToWorld(ev.clientX, ev.clientY)
             const dx = cur.x - startPt.x
             const dy = cur.y - startPt.y
-            moved = true
             let left = orig.x
             let top = orig.y
             let right = orig.x + orig.w
@@ -1486,29 +2052,17 @@ window.__ModuleLoader__.load({
               if (handle.includes('n')) top = bottom - newH
               else bottom = top + newH
             }
-            const nextList = snapshot.map(n => (n.id === orig.id ? {
-              ...n,
+            changes = new Map([[orig.id, {
+              ...orig,
               x: round2(left),
               y: round2(top),
               w: round2(right - left),
               h: round2(bottom - top),
-            } : n))
-            nodesRef.current = nextList
-            setNodes(nextList)
+            }]])
+            setPreview(changes)
           }
 
-          const onUp = () => {
-            window.removeEventListener('pointermove', onMove)
-            window.removeEventListener('pointerup', onUp)
-            if (moved) {
-              historyRef.current.past = [...historyRef.current.past.slice(-(MAX_HISTORY - 1)), snapshot]
-              historyRef.current.future = []
-              setHistTick(v => v + 1)
-              scheduleSave()
-            }
-          }
-          window.addEventListener('pointermove', onMove)
-          window.addEventListener('pointerup', onUp)
+          trackPointer(pointerGesture, e, onMove, cancelled => finishPreview(snapshot, changes, cancelled))
         }
 
         const startConnectorEndDrag = (e, conn, endIdx) => {
@@ -1518,53 +2072,39 @@ window.__ModuleLoader__.load({
           const snapshot = nodesRef.current
           const map = new Map(snapshot.map(n => [n.id, n]))
           const [origP0, origP1] = resolveConnectorPts(conn, map)
-          let moved = false
+          let changes = null
 
           const onMove = ev => {
             const cur = screenToWorld(ev.clientX, ev.clientY)
-            moved = true
             const otherBind = endIdx === 0 ? conn.toBinding?.nodeId : conn.fromBinding?.nodeId
             const snap = findSnapTarget(cur.x, cur.y, snapshot, new Set(otherBind ? [otherBind] : []), viewportRef.current.zoom)
             setSnapTarget(snap)
             const pt = snap ? [snap.x, snap.y] : [round2(cur.x), round2(cur.y)]
             const nextPts = endIdx === 0 ? [pt, origP1] : [origP0, pt]
-            const nextList = snapshot.map(n => {
-              if (n.id !== conn.id) return n
-              const updated = {
-                ...n,
-                points: nextPts,
-                x: round2(Math.min(nextPts[0][0], nextPts[1][0])),
-                y: round2(Math.min(nextPts[0][1], nextPts[1][1])),
-                w: Math.max(8, round2(Math.abs(nextPts[1][0] - nextPts[0][0]))),
-                h: Math.max(8, round2(Math.abs(nextPts[1][1] - nextPts[0][1]))),
-              }
-              if (endIdx === 0) {
-                if (snap) updated.fromBinding = { nodeId: snap.nodeId, anchor: snap.anchor }
-                else delete updated.fromBinding
-              } else if (snap) {
-                updated.toBinding = { nodeId: snap.nodeId, anchor: snap.anchor }
-              } else {
-                delete updated.toBinding
-              }
-              return updated
-            })
-            nodesRef.current = nextList
-            setNodes(nextList)
+            const updated = {
+              ...conn,
+              points: nextPts,
+              x: round2(Math.min(nextPts[0][0], nextPts[1][0])),
+              y: round2(Math.min(nextPts[0][1], nextPts[1][1])),
+              w: Math.max(8, round2(Math.abs(nextPts[1][0] - nextPts[0][0]))),
+              h: Math.max(8, round2(Math.abs(nextPts[1][1] - nextPts[0][1]))),
+            }
+            if (endIdx === 0) {
+              if (snap) updated.fromBinding = { nodeId: snap.nodeId, anchor: snap.anchor }
+              else delete updated.fromBinding
+            } else if (snap) {
+              updated.toBinding = { nodeId: snap.nodeId, anchor: snap.anchor }
+            } else {
+              delete updated.toBinding
+            }
+            changes = new Map([[conn.id, updated]])
+            setPreview(changes)
           }
 
-          const onUp = () => {
-            window.removeEventListener('pointermove', onMove)
-            window.removeEventListener('pointerup', onUp)
+          trackPointer(pointerGesture, e, onMove, cancelled => {
             setSnapTarget(null)
-            if (moved) {
-              historyRef.current.past = [...historyRef.current.past.slice(-(MAX_HISTORY - 1)), snapshot]
-              historyRef.current.future = []
-              setHistTick(v => v + 1)
-              scheduleSave()
-            }
-          }
-          window.addEventListener('pointermove', onMove)
-          window.addEventListener('pointerup', onUp)
+            finishPreview(snapshot, changes, cancelled)
+          })
         }
 
         const updateSelected = patch => {
@@ -1620,8 +2160,7 @@ window.__ModuleLoader__.load({
             color: 'slate',
             zIndex: 0,
           }
-          commitNodes(prev => [frame, ...prev])
-          setSelectedIds(new Set([frame.id]))
+          if (commitNodes(prev => [frame, ...prev])) setSelectedIds(new Set([frame.id]))
         }
 
         const shiftZOrder = dir => {
@@ -1656,7 +2195,7 @@ window.__ModuleLoader__.load({
           }
           setSending(true)
           try {
-            await flushSave()
+            if (!await writer.flush()) return
             const snap = renderBoardSnapshot(stageRef.current, nodesRef.current, scopeSet)
             const snapshots = snap ? [{
               mediaType: snap.mediaType,
@@ -1675,7 +2214,7 @@ window.__ModuleLoader__.load({
             })
             setPromptText('')
             onToast?.(t('sentToast'), 'success', {
-              label: t('openCanvas'),
+              label: t('openConversation'),
               onClick: () => store.openSession(memorial.sessionId, 'chat'),
             })
           } catch (err) {
@@ -1715,9 +2254,38 @@ window.__ModuleLoader__.load({
         const showStrokeOpts = selectedNodes.some(n => ['rect', 'ellipse', 'line', 'arrow', 'freehand'].includes(n.type))
         const showConnOpts = selectedNodes.some(n => n.type === 'line' || n.type === 'arrow')
         const showFontOpts = selectedNodes.some(n => n.type === 'text')
+        const pressed = (test, list = selectedNodes) => list.every(test) || (list.some(test) ? 'mixed' : false)
+        const connectors = selectedNodes.filter(n => n.type === 'line' || n.type === 'arrow')
+        const dashed = pressed(n => n.dashed, connectors)
+        const curved = pressed(n => n.curved, connectors)
         const anyLocked = selectedNodes.some(n => n.locked)
         const canUndo = histTick >= 0 && historyRef.current.past.length > 0
         const canRedo = histTick >= 0 && historyRef.current.future.length > 0
+
+        React.useLayoutEffect(() => {
+          actions.current = { startNodeMove, startConnectorEndDrag, handleDispatch, editField, beginEditing, finishEditing, setLightbox }
+        })
+        const connectorZoom = selectedNodes.some(n => n.type === 'line' || n.type === 'arrow') ? viewport.zoom : 1
+        const layers = React.useMemo(() => {
+          const cards = []
+          const shapes = []
+          for (const original of pendingText ? [...sortedNodes, pendingText] : sortedNodes) {
+            const n = preview?.get(original.id) ?? original
+            const isSel = selectedIds.has(n.id)
+            if (['rect', 'ellipse', 'line', 'arrow', 'freehand'].includes(n.type)) {
+              shapes.push(h(BoardShape, { key: n.id, node: n, isSel, actions,
+                fromNode: preview?.get(n.fromBinding?.nodeId) ?? nodeById.get(n.fromBinding?.nodeId),
+                toNode: preview?.get(n.toBinding?.nodeId) ?? nodeById.get(n.toBinding?.nodeId),
+                zoom: isSel && (n.type === 'line' || n.type === 'arrow') ? connectorZoom : 1,
+              }))
+            } else {
+              cards.push(h(BoardCard, { key: n.id, node: n, isSel, isEdit: n.id === editingId, actions, t,
+                canDispatch: Boolean(memorial?.sessionId), memorialId: memorial?.id, workspacePath: memorial?.workspacePath,
+              }))
+            }
+          }
+          return { cards, shapes }
+        }, [sortedNodes, preview, pendingText, nodeById, selectedIds, editingId, t, memorial?.id, memorial?.workspacePath, memorial?.sessionId, connectorZoom])
 
         const tools = [
           { id: 'select', label: t('toolSelect') },
@@ -1734,7 +2302,12 @@ window.__ModuleLoader__.load({
         ]
 
         return h('div', {
-          ref: stageRef,
+          ref: stageRef, role: 'region', tabIndex: 0, 'aria-label': t('emptyTitle'),
+          onPointerDownCapture: e => {
+            if (!e.target.closest?.('input, textarea, button, a, [contenteditable=true], .mmb-dock, .mmb-inspector, .mmb-ai-bar, .mmb-zoom-hud, .mmb-lb')) {
+              e.currentTarget.focus({ preventScroll: true })
+            }
+          },
           className: `mmb-stage${panning ? ' is-panning' : ''}${spaceDown || tool === 'hand' ? ' is-hand' : ''}${tool !== 'select' && tool !== 'hand' ? ' is-draw' : ''}${dragFiles ? ' is-drag-files' : ''}`,
           style: dotStyle,
           onPointerDown: onStagePointerDown,
@@ -1746,9 +2319,9 @@ window.__ModuleLoader__.load({
         h('input', {
           ref: fileInputRef,
           type: 'file',
-          accept: 'image/*',
+          accept: '.png,.jpg,.jpeg,.webp,.gif,.avif,.bmp,.ico,.svg',
           multiple: true,
-          className: 'mmb-sr',
+          className: 'mmb-sr', tabIndex: -1, 'aria-label': t('toolImage'),
           onChange: e => {
             if (e.target.files?.length) void uploadImagesAt(e.target.files)
             e.target.value = ''
@@ -1757,7 +2330,9 @@ window.__ModuleLoader__.load({
 
         dragFiles ? h('div', { className: 'mmb-drop-banner' }, t('dropImagesHint')) : null,
 
-        h('div', { className: 'mmb-status-pill' },
+        h('div', { className: 'mmb-status-pill', role: 'status' },
+          h('span', { className: 'mmb-sync-tag', title: t('boardLimit') }, nodes.length + '/' + MAX_BOARD_NODES),
+          syncState === 'error' ? h('span', { className: 'mmb-sync-tag' }, t('unsaved')) : null,
           memorial?.boardPath ? h('span', { className: 'mmb-path-chip mmp-ellip', title: memorial.boardPath }, memorial.boardPath) : null,
           uploading ? h('span', { className: 'mmb-sync-tag' }, t('uploading')) : null,
           syncState === 'saving' ? h('span', { className: 'mmb-sync-tag' }, t('saving')) : null,
@@ -1774,37 +2349,40 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: `mmb-swatch${selectedNodes.every(n => n.color === c) ? ' is-on' : ''}`,
             style: { '--sw': COLOR_META[c].stroke },
-            'aria-label': c,
+            'aria-label': t(c), 'aria-pressed': pressed(n => n.color === c),
             onClick: () => { setColor(c); updateSelected({ color: c }) },
           }))),
         showStrokeOpts ? h('div', { className: 'mmb-insp-group' },
           STROKE_WIDTHS.map((sw, idx) => h(Button, {
             key: sw,
             size: 'sm',
-            variant: singleSel?.strokeWidth === sw ? 'primary' : 'ghost',
+            variant: pressed(n => n.strokeWidth === sw) === true ? 'primary' : 'ghost',
+            'aria-pressed': pressed(n => n.strokeWidth === sw), 'aria-label': t(['thin', 'medium', 'thick'][idx]),
             onClick: () => { setStrokeWidth(sw); updateSelected({ strokeWidth: sw }) },
           }, idx === 0 ? 'S' : (idx === 1 ? 'M' : 'L')))) : null,
         showConnOpts ? h('div', { className: 'mmb-insp-group' },
           h(Button, {
             size: 'sm',
-            variant: singleSel?.dashed ? 'primary' : 'ghost',
-            onClick: () => updateSelected({ dashed: !singleSel?.dashed }),
+            variant: dashed === true ? 'primary' : 'ghost', 'aria-pressed': dashed,
+            onClick: () => updateSelected({ dashed: dashed !== true }),
           }, t('dashed')),
           h(Button, {
             size: 'sm',
-            variant: singleSel?.curved ? 'primary' : 'ghost',
-            onClick: () => updateSelected({ curved: !singleSel?.curved }),
+            variant: curved === true ? 'primary' : 'ghost', 'aria-pressed': curved,
+            onClick: () => updateSelected({ curved: curved !== true }),
           }, t('curved')),
           singleSel ? h(Button, {
             size: 'sm',
             variant: 'ghost',
-            onClick: () => setEditingId(singleSel.id),
+            disabled: singleSel.locked,
+            onClick: () => beginEditing(singleSel),
           }, t('addLabel')) : null) : null,
         showFontOpts ? h('div', { className: 'mmb-insp-group' },
           FONT_SIZES.map(fs => h(Button, {
             key: fs,
             size: 'sm',
-            variant: singleSel?.fontSize === fs ? 'primary' : 'ghost',
+            variant: pressed(n => n.fontSize === fs) === true ? 'primary' : 'ghost',
+            'aria-pressed': pressed(n => n.fontSize === fs), 'aria-label': tf(t, 'fontSize', { n: fs }),
             onClick: () => updateSelected({ fontSize: fs }),
           }, `${fs}`))) : null,
         selectedNodes.length >= 2 ? h('div', { className: 'mmb-insp-group' },
@@ -1816,7 +2394,7 @@ window.__ModuleLoader__.load({
           wrapTip(t('bringFront'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('bringFront'), icon: h(IconBoard, { kind: 'front', size: 13 }), onClick: () => shiftZOrder('front') }), 'bottom'),
           wrapTip(t('sendBack'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('sendBack'), icon: h(IconBoard, { kind: 'back', size: 13 }), onClick: () => shiftZOrder('back') }), 'bottom'),
           wrapTip(anyLocked ? t('unlock') : t('lock'), h(Button, {
-            size: 'sm', variant: anyLocked ? 'primary' : 'ghost', 'aria-label': anyLocked ? t('unlock') : t('lock'),
+            size: 'sm', variant: anyLocked ? 'primary' : 'ghost', 'aria-label': t('lock'), 'aria-pressed': pressed(n => n.locked),
             icon: h(IconBoard, { kind: anyLocked ? 'lock' : 'unlock', size: 13 }),
             onClick: () => commitNodes(prev => prev.map(n => (selectedIds.has(n.id) ? { ...n, locked: !anyLocked } : n))),
           }), 'bottom'),
@@ -1824,168 +2402,7 @@ window.__ModuleLoader__.load({
           wrapTip(t('deleteSel'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('deleteSel'), icon: h(IconTrashOutlineRegular, { size: 13 }), onClick: deleteSelected }), 'bottom'))) : null,
 
         h('div', { className: 'mmb-world', style: worldStyle },
-          sortedNodes.map(n => {
-            if (['rect', 'ellipse', 'line', 'arrow', 'freehand'].includes(n.type)) return null
-            const isSel = selectedIds.has(n.id)
-            const isEdit = editingId === n.id
-            const cm = COLOR_META[n.color] || COLOR_META.slate
-
-            if (n.type === 'frame') {
-              return h('div', {
-                key: n.id,
-                className: `mmb-node mmb-frame${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
-                style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 0 },
-                onPointerDown: e => startNodeMove(e, n),
-              },
-              h('div', { className: 'mmb-frame-head', onDoubleClick: e => { e.stopPropagation(); setEditingId(n.id) } },
-                isEdit
-                  ? h(Input, {
-                      value: n.title || '',
-                      className: 'mmb-frame-input',
-                      onChange: e => commitNodes(prev => prev.map(x => (x.id === n.id ? { ...x, title: e.target.value } : x)), { recordHistory: false }),
-                      onBlur: () => setEditingId(null),
-                      onKeyDown: e => { if (!isImeComposing(e) && (e.key === 'Enter' || e.key === 'Escape')) setEditingId(null) },
-                      onPointerDown: e => e.stopPropagation(),
-                    })
-                  : h('span', { className: 'mmb-frame-title' }, n.title || 'Frame'),
-                memorial?.sessionId ? h('button', {
-                  type: 'button',
-                  className: 'mmb-frame-send',
-                  onPointerDown: e => e.stopPropagation(),
-                  onClick: e => { e.stopPropagation(); void handleDispatch('revise', [n.id]) },
-                }, t('frameSend')) : null))
-            }
-
-            if (n.type === 'image') {
-              const url = resolveAssetUrl(memorial?.id, n.path, memorial?.workspacePath)
-              return h('div', {
-                key: n.id,
-                className: `mmb-node mmb-image${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
-                style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 1 },
-                onPointerDown: e => startNodeMove(e, n),
-                onDoubleClick: e => { e.stopPropagation(); if (url) setLightbox({ src: url, alt: n.caption || n.alt || '' }) },
-              },
-              url ? h('img', {
-                src: url,
-                alt: n.alt || '',
-                draggable: false,
-                'data-board-node-id': n.id,
-                className: 'mmb-img-el',
-              }) : h('div', { className: 'mmb-img-missing' }, n.path),
-              (n.caption || n.alt) ? h('div', { className: 'mmb-img-cap mmp-ellip' }, n.caption || n.alt) : null)
-            }
-
-            if (n.type === 'sticky') {
-              return h('div', {
-                key: n.id,
-                className: `mmb-node mmb-sticky${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
-                style: {
-                  left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 2,
-                  background: cm.stickyBg, borderColor: cm.stickyBorder, color: cm.stickyText,
-                },
-                onPointerDown: e => startNodeMove(e, n),
-                onDoubleClick: e => { e.stopPropagation(); if (!n.locked) setEditingId(n.id) },
-              },
-              n.shortId ? h('span', { className: 'mmb-badge', style: { background: cm.stroke } }, n.shortId) : null,
-              isEdit
-                ? h('textarea', {
-                    className: 'mmb-sticky-ta',
-                    value: n.text || '',
-                    placeholder: t('stickyPh'),
-                    autoFocus: true,
-                    onPointerDown: e => e.stopPropagation(),
-                    onChange: e => commitNodes(prev => prev.map(x => (x.id === n.id ? { ...x, text: e.target.value } : x)), { recordHistory: false }),
-                    onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') setEditingId(null) },
-                    onBlur: () => setEditingId(null),
-                  })
-                : h('div', { className: 'mmb-sticky-body' }, n.text || h('span', { className: 'mmb-ph' }, t('stickyPh'))))
-            }
-
-            if (n.type === 'text') {
-              return h('div', {
-                key: n.id,
-                className: `mmb-node mmb-text${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
-                style: {
-                  left: `${n.x}px`, top: `${n.y}px`, minWidth: `${n.w}px`, minHeight: `${n.h}px`, zIndex: n.zIndex || 3,
-                  fontSize: `${n.fontSize || 18}px`,
-                  color: n.color === 'slate' ? 'var(--dsw-alias-label-primary)' : cm.stroke,
-                },
-                onPointerDown: e => startNodeMove(e, n),
-                onDoubleClick: e => { e.stopPropagation(); if (!n.locked) setEditingId(n.id) },
-              },
-              isEdit
-                ? h('textarea', {
-                    className: 'mmb-text-ta',
-                    value: n.text || '',
-                    placeholder: t('textPh'),
-                    autoFocus: true,
-                    onPointerDown: e => e.stopPropagation(),
-                    onChange: e => commitNodes(prev => prev.map(x => (x.id === n.id ? { ...x, text: e.target.value } : x)), { recordHistory: false }),
-                    onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') setEditingId(null) },
-                    onBlur: () => setEditingId(null),
-                  })
-                : h('div', { className: 'mmb-text-body' }, n.text || h('span', { className: 'mmb-ph' }, t('textPh'))))
-            }
-
-            if (n.type === 'markdown') {
-              return h('div', {
-                key: n.id,
-                className: `mmb-node mmb-md${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
-                style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 2 },
-                onPointerDown: e => startNodeMove(e, n),
-                onDoubleClick: e => { e.stopPropagation(); if (!n.locked) setEditingId(n.id) },
-              },
-              h('div', { className: 'mmb-md-head' },
-                isEdit
-                  ? h(Input, {
-                      value: n.title || '',
-                      placeholder: t('mdTitlePh'),
-                      onPointerDown: e => e.stopPropagation(),
-                      onChange: e => commitNodes(prev => prev.map(x => (x.id === n.id ? { ...x, title: e.target.value } : x)), { recordHistory: false }),
-                      onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') setEditingId(null) },
-                    })
-                  : h('span', { className: 'mmb-md-title mmp-ellip' }, n.title || 'Markdown'),
-                isEdit ? h(Button, { size: 'sm', variant: 'primary', onPointerDown: e => e.stopPropagation(), onClick: () => setEditingId(null) }, t('done')) : null),
-              isEdit
-                ? h('textarea', {
-                    className: 'mmb-md-ta',
-                    value: n.text || '',
-                    placeholder: t('mdBodyPh'),
-                    autoFocus: true,
-                    onPointerDown: e => e.stopPropagation(),
-                    onChange: e => commitNodes(prev => prev.map(x => (x.id === n.id ? { ...x, text: e.target.value } : x)), { recordHistory: false }),
-                    onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') setEditingId(null) },
-                  })
-                : h('div', { className: 'mmb-md-body' },
-                    MarkdownText
-                      ? h(MarkdownText, { text: n.text || '', labels: markdownLabels(t) })
-                      : h('pre', { className: 'mmb-md-pre' }, n.text || '')))
-            }
-
-            if (n.type === 'canvas') {
-              return h('div', {
-                key: n.id,
-                className: `mmb-node mmb-canvas${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
-                style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 2 },
-                onPointerDown: e => startNodeMove(e, n),
-              },
-              h('div', { className: 'mmb-md-head' },
-                h('span', { className: 'mmb-md-title mmp-ellip' }, h(IconCodeOutlineRegular, { size: 13 }), ' ', n.title || n.path),
-                h(Button, {
-                  size: 'sm',
-                  variant: 'ghost',
-                  icon: h(IconRightUpOutlineRegular, { size: 12 }),
-                  onPointerDown: e => e.stopPropagation(),
-                  onClick: e => {
-                    e.stopPropagation()
-                    ctx.sidebarRight?.openResource?.({ kind: 'file', path: n.path }, { title: n.title || n.path })
-                  },
-                }, t('openCanvas'))),
-              h('div', { className: 'mmb-canvas-body' },
-                h('code', { className: 'mmb-canvas-path' }, n.path)))
-            }
-            return null
-          }),
+          layers.cards,
 
           h('svg', { className: 'mmb-svg-layer' },
             h('defs', null,
@@ -1995,76 +2412,7 @@ window.__ModuleLoader__.load({
                 viewBox: '0 0 10 10', refX: 8.5, refY: 5, markerWidth: 6.5, markerHeight: 6.5, orient: 'auto-start-reverse',
               }, h('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: COLOR_META[c].stroke })))),
 
-            sortedNodes.map(n => {
-              if (!['rect', 'ellipse', 'line', 'arrow', 'freehand'].includes(n.type)) return null
-              const isSel = selectedIds.has(n.id)
-              const cm = COLOR_META[n.color] || COLOR_META.vermilion
-              const sw = n.strokeWidth || 2.5
-              const dash = n.dashed ? '8 5' : undefined
-
-              if (n.type === 'rect') {
-                return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => startNodeMove(e, n) },
-                  h('rect', {
-                    x: n.x, y: n.y, width: n.w, height: n.h, rx: 8,
-                    fill: cm.fill, stroke: cm.stroke, strokeWidth: sw, strokeDasharray: dash,
-                    className: 'mmb-hit-shape',
-                  }),
-                  n.shortId ? h('g', { transform: `translate(${n.x}, ${n.y - 22})` },
-                    h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
-                    h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null,
-                  isSel ? h('rect', { x: n.x - 2, y: n.y - 2, width: n.w + 4, height: n.h + 4, rx: 9, fill: 'none', stroke: 'var(--dsw-alias-state-business-primary)', strokeWidth: 1.4 / viewport.zoom, strokeDasharray: `${4 / viewport.zoom} ${3 / viewport.zoom}`, pointerEvents: 'none' }) : null)
-              }
-
-              if (n.type === 'ellipse') {
-                return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => startNodeMove(e, n) },
-                  h('ellipse', {
-                    cx: n.x + n.w / 2, cy: n.y + n.h / 2, rx: Math.max(2, n.w / 2), ry: Math.max(2, n.h / 2),
-                    fill: cm.fill, stroke: cm.stroke, strokeWidth: sw, strokeDasharray: dash,
-                    className: 'mmb-hit-shape',
-                  }),
-                  n.shortId ? h('g', { transform: `translate(${n.x}, ${n.y - 22})` },
-                    h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
-                    h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null)
-              }
-
-              if (n.type === 'freehand') {
-                const d = smoothPath(n.points)
-                return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => startNodeMove(e, n) },
-                  h('path', { d, fill: 'none', stroke: 'transparent', strokeWidth: Math.max(14, sw * 4), className: 'mmb-hit-stroke' }),
-                  h('path', { d, fill: 'none', stroke: cm.stroke, strokeWidth: sw, strokeLinecap: 'round', strokeLinejoin: 'round', pointerEvents: 'none' }),
-                  n.shortId ? h('g', { transform: `translate(${n.x}, ${n.y - 22})` },
-                    h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
-                    h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null)
-              }
-
-              if (n.type === 'line' || n.type === 'arrow') {
-                const [p0, p1] = resolveConnectorPts(n, nodeById)
-                const geom = connectorPathData(p0, p1, n.curved)
-                const handleR = 5.5 / Math.max(0.35, viewport.zoom)
-                return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => startNodeMove(e, n), onDoubleClick: e => { e.stopPropagation(); setEditingId(n.id) } },
-                  h('path', { d: geom.d, fill: 'none', stroke: 'transparent', strokeWidth: Math.max(16, sw * 4), className: 'mmb-hit-stroke' }),
-                  h('path', {
-                    d: geom.d, fill: 'none', stroke: cm.stroke, strokeWidth: sw, strokeLinecap: 'round', strokeDasharray: dash,
-                    markerEnd: n.type === 'arrow' ? `url(#mmb-arr-${n.color || 'vermilion'})` : undefined,
-                    pointerEvents: 'none',
-                  }),
-                  n.label ? h('g', { transform: `translate(${geom.mid[0]}, ${geom.mid[1]})`, pointerEvents: 'none' },
-                    h('rect', { x: -(n.label.length * 4.5 + 10), y: -11, width: n.label.length * 9 + 20, height: 22, rx: 6, fill: 'var(--dsw-alias-bg-layer-2)', stroke: cm.stroke, strokeWidth: 1 }),
-                    h('text', { x: 0, y: 4, textAnchor: 'middle', fill: cm.stroke, fontSize: 12, fontWeight: 600 }, n.label)) : null,
-                  n.shortId ? h('g', { transform: `translate(${geom.mid[0] - 12}, ${geom.mid[1] - (n.label ? 32 : 22)})`, pointerEvents: 'none' },
-                    h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
-                    h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null,
-                  isSel && !n.locked ? h('circle', {
-                    cx: p0[0], cy: p0[1], r: handleR, className: 'mmb-end-handle',
-                    onPointerDown: e => startConnectorEndDrag(e, n, 0),
-                  }) : null,
-                  isSel && !n.locked ? h('circle', {
-                    cx: p1[0], cy: p1[1], r: handleR, className: 'mmb-end-handle',
-                    onPointerDown: e => startConnectorEndDrag(e, n, 1),
-                  }) : null)
-              }
-              return null
-            }),
+            layers.shapes,
 
             drawing ? (() => {
               const cm = COLOR_META[drawing.color] || COLOR_META.vermilion
@@ -2103,8 +2451,8 @@ window.__ModuleLoader__.load({
               })) : null,
 
             guides.map((g, i) => (g.kind === 'v'
-              ? h('line', { key: `gv-${i}`, x1: g.pos, y1: g.from, x2: g.pos, y2: g.to, stroke: '#ec4899', strokeWidth: 1 / viewport.zoom, strokeDasharray: `${4 / viewport.zoom} ${3 / viewport.zoom}`, pointerEvents: 'none' })
-              : h('line', { key: `gh-${i}`, x1: g.from, y1: g.pos, x2: g.to, y2: g.pos, stroke: '#ec4899', strokeWidth: 1 / viewport.zoom, strokeDasharray: `${4 / viewport.zoom} ${3 / viewport.zoom}`, pointerEvents: 'none' }))),
+              ? h('line', { key: `gv-${i}`, x1: g.pos, y1: g.from, x2: g.pos, y2: g.to, stroke: 'var(--dsw-alias-state-business-primary)', strokeWidth: 1 / viewport.zoom, strokeDasharray: `${4 / viewport.zoom} ${3 / viewport.zoom}`, pointerEvents: 'none' })
+              : h('line', { key: `gh-${i}`, x1: g.from, y1: g.pos, x2: g.to, y2: g.pos, stroke: 'var(--dsw-alias-state-business-primary)', strokeWidth: 1 / viewport.zoom, strokeDasharray: `${4 / viewport.zoom} ${3 / viewport.zoom}`, pointerEvents: 'none' }))),
 
             marquee ? h('rect', {
               x: marquee.x, y: marquee.y, width: marquee.w, height: marquee.h,
@@ -2112,7 +2460,7 @@ window.__ModuleLoader__.load({
               strokeWidth: 1.2 / viewport.zoom, pointerEvents: 'none',
             }) : null),
 
-          singleSel && !singleSel.locked && !['line', 'arrow', 'freehand'].includes(singleSel.type) ? h('div', {
+          singleSel && !editingId && !singleSel.locked && !['line', 'arrow', 'freehand'].includes(singleSel.type) ? h('div', {
             className: 'mmb-sel-box',
             style: { left: `${singleSel.x}px`, top: `${singleSel.y}px`, width: `${singleSel.w}px`, height: `${singleSel.h}px` },
           },
@@ -2135,15 +2483,15 @@ window.__ModuleLoader__.load({
             },
             h(Input, {
               value: target.label || '',
-              placeholder: t('labelPh'),
+              placeholder: t('labelPh'), 'aria-label': t('labelPh'), maxLength: 200,
               autoFocus: true,
-              onChange: e => commitNodes(prev => prev.map(x => (x.id === target.id ? { ...x, label: e.target.value } : x)), { recordHistory: false }),
-              onBlur: () => setEditingId(null),
-              onKeyDown: e => { if (!isImeComposing(e) && (e.key === 'Enter' || e.key === 'Escape')) setEditingId(null) },
+              onChange: e => editField(target, 'label', e.target.value),
+              onBlur: () => finishEditing(target.id),
+              onKeyDown: e => { if (!isImeComposing(e) && (e.key === 'Enter' || e.key === 'Escape')) finishEditing(target.id) },
             }))
           })()),
 
-        nodes.length === 0 ? h('div', { className: 'mmb-empty', onPointerDown: e => e.stopPropagation() },
+        !nodes.length && !pendingText ? h('div', { className: 'mmb-empty', onPointerDown: e => e.stopPropagation() },
           h('div', { className: 'mmb-empty-title' }, t('emptyTitle')),
           h('div', { className: 'mmb-empty-desc' }, t('emptyDesc')),
           h('div', { className: 'mmb-empty-acts' },
@@ -2153,11 +2501,11 @@ window.__ModuleLoader__.load({
 
         h('div', { className: 'mmb-zoom-hud', onPointerDown: e => e.stopPropagation(), onClick: e => e.stopPropagation() },
           wrapTip(t('zoomOut'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('zoomOut'), onClick: () => zoomBy(0.8) }, '-')),
-          wrapTip(t('zoomReset'), h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setViewport(prev => ({ ...prev, zoom: 1 })); scheduleSave() } }, `${Math.round(viewport.zoom * 100)}%`)),
+          wrapTip(t('zoomReset'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('zoomReset'), onClick: () => setViewport(prev => ({ ...prev, zoom: 1 })) }, `${Math.round(viewport.zoom * 100)}%`)),
           wrapTip(t('zoomIn'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('zoomIn'), onClick: () => zoomBy(1.25) }, '+')),
           wrapTip(t('fitAll'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('fitAll'), icon: h(IconBoard, { kind: 'fit', size: 13 }), onClick: () => fitNodes() }))),
 
-        h('div', { className: 'mmb-dock', role: 'toolbar', 'aria-label': 'Board tools', onPointerDown: e => e.stopPropagation(), onClick: e => e.stopPropagation() },
+        h('div', { className: 'mmb-dock', role: 'toolbar', 'aria-label': t('boardTools'), onPointerDown: e => e.stopPropagation(), onClick: e => e.stopPropagation() },
           tools.map(item => wrapTip(item.label, h(Button, {
             key: item.id,
             size: 'sm',
@@ -2165,7 +2513,7 @@ window.__ModuleLoader__.load({
             'aria-label': item.label,
             'aria-pressed': tool === item.id,
             icon: h(IconBoard, { kind: item.id, size: 15 }),
-            onClick: () => { setTool(item.id); setEditingId(null) },
+            onClick: () => { setTool(item.id); finishEditing() },
           }))),
           h('span', { className: 'mmb-sep', 'aria-hidden': true }),
           wrapTip(t('toolImage'), h(Button, {
@@ -2193,16 +2541,16 @@ window.__ModuleLoader__.load({
             size: 'sm',
             variant: 'ghost',
             disabled: sending,
-            icon: h(IconQuestionOutlineRegular, { size: 13 }),
+            'aria-label': t('sendAsk'), icon: h(IconQuestionOutlineRegular, { size: 13 }),
             onClick: () => void handleDispatch('ask-only'),
-          }, t('sendAsk')),
+          }, h('span', { className: 'mmb-send-label' }, t('sendAsk'))),
           h(Button, {
             size: 'sm',
             variant: 'primary',
             disabled: sending,
-            icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
+            'aria-label': t('sendRevise'), icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
             onClick: () => void handleDispatch('revise'),
-          }, t('sendRevise'))) : null,
+          }, h('span', { className: 'mmb-send-label' }, t('sendRevise')))) : null,
 
         lightbox && ImageLightbox ? h(ImageLightbox, {
           open: true,
@@ -2211,7 +2559,7 @@ window.__ModuleLoader__.load({
           onClose: () => setLightbox(null),
         }) : null,
         lightbox && !ImageLightbox ? h('div', { className: 'mmb-lb', onClick: () => setLightbox(null) },
-          h('button', { type: 'button', className: 'mmb-lb-close', onClick: () => setLightbox(null) }, h(IconCloseOutlineRegular, { size: 16 })),
+          h('button', { type: 'button', className: 'mmb-lb-close', 'aria-label': t('closeImage'), onClick: () => setLightbox(null) }, h(IconCloseOutlineRegular, { size: 16 })),
           h('img', { src: lightbox.src, alt: lightbox.alt || '', className: 'mmb-lb-img' })) : null)
       }
 
@@ -2231,6 +2579,7 @@ window.__ModuleLoader__.load({
       'client.board.css': {
         text: () => `
 .mmb-stage{position:relative;flex:1 1 auto;width:100%;height:100%;min-height:420px;overflow:hidden;background-color:var(--dsw-alias-bg-base);background-image:radial-gradient(circle,var(--dsw-alias-border-l2) 1px,transparent 1px);user-select:none;-webkit-user-select:none;touch-action:none}
+.mmb-stage:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
 .mmb-stage.is-hand{cursor:grab}
 .mmb-stage.is-panning{cursor:grabbing !important}
 .mmb-stage.is-draw{cursor:crosshair}
@@ -2258,7 +2607,7 @@ window.__ModuleLoader__.load({
 .mmb-img-missing{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:12px;font-size:12px;color:var(--dsw-alias-label-tertiary);text-align:center;word-break:break-all}
 .mmb-img-cap{position:absolute;left:2px;right:2px;bottom:-22px;font-size:11.5px;color:var(--dsw-alias-label-secondary);pointer-events:none}
 
-.mmb-sticky{display:flex;flex-direction:column;padding:12px 13px;border:1px solid;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.08);cursor:grab}
+.mmb-sticky{display:flex;flex-direction:column;padding:12px 13px;border:1px solid color-mix(in srgb,var(--mmb-ink) 50%,var(--dsw-alias-border-l2));background:color-mix(in srgb,var(--mmb-ink) 14%,var(--dsw-alias-bg-layer-1));color:var(--dsw-alias-label-primary);border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.08);cursor:grab}
 .mmb-sticky.is-sel{box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary),0 10px 24px rgba(0,0,0,.12)}
 .mmb-sticky-body{flex:1 1 auto;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;overflow:auto}
 .mmb-sticky-ta{flex:1 1 auto;width:100%;height:100%;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-size:13px;line-height:1.5;user-select:text;-webkit-user-select:text}
@@ -2267,7 +2616,7 @@ window.__ModuleLoader__.load({
 .mmb-text{padding:4px 6px;border-radius:6px;cursor:grab;font-weight:600;line-height:1.35}
 .mmb-text.is-sel{outline:1.5px solid var(--dsw-alias-state-business-primary)}
 .mmb-text-body{white-space:pre-wrap;word-break:break-word}
-.mmb-text-ta{width:100%;min-height:1.4em;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;user-select:text;-webkit-user-select:text}
+.mmb-text-ta{display:block;box-sizing:border-box;width:100%;min-height:1.35em;padding:0;overflow:hidden;line-height:inherit;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;user-select:text;-webkit-user-select:text}
 .mmb-ph{opacity:.45;font-weight:400}
 
 .mmb-md,.mmb-canvas{display:flex;flex-direction:column;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 6px 20px rgba(0,0,0,.08);overflow:hidden;cursor:grab}
@@ -2331,9 +2680,17 @@ window.__ModuleLoader__.load({
 @media (pointer:coarse),(max-width:600px){
   .mmb-inspector,.mmb-dock,.mmb-zoom-hud,.mmb-ai-bar{backdrop-filter:none;background:var(--dsw-alias-bg-layer-2)}
   .mmb-ai-bar{top:auto;bottom:68px;left:12px;right:12px;max-width:none}
-  .mmb-zoom-hud{display:none}
-  .mmb-status-pill{display:none}
-  .mmb-sticky-ta,.mmb-text-ta,.mmb-md-ta{font-size:16px}
+  .mmb-zoom-hud{top:8px;right:8px;bottom:auto;left:auto}
+  .mmb-status-pill{top:8px;left:8px;max-width:calc(100% - 156px);min-height:32px;gap:4px;flex-wrap:wrap}
+  .mmb-status-pill .mmb-path-chip{display:none}
+  .mmb-inspector{top:52px}
+  .mmb-ai-input{min-width:0}
+  .mmb-send-label{display:none}
+  .mmb-ai-scope{max-width:7em;overflow:hidden;text-overflow:ellipsis}
+  .mmb-dock,.mmb-inspector{touch-action:pan-x}
+  .mmb-dock>*,.mmb-insp-group{flex:none}
+  .mmb-sticky-ta,.mmb-md-ta,.mmb-md-head input,.mmb-frame-input,.mmb-ai-input input,.mmb-conn-label-edit input{font-size:16px}
+  .mmb-text-ta{font-size:max(16px,1em)}
 }
 `,
       },

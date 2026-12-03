@@ -342,6 +342,7 @@ declare module 'dsh/canvas' {
   export function Swatch(props: { color?: Color | string; size?: number; label?: string; style?: CSSProperties }): ReactElement
 
   export function Button(props: {
+    'aria-pressed'?: boolean
     variant?: 'primary' | 'secondary' | 'ghost'
     size?: 'sm' | 'md'
     disabled?: boolean
@@ -351,6 +352,7 @@ declare module 'dsh/canvas' {
   }): ReactElement
 
   export function IconButton(props: {
+    'aria-pressed'?: boolean
     label: string
     disabled?: boolean
     onClick?: () => void

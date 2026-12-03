@@ -5,34 +5,7 @@ window.__ModuleLoader__.load({
     let primitives = null
     try { primitives = require('@deepseek-ai/dsh-client-ui-primitives') } catch {}
     const h = React.createElement
-    async function copyToClipboard(text) {
-      if (typeof primitives?.writeClipboard === 'function') {
-        try { return (await primitives.writeClipboard(text)) !== false } catch {}
-      }
-      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
-        try {
-          await navigator.clipboard.writeText(text)
-          return true
-        } catch {}
-      }
-      if (typeof document === 'undefined' || typeof document.execCommand !== 'function') return false
-      const active = document.activeElement
-      const area = document.createElement('textarea')
-      area.value = text
-      area.setAttribute('readonly', '')
-      area.style.position = 'fixed'
-      area.style.left = '-9999px'
-      try {
-        document.body.appendChild(area)
-        area.select()
-        return Boolean(document.execCommand('copy'))
-      } catch {
-        return false
-      } finally {
-        area.remove()
-        if (typeof HTMLElement !== 'undefined' && active instanceof HTMLElement) active.focus({ preventScroll: true })
-      }
-    }
+    const copyToClipboard = text => primitives.writeClipboard(text)
     const KEY = 'dsh-canvas'
     const NS = 'canvas'
     const VIEWS = ['preview', 'source', 'history', 'inspect']
@@ -41,8 +14,8 @@ window.__ModuleLoader__.load({
       en: {
         title: 'Canvas',
         subtitle: 'Live sandboxed React, HTML, and SVG artifacts with reactive data binding',
-        on: 'AI on',
-        off: 'AI off',
+        on: 'On',
+        off: 'Off',
         aiHint: 'Allow the agent to create and edit canvases in this session',
         newCanvas: 'New',
         newTitle: 'New Canvas',
@@ -92,7 +65,7 @@ window.__ModuleLoader__.load({
         source: 'Source',
         history: 'History',
         inspect: 'Diagnostics',
-        save: 'Save & Recompile',
+        save: 'Save changes',
         saving: 'Saving…',
         copy: 'Copy',
         delete: 'Delete',
@@ -101,19 +74,21 @@ window.__ModuleLoader__.load({
         deleteWarning: 'This permanently removes the file from disk.',
         restore: 'Restore',
         resetState: 'Reset state',
-        askFix: 'Ask Agent to Fix',
+        askFix: 'Draft a fix request',
         noWorkspace: 'This session has no workspace directory yet.',
-        emptyTitle: 'No Canvas artifacts yet',
+        emptyTitle: 'No canvases yet',
         emptyBody: 'Turn on AI to let the agent build views, or start from a template.',
-        enableSession: 'Enable for this session',
-        loadingRuntime: 'Loading sandbox runtime…',
+        enableSession: 'Enable Canvas for this session',
+        disableSession: 'Disable Canvas for this session',
+        loadingRuntime: 'Loading preview…',
         compileBlocked: 'Preview paused until blocking syntax or policy errors are fixed.',
         runtimeError: 'Runtime error',
         tsErrors: '{n} errors',
-        dockIssues: '{n} issues',
-        noDiagnostics: 'No TypeScript or policy diagnostics.',
-        persistedState: 'Persisted useCanvasState',
-        noState: 'No interactive state stored yet.',
+        typeWarnings: '{n} type warnings',
+        lastPreview: 'Showing runnable revision {n}.',
+        noDiagnostics: 'No problems found.',
+        persistedState: 'Saved interactions',
+        noState: 'No saved interactions yet.',
         revisions: 'Revisions',
         noRevisions: 'No saved revisions yet.',
         revLabel: 'Rev {n}',
@@ -124,10 +99,11 @@ window.__ModuleLoader__.load({
         dataPatched: 'Updated data file',
         sessionSent: 'Message sent to session',
         scheduleTriggered: 'Triggered scheduled task',
-        iteratePlaceholder: 'Ask agent to tweak this canvas… (Enter to insert into chat)',
+        iteratePlaceholder: 'What would you like to change?',
         insertedToChat: 'Inserted into chat draft',
-        iterateSend: 'Iterate',
-        openInCanvas: 'Open',
+        draftUnavailable: 'The chat draft cannot be edited right now.',
+        iterateSend: 'Add to chat draft',
+        openInCanvas: 'Open canvas',
         artifactBuilding: 'Writing artifact…',
         tvStopped: 'Stopped',
         tvInspect: 'Inspect',
@@ -138,9 +114,9 @@ window.__ModuleLoader__.load({
       zh: {
         title: '画布',
         subtitle: '支持实时数据绑定的沙箱交互式 React / HTML / SVG 画布',
-        on: '已启用',
-        off: '未启用',
-        aiHint: '开启后，智能体可在此会话中创建和更新画布',
+        on: '已开启',
+        off: '已关闭',
+        aiHint: '允许智能体在当前会话创建和修改画布',
         newCanvas: '新建',
         newTitle: '新建画布',
         create: '创建',
@@ -189,7 +165,7 @@ window.__ModuleLoader__.load({
         source: '源码',
         history: '历史',
         inspect: '诊断与状态',
-        save: '保存并重新编译',
+        save: '保存改动',
         saving: '保存中…',
         copy: '复制',
         delete: '删除',
@@ -198,18 +174,20 @@ window.__ModuleLoader__.load({
         deleteWarning: '将从磁盘移除该文件。',
         restore: '恢复此版本',
         resetState: '重置状态',
-        askFix: '让智能体修复',
+        askFix: '起草修复请求',
         noWorkspace: '当前会话还没有关联工作区目录。',
-        emptyTitle: '暂无画布文件',
+        emptyTitle: '暂无画布',
         emptyBody: '开启后智能体可编写视图，或从模板新建。',
-        enableSession: '在当前会话启用',
-        loadingRuntime: '正在加载沙箱运行时…',
+        enableSession: '在当前会话开启画布',
+        disableSession: '在当前会话关闭画布',
+        loadingRuntime: '正在加载预览…',
         compileBlocked: '存在语法或安全策略错误，修复后恢复预览。',
         runtimeError: '运行时错误',
         tsErrors: '{n} 处错误',
-        dockIssues: '有 {n} 处问题',
-        noDiagnostics: '无 TypeScript 或策略诊断错误。',
-        persistedState: '持久化的 useCanvasState',
+        typeWarnings: '{n} 条类型警告',
+        lastPreview: '当前显示可运行的修订 {n}。',
+        noDiagnostics: '没有发现问题。',
+        persistedState: '已保存的交互状态',
         noState: '尚无已保存的交互状态。',
         revisions: '修订记录',
         noRevisions: '暂无修订记录。',
@@ -221,10 +199,11 @@ window.__ModuleLoader__.load({
         dataPatched: '已更新数据文件',
         sessionSent: '已发送消息到目标会话',
         scheduleTriggered: '已触发定时任务',
-        iteratePlaceholder: '微调画布…（Enter 填入输入框）',
-        insertedToChat: '已填入主输入框',
-        iterateSend: '发送调整',
-        openInCanvas: '打开',
+        iteratePlaceholder: '希望怎样调整这张画布？',
+        insertedToChat: '已填入聊天草稿',
+        draftUnavailable: '暂时无法编辑聊天草稿。',
+        iterateSend: '填入聊天草稿',
+        openInCanvas: '打开画布',
         artifactBuilding: '正在编写画布…',
         tvStopped: '已中止',
         tvInspect: '查看',
@@ -251,7 +230,7 @@ window.__ModuleLoader__.load({
       '.border{border:1px solid var(--cv-border,rgba(128,128,128,.2))}',
       '.bg-surface{background:var(--cv-surface,rgba(128,128,128,.08))}.bg-elevated{background:var(--cv-elevated,rgba(128,128,128,.12))}',
       '.text-xs{font-size:11px;line-height:16px}.text-sm{font-size:12.5px;line-height:18px}.text-base{font-size:13.5px;line-height:20px}.text-lg{font-size:16px;line-height:24px}.text-xl{font-size:20px;line-height:28px}',
-      '.text-muted{color:var(--cv-text-secondary,inherit);opacity:.85}.font-medium{font-weight:500}.font-semibold{font-weight:600}.font-bold{font-weight:700}',
+      '.text-muted{color:var(--cv-text-secondary,inherit)}.font-medium{font-weight:500}.font-semibold{font-weight:600}.font-bold{font-weight:700}',
       '.font-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}',
       '.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.overflow-auto{overflow:auto}.space-y-2>*+*{margin-top:8px}.space-y-3>*+*{margin-top:12px}.space-y-4>*+*{margin-top:16px}',
@@ -306,17 +285,6 @@ window.__ModuleLoader__.load({
       return el
     }
 
-    function NativeModal({ title, onClose, footer, children }) {
-      const ref = React.useRef(null)
-      React.useEffect(() => {
-        const el = ref.current
-        el?.showModal?.()
-        return () => { if (el?.open) el.close() }
-      }, [])
-      return h('dialog', { ref, className: 'cv cv-modal', 'aria-label': title, onCancel: e => { e.preventDefault(); onClose() } },
-        h('strong', null, title), children, footer)
-    }
-
     const encode = s => encodeURIComponent(s)
     const fileAddress = (sessionId, path) => `dsh-resource://file/session/${encode(sessionId)}/${path.replace(/\\/g, '/').split('/').map(encode).join('/')}`
 
@@ -331,25 +299,45 @@ window.__ModuleLoader__.load({
     function readHostTheme(scheme) {
       const overrides = {}
       if (typeof document !== 'undefined' && typeof getComputedStyle === 'function') {
-        const cs = getComputedStyle(document.body || document.documentElement)
+        const cs = getComputedStyle(document.body)
         for (const [k, v] of [
           ['bgEditor', 'bg-base'],
           ['bgChrome', 'bg-layer-1'],
           ['bgElevated', 'bg-layer-2'],
+          ['mask', 'bg-mask-1'],
+          ['thumb', 'switch-thumb'],
           ['textPrimary', 'label-primary'],
           ['textSecondary', 'label-secondary'],
           ['textTertiary', 'label-tertiary'],
           ['accentPrimary', 'state-business-primary'],
-          ['accentControl', 'state-business-primary'],
+          ['accentControl', 'button-primary-fill'],
+          ['textOnAccent', 'label-primary-foreground'],
+          ['textQuaternary', 'label-tertiary'],
+          ['textLink', 'link'],
+          ['fillPrimary', 'interactive-bg-active'],
+          ['fillSecondary', 'interactive-bg-hover'],
+          ['fillTertiary', 'card-fill'],
+          ['fillQuaternary', 'card-tile-fill'],
+          ['strokePrimary', 'border-l3'],
+          ['strokeSecondary', 'border-l2'],
+          ['strokeTertiary', 'border-l1'],
+          ['chartBlue', 'chart-messages'],
+          ['chartViolet', 'chart-tools'],
+          ['chartNeutral', 'chart-system'],
+          ['info', 'state-business-primary'],
+          ['diffAddedBg', 'code-diff-added'],
+          ['diffRemovedBg', 'code-diff-deleted'],
+          ['diffAddedText', 'file-diff-added-marker'],
+          ['diffRemovedText', 'file-diff-deleted-marker'],
           ['success', 'state-success-primary'],
-          ['warn', 'state-warn-primary'],
+          ['warn', 'state-warn-label'],
           ['error', 'state-error-primary'],
         ]) {
           const val = cs.getPropertyValue(`--dsw-alias-${v}`).trim()
           if (val) overrides[k] = val
         }
       }
-      return { kind: scheme === 'light' ? 'light' : 'dark', overrides }
+      return { kind: (scheme?.colorScheme ?? scheme) === 'light' ? 'light' : 'dark', overrides }
     }
 
     function sandboxBootstrap() {
@@ -367,7 +355,7 @@ window.__ModuleLoader__.load({
         r.setProperty('--cv-bg', o.bgEditor || (isLight ? '#ffffff' : '#111318'))
         r.setProperty('--cv-surface', o.bgChrome || (isLight ? '#f6f7f9' : '#171a21'))
         r.setProperty('--cv-elevated', o.bgElevated || (isLight ? '#ffffff' : '#1e222b'))
-        r.setProperty('--cv-border', isLight ? 'rgba(17,24,39,0.12)' : 'rgba(255,255,255,0.12)')
+        r.setProperty('--cv-border', o.strokeSecondary || (isLight ? 'rgba(17,24,39,0.12)' : 'rgba(255,255,255,0.12)'))
         r.setProperty('--cv-text', o.textPrimary || (isLight ? '#111827' : '#eceff4'))
         r.setProperty('--cv-text-secondary', o.textSecondary || (isLight ? '#4b5563' : '#b2bac9'))
         r.setProperty('--cv-accent', o.accentPrimary || (isLight ? '#2563eb' : '#4f8ff7'))
@@ -431,6 +419,11 @@ window.__ModuleLoader__.load({
           activePort.postMessage({ type: 'runtime/error', message: event.message || 'Unhandled artifact error', stack: '' }, [])
         }
       })
+      window.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
+          activePort?.postMessage({ type: 'runtime/escape' }, [])
+        }
+      })
       window.addEventListener('unhandledrejection', event => {
         const msg = String(event.reason?.message ?? event.reason ?? 'Unhandled promise rejection')
         if (window.__DSH_CANVAS_RUNTIME__) window.__DSH_CANVAS_RUNTIME__.reportError(msg)
@@ -441,7 +434,7 @@ window.__ModuleLoader__.load({
         window.removeEventListener('message', receive)
         const port = event.ports[0]
         activePort = port
-        const { runtime, theme, state, data, code, kind, revisionKey } = event.data
+        const { runtime, theme, state, stateVersion, data, code, kind, revisionKey } = event.data
         activeKind = kind || 'react'
         try {
           if (activeKind === 'html') {
@@ -453,7 +446,7 @@ window.__ModuleLoader__.load({
             rtScript.nonce = nonce
             rtScript.textContent = runtime
             document.head.append(rtScript)
-            window.__DSH_CANVAS_RUNTIME__.init(port, theme, state, data)
+            window.__DSH_CANVAS_RUNTIME__.init(port, theme, state, data, stateVersion)
             if (typeof code === 'string') runReactCode(code, revisionKey)
           }
         } catch (err) {
@@ -465,7 +458,9 @@ window.__ModuleLoader__.load({
             if (activeKind === 'react') window.__DSH_CANVAS_RUNTIME__?.setTheme(msg.theme)
             else applySimpleTheme(msg.theme)
           } else if (msg.type === 'host/state') {
-            window.__DSH_CANVAS_RUNTIME__?.replaceState(msg.state)
+            window.__DSH_CANVAS_RUNTIME__?.patchState(msg.changes, msg.removed, msg.version)
+          } else if (msg.type === 'host/ack') {
+            window.__DSH_CANVAS_RUNTIME__?.acknowledgeState(msg.id, msg.version)
           } else if (msg.type === 'host/data') {
             window.__DSH_CANVAS_RUNTIME__?.replaceData(msg.data)
           } else if (msg.type === 'host/code') {
@@ -507,7 +502,7 @@ window.__ModuleLoader__.load({
         code: canvas.compiled ?? '',
       }).replace(/</g, '\\u003c')
       const safeRuntime = String(runtime ?? '').replace(/<\/script/gi, '<\\/script')
-      return `<!doctype html><html><head><meta charset="utf-8"><title>${canvas.title}</title><style>${SANDBOX_UTILITY_CSS}</style></head><body><div id="dsh-canvas-root"></div><script>${safeRuntime}</script><script>(function(){var p=${payload};var noopPort={postMessage:function(){}};window.__DSH_CANVAS_RUNTIME__.init(noopPort,p.theme,p.state,p.data);var fn=new Function('require','module','exports','React',p.code);window.__DSH_CANVAS_RUNTIME__.mountCanvas(fn,'export');})();</script></body></html>`
+      return `<!doctype html><html><head><meta charset="utf-8"><title>${canvas.title}</title><style>${SANDBOX_UTILITY_CSS}</style></head><body><div id="dsh-canvas-root"></div><script>${safeRuntime}</script><script>(function(){var p=${payload};var noopPort={localOnly:true,postMessage:function(){}};window.__DSH_CANVAS_RUNTIME__.init(noopPort,p.theme,p.state,p.data);var fn=new Function('require','module','exports','React',p.code);window.__DSH_CANVAS_RUNTIME__.mountCanvas(fn,'export');})();</script></body></html>`
     }
 
     let runtimePromise = null
@@ -555,19 +550,32 @@ window.__ModuleLoader__.load({
       }
       const listeners = new Set()
       let es = null
+      let cursor = 0
+      let snapshotCursor = 0
+      let generation = 0
+      let fetching = null
+      let lastWake = 0
+      let needsSync = false
+      const visible = () => typeof document === 'undefined' || !document.hidden
 
       const emit = () => { for (const fn of listeners) fn() }
       const shouldStream = snap => Boolean(snap?.enabled) || (Array.isArray(snap?.canvases) && snap.canvases.length > 0)
       const applySnapshot = data => {
-        if (!data || typeof data !== 'object') return
+        if (!data || typeof data !== 'object' || data.cursor < snapshotCursor) return
+        snapshotCursor = data.cursor ?? 0
+        cursor = Math.max(cursor, snapshotCursor)
+        const previous = new Map(state.canvases.map(c => [c.path, c]))
         state = {
           status: 'ready',
           sessionId: data.sessionId ?? sessionId,
           enabled: Boolean(data.enabled),
           cwd: data.cwd ?? cwd,
           activePath: data.activePath ?? '',
-          canvases: Array.isArray(data.canvases) ? data.canvases : [],
-          dataTick: Number(data.dataTick ?? state.dataTick ?? 0),
+          canvases: (data.canvases ?? []).map(c => {
+            const old = previous.get(c.path)
+            return old && old.stateVersion > c.stateVersion ? { ...c, state: old.state, stateVersion: old.stateVersion } : c
+          }),
+          dataTick: Math.max(data.dataTick ?? 0, state.dataTick),
           error: '',
         }
         if (listeners.size > 0) {
@@ -583,32 +591,65 @@ window.__ModuleLoader__.load({
         return params.toString()
       }
 
-      const fetchState = async () => {
+      const applyPatch = patch => {
+        const target = state.canvases.find(c => c.path === patch.path)
+        if (!target || target.stateVersion >= patch.stateVersion) return
+        const next = { ...target, state: patch.reset ? {} : { ...target.state, ...patch.changes }, stateVersion: patch.stateVersion }
+        state = { ...state, canvases: state.canvases.map(c => c === target ? next : c) }
+        emit()
+      }
+
+      const fetchState = async (again = false) => {
+        if (!visible() || !listeners.size) return
+        const owner = generation
+        if (fetching?.owner === owner) {
+          fetching.again ||= again
+          return
+        }
+        const request = { owner, again: false }
+        fetching = request
         try {
           const res = await fetch(`/canvas/state?${queryString()}`, { cache: 'no-store' })
-          applySnapshot(await readJsonResponse(res))
+          const data = await readJsonResponse(res)
+          if (owner === generation) applySnapshot(data)
         } catch (err) {
+          if (owner !== generation) return
           state = { ...state, status: 'error', error: err.message }
           emit()
+        } finally {
+          if (fetching === request) {
+            fetching = null
+            if (request.again) void fetchState()
+          }
         }
       }
 
       const connect = () => {
-        if (es || listeners.size === 0 || !shouldStream(state)) return
+        if (es || !visible() || listeners.size === 0 || !shouldStream(state)) return
         const stream = new EventSource(`/canvas/events?${queryString()}`)
         es = stream
-        stream.addEventListener('message', e => {
-          try { applySnapshot(JSON.parse(e.data)) } catch {}
-        })
-        stream.addEventListener('data', e => {
+        const listen = (event, handle) => stream.addEventListener(event, e => {
+          if (es !== stream) return
           try {
             const payload = JSON.parse(e.data)
-            state = { ...state, dataTick: Number(payload?.dataTick ?? (state.dataTick + 1)) }
-            emit()
+            handle(payload)
+            cursor = Math.max(cursor, payload.cursor ?? 0)
           } catch {}
         })
+        listen('sync', data => {
+          if (needsSync || data.cursor !== cursor) void fetchState(true)
+          needsSync = false
+        })
+        listen('invalidate', () => { void fetchState(true) })
+        listen('state', applyPatch)
+        listen('data', data => {
+          state = { ...state, dataTick: data.dataTick }
+          emit()
+        })
         stream.addEventListener('error', () => {
-          if (stream.readyState === EventSource.CLOSED && es === stream) es = null
+          if (es !== stream) return
+          needsSync = true
+          if (stream.readyState === EventSource.CLOSED) es = null
         })
       }
 
@@ -616,6 +657,7 @@ window.__ModuleLoader__.load({
         if (es) {
           es.close()
           es = null
+          needsSync = true
         }
       }
 
@@ -639,19 +681,30 @@ window.__ModuleLoader__.load({
         disconnect,
         hasListeners: () => listeners.size > 0,
         wake() {
-          if (listeners.size > 0 && !es && shouldStream(state)) connect()
+          if (!visible()) {
+            disconnect()
+            lastWake = 0
+            return
+          }
+          if (!listeners.size || es) return
+          if (shouldStream(state)) connect()
+          else if (Date.now() - lastWake > 1000) {
+            lastWake = Date.now()
+            void fetchState()
+          }
         },
         setCwd(nextCwd) {
           if (!nextCwd || nextCwd === cwd) return
+          generation++
           cwd = nextCwd
-          const wasStreaming = Boolean(es)
+          cursor = snapshotCursor = 0
           disconnect()
-          if (listeners.size > 0) {
-            if (wasStreaming && shouldStream(state)) connect()
-            else void fetchState()
-          }
+          state = { ...EMPTY_SNAPSHOT, status: 'loading', sessionId, cwd }
+          emit()
+          if (listeners.size > 0) void fetchState()
         },
         async op(payload) {
+          const owner = generation
           const res = await fetch('/canvas/op', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -662,7 +715,10 @@ window.__ModuleLoader__.load({
             }),
           })
           const data = await readJsonResponse(res)
-          if (Array.isArray(data.canvases)) applySnapshot(data)
+          if (owner === generation && (payload.cwd === undefined || payload.cwd === cwd)) {
+            if (Array.isArray(data.canvases)) applySnapshot(data)
+            else if (data.changes && (!es || es.readyState !== EventSource.OPEN)) applyPatch(data)
+          }
           return data
         },
       }
@@ -689,11 +745,16 @@ window.__ModuleLoader__.load({
       return store
     }
 
-    function useCanvasSession(sessionId, cwd) {
+    function useCanvasStore(sessionId, cwd) {
       const store = React.useMemo(() => (sessionId ? getSessionStore(sessionId, cwd) : null), [sessionId])
       React.useEffect(() => {
         if (store && cwd) store.setCwd(cwd)
       }, [store, cwd])
+      return store
+    }
+
+    function useCanvasSession(sessionId, cwd) {
+      const store = useCanvasStore(sessionId, cwd)
       const snapshot = React.useSyncExternalStore(
         store ? store.subscribe : noopSubscribe,
         store ? store.getSnapshot : getEmptySnapshot,
@@ -708,7 +769,6 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, DICTS), 'canvas: locale')
         ctx.effect(() => {
           const wakeAll = () => {
-            if (typeof document !== 'undefined' && document.hidden) return
             for (const store of sessionStores.values()) store.wake()
           }
           if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('focus', wakeAll)
@@ -730,39 +790,67 @@ window.__ModuleLoader__.load({
         }
         const openSidebar = params => ctx.sidebarRight.openTab(KEY, params ? { params } : undefined)
 
-        function SandboxFrame({ canvas, scheme, dataTick, queryData, onSetState, onAction, onRuntimeError, onLiveData, t }) {
+        function SandboxFrame({ canvas, scheme, dataTick, queryData, onSetState, onAction, onRuntimeError, onLiveData, onEscape, t }) {
           const hostRef = React.useRef(null)
           const portRef = React.useRef(null)
+          const sentRef = React.useRef(null)
           const readyRef = React.useRef(false)
           const subsRef = React.useRef(null)
+          const requestRef = React.useRef(0)
           const [loading, setLoading] = React.useState(true)
-          const callbacksRef = React.useRef({ onSetState, onAction, onRuntimeError, queryData, onLiveData })
-          callbacksRef.current = { onSetState, onAction, onRuntimeError, queryData, onLiveData }
+          const callbacksRef = React.useRef(null)
+          callbacksRef.current = { onSetState, onAction, onRuntimeError, queryData, onLiveData, onEscape }
 
-          const compiled = canvas.compiled
+          const { compiled, path, state, stateVersion, previewRevision } = canvas
           const kind = canvas.kind || 'react'
-          const revisionKey = `${canvas.path}:${canvas.revision}:${canvas.mtimeMs}`
+          const revisionKey = `${path}:${previewRevision}`
+          const latestRef = React.useRef(null)
+          latestRef.current = { compiled, path, revisionKey, scheme, state, stateVersion }
+
+          const syncFrame = React.useCallback(() => {
+            const port = portRef.current
+            const sent = sentRef.current
+            const next = latestRef.current
+            if (!port || !readyRef.current || !sent || next.path !== sent.path) return
+            sentRef.current = next
+            if (next.compiled && next.revisionKey !== sent.revisionKey) {
+              port.postMessage({ type: 'host/code', code: next.compiled, theme: readHostTheme(next.scheme), revisionKey: next.revisionKey })
+            }
+            if (next.scheme !== sent.scheme) port.postMessage({ type: 'host/theme', theme: readHostTheme(next.scheme) })
+            if (kind === 'react' && next.stateVersion !== sent.stateVersion) {
+              const changes = Object.fromEntries(Object.entries(next.state).filter(([k, v]) => !Object.is(sent.state[k], v)))
+              const removed = Object.keys(sent.state).filter(k => !Object.hasOwn(next.state, k))
+              port.postMessage({ type: 'host/state', changes, removed, version: next.stateVersion })
+            }
+          }, [kind])
 
           const fetchAndPushData = React.useCallback(async () => {
-            if (!subsRef.current || !portRef.current || !callbacksRef.current.queryData) return
+            const port = portRef.current
+            const subs = subsRef.current
+            if (!port || !subs || !callbacksRef.current.queryData) return
+            const id = ++requestRef.current
             try {
-              const data = await callbacksRef.current.queryData(subsRef.current)
+              const data = await callbacksRef.current.queryData(subs)
+              if (port !== portRef.current || id !== requestRef.current) return
               callbacksRef.current.onLiveData?.(data)
-              portRef.current?.postMessage({ type: 'host/data', data }, [])
+              port.postMessage({ type: 'host/data', data })
             } catch {}
           }, [])
 
           React.useEffect(() => {
-            if (!compiled) {
-              setLoading(false)
-              return undefined
-            }
+            if (compiled == null) return undefined
             let canceled = false
             let frame = null
             let port1 = null
+            let closeTimer = null
+            let initialized = false
+            let writes = Promise.resolve()
+            const persist = onSetState
             setLoading(true)
-            readyRef.current = false
-            subsRef.current = null
+            const closePort = () => {
+              clearTimeout(closeTimer)
+              port1?.close()
+            }
 
             const runtimeTask = kind === 'react' ? loadRuntime() : Promise.resolve('')
             runtimeTask.then(runtime => {
@@ -779,15 +867,30 @@ window.__ModuleLoader__.load({
 
               port1.addEventListener('message', ({ data }) => {
                 if (!data || typeof data !== 'object') return
+                if (data.type === 'state/closed') return closePort()
+                if (data.type === 'state/set') {
+                  writes = writes.then(() => persist(data.changes)).then(result => {
+                    if (!canceled) port1.postMessage({ type: 'host/ack', id: data.id, version: result.stateVersion })
+                  }).catch(err => {
+                    if (canceled) return
+                    port1.postMessage({ type: 'host/ack', id: data.id, version: 0 })
+                    callbacksRef.current.onRuntimeError(err.message)
+                  })
+                  return
+                }
+                if (canceled || latestRef.current.path !== path) return
                 if (data.type === 'runtime/ready') {
                   readyRef.current = true
                   setLoading(false)
                   callbacksRef.current.onRuntimeError('')
+                  syncFrame()
                 } else if (data.type === 'runtime/error') {
+                  readyRef.current = true
                   setLoading(false)
                   callbacksRef.current.onRuntimeError(data.message || 'Canvas runtime error')
-                } else if (data.type === 'state/set') {
-                  callbacksRef.current.onSetState(data.key, data.value)
+                  syncFrame()
+                } else if (data.type === 'runtime/escape') {
+                  callbacksRef.current.onEscape?.()
                 } else if (data.type === 'action') {
                   callbacksRef.current.onAction(data.action)
                 } else if (data.type === 'data/subscribe') {
@@ -801,26 +904,20 @@ window.__ModuleLoader__.load({
 
               // external: sandboxed srcdoc iframe has opaque origin, so transfer a private MessagePort with '*'
               frame.addEventListener('load', () => {
-                if (canceled) return
+                const next = latestRef.current
+                if (canceled || next.path !== path) return
                 try {
-                  frame.contentWindow.postMessage(
-                    {
-                      runtime,
-                      theme: readHostTheme(scheme),
-                      state: canvas.state ?? {},
-                      code: compiled,
-                      kind,
-                      revisionKey,
-                    },
-                    '*',
-                    [channel.port2],
-                  )
+                  frame.contentWindow.postMessage({
+                    runtime, kind, theme: readHostTheme(next.scheme), state: next.state, stateVersion: next.stateVersion,
+                    code: next.compiled, revisionKey: next.revisionKey,
+                  }, '*', [channel.port2])
+                  sentRef.current = next
+                  initialized = true
                 } catch (err) {
                   setLoading(false)
                   callbacksRef.current.onRuntimeError(err.message)
                 }
               }, { once: true })
-
               hostRef.current.replaceChildren(frame)
             }).catch(err => {
               if (canceled) return
@@ -832,42 +929,26 @@ window.__ModuleLoader__.load({
               canceled = true
               readyRef.current = false
               portRef.current = null
+              sentRef.current = null
               subsRef.current = null
-              try { port1?.close() } catch {}
               if (frame) frame.remove()
+              if (initialized && kind === 'react') closeTimer = setTimeout(closePort, 500)
+              else closePort()
             }
-          }, [canvas.path, kind, Boolean(compiled)])
+          }, [path, kind, compiled != null])
 
+          React.useEffect(syncFrame, [revisionKey, scheme, stateVersion, syncFrame])
           React.useEffect(() => {
-            if (!portRef.current || !readyRef.current || !compiled) return
-            portRef.current.postMessage({ type: 'host/code', code: compiled, theme: readHostTheme(scheme), revisionKey }, [])
-          }, [compiled, revisionKey])
-
-          React.useEffect(() => {
-            if (!portRef.current || !readyRef.current) return
-            portRef.current.postMessage({ type: 'host/theme', theme: readHostTheme(scheme) }, [])
-          }, [scheme])
-
-          React.useEffect(() => {
-            if (!portRef.current || !readyRef.current || kind !== 'react') return
-            portRef.current.postMessage({ type: 'host/state', state: canvas.state ?? {} }, [])
-          }, [canvas.state, kind])
-
-          React.useEffect(() => {
-            if (!readyRef.current || !subsRef.current) return
-            fetchAndPushData()
+            if (readyRef.current && subsRef.current) fetchAndPushData()
           }, [dataTick, fetchAndPushData])
 
-          if (!compiled) {
-            return h('div', { className: 'cv-empty' }, h('p', null, t('compileBlocked')))
-          }
-
+          if (compiled == null) return h('div', { className: 'cv-empty' }, h('p', null, t('compileBlocked')))
           return h('div', { className: 'cv-frame-wrap' },
             loading && h('div', { className: 'cv-notice', role: 'status' }, t('loadingRuntime')),
             h('div', { ref: hostRef, className: 'cv-frame-wrap' }))
         }
 
-        function FullscreenDialog({ canvas, scheme, dataTick, queryData, onSetState, onAction, onRuntimeError, onLiveData, onExport, onClose, t }) {
+        function FullscreenDialog({ canvas, scheme, dataTick, queryData, onSetState, onAction, onRuntimeError, onLiveData, onExport, onFix, onClose, t }) {
           const dialogRef = React.useRef(null)
           const backdropPress = React.useRef(false)
           const ButtonComp = primitives?.Button
@@ -895,56 +976,55 @@ window.__ModuleLoader__.load({
               h('strong', { className: 'cv-ellipsis' }, canvas.title),
               h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, (canvas.kind || 'react').toUpperCase())),
             h('div', { className: 'cv-row' },
+              onFix && dlgBtn(t('askFix'), undefined, 'primary', () => { dialogRef.current?.close(); onFix() }),
               onExport && dlgBtn(t('exportHtml'), ic('Download', '↓'), 'outline', onExport),
               dlgBtn(t('close'), ic('Close', '×'), 'ghost', () => dialogRef.current?.close()))),
           h('div', { className: 'cv-body' },
-            h(SandboxFrame, { canvas, scheme, dataTick, queryData, onSetState, onAction, onRuntimeError, onLiveData, t })))
+            h(SandboxFrame, { canvas, scheme, dataTick, queryData, onSetState, onAction, onRuntimeError, onLiveData, onEscape: () => dialogRef.current?.close(), t })))
         }
 
         function ComposerTrigger({ sessionId, useSessions }) {
           const t = useLocale()
           const cwd = useSessions ? (useSessions(s => s.byId?.[sessionId]?.cwd ?? '') ?? '') : ''
-          const { snapshot } = useCanvasSession(sessionId, cwd)
-          if (!sessionId) return null
-          const compact = snapshot.canvases.length === 0
-          const mode = t(snapshot.enabled ? 'on' : 'off')
-          const tipText = compact ? `${t('title')}: ${mode}` : mode
+          const store = useCanvasStore(sessionId, cwd)
+          const getControls = React.useMemo(() => {
+            let last
+            return () => {
+              const state = store?.getSnapshot()
+              const enabled = state?.status === 'loading' ? null : Boolean(state?.enabled)
+              const count = state?.canvases.length ?? 0
+              if (!last || enabled !== last.enabled || count !== last.count) last = { enabled, count }
+              return last
+            }
+          }, [store])
+          const { enabled, count } = React.useSyncExternalStore(store?.subscribe ?? noopSubscribe, getControls)
+          const [busy, setBusy] = React.useState(false)
+          const [error, setError] = React.useState('')
+          if (!store) return null
+          const toggle = async () => {
+            setBusy(true)
+            setError('')
+            try { await store.op({ action: 'toggle', enabled: !enabled }) }
+            catch (err) { setError(err.message) }
+            finally { setBusy(false) }
+          }
+          const tip = t(enabled ? 'disableSession' : 'enableSession')
+          const panelLabel = count ? `${t('dockOpen')} · ${t('activeCount', { n: count })}` : t('dockOpen')
           return h('span', { className: 'cv-anchor', 'data-canvas': '' },
-            withTip(tipText, h('button', {
-              type: 'button',
-              className: 'cv-trigger',
-              'data-enabled': snapshot.enabled ? 'true' : undefined,
-              'data-compact': compact ? '' : undefined,
-              title: primitives?.Tooltip ? undefined : tipText,
-              'aria-label': t('title'),
-              onClick: () => openSidebar(),
-            },
-            h(CanvasIcon, { size: 14 }),
-            !compact && h('span', { className: 'cv-label' }, t('title')),
-            !compact && h('span', { className: 'cv-count' }, snapshot.canvases.length),
-            snapshot.enabled && h('span', { className: 'cv-dot', 'aria-hidden': true })), { side: 'top' }))
+            withTip(tip, h('button', {
+              type: 'button', className: 'cv-trigger', 'aria-label': t('aiHint'), 'aria-pressed': Boolean(enabled),
+              title: primitives?.Tooltip ? undefined : tip, disabled: busy || enabled === null, onClick: toggle,
+            }, h(CanvasIcon, { size: 14 }), t('title'), h('span', { className: 'cv-mode' }, t(enabled ? 'on' : 'off'))), { side: 'top' }),
+            withTip(panelLabel, h('button', {
+              type: 'button', className: 'cv-trigger cv-open-panel', 'aria-label': panelLabel,
+              title: primitives?.Tooltip ? undefined : panelLabel, onClick: () => openSidebar(),
+            }, count > 0 ? count : null, ic('ChevronRight', '›')), { side: 'top' }),
+            error && h('span', { className: 'cv-err', role: 'alert' }, error))
         }
 
         function TabTitle() {
           const t = useLocale()
           return h(React.Fragment, null, h(CanvasIcon, { size: 15, className: 'cv-tab-icon' }), t('title'))
-        }
-
-        function InputDock({ sessionId, useSessions }) {
-          const t = useLocale()
-          const cwd = useSessions ? (useSessions(s => s.byId?.[sessionId]?.cwd ?? '') ?? '') : ''
-          const { snapshot } = useCanvasSession(sessionId, cwd)
-          const activeDock = Boolean(sessionId && snapshot.enabled && snapshot.canvases.length > 0)
-          if (!activeDock) return null
-          const active = snapshot.canvases.find(c => c.path === snapshot.activePath) ?? snapshot.canvases[0]
-          return h('div', { className: 'cv cv-dock' },
-            h('div', { className: 'cv-dock-card' },
-              h('button', { type: 'button', className: 'cv-dock-btn', title: t('dockOpen'), onClick: () => openSidebar({ path: active.path }) },
-                h(CanvasIcon, { size: 15 }),
-                h('span', { className: 'cv-dock-title cv-ellipsis' }, active.title),
-                h('span', { className: 'cv-dock-path cv-ellipsis' }, active.relativePath),
-                active.errorCount > 0 && h('span', { className: 'cv-pill', 'data-tone': 'err' }, t('dockIssues', { n: active.errorCount })),
-                snapshot.canvases.length > 1 && h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, t('activeCount', { n: snapshot.canvases.length })))))
         }
 
         function CanvasToolCard({ phase, block, inspect, useDisclosure }) {
@@ -1062,7 +1142,29 @@ window.__ModuleLoader__.load({
           const seenRef = React.useRef({ path: '', source: '' })
           const moreBtnRef = React.useRef(null)
 
-          const active = canvases.find(c => c.path === snapshot.activePath) ?? canvases[0] ?? null
+          const summary = canvases.find(c => c.path === snapshot.activePath) ?? canvases[0] ?? null
+          const [detail, setDetail] = React.useState(null)
+          const [detailError, setDetailError] = React.useState('')
+          const owner = `${sessionId}:${snapshot.cwd}`
+          const active = summary && detail?.path === summary.path && detail.owner === owner
+            ? { ...detail, state: summary.state, stateVersion: summary.stateVersion }
+            : null
+          React.useEffect(() => {
+            let current = true
+            setDetailError('')
+            liveDataRef.current = null
+            if (summary) {
+              op({ action: 'detail', path: summary.path }).then(record => {
+                if (!current) return
+                setDetail(prev => {
+                  const fallback = record.compiled == null && prev?.owner === owner && prev.path === record.path
+                    ? { compiled: prev.compiled, previewRevision: prev.previewRevision } : {}
+                  return { ...record, ...fallback, owner }
+                })
+              }).catch(err => { if (current) setDetailError(err.message) })
+            } else setDetail(null)
+            return () => { current = false }
+          }, [op, owner, summary?.path, summary?.revision, summary?.mtimeMs])
           const showManager = managing && n > 0
           const flash = setNotice
           const guard = fn => { if (dirty) setDialog({ type: 'discard', onConfirm: fn }); else fn() }
@@ -1169,7 +1271,11 @@ window.__ModuleLoader__.load({
           const pick = c => switchTo(c.path)
 
           const doDelete = targets => run(async () => {
-            const items = targets.map(c => ({ path: c.path, source: c.source, state: c.state ?? {} }))
+            const items = []
+            for (const c of targets) {
+              const file = await op({ action: 'detail', path: c.path })
+              items.push({ path: file.path, source: file.source, state: file.state })
+            }
             await op(items.length === 1 ? { action: 'delete', path: items[0].path } : { action: 'delete', paths: items.map(i => i.path) })
             if (items.some(i => i.path === active?.path)) {
               setDirty(false)
@@ -1234,13 +1340,14 @@ window.__ModuleLoader__.load({
             if (!text || !inputActions) return
             try {
               const span = inputActions.captureInsertion?.() ?? { start: 0, end: 0 }
-              if (inputActions.insertText(text, span) === false) return
+              if (inputActions.insertText(text, span) === false) { flash(t('draftUnavailable')); return false }
               flash(t('insertedToChat'))
               requestAnimationFrame(() => {
                 const editor = document.querySelector('[data-composer-card] [contenteditable="true"]') ?? document.querySelector('[data-composer-card] textarea')
                 editor?.focus({ preventScroll: true })
               })
-            } catch {}
+              return true
+            } catch { flash(t('draftUnavailable')); return false }
           }
 
           const handleAskFix = () => {
@@ -1258,8 +1365,7 @@ window.__ModuleLoader__.load({
             e.preventDefault()
             const req = iterateText.trim()
             if (!req || !active) return
-            insertPrompt(t('iteratePrompt', { path: active.relativePath, title: active.title, request: req }))
-            setIterateText('')
+            if (insertPrompt(t('iteratePrompt', { path: active.relativePath, title: active.title, request: req }))) setIterateText('')
           }
 
           const queryData = React.useCallback(subscriptions => op({ action: 'queryData', subscriptions }), [op])
@@ -1292,16 +1398,15 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const handleSetState = (key, value) => {
-            if (!active) return
-            op({ action: 'setState', path: active.path, key, value }).catch(() => {})
-          }
+          const handleSetState = changes => op({ action: 'setState', cwd: snapshot.cwd, path: active.path, changes })
 
           const effectiveCwd = snapshot.cwd || cwd
           const revRow = active?.revisions?.find(r => r.revision === selectedRev) ?? active?.revisions?.[active.revisions.length - 1] ?? null
           const hasErrors = Boolean(active && (active.errorCount > 0 || runtimeErr))
+          const warningCount = active?.diagnostics.filter(d => d.severity === 'warning').length ?? 0
 
           const frameProps = {
+            key: owner,
             canvas: active,
             scheme,
             dataTick: snapshot.dataTick,
@@ -1484,6 +1589,7 @@ window.__ModuleLoader__.load({
                       type: 'button',
                       className: 'cv-item-main',
                       'aria-current': !batchMode && current ? 'true' : undefined,
+                      'aria-pressed': batchMode ? on : undefined,
                       onClick: () => (batchMode ? toggleSel(c.path) : pick(c)),
                     },
                     h('span', { className: 'cv-item-text' },
@@ -1508,7 +1614,6 @@ window.__ModuleLoader__.load({
             const nameField = (value, onChange) => field({
               value,
               'aria-label': t('nameLabel'),
-              autoFocus: !ModalComp,
               'data-modal-autofocus': true,
               disabled: busy,
               onChange: e => onChange(e.target.value),
@@ -1582,9 +1687,7 @@ window.__ModuleLoader__.load({
               action = btn(t('delete'), () => doDelete(list), 'danger')
             }
             const footer = h('div', { className: 'cv cv-foot' }, cancel, action)
-            return ModalComp
-              ? h(ModalComp, { open: true, title, closeLabel: t('close'), tone: dialog.type === 'delete' || dialog.type === 'discard' ? 'warning' : undefined, onClose: close, footer }, body)
-              : h(NativeModal, { title, onClose: close, footer }, body)
+            return h(ModalComp, { open: true, title, closeLabel: t('close'), tone: dialog.type === 'delete' || dialog.type === 'discard' ? 'warning' : undefined, onClose: close, footer }, body)
           }
 
           const renderBody = () => {
@@ -1593,31 +1696,23 @@ window.__ModuleLoader__.load({
               id: `${tabsPrefix}-${name}`,
               panelId: `${tabsPrefix}-${name}-panel`,
               value: name,
-              label: name === 'inspect' && hasErrors ? `${t(name)} (${active.errorCount + (runtimeErr ? 1 : 0)})` : t(name),
+              label: name === 'inspect' && (hasErrors || warningCount) ? `${t(name)} (${active.diagnostics.length + (runtimeErr ? 1 : 0)})` : t(name),
             }))
             return h(React.Fragment, null,
-              SegmentedTabsComp
-                ? h(SegmentedTabsComp, {
-                  size: 'sm',
-                  className: 'cv-tabs-bar',
-                  label: t('title'),
-                  value: view,
-                  onChange: setView,
-                  items: tabItems,
-                })
-                : h('div', { className: 'cv-tabs-bar', role: 'tablist', 'aria-label': t('title') }, tabItems.map(item => h('button', {
-                  key: item.value,
-                  id: item.id,
-                  type: 'button',
-                  role: 'tab',
-                  'aria-selected': view === item.value,
-                  'aria-controls': item.panelId,
-                  onClick: () => setView(item.value),
-                }, item.label))),
+              h(SegmentedTabsComp, {
+                size: 'sm',
+                className: 'cv-tabs-bar',
+                label: t('title'),
+                value: view,
+                onChange: setView,
+                items: tabItems,
+              }),
 
               hasErrors && h('div', { className: 'cv-banner', role: 'alert' },
-                h('span', { className: 'cv-ellipsis' }, runtimeErr ? `${t('runtimeError')}: ${runtimeErr}` : t('tsErrors', { n: active.errorCount })),
+                h('span', { className: 'cv-ellipsis' }, runtimeErr ? `${t('runtimeError')}: ${runtimeErr}` : t('tsErrors', { n: active.errorCount }),
+                  !runtimeErr && !active.ok && active.compiled != null && ` · ${t('lastPreview', { n: active.previewRevision })}`),
                 inputActions && textBtn(t('askFix'), handleAskFix)),
+              !hasErrors && warningCount > 0 && h('div', { className: 'cv-notice', role: 'status' }, t('typeWarnings', { n: warningCount })),
 
               h('div', {
                 id: `${tabsPrefix}-${view}-panel`,
@@ -1625,7 +1720,7 @@ window.__ModuleLoader__.load({
                 'aria-labelledby': `${tabsPrefix}-${view}`,
                 className: 'cv-body',
               },
-              view === 'preview' && h(React.Fragment, null,
+              h('div', { style: { display: view === 'preview' ? 'contents' : 'none' } },
                 h(SandboxFrame, frameProps),
                 inputActions && h('form', { className: 'cv-iterate', onSubmit: handleIterate },
                   field({
@@ -1636,7 +1731,7 @@ window.__ModuleLoader__.load({
                     'aria-label': t('iteratePlaceholder'),
                     onChange: e => setIterateText(e.target.value),
                   }),
-                  textBtn(t('iterateSend'), undefined, { type: 'submit', primary: true, icon: ic('Send', ''), disabled: !iterateText.trim() }))),
+                  textBtn(t('iterateSend'), undefined, { type: 'submit', primary: true, disabled: !iterateText.trim() }))),
 
               view === 'source' && h('div', { className: 'cv-scroll' },
                 diskChanged && h('div', { className: 'cv-notice cv-inline', role: 'status' },
@@ -1692,8 +1787,7 @@ window.__ModuleLoader__.load({
 
               view === 'inspect' && h('div', { className: 'cv-scroll' },
                 h('div', { className: 'cv-editor-bar' },
-                  h('strong', null, t('inspect')),
-                  hasErrors && inputActions && textBtn(t('askFix'), handleAskFix, { primary: true })),
+                  h('strong', null, t('inspect'))),
                 active.diagnostics.length === 0 && !runtimeErr
                   ? h('p', { className: 'cv-muted' }, t('noDiagnostics'))
                   : h('ul', { className: 'cv-diag-list' },
@@ -1723,6 +1817,8 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'cv-empty' }, h(CanvasIcon, { size: 28 }), h('p', null, t('noWorkspace')))
               : showManager
                 ? renderManager()
+                : summary && !active
+                  ? h('div', { className: 'cv-empty', role: 'status' }, detailError || t('loadingRuntime'))
                 : !active
                   ? h('div', { className: 'cv-empty' },
                     h(CanvasIcon, { size: 30 }),
@@ -1734,13 +1830,13 @@ window.__ModuleLoader__.load({
                         textBtn(t(x.key), () => quickCreate(x.id), { icon: ic('Plus', '+'), disabled: busy })))))
                   : renderBody(),
 
-            fullscreen && active && h(FullscreenDialog, { ...frameProps, onExport: handleExport, onClose: () => setFullscreen(false) }),
+            fullscreen && active && h(FullscreenDialog, { ...frameProps, onExport: handleExport, onFix: hasErrors && inputActions ? handleAskFix : undefined, onClose: () => setFullscreen(false) }),
             renderModals())
         }
 
         function CanvasPanel({ sessionId, useSessions, useTabInfo, useTheme, inputActions }) {
           const cwd = useSessions ? (useSessions(s => s.byId?.[sessionId]?.cwd ?? '') ?? '') : ''
-          const scheme = useTheme ? useTheme(s => s.active.colorScheme) : (ctx.theme.getTheme()?.active?.colorScheme ?? 'dark')
+          const scheme = useTheme ? useTheme(s => s.active) : ctx.theme.getTheme()?.active
           const { tab } = useTabInfo()
           return h(CanvasWorkspace, { sessionId, cwd, tab, inputActions, scheme })
         }
@@ -1769,7 +1865,6 @@ window.__ModuleLoader__.load({
 
         ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: KEY }, CanvasPanel))
         ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: KEY }, TabTitle))
-        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({ name: 'conversation.input.dock', id: 'canvas', order: 5 }, InputDock))
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({ name: 'conversation.composer.dock', id: 'canvas', order: 15 }, ComposerTrigger))
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'canvas_write', locale: NS, priority: -10 }, CanvasToolCard))
       },
@@ -1778,12 +1873,8 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.cv-anchor{display:inline-flex;min-width:0;max-width:100%;overflow:hidden;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}.cv-trigger{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}.cv-trigger svg{flex:none;width:14px;height:14px}.cv-trigger[data-compact]{padding:1px 4px}@media (max-width:600px){.cv-anchor{flex:none}.cv-trigger{min-height:22px;gap:4px;padding:1px 5px}.cv-label{display:none}}@media (hover:hover){.cv-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}.cv-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}.cv-trigger[data-enabled=true]{color:var(--dsw-alias-label-secondary)}.cv-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-success-primary)}.cv-count{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}.cv-tab-icon{flex:none;color:var(--dsw-alias-label-tertiary)}
-.cv{--cv-l1:var(--dsw-alias-label-primary);--cv-bg:var(--dsw-alias-bg-base);--cv-cf:var(--dsw-alias-card-fill);--cv-mp:var(--dsw-alias-bg-module-platform);--cv-rx:var(--dsw-radius-xs,6px);--cv-r:var(--dsw-radius-sm,8px);--cv-m:var(--ds-font-family-code,ui-monospace,monospace);--cv-b3:.5px solid var(--dsw-alias-border-l3);--cv-b2:.5px solid var(--dsw-alias-border-l2);--cv-b1:.5px solid var(--dsw-alias-border-l1);--cv-l3:var(--dsw-alias-label-tertiary);--cv-l2:var(--dsw-alias-label-secondary);--cv-e:var(--dsw-alias-state-error-primary);--cv-h:var(--dsw-alias-interactive-bg-hover);box-sizing:border-box;min-width:0;color:var(--cv-l1);font-size:13px;line-height:20px}:where(.cv) *,:where(.cv) *::before,:where(.cv) *::after{box-sizing:border-box}:where(.cv) :is(button,select,input,textarea){font:inherit;color:inherit;margin:0}:where(.cv) button{cursor:pointer;background:transparent;border:0;padding:0;text-align:left}.cv :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cv-ellipsis{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.cv-dock{container-type:inline-size;flex:none;margin:0 auto;
-  width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));
-  max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cv-dock-card{position:relative;isolation:isolate;overflow:hidden;border-radius:var(--dsw-radius-md,12px);
-  --dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-panel)}.cv-dock-card::before{content:'';position:absolute;z-index:-1;inset:0;border-radius:inherit;pointer-events:none;
-  background:var(--dsw-specific-menu,var(--cv-bg));backdrop-filter:var(--dsw-menu-backdrop-filter)}@media (max-width:768px),(pointer:coarse){.cv-dock-card::before{background:var(--dsw-alias-bg-layer-1,var(--cv-bg));backdrop-filter:none;-webkit-backdrop-filter:none}}.cv-dock-btn{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:4px 12px;border-radius:inherit}@media (hover:hover){.cv-dock-btn:hover{background:var(--cv-h)}}.cv-dock-title{flex:0 1 auto;max-width:48%;font-weight:500}.cv-dock-path{flex:1 1 0;color:var(--cv-l3);font-size:12px;font-family:var(--cv-m)}.cv-pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:500;flex:none}.cv-pill[data-tone=ok]{color:var(--dsw-alias-state-success-primary);background:var(--dsw-alias-state-success-tertiary)}.cv-pill[data-tone=err]{color:var(--cv-e);background:var(--dsw-alias-interactive-bg-hover-danger)}.cv-pill[data-tone=neutral]{color:var(--cv-l2);background:var(--cv-mp)}.cv-panel{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--cv-bg)}.cv-head{flex:none;display:flex;align-items:center;gap:6px;height:40px;padding:0 8px;border-bottom:var(--cv-b1)}.cv-row{display:flex;align-items:center;gap:8px;min-width:0}.cv-row-wrap{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}.cv-sw{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:var(--cv-r);font-weight:500}.cv-sw:disabled{cursor:default}.cv-chev{flex:none;display:inline-flex;color:var(--cv-l3)}.cv-sw[aria-expanded=true] .cv-chev{transform:rotate(180deg)}.cv-err-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--cv-e)}.cv-tools{flex:none;display:inline-flex;align-items:center;gap:4px}.cv-ai-toggle{flex:none;display:inline-flex;align-items:center;gap:6px}.cv-ai-label{font-size:11.5px;font-weight:500;color:var(--cv-l2);white-space:nowrap}.cv-icon.cv-icon{flex:none;width:28px;height:28px;padding:0;color:var(--cv-l2)}.cv-icon.cv-icon[data-danger]{color:var(--cv-e)}@media (hover:hover){:is(.cv-sw,.cv-chip,.cv-item):hover:not(:disabled){background:var(--cv-h)}}.cv-mgr{flex:1 1 0;min-height:0;display:flex;flex-direction:column}.cv-mgr-bar{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 10px}.cv-grow{flex:1 1 auto;color:var(--cv-l2);font-size:12px}.cv-search{flex:none;margin:0 10px 6px}.cv-search-field{width:100%}.cv-list{flex:1 1 0;min-height:0;overflow-y:auto;list-style:none;margin:0;padding:0 10px 16px;display:flex;flex-direction:column;gap:4px}.cv-item{display:flex;align-items:center;border:.5px solid transparent;border-radius:var(--cv-r)}.cv-item[data-active]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-nav-item-active)}.cv-batch-check{flex:none;padding-left:8px}.cv-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.cv-item-main{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:8px;padding:6px 8px}.cv-item-text{flex:1 1 0;min-width:0;display:flex;flex-direction:column;font-weight:500}.cv-meta{display:flex;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:11px;font-weight:400;color:var(--cv-l3)}.cv-err{color:var(--cv-e)}.cv-acts{flex:none;display:inline-flex;gap:2px;padding-right:4px;opacity:0}.cv-item:hover .cv-acts,.cv-acts:focus-within{opacity:1}@media (hover:none){.cv-acts{opacity:1}}.cv-form{display:flex;flex-direction:column;gap:8px}.cv-form :is(p,ul){margin:0;padding:0;list-style:none}.cv-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.cv-chip{display:flex;flex-direction:column;padding:8px 10px;border:var(--cv-b3);border-radius:var(--cv-r);font-size:12px}.cv-chip span,.cv-hint{color:var(--cv-l3);font-size:11.5px}.cv-chip[aria-checked=true]{border-color:var(--dsw-alias-state-business-primary)}.cv-hint{font-family:var(--cv-m);word-break:break-all}.cv-muted{margin:0;color:var(--cv-l2)}.cv-warn{color:var(--cv-e);font-size:12px}.cv-inline{display:flex;align-items:center;justify-content:space-between;gap:8px}.cv-scroll>.cv-notice{margin:0}.cv-modal{width:min(420px,calc(100vw - 32px));padding:16px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--cv-bg);box-shadow:var(--dsw-elevation-prominent)}.cv-modal[open]{display:flex;flex-direction:column;gap:12px}.cv-modal::backdrop{background:var(--dsw-alias-bg-mask-1)}.cv-foot{display:flex;justify-content:flex-end;gap:8px}.cv-btn-danger.cv-btn-danger{color:var(--cv-e)}.cv-danger-fill.cv-danger-fill{--dsw-alias-button-primary-fill:var(--cv-e);--dsw-alias-button-primary-hover:var(--cv-e);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}.cv-tabs-bar{flex:none;margin:8px 14px 0}.cv-banner{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 14px 0;padding:7px 10px;border-radius:var(--cv-r);font-size:12px;background:var(--dsw-alias-interactive-bg-hover-danger);border:.5px solid color-mix(in srgb,var(--cv-e) 28%,transparent);color:var(--cv-e)}.cv-notice{flex:none;margin:8px 14px 0;padding:6px 10px;border-radius:var(--cv-r);font-size:12px;background:var(--cv-mp);color:var(--cv-l2)}.cv-body{flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.cv-frame-wrap{flex:1 1 0;min-height:0;position:relative;display:flex;flex-direction:column}.cv-frame{flex:1 1 0;width:100%;height:100%;border:0;background:var(--cv-bg)}.cv-scroll{flex:1 1 0;min-height:0;overflow-y:auto;padding:12px 14px 24px;display:flex;flex-direction:column;gap:12px}.cv-iterate{flex:none;display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:var(--cv-b1);background:var(--cv-cf)}.cv-iterate-input{flex:1 1 0;min-width:0}.cv-editor-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.cv-editor-path{font-size:11.5px;color:var(--cv-l3);font-family:var(--cv-m)}.cv-textarea{width:100%;flex:1 1 320px;min-height:280px;padding:10px 12px;border-radius:var(--cv-r);border:var(--cv-b2);background:var(--dsw-alias-markdown-code-block);color:var(--cv-l1);font-family:var(--cv-m);font-size:12px;line-height:18px;resize:none;tab-size:2}.cv-empty{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:48px 24px;text-align:center;color:var(--cv-l3)}.cv-empty h2{margin:0;font-size:15px;font-weight:500;color:var(--cv-l1)}.cv-empty p{margin:0;max-width:360px;font-size:13px;line-height:20px}.cv-diag-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.cv-diag{padding:8px 10px;border-radius:var(--cv-r);border:var(--cv-b2);background:var(--cv-cf);font-size:12px}.cv-diag-meta{display:flex;align-items:center;gap:8px;font-family:var(--cv-m);font-size:11px;color:var(--cv-e);margin-bottom:3px}.cv-pre{margin:0;padding:10px 12px;border-radius:var(--cv-r);border:var(--cv-b1);background:var(--dsw-alias-markdown-code-block);font-family:var(--cv-m);font-size:11.5px;line-height:17px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}.cv-rev-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.cv-rev-row{display:flex;align-items:center;gap:6px;padding:4px 8px 4px 4px;border-radius:var(--cv-r);border:var(--cv-b2);background:var(--cv-cf)}.cv-rev-row[data-active=true]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-nav-item-active)}.cv-rev-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1 1 auto;min-width:0;padding:3px 6px;border-radius:var(--cv-rx);font-size:12px}@media (hover:hover){.cv-rev-btn:hover{background:var(--cv-h)}}.cv-diff{border:var(--cv-b1);border-radius:var(--cv-r);overflow:auto;font-family:var(--cv-m);font-size:11.5px;line-height:18px;max-height:360px}.cv-diff-line{display:flex;white-space:pre;min-width:max-content}.cv-diff-line[data-type=added]{background:var(--dsw-alias-code-diff-added);color:var(--dsw-alias-state-success-primary)}.cv-diff-line[data-type=removed]{background:var(--dsw-alias-code-diff-deleted);color:var(--cv-e)}.cv-diff-num{width:38px;padding:0 5px;text-align:right;color:var(--cv-l3);user-select:none;flex:none}.cv-diff-mark{width:16px;text-align:center;user-select:none;flex:none}.cv-dialog{box-sizing:border-box;width:96vw;height:92dvh;max-width:100vw;max-height:100dvh;padding:0;margin:auto;border:0;border-radius:var(--dsw-radius-lg,16px);color:var(--cv-l1);background:var(--cv-bg);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);overflow:hidden}.cv-dialog[open]{display:flex;flex-direction:column}.cv-dialog::backdrop{background:var(--dsw-alias-bg-mask-1)}.cv-dialog-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:var(--cv-b1);background:var(--cv-cf)}
+      'client.css': { text: () => `.cv-anchor{display:inline-flex;min-width:0;max-width:100%;overflow:hidden;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}.cv-trigger{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}.cv-trigger svg{flex:none;width:14px;height:14px}.cv-open-panel{min-width:26px;justify-content:center;border-inline-start:1px solid var(--dsw-alias-border-l2);border-radius:0;padding:1px 5px}.cv-mode{font-size:.92em;color:var(--dsw-alias-label-secondary)}@media (max-width:600px){.cv-anchor{flex:none}.cv-trigger{min-height:26px;gap:4px;padding:1px 5px}.cv-open-panel{padding:1px 4px}}@media (hover:hover){.cv-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}.cv-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cv-trigger[aria-pressed=true]{background:var(--dsw-alias-button-ghost-active-fill);color:var(--dsw-alias-label-primary)}.cv-count{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}.cv-tab-icon{flex:none;color:var(--dsw-alias-label-tertiary)}
+.cv{--cv-l1:var(--dsw-alias-label-primary);--cv-bg:var(--dsw-alias-bg-base);--cv-cf:var(--dsw-alias-card-fill);--cv-mp:var(--dsw-alias-bg-module-platform);--cv-rx:var(--dsw-radius-xs,6px);--cv-r:var(--dsw-radius-sm,8px);--cv-m:var(--ds-font-family-code,ui-monospace,monospace);--cv-b3:.5px solid var(--dsw-alias-border-l3);--cv-b2:.5px solid var(--dsw-alias-border-l2);--cv-b1:.5px solid var(--dsw-alias-border-l1);--cv-l3:var(--dsw-alias-label-tertiary);--cv-l2:var(--dsw-alias-label-secondary);--cv-e:var(--dsw-alias-state-error-primary);--cv-h:var(--dsw-alias-interactive-bg-hover);box-sizing:border-box;min-width:0;color:var(--cv-l1);font-size:13px;line-height:20px}:where(.cv) *,:where(.cv) *::before,:where(.cv) *::after{box-sizing:border-box}:where(.cv) :is(button,select,input,textarea){font:inherit;color:inherit;margin:0}:where(.cv) button{cursor:pointer;background:transparent;border:0;padding:0;text-align:left}.cv :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cv-ellipsis{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.cv-pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:500;flex:none}.cv-pill[data-tone=ok]{color:var(--dsw-alias-state-success-primary);background:var(--dsw-alias-state-success-tertiary)}.cv-pill[data-tone=err]{color:var(--cv-e);background:var(--dsw-alias-interactive-bg-hover-danger)}.cv-pill[data-tone=neutral]{color:var(--cv-l2);background:var(--cv-mp)}.cv-panel{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--cv-bg)}.cv-head{flex:none;display:flex;align-items:center;gap:6px;height:40px;padding:0 8px;border-bottom:var(--cv-b1)}.cv-row{display:flex;align-items:center;gap:8px;min-width:0}.cv-row-wrap{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}.cv-sw{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:var(--cv-r);font-weight:500}.cv-sw:disabled{cursor:default}.cv-chev{flex:none;display:inline-flex;color:var(--cv-l3)}.cv-sw[aria-expanded=true] .cv-chev{transform:rotate(180deg)}.cv-err-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--cv-e)}.cv-tools{flex:none;display:inline-flex;align-items:center;gap:4px}.cv-ai-toggle{flex:none;display:inline-flex;align-items:center;gap:6px}.cv-ai-label{font-size:11.5px;font-weight:500;color:var(--cv-l2);white-space:nowrap}.cv-icon.cv-icon{flex:none;width:28px;height:28px;padding:0;color:var(--cv-l2)}.cv-icon.cv-icon[data-danger]{color:var(--cv-e)}@media (hover:hover){:is(.cv-sw,.cv-chip,.cv-item):hover:not(:disabled){background:var(--cv-h)}}.cv-mgr{flex:1 1 0;min-height:0;display:flex;flex-direction:column}.cv-mgr-bar{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 10px}.cv-grow{flex:1 1 auto;color:var(--cv-l2);font-size:12px}.cv-search{flex:none;margin:0 10px 6px}.cv-search-field{width:100%}.cv-list{flex:1 1 0;min-height:0;overflow-y:auto;list-style:none;margin:0;padding:0 10px 16px;display:flex;flex-direction:column;gap:4px}.cv-item{display:flex;align-items:center;border:.5px solid transparent;border-radius:var(--cv-r)}.cv-item[data-active]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-nav-item-active)}.cv-batch-check{flex:none;padding-left:8px}.cv-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.cv-item-main{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:8px;padding:6px 8px}.cv-item-text{flex:1 1 0;min-width:0;display:flex;flex-direction:column;font-weight:500}.cv-meta{display:flex;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:11px;font-weight:400;color:var(--cv-l3)}.cv-err{color:var(--cv-e)}.cv-acts{flex:none;display:inline-flex;gap:2px;padding-right:4px;opacity:0}.cv-item:hover .cv-acts,.cv-acts:focus-within{opacity:1}@media (hover:none){.cv-acts{opacity:1}}.cv-form{display:flex;flex-direction:column;gap:8px}.cv-form :is(p,ul){margin:0;padding:0;list-style:none}.cv-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.cv-chip{display:flex;flex-direction:column;padding:8px 10px;border:var(--cv-b3);border-radius:var(--cv-r);font-size:12px}.cv-chip span,.cv-hint{color:var(--cv-l3);font-size:11.5px}.cv-chip[aria-checked=true]{border-color:var(--dsw-alias-state-business-primary)}.cv-hint{font-family:var(--cv-m);word-break:break-all}.cv-muted{margin:0;color:var(--cv-l2)}.cv-warn{color:var(--cv-e);font-size:12px}.cv-inline{display:flex;align-items:center;justify-content:space-between;gap:8px}.cv-scroll>.cv-notice{margin:0}.cv-foot{display:flex;justify-content:flex-end;gap:8px}.cv-btn-danger.cv-btn-danger{color:var(--cv-e)}.cv-danger-fill.cv-danger-fill{--dsw-alias-button-primary-fill:var(--cv-e);--dsw-alias-button-primary-hover:var(--cv-e);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}.cv-tabs-bar{flex:none;margin:8px 14px 0}.cv-banner{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 14px 0;padding:7px 10px;border-radius:var(--cv-r);font-size:12px;background:var(--dsw-alias-interactive-bg-hover-danger);border:.5px solid color-mix(in srgb,var(--cv-e) 28%,transparent);color:var(--cv-e)}.cv-notice{flex:none;margin:8px 14px 0;padding:6px 10px;border-radius:var(--cv-r);font-size:12px;background:var(--cv-mp);color:var(--cv-l2)}.cv-body{flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.cv-frame-wrap{flex:1 1 0;min-height:0;position:relative;display:flex;flex-direction:column}.cv-frame{flex:1 1 0;width:100%;height:100%;border:0;background:var(--cv-bg)}.cv-scroll{flex:1 1 0;min-height:0;overflow-y:auto;padding:12px 14px 24px;display:flex;flex-direction:column;gap:12px}.cv-iterate{flex:none;display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:var(--cv-b1);background:var(--cv-cf)}.cv-iterate-input{flex:1 1 0;min-width:0}.cv-editor-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.cv-editor-path{font-size:11.5px;color:var(--cv-l3);font-family:var(--cv-m)}.cv-textarea{width:100%;flex:1 1 320px;min-height:280px;padding:10px 12px;border-radius:var(--cv-r);border:var(--cv-b2);background:var(--dsw-alias-markdown-code-block);color:var(--cv-l1);font-family:var(--cv-m);font-size:12px;line-height:18px;resize:none;tab-size:2}.cv-empty{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:48px 24px;text-align:center;color:var(--cv-l3)}.cv-empty h2{margin:0;font-size:15px;font-weight:500;color:var(--cv-l1)}.cv-empty p{margin:0;max-width:360px;font-size:13px;line-height:20px}.cv-diag-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.cv-diag{padding:8px 10px;border-radius:var(--cv-r);border:var(--cv-b2);background:var(--cv-cf);font-size:12px}.cv-diag-meta{display:flex;align-items:center;gap:8px;font-family:var(--cv-m);font-size:11px;color:var(--cv-e);margin-bottom:3px}.cv-pre{margin:0;padding:10px 12px;border-radius:var(--cv-r);border:var(--cv-b1);background:var(--dsw-alias-markdown-code-block);font-family:var(--cv-m);font-size:11.5px;line-height:17px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}.cv-rev-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.cv-rev-row{display:flex;align-items:center;gap:6px;padding:4px 8px 4px 4px;border-radius:var(--cv-r);border:var(--cv-b2);background:var(--cv-cf)}.cv-rev-row[data-active=true]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-nav-item-active)}.cv-rev-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1 1 auto;min-width:0;padding:3px 6px;border-radius:var(--cv-rx);font-size:12px}@media (hover:hover){.cv-rev-btn:hover{background:var(--cv-h)}}.cv-diff{border:var(--cv-b1);border-radius:var(--cv-r);overflow:auto;font-family:var(--cv-m);font-size:11.5px;line-height:18px;max-height:360px}.cv-diff-line{display:flex;white-space:pre;min-width:max-content}.cv-diff-line[data-type=added]{background:var(--dsw-alias-code-diff-added);color:var(--dsw-alias-state-success-primary)}.cv-diff-line[data-type=removed]{background:var(--dsw-alias-code-diff-deleted);color:var(--cv-e)}.cv-diff-num{width:38px;padding:0 5px;text-align:right;color:var(--cv-l3);user-select:none;flex:none}.cv-diff-mark{width:16px;text-align:center;user-select:none;flex:none}.cv-dialog{box-sizing:border-box;width:96vw;height:92dvh;max-width:100vw;max-height:100dvh;padding:0;margin:auto;border:0;border-radius:var(--dsw-radius-lg,16px);color:var(--cv-l1);background:var(--cv-bg);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);overflow:hidden}.cv-dialog[open]{display:flex;flex-direction:column}.cv-dialog::backdrop{background:var(--dsw-alias-bg-mask-1)}.cv-dialog-head{flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:var(--cv-b1);background:var(--cv-cf)}
 .cv-tv{position:relative;display:flex;flex-direction:column;min-width:0}
 .cv-tv-row{min-width:0}
 .cv-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
@@ -1805,7 +1896,7 @@ window.__ModuleLoader__.load({
 .cv-tv-open:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media (hover:hover){.cv-tv-open:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}
 @media (hover:none){.cv-toolcard-actions{position:static;align-self:flex-start;height:auto;margin:2px 0 2px 4px;padding-left:0;background:none;opacity:1}}
-@media (pointer:coarse){.cv-textarea{font-size:16px}.cv-icon.cv-icon{width:34px;height:34px}}
+@media (pointer:coarse){.cv-textarea,.cv .cv-iterate-input{font-size:16px}.cv-icon.cv-icon{width:34px;height:34px}}
 @media (prefers-reduced-motion:reduce){.cv-toolcard-actions{transition:none}}
 ` },
     },

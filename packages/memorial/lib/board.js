@@ -282,8 +282,26 @@ export function createEmptyBoard(title = 'Untitled Board') {
   }
 }
 
-export function normalizeBoard(raw, fallbackTitle = 'Untitled Board') {
+export class BoardCapacityError extends Error {
+  constructor(unit, actual, limit) {
+    super(`Board has ${actual} ${unit}; the limit is ${limit}. No changes were saved.`)
+    this.code = 'board_capacity'
+    this.status = 413
+    this.details = { unit, actual, limit }
+  }
+}
+
+function checkBoardBytes(board) {
+  const bytes = Buffer.byteLength(JSON.stringify(board))
+  if (bytes > MAX_BOARD_BYTES) throw new BoardCapacityError('bytes', bytes, MAX_BOARD_BYTES)
+}
+
+export function normalizeBoard(raw, fallbackTitle = 'Untitled Board', forWrite = false) {
   if (!isRecord(raw)) return null
+  if (forWrite) {
+    if (raw.nodes?.length > MAX_BOARD_NODES) throw new BoardCapacityError('nodes', raw.nodes.length, MAX_BOARD_NODES)
+    checkBoardBytes(raw)
+  }
   const title = clampText(raw.title, 180) || clampText(fallbackTitle, 180) || 'Untitled Board'
   const viewport = normalizeViewport(raw.viewport)
   const seen = new Set()
@@ -293,21 +311,18 @@ export function normalizeBoard(raw, fallbackTitle = 'Untitled Board') {
     for (let i = 0; i < raw.nodes.length && nodes.length < MAX_BOARD_NODES; i += 1) {
       const node = normalizeBoardNode(raw.nodes[i], i)
       if (!node || seen.has(node.id)) continue
-      bytes += JSON.stringify(node).length
-      if (bytes > MAX_BOARD_BYTES) break
+      if (!forWrite) {
+        bytes += JSON.stringify(node).length
+        if (bytes > MAX_BOARD_BYTES) break
+      }
       seen.add(node.id)
       nodes.push(node)
     }
   }
   const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : Date.now()
-  return {
-    schema: BOARD_SCHEMA,
-    version: 1,
-    title,
-    viewport,
-    nodes,
-    updatedAt,
-  }
+  const board = { schema: BOARD_SCHEMA, version: 1, title, viewport, nodes, updatedAt }
+  if (forWrite) checkBoardBytes(board)
+  return board
 }
 
 export function nextBoardShortId(nodes) {
@@ -456,10 +471,10 @@ export function seedBoardFromMemorial(memorial) {
     viewport: { x: 0, y: 0, zoom: 1 },
     nodes: nodes.filter(Boolean),
     updatedAt: Date.now(),
-  }, memorial?.title || 'Board')
+  }, memorial?.title || 'Board', true)
 }
 
-export function applyBoardPatch(board, patch = {}) {
+export function applyBoardPatch(board, patch = {}, updatedAt = Date.now()) {
   const base = normalizeBoard(board) ?? createEmptyBoard(patch.title || 'Untitled Board')
   let nodes = base.nodes.slice()
   const byId = () => new Map(nodes.map(n => [n.id, n]))
@@ -511,12 +526,14 @@ export function applyBoardPatch(board, patch = {}) {
       }
       const norm = normalizeBoardNode(spec, nodes.length + addedNodes.length)
       if (norm) {
+        const count = nodes.length + addedNodes.length + 1
+        if (count > MAX_BOARD_NODES) throw new BoardCapacityError('nodes', count, MAX_BOARD_NODES)
         addedNodes.push(norm)
         map.set(norm.id, norm)
         rightMostX = Math.max(rightMostX, norm.x + norm.w)
       }
     }
-    nodes = [...nodes, ...addedNodes].slice(-MAX_BOARD_NODES)
+    nodes = [...nodes, ...addedNodes]
   }
 
   return normalizeBoard({
@@ -524,8 +541,8 @@ export function applyBoardPatch(board, patch = {}) {
     title: typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim() : base.title,
     viewport: isRecord(patch.viewport) ? normalizeViewport(patch.viewport) : base.viewport,
     nodes,
-    updatedAt: Date.now(),
-  }, base.title)
+    updatedAt,
+  }, base.title, true)
 }
 
 export function formatBoardFeedback(memorial, options = {}) {
