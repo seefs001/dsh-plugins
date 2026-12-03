@@ -5,17 +5,27 @@ import {
   extractGitHubMentions,
   fetchGitHubOverview,
   fetchGitHubPrChecks,
+  isDisallowedGitHubHostUrl,
   normalizeHosts,
+  parseGitHubRefInput,
   resolveGitHubMentions,
   validateRepoTarget,
 } from './github.js'
+import {
+  DOMAIN_SPEC,
+  OpError,
+  applyLinkOp,
+  getSessionLinks,
+  validSessionId,
+} from './links.js'
 
 export const name = 'github-panel'
-export const inject = ['webServer', 'sessionController', 'workingDirectory']
+export const inject = ['storageDomain', 'webServer', 'sessionController', 'workingDirectory']
 
 export const OVERVIEW_PATH = '/github-panel/overview'
 export const CONFIG_PATH = '/github-panel/config'
 export const PR_CHECKS_PATH = '/github-panel/pr-checks'
+export const LINKS_PATH = '/github-panel/links'
 export const GITHUB_REF_SOURCE_KIND = 'github-reference'
 
 const DETECT_TTL_MS = 5 * 60_000
@@ -206,6 +216,89 @@ function requireOwner(res, peer) {
   return false
 }
 
+// external: DSH reload can overlap storageDomain close and open
+async function openDomain(ctx) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await ctx.storageDomain.open(DOMAIN_SPEC)
+    } catch (error) {
+      if (error?.code !== 'already-open' || attempt >= 20) throw error
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+  }
+}
+
+function fallbackLinkedItem(ref) {
+  const kind = ref.kindHint === 'pr' ? 'pr' : 'issue'
+  const segment = kind === 'pr' ? 'pull' : 'issues'
+  return {
+    refKey: ref.key,
+    kind,
+    host: ref.host,
+    owner: ref.owner,
+    repo: ref.repo,
+    fullName: ref.fullName,
+    number: ref.number,
+    title: `${ref.fullName}#${ref.number}`,
+    url: `https://${ref.host}/${ref.fullName}/${segment}/${ref.number}`,
+    state: 'UNKNOWN',
+    isDraft: false,
+    author: '',
+    updatedAt: null,
+    labels: [],
+    unresolved: true,
+    occurrences: [],
+  }
+}
+
+function buildKnownItemsMap(overview, mentions, extraItem = null) {
+  const byKey = new Map()
+  const occByKey = new Map()
+  const remote = overview?.remote
+  if (remote?.host && remote?.owner && remote?.repo) {
+    const fullName = overview.repo?.fullName || remote.fullName || `${remote.owner}/${remote.repo}`
+    const [owner, repo] = fullName.includes('/') ? fullName.split('/') : [remote.owner, remote.repo]
+    for (const pr of overview.pullRequests ?? []) {
+      const refKey = `item:${remote.host}/${fullName}#${pr.number}`
+      byKey.set(refKey.toLowerCase(), {
+        refKey,
+        kind: 'pr',
+        host: remote.host,
+        owner,
+        repo,
+        fullName,
+        ...pr,
+      })
+    }
+    for (const issue of overview.issues ?? []) {
+      const refKey = `item:${remote.host}/${fullName}#${issue.number}`
+      byKey.set(refKey.toLowerCase(), {
+        refKey,
+        kind: 'issue',
+        host: remote.host,
+        owner,
+        repo,
+        fullName,
+        ...issue,
+      })
+    }
+  }
+  for (const item of mentions ?? []) {
+    if (!item?.refKey) continue
+    const lower = item.refKey.toLowerCase()
+    if (Array.isArray(item.occurrences) && item.occurrences.length > 0) {
+      occByKey.set(lower, item.occurrences)
+    }
+    if (item.state !== 'UNKNOWN' || !byKey.has(lower)) {
+      byKey.set(lower, item)
+    }
+  }
+  if (extraItem?.refKey) {
+    byKey.set(extraItem.refKey.toLowerCase(), extraItem)
+  }
+  return { byKey, occByKey }
+}
+
 export function apply(ctx, config = {}) {
   let allowedHosts = normalizeHosts(config?.hosts)
   const lifetime = new AbortController()
@@ -216,6 +309,18 @@ export function apply(ctx, config = {}) {
   const extractCache = new Map()
   const sharedSignal = () => AbortSignal.any([lifetime.signal, AbortSignal.timeout(SHARED_LOAD_TIMEOUT_MS)])
 
+  let storageClosed = false
+  let writeTail = Promise.resolve()
+  const domainReady = openDomain(ctx)
+  domainReady.catch(error => ctx.logger?.warn?.(`github-panel: cannot open storage: ${error?.message ?? error}`))
+
+  ctx.effect(() => async () => {
+    storageClosed = true
+    await writeTail
+    const domain = await domainReady.catch(() => null)
+    await domain?.close()
+  }, 'github-panel: storage domain')
+
   ctx.effect(() => () => {
     lifetime.abort()
     detectCache.clear()
@@ -224,6 +329,26 @@ export function apply(ctx, config = {}) {
     checksCache.clear()
     extractCache.clear()
   }, 'github-panel: cache and lifetime')
+
+  async function readSessionLinks(sessionId) {
+    if (!validSessionId(sessionId)) return []
+    const domain = await domainReady.catch(() => null)
+    if (!domain) return []
+    return getSessionLinks(domain.global.get(), sessionId)
+  }
+
+  function mutateLinks(op) {
+    const task = writeTail.then(async () => {
+      if (storageClosed) throw new OpError('github-panel plugin is unloading')
+      const domain = await domainReady
+      const current = domain.global.get()
+      const { state, result } = applyLinkOp(current, op)
+      if (state !== current) await domain.global.set(state)
+      return result
+    })
+    writeTail = task.catch(() => {})
+    return task
+  }
 
   async function resolveSessionContext(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) {
@@ -333,6 +458,91 @@ export function apply(ctx, config = {}) {
     return resolved.map(item => ({ ...item, occurrences: occByKey.get(item.refKey) ?? [] }))
   }
 
+  function peekSessionMentions(session, target) {
+    if (!session || typeof session.snapshotEvents !== 'function') return []
+    const events = session.snapshotEvents()
+    const lastSeq = events.length > 0 ? events[events.length - 1]?.seq ?? '' : ''
+    const extractKey = `${session.id ?? ''}::${events.length}::${lastSeq}::${target?.host ?? ''}/${target?.fullName ?? ''}`
+    const refs = extractCache.get(extractKey)
+    if (!Array.isArray(refs) || refs.length === 0) return []
+    const cacheKey = refs.map(ref => ref.key).join('|')
+    const resolved = mentionsCache.peek(cacheKey)
+    if (!Array.isArray(resolved)) return []
+    const occByKey = new Map(refs.map(ref => [ref.key, ref.occurrences ?? []]))
+    return resolved.map(item => ({ ...item, occurrences: occByKey.get(item.refKey) ?? [] }))
+  }
+
+  function findCachedItem(keyLower, ref, target) {
+    const overviewKeys = new Set([`${ref.host}/${ref.fullName}`])
+    if (target?.host && target?.fullName) overviewKeys.add(`${target.host}/${target.fullName}`)
+    for (const overviewKey of overviewKeys) {
+      const cachedOverview = overviewCache.peek(overviewKey)
+      if (!cachedOverview) continue
+      const { byKey } = buildKnownItemsMap(cachedOverview, null)
+      const hit = byKey.get(keyLower)
+      if (hit && hit.state !== 'UNKNOWN') return hit
+    }
+    for (const entry of mentionsCache.entries.values()) {
+      if (!Array.isArray(entry.value)) continue
+      for (const item of entry.value) {
+        if (item?.refKey?.toLowerCase() === keyLower && item.state !== 'UNKNOWN') return item
+      }
+    }
+    return null
+  }
+
+  async function resolveLinkedItems(linkedRefs, overview, mentions, force, signal, extraItem = null) {
+    if (!Array.isArray(linkedRefs) || linkedRefs.length === 0) return []
+    const { byKey, occByKey } = buildKnownItemsMap(overview, mentions, extraItem)
+    const missingRefs = []
+    for (const ref of linkedRefs) {
+      const lower = ref.key.toLowerCase()
+      const known = byKey.get(lower)
+      if (known && known.state !== 'UNKNOWN') continue
+      if (!force) {
+        const cached = findCachedItem(lower, ref, overview?.remote)
+        if (cached) {
+          byKey.set(lower, cached)
+          continue
+        }
+      }
+      if (!allowedHosts.has(ref.host)) continue
+      const segment = ref.kindHint === 'pr' ? 'pull' : 'issues'
+      missingRefs.push({
+        key: ref.key,
+        kind: ref.kindHint,
+        explicit: true,
+        host: ref.host,
+        owner: ref.owner,
+        repo: ref.repo,
+        fullName: ref.fullName,
+        number: ref.number,
+        url: `https://${ref.host}/${ref.fullName}/${segment}/${ref.number}`,
+      })
+    }
+    if (missingRefs.length > 0) {
+      const cacheKey = `linked:${missingRefs.map(ref => ref.key.toLowerCase()).join('|')}`
+      try {
+        const resolved = await mentionsCache.load(
+          cacheKey,
+          MENTIONS_TTL_MS,
+          force,
+          () => resolveGitHubMentions(missingRefs, sharedSignal()),
+          signal,
+        )
+        for (const item of resolved) {
+          if (item?.refKey) byKey.set(item.refKey.toLowerCase(), item)
+        }
+      } catch {}
+    }
+    return linkedRefs.map(ref => {
+      const lower = ref.key.toLowerCase()
+      const item = byKey.get(lower) ?? fallbackLinkedItem(ref)
+      const occurrences = occByKey.get(lower) ?? item.occurrences ?? []
+      return { ...item, refKey: ref.key, occurrences }
+    })
+  }
+
   function makeSignal(res) {
     const requestAbort = new AbortController()
     const onClose = () => { if (!res.writableEnded) requestAbort.abort() }
@@ -358,7 +568,10 @@ export function apply(ctx, config = {}) {
         const params = parseQuery(req)
         const sessionId = params.get('sessionId') ?? ''
         const force = params.get('refresh') === '1'
-        const { cwd, session } = await resolveSessionContext(sessionId)
+        const [{ cwd, session }, linkedRefs] = await Promise.all([
+          resolveSessionContext(sessionId),
+          readSessionLinks(sessionId),
+        ])
         const target = await resolveRepoForCwd(cwd, force, signal)
 
         const [overview, mentions] = await Promise.all([
@@ -375,11 +588,13 @@ export function apply(ctx, config = {}) {
           resolveSessionMentions(session, target, force, signal),
         ])
 
+        const linkedItems = await resolveLinkedItems(linkedRefs, overview, mentions, force, signal)
+
         if (!target) {
-          sendJson(res, 200, { ok: true, value: { linked: false, mentions } })
+          sendJson(res, 200, { ok: true, value: { linked: false, mentions, linkedItems } })
           return
         }
-        sendJson(res, 200, { ok: true, value: { ...overview, remote: target, mentions } })
+        sendJson(res, 200, { ok: true, value: { ...overview, remote: target, mentions, linkedItems } })
       } catch (error) {
         sendJson(res, 500, { ok: false, message: error instanceof Error ? error.message : String(error) })
       } finally {
@@ -387,6 +602,159 @@ export function apply(ctx, config = {}) {
       }
     },
   }), 'github-panel: overview route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: LINKS_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') {
+        res.writeHead(405, { allow: 'POST' })
+        res.end()
+        return
+      }
+      const { signal, cleanup } = makeSignal(res)
+      try {
+        let body
+        try {
+          body = await readJsonBody(req)
+        } catch (error) {
+          sendJson(res, 400, { ok: false, message: error instanceof Error ? error.message : 'Invalid JSON body.' })
+          return
+        }
+        if (!validSessionId(body.sessionId)) {
+          sendJson(res, 400, { ok: false, message: 'Valid sessionId is required.' })
+          return
+        }
+        const sessionId = body.sessionId.trim()
+
+        if (body.action === 'remove') {
+          const key = typeof body.key === 'string' ? body.key.trim() : ''
+          if (!key) {
+            sendJson(res, 400, { ok: false, message: 'Reference key is required.' })
+            return
+          }
+          await mutateLinks({ action: 'remove', sessionId, key })
+          sendJson(res, 200, { ok: true, value: { removedKey: key } })
+          return
+        }
+
+        if (body.action !== 'add') {
+          sendJson(res, 400, { ok: false, message: 'Unknown link action.' })
+          return
+        }
+
+        const { cwd, session } = await resolveSessionContext(sessionId)
+        const target = await resolveRepoForCwd(cwd, false, signal)
+
+        let parsedRef = null
+        let isCustomInput = false
+        if (body.ref && typeof body.ref === 'object' && !Array.isArray(body.ref)) {
+          const validated = validateRepoTarget(body.ref.host, body.ref.owner, body.ref.repo, allowedHosts)
+          const number = typeof body.ref.number === 'number' ? body.ref.number : Number.NaN
+          if (!validated || !Number.isSafeInteger(number) || number <= 0) {
+            sendJson(res, 400, { ok: false, message: 'Invalid GitHub reference.' })
+            return
+          }
+          const kindHint = body.ref.kindHint === 'pr' || body.ref.kindHint === 'issue' ? body.ref.kindHint : 'auto'
+          const segment = kindHint === 'pr' ? 'pull' : 'issues'
+          parsedRef = {
+            key: `item:${validated.host}/${validated.fullName}#${number}`,
+            host: validated.host,
+            owner: validated.owner,
+            repo: validated.repo,
+            fullName: validated.fullName,
+            number,
+            kindHint,
+            url: `${validated.url}/${segment}/${number}`,
+          }
+        } else if (typeof body.input === 'string') {
+          isCustomInput = true
+          if (isDisallowedGitHubHostUrl(body.input, allowedHosts)) {
+            sendJson(res, 400, { ok: false, message: 'GitHub host is not in the allowed hosts list.' })
+            return
+          }
+          parsedRef = parseGitHubRefInput(body.input, target, allowedHosts)
+          if (!parsedRef) {
+            const localOnly = !target && /^(?:(?:PR|pull\s+request|issue)\s+)?#?[1-9]\d{0,9}$/i.test(body.input.trim())
+            sendJson(res, 400, {
+              ok: false,
+              message: localOnly
+                ? 'Enter a full GitHub URL or owner/repo#number when no repository is linked.'
+                : 'Invalid GitHub reference. Use a URL, owner/repo#123, or #123.',
+            })
+            return
+          }
+        } else {
+          sendJson(res, 400, { ok: false, message: 'A GitHub reference or input is required.' })
+          return
+        }
+
+        const keyLower = parsedRef.key.toLowerCase()
+        let resolvedItem = findCachedItem(keyLower, parsedRef, target)
+        if (!resolvedItem) {
+          const mentionRef = {
+            key: parsedRef.key,
+            kind: parsedRef.kindHint,
+            explicit: !isCustomInput,
+            host: parsedRef.host,
+            owner: parsedRef.owner,
+            repo: parsedRef.repo,
+            fullName: parsedRef.fullName,
+            number: parsedRef.number,
+            url: parsedRef.url,
+          }
+          try {
+            const resolvedList = await raceWithSignal(
+              resolveGitHubMentions([mentionRef], sharedSignal(), { throwOnError: true }),
+              signal,
+            )
+            if (resolvedList.length > 0) {
+              resolvedItem = resolvedList[0]
+              mentionsCache.set(`linked:${keyLower}`, resolvedList, MENTIONS_TTL_MS)
+            } else if (isCustomInput) {
+              sendJson(res, 404, { ok: false, message: 'Issue or pull request not found on GitHub.' })
+              return
+            }
+          } catch (error) {
+            const failure = classifyGhError(error, parsedRef.host)
+            sendJson(res, 502, { ok: false, authState: failure.authState, message: failure.message })
+            return
+          }
+        }
+
+        const canonicalOwner = resolvedItem?.owner || parsedRef.owner
+        const canonicalRepo = resolvedItem?.repo || parsedRef.repo
+        const canonicalKind = resolvedItem?.kind === 'pr' || resolvedItem?.kind === 'issue'
+          ? resolvedItem.kind
+          : parsedRef.kindHint
+        const canonicalRef = {
+          host: parsedRef.host,
+          owner: canonicalOwner,
+          repo: canonicalRepo,
+          number: parsedRef.number,
+          kindHint: canonicalKind,
+        }
+
+        const opResult = await mutateLinks({ action: 'add', sessionId, ref: canonicalRef })
+        const cachedOverview = target ? overviewCache.peek(`${target.host}/${target.fullName}`) : null
+        const cachedMentions = peekSessionMentions(session, target)
+        const normalizedExtra = resolvedItem
+          ? { ...resolvedItem, refKey: opResult.item.key }
+          : null
+        const linkedItems = await resolveLinkedItems(opResult.items, cachedOverview, cachedMentions, false, signal, normalizedExtra)
+        const addedKeyLower = opResult.item.key.toLowerCase()
+        const added = linkedItems.find(item => item.refKey?.toLowerCase() === addedKeyLower) ?? normalizedExtra ?? fallbackLinkedItem(opResult.item)
+
+        sendJson(res, 200, { ok: true, value: { added, linkedItems } })
+      } catch (error) {
+        const status = error instanceof OpError ? 400 : 500
+        sendJson(res, status, { ok: false, message: error instanceof Error ? error.message : String(error) })
+      } finally {
+        cleanup()
+      }
+    },
+  }), 'github-panel: links route')
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

@@ -812,6 +812,113 @@ function collectConversationEntries(events) {
   return entries
 }
 
+const REF_URL_PATH = /^\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/(issues|pull)\/([1-9]\d{0,9})(?:\/.*)?$/i
+const REF_CROSS_REPO = /^(?:(PR|pull\s+request|issue)\s+)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})#([1-9]\d{0,9})$/i
+const REF_LOCAL = /^(?:(PR|pull\s+request|issue)\s+)?#?([1-9]\d{0,9})$/i
+
+function kindHintFromPrefix(prefix) {
+  if (!prefix) return 'auto'
+  return /^issue/i.test(prefix) ? 'issue' : 'pr'
+}
+
+export function isDisallowedGitHubHostUrl(raw, allowedHosts = normalizeHosts()) {
+  if (typeof raw !== 'string') return false
+  const trimmed = raw.trim()
+  if (!/^https?:\/\//i.test(trimmed)) return false
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+  if (!REF_URL_PATH.test(parsed.pathname)) return false
+  const host = (parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname).toLowerCase()
+  return !allowedHosts.has(host)
+}
+
+export function parseGitHubRefInput(raw, defaultTarget = null, allowedHosts = normalizeHosts()) {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    let parsed
+    try {
+      parsed = new URL(trimmed)
+    } catch {
+      return null
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
+    const pathMatch = REF_URL_PATH.exec(parsed.pathname)
+    if (!pathMatch) return null
+    const [, rawOwner, rawRepo, rawSegment, rawNum] = pathMatch
+    const host = (parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname).toLowerCase()
+    const target = validateRepoTarget(host, rawOwner, rawRepo, allowedHosts)
+    if (!target) return null
+    const number = Number.parseInt(rawNum, 10)
+    if (!Number.isSafeInteger(number) || number <= 0) return null
+    const segment = rawSegment.toLowerCase()
+    return {
+      key: `item:${target.host}/${target.fullName}#${number}`,
+      host: target.host,
+      owner: target.owner,
+      repo: target.repo,
+      fullName: target.fullName,
+      number,
+      kindHint: segment === 'pull' ? 'pr' : 'issue',
+      url: `${target.url}/${segment}/${number}`,
+    }
+  }
+
+  const crossMatch = REF_CROSS_REPO.exec(trimmed)
+  if (crossMatch) {
+    const [, prefix, rawOwner, rawRepo, rawNum] = crossMatch
+    const host = defaultTarget?.host ?? 'github.com'
+    const target = validateRepoTarget(host, rawOwner, rawRepo, allowedHosts)
+    if (!target) return null
+    const number = Number.parseInt(rawNum, 10)
+    if (!Number.isSafeInteger(number) || number <= 0) return null
+    const kindHint = kindHintFromPrefix(prefix)
+    const segment = kindHint === 'pr' ? 'pull' : 'issues'
+    return {
+      key: `item:${target.host}/${target.fullName}#${number}`,
+      host: target.host,
+      owner: target.owner,
+      repo: target.repo,
+      fullName: target.fullName,
+      number,
+      kindHint,
+      url: `${target.url}/${segment}/${number}`,
+    }
+  }
+
+  if (defaultTarget) {
+    const localMatch = REF_LOCAL.exec(trimmed)
+    if (localMatch) {
+      const [, prefix, rawNum] = localMatch
+      const target = validateRepoTarget(defaultTarget.host, defaultTarget.owner, defaultTarget.repo, allowedHosts)
+      if (!target) return null
+      const number = Number.parseInt(rawNum, 10)
+      if (!Number.isSafeInteger(number) || number <= 0) return null
+      const kindHint = kindHintFromPrefix(prefix)
+      const segment = kindHint === 'pr' ? 'pull' : 'issues'
+      return {
+        key: `item:${target.host}/${target.fullName}#${number}`,
+        host: target.host,
+        owner: target.owner,
+        repo: target.repo,
+        fullName: target.fullName,
+        number,
+        kindHint,
+        url: `${target.url}/${segment}/${number}`,
+      }
+    }
+  }
+
+  return null
+}
+
 export function extractGitHubMentions(events, defaultTarget = null, allowedHosts = normalizeHosts()) {
   const entries = collectConversationEntries(events)
   if (entries.length === 0) return []
@@ -966,7 +1073,8 @@ function buildMentionGraphqlQuery(refs) {
   return `query {\n${fields}\n}`
 }
 
-export async function resolveGitHubMentions(refs, signal) {
+export async function resolveGitHubMentions(refs, signal, options = {}) {
+  const { throwOnError = false } = options
   if (!Array.isArray(refs) || refs.length === 0) return []
 
   const itemRefs = refs.filter(ref => ref.kind !== 'run')
@@ -1016,7 +1124,8 @@ export async function resolveGitHubMentions(refs, signal) {
           })
         }
       })
-    } catch {
+    } catch (error) {
+      if (throwOnError) throw error
       for (const ref of hostRefs) {
         if (!ref.explicit) continue
         resolvedByKey.set(ref.key, {
@@ -1039,7 +1148,8 @@ export async function resolveGitHubMentions(refs, signal) {
     }
   })
 
-  await Promise.allSettled(hostTasks)
+  if (throwOnError) await Promise.all(hostTasks)
+  else await Promise.allSettled(hostTasks)
 
   const ordered = []
   for (const ref of itemRefs) {

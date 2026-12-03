@@ -4,12 +4,12 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, CodeBlock, DisclosureRow, HoverCard, HoverCardGroup, Menu, StateDot, Tooltip, writeClipboard,
+      Button, Checkbox, CodeBlock, DisclosureRow, HoverCard, HoverCardGroup, Input, Menu, Modal, SegmentedTabs, StateDot, Tag, Tooltip, writeClipboard,
       IconCheckCircleOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular,
-      IconCodeOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular,
-      IconEyeOffOutlineRegular, IconGoalOutlineRegular, IconLinkOutlineRegular,
-      IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconSparkleRegular,
-      IconWarningTriangleOutlineRegular,
+      IconCloseOutlineRegular, IconCodeOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular,
+      IconEyeOffOutlineRegular, IconGoalOutlineRegular, IconLinkOutlineRegular, IconPinOutlineRegular,
+      IconPlusOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular,
+      IconSparkleRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
 
     async function copyToClipboard(text) {
@@ -88,6 +88,7 @@ window.__ModuleLoader__.load({
         progressUnavailable: 'Unavailable',
         progressRateLimited: 'Rate limited',
         progressError: 'Error',
+        progressLinked: '{n} linked',
         progressMentions: '{n} mentioned',
         progressPrs: '{n} PR',
         progressIssues: '{n} Issue',
@@ -96,6 +97,31 @@ window.__ModuleLoader__.load({
         currentBranch: 'Branch',
         stars: 'Stars',
         forks: 'Forks',
+        linked: 'Linked',
+        linkItem: 'Link Issue or PR',
+        unlinkItem: 'Unlink',
+        linkToSession: 'Link to this session',
+        linkedToast: 'Linked to this session',
+        unlinkedToast: 'Unlinked from this session',
+        linkFailed: 'Could not update link',
+        linkModalTitle: 'Link Issue or PR',
+        linkInputPhRepo: 'Filter or paste #123, owner/repo#123, or GitHub URL',
+        linkInputPhUrl: 'Filter or paste owner/repo#123 or GitHub URL',
+        linkFilterLabel: 'Filter by type',
+        filterAll: 'All',
+        filterPrs: 'PRs',
+        filterIssues: 'Issues',
+        linkDirectAction: 'Link',
+        linking: 'Linking…',
+        pickerGroupMentions: 'From this conversation',
+        pickerGroupOtherLinked: 'Other linked',
+        pickerGroupPrs: 'Repository Pull Requests',
+        pickerGroupIssues: 'Repository Issues',
+        pickerEmptyRepo: 'No matching items. Paste a GitHub URL, owner/repo#123, or #123 to link.',
+        pickerEmptyUrl: 'No matching items. Paste a GitHub URL or owner/repo#123 to link.',
+        pickerLinkedCount: '{n} linked',
+        close: 'Close',
+        done: 'Done',
         mentioned: 'Mentioned in chat',
         pullRequests: 'Pull Requests',
         issues: 'Issues',
@@ -184,6 +210,7 @@ window.__ModuleLoader__.load({
         progressUnavailable: '未就绪',
         progressRateLimited: '已限流',
         progressError: '异常',
+        progressLinked: '{n} 关联',
         progressMentions: '{n} 提及',
         progressPrs: '{n} PR',
         progressIssues: '{n} Issue',
@@ -192,6 +219,31 @@ window.__ModuleLoader__.load({
         currentBranch: '当前分支',
         stars: 'Star',
         forks: 'Fork',
+        linked: '已关联',
+        linkItem: '关联 Issue / PR',
+        unlinkItem: '取消关联',
+        linkToSession: '关联到此会话',
+        linkedToast: '已关联到此会话',
+        unlinkedToast: '已取消关联',
+        linkFailed: '更新关联失败',
+        linkModalTitle: '关联 Issue / PR',
+        linkInputPhRepo: '筛选或粘贴 #123、owner/repo#123 或 GitHub 链接',
+        linkInputPhUrl: '筛选或粘贴 owner/repo#123 或 GitHub 链接',
+        linkFilterLabel: '按类型筛选',
+        filterAll: '全部',
+        filterPrs: 'PR',
+        filterIssues: 'Issue',
+        linkDirectAction: '关联',
+        linking: '关联中…',
+        pickerGroupMentions: '本对话已有数据',
+        pickerGroupOtherLinked: '其他已关联',
+        pickerGroupPrs: '当前仓库 Pull Requests',
+        pickerGroupIssues: '当前仓库 Issues',
+        pickerEmptyRepo: '没有匹配项。可粘贴 GitHub 链接、owner/repo#123 或 #123 直接关联。',
+        pickerEmptyUrl: '没有匹配项。可粘贴 GitHub 链接或 owner/repo#123 直接关联。',
+        pickerLinkedCount: '已关联 {n} 项',
+        close: '关闭',
+        done: '完成',
         mentioned: '对话提及',
         pullRequests: 'Pull Requests',
         issues: 'Issues',
@@ -595,6 +647,21 @@ window.__ModuleLoader__.load({
           snapshot = { ...snapshot, ...patch }
           emit()
         }
+        const broadcastRefresh = () => {
+          if (channel) {
+            try { BroadcastChannel.prototype.postMessage.call(channel, { type: 'refresh', sessionId }) } catch {}
+          }
+        }
+        const postLink = async body => {
+          const res = await fetch('github-panel/links', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionId, ...body }),
+          })
+          const json = await res.json().catch(() => null)
+          if (!res.ok || !json?.ok) throw new Error(json?.message || `HTTP ${res.status}`)
+          return json.value
+        }
 
         async function fetchOverview(force = false, cwdHint) {
           if (cwdHint !== undefined) lastCwdKey = cwdHint
@@ -612,9 +679,7 @@ window.__ModuleLoader__.load({
             .then(value => {
               if (reqGen !== gen) return snapshot.data
               set({ loading: false, loaded: true, data: value, error: null, fetchedAt: Date.now() })
-              if (force && channel) {
-                try { BroadcastChannel.prototype.postMessage.call(channel, { type: 'refresh', sessionId }) } catch {}
-              }
+              if (force) broadcastRefresh()
               return value
             })
             .catch(err => {
@@ -654,6 +719,27 @@ window.__ModuleLoader__.load({
             if (recovering || Date.now() - snapshot.fetchedAt >= REFRESH_THROTTLE_MS) {
               void fetchOverview(recovering, lastCwdKey ?? undefined)
             }
+          },
+          async addLink(payload) {
+            const value = await postLink({ action: 'add', ...payload })
+            const nextLinked = Array.isArray(value?.linkedItems) ? value.linkedItems : []
+            set({
+              loaded: true,
+              data: { ...(snapshot.data ?? { linked: false, mentions: [] }), linkedItems: nextLinked },
+              fetchedAt: Date.now(),
+            })
+            broadcastRefresh()
+            return value
+          },
+          async removeLink(key) {
+            const value = await postLink({ action: 'remove', key })
+            const needle = String(key).toLowerCase()
+            const prevLinked = Array.isArray(snapshot.data?.linkedItems) ? snapshot.data.linkedItems : []
+            if (snapshot.data) {
+              set({ data: { ...snapshot.data, linkedItems: prevLinked.filter(item => String(item.refKey ?? '').toLowerCase() !== needle) }, fetchedAt: Date.now() })
+            }
+            broadcastRefresh()
+            return value
           },
         }
         stores.set(sessionId, store)
@@ -782,7 +868,7 @@ window.__ModuleLoader__.load({
 
     function PanelRow({
       icon, content, detail, detailClass, meta, actions, menuLabel, menuEntries,
-      onClick, hoverContent, busy = false,
+      onClick, hoverContent, busy = false, rowVariant = '',
     }) {
       const [menuOpen, setMenuOpen] = React.useState(false)
       const [onTrailing, setOnTrailing] = React.useState(false)
@@ -790,7 +876,7 @@ window.__ModuleLoader__.load({
 
       const rowEl = h('div', {
         'data-session-panel-row': '',
-        'data-ghp-row': '',
+        'data-ghp-row': rowVariant || '',
         'data-menu-open': menuOpen ? 'true' : undefined,
         'data-busy': busy ? 'true' : undefined,
       },
@@ -829,7 +915,31 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function GroupHeader({ title, count, open, onToggle, externalLabel, onExternal }) {
+    const mi = (id, label, Icon, run) => ({ item: { id, label, icon: h(Icon, { size: 14 }) }, run })
+    const mSep = id => ({ separator: true, id })
+
+    function TipIconBtn({ label, icon, onClick, className = 'ghp-icon-btn', disabled, expanded, stop = true }) {
+      return h(Tooltip, { label, side: 'bottom', align: 'end', delayMs: 500, portal: true },
+        h('button', {
+          type: 'button',
+          className,
+          'aria-label': label,
+          'aria-expanded': expanded,
+          disabled,
+          onClick: event => {
+            if (stop) event.stopPropagation()
+            onClick(event)
+          },
+        }, icon))
+    }
+
+    function itemIconEl(item) {
+      return item.kind === 'pr'
+        ? h(IconPullRequest, { size: 14, merged: item.state === 'MERGED', className: prIconClassFor(item) })
+        : h(IconIssue, { size: 14, closed: item.state === 'CLOSED', className: issueIconClassFor(item) })
+    }
+
+    function GroupHeader({ title, count, open, onToggle, externalLabel, onExternal, action }) {
       return h('div', { className: 'ghp-subhead' },
         h('button', {
           type: 'button',
@@ -841,13 +951,85 @@ window.__ModuleLoader__.load({
           h(IconChevronDownOutlineRegular, { size: 12 })),
         h('span', { className: 'ghp-subhead-label' }, title),
         count !== undefined && count !== null && h('span', { className: 'ghp-subhead-count' }, `· ${count}`)),
-        onExternal && h(Tooltip, { label: externalLabel, side: 'bottom', align: 'end', delayMs: 500, portal: true },
-          h('button', {
-            type: 'button',
-            className: 'ghp-subhead-link',
-            'aria-label': externalLabel,
-            onClick: onExternal,
-          }, h(IconRightUpOutlineRegular, { size: 12 }))))
+        action,
+        onExternal && h(TipIconBtn, {
+          label: externalLabel,
+          className: 'ghp-subhead-link',
+          icon: h(IconRightUpOutlineRegular, { size: 12 }),
+          stop: false,
+          onClick: onExternal,
+        }))
+    }
+
+    function itemRefKey(item, remote, fullName) {
+      if (item?.refKey) return item.refKey
+      const host = item?.host || remote?.host || 'github.com'
+      const repo = item?.fullName || fullName || ''
+      return `item:${host}/${repo}#${item?.number}`
+    }
+
+    function toRefPayload(item, kind, remote, fullName) {
+      const host = item.host || remote?.host || 'github.com'
+      const repoFull = item.fullName || fullName || ''
+      const split = splitRepoName(repoFull)
+      const owner = item.owner || remote?.owner || split.owner
+      const repo = item.repo || remote?.repo || split.name
+      return {
+        ref: {
+          host,
+          owner,
+          repo,
+          number: item.number,
+          kindHint: kind === 'pr' || kind === 'issue' ? kind : (item.kind === 'pr' || item.kind === 'issue' ? item.kind : 'auto'),
+        },
+      }
+    }
+
+    function parseClientRefInput(raw, remote) {
+      const trimmed = String(raw ?? '').trim()
+      if (!trimmed) return null
+      const urlMatch = /^https?:\/\/([A-Za-z0-9.-]+(?::\d+)?)\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/(issues|pull)\/([1-9]\d{0,9})(?:[/?#].*)?$/i.exec(trimmed)
+      if (urlMatch) {
+        const [, host, owner, repo, , num] = urlMatch
+        return { key: `item:${host.toLowerCase()}/${owner}/${repo}#${num}`, label: `${owner}/${repo}#${num}`, input: trimmed }
+      }
+      const crossMatch = /^(?:(?:PR|pull\s+request|issue)\s+)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})#([1-9]\d{0,9})$/i.exec(trimmed)
+      if (crossMatch) {
+        const [, owner, repo, num] = crossMatch
+        const host = (remote?.host || 'github.com').toLowerCase()
+        return { key: `item:${host}/${owner}/${repo}#${num}`, label: `${owner}/${repo}#${num}`, input: trimmed }
+      }
+      if (remote?.host && remote?.fullName) {
+        const localMatch = /^(?:(?:PR|pull\s+request|issue)\s+)?#?([1-9]\d{0,9})$/i.exec(trimmed)
+        if (localMatch) {
+          const num = localMatch[1]
+          return { key: `item:${remote.host.toLowerCase()}/${remote.fullName}#${num}`, label: `${remote.fullName}#${num}`, input: trimmed }
+        }
+      }
+      return null
+    }
+
+    function itemMatchesQuery(item, needle) {
+      if (!needle) return true
+      const haystack = [
+        item.title,
+        `#${item.number}`,
+        `${item.fullName || ''}#${item.number}`,
+        item.author ? `@${item.author}` : '',
+        item.url || '',
+        item.occurrences?.[0]?.snippet || '',
+      ].join(' ').toLowerCase()
+      return haystack.includes(needle)
+    }
+
+    function pickerStatusTag(item, t) {
+      if (item.state === 'MERGED') return h(Tag, { tone: 'neutral' }, t('merged'))
+      if (item.state === 'CLOSED') return h(Tag, { tone: 'quiet' }, t('closed'))
+      if (item.isDraft) return h(Tag, { tone: 'quiet' }, t('draft'))
+      if (item.kind === 'pr' && item.state === 'OPEN' && dotStateForCheck(item.checksState) === 'error') {
+        return h(Tag, { tone: 'danger' }, t('statusFailure'))
+      }
+      return null
     }
 
     function mentionKeyOf(item) {
@@ -903,7 +1085,17 @@ window.__ModuleLoader__.load({
 
         const registry = createStoreRegistry()
         const highlighter = createMentionHighlighter()
+        let pickerSessionId = null
+        const pickerSubs = new Set()
+        const subscribePicker = fn => { pickerSubs.add(fn); return () => pickerSubs.delete(fn) }
+        const setPickerSession = next => {
+          if (pickerSessionId === next) return
+          pickerSessionId = next
+          for (const fn of pickerSubs) fn()
+        }
         ctx.effect(() => () => {
+          pickerSessionId = null
+          pickerSubs.clear()
           registry.dispose()
           highlighter.clear()
         }, 'github-panel: store registry')
@@ -1050,12 +1242,8 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'ghp-ci', role: 'region', 'aria-label': t('showChecks'), 'aria-busy': state.loading },
             h('div', { className: 'ghp-ci-head' },
               h('span', { className: state.error ? 'ghp-ci-sum ghp-detail-err' : 'ghp-ci-sum' }, headText),
-              askCi && h(Tooltip, { label: t('askAgentCi'), side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                h('button', { type: 'button', className: 'ghp-icon-btn', 'aria-label': t('askAgentCi'), onClick: askCi },
-                  h(IconSparkleRegular, { size: 14 }))),
-              h(Tooltip, { label: t('checksRefresh'), side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                h('button', { type: 'button', className: 'ghp-icon-btn', 'aria-label': t('checksRefresh'), disabled: state.loading, onClick: () => load(true) },
-                  h(IconRefreshOutlineRegular, { size: 14, className: state.loading ? 'ghp-spin' : undefined })))),
+              askCi && h(TipIconBtn, { label: t('askAgentCi'), icon: h(IconSparkleRegular, { size: 14 }), stop: false, onClick: askCi }),
+              h(TipIconBtn, { label: t('checksRefresh'), disabled: state.loading, stop: false, icon: h(IconRefreshOutlineRegular, { size: 14, className: state.loading ? 'ghp-spin' : undefined }), onClick: () => load(true) })),
             data && checks.length === 0 && h('div', { className: 'ghp-ci-note' }, t('checksNone')),
             checks.length > 0 && h('ul', { className: 'ghp-ci-list' },
               ...checks.map((check, idx) => h('li', { key: `${check.kind}-${check.id ?? check.name}-${idx}`, className: 'ghp-ci-item' },
@@ -1079,10 +1267,216 @@ window.__ModuleLoader__.load({
             }, t('checksMore')))
         }
 
+        function LinkPickerModal({ data, store, onClose, t }) {
+          const [query, setQuery] = React.useState('')
+          const [kindFilter, setKindFilter] = React.useState('all')
+          const [pendingKeys, setPendingKeys] = React.useState(() => new Set())
+          const [directBusy, setDirectBusy] = React.useState(false)
+          const [error, setError] = React.useState('')
+
+          const linked = Boolean(data?.linked)
+          const remote = data?.remote ?? null
+          const fullName = data?.repo?.fullName || remote?.fullName || ''
+          const linkedItems = data?.linkedItems ?? []
+          const linkedKeySet = React.useMemo(
+            () => new Set(linkedItems.map(item => itemRefKey(item, remote, fullName).toLowerCase())),
+            [linkedItems, remote, fullName],
+          )
+
+          const directRef = parseClientRefInput(query, remote)
+          const canDirectLink = Boolean(directRef && !linkedKeySet.has(directRef.key.toLowerCase()))
+          const needle = query.trim().toLowerCase()
+
+          const groups = React.useMemo(() => {
+            const rawMentions = (data?.mentions ?? []).map(item => ({
+              ...item,
+              refKey: itemRefKey(item, remote, fullName),
+            }))
+            const mentionKeys = new Set(rawMentions.map(item => item.refKey.toLowerCase()))
+
+            const repoSplit = splitRepoName(fullName)
+            const repoHost = remote?.host || 'github.com'
+            const repoOwner = remote?.owner || repoSplit.owner
+            const repoName = remote?.repo || repoSplit.name
+            const repoKeys = new Set()
+
+            const rawPrs = (data?.pullRequests ?? []).reduce((acc, pr) => {
+              const refKey = `item:${repoHost}/${fullName}#${pr.number}`
+              const lower = refKey.toLowerCase()
+              repoKeys.add(lower)
+              if (!mentionKeys.has(lower)) {
+                acc.push({ ...pr, kind: 'pr', host: repoHost, owner: repoOwner, repo: repoName, fullName, refKey })
+              }
+              return acc
+            }, [])
+
+            const rawIssues = (data?.issues ?? []).reduce((acc, issue) => {
+              const refKey = `item:${repoHost}/${fullName}#${issue.number}`
+              const lower = refKey.toLowerCase()
+              repoKeys.add(lower)
+              if (!mentionKeys.has(lower)) {
+                acc.push({ ...issue, kind: 'issue', host: repoHost, owner: repoOwner, repo: repoName, fullName, refKey })
+              }
+              return acc
+            }, [])
+
+            const otherLinked = linkedItems
+              .map(item => ({ ...item, refKey: itemRefKey(item, remote, fullName) }))
+              .filter(item => {
+                const lower = item.refKey.toLowerCase()
+                return !mentionKeys.has(lower) && !repoKeys.has(lower)
+              })
+
+            const filterList = list => list.filter(item => {
+              if (kindFilter !== 'all' && item.kind !== kindFilter) return false
+              return itemMatchesQuery(item, needle)
+            })
+
+            return [
+              { id: 'mentions', title: t('pickerGroupMentions'), items: filterList(rawMentions), showSnippet: true },
+              { id: 'other', title: t('pickerGroupOtherLinked'), items: filterList(otherLinked), showSnippet: false },
+              { id: 'prs', title: t('pickerGroupPrs'), items: filterList(rawPrs), showSnippet: false },
+              { id: 'issues', title: t('pickerGroupIssues'), items: filterList(rawIssues), showSnippet: false },
+            ].filter(group => group.items.length > 0)
+          }, [data, linkedItems, remote, fullName, kindFilter, needle, t])
+
+          const toggleCandidate = async (item, nextLinked) => {
+            if (!store) return
+            const refKey = itemRefKey(item, remote, fullName)
+            const lower = refKey.toLowerCase()
+            if (pendingKeys.has(lower)) return
+            setError('')
+            setPendingKeys(prev => { const next = new Set(prev); next.add(lower); return next })
+            try {
+              if (nextLinked) {
+                await store.addLink(toRefPayload(item, item.kind, remote, fullName))
+              } else {
+                await store.removeLink(refKey)
+              }
+            } catch (err) {
+              setError(err instanceof Error ? err.message : t('linkFailed'))
+            } finally {
+              setPendingKeys(prev => { const next = new Set(prev); next.delete(lower); return next })
+            }
+          }
+
+          const submitDirect = async () => {
+            if (!store || !canDirectLink || directBusy) return
+            setError('')
+            setDirectBusy(true)
+            try {
+              await store.addLink({ input: directRef.input })
+              setQuery('')
+              notify(t('linkedToast'), true)
+            } catch (err) {
+              setError(err instanceof Error ? err.message : t('linkFailed'))
+            } finally {
+              setDirectBusy(false)
+            }
+          }
+
+          const onInputKeyDown = event => {
+            if (event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229) return
+            if (event.key === 'Enter' && canDirectLink) {
+              event.preventDefault()
+              void submitDirect()
+            }
+          }
+
+          return h(Modal, {
+            open: true,
+            onClose,
+            title: t('linkModalTitle'),
+            closeLabel: t('close'),
+            className: 'ghp-picker-modal',
+            footer: h('div', { className: 'ghp-picker-footer' },
+              h('span', { className: 'ghp-picker-summary' }, fmt(t('pickerLinkedCount'), { n: linkedItems.length })),
+              h(Button, { variant: 'primary', size: 'sm', onClick: onClose }, t('done'))),
+          },
+          h('div', { className: 'ghp-picker' },
+            h('div', { className: 'ghp-picker-controls' },
+              h(Input, {
+                type: 'search',
+                icon: h(IconSearchOutlineRegular, { size: 14 }),
+                value: query,
+                placeholder: linked ? t('linkInputPhRepo') : t('linkInputPhUrl'),
+                'aria-label': t('linkModalTitle'),
+                onChange: event => {
+                  setQuery(event.target.value)
+                  if (error) setError('')
+                },
+                onKeyDown: onInputKeyDown,
+              }),
+              h(SegmentedTabs, {
+                size: 'sm',
+                label: t('linkFilterLabel'),
+                value: kindFilter,
+                items: [
+                  { id: 'ghp-tab-all', panelId: 'ghp-picker-list', value: 'all', label: t('filterAll') },
+                  { id: 'ghp-tab-pr', panelId: 'ghp-picker-list', value: 'pr', label: t('filterPrs') },
+                  { id: 'ghp-tab-issue', panelId: 'ghp-picker-list', value: 'issue', label: t('filterIssues') },
+                ],
+                onChange: setKindFilter,
+              })),
+            canDirectLink && h('div', { className: 'ghp-picker-direct' },
+              h(IconLinkOutlineRegular, { size: 14, className: 'ghp-icon-muted' }),
+              h('span', { className: 'ghp-picker-direct-label' }, directRef.label),
+              h(Button, {
+                variant: 'primary',
+                size: 'sm',
+                disabled: directBusy,
+                onClick: () => void submitDirect(),
+              }, directBusy ? t('linking') : t('linkDirectAction'))),
+            error && h('div', { role: 'alert', className: 'ghp-picker-err' }, error),
+            h('div', { id: 'ghp-picker-list', className: 'ghp-picker-list' },
+              groups.length === 0 && !canDirectLink
+                ? h('div', { className: 'ghp-picker-empty' }, t(linked ? 'pickerEmptyRepo' : 'pickerEmptyUrl'))
+                : groups.map(group => h('div', { key: group.id, className: 'ghp-picker-group' },
+                  h('div', { className: 'ghp-picker-group-head' }, `${group.title} · ${group.items.length}`),
+                  h('ul', { className: 'ghp-picker-items' },
+                    ...group.items.map(item => {
+                      const lower = item.refKey.toLowerCase()
+                      const isLinked = linkedKeySet.has(lower)
+                      const isPending = pendingKeys.has(lower)
+                      const crossRepo = !linked || (item.fullName || '').toLowerCase() !== fullName.toLowerCase()
+                      const tag = pickerStatusTag(item, t)
+                      const ago = formatAgo(item.updatedAt, t)
+                      const latestOcc = group.showSnippet && Array.isArray(item.occurrences) ? item.occurrences[0] : null
+                      const iconEl = itemIconEl(item)
+                      return h('li', { key: lower, className: 'ghp-pick-row', 'data-linked': isLinked || undefined },
+                        h(Checkbox, {
+                          checked: isLinked,
+                          disabled: isPending,
+                          label: h('span', { className: 'ghp-sr-only' }, item.title),
+                          onChange: next => void toggleCandidate(item, next),
+                        }),
+                        h('button', {
+                          type: 'button',
+                          className: 'ghp-pick-btn',
+                          disabled: isPending,
+                          onClick: () => void toggleCandidate(item, !isLinked),
+                        },
+                        h('span', { className: 'ghp-pick-top' },
+                          h('span', { className: 'ghp-pick-icon', 'aria-hidden': true }, iconEl),
+                          h('span', { className: 'ghp-pick-title' }, item.title)),
+                        h('span', { className: 'ghp-pick-meta' },
+                          h('span', null, crossRepo ? `${item.fullName}#${item.number}` : `#${item.number}`),
+                          tag,
+                          item.author && h('span', null, `@${item.author}`),
+                          ago && h('span', null, ago)),
+                        latestOcc?.snippet && h('span', { className: 'ghp-pick-snippet' },
+                          fmt(t('mentionQuote'), {
+                            speaker: latestOcc.role === 'user' ? t('roleUser') : t('roleAssistant'),
+                            snippet: latestOcc.snippet,
+                          }))))
+                    })))))))
+        }
+
         function GitHubSection({ sessionId, useProjection, useConversation, useSession, inputActions, dismissOverlay, renderFactorySlot, t }) {
           const cwd = typeof useProjection === 'function' ? useProjection('workingDirectory') : undefined
           const activityKey = readActivityKey(useConversation, useSession)
           const { snap, store } = useOverview(registry, sessionId, cwd, activityKey)
+          const [linkedOpen, setLinkedOpen] = React.useState(true)
           const [mentionsOpen, setMentionsOpen] = React.useState(true)
           const [prsOpen, setPrsOpen] = React.useState(true)
           const [issuesOpenChoice, setIssuesOpenChoice] = React.useState(null)
@@ -1093,33 +1487,25 @@ window.__ModuleLoader__.load({
           const mentionCursorRef = React.useRef(new Map())
           const [checksKey, setChecksKey] = React.useState(null)
 
+          const openPicker = () => {
+            dismissOverlay?.()
+            setPickerSession(sessionId)
+          }
+
           React.useEffect(() => {
             setHiddenKeys(readHiddenMentions(sessionId))
             setIssuesOpenChoice(null)
             setChecksKey(null)
+            if (pickerSessionId && pickerSessionId !== sessionId) setPickerSession(null)
             mentionCursorRef.current.clear()
           }, [sessionId])
 
           const toggleChecks = key => setChecksKey(current => current === key ? null : key)
           const checksButton = key => {
             const open = checksKey === key
-            const label = t(open ? 'hideChecks' : 'showChecks')
-            return h(Tooltip, { label, side: 'bottom', align: 'end', delayMs: 500, portal: true },
-              h('button', {
-                type: 'button',
-                className: 'ghp-icon-btn',
-                'aria-label': label,
-                'aria-expanded': open,
-                onClick: event => {
-                  event.stopPropagation()
-                  toggleChecks(key)
-                },
-              }, h(IconChecklistOutlineRegular, { size: 14 })))
+            return h(TipIconBtn, { label: t(open ? 'hideChecks' : 'showChecks'), expanded: open, icon: h(IconChecklistOutlineRegular, { size: 14 }), onClick: () => toggleChecks(key) })
           }
-          const checksMenuEntry = key => ({
-            item: { id: 'checks', label: t(checksKey === key ? 'hideChecks' : 'showChecks'), icon: h(IconChecklistOutlineRegular, { size: 14 }) },
-            run: () => toggleChecks(key),
-          })
+          const checksMenuEntry = key => mi('checks', t(checksKey === key ? 'hideChecks' : 'showChecks'), IconChecklistOutlineRegular, () => toggleChecks(key))
 
           const locateMention = (key, item) => {
             const occurrences = Array.isArray(item?.occurrences) ? item.occurrences : []
@@ -1151,10 +1537,31 @@ window.__ModuleLoader__.load({
             } catch {}
           }
 
+          const linkFromItem = async (item, kind, remote, fullName) => {
+            if (!store) return
+            try {
+              await store.addLink(toRefPayload(item, kind, remote, fullName))
+              notify(t('linkedToast'), true)
+            } catch (err) {
+              notify(err instanceof Error ? err.message : t('linkFailed'), false)
+            }
+          }
+
+          const unlinkByKey = async refKey => {
+            if (!store || !refKey) return
+            try {
+              await store.removeLink(refKey)
+              notify(t('unlinkedToast'), true)
+            } catch (err) {
+              notify(err instanceof Error ? err.message : t('linkFailed'), false)
+            }
+          }
+
           const data = snap.data
-          const mentions = (data?.mentions ?? []).filter(item => !hiddenKeys.has(mentionKeyOf(item)))
+          const linkedItems = data?.linkedItems ?? []
+          const rawMentions = (data?.mentions ?? []).filter(item => !hiddenKeys.has(mentionKeyOf(item)))
           if (!snap.loaded) return null
-          if (!data?.linked && mentions.length === 0) {
+          if (!data?.linked && rawMentions.length === 0 && linkedItems.length === 0) {
             if (!snap.error) return null
             return h('div', { className: 'ghp-section', 'data-github-panel': '' },
               h('div', { role: 'status', className: 'ghp-notice ghp-notice-err' },
@@ -1171,9 +1578,12 @@ window.__ModuleLoader__.load({
           const repo = data.repo
           const fullName = repo?.fullName || remote?.fullName || ''
           const repoUrl = repo?.url || remote?.url || ''
-          const prs = data.pullRequests ?? []
-          const issues = data.issues ?? []
           const latestRelease = data.latestRelease
+
+          const linkedKeySet = new Set(linkedItems.map(item => itemRefKey(item, remote, fullName).toLowerCase()))
+          const mentions = rawMentions.filter(item => !linkedKeySet.has(itemRefKey(item, remote, fullName).toLowerCase()))
+          const prs = (data.pullRequests ?? []).filter(pr => !linkedKeySet.has(itemRefKey({ ...pr, kind: 'pr' }, remote, fullName).toLowerCase()))
+          const issues = (data.issues ?? []).filter(issue => !linkedKeySet.has(itemRefKey({ ...issue, kind: 'issue' }, remote, fullName).toLowerCase()))
 
           const renderDetails = details => renderFactorySlot('conversation.session.panel.details', details)
 
@@ -1198,16 +1608,16 @@ window.__ModuleLoader__.load({
           }
 
           const repoMenuEntries = [
-            { item: { id: 'open', label: t('openOnGitHub'), icon: h(IconRightUpOutlineRegular, { size: 14 }) }, run: () => openExternal(repoUrl) },
-            { item: { id: 'prs', label: t('openPrs'), icon: h(IconRightUpOutlineRegular, { size: 14 }) }, run: () => openExternal(`${repoUrl}/pulls`) },
-            { item: { id: 'issues', label: t('openIssues'), icon: h(IconRightUpOutlineRegular, { size: 14 }) }, run: () => openExternal(`${repoUrl}/issues`) },
-            ...(latestRelease?.url
-              ? [{ item: { id: 'latest-release', label: fmt(t('openLatestRelease'), { tag: latestRelease.tagName }), icon: h(IconTag, { size: 14 }) }, run: () => openExternal(latestRelease.url) }]
-              : []),
-            { item: { id: 'releases', label: t('openReleases'), icon: h(IconRightUpOutlineRegular, { size: 14 }) }, run: () => openExternal(`${repoUrl}/releases`) },
-            { separator: true, id: 'sep-util' },
-            { item: { id: 'refresh', label: t('refresh'), icon: h(IconRefreshOutlineRegular, { size: 14 }) }, run: () => void store?.refresh(true) },
-            { item: { id: 'copy', label: t('copyUrl'), icon: h(IconCopyOutlineRegular, { size: 14 }) }, run: () => void copyText(repoUrl, t) },
+            mi('link', t('linkItem'), IconLinkOutlineRegular, openPicker),
+            mSep('sep-nav'),
+            mi('open', t('openOnGitHub'), IconRightUpOutlineRegular, () => openExternal(repoUrl)),
+            mi('prs', t('openPrs'), IconRightUpOutlineRegular, () => openExternal(`${repoUrl}/pulls`)),
+            mi('issues', t('openIssues'), IconRightUpOutlineRegular, () => openExternal(`${repoUrl}/issues`)),
+            ...(latestRelease?.url ? [mi('latest-release', fmt(t('openLatestRelease'), { tag: latestRelease.tagName }), IconTag, () => openExternal(latestRelease.url))] : []),
+            mi('releases', t('openReleases'), IconRightUpOutlineRegular, () => openExternal(`${repoUrl}/releases`)),
+            mSep('sep-util'),
+            mi('refresh', t('refresh'), IconRefreshOutlineRegular, () => void store?.refresh(true)),
+            mi('copy', t('copyUrl'), IconCopyOutlineRegular, () => void copyText(repoUrl, t)),
           ]
 
           const repoRow = linked
@@ -1222,17 +1632,12 @@ window.__ModuleLoader__.load({
               detail: repoDetailParts.join(' · '),
               onClick: () => openExternal(repoUrl),
               busy: snap.loading,
-              actions: h(Tooltip, { label: t('refresh'), side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                h('button', {
-                  type: 'button',
-                  className: 'ghp-icon-btn',
-                  'aria-label': t('refresh'),
-                  disabled: snap.loading,
-                  onClick: event => {
-                    event.stopPropagation()
-                    void store?.refresh(true)
-                  },
-                }, h(IconRefreshOutlineRegular, { size: 14, className: snap.loading ? 'ghp-spin' : undefined }))),
+              actions: h(TipIconBtn, {
+                label: t('refresh'),
+                disabled: snap.loading,
+                icon: h(IconRefreshOutlineRegular, { size: 14, className: snap.loading ? 'ghp-spin' : undefined }),
+                onClick: () => void store?.refresh(true),
+              }),
               menuLabel: fmt(t('moreActions'), { name: fullName }),
               menuEntries: repoMenuEntries,
               hoverContent: repoHoverLines.length > 0
@@ -1274,7 +1679,140 @@ window.__ModuleLoader__.load({
                 : null)
             : null
 
-          const issuesOpen = issuesOpenChoice ?? (mentions.length === 0 && prs.length === 0)
+          const renderWorkItem = (rawItem, mode) => {
+            const isRepoPr = mode === 'pr'
+            const isRepoIssue = mode === 'issue'
+            const isLinked = mode === 'linked'
+            const isMention = mode === 'mention'
+            const kind = isRepoPr ? 'pr' : isRepoIssue ? 'issue' : (rawItem.kind === 'pr' ? 'pr' : 'issue')
+            const itemFullName = rawItem.fullName || fullName
+            const itemHost = rawItem.host || remote?.host || 'github.com'
+            const split = splitRepoName(itemFullName)
+            const itemOwner = rawItem.owner || remote?.owner || split.owner
+            const itemRepo = rawItem.repo || remote?.repo || split.name
+            const refKey = itemRefKey({ ...rawItem, host: itemHost, fullName: itemFullName }, remote, fullName)
+            const item = { ...rawItem, kind, host: itemHost, owner: itemOwner, repo: itemRepo, fullName: itemFullName, refKey }
+            const rowKey = `${mode}-${kind}-${itemFullName}-${item.number}`
+            const crossRepo = !linked || itemFullName.toLowerCase() !== fullName.toLowerCase()
+            const statusInfo = item.unresolved ? null : itemStatusInfo(item, t)
+            const checkDot = kind === 'pr' && item.state === 'OPEN' && item.checksState ? dotStateForCheck(item.checksState) : null
+            const ciKey = checkDot && !item.unresolved ? `ci-${itemHost}/${itemFullName}#${item.number}` : null
+            const occurrences = Array.isArray(item.occurrences) ? item.occurrences : []
+            const locateLabel = occurrences.length > 1 ? fmt(t('locateMentionMulti'), { n: occurrences.length }) : t('locateMention')
+            const prompt = agentPromptFor(kind, item, fullName, t)
+            const ago = formatAgo(item.updatedAt, t)
+
+            const iconEl = isRepoPr ? h(StateDot, { state: prDotState(item) }) : itemIconEl(item)
+
+            const detailParts = []
+            if (isRepoPr || isRepoIssue) {
+              detailParts.push(`#${item.number}`)
+              if (isRepoPr && item.isDraft) detailParts.push(t('draft'))
+              else if (isRepoPr && (checkDot === 'error' || checkDot === 'ongoing')) detailParts.push(labelForCheck(item.checksState, t))
+              if (item.author) detailParts.push(`@${item.author}`)
+              if (isRepoIssue && item.labels?.[0]?.name) detailParts.push(item.labels[0].name)
+            } else {
+              detailParts.push(crossRepo ? `${itemFullName}#${item.number}` : `${kind === 'pr' ? 'PR' : 'Issue'} #${item.number}`)
+              if (statusInfo && statusInfo.label !== t('open')) detailParts.push(statusInfo.label)
+              else if (item.author) detailParts.push(`@${item.author}`)
+              if (occurrences.length > 1) detailParts.push(fmt(t('mentionCount'), { n: occurrences.length }))
+            }
+            const detailClass = !item.isDraft && checkDot === 'error' ? 'ghp-detail-err' : undefined
+
+            const hoverLines = []
+            const idLinePrefix = isRepoPr || isRepoIssue ? `#${item.number}` : `${itemFullName}#${item.number}`
+            if (kind === 'pr') {
+              hoverLines.push(`${idLinePrefix}${item.author ? ` · @${item.author}` : ''}${item.headRefName ? ` · ${item.headRefName} → ${item.baseRefName}` : ''}`)
+              if (Number.isFinite(item.additions) || Number.isFinite(item.deletions)) {
+                const diffBase = `+${item.additions ?? 0} −${item.deletions ?? 0}`
+                hoverLines.push(isRepoPr && Number.isFinite(item.changedFiles) ? `${diffBase} · ${fmt(t('filesChanged'), { n: item.changedFiles })}` : diffBase)
+              }
+            } else {
+              hoverLines.push(`${idLinePrefix}${item.author ? ` · @${item.author}` : ''}`)
+            }
+            if (item.labels?.length) hoverLines.push(item.labels.map(l => l.name).join(', '))
+            if (kind === 'issue' && item.assignees?.length) hoverLines.push(`${t('assignees')}: ${item.assignees.map(a => `@${a}`).join(', ')}`)
+            if (occurrences.length > 0) {
+              const latest = occurrences[0]
+              const speaker = latest.role === 'user' ? t('roleUser') : t('roleAssistant')
+              const countSuffix = occurrences.length > 1 ? ` · ${fmt(t('mentionCount'), { n: occurrences.length })}` : ''
+              hoverLines.push(`${fmt(t('mentionQuote'), { speaker, snippet: latest.snippet })}${countSuffix}`)
+            }
+
+            const showCheckDotInMeta = (isLinked || isMention) && (checkDot === 'ongoing' || checkDot === 'error')
+            const metaEl = (showCheckDotInMeta || ago)
+              ? h(React.Fragment, null,
+                showCheckDotInMeta && h(StateDot, { state: checkDot, size: checkDot === 'ongoing' ? 12 : 8 }),
+                ago && h('span', null, ago))
+              : null
+
+            const locateBtn = occurrences.length > 0 && h(TipIconBtn, { label: locateLabel, icon: h(IconGoalOutlineRegular, { size: 14 }), onClick: () => locateMention(rowKey, item) })
+            const unlinkBtn = isLinked && h(TipIconBtn, { label: t('unlinkItem'), icon: h(IconCloseOutlineRegular, { size: 14 }), onClick: () => void unlinkByKey(refKey) })
+            const askBtn = (isRepoPr || isRepoIssue) && prompt && inputActions && h(TipIconBtn, { label: prompt.label, icon: h(IconSparkleRegular, { size: 14 }), onClick: () => insertReference(inputActions, prompt.text, t) })
+
+            const actionsEl = (ciKey || locateBtn || unlinkBtn || askBtn)
+              ? h(React.Fragment, null, ciKey && checksButton(ciKey), locateBtn, askBtn, unlinkBtn)
+              : null
+
+            const citeText = isRepoPr ? `PR #${item.number}: ${item.title} (${item.url})`
+              : isRepoIssue ? `Issue #${item.number}: ${item.title} (${item.url})`
+                : citeTextForMention(item)
+
+            const commonEntries = [
+              ...(ciKey ? [checksMenuEntry(ciKey)] : []),
+              ...(prompt && inputActions ? [mi('ask', prompt.label, IconSparkleRegular, () => insertReference(inputActions, prompt.text, t))] : []),
+              ...(inputActions ? [mi('cite', t('cite'), IconLinkOutlineRegular, () => insertReference(inputActions, citeText, t))] : []),
+              ...(item.url ? [mi('copy', t('copyUrl'), IconCopyOutlineRegular, () => void copyText(item.url, t))] : []),
+            ]
+            const menuEntries = isLinked
+              ? [
+                ...(item.url ? [mi('open', t('openOnGitHub'), IconRightUpOutlineRegular, () => openExternal(item.url))] : []),
+                ...(occurrences.length > 0 ? [mi('locate', locateLabel, IconGoalOutlineRegular, () => locateMention(rowKey, item))] : []),
+                ...commonEntries,
+                mSep(`sep-unlink-${rowKey}`),
+                mi('unlink', t('unlinkItem'), IconCloseOutlineRegular, () => void unlinkByKey(refKey)),
+              ]
+              : [
+                mi('link', t('linkToSession'), IconPinOutlineRegular, () => void linkFromItem(item, kind, remote, fullName)),
+                ...(occurrences.length > 0 ? [mi('locate', locateLabel, IconGoalOutlineRegular, () => locateMention(rowKey, item))] : []),
+                ...(item.url ? [mi('open', t('openOnGitHub'), IconRightUpOutlineRegular, () => openExternal(item.url))] : []),
+                ...commonEntries,
+                ...(isMention ? [mSep(`sep-hide-${rowKey}`), mi('hide', t('hideMention'), IconEyeOffOutlineRegular, () => hideMention(item))] : []),
+              ]
+
+            return h('li', { key: rowKey },
+              h(PanelRow, {
+                rowVariant: 'item',
+                icon: iconEl,
+                content: item.title,
+                detail: detailParts.join(' · '),
+                detailClass,
+                meta: metaEl,
+                onClick: () => openExternal(item.url),
+                actions: actionsEl,
+                menuLabel: fmt(t('moreActions'), { name: isRepoPr || isRepoIssue ? `#${item.number}` : item.title }),
+                menuEntries,
+                hoverContent: renderDetails({
+                  title: item.title,
+                  lines: hoverLines,
+                  status: statusInfo ?? undefined,
+                  facts: ago ? [{ kind: 'duration', label: ago }] : [],
+                }),
+              }),
+              ciKey && checksKey === ciKey && h(ChecksDrawer, { sessionId, pr: item, inputActions, t }))
+          }
+
+          const renderFold = (key, group, expanded, extra, onToggle) => {
+            const label = expanded ? t('showLess') : fmt(t('showMore'), { n: extra })
+            return h('li', { key }, renderFactorySlot('conversation.session.panel.fold', {
+              expanded,
+              label,
+              name: fmt(t('foldName'), { group, label }),
+              onToggle,
+            }))
+          }
+
+          const issuesOpen = issuesOpenChoice ?? (linkedItems.length === 0 && mentions.length === 0 && prs.length === 0)
 
           const mentionFoldable = mentions.length > MENTION_FOLD_LIMIT + 1
           const shownMentions = mentionFoldable && !mentionsExpanded ? mentions.slice(0, MENTION_FOLD_LIMIT) : mentions
@@ -1285,12 +1823,35 @@ window.__ModuleLoader__.load({
           const issueFoldable = issues.length > ISSUE_FOLD_LIMIT + 1
           const shownIssues = issueFoldable && !issuesExpanded ? issues.slice(0, ISSUE_FOLD_LIMIT) : issues
 
-          const hasListContent = mentions.length > 0 || prs.length > 0 || issues.length > 0
+          const hasListContent = linkedItems.length > 0 || mentions.length > 0 || prs.length > 0 || issues.length > 0
 
           return h('div', { className: 'ghp-section', 'data-github-panel': '' },
             h(HoverCardGroup, null,
               repoRow,
               authNode,
+
+              linkedItems.length > 0
+                ? h(React.Fragment, null,
+                  h(GroupHeader, {
+                    title: t('linked'),
+                    count: linkedItems.length,
+                    open: linkedOpen,
+                    onToggle: () => setLinkedOpen(v => !v),
+                    action: h(TipIconBtn, {
+                      label: t('linkItem'),
+                      className: 'ghp-subhead-action',
+                      icon: h(IconPlusOutlineRegular, { size: 12 }),
+                      stop: false,
+                      onClick: openPicker,
+                    }),
+                  }),
+                  linkedOpen && h('ul', { className: 'ghp-list' },
+                    ...linkedItems.map(item => renderWorkItem(item, 'linked'))))
+                : h(PanelRow, {
+                  icon: h(IconLinkOutlineRegular, { size: 14, className: 'ghp-icon-muted' }),
+                  content: h('span', { className: 'ghp-link-trigger' }, t('linkItem')),
+                  onClick: openPicker,
+                }),
 
               mentions.length > 0 && h(React.Fragment, null,
                 h(GroupHeader, {
@@ -1300,104 +1861,8 @@ window.__ModuleLoader__.load({
                   onToggle: () => setMentionsOpen(v => !v),
                 }),
                 mentionsOpen && h('ul', { className: 'ghp-list' },
-                  ...shownMentions.map(item => {
-                    const key = `m-${item.kind}-${item.fullName}-${item.number}`
-                    const crossRepo = !linked || item.fullName.toLowerCase() !== fullName.toLowerCase()
-                    const title = item.title
-                    const iconEl = item.kind === 'pr'
-                      ? h(IconPullRequest, { size: 14, merged: item.state === 'MERGED', className: prIconClassFor(item) })
-                      : h(IconIssue, { size: 14, closed: item.state === 'CLOSED', className: issueIconClassFor(item) })
-                    const statusInfo = item.unresolved ? null : itemStatusInfo(item, t)
-                    const checkDot = item.kind === 'pr' && item.state === 'OPEN' && item.checksState ? dotStateForCheck(item.checksState) : null
-                    const ciKey = checkDot && !item.unresolved ? `ci-${item.host}/${item.fullName}#${item.number}` : null
-                    const refLabel = crossRepo ? `${item.fullName}#${item.number}` : `${item.kind === 'pr' ? 'PR' : 'Issue'} #${item.number}`
-                    const detailParts = [refLabel]
-                    if (statusInfo && statusInfo.label !== t('open')) detailParts.push(statusInfo.label)
-                    else if (item.author) detailParts.push(`@${item.author}`)
-                    const occurrences = Array.isArray(item.occurrences) ? item.occurrences : []
-                    if (occurrences.length > 1) detailParts.push(fmt(t('mentionCount'), { n: occurrences.length }))
-                    const detailClass = checkDot === 'error' ? 'ghp-detail-err' : undefined
-
-                    const prompt = agentPromptFor(item.kind, item, fullName, t)
-                    const locateLabel = occurrences.length > 1
-                      ? fmt(t('locateMentionMulti'), { n: occurrences.length })
-                      : t('locateMention')
-                    const ago = formatAgo(item.updatedAt, t)
-
-                    const hoverLines = []
-                    if (item.kind === 'pr') {
-                      hoverLines.push(`${item.fullName}#${item.number}${item.author ? ` · @${item.author}` : ''}${item.headRefName ? ` · ${item.headRefName} → ${item.baseRefName}` : ''}`)
-                      if (Number.isFinite(item.additions) || Number.isFinite(item.deletions)) {
-                        hoverLines.push(`+${item.additions ?? 0} −${item.deletions ?? 0}`)
-                      }
-                    } else {
-                      hoverLines.push(`${item.fullName}#${item.number}${item.author ? ` · @${item.author}` : ''}`)
-                    }
-                    if (item.labels?.length) hoverLines.push(item.labels.map(l => l.name).join(', '))
-                    if (occurrences.length > 0) {
-                      const latest = occurrences[0]
-                      const speaker = latest.role === 'user' ? t('roleUser') : t('roleAssistant')
-                      const countSuffix = occurrences.length > 1 ? ` · ${fmt(t('mentionCount'), { n: occurrences.length })}` : ''
-                      hoverLines.push(`${fmt(t('mentionQuote'), { speaker, snippet: latest.snippet })}${countSuffix}`)
-                    }
-
-                    const metaEl = (checkDot === 'ongoing' || checkDot === 'error' || ago)
-                      ? h(React.Fragment, null,
-                        (checkDot === 'ongoing' || checkDot === 'error') && h(StateDot, { state: checkDot, size: checkDot === 'ongoing' ? 12 : 8 }),
-                        ago && h('span', null, ago))
-                      : null
-
-                    return h('li', { key },
-                      h(PanelRow, {
-                        icon: iconEl,
-                        content: title,
-                        detail: detailParts.join(' · '),
-                        detailClass,
-                        meta: metaEl,
-                        onClick: () => openExternal(item.url),
-                        actions: (ciKey || occurrences.length > 0)
-                          ? h(React.Fragment, null,
-                            ciKey && checksButton(ciKey),
-                            occurrences.length > 0 && h(Tooltip, { label: locateLabel, side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                              h('button', {
-                                type: 'button',
-                                className: 'ghp-icon-btn',
-                                'aria-label': locateLabel,
-                                onClick: event => {
-                                  event.stopPropagation()
-                                  locateMention(key, item)
-                                },
-                              }, h(IconGoalOutlineRegular, { size: 14 }))))
-                          : null,
-                        menuLabel: fmt(t('moreActions'), { name: title }),
-                        menuEntries: [
-                          ...(occurrences.length > 0 ? [{ item: { id: 'locate', label: locateLabel, icon: h(IconGoalOutlineRegular, { size: 14 }) }, run: () => locateMention(key, item) }] : []),
-                          ...(ciKey ? [checksMenuEntry(ciKey)] : []),
-                          ...(item.url ? [{ item: { id: 'open', label: t('openOnGitHub'), icon: h(IconRightUpOutlineRegular, { size: 14 }) }, run: () => openExternal(item.url) }] : []),
-                          ...(prompt && inputActions ? [{ item: { id: 'ask', label: prompt.label, icon: h(IconSparkleRegular, { size: 14 }) }, run: () => insertReference(inputActions, prompt.text, t) }] : []),
-                          ...(inputActions ? [{ item: { id: 'cite', label: t('cite'), icon: h(IconLinkOutlineRegular, { size: 14 }) }, run: () => insertReference(inputActions, citeTextForMention(item), t) }] : []),
-                          ...(item.url ? [{ item: { id: 'copy', label: t('copyUrl'), icon: h(IconCopyOutlineRegular, { size: 14 }) }, run: () => void copyText(item.url, t) }] : []),
-                          { separator: true, id: `sep-hide-${key}` },
-                          { item: { id: 'hide', label: t('hideMention'), icon: h(IconEyeOffOutlineRegular, { size: 14 }) }, run: () => hideMention(item) },
-                        ],
-                        hoverContent: renderDetails({
-                          title,
-                          lines: hoverLines,
-                          status: statusInfo ?? undefined,
-                          facts: ago ? [{ kind: 'duration', label: ago }] : [],
-                        }),
-                      }),
-                      ciKey && checksKey === ciKey && h(ChecksDrawer, { sessionId, pr: item, inputActions, t }))
-                  }),
-                  mentionFoldable && h('li', { key: 'mentions-fold' }, renderFactorySlot('conversation.session.panel.fold', {
-                    expanded: mentionsExpanded,
-                    label: mentionsExpanded ? t('showLess') : fmt(t('showMore'), { n: mentions.length - MENTION_FOLD_LIMIT }),
-                    name: fmt(t('foldName'), {
-                      group: t('mentioned'),
-                      label: mentionsExpanded ? t('showLess') : fmt(t('showMore'), { n: mentions.length - MENTION_FOLD_LIMIT }),
-                    }),
-                    onToggle: () => setMentionsExpanded(v => !v),
-                  })))),
+                  ...shownMentions.map(item => renderWorkItem(item, 'mention')),
+                  mentionFoldable && renderFold('mentions-fold', t('mentioned'), mentionsExpanded, mentions.length - MENTION_FOLD_LIMIT, () => setMentionsExpanded(v => !v)))),
 
               ready && prs.length > 0 && h(React.Fragment, null,
                 h(GroupHeader, {
@@ -1409,78 +1874,8 @@ window.__ModuleLoader__.load({
                   onExternal: () => openExternal(`${repoUrl}/pulls`),
                 }),
                 prsOpen && h('ul', { className: 'ghp-list' },
-                  ...shownPrs.map(pr => {
-                    const checkDot = pr.checksState ? dotStateForCheck(pr.checksState) : null
-                    const state = prDotState(pr)
-                    const prompt = agentPromptFor('pr', pr, fullName, t)
-                    const ago = formatAgo(pr.updatedAt, t)
-                    const ciKey = checkDot ? `ci-${remote.host}/${fullName}#${pr.number}` : null
-                    const detailParts = [`#${pr.number}`]
-                    if (pr.isDraft) detailParts.push(t('draft'))
-                    else if (checkDot === 'error' || checkDot === 'ongoing') detailParts.push(labelForCheck(pr.checksState, t))
-                    if (pr.author) detailParts.push(`@${pr.author}`)
-                    const detailClass = !pr.isDraft && checkDot === 'error' ? 'ghp-detail-err' : undefined
-
-                    const prLines = [
-                      `#${pr.number}${pr.author ? ` · @${pr.author}` : ''}${pr.headRefName ? ` · ${pr.headRefName} → ${pr.baseRefName}` : ''}`,
-                      `+${pr.additions} −${pr.deletions} · ${fmt(t('filesChanged'), { n: pr.changedFiles })}`,
-                    ]
-                    if (pr.labels?.length) prLines.push(pr.labels.map(l => l.name).join(', '))
-
-                    return h('li', { key: `pr-${pr.number}` },
-                      h(PanelRow, {
-                        icon: h(StateDot, { state }),
-                        content: pr.title,
-                        detail: detailParts.join(' · '),
-                        detailClass,
-                        meta: ago || null,
-                        onClick: () => openExternal(pr.url),
-                        actions: (ciKey || (prompt && inputActions))
-                          ? h(React.Fragment, null,
-                            ciKey && checksButton(ciKey),
-                            prompt && inputActions && h(Tooltip, { label: prompt.label, side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                              h('button', {
-                                type: 'button',
-                                className: 'ghp-icon-btn',
-                                'aria-label': prompt.label,
-                                onClick: event => {
-                                  event.stopPropagation()
-                                  insertReference(inputActions, prompt.text, t)
-                                },
-                              }, h(IconSparkleRegular, { size: 14 }))))
-                          : null,
-                        menuLabel: fmt(t('moreActions'), { name: `#${pr.number}` }),
-                        menuEntries: [
-                          { item: { id: 'open', label: t('openOnGitHub'), icon: h(IconRightUpOutlineRegular, { size: 14 }) }, run: () => openExternal(pr.url) },
-                          ...(ciKey ? [checksMenuEntry(ciKey)] : []),
-                          ...(prompt && inputActions ? [{ item: { id: 'ask', label: prompt.label, icon: h(IconSparkleRegular, { size: 14 }) }, run: () => insertReference(inputActions, prompt.text, t) }] : []),
-                          ...(inputActions ? [{ item: { id: 'cite', label: t('cite'), icon: h(IconLinkOutlineRegular, { size: 14 }) }, run: () => insertReference(inputActions, `PR #${pr.number}: ${pr.title} (${pr.url})`, t) }] : []),
-                          { item: { id: 'copy', label: t('copyUrl'), icon: h(IconCopyOutlineRegular, { size: 14 }) }, run: () => void copyText(pr.url, t) },
-                        ],
-                        hoverContent: renderDetails({
-                          title: pr.title,
-                          lines: prLines,
-                          status: pr.isDraft ? { state: 'idle', label: t('draft') }
-                            : checkDot ? { state: checkDot, label: labelForCheck(pr.checksState, t) } : { state: 'done', label: t('open') },
-                          facts: ago ? [{ kind: 'duration', label: ago }] : [],
-                        }),
-                      }),
-                      ciKey && checksKey === ciKey && h(ChecksDrawer, {
-                        sessionId,
-                        pr: { host: remote.host, owner: remote.owner, repo: remote.repo, fullName, number: pr.number, title: pr.title, url: pr.url },
-                        inputActions,
-                        t,
-                      }))
-                  }),
-                  prFoldable && h('li', { key: 'prs-fold' }, renderFactorySlot('conversation.session.panel.fold', {
-                    expanded: prsExpanded,
-                    label: prsExpanded ? t('showLess') : fmt(t('showMore'), { n: prs.length - PR_FOLD_LIMIT }),
-                    name: fmt(t('foldName'), {
-                      group: t('pullRequests'),
-                      label: prsExpanded ? t('showLess') : fmt(t('showMore'), { n: prs.length - PR_FOLD_LIMIT }),
-                    }),
-                    onToggle: () => setPrsExpanded(v => !v),
-                  })))),
+                  ...shownPrs.map(pr => renderWorkItem(pr, 'pr')),
+                  prFoldable && renderFold('prs-fold', t('pullRequests'), prsExpanded, prs.length - PR_FOLD_LIMIT, () => setPrsExpanded(v => !v)))),
 
               ready && issues.length > 0 && h(React.Fragment, null,
                 h(GroupHeader, {
@@ -1492,62 +1887,8 @@ window.__ModuleLoader__.load({
                   onExternal: () => openExternal(`${repoUrl}/issues`),
                 }),
                 issuesOpen && h('ul', { className: 'ghp-list' },
-                  ...shownIssues.map(issue => {
-                    const prompt = agentPromptFor('issue', issue, fullName, t)
-                    const ago = formatAgo(issue.updatedAt, t)
-                    const detailParts = [`#${issue.number}`]
-                    if (issue.author) detailParts.push(`@${issue.author}`)
-                    if (issue.labels?.[0]?.name) detailParts.push(issue.labels[0].name)
-
-                    const issueLines = [
-                      `#${issue.number}${issue.author ? ` · @${issue.author}` : ''}`,
-                    ]
-                    if (issue.labels?.length) issueLines.push(issue.labels.map(l => l.name).join(', '))
-                    if (issue.assignees?.length) issueLines.push(`${t('assignees')}: ${issue.assignees.map(a => `@${a}`).join(', ')}`)
-
-                    return h('li', { key: `issue-${issue.number}` },
-                      h(PanelRow, {
-                        icon: h(IconIssue, { size: 14, className: 'ghp-icon-open' }),
-                        content: issue.title,
-                        detail: detailParts.join(' · '),
-                        meta: ago || null,
-                        onClick: () => openExternal(issue.url),
-                        actions: prompt && inputActions
-                          ? h(Tooltip, { label: prompt.label, side: 'bottom', align: 'end', delayMs: 500, portal: true },
-                            h('button', {
-                              type: 'button',
-                              className: 'ghp-icon-btn',
-                              'aria-label': prompt.label,
-                              onClick: event => {
-                                event.stopPropagation()
-                                insertReference(inputActions, prompt.text, t)
-                              },
-                            }, h(IconSparkleRegular, { size: 14 })))
-                          : null,
-                        menuLabel: fmt(t('moreActions'), { name: `#${issue.number}` }),
-                        menuEntries: [
-                          { item: { id: 'open', label: t('openOnGitHub'), icon: h(IconRightUpOutlineRegular, { size: 14 }) }, run: () => openExternal(issue.url) },
-                          ...(prompt && inputActions ? [{ item: { id: 'ask', label: prompt.label, icon: h(IconSparkleRegular, { size: 14 }) }, run: () => insertReference(inputActions, prompt.text, t) }] : []),
-                          ...(inputActions ? [{ item: { id: 'cite', label: t('cite'), icon: h(IconLinkOutlineRegular, { size: 14 }) }, run: () => insertReference(inputActions, `Issue #${issue.number}: ${issue.title} (${issue.url})`, t) }] : []),
-                          { item: { id: 'copy', label: t('copyUrl'), icon: h(IconCopyOutlineRegular, { size: 14 }) }, run: () => void copyText(issue.url, t) },
-                        ],
-                        hoverContent: renderDetails({
-                          title: issue.title,
-                          lines: issueLines,
-                          status: { state: 'done', label: t('open') },
-                          facts: ago ? [{ kind: 'duration', label: ago }] : [],
-                        }),
-                      }))
-                  }),
-                  issueFoldable && h('li', { key: 'issues-fold' }, renderFactorySlot('conversation.session.panel.fold', {
-                    expanded: issuesExpanded,
-                    label: issuesExpanded ? t('showLess') : fmt(t('showMore'), { n: issues.length - ISSUE_FOLD_LIMIT }),
-                    name: fmt(t('foldName'), {
-                      group: t('issues'),
-                      label: issuesExpanded ? t('showLess') : fmt(t('showMore'), { n: issues.length - ISSUE_FOLD_LIMIT }),
-                    }),
-                    onToggle: () => setIssuesExpanded(v => !v),
-                  })))),
+                  ...shownIssues.map(issue => renderWorkItem(issue, 'issue')),
+                  issueFoldable && renderFold('issues-fold', t('issues'), issuesExpanded, issues.length - ISSUE_FOLD_LIMIT, () => setIssuesExpanded(v => !v)))),
 
               ready && !hasListContent && latestRelease && h(PanelRow, {
                 icon: h(IconTag, { size: 14, className: 'ghp-icon-muted' }),
@@ -1558,8 +1899,8 @@ window.__ModuleLoader__.load({
                 onClick: () => openExternal(latestRelease.url),
                 menuLabel: fmt(t('moreActions'), { name: latestRelease.tagName }),
                 menuEntries: [
-                  { item: { id: 'open', label: t('openOnGitHub'), icon: h(IconRightUpOutlineRegular, { size: 14 }) }, run: () => openExternal(latestRelease.url) },
-                  { item: { id: 'copy', label: t('copyUrl'), icon: h(IconCopyOutlineRegular, { size: 14 }) }, run: () => void copyText(latestRelease.url, t) },
+                  mi('open', t('openOnGitHub'), IconRightUpOutlineRegular, () => openExternal(latestRelease.url)),
+                  mi('copy', t('copyUrl'), IconCopyOutlineRegular, () => void copyText(latestRelease.url, t)),
                 ],
                 hoverContent: renderDetails({
                   title: latestRelease.name || latestRelease.tagName,
@@ -1571,13 +1912,24 @@ window.__ModuleLoader__.load({
               ready && !hasListContent && !latestRelease && h('div', { className: 'ghp-quiet' }, t('emptySection'))))
         }
 
+        function LinkPickerHost({ t }) {
+          const sid = React.useSyncExternalStore(subscribePicker, () => pickerSessionId, () => null)
+          const { snap, store } = useOverview(registry, sid, undefined, undefined, true)
+          if (!sid || !snap.data) return null
+          return h(LinkPickerModal, { data: snap.data, store, onClose: () => setPickerSession(null), t })
+        }
+
         function GitHubSectionActions({ sessionId, t }) {
           const { snap } = useOverview(registry, sessionId, undefined, undefined, true)
           const data = snap.data
           if (!snap.loaded || !data) return null
+          const linkedCount = data.linkedItems?.length ?? 0
           const mentionCount = data.mentions?.length ?? 0
           if (!data.linked) {
-            return mentionCount > 0 ? h('span', { className: 'ghp-progress' }, fmt(t('progressMentions'), { n: mentionCount })) : null
+            const parts = []
+            if (linkedCount > 0) parts.push(fmt(t('progressLinked'), { n: linkedCount }))
+            if (mentionCount > 0) parts.push(fmt(t('progressMentions'), { n: mentionCount }))
+            return parts.length > 0 ? h('span', { className: 'ghp-progress' }, parts.join(PROGRESS_SEP)) : null
           }
           if (data.authState !== 'ready') {
             const label = data.authState === 'unauthenticated' ? t('progressSignIn')
@@ -1587,6 +1939,7 @@ window.__ModuleLoader__.load({
             return h('span', { className: 'ghp-progress ghp-progress-warn' }, label)
           }
           const parts = []
+          if (linkedCount > 0) parts.push(fmt(t('progressLinked'), { n: linkedCount }))
           if (mentionCount > 0) parts.push(fmt(t('progressMentions'), { n: mentionCount }))
           if (data.pullRequestsTotal > 0) parts.push(fmt(t('progressPrs'), { n: data.pullRequestsTotal }))
           if (data.issuesTotal > 0) parts.push(fmt(t('progressIssues'), { n: data.issuesTotal }))
@@ -1653,6 +2006,13 @@ window.__ModuleLoader__.load({
           id: 'github-panel',
         }, ({ size = 16 }) => h(IconGitHub, { size })))
 
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'github-panel.link-picker',
+          order: 1025,
+          locale: NS,
+        }, LinkPickerHost))
+
         ctx.slots.inject('conversation.session.panel.section', function* () {
           yield ctx.slots.register({
             name: 'conversation.session.panel.section',
@@ -1673,82 +2033,103 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.ghp-section{display:flex;flex-direction:column;min-width:0}
-.ghp-list{display:flex;flex-direction:column;min-width:0;margin:0;padding:0;list-style:none}
-.ghp-progress{min-width:0;overflow:hidden;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;text-overflow:ellipsis;white-space:nowrap}
-.ghp-progress-warn{color:var(--dsw-alias-state-warn-primary)}
+.ghp-section,.ghp-list,.ghp-ci,.ghp-ci-list,.ghp-ci-item,.ghp-picker,.ghp-picker-controls,.ghp-picker-list,.ghp-picker-group,.ghp-picker-items{display:flex;flex-direction:column;min-width:0}
+.ghp-list,.ghp-ci-list,.ghp-picker-items{margin:0;padding:0;list-style:none}
+.ghp-progress,.ghp-repo-owner,.ghp-repo-name,.ghp-subhead-label,.ghp-notice-title,.ghp-ci-sum,.ghp-ci-link,.ghp-picker-direct-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ghp-progress{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums}
+.ghp-progress-warn,.ghp-icon-warn{color:var(--dsw-alias-state-warn-primary)}
 .ghp-repo-title{display:flex;align-items:baseline;min-width:0;overflow:hidden;white-space:nowrap}
-.ghp-repo-owner{flex:0 1 auto;min-width:0;overflow:hidden;color:var(--dsw-alias-label-tertiary);text-overflow:ellipsis;white-space:nowrap}
-.ghp-repo-sep{flex:none;color:var(--dsw-alias-label-tertiary);padding:0 1px}
-.ghp-repo-name{flex:0 1 auto;min-width:0;overflow:hidden;color:var(--dsw-alias-label-primary);font-weight:500;text-overflow:ellipsis;white-space:nowrap}
+.ghp-repo-owner,.ghp-repo-name{flex:0 1 auto}
+.ghp-repo-owner,.ghp-repo-sep,.ghp-subhead-count,.ghp-icon-draft,.ghp-icon-closed,.ghp-ci-note,.ghp-ci-path,.ghp-quiet,.ghp-cfg-hint,.ghp-picker-group-head,.ghp-picker-summary,.ghp-picker-empty{color:var(--dsw-alias-label-tertiary)}
+.ghp-repo-sep{flex:none;padding:0 1px}
+.ghp-repo-name{color:var(--dsw-alias-label-primary);font-weight:500}
 .ghp-subhead{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:24px;margin-top:4px;padding:2px 6px 0;border-top:.5px solid var(--dsw-alias-border-l1)}
 .ghp-subhead:first-child{margin-top:0;padding-top:0;border-top:0}
 .ghp-subhead-toggle{display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:color 120ms ease}
-.ghp-subhead-toggle:focus-visible{color:var(--dsw-alias-label-secondary);outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px;border-radius:var(--dsw-radius-xs)}
-@media (hover:hover){.ghp-subhead-toggle:hover{color:var(--dsw-alias-label-secondary)}}
+.ghp-subhead-toggle:focus-visible,.ghp-subhead-link:focus-visible,.ghp-subhead-action:focus-visible,.ghp-icon-btn:focus-visible,.ghp-ci-link:focus-visible,.ghp-cfg textarea:focus-visible,.ghp-pick-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px;border-radius:var(--dsw-radius-xs)}
+.ghp-subhead-toggle:focus-visible{color:var(--dsw-alias-label-secondary)}
+.ghp-subhead-link:focus-visible,.ghp-subhead-action:focus-visible{color:var(--dsw-alias-label-primary);outline-offset:-1px}
+.ghp-icon-btn:focus-visible{color:var(--dsw-alias-label-primary);outline-offset:-2px}
 .ghp-subhead-chev{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:14px;transform:rotate(-90deg);transition:transform 120ms ease}
 .ghp-subhead-chev[data-open=true]{transform:none}
-.ghp-subhead-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ghp-subhead-count{flex:none;color:var(--dsw-alias-label-tertiary);opacity:.85}
-.ghp-subhead-link{display:inline-flex;flex:none;align-items:center;justify-content:center;width:20px;height:20px;margin:-2px -3px -2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:color 120ms ease,opacity 120ms ease}
-.ghp-subhead-link:focus-visible{color:var(--dsw-alias-label-primary);outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
-@media (hover:hover){.ghp-subhead-link{opacity:0}.ghp-subhead:hover .ghp-subhead-link,.ghp-subhead:focus-within .ghp-subhead-link{opacity:1}.ghp-subhead-link:hover{color:var(--dsw-alias-label-primary)}}
+.ghp-subhead-count{flex:none;opacity:.85}
+.ghp-subhead-link,.ghp-subhead-action{display:inline-flex;flex:none;align-items:center;justify-content:center;width:20px;height:20px;margin:-2px -3px -2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:color 120ms ease,background-color 120ms ease,opacity 120ms ease}
 [data-ghp-row][data-menu-open=true]{background:var(--dsw-alias-interactive-bg-hover)}
-.ghp-trailing{display:inline-flex;flex:none;align-items:center;gap:4px}
+[data-ghp-row=item]{align-items:flex-start}
+[data-ghp-row=item] [data-row-part=content]{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:18px}
+[data-ghp-row=item] [data-row-part=lines]{gap:2px}
+[data-ghp-row=item] [data-row-part=icon]{height:18px}
+[data-ghp-row=item] .ghp-trailing{padding-top:4px;min-height:18px}
+.ghp-link-trigger,.ghp-icon-muted,.ghp-pick-snippet{color:var(--dsw-alias-label-secondary)}
+.ghp-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.ghp-picker-modal{width:min(540px,calc(100vw - 32px))}
+.ghp-picker{gap:10px}
+.ghp-picker-controls{gap:8px}
+.ghp-picker-direct{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 10px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
+.ghp-picker-direct-label{flex:1 1 auto;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-weight:500}
+.ghp-picker-err{padding:6px 10px;border-radius:var(--dsw-radius-sm);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent);border:.5px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 28%,transparent);color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12);line-height:16px;overflow-wrap:anywhere}
+.ghp-picker-list{gap:10px;max-height:min(54vh,400px);overflow-y:auto;padding-right:2px}
+.ghp-picker-group{gap:4px}
+.ghp-picker-group-head{padding:2px 4px;font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums}
+.ghp-picker-items{gap:2px}
+.ghp-pick-row{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:6px 8px;border-radius:var(--dsw-radius-sm);transition:background-color 120ms ease}
+.ghp-pick-row[data-linked]{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent)}
+.ghp-pick-btn{flex:1 1 auto;display:flex;flex-direction:column;gap:3px;min-width:0;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);text-align:left;cursor:pointer}
+.ghp-pick-btn:disabled{opacity:.55;cursor:default}
+.ghp-pick-top{display:flex;align-items:flex-start;gap:6px;min-width:0}
+.ghp-pick-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:18px}
+.ghp-pick-title{flex:1 1 auto;min-width:0;font:var(--dsw-font-xs-13);line-height:18px;white-space:normal;overflow-wrap:anywhere}
+.ghp-pick-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-left:20px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);line-height:16px;font-variant-numeric:tabular-nums}
+.ghp-pick-snippet{padding-left:20px;font:var(--dsw-font-xxs-12);line-height:16px;overflow-wrap:anywhere}
+.ghp-picker-empty{padding:20px 12px;text-align:center;font:var(--dsw-font-xs-13);line-height:18px}
+.ghp-picker-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%}
+.ghp-picker-summary,.ghp-quiet,.ghp-cfg-hint,.ghp-cfg-err{font:var(--dsw-font-xxs-12)}
+.ghp-picker-summary{font-variant-numeric:tabular-nums}
+.ghp-trailing,.ghp-actions{display:inline-flex;flex:none;align-items:center;gap:4px}
+.ghp-actions{gap:2px}
 .ghp-meta{display:inline-flex;flex:none;align-items:center;gap:5px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);line-height:20px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.ghp-actions{display:inline-flex;flex:none;align-items:center;gap:2px}
 .ghp-icon-btn{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;margin:-2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:color 120ms ease,background-color 120ms ease}
 .ghp-icon-btn:last-child{margin-right:-4px}
 .ghp-icon-btn:disabled{opacity:.45;cursor:default}
-.ghp-icon-btn:focus-visible{color:var(--dsw-alias-label-primary);outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .ghp-icon-btn[aria-expanded=true]{color:var(--dsw-alias-label-primary)}
-@media (hover:hover){.ghp-icon-btn:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.ghp-actions{display:none}[data-ghp-row]:hover .ghp-actions,[data-ghp-row]:focus-within .ghp-actions,[data-ghp-row][data-menu-open=true] .ghp-actions,[data-ghp-row][data-busy=true] .ghp-actions{display:inline-flex}[data-ghp-row]:hover .ghp-meta,[data-ghp-row]:focus-within .ghp-meta,[data-ghp-row][data-menu-open=true] .ghp-meta,[data-ghp-row][data-busy=true] .ghp-meta{display:none}}
+@media (hover:hover){.ghp-subhead-toggle:hover{color:var(--dsw-alias-label-secondary)}.ghp-subhead-link{opacity:0}.ghp-subhead:hover .ghp-subhead-link,.ghp-subhead:focus-within .ghp-subhead-link{opacity:1}.ghp-subhead-link:hover,.ghp-subhead-action:hover,.ghp-icon-btn:hover:not(:disabled){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}.ghp-pick-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.ghp-ci-link:hover{text-decoration:underline}.ghp-actions{display:none}[data-ghp-row]:hover .ghp-actions,[data-ghp-row]:focus-within .ghp-actions,[data-ghp-row][data-menu-open=true] .ghp-actions,[data-ghp-row][data-busy=true] .ghp-actions{display:inline-flex}[data-ghp-row]:hover .ghp-meta,[data-ghp-row]:focus-within .ghp-meta,[data-ghp-row][data-menu-open=true] .ghp-meta,[data-ghp-row][data-busy=true] .ghp-meta{display:none}}
 .ghp-detail-err{color:var(--dsw-alias-state-error-primary)!important}
 .ghp-detail-warn{color:var(--dsw-alias-state-warn-primary)!important}
-.ghp-icon-muted{color:var(--dsw-alias-label-secondary)}
 .ghp-icon-open{color:var(--dsw-alias-state-success-primary)}
-.ghp-icon-draft{color:var(--dsw-alias-label-tertiary)}
 .ghp-icon-merged{color:var(--dsw-alias-state-business-primary)}
-.ghp-icon-closed{color:var(--dsw-alias-label-tertiary)}
-.ghp-icon-warn{color:var(--dsw-alias-state-warn-primary)}
-.ghp-icon-err{color:var(--dsw-alias-state-error-primary)}
+.ghp-icon-err,.ghp-ci-concl,.ghp-cfg-err{color:var(--dsw-alias-state-error-primary)}
 .ghp-spin{animation:ghp-spin 900ms linear infinite}
 @keyframes ghp-spin{to{transform:rotate(360deg)}}
 .ghp-notice{display:flex;flex-direction:column;gap:6px;margin:2px 0 4px;padding:8px 10px;border-radius:var(--dsw-radius-sm);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 8%,transparent);border:.5px solid color-mix(in srgb,var(--dsw-alias-state-warn-primary) 24%,transparent)}
 .ghp-notice-err{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 24%,transparent)}
 .ghp-notice-top{display:flex;align-items:center;gap:8px;min-width:0}
-.ghp-notice-title{flex:1 1 auto;min-width:0;overflow:hidden;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500;text-overflow:ellipsis;white-space:nowrap}
+.ghp-notice-title{flex:1 1 auto;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500}
 .ghp-notice-cmd.ghp-notice-cmd,.ghp-notice-cmd.ghp-notice-cmd:not(:last-child){margin:0;font-size:11.5px}
-.ghp-notice-cmd pre{margin:0;white-space:nowrap}
+.ghp-notice-cmd pre,.ghp-ci-log pre{margin:0}
+.ghp-notice-cmd pre{white-space:nowrap}
 .ghp-notice-desc{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);line-height:16px;overflow-wrap:anywhere}
 .ghp-notice-desc a{color:var(--dsw-alias-state-business-primary);text-decoration:underline;text-underline-offset:2px}
 .ghp-notice-actions{display:inline-flex;align-items:center;gap:6px;flex:none}
-.ghp-ci{display:flex;flex-direction:column;gap:6px;min-width:0;margin:0 0 6px 24px;padding:6px 8px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);line-height:16px}
+.ghp-ci{gap:6px;margin:0 0 6px 24px;padding:6px 8px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);line-height:16px}
 .ghp-ci-head{display:flex;align-items:center;gap:4px;min-width:0}
-.ghp-ci-sum{flex:1 1 auto;min-width:0;overflow:hidden;font-variant-numeric:tabular-nums;text-overflow:ellipsis;white-space:nowrap}
-.ghp-ci-list{display:flex;flex-direction:column;gap:6px;min-width:0;margin:0;padding:0;list-style:none}
-.ghp-ci-item{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ghp-ci-sum{flex:1 1 auto;font-variant-numeric:tabular-nums}
+.ghp-ci-list{gap:6px}
+.ghp-ci-item{gap:2px}
 .ghp-ci-name{display:flex;align-items:baseline;gap:6px;min-width:0}
-.ghp-ci-link{flex:0 1 auto;min-width:0;overflow:hidden;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-weight:500;text-align:left;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
-.ghp-ci-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px;border-radius:var(--dsw-radius-xs)}
-@media (hover:hover){.ghp-ci-link:hover{text-decoration:underline}}
-.ghp-ci-concl{flex:none;color:var(--dsw-alias-state-error-primary)}
-.ghp-ci-note{color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
+.ghp-ci-link{flex:0 1 auto;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-weight:500;text-align:left;cursor:pointer}
+.ghp-ci-concl{flex:none}
+.ghp-ci-note{overflow-wrap:anywhere}
 .ghp-ci-ann{display:flex;flex-direction:column;gap:2px;margin:0;padding:0 0 0 8px;list-style:none;border-left:2px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);overflow-wrap:anywhere}
-.ghp-ci-path{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-tertiary)}
+.ghp-ci-path{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
 .ghp-ci-log.ghp-ci-log,.ghp-ci-log.ghp-ci-log:not(:last-child){max-height:240px;margin:4px 0 0;overflow:auto;font-size:11px}
-.ghp-ci-log pre{margin:0}
 .ghp-ci-more.ghp-ci-more{align-self:flex-start;padding:0 6px;height:24px;font-size:12px}
 @media (max-width:600px){.ghp-ci{margin-left:6px}}
-.ghp-quiet{padding:6px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}
+.ghp-quiet{padding:6px}
 .ghp-cfg{display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}
 .ghp-cfg h4{margin:0;font:var(--dsw-font-sm-14);font-weight:500}
 .ghp-cfg textarea{width:100%;min-height:76px;padding:8px 10px;box-sizing:border-box;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-bg-module-platform));color:inherit;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:1.6;resize:vertical}
-.ghp-cfg textarea:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .ghp-cfg-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.ghp-cfg-hint{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}
-.ghp-cfg-err{color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12)}
-@media (pointer:coarse){.ghp-cfg textarea{font-size:16px}.ghp-icon-btn{width:30px;height:30px}}
+@media (pointer:coarse){.ghp-cfg textarea,.ghp-picker-controls input{font-size:16px}.ghp-icon-btn{width:30px;height:30px}}
 ::highlight(dsh-github-mention){background-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 30%,transparent)}
 [data-ghp-flash]{border-radius:6px;animation:ghp-flash 2400ms ease-out forwards}
 @keyframes ghp-flash{0%,60%{box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-brand-primary) 55%,transparent);background-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent)}100%{box-shadow:0 0 0 3px transparent;background-color:transparent}}
