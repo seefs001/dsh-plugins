@@ -7,7 +7,7 @@ export const ANNOTATION_INTENTS = ['fix', 'spec', 'evidence', 'question']
 export const ANNOTATION_STATES = ['draft', 'sent', 'resolved']
 export const SHAPE_KINDS = ['freehand', 'rect', 'ellipse', 'arrow', 'pin']
 export const SHAPE_COLORS = ['vermilion', 'amber', 'blue']
-export const ATTACHMENT_KINDS = ['file', 'plan', 'canvas', 'diff']
+export const ATTACHMENT_KINDS = ['file', 'image', 'plan', 'canvas', 'diff']
 export const DISPATCH_MODES = ['revise', 'ask-only']
 
 export const MAX_MEMORIALS = 160
@@ -287,12 +287,53 @@ function normalizeEvidence(raw, index) {
   }
 }
 
+const IMAGE_FILE_RE = /\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i
+const SVG_NON_CANVAS_RE = /\.svg$/i
+const CANVAS_FILE_RE = /\.canvas\.(?:tsx|html|svg)$/i
+const REMOTE_URL_RE = /^(?:https?|data|blob|mailto|javascript):/i
+
+export function extractMarkdownImagePaths(markdown) {
+  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n')
+  const out = []
+  const seen = new Set()
+  let fence = null
+  const imgRe = /!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed)
+    if (fenceMatch) {
+      if (!fence) fence = fenceMatch[1][0]
+      else if (trimmed.startsWith(fence.repeat(3))) fence = null
+      continue
+    }
+    if (fence) continue
+    imgRe.lastIndex = 0
+    let m
+    while ((m = imgRe.exec(rawLine)) !== null) {
+      const rawDest = (m[1] ?? m[2] ?? '').trim()
+      if (!rawDest || REMOTE_URL_RE.test(rawDest)) continue
+      const stripped = rawDest.split(/[?#]/u)[0] ?? ''
+      if (!stripped) continue
+      let decoded = stripped
+      try { decoded = decodeURIComponent(stripped) } catch {}
+      const clean = decoded.trim()
+      if (!clean || REMOTE_URL_RE.test(clean) || seen.has(clean)) continue
+      seen.add(clean)
+      out.push(clean)
+      if (out.length >= 48) return out
+    }
+  }
+  return out
+}
+
 export function normalizeAttachment(raw, index = 0) {
   if (typeof raw === 'string') {
     const path = clampText(raw, MAX_PATH_CHARS)
     if (!path) return null
     const lower = path.toLowerCase()
-    const kind = /\.canvas\.(?:tsx|html|svg)$/.test(lower) ? 'canvas' : 'file'
+    const kind = CANVAS_FILE_RE.test(lower)
+      ? 'canvas'
+      : (IMAGE_FILE_RE.test(lower) || SVG_NON_CANVAS_RE.test(lower) ? 'image' : 'file')
     return {
       id: clampId('', `att${index}`),
       kind,
@@ -301,8 +342,14 @@ export function normalizeAttachment(raw, index = 0) {
     }
   }
   if (!isRecord(raw)) return null
-  const kind = ATTACHMENT_KINDS.includes(raw.kind) ? raw.kind : 'file'
+  let kind = ATTACHMENT_KINDS.includes(raw.kind) ? raw.kind : 'file'
   const path = clampText(raw.path, MAX_PATH_CHARS)
+  if ((!raw.kind || raw.kind === 'file') && path) {
+    const lower = path.toLowerCase()
+    if (!CANVAS_FILE_RE.test(lower) && (IMAGE_FILE_RE.test(lower) || (!raw.kind && SVG_NON_CANVAS_RE.test(lower)))) {
+      kind = 'image'
+    }
+  }
   const callId = clampText(raw.callId, 160)
   const description = clampText(raw.description, 400)
   const inlineContent = kind === 'plan' ? clampBytes(raw.inlineContent ?? '', MAX_SECTION_BYTES) : ''
@@ -310,7 +357,7 @@ export function normalizeAttachment(raw, index = 0) {
   const turn = Number.isInteger(raw.turn) && raw.turn >= 0 ? raw.turn : undefined
   const fileCount = Number.isInteger(raw.fileCount) && raw.fileCount >= 0 ? raw.fileCount : undefined
   const label = clampText(raw.label, 160) || (path ? basename(path) : (kind === 'diff' ? 'Git Changes' : kind))
-  if (kind === 'file' || kind === 'canvas') {
+  if (kind === 'file' || kind === 'image' || kind === 'canvas') {
     if (!path) return null
   }
   return {
@@ -604,10 +651,14 @@ export function findMemorial(state, ref) {
   return state.memorials.find(m => m.id === id) ?? null
 }
 
-export function findMemorialBySession(state, sessionId) {
+export function findMemorialsBySession(state, sessionId) {
   const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
-  if (!sid) return null
-  return state.memorials.find(m => m.sessionId === sid) ?? null
+  if (!sid) return []
+  return state.memorials.filter(m => m.sessionId === sid)
+}
+
+export function findMemorialBySession(state, sessionId) {
+  return findMemorialsBySession(state, sessionId)[0] ?? null
 }
 
 export function latestRevisionOf(memorial) {
@@ -615,11 +666,17 @@ export function latestRevisionOf(memorial) {
   return memorial.revisions[memorial.revisions.length - 1]
 }
 
+export function pendingDraftGroups(state, sessionId) {
+  return findMemorialsBySession(state, sessionId)
+    .map(memorial => ({
+      memorial,
+      items: memorial.annotations.filter(a => a.state === 'draft' && a.enabled),
+    }))
+    .filter(group => group.items.length > 0)
+}
+
 export function pendingDraftAnnotations(state, sessionId) {
-  const memorial = findMemorialBySession(state, sessionId)
-  if (!memorial) return { memorial: null, items: [] }
-  const items = memorial.annotations.filter(a => a.state === 'draft' && a.enabled)
-  return { memorial, items }
+  return pendingDraftGroups(state, sessionId)[0] ?? { memorial: findMemorialBySession(state, sessionId), items: [] }
 }
 
 const INTENT_LABELS = {
@@ -668,7 +725,7 @@ export function formatFeedbackBlock(memorial, items, options = {}) {
     `<memorial-feedback memorialId="${memorial.id}" title="${memorial.title.replace(/"/g, "'")}" observedVersion="v${observedVersion}" mode="${mode}">`,
     mode === 'ask-only'
       ? 'Scope boundary: Read-only follow-up. Explain rationale, evidence, or trade-offs directly. Do not edit workspace files or run Git write commands.'
-      : 'Scope boundary: Address only the picked decisions and annotations below. Keep untouched requirements intact and submit an updated Markdown memorial revision via memorial_submit (or via dsh_mcp server="memorial" tool="memorial_submit" in ACP sessions) when finished.',
+      : `Scope boundary: Address only the picked decisions and annotations below. Keep untouched requirements intact and submit an updated Markdown memorial revision via memorial_submit (or via dsh_mcp server="memorial" tool="memorial_submit" in ACP sessions) with memorialId="${memorial.id}" when finished.`,
   ]
 
   if (pickedLines.length > 0) {
@@ -790,9 +847,9 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
 
   if (action === 'submit') {
     const sessionId = clampText(rawOp.sessionId ?? opCtx.sessionId ?? '', 200)
-    const existing = rawOp.memorialId
-      ? findMemorial(state, rawOp.memorialId)
-      : (sessionId ? findMemorialBySession(state, sessionId) : null)
+    const createNew = rawOp.createNew === true
+    const explicitId = typeof rawOp.memorialId === 'string' ? rawOp.memorialId.trim() : ''
+    const existing = !createNew && explicitId ? findMemorial(state, explicitId) : null
 
     const bodyInput = clampBytes(rawOp.body ?? rawOp.markdown ?? '', MAX_BODY_BYTES).trim()
     const summary = normalizeSummary(rawOp.summary ?? {
@@ -882,7 +939,7 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
 
     const rest = state.memorials.filter(m => m.id !== memorial.id)
     const nextState = pruneState({ version: 1, rev: state.rev + 1, settings: state.settings, memorials: [memorial, ...rest] })
-    return { state: nextState, result: { memorial, version: memorial.currentVersion } }
+    return { state: nextState, result: { memorial, version: memorial.currentVersion, created: !existing } }
   }
 
   const target = findMemorial(state, rawOp.memorialId ?? rawOp.id)

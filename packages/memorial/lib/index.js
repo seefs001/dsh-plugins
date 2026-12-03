@@ -1,9 +1,17 @@
 import { randomUUID } from 'node:crypto'
-import { collectSessionArtifacts, deleteMemorialFiles, readArtifactPreview } from './artifacts.js'
-import { DEFAULT_GENERATE_PROMPT, generateMemorialFromSession, resolveRouteLabel, resolveSessionRoute } from './generator.js'
+import { readFile } from 'node:fs/promises'
+import {
+  collectSessionArtifacts,
+  deleteMemorialFiles,
+  readArtifactPreview,
+  resolveMemorialAssetFile,
+  saveUploadedAsset,
+} from './artifacts.js'
+import { DEFAULT_GENERATE_PROMPT, generateMemorialFromSession, resolveBackgroundRoute, resolveRouteLabel, resolveSessionRoute } from './generator.js'
 import { createRuntimeTracker } from './runtime.js'
 import { SKILL_CONTENT, SKILL_DESCRIPTION, SKILL_NAME, SKILL_WHEN_TO_USE } from './skill.js'
 import {
+  ATTACHMENT_KINDS,
   DISPATCH_MODES,
   DOMAIN_SPEC,
   EVIDENCE_STATUSES,
@@ -12,13 +20,14 @@ import {
   SECTION_TYPES,
   applyOp,
   buildDispatchPrompt,
+  extractMarkdownImagePaths,
   findMemorial,
-  findMemorialBySession,
+  findMemorialsBySession,
   formatFeedbackBlock,
   latestRevisionOf,
   markAnnotationsSent,
   normalizeState,
-  pendingDraftAnnotations,
+  pendingDraftGroups,
   pruneState,
   validSessionId,
 } from './state.js'
@@ -30,6 +39,8 @@ export const STATE_PATH = '/memorial/state'
 export const OP_PATH = '/memorial/op'
 export const COLLECT_PATH = '/memorial/collect'
 export const ARTIFACT_PATH = '/memorial/artifact'
+export const ASSET_PATH = '/memorial/asset'
+export const UPLOAD_PATH = '/memorial/upload'
 export const DISPATCH_PATH = '/memorial/dispatch'
 export const SETTINGS_PATH = '/memorial/settings'
 export const GENERATE_PATH = '/memorial/generate'
@@ -39,6 +50,8 @@ export const SOURCE_KIND = 'memorial'
 export const PROVIDER_NAME = 'dsh-memorial'
 
 const MAX_BODY_BYTES = 256 * 1024
+const MAX_UPLOAD_BODY_BYTES = 14 * 1024 * 1024
+const MEMORIAL_ASSETS_DIR_RE = /(?:^|[\\/])\.dsh[\\/]memorial-assets[\\/]/
 const PRUNE_INTERVAL_MS = 10 * 60_000
 const PROMPT_TIMEOUT_MS = 30_000
 
@@ -67,22 +80,22 @@ function requireOwner(res, peer) {
   return false
 }
 
-async function readBody(req) {
+async function readBody(req, maxBytes = MAX_BODY_BYTES) {
   const chunks = []
   let size = 0
   for await (const chunk of req) {
     const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
     size += buf.byteLength
-    if (size > MAX_BODY_BYTES) return null
+    if (size > maxBytes) return null
     chunks.push(buf)
   }
   return Buffer.concat(chunks).toString('utf8')
 }
 
-async function readJsonObject(req, res) {
-  const raw = await readBody(req)
+async function readJsonObject(req, res, maxBytes = MAX_BODY_BYTES) {
+  const raw = await readBody(req, maxBytes)
   if (raw === null) {
-    sendJson(res, 413, { ok: false, code: 'payload_too_large', message: `Body exceeds ${MAX_BODY_BYTES} bytes` })
+    sendJson(res, 413, { ok: false, code: 'payload_too_large', message: `Body exceeds ${maxBytes} bytes` })
     return null
   }
   let parsed = null
@@ -163,6 +176,25 @@ export function apply(ctx) {
   let closed = false
   let tail = Promise.resolve()
   const pendingDispatches = new Map()
+  const enqueuePendingDispatch = (sessionId, entry) => {
+    const queue = pendingDispatches.get(sessionId)
+    if (queue) queue.push(entry)
+    else pendingDispatches.set(sessionId, [entry])
+  }
+  const shiftPendingDispatch = sessionId => {
+    const queue = pendingDispatches.get(sessionId)
+    if (!queue || queue.length === 0) return null
+    const entry = queue.shift()
+    if (queue.length === 0) pendingDispatches.delete(sessionId)
+    return entry
+  }
+  const removePendingDispatch = (sessionId, entry) => {
+    const queue = pendingDispatches.get(sessionId)
+    if (!queue) return
+    const idx = queue.indexOf(entry)
+    if (idx >= 0) queue.splice(idx, 1)
+    if (queue.length === 0) pendingDispatches.delete(sessionId)
+  }
   const ready = openDomain(ctx)
   ready.catch(error => ctx.logger?.warn?.(`memorial: cannot open storage: ${error?.message ?? error}`))
 
@@ -233,9 +265,8 @@ export function apply(ctx) {
       : (typeof agent?.id === 'string' ? agent.id : '')
     if (!validSessionId(sessionId)) return decision
 
-    const queued = pendingDispatches.get(sessionId)
+    const queued = shiftPendingDispatch(sessionId)
     if (queued) {
-      pendingDispatches.delete(sessionId)
       const injected = buildInjectedMessage(queued.memorialId, queued.formatted, turn)
       const messages = [
         ...decision.messages.slice(0, firstUserIndex),
@@ -253,15 +284,18 @@ export function apply(ctx) {
     }
     if (closed || signal?.aborted) return decision
 
-    const { memorial, items } = pendingDraftAnnotations(state, sessionId)
-    if (!memorial || items.length === 0) return decision
-    const formatted = formatFeedbackBlock(memorial, items, { mode: 'revise' })
-    if (!formatted) return decision
+    const groups = pendingDraftGroups(state, sessionId)
+    if (groups.length === 0) return decision
+    const injectedMessages = []
+    for (const group of groups) {
+      const formatted = formatFeedbackBlock(group.memorial, group.items, { mode: 'revise' })
+      if (formatted) injectedMessages.push(buildInjectedMessage(group.memorial.id, formatted, turn))
+    }
+    if (injectedMessages.length === 0) return decision
 
-    const injected = buildInjectedMessage(memorial.id, formatted, turn)
     const messages = [
       ...decision.messages.slice(0, firstUserIndex),
-      injected,
+      ...injectedMessages,
       ...decision.messages.slice(firstUserIndex),
     ]
     return { ...decision, messages }
@@ -368,6 +402,9 @@ export function apply(ctx) {
               for (const att of rev.attachments ?? []) {
                 if (typeof att?.path === 'string' && att.path.trim()) allowedPaths.add(att.path.trim())
               }
+              for (const imgPath of extractMarkdownImagePaths(rev.body)) {
+                if (MEMORIAL_ASSETS_DIR_RE.test(imgPath)) allowedPaths.add(imgPath)
+              }
             }
             deleteFileCtx = { cwd: preTarget.workspacePath ?? '', allowedPaths }
           }
@@ -400,7 +437,9 @@ export function apply(ctx) {
       try {
         const collected = await collectSessionArtifacts(ctx, sessionId)
         const currentState = await readState()
-        const existing = findMemorialBySession(currentState, sessionId)
+        const existing = body.createNew === true
+          ? null
+          : (body.memorialId ? findMemorial(currentState, body.memorialId) : null)
         const latestRev = existing ? latestRevisionOf(existing) : null
         const conclusion = latestRev?.summary?.conclusion
           || collected.fallbackConclusion
@@ -414,6 +453,7 @@ export function apply(ctx) {
         const { state, result } = await runOp({
           action: 'submit',
           memorialId: existing?.id,
+          createNew: !existing,
           sessionId,
           sessionTitle: collected.sessionTitle,
           workspacePath: collected.cwd || undefined,
@@ -432,7 +472,7 @@ export function apply(ctx) {
           attachments: collected.attachments,
         }, { sessionId, cwd: collected.cwd, sessionTitle: collected.sessionTitle, author: 'collected' })
         const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, [sessionId]))
-        sendJson(res, 200, { ok: true, rev: state.rev, memorial: result.memorial, state, runtime: runtimeSnap })
+        sendJson(res, 200, { ok: true, rev: state.rev, created: Boolean(result.created), memorial: result.memorial, state, runtime: runtimeSnap })
       } catch (error) {
         sendOpError(res, error, 'collect_failed')
       }
@@ -487,6 +527,119 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    path: ASSET_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') return sendJson(res, 405, { ok: false, message: 'GET only' }, { allow: 'GET' })
+      try {
+        const q = parseQuery(req)
+        const memorialId = (q.get('memorialId') ?? '').trim()
+        const attachmentId = (q.get('attachmentId') ?? '').trim()
+        const versionParam = Number.parseInt(q.get('version') ?? '', 10)
+        const state = await readState()
+        const memorial = findMemorial(state, memorialId)
+        if (!memorial) return sendJson(res, 404, { ok: false, code: 'not_found', message: 'Memorial not found' })
+        const allowedPaths = new Set()
+        for (const rev of memorial.revisions ?? []) {
+          for (const att of rev.attachments ?? []) {
+            if (typeof att?.path === 'string' && att.path.trim()) allowedPaths.add(att.path.trim())
+          }
+          for (const imgPath of extractMarkdownImagePaths(rev.body)) {
+            allowedPaths.add(imgPath)
+          }
+        }
+        let targetPath = (q.get('path') ?? '').trim()
+        if (!targetPath && attachmentId) {
+          const preferredRev = Number.isInteger(versionParam)
+            ? (memorial.revisions.find(r => r.version === versionParam) ?? latestRevisionOf(memorial))
+            : latestRevisionOf(memorial)
+          let att = preferredRev?.attachments?.find(a => a.id === attachmentId) ?? null
+          if (!att) {
+            for (const rev of memorial.revisions ?? []) {
+              att = rev.attachments?.find(a => a.id === attachmentId) ?? null
+              if (att) break
+            }
+          }
+          if (!att) return sendJson(res, 404, { ok: false, code: 'not_found', message: 'Attachment not found' })
+          targetPath = typeof att.path === 'string' ? att.path.trim() : ''
+        }
+        if (!targetPath) {
+          return sendJson(res, 400, { ok: false, code: 'invalid_path', message: 'Asset path or attachmentId is required' })
+        }
+        const resolved = await resolveMemorialAssetFile(memorial.workspacePath ?? '', targetPath, allowedPaths)
+        if (resolved.error) {
+          return sendJson(res, resolved.status ?? 400, { ok: false, code: 'asset_unavailable', message: resolved.error })
+        }
+        const buf = await readFile(resolved.path)
+        if (res.writableEnded || res.destroyed) return
+        res.statusCode = 200
+        res.setHeader('content-type', resolved.mime)
+        res.setHeader('content-length', String(buf.byteLength))
+        res.setHeader('x-content-type-options', 'nosniff')
+        res.setHeader('cache-control', 'private, max-age=60')
+        if (resolved.isSvg) res.setHeader('content-security-policy', 'sandbox')
+        res.end(buf)
+      } catch (error) {
+        sendOpError(res, error, 'asset_read_failed')
+      }
+    },
+  }), `memorial: GET ${ASSET_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: UPLOAD_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
+      const body = await readJsonObject(req, res, MAX_UPLOAD_BODY_BYTES)
+      if (!body) return
+      try {
+        const currentState = await readState()
+        const memorial = findMemorial(currentState, body.memorialId)
+        if (!memorial) return sendJson(res, 404, { ok: false, code: 'not_found', message: 'Memorial not found' })
+        let cwd = typeof memorial.workspacePath === 'string' ? memorial.workspacePath.trim() : ''
+        if (!cwd && memorial.sessionId) {
+          const sq = ctx.get?.('sessionQuery')
+          if (typeof sq?.readSession === 'function') {
+            try {
+              const rec = await sq.readSession(memorial.sessionId)
+              if (typeof rec?.header?.cwd === 'string' && rec.header.cwd.trim()) cwd = rec.header.cwd.trim()
+            } catch {}
+          }
+        }
+        if (!cwd) {
+          return sendJson(res, 400, { ok: false, code: 'missing_workspace', message: 'Workspace path is required to store uploaded assets' })
+        }
+        const saved = await saveUploadedAsset(cwd, {
+          filename: body.filename,
+          mime: body.mime,
+          dataBase64: body.dataBase64,
+        })
+        if (saved.error) {
+          return sendJson(res, saved.status ?? 400, { ok: false, code: 'upload_failed', message: saved.error })
+        }
+        const { state, result } = await runOp({
+          action: 'add_attachment',
+          memorialId: memorial.id,
+          attachment: { kind: saved.kind, label: saved.label, path: saved.path },
+        }, { author: 'user' })
+        const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, memorial.sessionId ? [memorial.sessionId] : []))
+        sendJson(res, 200, {
+          ok: true,
+          rev: state.rev,
+          asset: saved,
+          attachment: result.attachment,
+          state,
+          runtime: runtimeSnap,
+        })
+      } catch (error) {
+        sendOpError(res, error, 'upload_failed')
+      }
+    },
+  }), `memorial: POST ${UPLOAD_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
     path: SETTINGS_PATH,
     handler: async (req, res, peer) => {
       if (!requireOwner(res, peer)) return
@@ -498,7 +651,8 @@ export function apply(ctx) {
           const catalog = await ctx.sessionController.modelCatalog?.().catch(() => ({ groups: [], failures: [] }))
           const groups = (catalog?.groups ?? []).filter(g => typeof g?.id === 'string' && !g.id.startsWith('acp-'))
           const sessionRoute = validSessionId(sessionId) ? await resolveSessionRoute(ctx, sessionId) : null
-          const sessionRouteLabel = sessionRoute ? resolveRouteLabel(catalog, sessionRoute) : ''
+          const bgRoute = resolveBackgroundRoute(ctx, catalog, { sessionRoute })
+          const sessionRouteLabel = bgRoute ? resolveRouteLabel(catalog, bgRoute) : ''
           sendJson(res, 200, {
             ok: true,
             settings: state.settings,
@@ -569,43 +723,26 @@ export function apply(ctx) {
       res.on?.('close', abort)
       try {
         const currentState = await readState()
-        const existing = body.memorialId
-          ? findMemorial(currentState, body.memorialId)
-          : findMemorialBySession(currentState, sessionId)
+        const existing = body.createNew === true
+          ? null
+          : (body.memorialId ? findMemorial(currentState, body.memorialId) : null)
+        const siblingTitles = findMemorialsBySession(currentState, sessionId)
+          .filter(m => m.id !== existing?.id)
+          .map(m => m.title)
         const generated = await generateMemorialFromSession(ctx, {
           sessionId,
           existingMemorial: existing,
+          siblingTitles,
           settings: currentState.settings,
           override: {
             provider: body.provider,
             model: body.model,
             reasoningEffort: body.reasoningEffort,
             customPrompt: body.customPrompt,
+            focus: body.focus,
           },
           signal: controller.signal,
         })
-        if (generated.mode === 'session-agent') {
-          const promptSignal = typeof AbortSignal.any === 'function'
-            ? AbortSignal.any([controller.signal, AbortSignal.timeout(PROMPT_TIMEOUT_MS)])
-            : AbortSignal.timeout(PROMPT_TIMEOUT_MS)
-          await ctx.sessionController.prompt({
-            requestId: randomUUID(),
-            sessionId,
-            mode: 'queue',
-            content: [{ type: 'text', text: generated.prompt }],
-          }, promptSignal)
-          const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(currentState, [sessionId]))
-          return sendJson(res, 200, {
-            ok: true,
-            mode: 'session-agent',
-            rev: currentState.rev,
-            memorial: existing ?? null,
-            route: generated.route,
-            routeLabel: generated.routeLabel,
-            state: currentState,
-            runtime: runtimeSnap,
-          })
-        }
         const parsed = generated.parsed
         const rawSummary = parsed.summary && typeof parsed.summary === 'object' ? parsed.summary : {}
         const parsedBody = typeof parsed.body === 'string' && parsed.body.trim()
@@ -625,6 +762,7 @@ export function apply(ctx) {
         const { state, result } = await runOp({
           action: 'submit',
           memorialId: existing?.id,
+          createNew: !existing,
           sessionId,
           sessionTitle: generated.collected.sessionTitle,
           workspacePath: generated.collected.cwd || undefined,
@@ -645,6 +783,7 @@ export function apply(ctx) {
         sendJson(res, 200, {
           ok: true,
           mode: 'background',
+          created: Boolean(result.created),
           rev: state.rev,
           memorial: result.memorial,
           route: generated.route,
@@ -690,7 +829,8 @@ export function apply(ctx) {
           observedVersion: formatted.observedVersion,
           shortIds: formatted.shortIds,
         })
-        pendingDispatches.set(memorial.sessionId, { memorialId: memorial.id, formatted })
+        const dispatchEntry = { memorialId: memorial.id, formatted }
+        enqueuePendingDispatch(memorial.sessionId, dispatchEntry)
         try {
           await ctx.sessionController.prompt({
             requestId: randomUUID(),
@@ -699,7 +839,7 @@ export function apply(ctx) {
             content: [{ type: 'text', text: promptText }],
           }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
         } catch (promptError) {
-          pendingDispatches.delete(memorial.sessionId)
+          removePendingDispatch(memorial.sessionId, dispatchEntry)
           throw promptError
         }
 
@@ -743,9 +883,10 @@ export function apply(ctx) {
       parameters: {
         type: 'object',
         properties: {
-          memorialId: { type: 'string', description: 'Optional existing memorial id to publish a new version for (defaults to current session memorial).' },
+          memorialId: { type: 'string', description: 'Optional existing memorial id to publish a new revision (v2, v3...) of that memorial. Omit to create a new memorial in the current session.' },
+          createNew: { type: 'boolean', description: 'Set true to force creating a new memorial in the current session.' },
           title: { type: 'string', description: 'Short clear title for the memorial brief.' },
-          body: { type: 'string', description: 'Main Markdown document (lead with conclusion, mix in ```chart / ```mermaid / ```svg blocks where useful, end with honest verification gaps).' },
+          body: { type: 'string', description: 'Main Markdown document (lead with conclusion, embed local screenshots/images via ![caption](path) and mix in ```chart / ```mermaid / ```svg blocks where useful, end with honest verification gaps).' },
           conclusion: { type: 'string', description: 'Optional one-line summary for the inbox sidebar (auto-derived from body when omitted).' },
           decision: {
             type: 'object',
@@ -809,14 +950,14 @@ export function apply(ctx) {
           },
           attachments: {
             type: 'array',
-            description: 'Paths or attachment objects pointing to existing specs, presented deliverables, or canvas files.',
+            description: 'Paths or attachment objects pointing to local screenshots/images, existing specs, presented deliverables, or canvas files.',
             items: {
               oneOf: [
                 { type: 'string' },
                 {
                   type: 'object',
                   properties: {
-                    kind: { type: 'string', enum: ['file', 'plan', 'canvas', 'diff'] },
+                    kind: { type: 'string', enum: ATTACHMENT_KINDS },
                     label: { type: 'string' },
                     path: { type: 'string' },
                     description: { type: 'string' },
@@ -850,6 +991,7 @@ export function apply(ctx) {
           rev: state.rev,
           memorialId: result.memorial.id,
           version: result.version,
+          created: Boolean(result.created),
           reviewStatus: result.memorial.reviewStatus,
         }
       },
@@ -865,6 +1007,8 @@ export function apply(ctx) {
           action: { type: 'string', enum: ['current', 'list', 'get'], description: 'Operation to perform.' },
           memorialId: { type: 'string', description: 'get: memorial id.' },
           reviewStatus: { type: 'string', enum: REVIEW_STATUSES, description: 'list: filter by review status.' },
+          sessionId: { type: 'string', description: 'list: filter by session id.' },
+          currentSessionOnly: { type: 'boolean', description: 'list: restrict results to the current session.' },
         },
         required: ['action'],
         additionalProperties: false,
@@ -876,27 +1020,37 @@ export function apply(ctx) {
       async execute(args, exec) {
         const state = await readState()
         const sessionId = exec?.agent?.session?.id ?? ''
+        const summarize = m => ({
+          id: m.id,
+          title: m.title,
+          sessionId: m.sessionId,
+          reviewStatus: m.reviewStatus,
+          currentVersion: m.currentVersion,
+          conclusion: latestRevisionOf(m)?.summary?.conclusion ?? '',
+          draftAnnotationCount: m.annotations.filter(a => a.state === 'draft').length,
+          updatedAt: m.updatedAt,
+        })
         if (args.action === 'current') {
-          const memorial = sessionId ? findMemorialBySession(state, sessionId) : null
-          return { ok: true, sessionId, memorial }
+          const list = sessionId ? findMemorialsBySession(state, sessionId) : []
+          return {
+            ok: true,
+            sessionId,
+            total: list.length,
+            memorial: list[0] ?? null,
+            memorials: list.map(summarize),
+          }
         }
         if (args.action === 'get') {
           const memorial = findMemorial(state, args.memorialId)
           if (!memorial) throw new OpError(`Memorial "${args.memorialId ?? ''}" not found`, 'not_found', 404)
           return { ok: true, memorial }
         }
+        const filterSession = args.currentSessionOnly === true
+          ? sessionId
+          : (typeof args.sessionId === 'string' && args.sessionId.trim() ? args.sessionId.trim() : null)
         const items = state.memorials
-          .filter(m => !args.reviewStatus || m.reviewStatus === args.reviewStatus)
-          .map(m => ({
-            id: m.id,
-            title: m.title,
-            sessionId: m.sessionId,
-            reviewStatus: m.reviewStatus,
-            currentVersion: m.currentVersion,
-            conclusion: latestRevisionOf(m)?.summary?.conclusion ?? '',
-            draftAnnotationCount: m.annotations.filter(a => a.state === 'draft').length,
-            updatedAt: m.updatedAt,
-          }))
+          .filter(m => (!args.reviewStatus || m.reviewStatus === args.reviewStatus) && (filterSession === null || m.sessionId === filterSession))
+          .map(summarize)
         return { ok: true, total: items.length, memorials: items }
       },
     }), `memorial: ${READ_TOOL} tool`)
@@ -905,6 +1059,7 @@ export function apply(ctx) {
 
 export {
   ANNOTATION_INTENTS,
+  ATTACHMENT_KINDS,
   DISPATCH_MODES,
   DOMAIN_SPEC,
   EVIDENCE_STATUSES,
@@ -913,8 +1068,11 @@ export {
   SECTION_TYPES,
   applyOp,
   buildDispatchPrompt,
+  extractMarkdownImagePaths,
+  findMemorialsBySession,
   formatFeedbackBlock,
   markAnnotationsSent,
   normalizeState,
   pendingDraftAnnotations,
+  pendingDraftGroups,
 } from './state.js'

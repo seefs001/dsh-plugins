@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, CodeBlock, DisclosureRow, Input, MarkdownText,
+      Button, Checkbox, CodeBlock, DisclosureRow, ImageLightbox, Input, MarkdownText,
       Menu, Modal, QuotePreview, SegmentedTabs, StateDot, Tag, Toast, Tooltip,
       writeClipboard,
       IconCheckCircleOutlineRegular, IconCheckOutlineRegular, IconChevronDownOutlineRegular,
@@ -32,12 +32,23 @@ window.__ModuleLoader__.load({
       emptyInboxDesc: 'Generate a clean Markdown brief from any conversation or let an agent publish via memorial_submit.',
       emptyFilter: 'No memorials match this filter.',
       emptySessionTitle: 'No Memorial for This Session Yet',
-      emptySessionDesc: 'Generate a scannable Markdown brief with inline charts in the background, or collect existing plans and deliverables with zero tokens.',
+      emptySessionDesc: 'Generate a clean Markdown brief silently in the background without posting to this chat.',
+      createFocusPh: 'Optional focus or topic (e.g. latency analysis, design trade-offs)…',
+      createQuietHint: 'Runs silently in the background without modifying this conversation.',
+      creatingSilentStatus: 'Generating silently in the background…',
       generateBtn: 'Generate Memorial',
       updateBtn: 'Update',
+      newMemorialBtn: 'New Memorial',
+      newMemorialTip: 'Generate another Memorial in this session',
       generating: 'Generating…',
       cancelGen: 'Cancel',
       genCustomItem: 'Choose model or prompt…',
+      updateCustomItem: 'Update with custom model/prompt…',
+      newMemorialCustomItem: 'New Memorial with custom model/prompt…',
+      newMemorialCollectItem: 'Collect artifacts as new Memorial',
+      sessionSwitcherLabel: 'Memorials in this session',
+      sessionCountBadge: '{n} briefs',
+      fromSessionCount: '{title} · {n} briefs',
       collectBtn: 'Collect Artifacts',
       collecting: 'Collecting…',
       openInbox: 'All Memorials',
@@ -48,6 +59,22 @@ window.__ModuleLoader__.load({
       copied: 'Markdown copied',
       copyFailed: 'Could not copy',
       addFileBtn: 'Attach File…',
+      uploadAssetBtn: 'Upload Image / Asset…',
+      uploadBtnShort: 'Upload',
+      uploadingToast: 'Uploading…',
+      uploadedToast: 'Uploaded {name}',
+      uploadFailedToast: 'Upload failed: {msg}',
+      dropAssetHint: 'Drop image or file to attach to this Memorial',
+      lightboxDialog: 'Image preview',
+      assetsTitle: 'Assets ({n})',
+      assetCopyMd: 'Copy Markdown link',
+      assetCopiedMd: 'Markdown link copied',
+      assetOpenLightbox: 'Preview image',
+      assetOpenSidebar: 'Open in sidebar',
+      assetRemove: 'Remove asset',
+      assetKindCanvas: 'Canvas',
+      assetKindPdf: 'PDF',
+      assetKindVideo: 'Video',
       recollectItem: 'Re-collect session artifacts',
       deleteMemorial: 'Delete Memorial',
       deleteConfirmTitle: 'Delete this Memorial?',
@@ -101,6 +128,11 @@ window.__ModuleLoader__.load({
       colorAmber: 'Amber highlight',
       colorBlue: 'Blue ink',
       annotateSelection: 'Annotate selection',
+      selAnnotate: 'Annotate',
+      selAsk: 'Ask',
+      selCopy: 'Copy quote',
+      selCopied: 'Quote copied',
+      selToolbarLabel: 'Selection actions',
       notePh: 'Add a quick note (optional for drawings)…',
       intentFix: 'Fix',
       intentSpec: 'Spec',
@@ -132,6 +164,8 @@ window.__ModuleLoader__.load({
       collectedToast: 'Collected session artifacts',
       generatedToast: 'Updated to v{v} ({model})',
       generatedAgentToast: 'Requested update via session model ({model})',
+      createdToast: 'Created Memorial ({model})',
+      createdAgentToast: 'Requested new Memorial via session model ({model})',
       chartSource: 'Source',
       chartPreview: 'Chart',
       chartParseErr: 'Could not render chart JSON',
@@ -155,10 +189,13 @@ window.__ModuleLoader__.load({
       diffFilesCount: '{n} files',
       removeAttachment: 'Remove attachment',
       genModalTitle: 'Generate with Custom Model or Prompt',
+      genModalCreateTitle: 'New Memorial (Custom Model or Prompt)',
+      genModalUpdateTitle: 'Update Memorial (Custom Model or Prompt)',
       genModelLabel: 'Model',
       genEffortLabel: 'Reasoning Effort',
       genPromptLabel: 'Prompt Override (optional for this run)',
       genPromptPh: 'Leave blank to use saved settings or built-in default…',
+      genCreatePromptPh: 'Describe the topic or focus for this new Memorial (optional)…',
       genConfirm: 'Start Generating',
       modelFollowSession: 'Follow session model',
       modelFollowSessionNamed: 'Follow session ({model})',
@@ -167,7 +204,7 @@ window.__ModuleLoader__.load({
       settingsTitle: 'Memorial Generator',
       settingsDesc: 'Follow each session’s active model by default, or pick a dedicated model and custom prompt. Custom prompts also apply to the memorial skill.',
       settingsModelLabel: 'Default Generator Model',
-      settingsModelHint: 'Follows each session’s current model (native sessions run in background; ACP sessions delegate to the session model). Pick a fixed model to always run background updates with it.',
+      settingsModelHint: 'Follows each session’s model silently in the background (ACP sessions match or fall back to a standard background LLM without posting to chat). Pick a fixed model to always use it.',
       settingsEffortLabel: 'Reasoning Effort',
       settingsPromptLabel: 'Custom Memorial Prompt',
       settingsPromptPh: 'Leave empty to use the built-in Markdown + charts prompt…',
@@ -212,12 +249,23 @@ window.__ModuleLoader__.load({
       emptyInboxDesc: '在任意会话中一键生成带图表的 Markdown 奏折，或由 Agent 调用 memorial_submit 呈报。',
       emptyFilter: '当前筛选下无奏折。',
       emptySessionTitle: '本会话暂无奏折',
-      emptySessionDesc: '点一下即可在后台生成清爽的 Markdown + 图表奏折（不卡界面、不污染对话），或零 Token 收纳已有计划与产物。',
+      emptySessionDesc: '后台静默提炼成清晰可读的 Markdown 奏折，不向原对话发送任何消息。',
+      createFocusPh: '可选：指定想聚焦的主题（如「性能排查」「方案取舍」），留空则整场总结…',
+      createQuietHint: '全程在后台静默生成，不会污染原对话记录。',
+      creatingSilentStatus: '正在后台静默生成奏折，不影响原对话…',
       generateBtn: '生成奏折',
       updateBtn: '更新奏折',
+      newMemorialBtn: '新建奏折',
+      newMemorialTip: '在本会话新建一份奏折',
       generating: '生成中…',
       cancelGen: '取消',
       genCustomItem: '选择模型或自定义提示词…',
+      updateCustomItem: '指定模型或提示词更新当前奏折…',
+      newMemorialCustomItem: '指定模型或提示词新建奏折…',
+      newMemorialCollectItem: '收纳产物为新奏折',
+      sessionSwitcherLabel: '本会话奏折列表',
+      sessionCountBadge: '{n} 份',
+      fromSessionCount: '{title} · {n} 份',
       collectBtn: '收纳已有产物',
       collecting: '收纳中…',
       openInbox: '全部奏折',
@@ -228,6 +276,22 @@ window.__ModuleLoader__.load({
       copied: '已复制 Markdown',
       copyFailed: '复制失败',
       addFileBtn: '关联文件…',
+      uploadAssetBtn: '上传图片 / 资产…',
+      uploadBtnShort: '上传',
+      uploadingToast: '正在上传…',
+      uploadedToast: '已上传 {name}',
+      uploadFailedToast: '上传失败：{msg}',
+      dropAssetHint: '松开即可上传图片或资产到此奏折',
+      lightboxDialog: '图片预览',
+      assetsTitle: '资产 ({n})',
+      assetCopyMd: '复制 Markdown 引用',
+      assetCopiedMd: '已复制 Markdown 引用',
+      assetOpenLightbox: '放大预览',
+      assetOpenSidebar: '右侧栏打开',
+      assetRemove: '移除资产',
+      assetKindCanvas: '画布',
+      assetKindPdf: 'PDF',
+      assetKindVideo: '视频',
       recollectItem: '重新收纳本会话产物',
       deleteMemorial: '删除奏折',
       deleteConfirmTitle: '删除此份奏折？',
@@ -281,6 +345,11 @@ window.__ModuleLoader__.load({
       colorAmber: '琥珀黄',
       colorBlue: '标蓝',
       annotateSelection: '划词朱批',
+      selAnnotate: '朱批',
+      selAsk: '追问',
+      selCopy: '复制摘录',
+      selCopied: '已复制摘录',
+      selToolbarLabel: '划词操作',
       notePh: '写一句批示（纯画图可留空直接回车）…',
       intentFix: '修',
       intentSpec: '改需求',
@@ -312,6 +381,8 @@ window.__ModuleLoader__.load({
       collectedToast: '已收纳本会话产物',
       generatedToast: '已更新到 v{v}（{model}）',
       generatedAgentToast: '已交由当前会话模型（{model}）更新奏折',
+      createdToast: '已新建奏折（{model}）',
+      createdAgentToast: '已交由当前会话模型（{model}）新建奏折',
       chartSource: '源码',
       chartPreview: '图表',
       chartParseErr: '无法解析图表 JSON',
@@ -335,10 +406,13 @@ window.__ModuleLoader__.load({
       diffFilesCount: '{n} 个文件',
       removeAttachment: '移除附件',
       genModalTitle: '指定模型或自定义提示词生成',
+      genModalCreateTitle: '新建奏折（指定模型或提示词）',
+      genModalUpdateTitle: '更新当前奏折（指定模型或提示词）',
       genModelLabel: '模型',
       genEffortLabel: '推理强度',
       genPromptLabel: '本次临时提示词覆盖（可选）',
       genPromptPh: '留空则沿用设置中的提示词或内置默认…',
+      genCreatePromptPh: '说明这份新奏折的主题或侧重点（留空沿用默认提示词）…',
       genConfirm: '开始生成',
       modelFollowSession: '跟随当前会话模型',
       modelFollowSessionNamed: '跟随会话模型（{model}）',
@@ -347,7 +421,7 @@ window.__ModuleLoader__.load({
       settingsTitle: '奏折生成设置',
       settingsDesc: '默认跟随各会话当前使用的模型，也可单独指定固定模型与自定义提示词。自定义提示词会同时生效于主会话的 memorial 技能。',
       settingsModelLabel: '默认生成模型',
-      settingsModelHint: '留空则跟随各会话当前模型（原生会话在后台直调当前模型；ACP 会话交由当前会话模型提交更新）。也可指定独立模型固定在后台生成。',
+      settingsModelHint: '留空则自动匹配后台模型静默生成（原生会话沿用当前模型，ACP 会话自动映射或回退到可用后台 LLM，绝不向原对话发消息）。也可固定指定独立模型。',
       settingsEffortLabel: '推理强度',
       settingsPromptLabel: '自定义奏折提示词',
       settingsPromptPh: '留空则使用内置的 Markdown + 图表提示词…',
@@ -502,6 +576,94 @@ window.__ModuleLoader__.load({
       const hours = Math.floor(mins / 60)
       if (hours < 24) return tf(t, 'hoursAgo', { n: hours })
       return tf(t, 'daysAgo', { n: Math.floor(hours / 24) })
+    }
+
+    const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i
+    const VIDEO_EXT_RE = /\.(?:mp4|webm)$/i
+    const PDF_EXT_RE = /\.pdf$/i
+    const CANVAS_EXT_RE = /\.canvas\.(?:tsx|html|svg)$/i
+    const MEMORIAL_ASSETS_DIR_RE = /(?:^|[\\/])\.dsh[\\/]memorial-assets[\\/]/
+    const REMOTE_URL_RE = /^(?:https?|data|blob|mailto|javascript):/i
+
+    function resolveMemorialAssetUrl(memorialId, value, workspacePath) {
+      if (typeof value !== 'string') return undefined
+      const stripped = value.trim().split(/[?#]/u)[0] ?? ''
+      if (!stripped) return undefined
+      let cleanPath
+      try { cleanPath = decodeURIComponent(stripped) } catch { return undefined }
+      if (!cleanPath || REMOTE_URL_RE.test(cleanPath)) return undefined
+      const base = typeof document !== 'undefined' && document.baseURI ? document.baseURI : 'http://localhost/'
+      try {
+        if (base.startsWith('dsh-app://app/')) {
+          const isAbs = cleanPath.startsWith('/') || /^[A-Za-z]:[/\\]/.test(cleanPath)
+          const abs = isAbs
+            ? cleanPath
+            : (workspacePath ? `${String(workspacePath).replace(/[/\\]+$/, '')}/${cleanPath.replace(/^\.\//, '')}` : '')
+          if (!abs) return undefined
+          return new URL(`api/file?path=${encodeURIComponent(abs)}`, base).href
+        }
+        if (!memorialId) return undefined
+        return new URL(`/memorial/asset?memorialId=${encodeURIComponent(memorialId)}&path=${encodeURIComponent(cleanPath)}`, base).href
+      } catch {
+        return undefined
+      }
+    }
+
+    function toRelativeAssetPath(filePath, workspacePath) {
+      const normPath = String(filePath ?? '').replace(/\\/g, '/')
+      const normWs = String(workspacePath ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
+      if (normWs && normPath.startsWith(`${normWs}/`)) return normPath.slice(normWs.length + 1)
+      return normPath
+    }
+
+    function classifyVisualAsset(att) {
+      if (!att || typeof att !== 'object') return ''
+      const p = typeof att.path === 'string' ? att.path.trim() : ''
+      if (att.kind === 'canvas' || (p && CANVAS_EXT_RE.test(p))) return 'canvas'
+      if (p && (att.kind === 'image' || IMAGE_EXT_RE.test(p))) return 'image'
+      if (p && VIDEO_EXT_RE.test(p)) return 'video'
+      if (p && PDF_EXT_RE.test(p)) return 'pdf'
+      return ''
+    }
+
+    function extractBodyAssetPaths(markdown) {
+      const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n')
+      const out = []
+      let fence = null
+      const imgRe = /!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g
+      for (const rawLine of lines) {
+        const trimmed = rawLine.trim()
+        const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed)
+        if (fenceMatch) {
+          if (!fence) fence = fenceMatch[1][0]
+          else if (trimmed.startsWith(fence.repeat(3))) fence = null
+          continue
+        }
+        if (fence) continue
+        imgRe.lastIndex = 0
+        let m
+        while ((m = imgRe.exec(rawLine)) !== null) {
+          const rawDest = (m[1] ?? m[2] ?? '').trim().split(/[?#]/u)[0] ?? ''
+          if (!rawDest || REMOTE_URL_RE.test(rawDest)) continue
+          let decoded = rawDest
+          try { decoded = decodeURIComponent(rawDest) } catch {}
+          if (MEMORIAL_ASSETS_DIR_RE.test(decoded)) out.push(decoded)
+        }
+      }
+      return out
+    }
+
+    function readFileAsDataUrl(file) {
+      return new Promise((resolve, reject) => {
+        if (typeof FileReader !== 'function') {
+          reject(new Error('FileReader unavailable'))
+          return
+        }
+        const reader = new FileReader()
+        reader.addEventListener('load', () => resolve(String(reader.result || '')), { once: true })
+        reader.addEventListener('error', () => reject(reader.error || new Error('Failed to read file')), { once: true })
+        reader.readAsDataURL(file)
+      })
     }
 
     function fileAddress(sessionId, path) {
@@ -971,7 +1133,7 @@ window.__ModuleLoader__.load({
       return out
     }
 
-    function RichMarkdown({ text, t }) {
+    function RichMarkdown({ text, memorialId, workspacePath, t }) {
       const segments = React.useMemo(() => splitMarkdownSegments(text), [text])
       const mdLabels = React.useMemo(() => ({
         code: {
@@ -985,12 +1147,15 @@ window.__ModuleLoader__.load({
         },
         footnotes: t('footnotesLabel'),
       }), [t])
+      const pathImages = React.useMemo(() => ({
+        resolve: value => resolveMemorialAssetUrl(memorialId, value, workspacePath),
+      }), [memorialId, workspacePath])
       return h('div', { className: 'mmp-doc-flow' },
         segments.map(seg => {
           if (seg.kind === 'chart') return h(ChartBlock, { key: seg.key, code: seg.code, t })
           if (seg.kind === 'mermaid') return h(MermaidBlock, { key: seg.key, code: seg.code, t })
           if (seg.kind === 'svg') return h(SvgBlock, { key: seg.key, code: seg.code, t })
-          return h('div', { key: seg.key, className: 'mmp-md-seg' }, h(MarkdownText, { text: seg.text, labels: mdLabels }))
+          return h('div', { key: seg.key, className: 'mmp-md-seg' }, h(MarkdownText, { text: seg.text, labels: mdLabels, pathImages }))
         }))
     }
 
@@ -1003,7 +1168,7 @@ window.__ModuleLoader__.load({
       const right = pRect.left + (box.x + Math.max(box.w, 0.04)) * pRect.width
       const top = pRect.top + box.y
       const bottom = pRect.top + box.y + Math.max(box.h, 24)
-      const candidates = paperEl.querySelectorAll('[data-chart-summary], h1, h2, h3, h4, p, li, tr, blockquote, pre')
+      const candidates = paperEl.querySelectorAll('[data-chart-summary], [data-asset-label], .mmp-md-seg img, h1, h2, h3, h4, p, li, tr, blockquote, pre')
       const hits = []
       let heading = ''
       for (const el of candidates) {
@@ -1015,7 +1180,12 @@ window.__ModuleLoader__.load({
         }
         if (r.top > bottom + 8) continue
         if (r.right < left - 12 || r.left > right + 12) continue
-        const txt = (el.getAttribute('data-chart-summary') || el.textContent || '').replace(/\s+/g, ' ').trim()
+        const txt = (
+          el.getAttribute('data-chart-summary')
+          || el.getAttribute('data-asset-label')
+          || (el.tagName === 'IMG' ? (el.getAttribute('alt') || 'Image') : el.textContent)
+          || ''
+        ).replace(/\s+/g, ' ').trim()
         if (txt && !hits.includes(txt)) hits.push(txt)
         if (hits.join(' ').length >= 240) break
       }
@@ -1210,6 +1380,10 @@ window.__ModuleLoader__.load({
       if (kind === 'width') return h('svg', common, h('path', { d: 'M2.5 8h11M5.5 5L2.5 8l3 3M10.5 5l3 3-3 3' }))
       if (kind === 'toc') return h('svg', common, h('path', { d: 'M2.5 4h11M5.5 8h8M5.5 12h6.5' }))
       if (kind === 'sidebar') return h('svg', common, h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2 }), h('path', { d: 'M6 2.5v11' }))
+      if (kind === 'plus') return h('svg', common, h('path', { d: 'M8 3.2v9.6M3.2 8h9.6' }))
+      if (kind === 'image') return h('svg', common, h('rect', { x: 2.2, y: 2.8, width: 11.6, height: 10.4, rx: 1.8 }), h('circle', { cx: 5.8, cy: 6.2, r: 1.1 }), h('path', { d: 'M2.6 11.4l3.2-3.1 2.4 2.2 2-1.8 3.2 2.7' }))
+      if (kind === 'upload') return h('svg', common, h('path', { d: 'M8 10.5V3M5 5.8L8 2.8l3 3M2.8 11.2v1.3a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.3' }))
+      if (kind === 'copy') return h('svg', common, h('rect', { x: 5.4, y: 5.4, width: 8, height: 8, rx: 1.5 }), h('path', { d: 'M3.6 10.6H3.2a1.2 1.2 0 0 1-1.2-1.2V3.2A1.2 1.2 0 0 1 3.2 2h6.2a1.2 1.2 0 0 1 1.2 1.2v.4' }))
       return h(IconPinOutlineRegular, { size })
     }
 
@@ -1437,10 +1611,16 @@ window.__ModuleLoader__.load({
               seen.add(p)
               out.push({ path: p, label: att.label || p })
             }
+            for (const p of extractBodyAssetPaths(rev?.body)) {
+              if (!p || seen.has(p)) continue
+              seen.add(p)
+              const segs = p.split(/[/\\]/)
+              out.push({ path: p, label: segs[segs.length - 1] || p })
+            }
           }
           return out
         }, [memorial?.id, memorial?.revisions])
-        const [selected, setSelected] = React.useState([])
+        const [selected, setSelected] = React.useState(() => fileAttachments.filter(f => MEMORIAL_ASSETS_DIR_RE.test(f.path)).map(f => f.path))
         const [busy, setBusy] = React.useState(false)
 
         const selectedSet = new Set(selected)
@@ -1535,7 +1715,8 @@ window.__ModuleLoader__.load({
           err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null))
       }
 
-      function CustomGenerateModal({ sessionId, memorialId, onClose, onStart, t }) {
+      function CustomGenerateModal({ sessionId, memorialId, mode = 'update', onClose, onStart, t }) {
+        const isCreate = mode === 'create' || !memorialId
         const [loadingCfg, setLoadingCfg] = React.useState(true)
         const [groups, setGroups] = React.useState([])
         const [sessionRouteLabel, setSessionRouteLabel] = React.useState('')
@@ -1565,7 +1746,7 @@ window.__ModuleLoader__.load({
           onClose()
           onStart({
             sessionId,
-            ...(memorialId ? { memorialId } : {}),
+            ...(isCreate ? { createNew: true } : { memorialId }),
             ...(provider && model ? { provider, model, ...(effort ? { reasoningEffort: effort } : {}) } : {}),
             ...(promptOverride.trim() ? { customPrompt: promptOverride.trim() } : {}),
           })
@@ -1580,7 +1761,7 @@ window.__ModuleLoader__.load({
         return h(Modal, {
           open: true,
           onClose,
-          title: t('genModalTitle'),
+          title: isCreate ? t('genModalCreateTitle') : t('genModalUpdateTitle'),
           closeLabel: t('close'),
           className: 'mmp-modal',
           contentClassName: 'mmp-modal-body',
@@ -1615,20 +1796,24 @@ window.__ModuleLoader__.load({
               className: 'mmp-textarea',
               rows: 4,
               value: promptOverride,
-              placeholder: t('genPromptPh'),
+              placeholder: isCreate ? t('genCreatePromptPh') : t('genPromptPh'),
               onChange: e => setPromptOverride(e.target.value),
               onKeyDown,
             }))))
       }
 
-      function MemorialReader({ memorial, rt, onBack, showInboxLink, onExpandSidebar, focusTarget, generatingInfo, t }) {
+      function MemorialReader({ memorial, sessionMemorials = [], onSelectSessionMemorial = null, rt, onBack, showInboxLink, onExpandSidebar, focusTarget, generatingInfo, newGeneratingInfo = null, t }) {
         const [viewedVersionById, setViewedVersionById] = React.useState({})
         const [versionMenuOpen, setVersionMenuOpen] = React.useState(false)
         const [moreMenuOpen, setMoreMenuOpen] = React.useState(false)
         const [genMenuOpen, setGenMenuOpen] = React.useState(false)
+        const [sessionJumpMenuOpen, setSessionJumpMenuOpen] = React.useState(false)
         const [attachModal, setAttachModal] = React.useState(false)
-        const [customGenModal, setCustomGenModal] = React.useState(false)
+        const [customGenModal, setCustomGenModal] = React.useState(null)
         const [deleteModal, setDeleteModal] = React.useState(false)
+        const [lightbox, setLightbox] = React.useState(null)
+        const [uploading, setUploading] = React.useState(false)
+        const [dragOver, setDragOver] = React.useState(false)
         const [tool, setTool] = React.useState('read')
         const [inkColor, setInkColor] = React.useState('vermilion')
         const [showLayer, setShowLayer] = React.useState(true)
@@ -1660,6 +1845,8 @@ window.__ModuleLoader__.load({
         const pillRef = React.useRef(null)
         const scrollRef = React.useRef(null)
         const paperRef = React.useRef(null)
+        const fileInputRef = React.useRef(null)
+        const dragDepthRef = React.useRef(0)
         const headingElsRef = React.useRef([])
         const toastSeqRef = React.useRef(0)
         const erasingDragRef = React.useRef(false)
@@ -1807,6 +1994,10 @@ window.__ModuleLoader__.load({
         const revision = revisions.find(r => r.version === viewedVersion) ?? latestRev
         const hasNewerVersion = memorial.currentVersion > viewedVersion
         const attachments = revision?.attachments ?? []
+        const visualAssets = React.useMemo(
+          () => attachments.map(att => ({ att, visualKind: classifyVisualAsset(att) })).filter(item => Boolean(item.visualKind)),
+          [attachments],
+        )
 
         React.useEffect(() => {
           setViewedVersionById(prev => (prev[memorial.id] ? prev : { ...prev, [memorial.id]: memorial.currentVersion }))
@@ -1815,8 +2006,24 @@ window.__ModuleLoader__.load({
           setHoveredAnnId(null)
           setPreviewShapes({})
           setSelectionPill(null)
+          setLightbox(null)
+          setDragOver(false)
+          dragDepthRef.current = 0
           setTool('read')
         }, [memorial.id])
+
+        React.useEffect(() => {
+          if (!selectionPill || typeof document === 'undefined' || typeof window === 'undefined') return undefined
+          const onSelectionChange = () => {
+            const paper = paperRef.current
+            const sel = window.getSelection?.()
+            if (!paper || !sel || sel.rangeCount === 0 || sel.isCollapsed || sel.toString().trim().length < 2 || !paper.contains(sel.anchorNode)) {
+              setSelectionPill(null)
+            }
+          }
+          document.addEventListener('selectionchange', onSelectionChange)
+          return () => document.removeEventListener('selectionchange', onSelectionChange)
+        }, [Boolean(selectionPill)])
 
         React.useEffect(() => {
           if (focusTarget?.memorialId === memorial.id) return
@@ -1874,26 +2081,18 @@ window.__ModuleLoader__.load({
 
         const runGenerateBg = React.useCallback(payload => {
           void store.generate(payload).then(json => {
-            if (json?.mode === 'session-agent') {
-              showToast(tf(t, 'generatedAgentToast', {
-                model: json?.routeLabel || json?.route?.model || t('modelFollowSession'),
-              }), 'success', memorial.sessionId ? {
-                label: t('viewInChat'),
-                onClick: () => store.openSession(memorial.sessionId, 'chat'),
-              } : null)
-              return
-            }
+            const isCreated = Boolean(payload?.createNew || json?.created)
             if (json?.memorial?.currentVersion) {
               setViewedVersionById(prev => ({ ...prev, [json.memorial.id]: json.memorial.currentVersion }))
             }
-            showToast(tf(t, 'generatedToast', {
+            showToast(tf(t, isCreated ? 'createdToast' : 'generatedToast', {
               v: json?.memorial?.currentVersion ?? memorial.currentVersion,
               model: json?.routeLabel || json?.route?.model || t('modelFollowSession'),
             }), 'success')
           }, err => {
             if (err?.name !== 'AbortError') showToast(err?.message || String(err))
           })
-        }, [memorial.currentVersion, memorial.sessionId, t])
+        }, [memorial.currentVersion, t])
 
         const removeAnn = React.useCallback(annId => {
           if (!annId) return
@@ -2174,13 +2373,108 @@ window.__ModuleLoader__.load({
           }, err => showToast(err?.message || String(err)))
         }
 
-        const handlePaperClick = () => {
+        const handlePaperClick = e => {
           if (tocPopoverOpen) setTocPopoverOpen(false)
           if (tool !== 'read' || dragOp) return
           const sel = typeof window !== 'undefined' ? window.getSelection?.() : null
           if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) return
+          const img = e?.target?.closest?.('.mmp-md-seg img')
+          if (img && (img.currentSrc || img.src)) {
+            setLightbox({ src: img.currentSrc || img.src, alt: img.alt || '' })
+            return
+          }
           if (editingAnnId) setEditingAnnId(null)
           if (selectedAnnId) setSelectedAnnId(null)
+        }
+
+        const uploadFiles = React.useCallback(async fileList => {
+          const files = Array.from(fileList || []).filter(Boolean)
+          if (files.length === 0) return
+          setUploading(true)
+          let lastOkName = ''
+          let uploadedCount = 0
+          try {
+            for (const file of files) {
+              const dataUrl = await readFileAsDataUrl(file)
+              const res = await store.uploadAsset({
+                memorialId: memorial.id,
+                filename: file.name || 'image.png',
+                mime: file.type || '',
+                dataBase64: dataUrl,
+              })
+              uploadedCount += 1
+              lastOkName = res?.asset?.label || file.name || 'asset'
+            }
+            if (uploadedCount > 0) {
+              showToast(tf(t, 'uploadedToast', { name: uploadedCount > 1 ? `${lastOkName} (+${uploadedCount - 1})` : lastOkName }), 'success')
+            }
+          } catch (err) {
+            showToast(tf(t, 'uploadFailedToast', { msg: err?.message || String(err) }))
+          } finally {
+            setUploading(false)
+          }
+        }, [memorial.id, t])
+
+        const hasDraggedFiles = e => {
+          const types = e?.dataTransfer?.types
+          if (!types) return false
+          return Array.from(types).includes('Files')
+        }
+
+        const handlePaperDragEnter = e => {
+          if (!hasDraggedFiles(e)) return
+          e.preventDefault()
+          dragDepthRef.current += 1
+          setDragOver(true)
+        }
+
+        const handlePaperDragOver = e => {
+          if (!hasDraggedFiles(e)) return
+          e.preventDefault()
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+          if (!dragOver) setDragOver(true)
+        }
+
+        const handlePaperDragLeave = e => {
+          if (!hasDraggedFiles(e)) return
+          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+          if (dragDepthRef.current === 0) setDragOver(false)
+        }
+
+        const handlePaperDrop = e => {
+          if (!hasDraggedFiles(e)) return
+          e.preventDefault()
+          dragDepthRef.current = 0
+          setDragOver(false)
+          if (e.dataTransfer?.files?.length) void uploadFiles(e.dataTransfer.files)
+        }
+
+        const handleShellPaste = e => {
+          if (e?.target?.closest?.('[role="dialog"]')) return
+          const dt = e?.clipboardData
+          if (!dt) return
+          const imgs = []
+          if (dt.items && dt.items.length > 0) {
+            for (const item of Array.from(dt.items)) {
+              if (item.kind === 'file' && item.type.startsWith('image/')) {
+                const f = item.getAsFile?.()
+                if (f) imgs.push(f)
+              }
+            }
+          } else if (dt.files && dt.files.length > 0) {
+            for (const f of Array.from(dt.files)) {
+              if (f.type?.startsWith('image/')) imgs.push(f)
+            }
+          }
+          if (imgs.length === 0) return
+          e.preventDefault()
+          void uploadFiles(imgs)
+        }
+
+        const handleFileInputChange = e => {
+          const files = e?.target?.files
+          if (files?.length) void uploadFiles(files)
+          if (e?.target) e.target.value = ''
         }
 
         const handleTextSelection = () => {
@@ -2206,13 +2500,15 @@ window.__ModuleLoader__.load({
           setSelectionPill({
             quote: quote.slice(0, 800),
             x: Math.min(0.95, Math.max(0.01, (rect.left - pRect.left) / pRect.width)),
+            cx: Math.min(0.96, Math.max(0.04, (rect.left + rect.width / 2 - pRect.left) / pRect.width)),
             y: Math.max(4, rect.top - pRect.top),
             w: Math.min(0.98, Math.max(0.04, rect.width / pRect.width)),
             h: Math.max(20, rect.height),
+            flipBelow: (rect.top - pRect.top) < 56,
           })
         }
 
-        const addSelectionAnnotation = () => {
+        const addSelectionAnnotation = (intent = 'fix') => {
           if (!selectionPill) return
           const s = selectionPill
           setSelectionPill(null)
@@ -2225,7 +2521,7 @@ window.__ModuleLoader__.load({
             targetId: 'brief',
             targetLabel: s.quote.slice(0, 44),
             quote: s.quote,
-            intent: 'fix',
+            intent,
             note: '',
             shape: { kind: 'rect', color: inkColor, x: s.x, y: s.y, w: s.w, h: s.h },
           }).then(res => {
@@ -2272,7 +2568,9 @@ window.__ModuleLoader__.load({
         }
 
         const isGenerating = Boolean(generatingInfo && generatingInfo.startedAt > 0)
+        const isCreatingNew = Boolean(newGeneratingInfo && newGeneratingInfo.startedAt > 0)
         const isConvView = Boolean(showInboxLink)
+        const hasSessionStrip = Boolean(showInboxLink && sessionMemorials.length > 1)
         const docMarkdown = React.useMemo(
           () => stripLeadingH1(revision?.body || revision?.summary?.conclusion || '', memorial.title),
           [revision?.body, revision?.summary?.conclusion, memorial.title],
@@ -2311,7 +2609,7 @@ window.__ModuleLoader__.load({
             if (typeof document !== 'undefined' && document.hidden) return
             const els = headingElsRef.current.length ? headingElsRef.current : collect()
             if (els.length === 0) return
-            const topRef = scroller.getBoundingClientRect ? scroller.getBoundingClientRect().top + 140 : 140
+            const topRef = scroller.getBoundingClientRect ? scroller.getBoundingClientRect().top + (hasSessionStrip ? 174 : 140) : (hasSessionStrip ? 174 : 140)
             let next = 0
             for (let i = 0; i < els.length; i += 1) {
               const r = els[i].getBoundingClientRect?.()
@@ -2330,7 +2628,7 @@ window.__ModuleLoader__.load({
             scroller.removeEventListener('scroll', onScroll)
             if (raf && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(raf)
           }
-        }, [hasToc, docMarkdown, memorial.id, viewedVersion])
+        }, [hasToc, hasSessionStrip, docMarkdown, memorial.id, viewedVersion])
 
         const toggleToc = React.useCallback(() => {
           if (hasTocMargin) {
@@ -2354,13 +2652,13 @@ window.__ModuleLoader__.load({
           setActiveHeadingIdx(idx)
           const scroller = findScrollContainer(scrollRef.current)
           if (scroller && typeof scroller.scrollTo === 'function' && el.getBoundingClientRect && scroller.getBoundingClientRect) {
-            const top = scroller.scrollTop + (el.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - 108
+            const top = scroller.scrollTop + (el.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - (hasSessionStrip ? 142 : 108)
             scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
           } else if (typeof el.scrollIntoView === 'function') {
             el.scrollIntoView({ behavior: 'smooth', block: 'start' })
           }
           if (!hasTocMargin) setTocPopoverOpen(false)
-        }, [hasTocMargin])
+        }, [hasTocMargin, hasSessionStrip])
         const editingAnn = allAnns.find(a => a.id === editingAnnId) ?? null
         const selectedAnn = canvasAnns.find(a => a.id === selectedAnnId) ?? null
         const effectiveShapeOf = ann => previewShapes[ann.id] ?? ann.shape
@@ -2369,6 +2667,7 @@ window.__ModuleLoader__.load({
 
         const moreItems = [
           { id: 'copy', label: t('copyMd') },
+          { id: 'upload', label: t('uploadAssetBtn') },
           { id: 'attach', label: t('addFileBtn') },
           ...(memorial.sessionId ? [{ id: 'recollect', label: t('recollectItem') }] : []),
           ...(attachments.length > 0 ? [{ type: 'separator', id: 'sep-att' }, ...attachments.map(att => ({ id: `att:${att.id}`, label: att.label }))] : []),
@@ -2380,10 +2679,12 @@ window.__ModuleLoader__.load({
           setMoreMenuOpen(false)
           if (id === 'copy') {
             void copyToClipboard(`# ${memorial.title}\n\n${docMarkdown}`).then(ok => showToast(ok ? t('copied') : t('copyFailed'), ok ? 'success' : undefined))
+          } else if (id === 'upload') {
+            fileInputRef.current?.click?.()
           } else if (id === 'attach') {
             setAttachModal(true)
           } else if (id === 'recollect' && memorial.sessionId) {
-            void store.collect(memorial.sessionId).then(() => showToast(t('collectedToast'), 'success'), err => showToast(err?.message || String(err)))
+            void store.collect(memorial.sessionId, { memorialId: memorial.id }).then(() => showToast(t('collectedToast'), 'success'), err => showToast(err?.message || String(err)))
           } else if (id.startsWith('att:')) {
             const hit = attachments.find(a => `att:${a.id}` === id)
             if (hit) openAttachmentInSidebar(memorial, hit)
@@ -2492,7 +2793,21 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'mmp-ellip' }, a.note || a.quote || a.targetLabel),
                 h(Button, { size: 'sm', variant: 'ghost', onClick: () => void store.operate({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }) }, t('annRequeue')))))) : null)
 
-        return h('div', { ref: shellRef, className: `mmp-reader-shell${toolbarDragging || resizingWidth ? ' is-dragging-ui' : ''}` },
+        return h('div', {
+          ref: shellRef,
+          className: `mmp-reader-shell${toolbarDragging || resizingWidth ? ' is-dragging-ui' : ''}`,
+          onPaste: handleShellPaste,
+        },
+        h('input', {
+          ref: fileInputRef,
+          type: 'file',
+          multiple: true,
+          accept: 'image/*,.svg,.pdf,.mp4,.webm,.md,.txt',
+          className: 'mmp-sr',
+          tabIndex: -1,
+          'aria-hidden': true,
+          onChange: handleFileInputChange,
+        }),
           toast && Toast ? h(Toast, {
             key: toast.id,
             text: toast.text,
@@ -2572,7 +2887,7 @@ window.__ModuleLoader__.load({
                   ? h(Button, {
                     size: 'sm', variant: 'outline',
                     icon: h(IconCloseOutlineRegular, { size: 13 }),
-                    onClick: () => store.cancelGenerate(memorial.sessionId),
+                    onClick: () => store.cancelGenerate(memorial.id),
                   }, `${t('generating')} (${t('cancelGen')})`)
                   : h('div', { className: 'mmp-split-btn' },
                     h(Button, {
@@ -2590,9 +2905,41 @@ window.__ModuleLoader__.load({
                         icon: h(IconChevronDownOutlineRegular, { size: 12 }),
                         onClick: () => setGenMenuOpen(v => !v),
                       }),
-                      items: [{ id: 'custom', label: t('genCustomItem') }],
-                      onSelect: () => { setGenMenuOpen(false); setCustomGenModal(true) },
+                      items: [
+                        { id: 'new', label: t('newMemorialBtn') },
+                        { id: 'update-custom', label: t('updateCustomItem') },
+                        { id: 'new-custom', label: t('newMemorialCustomItem') },
+                        { type: 'separator', id: 'sep-gen' },
+                        { id: 'new-collect', label: t('newMemorialCollectItem') },
+                      ],
+                      onSelect: itemId => {
+                        setGenMenuOpen(false)
+                        if (itemId === 'new') {
+                          runGenerateBg({ sessionId: memorial.sessionId, createNew: true })
+                        } else if (itemId === 'update-custom') {
+                          setCustomGenModal('update')
+                        } else if (itemId === 'new-custom') {
+                          setCustomGenModal('create')
+                        } else if (itemId === 'new-collect') {
+                          void store.collect(memorial.sessionId, { createNew: true })
+                            .then(() => showToast(t('collectedToast'), 'success'), err => showToast(err?.message || String(err)))
+                        }
+                      },
                     }))) : null,
+                showInboxLink && sessionMemorials.length === 1 && memorial.sessionId
+                  ? (isCreatingNew
+                    ? h(Button, {
+                      size: 'sm', variant: 'outline',
+                      icon: h(IconCloseOutlineRegular, { size: 13 }),
+                      onClick: () => store.cancelGenerate(`new:${memorial.sessionId}`),
+                    }, `${t('generating')} (${t('cancelGen')})`)
+                    : wrapTip(t('newMemorialTip'), h(Button, {
+                      size: 'sm', variant: 'ghost',
+                      'aria-label': t('newMemorialTip'),
+                      icon: h(IconTool, { kind: 'plus', size: 14 }),
+                      onClick: () => runGenerateBg({ sessionId: memorial.sessionId, createNew: true }),
+                    }), 'bottom'))
+                  : null,
                 h(Button, {
                   size: 'sm', variant: 'ghost',
                   icon: h(IconCheckCircleOutlineRegular, { size: 14 }),
@@ -2621,13 +2968,69 @@ window.__ModuleLoader__.load({
                   onSelect: onMoreSelect,
                 }))),
 
+            hasSessionStrip ? h('div', { className: 'mmp-sess-strip' },
+              h('div', { className: 'mmp-sess-tabs', role: 'tablist', 'aria-label': t('sessionSwitcherLabel') },
+                sessionMemorials.map(m => {
+                  const isActive = m.id === memorial.id
+                  const draftCnt = (m.annotations ?? []).filter(a => a.state === 'draft' && a.enabled).length
+                  const stTone = m.reviewStatus === 'needs-decision' ? 'decision' : (m.reviewStatus === 'unread' ? 'unread' : 'done')
+                  return h('button', {
+                    key: m.id,
+                    type: 'button',
+                    role: 'tab',
+                    'aria-selected': isActive,
+                    className: `mmp-sess-tab${isActive ? ' is-active' : ''}`,
+                    title: m.title,
+                    onClick: () => onSelectSessionMemorial?.(m.id),
+                  },
+                  stTone !== 'done' ? h('span', { className: `mmp-status-dot is-${stTone}`, 'aria-hidden': true }) : null,
+                  h('span', { className: 'mmp-sess-tab-title' }, m.title),
+                  h('span', { className: 'mmp-ver-chip' }, `v${m.currentVersion}`),
+                  draftCnt > 0 ? h('span', { className: 'mmp-dot-lbl is-ink' }, tf(t, 'draftCountTag', { n: draftCnt })) : null)
+                })),
+              h('div', { className: 'mmp-sess-strip-end' },
+                sessionMemorials.length >= 4 ? h(Menu, {
+                  open: sessionJumpMenuOpen,
+                  onClose: () => setSessionJumpMenuOpen(false),
+                  portal: true,
+                  dense: true,
+                  selectedId: memorial.id,
+                  anchor: h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    onClick: () => setSessionJumpMenuOpen(v => !v),
+                  }, tf(t, 'sessionCountBadge', { n: sessionMemorials.length }), h(IconChevronDownOutlineRegular, { size: 12 })),
+                  items: sessionMemorials.map(m => ({ id: m.id, label: `${m.title} · v${m.currentVersion}` })),
+                  onSelect: id => {
+                    setSessionJumpMenuOpen(false)
+                    onSelectSessionMemorial?.(id)
+                  },
+                }) : null,
+                memorial.sessionId ? (isCreatingNew
+                  ? h(Button, {
+                    size: 'sm',
+                    variant: 'outline',
+                    icon: h(IconCloseOutlineRegular, { size: 13 }),
+                    onClick: () => store.cancelGenerate(`new:${memorial.sessionId}`),
+                  }, `${t('generating')} (${t('cancelGen')})`)
+                  : h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    icon: h(IconTool, { kind: 'plus', size: 13 }),
+                    onClick: () => runGenerateBg({ sessionId: memorial.sessionId, createNew: true }),
+                  }, t('newMemorialBtn'))) : null)) : null,
+
             hasNewerVersion ? h('div', { className: 'mmp-update-strip', role: 'status' },
               h('span', null, tf(t, 'newVersionBanner', { latest: memorial.currentVersion, viewed: viewedVersion })),
               h(Button, { size: 'sm', variant: 'primary', onClick: () => setViewedVersionById(prev => ({ ...prev, [memorial.id]: memorial.currentVersion })) }, tf(t, 'switchToLatest', { latest: memorial.currentVersion }))) : null,
 
             generatingInfo?.error ? h('div', { className: 'mmp-err-strip', role: 'alert' },
               h('span', null, generatingInfo.error),
-              h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(memorial.sessionId) })) : null,
+              h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(memorial.id) })) : null,
+
+            newGeneratingInfo?.error && memorial.sessionId ? h('div', { className: 'mmp-err-strip', role: 'alert' },
+              h('span', null, newGeneratingInfo.error),
+              h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(`new:${memorial.sessionId}`) })) : null,
 
             h('div', {
               ref: dockRef,
@@ -2724,7 +3127,7 @@ window.__ModuleLoader__.load({
             isConvView && trayOpen ? renderTraySheet() : null,
             hasToc ? h('div', { className: `mmp-toc-anchor${tocPopoverVisible ? ' is-pop' : ''}` },
               tocDockedVisible || tocPopoverVisible ? h('nav', {
-                className: `mmp-toc-card${tocPopoverVisible ? ' is-popover' : ' is-docked'}`,
+                className: `mmp-toc-card${tocPopoverVisible ? ' is-popover' : ' is-docked'}${hasSessionStrip && !tocPopoverVisible ? ' is-with-strip' : ''}`,
                 'aria-label': t('tocTitle'),
                 style: tocDockedVisible ? { width: `${tocRailWidth}px` } : undefined,
                 onClick: e => e.stopPropagation(),
@@ -2748,7 +3151,7 @@ window.__ModuleLoader__.load({
                   }, h('span', { className: 'mmp-ellip' }, item.text)))))) : null,
               tocMiniVisible ? wrapTip(t('tocShow'), h('button', {
                 type: 'button',
-                className: 'mmp-toc-mini',
+                className: `mmp-toc-mini${hasSessionStrip ? ' is-with-strip' : ''}`,
                 'aria-label': t('tocShow'),
                 onClick: toggleToc,
               }, headings.slice(0, 14).map(item => h('span', {
@@ -2762,12 +3165,19 @@ window.__ModuleLoader__.load({
           },
           h('article', {
             ref: paperRef,
-            className: `mmp-paper${tool !== 'read' ? ' is-drawing' : ''}${tool === 'eraser' ? ' is-erasing' : ''}${resizingWidth ? ' is-resizing' : ''}`,
+            className: `mmp-paper${tool !== 'read' ? ' is-drawing' : ''}${tool === 'eraser' ? ' is-erasing' : ''}${resizingWidth ? ' is-resizing' : ''}${dragOver ? ' is-drag-over' : ''}`,
             style: { maxWidth: paperMaxWidth === 'full' ? 'none' : `${paperMaxWidth}px` },
             onClick: handlePaperClick,
             onMouseUp: handleTextSelection,
             onKeyUp: handleTextSelection,
+            onDragEnter: handlePaperDragEnter,
+            onDragOver: handlePaperDragOver,
+            onDragLeave: handlePaperDragLeave,
+            onDrop: handlePaperDrop,
           },
+          dragOver ? h('div', { className: 'mmp-drop-banner', role: 'status' },
+            h(IconTool, { kind: 'upload', size: 15 }),
+            h('span', null, t('dropAssetHint'))) : null,
           h('div', {
             className: 'mmp-width-rail is-left',
             title: t('widthDragHint'),
@@ -2788,7 +3198,64 @@ window.__ModuleLoader__.load({
               h('h1', { className: 'mmp-doc-title' }, memorial.title)),
 
             h('div', { id: 'mmp-doc-panel', className: 'mmp-doc-body' },
-              h(RichMarkdown, { text: docMarkdown, t }),
+              h(RichMarkdown, { text: docMarkdown, memorialId: memorial.id, workspacePath: memorial.workspacePath, t }),
+
+              visualAssets.length > 0 ? h('section', { className: 'mmp-assets', 'aria-label': tf(t, 'assetsTitle', { n: visualAssets.length }) },
+                h('div', { className: 'mmp-assets-head' },
+                  h('span', { className: 'mmp-field-lbl' }, tf(t, 'assetsTitle', { n: visualAssets.length })),
+                  h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    disabled: uploading,
+                    icon: h(IconTool, { kind: 'upload', size: 13 }),
+                    onClick: () => fileInputRef.current?.click?.(),
+                  }, uploading ? t('uploadingToast') : t('uploadBtnShort'))),
+                h('div', { className: 'mmp-assets-grid' },
+                  visualAssets.map(({ att, visualKind }) => {
+                    const url = att.path ? resolveMemorialAssetUrl(memorial.id, att.path, memorial.workspacePath) : ''
+                    const relPath = toRelativeAssetPath(att.path, memorial.workspacePath)
+                    const mdSnippet = visualKind === 'image' ? `![${att.label}](${relPath})` : `[${att.label}](${relPath})`
+                    return h('div', { key: att.id, className: 'mmp-asset-card', 'data-asset-label': att.label },
+                      visualKind === 'image' && url
+                        ? h('button', {
+                          type: 'button',
+                          className: 'mmp-asset-thumb',
+                          title: t('assetOpenLightbox'),
+                          'aria-label': `${t('assetOpenLightbox')}: ${att.label}`,
+                          onClick: () => setLightbox({ src: url, alt: att.label }),
+                        }, h('img', { src: url, alt: att.label, loading: 'lazy' }))
+                        : visualKind === 'video' && url
+                          ? h('video', { className: 'mmp-asset-video', controls: true, preload: 'metadata', src: url })
+                          : h('button', {
+                            type: 'button',
+                            className: 'mmp-asset-doc',
+                            onClick: () => openAttachmentInSidebar(memorial, att),
+                          },
+                          h(IconTool, { kind: visualKind === 'image' ? 'image' : 'sidebar', size: 15 }),
+                          h('span', null, visualKind === 'canvas' ? t('assetKindCanvas') : (visualKind === 'pdf' ? t('assetKindPdf') : t('assetKindVideo')))),
+                      h('div', { className: 'mmp-asset-foot' },
+                        h('span', { className: 'mmp-asset-name mmp-ellip', title: att.path || att.label }, att.label),
+                        h('div', { className: 'mmp-asset-acts' },
+                          att.path ? wrapTip(t('assetCopyMd'), h('button', {
+                            type: 'button',
+                            className: 'mmp-asset-btn',
+                            'aria-label': t('assetCopyMd'),
+                            onClick: () => void copyToClipboard(mdSnippet).then(ok => showToast(ok ? t('assetCopiedMd') : t('copyFailed'), ok ? 'success' : undefined)),
+                          }, h(IconTool, { kind: 'copy', size: 13 })), 'top') : null,
+                          memorial.sessionId ? wrapTip(t('assetOpenSidebar'), h('button', {
+                            type: 'button',
+                            className: 'mmp-asset-btn',
+                            'aria-label': t('assetOpenSidebar'),
+                            onClick: () => openAttachmentInSidebar(memorial, att),
+                          }, h(IconRightUpOutlineRegular, { size: 13 })), 'top') : null,
+                          wrapTip(t('assetRemove'), h('button', {
+                            type: 'button',
+                            className: 'mmp-asset-btn',
+                            'aria-label': t('assetRemove'),
+                            onClick: () => void store.operate({ action: 'remove_attachment', memorialId: memorial.id, attachmentId: att.id })
+                              .catch(err => showToast(err?.message || String(err))),
+                          }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))))
+                  }))) : null,
 
               decisionSections.length > 0 ? h('div', { className: 'mmp-decisions' },
                 decisionSections.map(sec => {
@@ -2816,16 +3283,48 @@ window.__ModuleLoader__.load({
                 })) : null),
 
             selectionPill && tool === 'read' ? h('div', {
-              className: 'mmp-sel-pop',
-              style: { left: `${Math.max(8, Math.min(paperWidth - 140, selectionPill.x * paperWidth))}px`, top: `${Math.max(4, selectionPill.y - 38)}px` },
+              className: `mmp-sel-pop${selectionPill.flipBelow ? ' is-below' : ''}`,
+              role: 'toolbar',
+              'aria-label': t('selToolbarLabel'),
+              style: {
+                left: `${Math.max(108, Math.min(Math.max(108, paperWidth - 108), selectionPill.cx * paperWidth))}px`,
+                top: selectionPill.flipBelow
+                  ? `${selectionPill.y + selectionPill.h + 10}px`
+                  : `${Math.max(4, selectionPill.y - 44)}px`,
+              },
               onPointerDown: e => e.stopPropagation(),
+              onMouseUp: e => e.stopPropagation(),
             },
-            h(Button, {
-              size: 'sm', variant: 'primary',
-              icon: h(IconEditOutlineRegular, { size: 13 }),
+            h('button', {
+              type: 'button',
+              className: 'mmp-sel-act is-ink',
               onMouseDown: e => e.preventDefault(),
-              onClick: addSelectionAnnotation,
-            }, t('annotateSelection'))) : null,
+              onClick: () => addSelectionAnnotation('fix'),
+            },
+            h('span', { className: 'mmp-sel-dot', 'aria-hidden': true }),
+            h(IconEditOutlineRegular, { size: 13 }),
+            h('span', null, t('selAnnotate'))),
+            h('button', {
+              type: 'button',
+              className: 'mmp-sel-act',
+              onMouseDown: e => e.preventDefault(),
+              onClick: () => addSelectionAnnotation('question'),
+            },
+            h(IconQuestionOutlineRegular, { size: 13 }),
+            h('span', null, t('selAsk'))),
+            h('span', { className: 'mmp-sel-sep', 'aria-hidden': true }),
+            wrapTip(t('selCopy'), h('button', {
+              type: 'button',
+              className: 'mmp-sel-act is-icon',
+              'aria-label': t('selCopy'),
+              onMouseDown: e => e.preventDefault(),
+              onClick: () => {
+                const quote = selectionPill.quote
+                setSelectionPill(null)
+                if (typeof window !== 'undefined') window.getSelection?.()?.removeAllRanges?.()
+                void copyToClipboard(quote).then(ok => showToast(ok ? t('selCopied') : t('copyFailed'), ok ? 'success' : undefined))
+              },
+            }, h(IconTool, { kind: 'copy', size: 13 })), selectionPill.flipBelow ? 'bottom' : 'top')) : null,
 
             showLayer ? h('div', {
               className: `mmp-overlay${tool !== 'read' ? ' is-active' : ''}${tool === 'eraser' ? ' is-erasing' : ''}`,
@@ -2945,6 +3444,22 @@ window.__ModuleLoader__.load({
           toast?.action ? h('div', { className: 'mmp-toast-jump' },
             h(Button, { size: 'sm', variant: 'outline', icon: h(IconRightUpOutlineRegular, { size: 12 }), onClick: () => { toast.action.onClick(); setToast(null) } }, toast.action.label)) : null,
 
+          lightbox ? (ImageLightbox
+            ? h(ImageLightbox, {
+              src: lightbox.src,
+              alt: lightbox.alt || '',
+              labels: { dialog: t('lightboxDialog'), close: t('close') },
+              onClose: () => setLightbox(null),
+            })
+            : h(Modal, {
+              open: true,
+              onClose: () => setLightbox(null),
+              title: lightbox.alt || t('lightboxDialog'),
+              closeLabel: t('close'),
+              className: 'mmp-modal',
+              contentClassName: 'mmp-modal-body',
+            }, h('img', { src: lightbox.src, alt: lightbox.alt || '', className: 'mmp-lightbox-fallback' }))) : null,
+
           attachModal ? h(AttachFileModal, {
             onClose: () => setAttachModal(false),
             onAdd: async ({ path, label }) => {
@@ -2956,8 +3471,9 @@ window.__ModuleLoader__.load({
 
           customGenModal && memorial.sessionId ? h(CustomGenerateModal, {
             sessionId: memorial.sessionId,
-            memorialId: memorial.id,
-            onClose: () => setCustomGenModal(false),
+            memorialId: customGenModal === 'create' ? null : memorial.id,
+            mode: customGenModal,
+            onClose: () => setCustomGenModal(null),
             onStart: runGenerateBg,
             t,
           }) : null,
@@ -3041,6 +3557,15 @@ window.__ModuleLoader__.load({
           writeStored(STORAGE_SIDEBAR_WIDTH, SIDEBAR_DEFAULT)
         }
 
+        const countBySession = React.useMemo(() => {
+          const map = new Map()
+          for (const item of snap.memorials) {
+            if (!item.sessionId) continue
+            map.set(item.sessionId, (map.get(item.sessionId) ?? 0) + 1)
+          }
+          return map
+        }, [snap.memorials])
+
         const filtered = React.useMemo(() => {
           const q = query.trim().toLowerCase()
           return snap.memorials.filter(item => {
@@ -3050,6 +3575,7 @@ window.__ModuleLoader__.load({
             if (!q) return true
             const latest = item.revisions?.[item.revisions.length - 1]
             return item.title.toLowerCase().includes(q)
+              || (item.sessionTitle ?? '').toLowerCase().includes(q)
               || (latest?.summary?.conclusion ?? '').toLowerCase().includes(q)
               || (latest?.body ?? '').toLowerCase().includes(q)
           })
@@ -3113,6 +3639,11 @@ window.__ModuleLoader__.load({
                 const rtInfo = snap.runtime[item.sessionId]
                 const activeRt = rtInfo?.state === 'running' || rtInfo?.state === 'needs_attention'
                 const statusTone = item.reviewStatus === 'needs-decision' ? 'decision' : (item.reviewStatus === 'unread' ? 'unread' : 'done')
+                const sessCount = item.sessionId ? (countBySession.get(item.sessionId) ?? 0) : 0
+                const showSessLabel = Boolean(item.sessionTitle && (sessCount > 1 || item.sessionTitle !== item.title))
+                const sessLabelText = sessCount > 1
+                  ? tf(t, 'fromSessionCount', { title: item.sessionTitle, n: sessCount })
+                  : item.sessionTitle
                 return h('button', {
                   key: item.id,
                   type: 'button',
@@ -3123,6 +3654,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'mmp-list-head' },
                   statusTone !== 'done' ? h('span', { className: `mmp-status-dot is-${statusTone}`, 'aria-hidden': true }) : null,
                   h('span', { className: 'mmp-list-title', title: item.title }, item.title)),
+                showSessLabel ? h('span', { className: 'mmp-list-sess mmp-ellip', title: sessLabelText }, sessLabelText) : null,
                 latest?.summary?.conclusion ? h('p', { className: 'mmp-list-excerpt' }, latest.summary.conclusion) : null,
                 h('div', { className: 'mmp-list-foot' },
                   h('div', { className: 'mmp-list-meta' },
@@ -3152,7 +3684,8 @@ window.__ModuleLoader__.load({
               showInboxLink: false,
               onExpandSidebar: sidebarCollapsed ? toggleSidebar : null,
               focusTarget: snap.focusTarget,
-              generatingInfo: snap.generating[active.sessionId] ?? null,
+              generatingInfo: snap.generating[active.id] ?? null,
+              newGeneratingInfo: active.sessionId ? (snap.generating[`new:${active.sessionId}`] ?? null) : null,
               t,
             })
             : h('div', { className: 'mmp-empty-state' },
@@ -3162,20 +3695,38 @@ window.__ModuleLoader__.load({
               h('p', { className: 'mmp-empty-desc' }, t('emptyInboxDesc')))))
       }
 
+      const sameMemorialList = (a, b) => a === b
+        || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, idx) => Object.is(item, b[idx])))
+
+      const convSnapEq = (a, b) => Object.is(a, b)
+        || (Boolean(a && b)
+          && Object.is(a.loaded, b.loaded)
+          && Object.is(a.memorial, b.memorial)
+          && Object.is(a.rt, b.rt)
+          && Object.is(a.focusTarget, b.focusTarget)
+          && Object.is(a.generatingInfo, b.generatingInfo)
+          && Object.is(a.newGeneratingInfo, b.newGeneratingInfo)
+          && sameMemorialList(a.sessionMemorials, b.sessionMemorials))
+
       function ConversationMemorialView({ sessionId }) {
         const t = useT()
         const snap = useSlice(store, s => {
-          const hit = sessionId ? (s.state?.memorials ?? []).find(m => m.sessionId === sessionId) ?? null : null
+          const sessionMemorials = sessionId ? (s.state?.memorials ?? []).filter(m => m.sessionId === sessionId) : []
+          const preferredId = sessionId ? (s.selectedBySession?.[sessionId] ?? null) : null
+          const active = (preferredId ? sessionMemorials.find(m => m.id === preferredId) : null) ?? sessionMemorials[0] ?? null
           return {
             loaded: s.loaded,
-            memorial: hit,
+            memorial: active,
+            sessionMemorials,
             rt: sessionId ? (s.runtime?.[sessionId] ?? null) : null,
             focusTarget: s.focusTarget,
-            generatingInfo: sessionId ? (s.generating?.[sessionId] ?? null) : null,
+            generatingInfo: active ? (s.generating?.[active.id] ?? null) : null,
+            newGeneratingInfo: sessionId ? (s.generating?.[`new:${sessionId}`] ?? null) : null,
           }
-        }, shallowEq)
+        }, convSnapEq)
         const [collecting, setCollecting] = React.useState(false)
         const [customOpen, setCustomOpen] = React.useState(false)
+        const [focusInput, setFocusInput] = React.useState('')
         const [err, setErr] = React.useState('')
 
         React.useEffect(() => {
@@ -3186,55 +3737,111 @@ window.__ModuleLoader__.load({
           if (!sessionId) return
           setCollecting(true)
           setErr('')
-          try { await store.collect(sessionId) }
+          try { await store.collect(sessionId, { createNew: true }) }
           catch (error) { setErr(error?.message || String(error)) }
           finally { setCollecting(false) }
         }
 
         const startGenerate = payload => {
           setErr('')
-          void store.generate(payload).catch(error => {
+          void store.generate(payload).then(() => {
+            setFocusInput('')
+          }, error => {
             if (error?.name !== 'AbortError') setErr(error?.message || String(error))
           })
+        }
+
+        const onFocusKeyDown = e => {
+          if (isImeComposing(e)) return
+          if (e.key === 'Enter' && !e.shiftKey && sessionId && !collecting) {
+            e.preventDefault()
+            startGenerate({
+              sessionId,
+              createNew: true,
+              ...(focusInput.trim() ? { focus: focusInput.trim() } : {}),
+            })
+          }
         }
 
         if (snap.memorial) {
           return h('section', { className: 'mmp-conv-root', 'aria-label': t('tabBrief') },
             h(MemorialReader, {
               memorial: snap.memorial,
+              sessionMemorials: snap.sessionMemorials,
+              onSelectSessionMemorial: id => store.selectSessionMemorial(sessionId, id),
               rt: snap.rt,
               onBack: null,
               showInboxLink: true,
               focusTarget: snap.focusTarget,
               generatingInfo: snap.generatingInfo,
+              newGeneratingInfo: snap.newGeneratingInfo,
               t,
             }))
         }
 
-        const isGen = Boolean(snap.generatingInfo && snap.generatingInfo.startedAt > 0)
-        return h('section', { className: 'mmp-conv-root mmp-empty-state', 'aria-label': t('tabBrief') },
-          h(IconMemorial, { size: 28, className: 'mmp-empty-ico' }),
-          h('h3', { className: 'mmp-empty-title' }, t('emptySessionTitle')),
-          h('p', { className: 'mmp-empty-desc' }, t('emptySessionDesc')),
-          (err || snap.generatingInfo?.error) ? h('p', { className: 'mmp-err', role: 'alert' }, err || snap.generatingInfo.error) : null,
-          h('div', { className: 'mmp-row mmp-wrap' },
+        const isGen = Boolean(snap.newGeneratingInfo && snap.newGeneratingInfo.startedAt > 0)
+        return h('section', { className: 'mmp-conv-root mmp-create-wrap', 'aria-label': t('tabBrief') },
+          h('div', { className: 'mmp-create-card' },
+            h('div', { className: 'mmp-create-head' },
+              h('div', { className: 'mmp-create-badge', 'aria-hidden': true }, h(IconMemorial, { size: 20 })),
+              h('div', { className: 'mmp-col mmp-gap-xs' },
+                h('h3', { className: 'mmp-create-title' }, t('emptySessionTitle')),
+                h('p', { className: 'mmp-create-desc' }, t('emptySessionDesc')))),
             isGen
-              ? h(Button, { size: 'sm', variant: 'outline', icon: h(IconCloseOutlineRegular, { size: 13 }), onClick: () => store.cancelGenerate(sessionId) }, `${t('generating')} (${t('cancelGen')})`)
-              : h(Button, {
-                size: 'sm', variant: 'primary', disabled: collecting || !sessionId,
-                icon: h(IconSparkleRegular, { size: 14 }),
-                onClick: () => startGenerate({ sessionId }),
-              }, t('generateBtn')),
-            !isGen ? h(Button, { size: 'sm', variant: 'ghost', disabled: !sessionId, onClick: () => setCustomOpen(true) }, t('genCustomItem')) : null,
-            h(Button, {
-              size: 'sm', variant: 'outline', disabled: collecting || !sessionId,
-              icon: h(IconPaperclipOutlineRegular, { size: 14 }),
-              onClick: () => void handleCollect(),
-            }, collecting ? t('collecting') : t('collectBtn')),
-            h(Button, { size: 'sm', variant: 'ghost', icon: h(IconMemorial, { size: 14 }), onClick: () => store.openPanel(null) }, t('openInbox'))),
+              ? h('div', { className: 'mmp-create-progress', role: 'status' },
+                h('div', { className: 'mmp-row mmp-min0' },
+                  h(StateDot, { state: 'running', size: 9 }),
+                  h('span', { className: 'mmp-create-status' }, t('creatingSilentStatus'))),
+                h(Button, {
+                  size: 'sm', variant: 'outline',
+                  icon: h(IconCloseOutlineRegular, { size: 13 }),
+                  onClick: () => store.cancelGenerate(`new:${sessionId}`),
+                }, t('cancelGen')))
+              : h(React.Fragment, null,
+                h('div', { className: 'mmp-create-input-row' },
+                  h(Input, {
+                    className: 'mmp-create-input',
+                    value: focusInput,
+                    disabled: collecting || !sessionId,
+                    placeholder: t('createFocusPh'),
+                    'aria-label': t('createFocusPh'),
+                    onChange: e => setFocusInput(e.target.value),
+                    onKeyDown: onFocusKeyDown,
+                  })),
+                h('div', { className: 'mmp-create-actions' },
+                  h('div', { className: 'mmp-row mmp-wrap' },
+                    h(Button, {
+                      size: 'sm', variant: 'primary', disabled: collecting || !sessionId,
+                      icon: h(IconSparkleRegular, { size: 14 }),
+                      onClick: () => startGenerate({
+                        sessionId,
+                        createNew: true,
+                        ...(focusInput.trim() ? { focus: focusInput.trim() } : {}),
+                      }),
+                    }, t('generateBtn')),
+                    h(Button, {
+                      size: 'sm', variant: 'outline', disabled: collecting || !sessionId,
+                      icon: h(IconPaperclipOutlineRegular, { size: 14 }),
+                      onClick: () => void handleCollect(),
+                    }, collecting ? t('collecting') : t('collectBtn'))),
+                  h(Button, {
+                    size: 'sm', variant: 'ghost', disabled: !sessionId,
+                    onClick: () => setCustomOpen(true),
+                  }, t('genCustomItem')))),
+            (err || snap.newGeneratingInfo?.error)
+              ? h('p', { className: 'mmp-err', role: 'alert' }, err || snap.newGeneratingInfo.error)
+              : null,
+            h('div', { className: 'mmp-create-foot' },
+              h('span', { className: 'mmp-caption' }, t('createQuietHint')),
+              h(Button, {
+                size: 'sm', variant: 'ghost',
+                icon: h(IconMemorial, { size: 13 }),
+                onClick: () => store.openPanel(null),
+              }, t('openInbox')))),
           customOpen && sessionId ? h(CustomGenerateModal, {
             sessionId,
             memorialId: null,
+            mode: 'create',
             onClose: () => setCustomOpen(false),
             onStart: startGenerate,
             t,
@@ -3375,6 +3982,7 @@ window.__ModuleLoader__.load({
 .mmp-gap-md{gap:14px}
 .mmp-pad-x{padding:0 14px}
 .mmp-ellip{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mmp-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .mmp-caption{font-size:12px;color:var(--dsw-alias-label-tertiary);line-height:1.45}
 .mmp-err{margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary)}
 .mmp-body-note{margin:0;font-size:13px;line-height:1.55;color:var(--dsw-alias-label-secondary)}
@@ -3409,6 +4017,7 @@ window.__ModuleLoader__.load({
 .mmp-status-dot.is-decision{background:var(--dsw-alias-state-warn-primary)}
 .mmp-list-title{flex:1 1 auto;min-width:0;font-size:13.5px;font-weight:500;line-height:1.42;color:var(--dsw-alias-label-primary);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
 .mmp-list-item.is-unread .mmp-list-title,.mmp-list-item.is-active .mmp-list-title{font-weight:600}
+.mmp-list-sess{display:block;font-size:11.5px;line-height:1.35;color:var(--dsw-alias-label-tertiary)}
 .mmp-list-excerpt{margin:0;font-size:12px;line-height:1.48;color:var(--dsw-alias-label-tertiary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
 .mmp-list-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding-top:2px}
 .mmp-list-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
@@ -3428,6 +4037,15 @@ window.__ModuleLoader__.load({
 .mmp-reader-shell.is-dragging-ui{user-select:none;-webkit-user-select:none}
 .mmp-sticky-top{position:sticky;top:0;z-index:30;flex:none;background:var(--dsw-alias-bg-base);will-change:transform}
 .mmp-doc-topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 18px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);flex-wrap:wrap}
+.mmp-sess-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 18px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);min-width:0}
+.mmp-sess-tabs{display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
+.mmp-sess-tabs::-webkit-scrollbar{display:none}
+.mmp-sess-tab{flex:none;display:inline-flex;align-items:center;gap:6px;max-width:260px;height:28px;padding:0 10px;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12.5px;line-height:1;cursor:pointer;transition:background-color 120ms,border-color 120ms,color 120ms}
+.mmp-sess-tab.is-active{background:var(--dsw-alias-bg-base);border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);font-weight:500}
+.mmp-sess-tab:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.mmp-sess-tab .mmp-status-dot{margin-top:0}
+.mmp-sess-tab-title{max-width:220px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mmp-sess-strip-end{flex:none;display:inline-flex;align-items:center;gap:4px}
 .mmp-ver-pill{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary);padding:2px 6px}
 .mmp-rt-pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .mmp-split-btn{display:inline-flex;align-items:center;gap:2px}
@@ -3450,6 +4068,7 @@ window.__ModuleLoader__.load({
 .mmp-toc-anchor.is-pop{z-index:35}
 .mmp-toc-card{pointer-events:auto;position:absolute;left:14px;display:flex;flex-direction:column;gap:4px;max-height:calc(100dvh - 180px);box-sizing:border-box}
 .mmp-toc-card.is-docked{top:58px;padding:6px 4px;background:transparent}
+.mmp-toc-card.is-docked.is-with-strip{top:94px;max-height:calc(100dvh - 216px)}
 .mmp-toc-card.is-popover{top:10px;width:min(264px,calc(100% - 28px));padding:10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-2);box-shadow:0 12px 32px rgba(0,0,0,.14),0 2px 6px rgba(0,0,0,.06)}
 .mmp-toc-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 4px 2px 8px}
 .mmp-toc-lbl{font-size:11.5px;font-weight:600;letter-spacing:.02em;color:var(--dsw-alias-label-tertiary)}
@@ -3460,6 +4079,7 @@ window.__ModuleLoader__.load({
 .mmp-toc-btn.is-active{color:var(--dsw-alias-label-primary);font-weight:500}
 .mmp-toc-btn.is-active::before{content:'';position:absolute;left:-1px;top:5px;bottom:5px;width:2px;border-radius:2px;background:var(--dsw-alias-state-business-primary)}
 .mmp-toc-mini{pointer-events:auto;position:absolute;left:14px;top:64px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:10px 8px;border:0;border-radius:10px;background:transparent;cursor:pointer;transition:background-color 120ms}
+.mmp-toc-mini.is-with-strip{top:100px}
 .mmp-toc-tick{display:block;height:2px;border-radius:2px;background:var(--dsw-alias-border-l2);transition:background-color 120ms,width 120ms}
 .mmp-toc-tick.is-l2{width:16px}
 .mmp-toc-tick.is-l3{width:10px}
@@ -3470,6 +4090,8 @@ window.__ModuleLoader__.load({
 .mmp-doc-scroll.is-conv{flex:0 0 auto;overflow:visible;padding-bottom:180px}
 .mmp-paper{position:relative;width:100%;max-width:920px;margin:0 auto;padding:10px 16px 80px;min-height:100%;box-sizing:border-box}
 .mmp-paper.is-drawing,.mmp-paper.is-resizing{user-select:none;-webkit-user-select:none}
+.mmp-paper.is-drag-over{outline:1.5px dashed var(--dsw-alias-state-business-primary);outline-offset:-4px;border-radius:var(--dsw-radius-md,12px)}
+.mmp-drop-banner{position:sticky;top:64px;z-index:26;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 16px;margin-bottom:12px;border:1px dashed var(--dsw-alias-state-business-primary);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-state-business-primary);font-size:13px;font-weight:500;pointer-events:none}
 .mmp-width-rail{position:absolute;top:0;bottom:0;width:14px;cursor:ew-resize;z-index:15;touch-action:none}
 .mmp-width-rail.is-left{left:-10px}
 .mmp-width-rail.is-right{right:-10px}
@@ -3481,6 +4103,23 @@ window.__ModuleLoader__.load({
 .mmp-doc-body{display:flex;flex-direction:column;gap:14px}
 .mmp-doc-flow{display:flex;flex-direction:column;gap:14px}
 .mmp-md-seg{font-size:15px;line-height:1.75;color:var(--dsw-alias-label-primary)}
+.mmp-md-seg img{display:block;max-width:100%;height:auto;margin:10px 0;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l1);cursor:zoom-in}
+.mmp-paper.is-drawing .mmp-md-seg img{cursor:crosshair}
+
+.mmp-assets{display:flex;flex-direction:column;gap:10px;margin-top:8px;padding-top:14px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.mmp-assets-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mmp-assets-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:10px}
+.mmp-asset-card{display:flex;flex-direction:column;min-width:0;overflow:hidden;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1)}
+.mmp-asset-thumb{position:relative;display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:16/10;padding:0;border:0;background:var(--dsw-alias-bg-layer-2);overflow:hidden;cursor:zoom-in}
+.mmp-asset-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.mmp-asset-video{width:100%;aspect-ratio:16/10;background:#000;display:block;object-fit:contain}
+.mmp-asset-doc{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;aspect-ratio:16/10;padding:12px;border:0;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12.5px;font-weight:500;cursor:pointer}
+.mmp-asset-foot{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:6px 8px;min-width:0;border-top:.5px solid var(--dsw-alias-border-l1)}
+.mmp-asset-name{flex:1 1 auto;font-size:12px;color:var(--dsw-alias-label-primary)}
+.mmp-asset-acts{display:inline-flex;align-items:center;gap:2px;flex:none}
+.mmp-asset-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:background-color 110ms,color 110ms}
+.mmp-asset-btn:focus-visible,.mmp-asset-thumb:focus-visible,.mmp-asset-doc:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
+.mmp-lightbox-fallback{display:block;max-width:100%;max-height:70dvh;margin:0 auto;border-radius:8px}
 
 .mmp-vis{margin:4px 0;padding:14px 16px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
 .mmp-vis-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
@@ -3530,7 +4169,17 @@ window.__ModuleLoader__.load({
 .mmp-pin-badge.is-flash,.mmp-shape-pulse{animation:mmp-pulse 1.8s ease-out}
 @keyframes mmp-pulse{0%{filter:drop-shadow(0 0 8px var(--dsw-alias-state-error-primary))}100%{filter:none}}
 
-.mmp-sel-pop{position:absolute;z-index:20;padding:3px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent)}
+.mmp-sel-pop{position:absolute;z-index:22;display:inline-flex;align-items:center;gap:2px;padding:3px 4px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);box-shadow:0 8px 24px rgba(0,0,0,.14),0 2px 6px rgba(0,0,0,.06);transform:translateX(-50%);animation:mmp-sel-in 120ms cubic-bezier(.2,.8,.2,1);white-space:nowrap}
+.mmp-sel-pop::after{content:'';position:absolute;left:50%;bottom:-4.5px;width:8px;height:8px;background:var(--dsw-alias-bg-layer-2);border-right:.5px solid var(--dsw-alias-border-l2);border-bottom:.5px solid var(--dsw-alias-border-l2);transform:translateX(-50%) rotate(45deg);pointer-events:none}
+.mmp-sel-pop.is-below{animation-name:mmp-sel-in-below}
+.mmp-sel-pop.is-below::after{top:-4.5px;bottom:auto;border-right:0;border-bottom:0;border-left:.5px solid var(--dsw-alias-border-l2);border-top:.5px solid var(--dsw-alias-border-l2)}
+@keyframes mmp-sel-in{from{opacity:0;transform:translateX(-50%) translateY(3px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+@keyframes mmp-sel-in-below{from{opacity:0;transform:translateX(-50%) translateY(-3px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+.mmp-sel-act{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:0;border-radius:999px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;font-weight:500;line-height:1;cursor:pointer;transition:background-color 110ms,color 110ms}
+.mmp-sel-act.is-icon{width:28px;padding:0;justify-content:center;color:var(--dsw-alias-label-secondary)}
+.mmp-sel-act:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
+.mmp-sel-dot{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-error-primary);flex:none}
+.mmp-sel-sep{width:.5px;height:16px;margin:0 2px;background:var(--dsw-alias-border-l2);flex:none}
 .mmp-pop{position:absolute;z-index:25;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-2);box-shadow:0 10px 30px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.06);display:flex;flex-direction:column;gap:8px;pointer-events:auto}
 .mmp-pop-head{display:flex;align-items:center;justify-content:space-between;gap:4px}
 .mmp-pop-intents{display:flex;align-items:center;gap:2px;flex-wrap:wrap}
@@ -3557,6 +4206,18 @@ window.__ModuleLoader__.load({
 .mmp-empty-ico{color:var(--dsw-alias-label-tertiary)}
 .mmp-empty-title{margin:0;font-size:16px;font-weight:600;color:var(--dsw-alias-label-primary)}
 .mmp-empty-desc{margin:0;font-size:13px;line-height:1.55;color:var(--dsw-alias-label-secondary)}
+.mmp-create-wrap{align-items:center;justify-content:center;padding:36px 20px;box-sizing:border-box}
+.mmp-create-card{width:min(520px,100%);display:flex;flex-direction:column;gap:16px;padding:22px 24px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1);box-sizing:border-box}
+.mmp-create-head{display:flex;align-items:flex-start;gap:12px}
+.mmp-create-badge{flex:none;width:40px;height:40px;border-radius:12px;border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);display:inline-flex;align-items:center;justify-content:center}
+.mmp-create-title{margin:0;font-size:15.5px;font-weight:600;line-height:1.35;color:var(--dsw-alias-label-primary)}
+.mmp-create-desc{margin:0;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
+.mmp-create-input-row{display:flex;width:100%}
+.mmp-create-input-row>*{width:100%;min-width:0}
+.mmp-create-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.mmp-create-progress{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2)}
+.mmp-create-status{font-size:13px;color:var(--dsw-alias-label-primary)}
+.mmp-create-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l1);flex-wrap:wrap}
 
 [role="dialog"].mmp-modal{box-sizing:border-box;width:min(500px,100%);max-height:calc(100dvh - 48px)}
 .mmp-modal-body{min-height:0;overflow-y:auto}
@@ -3577,8 +4238,8 @@ window.__ModuleLoader__.load({
 .mmp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 
 @media (hover:hover){
-  .mmp-list-item:hover,.mmp-tray-jump:hover,.mmp-tool-grip:hover,.mmp-toc-btn:hover,.mmp-toc-mini:hover,.mmp-search-clr:hover{background:var(--dsw-alias-interactive-bg-hover)}
-  .mmp-toc-btn:hover,.mmp-search-clr:hover{color:var(--dsw-alias-label-primary)}
+  .mmp-list-item:hover,.mmp-tray-jump:hover,.mmp-tool-grip:hover,.mmp-toc-btn:hover,.mmp-toc-mini:hover,.mmp-search-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover{background:var(--dsw-alias-interactive-bg-hover)}
+  .mmp-toc-btn:hover,.mmp-search-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover{color:var(--dsw-alias-label-primary)}
   .mmp-pin-badge:hover{transform:scale(1.12)}
   .mmp-width-rail:hover::after,.mmp-side-resizer:hover::after{background:var(--dsw-alias-border-l2)}
 }
@@ -3590,16 +4251,20 @@ window.__ModuleLoader__.load({
   .mmp-mobile-back{display:inline-flex}
   .mmp-hide-sm,.mmp-side-resizer{display:none}
   .mmp-width-rail{display:none}
+  .mmp-sess-strip{padding:6px 10px}
+  .mmp-sess-tab{max-width:190px;padding:0 8px}
+  .mmp-sess-tab-title{max-width:140px}
   .mmp-doc-scroll{padding:14px 10px 40px}
   .mmp-doc-scroll.has-float-bar{padding-top:58px}
   .mmp-paper{padding:8px 10px 56px}
+  .mmp-assets-grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
   .mmp-reply-bar{padding:8px 12px}
 }
 @media (pointer:coarse){
   .mmp-width-rail,.mmp-side-resizer{display:none}
 }
 @media (max-width:768px),(pointer:coarse){
-  .mmp-textarea,.mmp-search-in{font-size:16px}
+  .mmp-textarea,.mmp-search-in,.mmp-create-input{font-size:16px}
 }
 ` },
     },

@@ -29,6 +29,7 @@ export const DEFAULT_GENERATE_PROMPT = [
   '4. `## 现在如何` (What Changed): Describe the new user experience clearly. Use a compact before/after table when 3+ behaviors changed.',
   '5. `## 方案与取舍` (Key Trade-offs): Explain why this approach won over alternatives in user/product terms.',
   '6. Visuals ONLY when clearer than prose:',
+  '   - Local screenshots, UI diffs, or generated images produced in this session: embed them directly with Markdown `![简短说明](path)` (and/or keep them in `attachments`) so the user can view them inline and annotate directly on top of them.',
   '   - ```mermaid (`flowchart LR` or `flowchart TD`, <= 5 concise nodes, short labels <= 12 chars) for high-level user/system flow.',
   '   - ```chart with JSON `{ "type": "hbar"|"bar"|"line"|"donut", "title": "...", "unit": "ms", "items": [{"label": "...", "value": 18}] }` only for real measured numbers meaningful to the user.',
   '   - ```svg only when a custom diagram is clearly better.',
@@ -189,7 +190,117 @@ export function parseGeneratedMemorial(rawText) {
   }
 }
 
-export async function generateMemorialFromSession(ctx, { sessionId, existingMemorial, settings, override, signal }) {
+function normalizeModelToken(value) {
+  return String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '')
+}
+
+function registeredNativeGroups(ctx, catalog) {
+  const groups = Array.isArray(catalog?.groups) ? catalog.groups : []
+  const llm = ctx?.get?.('llm')
+  const registered = typeof llm?.listProviders === 'function'
+    ? new Set(llm.listProviders().map(p => p?.id).filter(Boolean))
+    : null
+  return groups.filter(g => (
+    typeof g?.id === 'string'
+    && !g.id.startsWith('acp-')
+    && Array.isArray(g.models)
+    && g.models.length > 0
+    && (!registered || registered.size === 0 || registered.has(g.id))
+  ))
+}
+
+function matchNativeRoute(nativeGroups, candidate) {
+  if (!candidate?.model) return null
+  const rawId = candidate.model.trim()
+  const leafId = rawId.includes('/') ? rawId.split('/').pop().trim() : rawId
+  const norm = normalizeModelToken(leafId)
+
+  const pickEffort = model => (
+    candidate.reasoningEffort && model?.reasoning?.efforts?.some(e => e.id === candidate.reasoningEffort)
+      ? candidate.reasoningEffort
+      : undefined
+  )
+
+  for (const g of nativeGroups) {
+    const exact = g.models.find(m => m?.id === rawId || m?.id === leafId)
+    if (exact) {
+      const effort = pickEffort(exact)
+      return { provider: g.id, model: exact.id, ...(effort ? { reasoningEffort: effort } : {}) }
+    }
+  }
+  if (!norm) return null
+  for (const g of nativeGroups) {
+    const fuzzy = g.models.find(m => {
+      const mid = normalizeModelToken(m?.id)
+      const mname = normalizeModelToken(m?.name)
+      return mid === norm || mname === norm
+        || (norm.length >= 4 && (mid.includes(norm) || mname.includes(norm)))
+    })
+    if (fuzzy) {
+      const effort = pickEffort(fuzzy)
+      return { provider: g.id, model: fuzzy.id, ...(effort ? { reasoningEffort: effort } : {}) }
+    }
+  }
+  return null
+}
+
+function scoreFallbackModel(model) {
+  const id = String(model?.id ?? '').toLowerCase()
+  const name = String(model?.name ?? '').toLowerCase()
+  const text = `${id} ${name}`
+  if (/opus|gpt-6|gpt-5|sonnet|pro\b|sol\b|astra\b/.test(text) && !/flash|mini|lite|haiku/.test(text)) return 3
+  if (!/flash|mini|lite|haiku/.test(text)) return 2
+  return 1
+}
+
+export function resolveBackgroundRoute(ctx, catalog, { sessionRoute = null, settings = null, override = null } = {}) {
+  const reqProvider = typeof override?.provider === 'string' ? override.provider.trim() : ''
+  const reqModel = typeof override?.model === 'string' ? override.model.trim() : ''
+  const reqEffort = typeof override?.reasoningEffort === 'string' ? override.reasoningEffort.trim() : ''
+  if (reqProvider && reqModel && !reqProvider.startsWith('acp-')) {
+    return { provider: reqProvider, model: reqModel, ...(reqEffort ? { reasoningEffort: reqEffort } : {}) }
+  }
+  if (settings?.provider && settings?.model && !settings.provider.startsWith('acp-')) {
+    return {
+      provider: settings.provider,
+      model: settings.model,
+      ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+    }
+  }
+  if (sessionRoute && !sessionRoute.provider.startsWith('acp-')) {
+    return sessionRoute
+  }
+
+  const nativeGroups = registeredNativeGroups(ctx, catalog)
+  if (sessionRoute && sessionRoute.provider.startsWith('acp-')) {
+    const matched = matchNativeRoute(nativeGroups, sessionRoute)
+    if (matched) return matched
+  }
+
+  try {
+    const defSel = cleanRoute(ctx?.get?.('agentDefaultModel')?.currentSelection?.())
+    if (defSel && !defSel.provider.startsWith('acp-')) {
+      const exists = nativeGroups.some(g => g.id === defSel.provider && g.models.some(m => m?.id === defSel.model))
+      if (exists) return defSel
+    }
+  } catch {}
+
+  let best = null
+  let bestScore = -1
+  for (const g of nativeGroups) {
+    for (const m of g.models) {
+      if (!m?.id) continue
+      const score = scoreFallbackModel(m)
+      if (score > bestScore) {
+        bestScore = score
+        best = { provider: g.id, model: m.id }
+      }
+    }
+  }
+  return best
+}
+
+export async function generateMemorialFromSession(ctx, { sessionId, existingMemorial, siblingTitles = [], settings, override, signal }) {
   const llm = ctx.get?.('llm')
   if (!llm || typeof llm.stream !== 'function' || typeof llm.resolveCallConfig !== 'function') {
     throw new Error('DSH LLM service is unavailable in this host profile')
@@ -209,64 +320,16 @@ export async function generateMemorialFromSession(ctx, { sessionId, existingMemo
     throw new Error('Session has no conversation text or artifacts to summarize')
   }
 
-  const reqProvider = typeof override?.provider === 'string' ? override.provider.trim() : ''
-  const reqModel = typeof override?.model === 'string' ? override.model.trim() : ''
-  const reqEffort = typeof override?.reasoningEffort === 'string' ? override.reasoningEffort.trim() : ''
-
   const customPrompt = (typeof override?.customPrompt === 'string' && override.customPrompt.trim())
     ? override.customPrompt.trim()
     : (settings?.customPrompt?.trim() || '')
+  const focusNote = typeof override?.focus === 'string' ? override.focus.trim().slice(0, 600) : ''
   const instructions = customPrompt || DEFAULT_GENERATE_PROMPT
 
   const catalog = await ctx.sessionController.modelCatalog?.().catch(() => ({ groups: [] }))
-
-  let route = null
-  if (reqProvider && reqModel && !reqProvider.startsWith('acp-')) {
-    route = { provider: reqProvider, model: reqModel, ...(reqEffort ? { reasoningEffort: reqEffort } : {}) }
-  } else if (settings?.provider && settings?.model && !settings.provider.startsWith('acp-')) {
-    route = {
-      provider: settings.provider,
-      model: settings.model,
-      ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
-    }
-  } else if (sessionRoute && !sessionRoute.provider.startsWith('acp-')) {
-    route = sessionRoute
-  } else if (sessionRoute && sessionRoute.provider.startsWith('acp-')) {
-    const nativeMatch = catalog?.groups?.find(g => typeof g?.id === 'string' && !g.id.startsWith('acp-') && g.models?.some(m => m?.id === sessionRoute.model))
-    if (nativeMatch) {
-      const matchedModel = nativeMatch.models.find(m => m?.id === sessionRoute.model)
-      const validEffort = sessionRoute.reasoningEffort && matchedModel?.reasoning?.efforts?.some(e => e.id === sessionRoute.reasoningEffort)
-        ? sessionRoute.reasoningEffort
-        : undefined
-      route = { provider: nativeMatch.id, model: sessionRoute.model, ...(validEffort ? { reasoningEffort: validEffort } : {}) }
-    } else {
-      const actionVerb = existingMemorial ? `update Memorial "${existingMemorial.title}" (current v${existingMemorial.currentVersion})` : 'create a new Memorial for this session'
-      const agentPrompt = [
-        `<memorial-generate action="${existingMemorial ? 'update' : 'create'}">`,
-        `Please ${actionVerb} using your current session context and publish it via memorial_submit (or via dsh_mcp server="memorial" tool="memorial_submit").`,
-        'Do not edit workspace files or run mutating commands; only summarize and submit the Markdown memorial.',
-        '',
-        instructions,
-        '</memorial-generate>',
-      ].join('\n')
-      return {
-        mode: 'session-agent',
-        prompt: agentPrompt,
-        collected,
-        route: sessionRoute,
-        routeLabel: resolveRouteLabel(catalog, sessionRoute),
-      }
-    }
-  }
-
+  const route = resolveBackgroundRoute(ctx, catalog, { sessionRoute, settings, override })
   if (!route) {
-    const firstGroup = catalog?.groups?.find(g => typeof g?.id === 'string' && !g.id.startsWith('acp-') && Array.isArray(g.models) && g.models.length > 0)
-    if (firstGroup) {
-      route = { provider: firstGroup.id, model: firstGroup.models[0].id }
-    }
-  }
-  if (!route) {
-    throw new Error('No model route available; configure a Memorial generator model in settings')
+    throw new Error('No background LLM model available; configure a standard LLM provider or pick one in Settings -> Memorials')
   }
 
   if (typeof llm.listProviders === 'function' && !llm.listProviders().some(p => p.id === route.provider)) {
@@ -276,14 +339,21 @@ export async function generateMemorialFromSession(ctx, { sessionId, existingMemo
   const resolvedRoute = await llm.resolveCallConfig(route, signal)
 
   const prevRev = existingMemorial ? latestRevisionOf(existingMemorial) : null
+  const cleanSiblings = Array.isArray(siblingTitles)
+    ? siblingTitles.map(s => String(s ?? '').trim()).filter(Boolean)
+    : []
   const artifactLines = collected.attachments.map(a => `- [${a.kind}] ${a.label}${a.path ? ` (${a.path})` : ''}${a.description ? `: ${a.description}` : ''}`)
   const promptParts = [
     instructions,
     '',
     `Session title: ${collected.sessionTitle || sessionId}`,
     ...(collected.cwd ? [`Workspace: ${collected.cwd}`] : []),
+    ...(focusNote ? ['', `Requested topic / focus for this brief: ${focusNote}`] : []),
     ...(artifactLines.length > 0 ? ['', 'Existing session artifacts:', ...artifactLines] : []),
     ...(prevRev?.summary?.conclusion ? ['', `Previous memorial v${prevRev.version} summary: ${prevRev.summary.conclusion}`] : []),
+    ...(!existingMemorial && cleanSiblings.length > 0
+      ? ['', `Existing memorials already in this session (give this new brief a distinct, specific title): ${cleanSiblings.join('; ')}`]
+      : []),
     '',
     'Session transcript (most recent turns):',
     transcript || '(No text messages)',

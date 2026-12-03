@@ -15,6 +15,7 @@ window.__ModuleLoader__.load({
     const OP_URL = '/memorial/op'
     const COLLECT_URL = '/memorial/collect'
     const ARTIFACT_URL = '/memorial/artifact'
+    const UPLOAD_URL = '/memorial/upload'
     const DISPATCH_URL = '/memorial/dispatch'
     const SETTINGS_URL = '/memorial/settings'
     const GENERATE_URL = '/memorial/generate'
@@ -140,6 +141,7 @@ window.__ModuleLoader__.load({
         state: { version: 1, rev: 0, memorials: [] },
         runtime: {},
         selectedMemorialId: null,
+        selectedBySession: {},
         focusTarget: null,
         generating: {},
       }
@@ -166,9 +168,18 @@ window.__ModuleLoader__.load({
         if (!json || typeof json !== 'object') return
         const nextState = !json.unchanged && json.state ? json.state : snap.state
         const memorials = nextState?.memorials ?? []
-        const keepSelected = snap.selectedMemorialId && memorials.some(m => m.id === snap.selectedMemorialId)
+        const idSet = new Set(memorials.map(m => m.id))
+        const keepSelected = snap.selectedMemorialId && idSet.has(snap.selectedMemorialId)
           ? snap.selectedMemorialId
           : (memorials[0]?.id ?? null)
+        const prevBySession = snap.selectedBySession ?? {}
+        let nextBySession = prevBySession
+        for (const [sid, mid] of Object.entries(prevBySession)) {
+          if (!idSet.has(mid)) {
+            if (nextBySession === prevBySession) nextBySession = { ...prevBySession }
+            delete nextBySession[sid]
+          }
+        }
         emit({
           ...snap,
           loaded: true,
@@ -178,6 +189,7 @@ window.__ModuleLoader__.load({
           state: nextState,
           runtime: json.runtime && typeof json.runtime === 'object' ? json.runtime : snap.runtime,
           selectedMemorialId: keepSelected,
+          selectedBySession: nextBySession,
         })
       }
 
@@ -247,15 +259,20 @@ window.__ModuleLoader__.load({
         return json
       }
 
-      async function collect(sessionId) {
+      async function collect(sessionId, options = {}) {
+        const body = {
+          sessionId,
+          ...(options?.memorialId ? { memorialId: options.memorialId } : {}),
+          ...(options?.createNew === true ? { createNew: true } : {}),
+        }
         const json = await requestJson(COLLECT_URL, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sessionId }),
+          body: JSON.stringify(body),
         })
         reqSeq += 1
         applyJson(json)
-        if (json?.memorial?.id) selectMemorial(json.memorial.id)
+        if (json?.memorial?.id) selectSessionMemorial(sessionId, json.memorial.id)
         broadcast(snap.rev)
         return json
       }
@@ -265,6 +282,18 @@ window.__ModuleLoader__.load({
         if (Number.isInteger(version) && version > 0) params.set('version', String(version))
         const json = await requestJson(`${ARTIFACT_URL}?${params.toString()}`, { cache: 'no-store' })
         return json.artifact
+      }
+
+      async function uploadAsset(payload) {
+        const json = await requestJson(UPLOAD_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload ?? {}),
+        })
+        reqSeq += 1
+        applyJson(json)
+        broadcast(snap.rev)
+        return json
       }
 
       async function dispatch(payload) {
@@ -310,23 +339,29 @@ window.__ModuleLoader__.load({
         emit({ ...snap, generating: next })
       }
 
-      function cancelGenerate(sessionId) {
-        const ctrl = genControllers.get(sessionId)
+      function cancelGenerate(key) {
+        const raw = String(key || '')
+        if (!raw) return
+        const resolved = genControllers.has(raw) || raw in (snap.generating ?? {})
+          ? raw
+          : (genControllers.has(`new:${raw}`) || `new:${raw}` in (snap.generating ?? {}) ? `new:${raw}` : raw)
+        const ctrl = genControllers.get(resolved)
         if (ctrl) {
           ctrl.abort()
-          genControllers.delete(sessionId)
+          genControllers.delete(resolved)
         }
-        setGenerating(sessionId, null)
+        setGenerating(resolved, null)
       }
 
       async function generate(payload) {
         const sid = String(payload?.sessionId || '')
         if (!sid) throw new Error('sessionId is required')
-        const prevCtrl = genControllers.get(sid)
+        const genKey = payload?.memorialId && !payload?.createNew ? String(payload.memorialId) : `new:${sid}`
+        const prevCtrl = genControllers.get(genKey)
         if (prevCtrl) prevCtrl.abort()
         const ctrl = typeof AbortController === 'function' ? new AbortController() : null
-        if (ctrl) genControllers.set(sid, ctrl)
-        setGenerating(sid, { startedAt: Date.now(), error: null })
+        if (ctrl) genControllers.set(genKey, ctrl)
+        setGenerating(genKey, { startedAt: Date.now(), error: null })
         try {
           const json = await requestJson(GENERATE_URL, {
             method: 'POST',
@@ -336,16 +371,16 @@ window.__ModuleLoader__.load({
           })
           reqSeq += 1
           applyJson(json)
-          if (json?.memorial?.id) selectMemorial(json.memorial.id)
+          if (json?.memorial?.id) selectSessionMemorial(sid, json.memorial.id)
           broadcast(snap.rev)
-          setGenerating(sid, null)
+          setGenerating(genKey, null)
           return json
         } catch (err) {
           const aborted = err?.name === 'AbortError'
-          setGenerating(sid, aborted ? null : { startedAt: 0, error: errMsg(err) })
+          setGenerating(genKey, aborted ? null : { startedAt: 0, error: errMsg(err) })
           throw err
         } finally {
-          if (ctrl && genControllers.get(sid) === ctrl) genControllers.delete(sid)
+          if (ctrl && genControllers.get(genKey) === ctrl) genControllers.delete(genKey)
         }
       }
 
@@ -354,11 +389,39 @@ window.__ModuleLoader__.load({
         if (snap.selectedMemorialId !== nextId) emit({ ...snap, selectedMemorialId: nextId })
       }
 
-      function setFocusTarget(target) {
-        focusSeq += 1
+      function selectSessionMemorial(sessionId, memorialId) {
+        const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+        const mid = memorialId || null
+        if (!sid) {
+          if (mid) selectMemorial(mid)
+          return
+        }
+        const prevMid = snap.selectedBySession?.[sid] ?? null
+        if (prevMid === mid && (!mid || snap.selectedMemorialId === mid)) return
+        const nextBySession = { ...snap.selectedBySession }
+        if (mid) nextBySession[sid] = mid
+        else delete nextBySession[sid]
         emit({
           ...snap,
-          ...(target?.memorialId ? { selectedMemorialId: target.memorialId } : {}),
+          ...(mid ? { selectedMemorialId: mid } : {}),
+          selectedBySession: nextBySession,
+        })
+      }
+
+      function setFocusTarget(target) {
+        focusSeq += 1
+        const mid = target?.memorialId || null
+        const existing = mid ? (snap.state?.memorials ?? []).find(m => m.id === mid) : null
+        const targetSid = (typeof target?.sessionId === 'string' && target.sessionId.trim())
+          ? target.sessionId.trim()
+          : (existing?.sessionId || '')
+        const nextBySession = mid && targetSid
+          ? { ...snap.selectedBySession, [targetSid]: mid }
+          : snap.selectedBySession
+        emit({
+          ...snap,
+          ...(mid ? { selectedMemorialId: mid } : {}),
+          selectedBySession: nextBySession,
           focusTarget: target ? { ...target, seq: focusSeq } : null,
         })
       }
@@ -442,9 +505,9 @@ window.__ModuleLoader__.load({
       }
 
       function jumpToMemorial({ memorialId, version, focusIds = [], sessionId = '', convActions = null, viewLabel = '' }) {
-        setFocusTarget({ memorialId, version, focusIds })
         const existing = (snap.state?.memorials ?? []).find(m => m.id === memorialId)
         const targetSid = sessionId || existing?.sessionId || ''
+        setFocusTarget({ memorialId, version, focusIds, ...(targetSid ? { sessionId: targetSid } : {}) })
         if (targetSid) {
           try {
             const uiWorkspace = ctx.get?.('uiWorkspace')
@@ -499,12 +562,14 @@ window.__ModuleLoader__.load({
         operate,
         collect,
         readArtifact,
+        uploadAsset,
         dispatch,
         getSettings,
         saveSettings,
         generate,
         cancelGenerate,
         selectMemorial,
+        selectSessionMemorial,
         setFocusTarget,
         registerViewBridge,
         bindSessionViewActions,
@@ -781,7 +846,11 @@ window.__ModuleLoader__.load({
               kind: 'action',
               run: session => {
                 const sid = session?.sessionId ?? ''
-                const hit = sid ? store.getSnapshot().state?.memorials?.find(m => m.sessionId === sid) : null
+                const cur = store.getSnapshot()
+                const list = cur.state?.memorials ?? []
+                const preferredId = sid ? cur.selectedBySession?.[sid] : null
+                const hit = (preferredId ? list.find(m => m.id === preferredId) : null)
+                  ?? (sid ? list.find(m => m.sessionId === sid) : null)
                 store.openPanel(hit?.id ?? null)
               },
             },

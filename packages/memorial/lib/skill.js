@@ -29,6 +29,7 @@ When pstack skills are installed in the workspace, apply them in this exact sequ
 3. **\`## 现在如何\` (What Changed)**: describe the new user experience clearly (a short before/after table works best when 3+ behaviors changed).
 4. **\`## 方案与取舍\` (Key Trade-offs)**: explain why this direction won over alternatives in user/product terms.
 5. **Inline visuals only when clearer than prose**:
+   - Local screenshots, UI diffs, or generated images: embed directly with Markdown \`![简短说明](path)\` (and/or include them in \`attachments\`) so the user can view them inline, zoom in, and annotate right on top of them.
    - \`\`\`mermaid\`\`\` (\`flowchart LR\` / \`flowchart TD\`, <= 5 concise nodes, short labels <= 12 chars) for high-level flow.
    - \`\`\`chart\`\`\` with JSON \`{ "type": "hbar"|"bar"|"line"|"donut", "title": "...", "unit": "ms", "items": [{"label": "...", "value": 18}] }\` only for real measured numbers meaningful to the user.
    - \`\`\`svg\`\`\` only when a custom schematic is genuinely clearer.
@@ -42,10 +43,17 @@ When pstack skills are installed in the workspace, apply them in this exact sequ
 - No em dashes (—, ——), no mid-sentence colons as connectors, no decorative emojis, no internal chat phrasing ("as discussed above", session IDs, raw tool dumps).
 - Keep chat brief: after calling \`memorial_submit\`, write a short chat reply with the conclusion and version instead of pasting the full document again.
 
+## Multiple Memorials per Session
+
+- One session can hold multiple distinct memorials (for separate deliverables, specs, investigations, or milestones).
+- Omit \`memorialId\` (or pass \`createNew: true\`) when presenting a new topic so existing memorials in this session stay intact.
+- Pass \`memorialId\` when publishing a new revision (\`v2\`, \`v3\`...) of an existing memorial or responding to \`<memorial-feedback memorialId="...">\`.
+- Call \`memorial_read\` with \`action: "current"\` to inspect all memorials already in the current session before deciding whether to create or update.
+
 ## Handling User Annotations
 
-When \`<memorial-feedback>\` arrives:
+When \`<memorial-feedback memorialId="...">\` arrives:
 - Respect \`mode\`: \`ask-only\` means explain only; do not edit files or run Git writes.
 - Respect each annotation's intent (\`fix\`, \`spec\`, \`evidence\`, \`question\`) and its anchored excerpt or drawn region.
-- After completing requested revisions, publish an updated revision via \`memorial_submit\` (or via \`dsh_mcp\` \`server: "memorial"\`, \`tool: "memorial_submit"\` in ACP sessions).
+- After completing requested revisions, publish an updated revision via \`memorial_submit\` (or via \`dsh_mcp\` \`server: "memorial"\`, \`tool: "memorial_submit"\` in ACP sessions) with the exact \`memorialId\` from the feedback tag.
 `
