@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
     const {
-      Button, Input, MarkdownText, Tooltip,
+      Button, Input, MarkdownText, Modal, Tooltip,
       IconCloseOutlineRegular, IconCodeOutlineRegular,
       IconPaperPlaneOutlineRegular, IconQuestionOutlineRegular,
       IconRightUpOutlineRegular, IconTrashOutlineRegular,
@@ -84,8 +84,14 @@ window.__ModuleLoader__.load({
       zoomOut: 'Zoom out',
       zoomIn: 'Zoom in',
       zoomReset: 'Reset zoom to 100%',
-      fitAll: 'Fit all (Shift+1)',
-      focusSel: 'Focus selection (Shift+2)',
+      fitAll: 'Show whole board', fitAllTip: 'Center all items and fit them on screen (Shift+1)',
+      focusSel: 'Focus selection', focusSelTip: 'Fit selected items on screen (Shift+2)',
+      controls: 'Board controls', guide: 'Controls guide', guideTip: 'Show board controls (?)', closeGuide: 'Close controls guide',
+      guideIntro: 'Click the board to use shortcuts. Shortcuts are off while you type.',
+      navigation: 'Navigation', editing: 'Editing',
+      panZoom: 'Hold Space and drag to pan. Pinch or use Ctrl/⌘ + scroll to zoom.',
+      resetHint: 'Click the zoom percentage to return to 100%.',
+      selectAll: 'Select all (Cmd/Ctrl+A)', clearSelection: 'Clear selection (Esc)',
       emptyTitle: 'Free Infinite Canvas',
       emptyDesc: 'Drop or paste multiple images side by side, draw lines and arrows that follow cards, drop sticky notes or Markdown cards, then select any area and send it to the Agent.',
       emptyAddImages: 'Add Images',
@@ -154,8 +160,14 @@ window.__ModuleLoader__.load({
       zoomOut: '缩小',
       zoomIn: '放大',
       zoomReset: '重置 100%',
-      fitAll: '适配全部 (Shift+1)',
-      focusSel: '聚焦选中 (Shift+2)',
+      fitAll: '回到全图', fitAllTip: '居中显示画布上的全部内容（Shift+1）',
+      focusSel: '聚焦选中', focusSelTip: '居中放大选中的内容（Shift+2）',
+      controls: '画布视图控制', guide: '操作提示', guideTip: '查看画布操作提示（?）', closeGuide: '关闭操作提示',
+      guideIntro: '先点画布再用快捷键。输入文字时不会触发画布快捷键。',
+      navigation: '移动与缩放', editing: '编辑',
+      panZoom: '按住空格拖动可平移；双指捏合，或按住 Ctrl / ⌘ 滚动可缩放。',
+      resetHint: '点缩放百分比可恢复 100%。',
+      selectAll: '全选（Cmd/Ctrl+A）', clearSelection: '取消选择（Esc）',
       emptyTitle: '自由无限画布',
       emptyDesc: '直接拖入或粘贴多张图片并排对比，自由画线、拉吸附箭头、贴便签或 Markdown 卡片，框选任意区域即可一键截图发给 Agent 协同修改。',
       emptyAddImages: '插入图片',
@@ -1256,6 +1268,7 @@ window.__ModuleLoader__.load({
         const [promptText, setPromptText] = React.useState('')
         const [sending, setSending] = React.useState(false)
         const [lightbox, setLightbox] = React.useState(null)
+        const [guideOpen, setGuideOpen] = React.useState(false)
 
         const stageRef = React.useRef(null)
         const fileInputRef = React.useRef(null)
@@ -1552,7 +1565,7 @@ window.__ModuleLoader__.load({
             })
           }
           const onWheel = e => {
-            if (e.defaultPrevented || e.target.closest?.('.mmb-inspector, .mmb-dock, .mmb-ai-bar, .mmb-zoom-hud, .mmb-lb')) return
+            if (e.defaultPrevented || e.target.closest?.('.mmb-inspector, .mmb-dock, .mmb-ai-bar, .mmb-lb')) return
             const zoom = e.ctrlKey || e.metaKey
             if (!zoom) {
               for (let scroll = e.target.closest?.('.mmb-md-body *, .mmb-md-body, .mmb-sticky-body, textarea'); scroll; scroll = scroll.parentElement) {
@@ -1595,7 +1608,7 @@ window.__ModuleLoader__.load({
             if (!touches.size) clear()
           }
           const down = e => {
-            if (e.pointerType !== 'touch' || e.target.closest?.('input, textarea, button, a, .mmb-inspector, .mmb-dock, .mmb-ai-bar, .mmb-zoom-hud, .mmb-lb')) return
+            if (e.pointerType !== 'touch' || e.target.closest?.('input, textarea, button, a, .mmb-inspector, .mmb-dock, .mmb-ai-bar, .mmb-lb')) return
             if (!touches.size) {
               window.addEventListener('pointermove', move)
               window.addEventListener('pointerup', end)
@@ -1645,13 +1658,14 @@ window.__ModuleLoader__.load({
             if (mod && k === 'a') { e.preventDefault(); setSelectedIds(new Set(nodesRef.current.map(n => n.id))); return }
             if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return }
             if (e.key === 'Escape') { setSelectedIds(new Set()); finishEditing(); setTool('select'); return }
-            if (e.shiftKey && e.key === '!') { e.preventDefault(); fitNodes(); return }
-            if (e.shiftKey && e.key === '@') {
-              e.preventDefault()
-              fitNodes(nodesRef.current.filter(n => selectedIds.has(n.id)))
-              return
-            }
             if (!mod && !e.altKey) {
+              if (e.key === '?') { e.preventDefault(); setGuideOpen(true); return }
+              if (e.shiftKey && (e.code === 'Digit1' || e.key === '!')) { e.preventDefault(); fitNodes(); return }
+              if (e.shiftKey && (e.code === 'Digit2' || e.key === '@')) {
+                e.preventDefault()
+                if (selectedIds.size) fitNodes(nodesRef.current.filter(n => selectedIds.has(n.id)))
+                return
+              }
               const map = { v: 'select', h: 'hand', p: 'freehand', a: 'arrow', l: 'line', r: 'rect', o: 'ellipse', s: 'sticky', t: 'text', m: 'markdown', f: 'frame' }
               if (map[k]) { setTool(map[k]); finishEditing() }
               else if (k === 'i') fileInputRef.current?.click()
@@ -2301,10 +2315,19 @@ window.__ModuleLoader__.load({
           { id: 'frame', label: t('toolFrame') },
         ]
 
-        return h('div', {
+        const guideList = labels => h('ul', { className: 'mmb-guide-list' }, labels.map(label => h('li', { key: label }, label)))
+        const viewBar = h('div', { className: 'mmb-viewbar', role: 'group', 'aria-label': t('controls') },
+          wrapTip(t('fitAllTip'), h(Button, { size: 'sm', variant: 'outline', icon: h(IconBoard, { kind: 'fit', size: 14 }), 'aria-keyshortcuts': 'Shift+1', onClick: () => fitNodes() }, t('fitAll')), 'bottom'),
+          h('div', { className: 'mmb-scale' },
+            wrapTip(t('zoomOut'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('zoomOut'), onClick: () => zoomBy(0.8) }, '−'), 'bottom'),
+            wrapTip(t('zoomReset'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('zoomReset'), onClick: () => zoomBy(1 / viewportRef.current.zoom) }, Math.round(viewport.zoom * 100) + '%'), 'bottom'),
+            wrapTip(t('zoomIn'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('zoomIn'), onClick: () => zoomBy(1.25) }, '+'), 'bottom')),
+          wrapTip(t('guideTip'), h(Button, { size: 'sm', variant: 'ghost', className: 'mmb-guide-trigger', 'aria-haspopup': 'dialog', 'aria-keyshortcuts': '?', onClick: () => setGuideOpen(true) }, t('guide')), 'bottom'))
+
+        const stage = h('div', {
           ref: stageRef, role: 'region', tabIndex: 0, 'aria-label': t('emptyTitle'),
           onPointerDownCapture: e => {
-            if (!e.target.closest?.('input, textarea, button, a, [contenteditable=true], .mmb-dock, .mmb-inspector, .mmb-ai-bar, .mmb-zoom-hud, .mmb-lb')) {
+            if (!e.target.closest?.('input, textarea, button, a, [contenteditable=true], .mmb-dock, .mmb-inspector, .mmb-ai-bar, .mmb-lb')) {
               e.currentTarget.focus({ preventScroll: true })
             }
           },
@@ -2343,6 +2366,7 @@ window.__ModuleLoader__.load({
           onPointerDown: e => e.stopPropagation(),
           onClick: e => e.stopPropagation(),
         },
+        wrapTip(t('focusSelTip'), h(Button, { size: 'sm', variant: 'ghost', 'aria-keyshortcuts': 'Shift+2', onClick: () => fitNodes(selectedNodes) }, t('focusSel')), 'bottom'),
         h('div', { className: 'mmb-insp-group' },
           COLORS.map(c => h('button', {
             key: c,
@@ -2499,12 +2523,6 @@ window.__ModuleLoader__.load({
             h(Button, { size: 'sm', variant: 'outline', icon: h(IconBoard, { kind: 'sticky', size: 14 }), onClick: () => addQuickCard('sticky', viewportCenterWorld()) }, t('emptyAddSticky')),
             h(Button, { size: 'sm', variant: 'outline', icon: h(IconBoard, { kind: 'markdown', size: 14 }), onClick: () => addQuickCard('markdown', viewportCenterWorld()) }, t('emptyAddMd')))) : null,
 
-        h('div', { className: 'mmb-zoom-hud', onPointerDown: e => e.stopPropagation(), onClick: e => e.stopPropagation() },
-          wrapTip(t('zoomOut'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('zoomOut'), onClick: () => zoomBy(0.8) }, '-')),
-          wrapTip(t('zoomReset'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('zoomReset'), onClick: () => setViewport(prev => ({ ...prev, zoom: 1 })) }, `${Math.round(viewport.zoom * 100)}%`)),
-          wrapTip(t('zoomIn'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('zoomIn'), onClick: () => zoomBy(1.25) }, '+')),
-          wrapTip(t('fitAll'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('fitAll'), icon: h(IconBoard, { kind: 'fit', size: 13 }), onClick: () => fitNodes() }))),
-
         h('div', { className: 'mmb-dock', role: 'toolbar', 'aria-label': t('boardTools'), onPointerDown: e => e.stopPropagation(), onClick: e => e.stopPropagation() },
           tools.map(item => wrapTip(item.label, h(Button, {
             key: item.id,
@@ -2561,6 +2579,16 @@ window.__ModuleLoader__.load({
         lightbox && !ImageLightbox ? h('div', { className: 'mmb-lb', onClick: () => setLightbox(null) },
           h('button', { type: 'button', className: 'mmb-lb-close', 'aria-label': t('closeImage'), onClick: () => setLightbox(null) }, h(IconCloseOutlineRegular, { size: 16 })),
           h('img', { src: lightbox.src, alt: lightbox.alt || '', className: 'mmb-lb-img' })) : null)
+
+        return h('div', { className: 'mmb-workspace' }, viewBar, stage,
+          guideOpen && h(Modal, { open: true, title: t('guide'), description: t('guideIntro'), closeLabel: t('closeGuide'), onClose: () => setGuideOpen(false) },
+            h('div', { className: 'mmb-guide' },
+              h('h3', null, t('navigation')),
+              guideList([t('fitAllTip'), t('focusSelTip'), t('resetHint'), t('panZoom')]),
+              h('h3', null, t('boardTools')),
+              guideList([...tools.map(item => item.label), t('toolImage')]),
+              h('h3', null, t('editing')),
+              guideList([t('undo'), t('redo'), t('duplicate'), t('selectAll'), t('clearSelection'), t('deleteSel') + ' (Delete / Backspace)']))))
       }
 
       return {
@@ -2578,7 +2606,7 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.board.css': {
         text: () => `
-.mmb-stage{position:relative;flex:1 1 auto;width:100%;height:100%;min-height:420px;overflow:hidden;background-color:var(--dsw-alias-bg-base);background-image:radial-gradient(circle,var(--dsw-alias-border-l2) 1px,transparent 1px);user-select:none;-webkit-user-select:none;touch-action:none}
+.mmb-stage{position:relative;flex:1 1 auto;width:100%;min-height:0;overflow:hidden;background-color:var(--dsw-alias-bg-base);background-image:radial-gradient(circle,var(--dsw-alias-border-l2) 1px,transparent 1px);user-select:none;-webkit-user-select:none;touch-action:none}
 .mmb-stage:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
 .mmb-stage.is-hand{cursor:grab}
 .mmb-stage.is-panning{cursor:grabbing !important}
@@ -2656,7 +2684,12 @@ window.__ModuleLoader__.load({
 .mmb-dock{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:50;display:inline-flex;align-items:center;gap:2px;padding:5px 7px;border:.5px solid var(--dsw-alias-border-l2);border-radius:14px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 94%,transparent);backdrop-filter:blur(12px);box-shadow:0 10px 30px rgba(0,0,0,.14);max-width:calc(100% - 24px);overflow-x:auto}
 .mmb-sep{width:1px;height:18px;margin:0 4px;background:var(--dsw-alias-border-l2);flex:none}
 
-.mmb-zoom-hud{position:absolute;left:14px;bottom:16px;z-index:48;display:inline-flex;align-items:center;gap:2px;padding:3px 5px;border:.5px solid var(--dsw-alias-border-l2);border-radius:11px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 92%,transparent);backdrop-filter:blur(10px);box-shadow:0 6px 18px rgba(0,0,0,.10)}
+.mmb-workspace{display:flex;flex-direction:column;min-width:0;min-height:0}
+.mmb-viewbar,.mmb-scale{display:flex;align-items:center;gap:2px}
+.mmb-viewbar{flex:none;flex-wrap:wrap;gap:4px;padding:4px 8px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
+.mmb-guide-trigger{margin-inline-start:auto}
+.mmb-guide h3{margin:12px 0 4px;font-size:14px;color:var(--dsw-alias-label-primary)}
+.mmb-guide-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:5px 16px;margin:0;padding:0;list-style:none;font-size:13px;color:var(--dsw-alias-label-secondary)}
 
 .mmb-ai-bar{position:absolute;right:14px;top:12px;z-index:48;display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 94%,transparent);backdrop-filter:blur(12px);box-shadow:0 8px 24px rgba(0,0,0,.12);max-width:min(460px,calc(100% - 28px))}
 .mmb-ai-scope{flex:none;font-size:11.5px;font-weight:600;color:var(--dsw-alias-label-secondary);white-space:nowrap}
@@ -2678,10 +2711,10 @@ window.__ModuleLoader__.load({
   .mmb-frame-send:hover{background:var(--dsw-alias-interactive-bg-hover)}
 }
 @media (pointer:coarse),(max-width:600px){
-  .mmb-inspector,.mmb-dock,.mmb-zoom-hud,.mmb-ai-bar{backdrop-filter:none;background:var(--dsw-alias-bg-layer-2)}
+  .mmb-inspector,.mmb-dock,.mmb-ai-bar{backdrop-filter:none;background:var(--dsw-alias-bg-layer-2)}
   .mmb-ai-bar{top:auto;bottom:68px;left:12px;right:12px;max-width:none}
-  .mmb-zoom-hud{top:8px;right:8px;bottom:auto;left:auto}
-  .mmb-status-pill{top:8px;left:8px;max-width:calc(100% - 156px);min-height:32px;gap:4px;flex-wrap:wrap}
+  .mmb-viewbar button{min-height:36px}
+  .mmb-status-pill{top:8px;left:8px;max-width:calc(100% - 16px);min-height:32px;gap:4px;flex-wrap:wrap}
   .mmb-status-pill .mmb-path-chip{display:none}
   .mmb-inspector{top:52px}
   .mmb-ai-input{min-width:0}
