@@ -38,7 +38,27 @@ window.__ModuleLoader__.load({
     const NS = 'sideChat'
     const BTW_PATH = '/side-chat/btw'
 
+    let mdLabelsCache = { key: '', value: null }
+    const markdownLabels = t => {
+      const key = `${t('mdCopyCode')}|${t('mdFootnotes')}`
+      if (mdLabelsCache.key !== key) {
+        mdLabelsCache = {
+          key,
+          value: {
+            code: {
+              copyLabel: t('mdCopyCode'),
+              copiedLabel: t('mdCopiedCode'),
+              toolbarLabels: { codeLabel: t('mdCodeLabel'), wrapLabel: t('mdWrap'), unwrapLabel: t('mdUnwrap') },
+            },
+            footnotes: t('mdFootnotes'),
+          },
+        }
+      }
+      return mdLabelsCache.value
+    }
+
     const EN = {
+      mdCopyCode: 'Copy code', mdCopiedCode: 'Copied', mdCodeLabel: 'Code', mdWrap: 'Wrap lines', mdUnwrap: 'Unwrap lines', mdFootnotes: 'Footnotes',
       title: 'Side Chat', newChat: 'New side chat', ask: 'Ask in Side Chat', main: 'Main conversation',
       question: 'What would you like to ask on the side?', send: 'Start', history: 'Side chats',
       intro: 'Uses the main chat’s preset and workspace. Replies stay here; file changes are shared.',
@@ -66,6 +86,7 @@ window.__ModuleLoader__.load({
       btwPromoteLead: 'Continue from this /btw discussion:',
     }
     const ZH = {
+      mdCopyCode: '复制代码', mdCopiedCode: '已复制', mdCodeLabel: '代码', mdWrap: '自动换行', mdUnwrap: '取消换行', mdFootnotes: '脚注',
       title: '侧聊', newChat: '新建侧聊', ask: '在侧聊中提问', main: '主聊',
       question: '想单独追问什么？', send: '开始', history: '已有侧聊',
       intro: '沿用主聊的 Agent 预设和工作区。回答留在侧聊，文件改动共享。',
@@ -194,11 +215,11 @@ window.__ModuleLoader__.load({
       return String(Math.round(n))
     }
 
-    function renderMarkdown(source, streaming = false) {
+    function renderMarkdown(source, streaming, t) {
       const text = String(source ?? '')
       const MarkdownText = prim.MarkdownText
       if (MarkdownText) {
-        return h('div', { className: 'sc-btw-md' }, h(MarkdownText, { text, streaming, variant: 'compact' }))
+        return h('div', { className: 'sc-btw-md' }, h(MarkdownText, { text, streaming, variant: 'compact', labels: markdownLabels(t) }))
       }
       return h('div', { className: 'sc-btw-md sc-btw-md-fallback' }, text)
     }
@@ -820,7 +841,7 @@ window.__ModuleLoader__.load({
                     turn.question),
                   h('div', { className: 'sc-btw-a' },
                     turn.reasoning && h(ReasoningBlock, { title: t('btwThinking'), text: turn.reasoning }),
-                    turn.reply && renderMarkdown(turn.reply, false),
+                    turn.reply && renderMarkdown(turn.reply, false, t),
                     turn.toolBlocked && h('div', { className: 'sc-btw-blocked' },
                       h('span', null, t('btwToolBlocked')),
                       actionBtn({ variant: 'outline', className: 'sc-btw-mini', onClick: promoteToSideChat }, t('btwPromote'))),
@@ -854,7 +875,7 @@ window.__ModuleLoader__.load({
                     hasReply: Boolean(state.streamText),
                   }),
                   state.streamText
-                    ? renderMarkdown(state.streamText, true)
+                    ? renderMarkdown(state.streamText, true, t)
                     : h('span', { className: 'sc-btw-empty' }, t('btwStreaming'))))),
             state.notice && h('div', { className: 'sc-notice', 'data-tone': 'info', role: 'status' }, h('span', null, state.notice)),
             state.error && h('div', { className: 'sc-btw-err', role: 'alert' }, state.error),

@@ -31,7 +31,27 @@ window.__ModuleLoader__.load({
       slate: { stroke: '#64748b', fill: 'rgba(100,116,139,.10)', stickyBg: '#f8fafc', stickyBorder: '#cbd5e1', stickyText: '#1e293b' },
     }
 
+    let mdLabelsCache = { key: '', value: null }
+    const markdownLabels = t => {
+      const key = `${t('mdCopyCode')}|${t('mdFootnotes')}`
+      if (mdLabelsCache.key !== key) {
+        mdLabelsCache = {
+          key,
+          value: {
+            code: {
+              copyLabel: t('mdCopyCode'),
+              copiedLabel: t('mdCopiedCode'),
+              toolbarLabels: { codeLabel: t('mdCodeLabel'), wrapLabel: t('mdWrap'), unwrapLabel: t('mdUnwrap') },
+            },
+            footnotes: t('mdFootnotes'),
+          },
+        }
+      }
+      return mdLabelsCache.value
+    }
+
     const EN = {
+      mdCopyCode: 'Copy code', mdCopiedCode: 'Copied', mdCodeLabel: 'Code', mdWrap: 'Wrap lines', mdUnwrap: 'Unwrap lines', mdFootnotes: 'Footnotes',
       toolSelect: 'Select & Box Select (V)',
       toolHand: 'Pan Canvas (H / Space)',
       toolFreehand: 'Freehand Pen (P)',
@@ -95,6 +115,7 @@ window.__ModuleLoader__.load({
     }
 
     const ZH = {
+      mdCopyCode: '复制代码', mdCopiedCode: '已复制', mdCodeLabel: '代码', mdWrap: '自动换行', mdUnwrap: '取消换行', mdFootnotes: '脚注',
       toolSelect: '选择与框选 (V)',
       toolHand: '拖动画布 (H / 空格)',
       toolFreehand: '自由画笔 (P)',
@@ -1937,7 +1958,7 @@ window.__ModuleLoader__.load({
                   })
                 : h('div', { className: 'mmb-md-body' },
                     MarkdownText
-                      ? h(MarkdownText, { text: n.text || '' })
+                      ? h(MarkdownText, { text: n.text || '', labels: markdownLabels(t) })
                       : h('pre', { className: 'mmb-md-pre' }, n.text || '')))
             }
 

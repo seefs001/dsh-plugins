@@ -56,7 +56,27 @@ window.__ModuleLoader__.load({
     const RUNTIME_RANK = { needs_attention: 3, running: 2, ready: 1, idle: 0 }
     const TRIAGE_RANK = { needs_attention: 3, ready: 2, running: 1, idle: 0 }
 
+    let mdLabelsCache = { key: '', value: null }
+    const markdownLabels = t => {
+      const key = `${t('mdCopyCode')}|${t('mdFootnotes')}`
+      if (mdLabelsCache.key !== key) {
+        mdLabelsCache = {
+          key,
+          value: {
+            code: {
+              copyLabel: t('mdCopyCode'),
+              copiedLabel: t('mdCopiedCode'),
+              toolbarLabels: { codeLabel: t('mdCodeLabel'), wrapLabel: t('mdWrap'), unwrapLabel: t('mdUnwrap') },
+            },
+            footnotes: t('mdFootnotes'),
+          },
+        }
+      }
+      return mdLabelsCache.value
+    }
+
     const EN = {
+      mdCopyCode: 'Copy code', mdCopiedCode: 'Copied', mdCodeLabel: 'Code', mdWrap: 'Wrap lines', mdUnwrap: 'Unwrap lines', mdFootnotes: 'Footnotes',
       boardTitle: 'Task Board',
       allProjects: 'All',
       newProject: 'New project',
@@ -308,6 +328,7 @@ window.__ModuleLoader__.load({
     }
 
     const ZH = {
+      mdCopyCode: '复制代码', mdCopiedCode: '已复制', mdCodeLabel: '代码', mdWrap: '自动换行', mdUnwrap: '取消换行', mdFootnotes: '脚注',
       boardTitle: '任务看板',
       allProjects: '全部',
       newProject: '新建项目',
@@ -2810,7 +2831,7 @@ window.__ModuleLoader__.load({
                   }, t('save')) : null))
                 : h('div', { className: 'tbp-md-box', onClick: () => setEditingDesc(true) },
                   desc
-                    ? (MarkdownText ? h(MarkdownText, { text: desc, variant: 'compact' }) : h('p', { className: 'tbp-note-body' }, desc))
+                    ? (MarkdownText ? h(MarkdownText, { text: desc, variant: 'compact', labels: markdownLabels(t) }) : h('p', { className: 'tbp-note-body' }, desc))
                     : h('span', { className: 'tbp-md-empty' }, t('descEmpty')))),
             h('div', { className: 'tbp-props' },
               h('div', { className: 'tbp-prop' },
@@ -3070,7 +3091,7 @@ window.__ModuleLoader__.load({
                         h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 6 } },
                           h(Button, { size: 'sm', variant: 'outline', onClick: () => { setEditNoteId(null); setEditNoteText('') } }, t('cancel')),
                           h(Button, { size: 'sm', variant: 'primary', disabled: busy || !editNoteText.trim(), onClick: () => void saveEditNote(note.id) }, t('save'))))
-                        : (MarkdownText ? h(MarkdownText, { text: note.body, variant: 'compact' }) : h('p', { className: 'tbp-note-body' }, note.body)))
+                        : (MarkdownText ? h(MarkdownText, { text: note.body, variant: 'compact', labels: markdownLabels(t) }) : h('p', { className: 'tbp-note-body' }, note.body)))
                   })),
               h('div', { className: 'tbp-note-composer' },
                 h('textarea', {

@@ -1946,6 +1946,12 @@ const validUiPrimitives = {
               message: 'DSH MarkdownText expects a "text" prop, not children.',
             })
           }
+          if (!findObjectProperty(propsArg, 'labels')) {
+            context.report({
+              node: propsArg,
+              message: 'DSH MarkdownText requires a "labels" prop ({ code: { copyLabel, copiedLabel, toolbarLabels }, footnotes }); omitting it crashes on fenced code blocks.',
+            })
+          }
         } else if (canonical === 'Checkbox') {
           const onChangeProp = findObjectProperty(propsArg, 'onChange')
           if (onChangeProp && /target\.checked\b/.test(context.sourceCode.getText(onChangeProp.value))) {
