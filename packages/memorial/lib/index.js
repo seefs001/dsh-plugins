@@ -1071,6 +1071,7 @@ export {
   extractMarkdownImagePaths,
   findMemorialsBySession,
   formatFeedbackBlock,
+  isAwaitingRevision,
   markAnnotationsSent,
   normalizeState,
   pendingDraftAnnotations,

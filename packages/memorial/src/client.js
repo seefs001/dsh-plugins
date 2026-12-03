@@ -121,11 +121,22 @@ window.__ModuleLoader__.load({
       })
     }
 
+    function isAwaitingRevision(item) {
+      return Boolean(
+        item
+        && item.reviewStatus !== 'done'
+        && item.lastDispatch
+        && item.lastDispatch.mode === 'revise'
+        && item.lastDispatch.observedVersion >= item.currentVersion,
+      )
+    }
+
     function countPendingBreakdown(snap) {
       const list = snap.state?.memorials ?? []
       let decision = 0
       let unread = 0
       for (const item of list) {
+        if (isAwaitingRevision(item)) continue
         if (item.reviewStatus === 'needs-decision') decision += 1
         else if (item.reviewStatus === 'unread') unread += 1
       }

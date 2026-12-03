@@ -546,6 +546,8 @@ function normalizeMemorial(raw) {
     : null
   const createdAt = typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : latestRev.capturedAt
   const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : latestRev.capturedAt
+  const pinned = Boolean(raw.pinned)
+  const sortOrder = typeof raw.sortOrder === 'number' && Number.isFinite(raw.sortOrder) ? Math.round(raw.sortOrder) : null
   return {
     id,
     sessionId,
@@ -553,6 +555,8 @@ function normalizeMemorial(raw) {
     workspacePath,
     title,
     reviewStatus,
+    pinned,
+    sortOrder,
     currentVersion,
     revisions,
     pickedOptions,
@@ -561,6 +565,16 @@ function normalizeMemorial(raw) {
     createdAt,
     updatedAt,
   }
+}
+
+export function isAwaitingRevision(memorial) {
+  return Boolean(
+    memorial
+    && memorial.reviewStatus !== 'done'
+    && memorial.lastDispatch
+    && memorial.lastDispatch.mode === 'revise'
+    && memorial.lastDispatch.observedVersion >= memorial.currentVersion,
+  )
 }
 
 export function hasDecisionContent(revision) {
@@ -615,6 +629,50 @@ export const DOMAIN_SPEC = {
   tables: {},
 }
 
+function compareMemorials(a, b) {
+  const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+  if (pinDiff !== 0) return pinDiff
+  const orderA = typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder) ? a.sortOrder : Number.MAX_SAFE_INTEGER
+  const orderB = typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder) ? b.sortOrder : Number.MAX_SAFE_INTEGER
+  if (orderA !== orderB) return orderA - orderB
+  return (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+}
+
+function topSortOrderFor(memorials, pinned) {
+  let min = Infinity
+  for (const m of memorials) {
+    if (Boolean(m.pinned) !== Boolean(pinned)) continue
+    if (typeof m.sortOrder === 'number' && Number.isFinite(m.sortOrder) && m.sortOrder < min) {
+      min = m.sortOrder
+    }
+  }
+  return Number.isFinite(min) ? min - 1 : null
+}
+
+function mergeBucketOrder(bucket, orderedBucketIds, movedId, crossedIntoBucket) {
+  const byId = new Map(bucket.map(m => [m.id, m]))
+  const seq = orderedBucketIds.map(id => byId.get(id)).filter(Boolean)
+  if (seq.length === 0) return bucket
+  const seqIds = new Set(seq.map(m => m.id))
+  const base = crossedIntoBucket && movedId ? bucket.filter(m => m.id !== movedId) : bucket
+  const out = []
+  let seqIdx = 0
+  let insertedMoved = !(crossedIntoBucket && movedId && seqIds.has(movedId))
+  for (const item of base) {
+    if (seqIds.has(item.id)) {
+      while (seqIdx < seq.length && seq[seqIdx].id === movedId && !insertedMoved) {
+        out.push(seq[seqIdx++])
+        insertedMoved = true
+      }
+      if (seqIdx < seq.length) out.push(seq[seqIdx++])
+    } else {
+      out.push(item)
+    }
+  }
+  while (seqIdx < seq.length) out.push(seq[seqIdx++])
+  return out
+}
+
 export function pruneState(state) {
   const settings = normalizeSettings(state.settings)
   const list = Array.isArray(state.memorials) ? state.memorials : []
@@ -624,7 +682,7 @@ export function pruneState(state) {
       revisions: m.revisions.slice(-MAX_REVISIONS),
       annotations: m.annotations.slice(-MAX_ANNOTATIONS),
     }))
-    .toSorted((a, b) => (b.updatedAt - a.updatedAt))
+    .toSorted(compareMemorials)
   if (ordered.length <= MAX_MEMORIALS) {
     return { version: 1, rev: state.rev ?? 0, settings, memorials: ordered }
   }
@@ -917,6 +975,8 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
           workspacePath,
           title,
           reviewStatus: nextReviewStatus,
+          pinned: false,
+          sortOrder: topSortOrderFor(state.memorials, false),
           currentVersion: nextVersion,
           revisions: [...existing.revisions, revision].slice(-MAX_REVISIONS),
           updatedAt: now,
@@ -928,6 +988,8 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
           workspacePath,
           title,
           reviewStatus: nextReviewStatus,
+          pinned: false,
+          sortOrder: topSortOrderFor(state.memorials, false),
           currentVersion: nextVersion,
           revisions: [revision],
           pickedOptions: {},
@@ -940,6 +1002,79 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
     const rest = state.memorials.filter(m => m.id !== memorial.id)
     const nextState = pruneState({ version: 1, rev: state.rev + 1, settings: state.settings, memorials: [memorial, ...rest] })
     return { state: nextState, result: { memorial, version: memorial.currentVersion, created: !existing } }
+  }
+
+  if (action === 'reorder_memorials') {
+    if (!Array.isArray(rawOp.orderedIds)) {
+      throw new OpError('orderedIds must be a non-empty array')
+    }
+    const orderedIds = [...new Set(rawOp.orderedIds.map(v => clampText(v, 120)).filter(Boolean))]
+    if (orderedIds.length === 0) {
+      throw new OpError('orderedIds must be a non-empty array')
+    }
+    const existingIds = new Set(state.memorials.map(m => m.id))
+    const validIds = orderedIds.filter(id => existingIds.has(id))
+    if (validIds.length === 0) {
+      return { state, result: { reordered: false } }
+    }
+    const movedId = clampText(rawOp.movedId, 120)
+    const hasPinOverride = typeof rawOp.pinned === 'boolean'
+    let movedWasPinned = null
+    let movedIsPinned = null
+    const working = state.memorials.map(m => {
+      if (movedId && m.id === movedId && hasPinOverride) {
+        movedWasPinned = Boolean(m.pinned)
+        movedIsPinned = rawOp.pinned
+        return { ...m, pinned: rawOp.pinned }
+      }
+      return m
+    })
+    const pinnedBucket = working.filter(m => m.pinned)
+    const unpinnedBucket = working.filter(m => !m.pinned)
+    const pinnedIdSet = new Set(pinnedBucket.map(m => m.id))
+    const orderedPinnedIds = validIds.filter(id => pinnedIdSet.has(id))
+    const orderedUnpinnedIds = validIds.filter(id => !pinnedIdSet.has(id))
+    const crossedToPinned = movedWasPinned === false && movedIsPinned === true
+    const crossedToUnpinned = movedWasPinned === true && movedIsPinned === false
+    const nextPinned = mergeBucketOrder(pinnedBucket, orderedPinnedIds, movedId, crossedToPinned)
+      .map((m, idx) => (orderedPinnedIds.length > 0 ? { ...m, sortOrder: idx } : m))
+    const nextUnpinned = mergeBucketOrder(unpinnedBucket, orderedUnpinnedIds, movedId, crossedToUnpinned)
+      .map((m, idx) => (orderedUnpinnedIds.length > 0 ? { ...m, sortOrder: idx } : m))
+    const nextState = pruneState({
+      version: 1,
+      rev: state.rev + 1,
+      settings: state.settings,
+      memorials: [...nextPinned, ...nextUnpinned],
+    })
+    return { state: nextState, result: { reordered: true } }
+  }
+
+  if (action === 'bulk_review_status') {
+    if (!REVIEW_STATUSES.includes(rawOp.reviewStatus)) {
+      throw new OpError(`reviewStatus must be one of ${REVIEW_STATUSES.join(', ')}`)
+    }
+    if (!Array.isArray(rawOp.memorialIds)) {
+      throw new OpError('memorialIds must be an array')
+    }
+    const idSet = new Set(rawOp.memorialIds.map(v => clampText(v, 120)).filter(Boolean))
+    let updatedCount = 0
+    const nextMemorials = state.memorials.map(m => {
+      if (!idSet.has(m.id)) return m
+      const clearAwaiting = rawOp.reviewStatus !== 'done' && isAwaitingRevision(m)
+      if (m.reviewStatus === rawOp.reviewStatus && !clearAwaiting) return m
+      updatedCount += 1
+      return {
+        ...m,
+        reviewStatus: rawOp.reviewStatus,
+        ...(clearAwaiting ? { lastDispatch: null } : {}),
+        updatedAt: now,
+      }
+    })
+    if (updatedCount === 0) {
+      return { state, result: { updatedCount: 0 } }
+    }
+    const nextState = pruneState({ version: 1, rev: state.rev + 1, settings: state.settings, memorials: nextMemorials })
+    return { state: nextState, result: { updatedCount } }
   }
 
   const target = findMemorial(state, rawOp.memorialId ?? rawOp.id)
@@ -962,11 +1097,40 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
     return pruneState({ version: 1, rev: state.rev + 1, settings: state.settings, memorials: nextMemorials })
   }
 
+  if (action === 'pin_memorial') {
+    const nextPinned = rawOp.pinned !== undefined ? Boolean(rawOp.pinned) : !target.pinned
+    const others = state.memorials.filter(m => m.id !== target.id)
+    const updated = {
+      ...target,
+      pinned: nextPinned,
+      sortOrder: topSortOrderFor(others, nextPinned),
+      updatedAt: now,
+    }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
+  }
+
+  if (action === 'rename_memorial') {
+    const title = clampText(rawOp.title, MAX_TITLE_CHARS)
+    if (!title) throw new OpError('Title cannot be empty')
+    const updated = {
+      ...target,
+      title,
+      updatedAt: now,
+    }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
+  }
+
   if (action === 'set_review_status') {
     if (!REVIEW_STATUSES.includes(rawOp.reviewStatus)) {
       throw new OpError(`reviewStatus must be one of ${REVIEW_STATUSES.join(', ')}`)
     }
-    const updated = { ...target, reviewStatus: rawOp.reviewStatus, updatedAt: now }
+    const clearAwaiting = rawOp.reviewStatus !== 'done' && isAwaitingRevision(target)
+    const updated = {
+      ...target,
+      reviewStatus: rawOp.reviewStatus,
+      ...(clearAwaiting ? { lastDispatch: null } : {}),
+      updatedAt: now,
+    }
     return { state: replaceMemorial(updated), result: { memorial: updated } }
   }
 
