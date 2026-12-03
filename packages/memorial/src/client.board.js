@@ -1,0 +1,2321 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-memorial',
+  chunk: 'client.board.js',
+  factory(require) {
+    const React = require('react')
+    const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
+    const {
+      Button, Input, MarkdownText, Tooltip,
+      IconCloseOutlineRegular, IconCodeOutlineRegular,
+      IconPaperPlaneOutlineRegular, IconQuestionOutlineRegular,
+      IconRightUpOutlineRegular, IconTrashOutlineRegular,
+    } = primitives
+    const ImageLightbox = primitives.ImageLightbox ?? null
+    const h = React.createElement
+
+    const NS_BOARD = 'memorial-board'
+    const BOARD_SCHEMA = 'dsh-board/v1'
+    const COLORS = ['vermilion', 'amber', 'blue', 'emerald', 'violet', 'slate']
+    const STROKE_WIDTHS = [2, 3.5, 6]
+    const FONT_SIZES = [14, 18, 24, 32]
+    const MAX_HISTORY = 50
+    const MIN_ZOOM = 0.15
+    const MAX_ZOOM = 4
+
+    const COLOR_META = {
+      vermilion: { stroke: '#e03e3e', fill: 'rgba(224,62,62,.10)', stickyBg: '#fff1f0', stickyBorder: '#f4b4b0', stickyText: '#5c1818' },
+      amber: { stroke: '#d97706', fill: 'rgba(217,119,6,.11)', stickyBg: '#fef9e7', stickyBorder: '#f2d388', stickyText: '#5c3c00' },
+      blue: { stroke: '#2563eb', fill: 'rgba(37,99,235,.10)', stickyBg: '#eff6ff', stickyBorder: '#b6d2fd', stickyText: '#14346b' },
+      emerald: { stroke: '#059669', fill: 'rgba(5,150,105,.10)', stickyBg: '#ecfdf5', stickyBorder: '#a7e8cc', stickyText: '#0a4a35' },
+      violet: { stroke: '#7c3aed', fill: 'rgba(124,58,237,.10)', stickyBg: '#f5f3ff', stickyBorder: '#cfc2fb', stickyText: '#381b75' },
+      slate: { stroke: '#64748b', fill: 'rgba(100,116,139,.10)', stickyBg: '#f8fafc', stickyBorder: '#cbd5e1', stickyText: '#1e293b' },
+    }
+
+    const EN = {
+      toolSelect: 'Select & Box Select (V)',
+      toolHand: 'Pan Canvas (H / Space)',
+      toolFreehand: 'Freehand Pen (P)',
+      toolArrow: 'Arrow Connector (A)',
+      toolLine: 'Line (L)',
+      toolRect: 'Rectangle (R)',
+      toolEllipse: 'Ellipse (O)',
+      toolSticky: 'Sticky Note (S)',
+      toolText: 'Free Text (T)',
+      toolMarkdown: 'Markdown Card (M)',
+      toolFrame: 'Frame / Artboard (F)',
+      toolImage: 'Add Images (I / Drop / Paste)',
+      undo: 'Undo (Cmd/Ctrl+Z)',
+      redo: 'Redo (Cmd/Ctrl+Shift+Z)',
+      exportPng: 'Export PNG',
+      zoomOut: 'Zoom out',
+      zoomIn: 'Zoom in',
+      zoomReset: 'Reset zoom to 100%',
+      fitAll: 'Fit all (Shift+1)',
+      focusSel: 'Focus selection (Shift+2)',
+      emptyTitle: 'Free Infinite Canvas',
+      emptyDesc: 'Drop or paste multiple images side by side, draw lines and arrows that follow cards, drop sticky notes or Markdown cards, then select any area and send it to the Agent.',
+      emptyAddImages: 'Add Images',
+      emptyAddSticky: 'Add Sticky Note',
+      emptyAddMd: 'Add Markdown Card',
+      sendSelection: 'Send {n} selected',
+      sendBoard: 'Send board',
+      sendRevise: 'Send to Agent',
+      sendAsk: 'Ask Only',
+      promptPh: 'Optional note for Agent (Enter to send)…',
+      frameSend: 'Send Frame',
+      frameDefault: 'Frame {n}',
+      stickyPh: 'Write a note…',
+      textPh: 'Type text…',
+      mdTitlePh: 'Card title',
+      mdBodyPh: 'Write Markdown…',
+      labelPh: 'Add label…',
+      alignLeft: 'Align left',
+      alignTop: 'Align top',
+      distributeH: 'Distribute horizontally',
+      groupFrame: 'Wrap in Frame',
+      bringFront: 'Bring to front',
+      sendBack: 'Send to back',
+      lock: 'Lock',
+      unlock: 'Unlock',
+      duplicate: 'Duplicate (Cmd/Ctrl+D)',
+      deleteSel: 'Delete',
+      dashed: 'Dashed',
+      curved: 'Curved',
+      openCanvas: 'Open file',
+      dropImagesHint: 'Drop images onto canvas',
+      uploading: 'Uploading…',
+      exportedToast: 'Board PNG exported',
+      sentToast: 'Sent board snapshot to conversation',
+      needContent: 'Add an image, note, or drawing before sending',
+      boardPathTip: 'Synced to {path}',
+      saving: 'Saving…',
+      saved: 'Synced',
+      done: 'Done',
+      addLabel: 'Label',
+    }
+
+    const ZH = {
+      toolSelect: '选择与框选 (V)',
+      toolHand: '拖动画布 (H / 空格)',
+      toolFreehand: '自由画笔 (P)',
+      toolArrow: '连接箭头 (A)',
+      toolLine: '直线 (L)',
+      toolRect: '矩形 (R)',
+      toolEllipse: '圆形 (O)',
+      toolSticky: '彩色便签 (S)',
+      toolText: '自由文字 (T)',
+      toolMarkdown: 'Markdown 卡片 (M)',
+      toolFrame: '画板分组 Frame (F)',
+      toolImage: '插入图片 (I / 拖入 / 粘贴)',
+      undo: '撤销 (Cmd/Ctrl+Z)',
+      redo: '重做 (Cmd/Ctrl+Shift+Z)',
+      exportPng: '导出 PNG',
+      zoomOut: '缩小',
+      zoomIn: '放大',
+      zoomReset: '重置 100%',
+      fitAll: '适配全部 (Shift+1)',
+      focusSel: '聚焦选中 (Shift+2)',
+      emptyTitle: '自由无限画布',
+      emptyDesc: '直接拖入或粘贴多张图片并排对比，自由画线、拉吸附箭头、贴便签或 Markdown 卡片，框选任意区域即可一键截图发给 Agent 协同修改。',
+      emptyAddImages: '插入图片',
+      emptyAddSticky: '贴便签',
+      emptyAddMd: '新建 Markdown 卡',
+      sendSelection: '已选 {n} 项',
+      sendBoard: '整块画布',
+      sendRevise: '发给 Agent',
+      sendAsk: '仅追问',
+      promptPh: '补充修改要求，回车直接带图发回…',
+      frameSend: '发给 Agent',
+      frameDefault: '画板 {n}',
+      stickyPh: '写点什么…',
+      textPh: '输入文字…',
+      mdTitlePh: '卡片标题',
+      mdBodyPh: '输入 Markdown 内容…',
+      labelPh: '输入标注文字…',
+      alignLeft: '左对齐',
+      alignTop: '顶对齐',
+      distributeH: '水平等距排列',
+      groupFrame: '打组为 Frame',
+      bringFront: '置顶图层',
+      sendBack: '置底图层',
+      lock: '锁定',
+      unlock: '解锁',
+      duplicate: '复制 (Cmd/Ctrl+D)',
+      deleteSel: '删除',
+      dashed: '虚线',
+      curved: '曲线',
+      openCanvas: '打开文件',
+      dropImagesHint: '松开即可将图片放到此处',
+      uploading: '上传中…',
+      exportedToast: '已导出高清 PNG',
+      sentToast: '已将画布截图与结构化坐标发回对话',
+      needContent: '请先在画布添加图片、标注或补充说明',
+      boardPathTip: '已同步至 {path}',
+      saving: '同步中…',
+      saved: '已同步',
+      done: '完成',
+      addLabel: '文字',
+    }
+
+    const tf = (tr, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), tr(key))
+    const isImeComposing = e => Boolean(e?.isComposing || e?.nativeEvent?.isComposing || e?.keyCode === 229)
+    const makeId = (p = 'n') => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
+    const round2 = n => Math.round(n * 100) / 100
+    const REMOTE_URL_RE = /^(?:https?|data|blob|mailto|javascript):/i
+
+    function resolveAssetUrl(memorialId, value, workspacePath) {
+      if (typeof value !== 'string') return ''
+      const trimmed = value.trim()
+      if (!trimmed) return ''
+      if (/^https?:\/\//i.test(trimmed)) return trimmed
+      const stripped = trimmed.split(/[?#]/u)[0] ?? ''
+      let cleanPath
+      try { cleanPath = decodeURIComponent(stripped) } catch { return '' }
+      if (!cleanPath || REMOTE_URL_RE.test(cleanPath)) return ''
+      const base = typeof document !== 'undefined' && document.baseURI ? document.baseURI : 'http://localhost/'
+      try {
+        if (base.startsWith('dsh-app://app/')) {
+          const isAbs = cleanPath.startsWith('/') || /^[A-Za-z]:[/\\]/.test(cleanPath)
+          const abs = isAbs
+            ? cleanPath
+            : (workspacePath ? `${String(workspacePath).replace(/[/\\]+$/, '')}/${cleanPath.replace(/^\.\//, '')}` : '')
+          if (!abs) return ''
+          return new URL(`api/file?path=${encodeURIComponent(abs)}`, base).href
+        }
+        if (!memorialId) return ''
+        return new URL(`/memorial/asset?memorialId=${encodeURIComponent(memorialId)}&path=${encodeURIComponent(cleanPath)}`, base).href
+      } catch {
+        return ''
+      }
+    }
+
+    function nextShortId(nodes) {
+      let max = 0
+      for (const n of nodes) {
+        const m = /^Z(\d+)$/i.exec(n?.shortId ?? '')
+        if (m) max = Math.max(max, Number(m[1]))
+      }
+      return `Z${max + 1}`
+    }
+
+    function isBindable(node) {
+      return node && ['image', 'markdown', 'sticky', 'text', 'frame', 'canvas', 'rect', 'ellipse'].includes(node.type)
+    }
+
+    function resolveAnchorPoint(node, anchor, otherPt) {
+      const cx = node.x + node.w / 2
+      const cy = node.y + node.h / 2
+      if (anchor === 'top') return [cx, node.y]
+      if (anchor === 'bottom') return [cx, node.y + node.h]
+      if (anchor === 'left') return [node.x, cy]
+      if (anchor === 'right') return [node.x + node.w, cy]
+      if (anchor === 'center') return [cx, cy]
+      const tx = otherPt ? otherPt[0] : cx + 1
+      const ty = otherPt ? otherPt[1] : cy
+      const dx = tx - cx
+      const dy = ty - cy
+      if (Math.abs(dx) * node.h >= Math.abs(dy) * node.w) {
+        return dx >= 0 ? [node.x + node.w, cy] : [node.x, cy]
+      }
+      return dy >= 0 ? [cx, node.y + node.h] : [cx, node.y]
+    }
+
+    function resolveConnectorPts(conn, nodeById) {
+      const rawPts = Array.isArray(conn.points) && conn.points.length >= 2
+        ? conn.points
+        : [[conn.x, conn.y], [conn.x + conn.w, conn.y + conn.h]]
+      const fromNode = conn.fromBinding?.nodeId ? nodeById.get(conn.fromBinding.nodeId) : null
+      const toNode = conn.toBinding?.nodeId ? nodeById.get(conn.toBinding.nodeId) : null
+      const targetForFrom = toNode ? [toNode.x + toNode.w / 2, toNode.y + toNode.h / 2] : rawPts[1]
+      const p0 = fromNode ? resolveAnchorPoint(fromNode, conn.fromBinding.anchor, targetForFrom) : rawPts[0]
+      const p1 = toNode ? resolveAnchorPoint(toNode, conn.toBinding.anchor, p0) : rawPts[1]
+      return [p0, p1]
+    }
+
+    function findSnapTarget(worldX, worldY, nodes, excludeIds, zoom) {
+      const pad = Math.max(14, 22 / Math.max(0.25, zoom))
+      let best = null
+      let bestDist = Infinity
+      for (const n of nodes) {
+        if (!isBindable(n) || n.type === 'frame' || excludeIds.has(n.id)) continue
+        const inBox = worldX >= n.x - pad && worldX <= n.x + n.w + pad && worldY >= n.y - pad && worldY <= n.y + n.h + pad
+        if (!inBox) continue
+        const anchors = [
+          ['top', n.x + n.w / 2, n.y],
+          ['right', n.x + n.w, n.y + n.h / 2],
+          ['bottom', n.x + n.w / 2, n.y + n.h],
+          ['left', n.x, n.y + n.h / 2],
+        ]
+        for (const [anchor, ax, ay] of anchors) {
+          const d = Math.hypot(worldX - ax, worldY - ay)
+          if (d < bestDist) {
+            bestDist = d
+            best = { nodeId: n.id, anchor: d < pad * 1.4 ? anchor : 'auto', x: ax, y: ay, node: n }
+          }
+        }
+      }
+      return best
+    }
+
+    function smoothPath(points) {
+      if (!Array.isArray(points) || points.length < 2) return ''
+      if (points.length === 2) {
+        return `M ${points[0][0].toFixed(1)} ${points[0][1].toFixed(1)} L ${points[1][0].toFixed(1)} ${points[1][1].toFixed(1)}`
+      }
+      let d = `M ${points[0][0].toFixed(1)} ${points[0][1].toFixed(1)}`
+      for (let i = 1; i < points.length - 1; i += 1) {
+        const [x1, y1] = points[i]
+        const [x2, y2] = points[i + 1]
+        d += ` Q ${x1.toFixed(1)} ${y1.toFixed(1)} ${((x1 + x2) / 2).toFixed(1)} ${((y1 + y2) / 2).toFixed(1)}`
+      }
+      const last = points[points.length - 1]
+      return `${d} L ${last[0].toFixed(1)} ${last[1].toFixed(1)}`
+    }
+
+    function connectorPathData(p0, p1, curved) {
+      if (!curved) {
+        return {
+          d: `M ${p0[0].toFixed(1)} ${p0[1].toFixed(1)} L ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`,
+          mid: [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2],
+          angle: Math.atan2(p1[1] - p0[1], p1[0] - p0[0]),
+        }
+      }
+      const dx = p1[0] - p0[0]
+      const dy = p1[1] - p0[1]
+      const cx = (p0[0] + p1[0]) / 2 - dy * 0.18
+      const cy = (p0[1] + p1[1]) / 2 + dx * 0.18
+      return {
+        d: `M ${p0[0].toFixed(1)} ${p0[1].toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`,
+        mid: [0.25 * p0[0] + 0.5 * cx + 0.25 * p1[0], 0.25 * p0[1] + 0.5 * cy + 0.25 * p1[1]],
+        angle: Math.atan2(p1[1] - cy, p1[0] - cx),
+      }
+    }
+
+    function nodeBounds(node, nodeById) {
+      if ((node.type === 'line' || node.type === 'arrow') && nodeById) {
+        const [p0, p1] = resolveConnectorPts(node, nodeById)
+        return {
+          x: Math.min(p0[0], p1[0]),
+          y: Math.min(p0[1], p1[1]),
+          w: Math.max(8, Math.abs(p1[0] - p0[0])),
+          h: Math.max(8, Math.abs(p1[1] - p0[1])),
+        }
+      }
+      return { x: node.x, y: node.y, w: node.w, h: node.h }
+    }
+
+    function rectsIntersect(a, b) {
+      return !(a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y)
+    }
+
+    function isContainedInFrame(node, frame) {
+      if (!node || !frame || node.id === frame.id || node.type === 'frame') return false
+      const cx = node.x + node.w / 2
+      const cy = node.y + node.h / 2
+      return cx >= frame.x && cx <= frame.x + frame.w && cy >= frame.y && cy <= frame.y + frame.h
+    }
+
+    function computeAlignmentGuides(movingRect, staticNodes, zoom) {
+      const thresh = 6 / Math.max(0.25, zoom)
+      let snapDx = 0
+      let snapDy = 0
+      let bestDx = thresh + 1
+      let bestDy = thresh + 1
+      const guides = []
+      const mXs = [movingRect.x, movingRect.x + movingRect.w / 2, movingRect.x + movingRect.w]
+      const mYs = [movingRect.y, movingRect.y + movingRect.h / 2, movingRect.y + movingRect.h]
+
+      for (const n of staticNodes) {
+        const nXs = [n.x, n.x + n.w / 2, n.x + n.w]
+        const nYs = [n.y, n.y + n.h / 2, n.y + n.h]
+        for (const mx of mXs) {
+          for (const nx of nXs) {
+            const d = nx - mx
+            if (Math.abs(d) < Math.abs(bestDx) && Math.abs(d) <= thresh) {
+              bestDx = d
+              snapDx = d
+            }
+          }
+        }
+        for (const my of mYs) {
+          for (const ny of nYs) {
+            const d = ny - my
+            if (Math.abs(d) < Math.abs(bestDy) && Math.abs(d) <= thresh) {
+              bestDy = d
+              snapDy = d
+            }
+          }
+        }
+      }
+
+      const finalRect = { ...movingRect, x: movingRect.x + snapDx, y: movingRect.y + snapDy }
+      const fXs = [finalRect.x, finalRect.x + finalRect.w / 2, finalRect.x + finalRect.w]
+      const fYs = [finalRect.y, finalRect.y + finalRect.h / 2, finalRect.y + finalRect.h]
+
+      for (const n of staticNodes) {
+        const nXs = [n.x, n.x + n.w / 2, n.x + n.w]
+        const nYs = [n.y, n.y + n.h / 2, n.y + n.h]
+        for (const fx of fXs) {
+          if (nXs.some(nx => Math.abs(nx - fx) < 0.8)) {
+            guides.push({ kind: 'v', pos: fx, from: Math.min(finalRect.y, n.y) - 24, to: Math.max(finalRect.y + finalRect.h, n.y + n.h) + 24 })
+          }
+        }
+        for (const fy of fYs) {
+          if (nYs.some(ny => Math.abs(ny - fy) < 0.8)) {
+            guides.push({ kind: 'h', pos: fy, from: Math.min(finalRect.x, n.x) - 24, to: Math.max(finalRect.x + finalRect.w, n.x + n.w) + 24 })
+          }
+        }
+      }
+
+      return { dx: snapDx, dy: snapDy, guides: guides.slice(0, 6) }
+    }
+
+    function IconBoard({ kind, size = 15 }) {
+      const p = {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      }
+      if (kind === 'select') return h('svg', p, h('path', { d: 'M5 3l13 9-6 1.5-2.5 6.5L5 3z' }))
+      if (kind === 'hand') return h('svg', p, h('path', { d: 'M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10V5a2 2 0 0 0-4 0v9c0 4 3 7 7 7h1c3.5 0 6-2.5 6-6v-4a2 2 0 0 0-2-2Z' }))
+      if (kind === 'freehand') return h('svg', p, h('path', { d: 'M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20z' }))
+      if (kind === 'arrow') return h('svg', p, h('path', { d: 'M5 19L19 5M11 5h8v8' }))
+      if (kind === 'line') return h('svg', p, h('path', { d: 'M5 19L19 5' }))
+      if (kind === 'rect') return h('svg', p, h('rect', { x: 4, y: 5, width: 16, height: 14, rx: 2.5 }))
+      if (kind === 'ellipse') return h('svg', p, h('ellipse', { cx: 12, cy: 12, rx: 8.5, ry: 6.5 }))
+      if (kind === 'sticky') return h('svg', p, h('path', { d: 'M5 4h14v11l-5 5H5V4z' }), h('path', { d: 'M14 20v-5h5' }))
+      if (kind === 'text') return h('svg', p, h('path', { d: 'M5 6h14M12 6v13M8.5 19h7' }))
+      if (kind === 'markdown') return h('svg', p, h('rect', { x: 3.5, y: 5, width: 17, height: 14, rx: 2 }), h('path', { d: 'M7 15V9l2.5 3L12 9v6M16 9v6m0 0l-2-2m2 2l2-2' }))
+      if (kind === 'frame') return h('svg', p, h('path', { d: 'M7 3v18M17 3v18M3 7h18M3 17h18' }))
+      if (kind === 'image') return h('svg', p, h('rect', { x: 3.5, y: 4.5, width: 17, height: 15, rx: 2.5 }), h('circle', { cx: 9, cy: 9.5, r: 1.5 }), h('path', { d: 'M20.5 15l-4.5-4.5L7 19.5' }))
+      if (kind === 'download') return h('svg', p, h('path', { d: 'M12 4v11m0 0l-4-4m4 4l4-4M4 19h16' }))
+      if (kind === 'fit') return h('svg', p, h('path', { d: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5' }))
+      if (kind === 'lock') return h('svg', p, h('rect', { x: 5, y: 11, width: 14, height: 9, rx: 2 }), h('path', { d: 'M8 11V8a4 4 0 0 1 8 0v3' }))
+      if (kind === 'unlock') return h('svg', p, h('rect', { x: 5, y: 11, width: 14, height: 9, rx: 2 }), h('path', { d: 'M8 11V8a4 4 0 0 1 7.6-1.7' }))
+      if (kind === 'copy') return h('svg', p, h('rect', { x: 9, y: 9, width: 11, height: 11, rx: 2 }), h('path', { d: 'M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1' }))
+      if (kind === 'front') return h('svg', p, h('rect', { x: 4, y: 4, width: 11, height: 11, rx: 2 }), h('path', { d: 'M15 9h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-3' }))
+      if (kind === 'back') return h('svg', p, h('rect', { x: 9, y: 9, width: 11, height: 11, rx: 2 }), h('path', { d: 'M9 15H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v3' }))
+      if (kind === 'align-left') return h('svg', p, h('path', { d: 'M4 4v16M8 7h10v3H8zM8 14h6v3H8z' }))
+      if (kind === 'align-top') return h('svg', p, h('path', { d: 'M4 4h16M7 8v10h3V8zM14 8v6h3V8z' }))
+      if (kind === 'dist-h') return h('svg', p, h('path', { d: 'M4 5v14M20 5v14M10 7h4v10h-4z' }))
+      if (kind === 'undo') return h('svg', p, h('path', { d: 'M9 14L4 9l5-5' }), h('path', { d: 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11' }))
+      if (kind === 'redo') return h('svg', p, h('path', { d: 'M15 14l5-5-5-5' }), h('path', { d: 'M20 9H9.5a5.5 5.5 0 0 0 0 11H13' }))
+      return null
+    }
+
+    function drawWrappedText(ctx2d, text, x, y, maxW, lineH, maxLines = 12) {
+      const paragraphs = String(text || '').split('\n')
+      let cursorY = y
+      let count = 0
+      for (const para of paragraphs) {
+        let line = ''
+        for (const ch of para) {
+          const test = line + ch
+          if (ctx2d.measureText(test).width > maxW && line) {
+            ctx2d.fillText(line, x, cursorY)
+            cursorY += lineH
+            count += 1
+            if (count >= maxLines) return
+            line = ch
+          } else {
+            line = test
+          }
+        }
+        if (line || para === '') {
+          ctx2d.fillText(line, x, cursorY)
+          cursorY += lineH
+          count += 1
+          if (count >= maxLines) return
+        }
+      }
+    }
+
+    function renderBoardSnapshot(stageEl, allNodes, scopeIds) {
+      if (typeof document === 'undefined' || !Array.isArray(allNodes) || allNodes.length === 0) return null
+      const nodeById = new Map(allNodes.map(n => [n.id, n]))
+      let picked = scopeIds && scopeIds.size > 0
+        ? allNodes.filter(n => scopeIds.has(n.id))
+        : allNodes.slice()
+      if (picked.length === 0) picked = allNodes.slice()
+
+      const expanded = new Set(picked.map(n => n.id))
+      for (const n of picked) {
+        if (n.type === 'frame') {
+          for (const other of allNodes) {
+            if (isContainedInFrame(other, n)) expanded.add(other.id)
+          }
+        }
+        if (n.fromBinding?.nodeId && nodeById.has(n.fromBinding.nodeId)) expanded.add(n.fromBinding.nodeId)
+        if (n.toBinding?.nodeId && nodeById.has(n.toBinding.nodeId)) expanded.add(n.toBinding.nodeId)
+        if (['rect', 'ellipse', 'freehand', 'arrow', 'line'].includes(n.type)) {
+          const nb = nodeBounds(n, nodeById)
+          for (const other of allNodes) {
+            if (other.type === 'image' && rectsIntersect(nb, other)) expanded.add(other.id)
+          }
+        }
+      }
+
+      const nodes = allNodes
+        .filter(n => expanded.has(n.id))
+        .toSorted((a, b) => (a.type === 'frame' ? -1 : 0) - (b.type === 'frame' ? -1 : 0) || (a.zIndex - b.zIndex))
+
+      let minX = Infinity
+      let minY = Infinity
+      let maxX = -Infinity
+      let maxY = -Infinity
+      for (const n of nodes) {
+        const b = nodeBounds(n, nodeById)
+        minX = Math.min(minX, b.x)
+        minY = Math.min(minY, b.y)
+        maxX = Math.max(maxX, b.x + b.w)
+        maxY = Math.max(maxY, b.y + b.h)
+      }
+      if (!Number.isFinite(minX) || !Number.isFinite(maxX)) return null
+      const pad = 36
+      const worldW = Math.max(120, (maxX - minX) + pad * 2)
+      const worldH = Math.max(120, (maxY - minY) + pad * 2)
+      const MAX_EDGE = 1600
+      const scale = Math.min(2, MAX_EDGE / Math.max(worldW, worldH))
+      const cw = Math.max(64, Math.round(worldW * scale))
+      const ch = Math.max(64, Math.round(worldH * scale))
+
+      const canvas = document.createElement('canvas')
+      canvas.width = cw
+      canvas.height = ch
+      const ctx2d = canvas.getContext?.('2d')
+      if (!ctx2d) return null
+
+      ctx2d.fillStyle = '#f8fafc'
+      ctx2d.fillRect(0, 0, cw, ch)
+      ctx2d.save()
+      ctx2d.scale(scale, scale)
+      ctx2d.translate(-(minX - pad), -(minY - pad))
+
+      const domImgs = new Map()
+      if (stageEl) {
+        for (const img of stageEl.querySelectorAll('img[data-board-node-id]')) {
+          const nid = img.getAttribute('data-board-node-id')
+          if (nid && img.complete && img.naturalWidth > 0) domImgs.set(nid, img)
+        }
+      }
+
+      const roundRect = (x, y, w, hVal, r) => {
+        const rad = Math.min(r, w / 2, hVal / 2)
+        ctx2d.beginPath()
+        ctx2d.moveTo(x + rad, y)
+        ctx2d.arcTo(x + w, y, x + w, y + hVal, rad)
+        ctx2d.arcTo(x + w, y + hVal, x, y + hVal, rad)
+        ctx2d.arcTo(x, y + hVal, x, y, rad)
+        ctx2d.arcTo(x, y, x + w, y, rad)
+        ctx2d.closePath()
+      }
+
+      for (const n of nodes) {
+        const cm = COLOR_META[n.color] || COLOR_META.vermilion
+        ctx2d.save()
+        if (n.type === 'frame') {
+          roundRect(n.x, n.y, n.w, n.h, 12)
+          ctx2d.fillStyle = 'rgba(255,255,255,0.75)'
+          ctx2d.fill()
+          ctx2d.strokeStyle = '#94a3b8'
+          ctx2d.lineWidth = 1.5
+          ctx2d.setLineDash([6, 4])
+          ctx2d.stroke()
+          ctx2d.setLineDash([])
+          ctx2d.font = '600 13px system-ui, -apple-system, sans-serif'
+          ctx2d.fillStyle = '#334155'
+          ctx2d.fillText(n.title || 'Frame', n.x + 8, n.y - 8)
+        } else if (n.type === 'image') {
+          roundRect(n.x, n.y, n.w, n.h, 10)
+          ctx2d.fillStyle = '#ffffff'
+          ctx2d.fill()
+          ctx2d.strokeStyle = '#cbd5e1'
+          ctx2d.lineWidth = 1
+          ctx2d.stroke()
+          const imgEl = domImgs.get(n.id)
+          if (imgEl) {
+            try {
+              ctx2d.save()
+              roundRect(n.x, n.y, n.w, n.h, 10)
+              ctx2d.clip()
+              ctx2d.drawImage(imgEl, n.x, n.y, n.w, n.h)
+              ctx2d.restore()
+            } catch {}
+          }
+          if (n.caption || n.alt) {
+            ctx2d.font = '500 12px system-ui, -apple-system, sans-serif'
+            ctx2d.fillStyle = '#475569'
+            ctx2d.fillText((n.caption || n.alt).slice(0, 60), n.x + 4, n.y + n.h + 16)
+          }
+        } else if (n.type === 'sticky') {
+          roundRect(n.x, n.y, n.w, n.h, 10)
+          ctx2d.fillStyle = cm.stickyBg
+          ctx2d.fill()
+          ctx2d.strokeStyle = cm.stickyBorder
+          ctx2d.lineWidth = 1.2
+          ctx2d.stroke()
+          ctx2d.fillStyle = cm.stickyText
+          ctx2d.font = '500 13px system-ui, -apple-system, sans-serif'
+          drawWrappedText(ctx2d, n.text || '', n.x + 12, n.y + 24, n.w - 24, 18, Math.max(2, Math.floor((n.h - 24) / 18)))
+        } else if (n.type === 'markdown' || n.type === 'canvas') {
+          roundRect(n.x, n.y, n.w, n.h, 10)
+          ctx2d.fillStyle = '#ffffff'
+          ctx2d.fill()
+          ctx2d.strokeStyle = '#cbd5e1'
+          ctx2d.lineWidth = 1.2
+          ctx2d.stroke()
+          ctx2d.fillStyle = '#0f172a'
+          ctx2d.font = '600 14px system-ui, -apple-system, sans-serif'
+          ctx2d.fillText((n.title || (n.type === 'canvas' ? n.path : 'Markdown')).slice(0, 48), n.x + 14, n.y + 26)
+          ctx2d.fillStyle = '#334155'
+          ctx2d.font = '400 12.5px system-ui, -apple-system, sans-serif'
+          const bodyTxt = n.type === 'canvas' ? `Canvas: ${n.path}` : (n.text || '')
+          drawWrappedText(ctx2d, bodyTxt, n.x + 14, n.y + 48, n.w - 28, 17, Math.max(2, Math.floor((n.h - 54) / 17)))
+        } else if (n.type === 'text') {
+          ctx2d.fillStyle = cm.stroke === '#64748b' ? '#0f172a' : cm.stroke
+          const fs = n.fontSize || 18
+          ctx2d.font = `600 ${fs}px system-ui, -apple-system, sans-serif`
+          drawWrappedText(ctx2d, n.text || '', n.x + 4, n.y + fs + 2, n.w - 8, Math.round(fs * 1.35), 10)
+        } else if (n.type === 'rect') {
+          roundRect(n.x, n.y, n.w, n.h, 8)
+          ctx2d.fillStyle = cm.fill
+          ctx2d.fill()
+          ctx2d.strokeStyle = cm.stroke
+          ctx2d.lineWidth = n.strokeWidth || 2.5
+          if (n.dashed) ctx2d.setLineDash([7, 5])
+          ctx2d.stroke()
+          ctx2d.setLineDash([])
+          if (n.label) {
+            ctx2d.fillStyle = cm.stroke
+            ctx2d.font = '600 13px system-ui, -apple-system, sans-serif'
+            ctx2d.fillText(n.label, n.x + 10, n.y + 22)
+          }
+        } else if (n.type === 'ellipse') {
+          ctx2d.beginPath()
+          ctx2d.ellipse(n.x + n.w / 2, n.y + n.h / 2, Math.max(2, n.w / 2), Math.max(2, n.h / 2), 0, 0, Math.PI * 2)
+          ctx2d.fillStyle = cm.fill
+          ctx2d.fill()
+          ctx2d.strokeStyle = cm.stroke
+          ctx2d.lineWidth = n.strokeWidth || 2.5
+          if (n.dashed) ctx2d.setLineDash([7, 5])
+          ctx2d.stroke()
+          ctx2d.setLineDash([])
+        } else if (n.type === 'freehand' && Array.isArray(n.points) && n.points.length >= 2) {
+          ctx2d.beginPath()
+          ctx2d.moveTo(n.points[0][0], n.points[0][1])
+          for (let i = 1; i < n.points.length; i += 1) ctx2d.lineTo(n.points[i][0], n.points[i][1])
+          ctx2d.strokeStyle = cm.stroke
+          ctx2d.lineWidth = n.strokeWidth || 3
+          ctx2d.lineCap = 'round'
+          ctx2d.lineJoin = 'round'
+          ctx2d.stroke()
+        } else if (n.type === 'line' || n.type === 'arrow') {
+          const [p0, p1] = resolveConnectorPts(n, nodeById)
+          const geom = connectorPathData(p0, p1, n.curved)
+          ctx2d.strokeStyle = cm.stroke
+          ctx2d.fillStyle = cm.stroke
+          ctx2d.lineWidth = n.strokeWidth || 2.5
+          ctx2d.lineCap = 'round'
+          if (n.dashed) ctx2d.setLineDash([7, 5])
+          ctx2d.beginPath()
+          ctx2d.moveTo(p0[0], p0[1])
+          if (n.curved) {
+            const dx = p1[0] - p0[0]
+            const dy = p1[1] - p0[1]
+            ctx2d.quadraticCurveTo((p0[0] + p1[0]) / 2 - dy * 0.18, (p0[1] + p1[1]) / 2 + dx * 0.18, p1[0], p1[1])
+          } else {
+            ctx2d.lineTo(p1[0], p1[1])
+          }
+          ctx2d.stroke()
+          ctx2d.setLineDash([])
+          if (n.type === 'arrow') {
+            const head = Math.max(10, (n.strokeWidth || 2.5) * 4)
+            ctx2d.beginPath()
+            ctx2d.moveTo(p1[0], p1[1])
+            ctx2d.lineTo(p1[0] - head * Math.cos(geom.angle - Math.PI / 6), p1[1] - head * Math.sin(geom.angle - Math.PI / 6))
+            ctx2d.lineTo(p1[0] - head * Math.cos(geom.angle + Math.PI / 6), p1[1] - head * Math.sin(geom.angle + Math.PI / 6))
+            ctx2d.closePath()
+            ctx2d.fill()
+          }
+          if (n.label) {
+            ctx2d.font = '600 12px system-ui, -apple-system, sans-serif'
+            const tw = ctx2d.measureText(n.label).width
+            roundRect(geom.mid[0] - tw / 2 - 6, geom.mid[1] - 11, tw + 12, 22, 6)
+            ctx2d.fillStyle = '#ffffff'
+            ctx2d.fill()
+            ctx2d.strokeStyle = cm.stroke
+            ctx2d.lineWidth = 1
+            ctx2d.stroke()
+            ctx2d.fillStyle = cm.stroke
+            ctx2d.fillText(n.label, geom.mid[0] - tw / 2, geom.mid[1] + 4)
+          }
+        }
+
+        if (n.shortId) {
+          const b = nodeBounds(n, nodeById)
+          ctx2d.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace'
+          const tw = ctx2d.measureText(n.shortId).width
+          const bw = tw + 12
+          const bh = 18
+          roundRect(b.x, b.y - bh - 4, bw, bh, 9)
+          ctx2d.fillStyle = cm.stroke
+          ctx2d.fill()
+          ctx2d.fillStyle = '#ffffff'
+          ctx2d.fillText(n.shortId, b.x + 6, b.y - 9)
+        }
+        ctx2d.restore()
+      }
+
+      ctx2d.restore()
+
+      try {
+        let mediaType = 'image/png'
+        let dataUrl = canvas.toDataURL('image/png')
+        let b64 = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : ''
+        if (!b64 || b64.length > 1_200_000) {
+          mediaType = 'image/jpeg'
+          dataUrl = canvas.toDataURL('image/jpeg', 0.86)
+          b64 = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : ''
+        }
+        if (!b64) return null
+        return {
+          mediaType,
+          data: b64,
+          dataUrl,
+          ext: mediaType === 'image/jpeg' ? 'jpg' : 'png',
+          shortIds: nodes.map(n => n.shortId).filter(Boolean),
+          nodeIds: nodes.map(n => n.id),
+        }
+      } catch {
+        return null
+      }
+    }
+
+    function createBoardViews(api) {
+      const { ctx, store } = api
+      const regEn = ctx.locale.register(NS_BOARD, 'en', EN)
+      const regZh = ctx.locale.register(NS_BOARD, 'zh', ZH)
+
+      const wrapTip = (label, child, side = 'top') => (Tooltip
+        ? h(Tooltip, { key: child?.key ?? undefined, label, side, portal: true, delayMs: 360 }, child)
+        : child)
+
+      function BoardWorkspace({ memorial, onToast }) {
+        const t = ctx.locale.bind(NS_BOARD)
+        const initialBoard = React.useMemo(() => (
+          memorial?.board && Array.isArray(memorial.board.nodes)
+            ? memorial.board
+            : { schema: BOARD_SCHEMA, version: 1, title: memorial?.title || 'Board', viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], updatedAt: 0 }
+        ), [memorial?.id])
+
+        const [nodes, setNodes] = React.useState(() => initialBoard.nodes)
+        const [viewport, setViewport] = React.useState(() => initialBoard.viewport || { x: 0, y: 0, zoom: 1 })
+        const [tool, setTool] = React.useState('select')
+        const [color, setColor] = React.useState('vermilion')
+        const [strokeWidth, setStrokeWidth] = React.useState(2.5)
+        const [selectedIds, setSelectedIds] = React.useState(() => new Set())
+        const [editingId, setEditingId] = React.useState(null)
+        const [marquee, setMarquee] = React.useState(null)
+        const [drawing, setDrawing] = React.useState(null)
+        const [snapTarget, setSnapTarget] = React.useState(null)
+        const [guides, setGuides] = React.useState([])
+        const [spaceDown, setSpaceDown] = React.useState(false)
+        const [panning, setPanning] = React.useState(false)
+        const [dragFiles, setDragFiles] = React.useState(false)
+        const [uploading, setUploading] = React.useState(false)
+        const [syncState, setSyncState] = React.useState('idle')
+        const [promptText, setPromptText] = React.useState('')
+        const [sending, setSending] = React.useState(false)
+        const [lightbox, setLightbox] = React.useState(null)
+
+        const stageRef = React.useRef(null)
+        const fileInputRef = React.useRef(null)
+        const nodesRef = React.useRef(nodes)
+        const viewportRef = React.useRef(viewport)
+        const historyRef = React.useRef({ past: [], future: [] })
+        const dirtyRef = React.useRef(false)
+        const saveTimerRef = React.useRef(null)
+        const lastServerTsRef = React.useRef(memorial?.board?.updatedAt ?? 0)
+        const [histTick, setHistTick] = React.useState(0)
+
+        nodesRef.current = nodes
+        viewportRef.current = viewport
+
+        React.useEffect(() => {
+          const srv = memorial?.board
+          if (!srv) return
+          const srvTs = srv.updatedAt ?? 0
+          if (srvTs > lastServerTsRef.current && !dirtyRef.current) {
+            lastServerTsRef.current = srvTs
+            setNodes(srv.nodes ?? [])
+            if (srv.viewport) setViewport(srv.viewport)
+          }
+        }, [memorial?.id, memorial?.board?.updatedAt])
+
+        React.useEffect(() => {
+          const srv = memorial?.board
+          lastServerTsRef.current = srv?.updatedAt ?? 0
+          dirtyRef.current = false
+          historyRef.current = { past: [], future: [] }
+          setNodes(srv?.nodes ?? [])
+          setViewport(srv?.viewport || { x: 0, y: 0, zoom: 1 })
+          setSelectedIds(new Set())
+          setEditingId(null)
+          setHistTick(v => v + 1)
+        }, [memorial?.id])
+
+        const flushSave = React.useCallback(async () => {
+          if (saveTimerRef.current) {
+            clearTimeout(saveTimerRef.current)
+            saveTimerRef.current = null
+          }
+          if (!dirtyRef.current || !memorial?.id) return
+          dirtyRef.current = false
+          setSyncState('saving')
+          const payload = {
+            schema: BOARD_SCHEMA,
+            version: 1,
+            title: memorial.title || 'Board',
+            viewport: viewportRef.current,
+            nodes: nodesRef.current,
+            updatedAt: Date.now(),
+          }
+          try {
+            const res = await store.operate({
+              action: 'update_board',
+              memorialId: memorial.id,
+              board: payload,
+            })
+            lastServerTsRef.current = res?.result?.memorial?.board?.updatedAt ?? Date.now()
+            setSyncState('saved')
+          } catch (err) {
+            dirtyRef.current = true
+            setSyncState('idle')
+            onToast?.(err?.message || String(err))
+          }
+        }, [memorial?.id, memorial?.title])
+
+        const scheduleSave = React.useCallback(() => {
+          dirtyRef.current = true
+          if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+          saveTimerRef.current = setTimeout(() => { void flushSave() }, 450)
+        }, [flushSave])
+
+        React.useEffect(() => () => {
+          if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+        }, [])
+
+        const commitNodes = React.useCallback((updater, { recordHistory = true } = {}) => {
+          setNodes(prev => {
+            const next = typeof updater === 'function' ? updater(prev) : updater
+            if (next === prev) return prev
+            if (recordHistory) {
+              historyRef.current.past = [...historyRef.current.past.slice(-(MAX_HISTORY - 1)), prev]
+              historyRef.current.future = []
+              setHistTick(v => v + 1)
+            }
+            nodesRef.current = next
+            scheduleSave()
+            return next
+          })
+        }, [scheduleSave])
+
+        const undo = React.useCallback(() => {
+          const hist = historyRef.current
+          if (hist.past.length === 0) return
+          const prev = hist.past[hist.past.length - 1]
+          hist.past = hist.past.slice(0, -1)
+          hist.future = [nodesRef.current, ...hist.future.slice(0, MAX_HISTORY - 1)]
+          nodesRef.current = prev
+          setNodes(prev)
+          setHistTick(v => v + 1)
+          scheduleSave()
+        }, [scheduleSave])
+
+        const redo = React.useCallback(() => {
+          const hist = historyRef.current
+          if (hist.future.length === 0) return
+          const next = hist.future[0]
+          hist.future = hist.future.slice(1)
+          hist.past = [...hist.past.slice(-(MAX_HISTORY - 1)), nodesRef.current]
+          nodesRef.current = next
+          setNodes(next)
+          setHistTick(v => v + 1)
+          scheduleSave()
+        }, [scheduleSave])
+
+        const screenToWorld = React.useCallback((clientX, clientY) => {
+          const rect = stageRef.current?.getBoundingClientRect()
+          if (!rect) return { x: 0, y: 0 }
+          const vp = viewportRef.current
+          return {
+            x: (clientX - rect.left - vp.x) / vp.zoom,
+            y: (clientY - rect.top - vp.y) / vp.zoom,
+          }
+        }, [])
+
+        const viewportCenterWorld = React.useCallback(() => {
+          const rect = stageRef.current?.getBoundingClientRect()
+          const vp = viewportRef.current
+          if (!rect) return { x: 240, y: 180 }
+          return {
+            x: (rect.width / 2 - vp.x) / vp.zoom,
+            y: (rect.height / 2 - vp.y) / vp.zoom,
+          }
+        }, [])
+
+        const fitNodes = React.useCallback(targetList => {
+          const rect = stageRef.current?.getBoundingClientRect()
+          if (!rect) return
+          const list = targetList && targetList.length > 0 ? targetList : nodesRef.current
+          if (list.length === 0) {
+            setViewport({ x: 0, y: 0, zoom: 1 })
+            return
+          }
+          const map = new Map(nodesRef.current.map(n => [n.id, n]))
+          let minX = Infinity
+          let minY = Infinity
+          let maxX = -Infinity
+          let maxY = -Infinity
+          for (const n of list) {
+            const b = nodeBounds(n, map)
+            minX = Math.min(minX, b.x)
+            minY = Math.min(minY, b.y)
+            maxX = Math.max(maxX, b.x + b.w)
+            maxY = Math.max(maxY, b.y + b.h)
+          }
+          const pad = 72
+          const bw = Math.max(120, maxX - minX)
+          const bh = Math.max(120, maxY - minY)
+          const zoom = Math.min(1.5, Math.max(MIN_ZOOM, Math.min((rect.width - pad * 2) / bw, (rect.height - pad * 2) / bh)))
+          const cx = (minX + maxX) / 2
+          const cy = (minY + maxY) / 2
+          setViewport({
+            x: round2(rect.width / 2 - cx * zoom),
+            y: round2(rect.height / 2 - cy * zoom),
+            zoom: Math.round(zoom * 1000) / 1000,
+          })
+          scheduleSave()
+        }, [scheduleSave])
+
+        const zoomBy = React.useCallback((factor, anchorClient) => {
+          const rect = stageRef.current?.getBoundingClientRect()
+          if (!rect) return
+          const ax = anchorClient ? anchorClient.x - rect.left : rect.width / 2
+          const ay = anchorClient ? anchorClient.y - rect.top : rect.height / 2
+          setViewport(prev => {
+            const nextZoom = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, prev.zoom * factor)) * 1000) / 1000
+            const worldX = (ax - prev.x) / prev.zoom
+            const worldY = (ay - prev.y) / prev.zoom
+            return {
+              x: round2(ax - worldX * nextZoom),
+              y: round2(ay - worldY * nextZoom),
+              zoom: nextZoom,
+            }
+          })
+          scheduleSave()
+        }, [scheduleSave])
+
+        const uploadImagesAt = React.useCallback(async (files, dropWorld = null) => {
+          const imgs = Array.from(files || []).filter(f => f && /^image\//i.test(f.type))
+          if (imgs.length === 0 || !memorial?.id) return
+          setUploading(true)
+          const origin = dropWorld || viewportCenterWorld()
+          const added = []
+          try {
+            for (let i = 0; i < imgs.length; i += 1) {
+              const file = imgs[i]
+              const dataUrl = await new Promise((resolveUrl, rejectUrl) => {
+                const reader = new FileReader()
+                reader.addEventListener('load', () => resolveUrl(String(reader.result || '')))
+                reader.addEventListener('error', () => rejectUrl(new Error('Failed to read image')))
+                reader.readAsDataURL(file)
+              })
+              const dims = await new Promise(resolveDims => {
+                const probe = new Image()
+                probe.addEventListener('load', () => resolveDims({ w: probe.naturalWidth || 480, h: probe.naturalHeight || 320 }))
+                probe.addEventListener('error', () => resolveDims({ w: 480, h: 320 }))
+                probe.src = dataUrl
+              })
+              const res = await store.uploadAsset({
+                memorialId: memorial.id,
+                fileName: file.name || `board-image-${Date.now()}.png`,
+                mimeType: file.type || 'image/png',
+                dataBase64: dataUrl,
+                attach: false,
+              })
+              const savedPath = res?.asset?.path
+              if (!savedPath) continue
+              const maxW = 460
+              const ratio = dims.w > 0 ? dims.h / dims.w : 0.68
+              const w = Math.min(maxW, Math.max(180, dims.w))
+              const hVal = Math.max(120, Math.round(w * ratio))
+              const maxZ = nodesRef.current.reduce((acc, n) => Math.max(acc, n.zIndex || 0), 0) + added.length + 1
+              added.push({
+                id: makeId('img'),
+                type: 'image',
+                path: savedPath,
+                alt: file.name || '',
+                caption: file.name ? file.name.replace(/\.[^.]+$/, '') : '',
+                naturalWidth: dims.w,
+                naturalHeight: dims.h,
+                x: round2(origin.x - w / 2 + i * (w + 36)),
+                y: round2(origin.y - hVal / 2),
+                w,
+                h: hVal,
+                zIndex: maxZ,
+                color: 'blue',
+              })
+            }
+            if (added.length > 0) {
+              commitNodes(prev => [...prev, ...added])
+              setSelectedIds(new Set(added.map(n => n.id)))
+              setTool('select')
+            }
+          } catch (err) {
+            onToast?.(err?.message || String(err))
+          } finally {
+            setUploading(false)
+          }
+        }, [memorial?.id, viewportCenterWorld, commitNodes])
+
+        const deleteSelected = React.useCallback(() => {
+          if (selectedIds.size === 0) return
+          const drop = new Set(selectedIds)
+          commitNodes(prev => prev.filter(n => !drop.has(n.id) || n.locked))
+          setSelectedIds(new Set())
+          setEditingId(null)
+        }, [selectedIds, commitNodes])
+
+        const duplicateSelected = React.useCallback(() => {
+          if (selectedIds.size === 0) return
+          const picked = nodesRef.current.filter(n => selectedIds.has(n.id))
+          if (picked.length === 0) return
+          let maxZ = nodesRef.current.reduce((acc, n) => Math.max(acc, n.zIndex || 0), 0)
+          const clones = picked.map(n => {
+            const copy = {
+              ...n,
+              id: makeId(n.type.slice(0, 3)),
+              x: round2(n.x + 28),
+              y: round2(n.y + 28),
+              zIndex: ++maxZ,
+              locked: false,
+            }
+            delete copy.fromBinding
+            delete copy.toBinding
+            if (Array.isArray(n.points)) copy.points = n.points.map(pt => [round2(pt[0] + 28), round2(pt[1] + 28)])
+            if (copy.shortId) copy.shortId = nextShortId([...nodesRef.current, copy])
+            return copy
+          })
+          commitNodes(prev => [...prev, ...clones])
+          setSelectedIds(new Set(clones.map(c => c.id)))
+        }, [selectedIds, commitNodes])
+
+        React.useEffect(() => {
+          const el = stageRef.current
+          if (!el) return undefined
+          const onWheel = e => {
+            e.preventDefault()
+            if (e.ctrlKey || e.metaKey) {
+              const factor = Math.exp(-e.deltaY * 0.008)
+              zoomBy(factor, { x: e.clientX, y: e.clientY })
+            } else {
+              setViewport(prev => ({
+                ...prev,
+                x: round2(prev.x - e.deltaX),
+                y: round2(prev.y - e.deltaY),
+              }))
+              scheduleSave()
+            }
+          }
+          el.addEventListener('wheel', onWheel, { passive: false })
+          return () => el.removeEventListener('wheel', onWheel)
+        }, [zoomBy, scheduleSave])
+
+        React.useEffect(() => {
+          if (typeof window === 'undefined') return undefined
+          const isTypingTarget = target => {
+            const tag = target?.tagName
+            return tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable
+          }
+          const onKeyDown = e => {
+            if (isImeComposing(e)) return
+            if (e.code === 'Space' && !isTypingTarget(e.target)) {
+              e.preventDefault()
+              setSpaceDown(true)
+              return
+            }
+            if (isTypingTarget(e.target)) return
+            const mod = e.metaKey || e.ctrlKey
+            const k = e.key.toLowerCase()
+            if (mod && k === 'z') {
+              e.preventDefault()
+              if (e.shiftKey) redo()
+              else undo()
+              return
+            }
+            if (mod && k === 'd') { e.preventDefault(); duplicateSelected(); return }
+            if (mod && k === 'a') { e.preventDefault(); setSelectedIds(new Set(nodesRef.current.map(n => n.id))); return }
+            if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return }
+            if (e.key === 'Escape') { setSelectedIds(new Set()); setEditingId(null); setTool('select'); return }
+            if (e.shiftKey && e.key === '!') { e.preventDefault(); fitNodes(); return }
+            if (e.shiftKey && e.key === '@') {
+              e.preventDefault()
+              fitNodes(nodesRef.current.filter(n => selectedIds.has(n.id)))
+              return
+            }
+            if (!mod && !e.altKey) {
+              const map = { v: 'select', h: 'hand', p: 'freehand', a: 'arrow', l: 'line', r: 'rect', o: 'ellipse', s: 'sticky', t: 'text', m: 'markdown', f: 'frame' }
+              if (map[k]) { setTool(map[k]); setEditingId(null) }
+              else if (k === 'i') fileInputRef.current?.click()
+            }
+          }
+          const onKeyUp = e => {
+            if (e.code === 'Space') setSpaceDown(false)
+          }
+          const onPaste = e => {
+            if (isTypingTarget(e.target)) return
+            const items = e.clipboardData?.items
+            if (!items) return
+            const imgs = []
+            for (const item of items) {
+              if (item.kind === 'file' && /^image\//i.test(item.type)) {
+                const f = item.getAsFile()
+                if (f) imgs.push(f)
+              }
+            }
+            if (imgs.length > 0) {
+              e.preventDefault()
+              void uploadImagesAt(imgs)
+            }
+          }
+          window.addEventListener('keydown', onKeyDown)
+          window.addEventListener('keyup', onKeyUp)
+          window.addEventListener('paste', onPaste)
+          return () => {
+            window.removeEventListener('keydown', onKeyDown)
+            window.removeEventListener('keyup', onKeyUp)
+            window.removeEventListener('paste', onPaste)
+          }
+        }, [undo, redo, duplicateSelected, deleteSelected, fitNodes, selectedIds, uploadImagesAt])
+
+        const nodeById = React.useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes])
+        const selectedNodes = React.useMemo(() => nodes.filter(n => selectedIds.has(n.id)), [nodes, selectedIds])
+        const sortedNodes = React.useMemo(() => (
+          nodes.toSorted((a, b) => (a.type === 'frame' ? -1 : 0) - (b.type === 'frame' ? -1 : 0) || (a.zIndex - b.zIndex))
+        ), [nodes])
+
+        const startPan = e => {
+          e.preventDefault()
+          const sx = e.clientX
+          const sy = e.clientY
+          const ox = viewportRef.current.x
+          const oy = viewportRef.current.y
+          setPanning(true)
+          const onMove = ev => {
+            setViewport(prev => ({ ...prev, x: round2(ox + (ev.clientX - sx)), y: round2(oy + (ev.clientY - sy)) }))
+          }
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            setPanning(false)
+            scheduleSave()
+          }
+          window.addEventListener('pointermove', onMove)
+          window.addEventListener('pointerup', onUp)
+        }
+
+        const addQuickCard = (kind, worldPt) => {
+          const maxZ = nodesRef.current.reduce((acc, n) => Math.max(acc, n.zIndex || 0), 0) + 1
+          let created = null
+          if (kind === 'sticky') {
+            created = {
+              id: makeId('stk'),
+              type: 'sticky',
+              x: round2(worldPt.x - 110),
+              y: round2(worldPt.y - 80),
+              w: 220,
+              h: 160,
+              zIndex: maxZ,
+              color: color === 'slate' ? 'amber' : color,
+              text: '',
+              shortId: nextShortId(nodesRef.current),
+            }
+          } else if (kind === 'text') {
+            created = {
+              id: makeId('txt'),
+              type: 'text',
+              x: round2(worldPt.x - 10),
+              y: round2(worldPt.y - 16),
+              w: 220,
+              h: 44,
+              zIndex: maxZ,
+              color,
+              text: '',
+              fontSize: 18,
+            }
+          } else if (kind === 'markdown') {
+            created = {
+              id: makeId('md'),
+              type: 'markdown',
+              x: round2(worldPt.x - 210),
+              y: round2(worldPt.y - 140),
+              w: 420,
+              h: 280,
+              zIndex: maxZ,
+              color: 'slate',
+              title: t('mdTitlePh'),
+              text: '',
+            }
+          }
+          if (!created) return
+          commitNodes(prev => [...prev, created])
+          setSelectedIds(new Set([created.id]))
+          setEditingId(created.id)
+          setTool('select')
+        }
+
+        const onStagePointerDown = e => {
+          if (e.button === 1 || (e.button === 0 && (spaceDown || tool === 'hand'))) {
+            startPan(e)
+            return
+          }
+          if (e.button !== 0) return
+          const pt = screenToWorld(e.clientX, e.clientY)
+          setEditingId(null)
+
+          if (tool === 'sticky' || tool === 'text' || tool === 'markdown') {
+            addQuickCard(tool, pt)
+            return
+          }
+
+          if (tool === 'select') {
+            if (!e.shiftKey) setSelectedIds(new Set())
+            const sx = pt.x
+            const sy = pt.y
+            const startMarquee = { x: sx, y: sy, w: 0, h: 0 }
+            setMarquee(startMarquee)
+            const onMove = ev => {
+              const cur = screenToWorld(ev.clientX, ev.clientY)
+              const box = {
+                x: Math.min(sx, cur.x),
+                y: Math.min(sy, cur.y),
+                w: Math.abs(cur.x - sx),
+                h: Math.abs(cur.y - sy),
+              }
+              setMarquee(box)
+              const map = new Map(nodesRef.current.map(n => [n.id, n]))
+              const hits = new Set()
+              for (const n of nodesRef.current) {
+                if (rectsIntersect(box, nodeBounds(n, map))) hits.add(n.id)
+              }
+              setSelectedIds(hits)
+            }
+            const onUp = () => {
+              window.removeEventListener('pointermove', onMove)
+              window.removeEventListener('pointerup', onUp)
+              setMarquee(null)
+            }
+            window.addEventListener('pointermove', onMove)
+            window.addEventListener('pointerup', onUp)
+            return
+          }
+
+          e.preventDefault()
+          const snapStart = (tool === 'arrow' || tool === 'line')
+            ? findSnapTarget(pt.x, pt.y, nodesRef.current, new Set(), viewportRef.current.zoom)
+            : null
+          const startPt = snapStart ? [snapStart.x, snapStart.y] : [round2(pt.x), round2(pt.y)]
+          let draft = {
+            kind: tool,
+            color,
+            strokeWidth,
+            startX: startPt[0],
+            startY: startPt[1],
+            x: startPt[0],
+            y: startPt[1],
+            w: 0,
+            h: 0,
+            points: [startPt, startPt],
+            fromBinding: snapStart ? { nodeId: snapStart.nodeId, anchor: snapStart.anchor } : undefined,
+            toBinding: undefined,
+          }
+          setDrawing(draft)
+          if (snapStart) setSnapTarget(snapStart)
+
+          const onMove = ev => {
+            const cur = screenToWorld(ev.clientX, ev.clientY)
+            if (draft.kind === 'freehand') {
+              const last = draft.points[draft.points.length - 1]
+              if (Math.hypot(cur.x - last[0], cur.y - last[1]) < 3 / Math.max(0.25, viewportRef.current.zoom)) return
+              draft = { ...draft, points: [...draft.points, [round2(cur.x), round2(cur.y)]] }
+              setDrawing(draft)
+              return
+            }
+            if (draft.kind === 'arrow' || draft.kind === 'line') {
+              const exclude = new Set(draft.fromBinding?.nodeId ? [draft.fromBinding.nodeId] : [])
+              const snapEnd = findSnapTarget(cur.x, cur.y, nodesRef.current, exclude, viewportRef.current.zoom)
+              setSnapTarget(snapEnd)
+              const endPt = snapEnd ? [snapEnd.x, snapEnd.y] : [round2(cur.x), round2(cur.y)]
+              draft = {
+                ...draft,
+                points: [draft.points[0], endPt],
+                toBinding: snapEnd ? { nodeId: snapEnd.nodeId, anchor: snapEnd.anchor } : undefined,
+              }
+              setDrawing(draft)
+              return
+            }
+            draft = {
+              ...draft,
+              x: round2(Math.min(draft.startX, cur.x)),
+              y: round2(Math.min(draft.startY, cur.y)),
+              w: round2(Math.abs(cur.x - draft.startX)),
+              h: round2(Math.abs(cur.y - draft.startY)),
+            }
+            setDrawing(draft)
+          }
+
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            setDrawing(null)
+            setSnapTarget(null)
+            const maxZ = nodesRef.current.reduce((acc, n) => Math.max(acc, n.zIndex || 0), 0) + 1
+            let created = null
+            if (draft.kind === 'freehand') {
+              if (draft.points.length < 2) return
+              const xs = draft.points.map(p => p[0])
+              const ys = draft.points.map(p => p[1])
+              created = {
+                id: makeId('ink'),
+                type: 'freehand',
+                x: round2(Math.min(...xs)),
+                y: round2(Math.min(...ys)),
+                w: Math.max(8, round2(Math.max(...xs) - Math.min(...xs))),
+                h: Math.max(8, round2(Math.max(...ys) - Math.min(...ys))),
+                points: draft.points,
+                color: draft.color,
+                strokeWidth: draft.strokeWidth,
+                zIndex: maxZ,
+                shortId: nextShortId(nodesRef.current),
+              }
+            } else if (draft.kind === 'arrow' || draft.kind === 'line') {
+              const [p0, p1] = draft.points
+              if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) < 10) return
+              created = {
+                id: makeId(draft.kind === 'arrow' ? 'arr' : 'lin'),
+                type: draft.kind,
+                x: round2(Math.min(p0[0], p1[0])),
+                y: round2(Math.min(p0[1], p1[1])),
+                w: Math.max(8, round2(Math.abs(p1[0] - p0[0]))),
+                h: Math.max(8, round2(Math.abs(p1[1] - p0[1]))),
+                points: [p0, p1],
+                color: draft.color,
+                strokeWidth: draft.strokeWidth,
+                ...(draft.fromBinding ? { fromBinding: draft.fromBinding } : {}),
+                ...(draft.toBinding ? { toBinding: draft.toBinding } : {}),
+                zIndex: maxZ,
+                shortId: nextShortId(nodesRef.current),
+              }
+            } else if (draft.kind === 'frame') {
+              if (draft.w < 40 && draft.h < 40) return
+              const frameCount = nodesRef.current.filter(n => n.type === 'frame').length + 1
+              created = {
+                id: makeId('frm'),
+                type: 'frame',
+                title: tf(t, 'frameDefault', { n: frameCount }),
+                x: draft.x,
+                y: draft.y,
+                w: Math.max(180, draft.w),
+                h: Math.max(120, draft.h),
+                color: 'slate',
+                zIndex: 0,
+              }
+            } else if (draft.kind === 'rect' || draft.kind === 'ellipse') {
+              if (draft.w < 10 && draft.h < 10) return
+              created = {
+                id: makeId(draft.kind.slice(0, 3)),
+                type: draft.kind,
+                x: draft.x,
+                y: draft.y,
+                w: Math.max(16, draft.w),
+                h: Math.max(16, draft.h),
+                color: draft.color,
+                strokeWidth: draft.strokeWidth,
+                fillOpacity: 0.08,
+                zIndex: maxZ,
+                shortId: nextShortId(nodesRef.current),
+              }
+            }
+            if (created) {
+              commitNodes(prev => [...prev, created])
+              setSelectedIds(new Set([created.id]))
+              if (draft.kind !== 'freehand') setTool('select')
+            }
+          }
+
+          window.addEventListener('pointermove', onMove)
+          window.addEventListener('pointerup', onUp)
+        }
+
+        const startNodeMove = (e, node) => {
+          if (e.button !== 0 || spaceDown || tool !== 'select') return
+          if (editingId === node.id) return
+          e.stopPropagation()
+          let activeSet
+          if (e.shiftKey) {
+            activeSet = new Set(selectedIds)
+            if (activeSet.has(node.id)) activeSet.delete(node.id)
+            else activeSet.add(node.id)
+            setSelectedIds(activeSet)
+            return
+          }
+          activeSet = selectedIds.has(node.id) ? new Set(selectedIds) : new Set([node.id])
+          setSelectedIds(activeSet)
+
+          if (node.locked) return
+          const moveIds = new Set(activeSet)
+          for (const id of activeSet) {
+            const n = nodeById.get(id)
+            if (n?.type === 'frame') {
+              for (const child of nodesRef.current) {
+                if (isContainedInFrame(child, n) && !child.locked) moveIds.add(child.id)
+              }
+            }
+          }
+          for (const id of moveIds) {
+            if (nodeById.get(id)?.locked) moveIds.delete(id)
+          }
+          if (moveIds.size === 0) return
+
+          const startPt = screenToWorld(e.clientX, e.clientY)
+          const snapshot = nodesRef.current
+          const origMap = new Map(snapshot.filter(n => moveIds.has(n.id)).map(n => [n.id, n]))
+          const staticNodes = snapshot.filter(n => !moveIds.has(n.id) && n.type !== 'freehand' && n.type !== 'line' && n.type !== 'arrow')
+          const anchorOrig = origMap.get(node.id)
+          let moved = false
+          let latestList = snapshot
+
+          const onMove = ev => {
+            const cur = screenToWorld(ev.clientX, ev.clientY)
+            let dx = cur.x - startPt.x
+            let dy = cur.y - startPt.y
+            if (!moved && Math.hypot(dx, dy) < 2 / Math.max(0.25, viewportRef.current.zoom)) return
+            moved = true
+            if (anchorOrig && !ev.altKey && anchorOrig.type !== 'line' && anchorOrig.type !== 'arrow' && anchorOrig.type !== 'freehand') {
+              const res = computeAlignmentGuides({ x: anchorOrig.x + dx, y: anchorOrig.y + dy, w: anchorOrig.w, h: anchorOrig.h }, staticNodes, viewportRef.current.zoom)
+              dx += res.dx
+              dy += res.dy
+              setGuides(res.guides)
+            } else {
+              setGuides([])
+            }
+            latestList = snapshot.map(n => {
+              if (!moveIds.has(n.id)) return n
+              const o = origMap.get(n.id)
+              const next = { ...o, x: round2(o.x + dx), y: round2(o.y + dy) }
+              if (Array.isArray(o.points)) next.points = o.points.map(pt => [round2(pt[0] + dx), round2(pt[1] + dy)])
+              return next
+            })
+            nodesRef.current = latestList
+            setNodes(latestList)
+          }
+
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            setGuides([])
+            if (moved) {
+              historyRef.current.past = [...historyRef.current.past.slice(-(MAX_HISTORY - 1)), snapshot]
+              historyRef.current.future = []
+              setHistTick(v => v + 1)
+              scheduleSave()
+            }
+          }
+
+          window.addEventListener('pointermove', onMove)
+          window.addEventListener('pointerup', onUp)
+        }
+
+        const startResize = (e, node, handle) => {
+          if (e.button !== 0 || node.locked) return
+          e.stopPropagation()
+          e.preventDefault()
+          const startPt = screenToWorld(e.clientX, e.clientY)
+          const snapshot = nodesRef.current
+          const orig = node
+          const ratio = orig.h > 0 ? orig.w / orig.h : 1
+          let moved = false
+
+          const onMove = ev => {
+            const cur = screenToWorld(ev.clientX, ev.clientY)
+            const dx = cur.x - startPt.x
+            const dy = cur.y - startPt.y
+            moved = true
+            let left = orig.x
+            let top = orig.y
+            let right = orig.x + orig.w
+            let bottom = orig.y + orig.h
+            if (handle.includes('w')) left = Math.min(right - 24, orig.x + dx)
+            if (handle.includes('e')) right = Math.max(left + 24, orig.x + orig.w + dx)
+            if (handle.includes('n')) top = Math.min(bottom - 24, orig.y + dy)
+            if (handle.includes('s')) bottom = Math.max(top + 24, orig.y + orig.h + dy)
+            if (orig.type === 'image' && handle.length === 2 && !ev.shiftKey) {
+              const newW = right - left
+              const newH = Math.max(24, newW / ratio)
+              if (handle.includes('n')) top = bottom - newH
+              else bottom = top + newH
+            }
+            const nextList = snapshot.map(n => (n.id === orig.id ? {
+              ...n,
+              x: round2(left),
+              y: round2(top),
+              w: round2(right - left),
+              h: round2(bottom - top),
+            } : n))
+            nodesRef.current = nextList
+            setNodes(nextList)
+          }
+
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            if (moved) {
+              historyRef.current.past = [...historyRef.current.past.slice(-(MAX_HISTORY - 1)), snapshot]
+              historyRef.current.future = []
+              setHistTick(v => v + 1)
+              scheduleSave()
+            }
+          }
+          window.addEventListener('pointermove', onMove)
+          window.addEventListener('pointerup', onUp)
+        }
+
+        const startConnectorEndDrag = (e, conn, endIdx) => {
+          if (e.button !== 0 || conn.locked) return
+          e.stopPropagation()
+          e.preventDefault()
+          const snapshot = nodesRef.current
+          const map = new Map(snapshot.map(n => [n.id, n]))
+          const [origP0, origP1] = resolveConnectorPts(conn, map)
+          let moved = false
+
+          const onMove = ev => {
+            const cur = screenToWorld(ev.clientX, ev.clientY)
+            moved = true
+            const otherBind = endIdx === 0 ? conn.toBinding?.nodeId : conn.fromBinding?.nodeId
+            const snap = findSnapTarget(cur.x, cur.y, snapshot, new Set(otherBind ? [otherBind] : []), viewportRef.current.zoom)
+            setSnapTarget(snap)
+            const pt = snap ? [snap.x, snap.y] : [round2(cur.x), round2(cur.y)]
+            const nextPts = endIdx === 0 ? [pt, origP1] : [origP0, pt]
+            const nextList = snapshot.map(n => {
+              if (n.id !== conn.id) return n
+              const updated = {
+                ...n,
+                points: nextPts,
+                x: round2(Math.min(nextPts[0][0], nextPts[1][0])),
+                y: round2(Math.min(nextPts[0][1], nextPts[1][1])),
+                w: Math.max(8, round2(Math.abs(nextPts[1][0] - nextPts[0][0]))),
+                h: Math.max(8, round2(Math.abs(nextPts[1][1] - nextPts[0][1]))),
+              }
+              if (endIdx === 0) {
+                if (snap) updated.fromBinding = { nodeId: snap.nodeId, anchor: snap.anchor }
+                else delete updated.fromBinding
+              } else if (snap) {
+                updated.toBinding = { nodeId: snap.nodeId, anchor: snap.anchor }
+              } else {
+                delete updated.toBinding
+              }
+              return updated
+            })
+            nodesRef.current = nextList
+            setNodes(nextList)
+          }
+
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            setSnapTarget(null)
+            if (moved) {
+              historyRef.current.past = [...historyRef.current.past.slice(-(MAX_HISTORY - 1)), snapshot]
+              historyRef.current.future = []
+              setHistTick(v => v + 1)
+              scheduleSave()
+            }
+          }
+          window.addEventListener('pointermove', onMove)
+          window.addEventListener('pointerup', onUp)
+        }
+
+        const updateSelected = patch => {
+          if (selectedIds.size === 0) return
+          commitNodes(prev => prev.map(n => (selectedIds.has(n.id) && !n.locked ? { ...n, ...patch } : n)))
+        }
+
+        const alignSelected = kind => {
+          const picked = selectedNodes.filter(n => !n.locked)
+          if (picked.length < 2) return
+          const map = new Map(picked.map(n => [n.id, n]))
+          if (kind === 'left') {
+            const minX = Math.min(...picked.map(n => n.x))
+            commitNodes(prev => prev.map(n => (map.has(n.id) ? { ...n, x: round2(minX) } : n)))
+          } else if (kind === 'top') {
+            const minY = Math.min(...picked.map(n => n.y))
+            commitNodes(prev => prev.map(n => (map.has(n.id) ? { ...n, y: round2(minY) } : n)))
+          } else if (kind === 'dist-h') {
+            const ordered = picked.toSorted((a, b) => a.x - b.x)
+            let cursor = ordered[0].x
+            const posMap = new Map()
+            for (const n of ordered) {
+              posMap.set(n.id, round2(cursor))
+              cursor += n.w + 36
+            }
+            commitNodes(prev => prev.map(n => (posMap.has(n.id) ? { ...n, x: posMap.get(n.id) } : n)))
+          }
+        }
+
+        const wrapSelectedInFrame = () => {
+          if (selectedNodes.length === 0) return
+          const map = new Map(nodes.map(n => [n.id, n]))
+          let minX = Infinity
+          let minY = Infinity
+          let maxX = -Infinity
+          let maxY = -Infinity
+          for (const n of selectedNodes) {
+            const b = nodeBounds(n, map)
+            minX = Math.min(minX, b.x)
+            minY = Math.min(minY, b.y)
+            maxX = Math.max(maxX, b.x + b.w)
+            maxY = Math.max(maxY, b.y + b.h)
+          }
+          const frameCount = nodes.filter(n => n.type === 'frame').length + 1
+          const frame = {
+            id: makeId('frm'),
+            type: 'frame',
+            title: tf(t, 'frameDefault', { n: frameCount }),
+            x: round2(minX - 28),
+            y: round2(minY - 36),
+            w: round2(Math.max(200, maxX - minX + 56)),
+            h: round2(Math.max(140, maxY - minY + 64)),
+            color: 'slate',
+            zIndex: 0,
+          }
+          commitNodes(prev => [frame, ...prev])
+          setSelectedIds(new Set([frame.id]))
+        }
+
+        const shiftZOrder = dir => {
+          if (selectedIds.size === 0) return
+          const minZ = nodes.reduce((acc, n) => Math.min(acc, n.zIndex || 1), 1)
+          const maxZ = nodes.reduce((acc, n) => Math.max(acc, n.zIndex || 1), 1)
+          commitNodes(prev => prev.map(n => {
+            if (!selectedIds.has(n.id) || n.type === 'frame') return n
+            return { ...n, zIndex: dir === 'front' ? maxZ + 1 : Math.max(1, minZ - 1) }
+          }))
+        }
+
+        const handleExportPng = () => {
+          const snap = renderBoardSnapshot(stageRef.current, nodesRef.current, selectedIds)
+          if (!snap) { onToast?.(t('needContent')); return }
+          const a = document.createElement('a')
+          a.href = snap.dataUrl
+          a.download = `${(memorial?.title || 'board').replace(/[^\w\u4e00-\u9fa5-]+/g, '-').slice(0, 48)}.${snap.ext}`
+          document.body.appendChild(a)
+          a.click()
+          a.remove()
+          onToast?.(t('exportedToast'), 'success')
+        }
+
+        const handleDispatch = async (mode, overrideIds = null) => {
+          if (!memorial?.sessionId) return
+          const scopeSet = overrideIds ? new Set(overrideIds) : selectedIds
+          const hasAnyContent = nodesRef.current.length > 0 || promptText.trim().length > 0
+          if (!hasAnyContent) {
+            onToast?.(t('needContent'))
+            return
+          }
+          setSending(true)
+          try {
+            await flushSave()
+            const snap = renderBoardSnapshot(stageRef.current, nodesRef.current, scopeSet)
+            const snapshots = snap ? [{
+              mediaType: snap.mediaType,
+              data: snap.data,
+              name: `${(memorial.title || 'board').replace(/[^\w-]+/g, '-').slice(0, 40) || 'board'}-snapshot.${snap.ext}`,
+              annotationShortIds: snap.shortIds,
+            }] : []
+            await store.dispatch({
+              memorialId: memorial.id,
+              mode,
+              surface: 'board',
+              extraNote: promptText.trim(),
+              observedVersion: memorial.currentVersion || 1,
+              selectedNodeIds: scopeSet.size > 0 ? [...scopeSet] : [],
+              ...(snapshots.length > 0 ? { snapshots } : {}),
+            })
+            setPromptText('')
+            onToast?.(t('sentToast'), 'success', {
+              label: t('openCanvas'),
+              onClick: () => store.openSession(memorial.sessionId, 'chat'),
+            })
+          } catch (err) {
+            onToast?.(err?.message || String(err))
+          } finally {
+            setSending(false)
+          }
+        }
+
+        const onPromptKeyDown = e => {
+          if (isImeComposing(e)) return
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            if (!sending) void handleDispatch('revise')
+          }
+        }
+
+        const onDropFiles = e => {
+          e.preventDefault()
+          setDragFiles(false)
+          const files = e.dataTransfer?.files
+          if (!files || files.length === 0) return
+          const pt = screenToWorld(e.clientX, e.clientY)
+          void uploadImagesAt(files, pt)
+        }
+
+        const gridStep = Math.max(12, Math.round(24 * viewport.zoom))
+        const dotStyle = {
+          backgroundSize: `${gridStep}px ${gridStep}px`,
+          backgroundPosition: `${Math.round(viewport.x)}px ${Math.round(viewport.y)}px`,
+        }
+        const worldStyle = {
+          transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`,
+        }
+
+        const singleSel = selectedNodes.length === 1 ? selectedNodes[0] : null
+        const showStrokeOpts = selectedNodes.some(n => ['rect', 'ellipse', 'line', 'arrow', 'freehand'].includes(n.type))
+        const showConnOpts = selectedNodes.some(n => n.type === 'line' || n.type === 'arrow')
+        const showFontOpts = selectedNodes.some(n => n.type === 'text')
+        const anyLocked = selectedNodes.some(n => n.locked)
+        const canUndo = histTick >= 0 && historyRef.current.past.length > 0
+        const canRedo = histTick >= 0 && historyRef.current.future.length > 0
+
+        const tools = [
+          { id: 'select', label: t('toolSelect') },
+          { id: 'hand', label: t('toolHand') },
+          { id: 'freehand', label: t('toolFreehand') },
+          { id: 'arrow', label: t('toolArrow') },
+          { id: 'line', label: t('toolLine') },
+          { id: 'rect', label: t('toolRect') },
+          { id: 'ellipse', label: t('toolEllipse') },
+          { id: 'sticky', label: t('toolSticky') },
+          { id: 'text', label: t('toolText') },
+          { id: 'markdown', label: t('toolMarkdown') },
+          { id: 'frame', label: t('toolFrame') },
+        ]
+
+        return h('div', {
+          ref: stageRef,
+          className: `mmb-stage${panning ? ' is-panning' : ''}${spaceDown || tool === 'hand' ? ' is-hand' : ''}${tool !== 'select' && tool !== 'hand' ? ' is-draw' : ''}${dragFiles ? ' is-drag-files' : ''}`,
+          style: dotStyle,
+          onPointerDown: onStagePointerDown,
+          onDragEnter: e => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); setDragFiles(true) } },
+          onDragOver: e => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } },
+          onDragLeave: e => { if (e.currentTarget === e.target) setDragFiles(false) },
+          onDrop: onDropFiles,
+        },
+        h('input', {
+          ref: fileInputRef,
+          type: 'file',
+          accept: 'image/*',
+          multiple: true,
+          className: 'mmb-sr',
+          onChange: e => {
+            if (e.target.files?.length) void uploadImagesAt(e.target.files)
+            e.target.value = ''
+          },
+        }),
+
+        dragFiles ? h('div', { className: 'mmb-drop-banner' }, t('dropImagesHint')) : null,
+
+        h('div', { className: 'mmb-status-pill' },
+          memorial?.boardPath ? h('span', { className: 'mmb-path-chip mmp-ellip', title: memorial.boardPath }, memorial.boardPath) : null,
+          uploading ? h('span', { className: 'mmb-sync-tag' }, t('uploading')) : null,
+          syncState === 'saving' ? h('span', { className: 'mmb-sync-tag' }, t('saving')) : null,
+          syncState === 'saved' ? h('span', { className: 'mmb-sync-tag is-ok' }, t('saved')) : null),
+
+        selectedNodes.length > 0 ? h('div', {
+          className: 'mmb-inspector',
+          onPointerDown: e => e.stopPropagation(),
+          onClick: e => e.stopPropagation(),
+        },
+        h('div', { className: 'mmb-insp-group' },
+          COLORS.map(c => h('button', {
+            key: c,
+            type: 'button',
+            className: `mmb-swatch${selectedNodes.every(n => n.color === c) ? ' is-on' : ''}`,
+            style: { '--sw': COLOR_META[c].stroke },
+            'aria-label': c,
+            onClick: () => { setColor(c); updateSelected({ color: c }) },
+          }))),
+        showStrokeOpts ? h('div', { className: 'mmb-insp-group' },
+          STROKE_WIDTHS.map((sw, idx) => h(Button, {
+            key: sw,
+            size: 'sm',
+            variant: singleSel?.strokeWidth === sw ? 'primary' : 'ghost',
+            onClick: () => { setStrokeWidth(sw); updateSelected({ strokeWidth: sw }) },
+          }, idx === 0 ? 'S' : (idx === 1 ? 'M' : 'L')))) : null,
+        showConnOpts ? h('div', { className: 'mmb-insp-group' },
+          h(Button, {
+            size: 'sm',
+            variant: singleSel?.dashed ? 'primary' : 'ghost',
+            onClick: () => updateSelected({ dashed: !singleSel?.dashed }),
+          }, t('dashed')),
+          h(Button, {
+            size: 'sm',
+            variant: singleSel?.curved ? 'primary' : 'ghost',
+            onClick: () => updateSelected({ curved: !singleSel?.curved }),
+          }, t('curved')),
+          singleSel ? h(Button, {
+            size: 'sm',
+            variant: 'ghost',
+            onClick: () => setEditingId(singleSel.id),
+          }, t('addLabel')) : null) : null,
+        showFontOpts ? h('div', { className: 'mmb-insp-group' },
+          FONT_SIZES.map(fs => h(Button, {
+            key: fs,
+            size: 'sm',
+            variant: singleSel?.fontSize === fs ? 'primary' : 'ghost',
+            onClick: () => updateSelected({ fontSize: fs }),
+          }, `${fs}`))) : null,
+        selectedNodes.length >= 2 ? h('div', { className: 'mmb-insp-group' },
+          wrapTip(t('alignLeft'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('alignLeft'), icon: h(IconBoard, { kind: 'align-left', size: 13 }), onClick: () => alignSelected('left') }), 'bottom'),
+          wrapTip(t('alignTop'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('alignTop'), icon: h(IconBoard, { kind: 'align-top', size: 13 }), onClick: () => alignSelected('top') }), 'bottom'),
+          wrapTip(t('distributeH'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('distributeH'), icon: h(IconBoard, { kind: 'dist-h', size: 13 }), onClick: () => alignSelected('dist-h') }), 'bottom'),
+          wrapTip(t('groupFrame'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('groupFrame'), icon: h(IconBoard, { kind: 'frame', size: 13 }), onClick: wrapSelectedInFrame }), 'bottom')) : null,
+        h('div', { className: 'mmb-insp-group' },
+          wrapTip(t('bringFront'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('bringFront'), icon: h(IconBoard, { kind: 'front', size: 13 }), onClick: () => shiftZOrder('front') }), 'bottom'),
+          wrapTip(t('sendBack'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('sendBack'), icon: h(IconBoard, { kind: 'back', size: 13 }), onClick: () => shiftZOrder('back') }), 'bottom'),
+          wrapTip(anyLocked ? t('unlock') : t('lock'), h(Button, {
+            size: 'sm', variant: anyLocked ? 'primary' : 'ghost', 'aria-label': anyLocked ? t('unlock') : t('lock'),
+            icon: h(IconBoard, { kind: anyLocked ? 'lock' : 'unlock', size: 13 }),
+            onClick: () => commitNodes(prev => prev.map(n => (selectedIds.has(n.id) ? { ...n, locked: !anyLocked } : n))),
+          }), 'bottom'),
+          wrapTip(t('duplicate'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('duplicate'), icon: h(IconBoard, { kind: 'copy', size: 13 }), onClick: duplicateSelected }), 'bottom'),
+          wrapTip(t('deleteSel'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('deleteSel'), icon: h(IconTrashOutlineRegular, { size: 13 }), onClick: deleteSelected }), 'bottom'))) : null,
+
+        h('div', { className: 'mmb-world', style: worldStyle },
+          sortedNodes.map(n => {
+            if (['rect', 'ellipse', 'line', 'arrow', 'freehand'].includes(n.type)) return null
+            const isSel = selectedIds.has(n.id)
+            const isEdit = editingId === n.id
+            const cm = COLOR_META[n.color] || COLOR_META.slate
+
+            if (n.type === 'frame') {
+              return h('div', {
+                key: n.id,
+                className: `mmb-node mmb-frame${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+                style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 0 },
+                onPointerDown: e => startNodeMove(e, n),
+              },
+              h('div', { className: 'mmb-frame-head', onDoubleClick: e => { e.stopPropagation(); setEditingId(n.id) } },
+                isEdit
+                  ? h(Input, {
+                      value: n.title || '',
+                      className: 'mmb-frame-input',
+                      onChange: e => commitNodes(prev => prev.map(x => (x.id === n.id ? { ...x, title: e.target.value } : x)), { recordHistory: false }),
+                      onBlur: () => setEditingId(null),
+                      onKeyDown: e => { if (!isImeComposing(e) && (e.key === 'Enter' || e.key === 'Escape')) setEditingId(null) },
+                      onPointerDown: e => e.stopPropagation(),
+                    })
+                  : h('span', { className: 'mmb-frame-title' }, n.title || 'Frame'),
+                memorial?.sessionId ? h('button', {
+                  type: 'button',
+                  className: 'mmb-frame-send',
+                  onPointerDown: e => e.stopPropagation(),
+                  onClick: e => { e.stopPropagation(); void handleDispatch('revise', [n.id]) },
+                }, t('frameSend')) : null))
+            }
+
+            if (n.type === 'image') {
+              const url = resolveAssetUrl(memorial?.id, n.path, memorial?.workspacePath)
+              return h('div', {
+                key: n.id,
+                className: `mmb-node mmb-image${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+                style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 1 },
+                onPointerDown: e => startNodeMove(e, n),
+                onDoubleClick: e => { e.stopPropagation(); if (url) setLightbox({ src: url, alt: n.caption || n.alt || '' }) },
+              },
+              url ? h('img', {
+                src: url,
+                alt: n.alt || '',
+                draggable: false,
+                'data-board-node-id': n.id,
+                className: 'mmb-img-el',
+              }) : h('div', { className: 'mmb-img-missing' }, n.path),
+              (n.caption || n.alt) ? h('div', { className: 'mmb-img-cap mmp-ellip' }, n.caption || n.alt) : null)
+            }
+
+            if (n.type === 'sticky') {
+              return h('div', {
+                key: n.id,
+                className: `mmb-node mmb-sticky${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+                style: {
+                  left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 2,
+                  background: cm.stickyBg, borderColor: cm.stickyBorder, color: cm.stickyText,
+                },
+                onPointerDown: e => startNodeMove(e, n),
+                onDoubleClick: e => { e.stopPropagation(); if (!n.locked) setEditingId(n.id) },
+              },
+              n.shortId ? h('span', { className: 'mmb-badge', style: { background: cm.stroke } }, n.shortId) : null,
+              isEdit
+                ? h('textarea', {
+                    className: 'mmb-sticky-ta',
+                    value: n.text || '',
+                    placeholder: t('stickyPh'),
+                    autoFocus: true,
+                    onPointerDown: e => e.stopPropagation(),
+                    onChange: e => commitNodes(prev => prev.map(x => (x.id === n.id ? { ...x, text: e.target.value } : x)), { recordHistory: false }),
+                    onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') setEditingId(null) },
+                    onBlur: () => setEditingId(null),
+                  })
+                : h('div', { className: 'mmb-sticky-body' }, n.text || h('span', { className: 'mmb-ph' }, t('stickyPh'))))
+            }
+
+            if (n.type === 'text') {
+              return h('div', {
+                key: n.id,
+                className: `mmb-node mmb-text${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+                style: {
+                  left: `${n.x}px`, top: `${n.y}px`, minWidth: `${n.w}px`, minHeight: `${n.h}px`, zIndex: n.zIndex || 3,
+                  fontSize: `${n.fontSize || 18}px`,
+                  color: n.color === 'slate' ? 'var(--dsw-alias-label-primary)' : cm.stroke,
+                },
+                onPointerDown: e => startNodeMove(e, n),
+                onDoubleClick: e => { e.stopPropagation(); if (!n.locked) setEditingId(n.id) },
+              },
+              isEdit
+                ? h('textarea', {
+                    className: 'mmb-text-ta',
+                    value: n.text || '',
+                    placeholder: t('textPh'),
+                    autoFocus: true,
+                    onPointerDown: e => e.stopPropagation(),
+                    onChange: e => commitNodes(prev => prev.map(x => (x.id === n.id ? { ...x, text: e.target.value } : x)), { recordHistory: false }),
+                    onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') setEditingId(null) },
+                    onBlur: () => setEditingId(null),
+                  })
+                : h('div', { className: 'mmb-text-body' }, n.text || h('span', { className: 'mmb-ph' }, t('textPh'))))
+            }
+
+            if (n.type === 'markdown') {
+              return h('div', {
+                key: n.id,
+                className: `mmb-node mmb-md${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+                style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 2 },
+                onPointerDown: e => startNodeMove(e, n),
+                onDoubleClick: e => { e.stopPropagation(); if (!n.locked) setEditingId(n.id) },
+              },
+              h('div', { className: 'mmb-md-head' },
+                isEdit
+                  ? h(Input, {
+                      value: n.title || '',
+                      placeholder: t('mdTitlePh'),
+                      onPointerDown: e => e.stopPropagation(),
+                      onChange: e => commitNodes(prev => prev.map(x => (x.id === n.id ? { ...x, title: e.target.value } : x)), { recordHistory: false }),
+                      onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') setEditingId(null) },
+                    })
+                  : h('span', { className: 'mmb-md-title mmp-ellip' }, n.title || 'Markdown'),
+                isEdit ? h(Button, { size: 'sm', variant: 'primary', onPointerDown: e => e.stopPropagation(), onClick: () => setEditingId(null) }, t('done')) : null),
+              isEdit
+                ? h('textarea', {
+                    className: 'mmb-md-ta',
+                    value: n.text || '',
+                    placeholder: t('mdBodyPh'),
+                    autoFocus: true,
+                    onPointerDown: e => e.stopPropagation(),
+                    onChange: e => commitNodes(prev => prev.map(x => (x.id === n.id ? { ...x, text: e.target.value } : x)), { recordHistory: false }),
+                    onKeyDown: e => { if (!isImeComposing(e) && e.key === 'Escape') setEditingId(null) },
+                  })
+                : h('div', { className: 'mmb-md-body' },
+                    MarkdownText
+                      ? h(MarkdownText, { text: n.text || '' })
+                      : h('pre', { className: 'mmb-md-pre' }, n.text || '')))
+            }
+
+            if (n.type === 'canvas') {
+              return h('div', {
+                key: n.id,
+                className: `mmb-node mmb-canvas${isSel ? ' is-sel' : ''}${n.locked ? ' is-locked' : ''}`,
+                style: { left: `${n.x}px`, top: `${n.y}px`, width: `${n.w}px`, height: `${n.h}px`, zIndex: n.zIndex || 2 },
+                onPointerDown: e => startNodeMove(e, n),
+              },
+              h('div', { className: 'mmb-md-head' },
+                h('span', { className: 'mmb-md-title mmp-ellip' }, h(IconCodeOutlineRegular, { size: 13 }), ' ', n.title || n.path),
+                h(Button, {
+                  size: 'sm',
+                  variant: 'ghost',
+                  icon: h(IconRightUpOutlineRegular, { size: 12 }),
+                  onPointerDown: e => e.stopPropagation(),
+                  onClick: e => {
+                    e.stopPropagation()
+                    ctx.sidebarRight?.openResource?.({ kind: 'file', path: n.path }, { title: n.title || n.path })
+                  },
+                }, t('openCanvas'))),
+              h('div', { className: 'mmb-canvas-body' },
+                h('code', { className: 'mmb-canvas-path' }, n.path)))
+            }
+            return null
+          }),
+
+          h('svg', { className: 'mmb-svg-layer' },
+            h('defs', null,
+              COLORS.map(c => h('marker', {
+                key: c,
+                id: `mmb-arr-${c}`,
+                viewBox: '0 0 10 10', refX: 8.5, refY: 5, markerWidth: 6.5, markerHeight: 6.5, orient: 'auto-start-reverse',
+              }, h('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: COLOR_META[c].stroke })))),
+
+            sortedNodes.map(n => {
+              if (!['rect', 'ellipse', 'line', 'arrow', 'freehand'].includes(n.type)) return null
+              const isSel = selectedIds.has(n.id)
+              const cm = COLOR_META[n.color] || COLOR_META.vermilion
+              const sw = n.strokeWidth || 2.5
+              const dash = n.dashed ? '8 5' : undefined
+
+              if (n.type === 'rect') {
+                return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => startNodeMove(e, n) },
+                  h('rect', {
+                    x: n.x, y: n.y, width: n.w, height: n.h, rx: 8,
+                    fill: cm.fill, stroke: cm.stroke, strokeWidth: sw, strokeDasharray: dash,
+                    className: 'mmb-hit-shape',
+                  }),
+                  n.shortId ? h('g', { transform: `translate(${n.x}, ${n.y - 22})` },
+                    h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
+                    h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null,
+                  isSel ? h('rect', { x: n.x - 2, y: n.y - 2, width: n.w + 4, height: n.h + 4, rx: 9, fill: 'none', stroke: 'var(--dsw-alias-state-business-primary)', strokeWidth: 1.4 / viewport.zoom, strokeDasharray: `${4 / viewport.zoom} ${3 / viewport.zoom}`, pointerEvents: 'none' }) : null)
+              }
+
+              if (n.type === 'ellipse') {
+                return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => startNodeMove(e, n) },
+                  h('ellipse', {
+                    cx: n.x + n.w / 2, cy: n.y + n.h / 2, rx: Math.max(2, n.w / 2), ry: Math.max(2, n.h / 2),
+                    fill: cm.fill, stroke: cm.stroke, strokeWidth: sw, strokeDasharray: dash,
+                    className: 'mmb-hit-shape',
+                  }),
+                  n.shortId ? h('g', { transform: `translate(${n.x}, ${n.y - 22})` },
+                    h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
+                    h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null)
+              }
+
+              if (n.type === 'freehand') {
+                const d = smoothPath(n.points)
+                return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => startNodeMove(e, n) },
+                  h('path', { d, fill: 'none', stroke: 'transparent', strokeWidth: Math.max(14, sw * 4), className: 'mmb-hit-stroke' }),
+                  h('path', { d, fill: 'none', stroke: cm.stroke, strokeWidth: sw, strokeLinecap: 'round', strokeLinejoin: 'round', pointerEvents: 'none' }),
+                  n.shortId ? h('g', { transform: `translate(${n.x}, ${n.y - 22})` },
+                    h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
+                    h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null)
+              }
+
+              if (n.type === 'line' || n.type === 'arrow') {
+                const [p0, p1] = resolveConnectorPts(n, nodeById)
+                const geom = connectorPathData(p0, p1, n.curved)
+                const handleR = 5.5 / Math.max(0.35, viewport.zoom)
+                return h('g', { key: n.id, className: 'mmb-svg-item', onPointerDown: e => startNodeMove(e, n), onDoubleClick: e => { e.stopPropagation(); setEditingId(n.id) } },
+                  h('path', { d: geom.d, fill: 'none', stroke: 'transparent', strokeWidth: Math.max(16, sw * 4), className: 'mmb-hit-stroke' }),
+                  h('path', {
+                    d: geom.d, fill: 'none', stroke: cm.stroke, strokeWidth: sw, strokeLinecap: 'round', strokeDasharray: dash,
+                    markerEnd: n.type === 'arrow' ? `url(#mmb-arr-${n.color || 'vermilion'})` : undefined,
+                    pointerEvents: 'none',
+                  }),
+                  n.label ? h('g', { transform: `translate(${geom.mid[0]}, ${geom.mid[1]})`, pointerEvents: 'none' },
+                    h('rect', { x: -(n.label.length * 4.5 + 10), y: -11, width: n.label.length * 9 + 20, height: 22, rx: 6, fill: 'var(--dsw-alias-bg-layer-2)', stroke: cm.stroke, strokeWidth: 1 }),
+                    h('text', { x: 0, y: 4, textAnchor: 'middle', fill: cm.stroke, fontSize: 12, fontWeight: 600 }, n.label)) : null,
+                  n.shortId ? h('g', { transform: `translate(${geom.mid[0] - 12}, ${geom.mid[1] - (n.label ? 32 : 22)})`, pointerEvents: 'none' },
+                    h('rect', { x: 0, y: 0, width: Math.max(24, n.shortId.length * 8 + 10), height: 18, rx: 9, fill: cm.stroke }),
+                    h('text', { x: 6, y: 12.5, fill: '#fff', fontSize: 10.5, fontWeight: 700 }, n.shortId)) : null,
+                  isSel && !n.locked ? h('circle', {
+                    cx: p0[0], cy: p0[1], r: handleR, className: 'mmb-end-handle',
+                    onPointerDown: e => startConnectorEndDrag(e, n, 0),
+                  }) : null,
+                  isSel && !n.locked ? h('circle', {
+                    cx: p1[0], cy: p1[1], r: handleR, className: 'mmb-end-handle',
+                    onPointerDown: e => startConnectorEndDrag(e, n, 1),
+                  }) : null)
+              }
+              return null
+            }),
+
+            drawing ? (() => {
+              const cm = COLOR_META[drawing.color] || COLOR_META.vermilion
+              if (drawing.kind === 'freehand') {
+                return h('path', { d: smoothPath(drawing.points), fill: 'none', stroke: cm.stroke, strokeWidth: drawing.strokeWidth, strokeLinecap: 'round', strokeLinejoin: 'round', pointerEvents: 'none' })
+              }
+              if (drawing.kind === 'arrow' || drawing.kind === 'line') {
+                const geom = connectorPathData(drawing.points[0], drawing.points[1], false)
+                return h('path', {
+                  d: geom.d, fill: 'none', stroke: cm.stroke, strokeWidth: drawing.strokeWidth, strokeLinecap: 'round',
+                  markerEnd: drawing.kind === 'arrow' ? `url(#mmb-arr-${drawing.color || 'vermilion'})` : undefined,
+                  pointerEvents: 'none',
+                })
+              }
+              if (drawing.kind === 'ellipse') {
+                return h('ellipse', { cx: drawing.x + drawing.w / 2, cy: drawing.y + drawing.h / 2, rx: drawing.w / 2, ry: drawing.h / 2, fill: cm.fill, stroke: cm.stroke, strokeWidth: drawing.strokeWidth, pointerEvents: 'none' })
+              }
+              return h('rect', {
+                x: drawing.x, y: drawing.y, width: drawing.w, height: drawing.h, rx: drawing.kind === 'frame' ? 12 : 8,
+                fill: drawing.kind === 'frame' ? 'rgba(100,116,139,.05)' : cm.fill,
+                stroke: drawing.kind === 'frame' ? '#64748b' : cm.stroke,
+                strokeWidth: drawing.kind === 'frame' ? 1.5 : drawing.strokeWidth,
+                strokeDasharray: drawing.kind === 'frame' ? '6 4' : undefined,
+                pointerEvents: 'none',
+              })
+            })() : null,
+
+            snapTarget ? h('g', { pointerEvents: 'none' },
+              h('rect', {
+                x: snapTarget.node.x - 3, y: snapTarget.node.y - 3, width: snapTarget.node.w + 6, height: snapTarget.node.h + 6, rx: 10,
+                fill: 'none', stroke: 'var(--dsw-alias-state-business-primary)', strokeWidth: 2 / viewport.zoom, opacity: 0.75,
+              }),
+              h('circle', {
+                cx: snapTarget.x, cy: snapTarget.y, r: 6 / viewport.zoom,
+                fill: 'var(--dsw-alias-state-business-primary)', stroke: '#fff', strokeWidth: 2 / viewport.zoom,
+              })) : null,
+
+            guides.map((g, i) => (g.kind === 'v'
+              ? h('line', { key: `gv-${i}`, x1: g.pos, y1: g.from, x2: g.pos, y2: g.to, stroke: '#ec4899', strokeWidth: 1 / viewport.zoom, strokeDasharray: `${4 / viewport.zoom} ${3 / viewport.zoom}`, pointerEvents: 'none' })
+              : h('line', { key: `gh-${i}`, x1: g.from, y1: g.pos, x2: g.to, y2: g.pos, stroke: '#ec4899', strokeWidth: 1 / viewport.zoom, strokeDasharray: `${4 / viewport.zoom} ${3 / viewport.zoom}`, pointerEvents: 'none' }))),
+
+            marquee ? h('rect', {
+              x: marquee.x, y: marquee.y, width: marquee.w, height: marquee.h,
+              fill: 'rgba(37,99,235,.08)', stroke: 'var(--dsw-alias-state-business-primary)',
+              strokeWidth: 1.2 / viewport.zoom, pointerEvents: 'none',
+            }) : null),
+
+          singleSel && !singleSel.locked && !['line', 'arrow', 'freehand'].includes(singleSel.type) ? h('div', {
+            className: 'mmb-sel-box',
+            style: { left: `${singleSel.x}px`, top: `${singleSel.y}px`, width: `${singleSel.w}px`, height: `${singleSel.h}px` },
+          },
+          ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(dir => h('div', {
+            key: dir,
+            className: `mmb-handle is-${dir}`,
+            style: { transform: `scale(${1 / Math.max(0.4, viewport.zoom)})` },
+            onPointerDown: e => startResize(e, singleSel, dir),
+          }))) : null,
+
+          editingId && (() => {
+            const target = nodeById.get(editingId)
+            if (!target || (target.type !== 'arrow' && target.type !== 'line')) return null
+            const [p0, p1] = resolveConnectorPts(target, nodeById)
+            const geom = connectorPathData(p0, p1, target.curved)
+            return h('div', {
+              className: 'mmb-conn-label-edit',
+              style: { left: `${geom.mid[0]}px`, top: `${geom.mid[1]}px` },
+              onPointerDown: e => e.stopPropagation(),
+            },
+            h(Input, {
+              value: target.label || '',
+              placeholder: t('labelPh'),
+              autoFocus: true,
+              onChange: e => commitNodes(prev => prev.map(x => (x.id === target.id ? { ...x, label: e.target.value } : x)), { recordHistory: false }),
+              onBlur: () => setEditingId(null),
+              onKeyDown: e => { if (!isImeComposing(e) && (e.key === 'Enter' || e.key === 'Escape')) setEditingId(null) },
+            }))
+          })()),
+
+        nodes.length === 0 ? h('div', { className: 'mmb-empty', onPointerDown: e => e.stopPropagation() },
+          h('div', { className: 'mmb-empty-title' }, t('emptyTitle')),
+          h('div', { className: 'mmb-empty-desc' }, t('emptyDesc')),
+          h('div', { className: 'mmb-empty-acts' },
+            h(Button, { size: 'sm', variant: 'primary', icon: h(IconBoard, { kind: 'image', size: 14 }), onClick: () => fileInputRef.current?.click() }, t('emptyAddImages')),
+            h(Button, { size: 'sm', variant: 'outline', icon: h(IconBoard, { kind: 'sticky', size: 14 }), onClick: () => addQuickCard('sticky', viewportCenterWorld()) }, t('emptyAddSticky')),
+            h(Button, { size: 'sm', variant: 'outline', icon: h(IconBoard, { kind: 'markdown', size: 14 }), onClick: () => addQuickCard('markdown', viewportCenterWorld()) }, t('emptyAddMd')))) : null,
+
+        h('div', { className: 'mmb-zoom-hud', onPointerDown: e => e.stopPropagation(), onClick: e => e.stopPropagation() },
+          wrapTip(t('zoomOut'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('zoomOut'), onClick: () => zoomBy(0.8) }, '-')),
+          wrapTip(t('zoomReset'), h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setViewport(prev => ({ ...prev, zoom: 1 })); scheduleSave() } }, `${Math.round(viewport.zoom * 100)}%`)),
+          wrapTip(t('zoomIn'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('zoomIn'), onClick: () => zoomBy(1.25) }, '+')),
+          wrapTip(t('fitAll'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('fitAll'), icon: h(IconBoard, { kind: 'fit', size: 13 }), onClick: () => fitNodes() }))),
+
+        h('div', { className: 'mmb-dock', role: 'toolbar', 'aria-label': 'Board tools', onPointerDown: e => e.stopPropagation(), onClick: e => e.stopPropagation() },
+          tools.map(item => wrapTip(item.label, h(Button, {
+            key: item.id,
+            size: 'sm',
+            variant: tool === item.id ? 'primary' : 'ghost',
+            'aria-label': item.label,
+            'aria-pressed': tool === item.id,
+            icon: h(IconBoard, { kind: item.id, size: 15 }),
+            onClick: () => { setTool(item.id); setEditingId(null) },
+          }))),
+          h('span', { className: 'mmb-sep', 'aria-hidden': true }),
+          wrapTip(t('toolImage'), h(Button, {
+            size: 'sm',
+            variant: 'ghost',
+            'aria-label': t('toolImage'),
+            icon: h(IconBoard, { kind: 'image', size: 15 }),
+            onClick: () => fileInputRef.current?.click(),
+          })),
+          h('span', { className: 'mmb-sep', 'aria-hidden': true }),
+          wrapTip(t('undo'), h(Button, { size: 'sm', variant: 'ghost', disabled: !canUndo, 'aria-label': t('undo'), icon: h(IconBoard, { kind: 'undo', size: 14 }), onClick: undo })),
+          wrapTip(t('redo'), h(Button, { size: 'sm', variant: 'ghost', disabled: !canRedo, 'aria-label': t('redo'), icon: h(IconBoard, { kind: 'redo', size: 14 }), onClick: redo })),
+          wrapTip(t('exportPng'), h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('exportPng'), icon: h(IconBoard, { kind: 'download', size: 14 }), onClick: handleExportPng }))),
+
+        memorial?.sessionId ? h('div', { className: 'mmb-ai-bar', onPointerDown: e => e.stopPropagation(), onClick: e => e.stopPropagation() },
+          h('span', { className: 'mmb-ai-scope' }, selectedIds.size > 0 ? tf(t, 'sendSelection', { n: selectedIds.size }) : t('sendBoard')),
+          h('div', { className: 'mmb-ai-input' },
+            h(Input, {
+              value: promptText,
+              placeholder: t('promptPh'),
+              onChange: e => setPromptText(e.target.value),
+              onKeyDown: onPromptKeyDown,
+            })),
+          h(Button, {
+            size: 'sm',
+            variant: 'ghost',
+            disabled: sending,
+            icon: h(IconQuestionOutlineRegular, { size: 13 }),
+            onClick: () => void handleDispatch('ask-only'),
+          }, t('sendAsk')),
+          h(Button, {
+            size: 'sm',
+            variant: 'primary',
+            disabled: sending,
+            icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
+            onClick: () => void handleDispatch('revise'),
+          }, t('sendRevise'))) : null,
+
+        lightbox && ImageLightbox ? h(ImageLightbox, {
+          open: true,
+          src: lightbox.src,
+          alt: lightbox.alt || '',
+          onClose: () => setLightbox(null),
+        }) : null,
+        lightbox && !ImageLightbox ? h('div', { className: 'mmb-lb', onClick: () => setLightbox(null) },
+          h('button', { type: 'button', className: 'mmb-lb-close', onClick: () => setLightbox(null) }, h(IconCloseOutlineRegular, { size: 16 })),
+          h('img', { src: lightbox.src, alt: lightbox.alt || '', className: 'mmb-lb-img' })) : null)
+      }
+
+      return {
+        BoardWorkspace,
+        dispose() {
+          regEn?.()
+          regZh?.()
+        },
+      }
+    }
+
+    return { createBoardViews }
+  },
+  meta: () => ({
+    stylesheets: {
+      'client.board.css': {
+        text: () => `
+.mmb-stage{position:relative;flex:1 1 auto;width:100%;height:100%;min-height:420px;overflow:hidden;background-color:var(--dsw-alias-bg-base);background-image:radial-gradient(circle,var(--dsw-alias-border-l2) 1px,transparent 1px);user-select:none;-webkit-user-select:none;touch-action:none}
+.mmb-stage.is-hand{cursor:grab}
+.mmb-stage.is-panning{cursor:grabbing !important}
+.mmb-stage.is-draw{cursor:crosshair}
+.mmb-stage.is-drag-files{outline:2px dashed var(--dsw-alias-state-business-primary);outline-offset:-6px}
+.mmb-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+.mmb-world{position:absolute;top:0;left:0;transform-origin:0 0;will-change:transform}
+.mmb-svg-layer{position:absolute;top:0;left:0;width:1px;height:1px;overflow:visible;pointer-events:none;z-index:30}
+.mmb-svg-item{pointer-events:auto}
+.mmb-hit-shape{pointer-events:all;cursor:grab}
+.mmb-hit-stroke{pointer-events:stroke;cursor:grab}
+.mmb-end-handle{fill:var(--dsw-alias-bg-base);stroke:var(--dsw-alias-state-business-primary);stroke-width:2;pointer-events:all;cursor:grab}
+
+.mmb-node{position:absolute;box-sizing:border-box}
+.mmb-node.is-locked{cursor:default}
+.mmb-frame{border:1.5px dashed var(--dsw-alias-border-l2);border-radius:14px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 58%,transparent);cursor:grab}
+.mmb-frame.is-sel{border-color:var(--dsw-alias-state-business-primary);border-style:solid}
+.mmb-frame-head{position:absolute;top:-28px;left:0;right:0;display:flex;align-items:center;justify-content:space-between;gap:8px;height:24px;padding:0 2px}
+.mmb-frame-title{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mmb-frame-input{width:180px;height:24px;font-size:12px}
+.mmb-frame-send{border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:11px;font-weight:500;padding:2px 9px;cursor:pointer;white-space:nowrap}
+
+.mmb-image{border:.5px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);box-shadow:0 4px 16px rgba(0,0,0,.08);cursor:grab;overflow:visible}
+.mmb-image.is-sel{box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary),0 8px 24px rgba(0,0,0,.12)}
+.mmb-img-el{display:block;width:100%;height:100%;object-fit:contain;border-radius:10px;pointer-events:none}
+.mmb-img-missing{display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:12px;font-size:12px;color:var(--dsw-alias-label-tertiary);text-align:center;word-break:break-all}
+.mmb-img-cap{position:absolute;left:2px;right:2px;bottom:-22px;font-size:11.5px;color:var(--dsw-alias-label-secondary);pointer-events:none}
+
+.mmb-sticky{display:flex;flex-direction:column;padding:12px 13px;border:1px solid;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.08);cursor:grab}
+.mmb-sticky.is-sel{box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary),0 10px 24px rgba(0,0,0,.12)}
+.mmb-sticky-body{flex:1 1 auto;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;overflow:auto}
+.mmb-sticky-ta{flex:1 1 auto;width:100%;height:100%;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-size:13px;line-height:1.5;user-select:text;-webkit-user-select:text}
+.mmb-badge{position:absolute;top:-10px;left:10px;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:18px;padding:0 6px;border-radius:999px;color:#fff;font:700 10.5px/1 var(--ds-font-family-code,ui-monospace,monospace);box-shadow:0 2px 6px rgba(0,0,0,.18)}
+
+.mmb-text{padding:4px 6px;border-radius:6px;cursor:grab;font-weight:600;line-height:1.35}
+.mmb-text.is-sel{outline:1.5px solid var(--dsw-alias-state-business-primary)}
+.mmb-text-body{white-space:pre-wrap;word-break:break-word}
+.mmb-text-ta{width:100%;min-height:1.4em;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;user-select:text;-webkit-user-select:text}
+.mmb-ph{opacity:.45;font-weight:400}
+
+.mmb-md,.mmb-canvas{display:flex;flex-direction:column;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 6px 20px rgba(0,0,0,.08);overflow:hidden;cursor:grab}
+.mmb-md.is-sel,.mmb-canvas.is-sel{box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary),0 10px 26px rgba(0,0,0,.12)}
+.mmb-md-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);flex:none}
+.mmb-md-title{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;min-width:0}
+.mmb-md-body{flex:1 1 auto;padding:10px 14px;overflow:auto;font-size:13.5px;line-height:1.6;user-select:text;-webkit-user-select:text}
+.mmb-md-ta{flex:1 1 auto;width:100%;padding:10px 14px;border:0;outline:0;resize:none;background:transparent;color:var(--dsw-alias-label-primary);font:12.5px/1.55 var(--ds-font-family-code,ui-monospace,monospace);user-select:text;-webkit-user-select:text}
+.mmb-md-pre{margin:0;white-space:pre-wrap;font:inherit}
+.mmb-canvas-body{flex:1 1 auto;display:flex;align-items:center;justify-content:center;padding:16px;text-align:center}
+.mmb-canvas-path{font:12px/1.5 var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-secondary);word-break:break-all}
+
+.mmb-sel-box{position:absolute;border:1.5px solid var(--dsw-alias-state-business-primary);border-radius:4px;pointer-events:none;z-index:40}
+.mmb-handle{position:absolute;width:9px;height:9px;border:1.5px solid var(--dsw-alias-state-business-primary);border-radius:2px;background:var(--dsw-alias-bg-base);pointer-events:auto;box-sizing:border-box}
+.mmb-handle.is-nw{top:-5px;left:-5px;cursor:nwse-resize}
+.mmb-handle.is-n{top:-5px;left:calc(50% - 4.5px);cursor:ns-resize}
+.mmb-handle.is-ne{top:-5px;right:-5px;cursor:nesw-resize}
+.mmb-handle.is-e{top:calc(50% - 4.5px);right:-5px;cursor:ew-resize}
+.mmb-handle.is-se{bottom:-5px;right:-5px;cursor:nwse-resize}
+.mmb-handle.is-s{bottom:-5px;left:calc(50% - 4.5px);cursor:ns-resize}
+.mmb-handle.is-sw{bottom:-5px;left:-5px;cursor:nesw-resize}
+.mmb-handle.is-w{top:calc(50% - 4.5px);left:-5px;cursor:ew-resize}
+
+.mmb-conn-label-edit{position:absolute;transform:translate(-50%,-50%);z-index:50;width:168px}
+
+.mmb-status-pill{position:absolute;top:12px;left:14px;z-index:45;display:inline-flex;align-items:center;gap:8px;max-width:46%;pointer-events:none}
+.mmb-path-chip{padding:3px 9px;border:.5px solid var(--dsw-alias-border-l1);border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1) 88%,transparent);font:11px/1.3 var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-tertiary);min-width:0}
+.mmb-sync-tag{padding:2px 8px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.mmb-sync-tag.is-ok{color:var(--dsw-alias-state-success-primary)}
+
+.mmb-inspector{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:50;display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 92%,transparent);backdrop-filter:blur(10px);box-shadow:0 8px 24px rgba(0,0,0,.12);max-width:calc(100% - 24px);overflow-x:auto}
+.mmb-insp-group{display:inline-flex;align-items:center;gap:3px;padding-right:6px;border-right:.5px solid var(--dsw-alias-border-l1)}
+.mmb-insp-group:last-child{padding-right:0;border-right:0}
+.mmb-swatch{width:16px;height:16px;padding:0;border:2px solid transparent;border-radius:999px;background:var(--sw);cursor:pointer}
+.mmb-swatch.is-on{box-shadow:0 0 0 2px var(--dsw-alias-bg-base),0 0 0 3.5px var(--sw)}
+
+.mmb-dock{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:50;display:inline-flex;align-items:center;gap:2px;padding:5px 7px;border:.5px solid var(--dsw-alias-border-l2);border-radius:14px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 94%,transparent);backdrop-filter:blur(12px);box-shadow:0 10px 30px rgba(0,0,0,.14);max-width:calc(100% - 24px);overflow-x:auto}
+.mmb-sep{width:1px;height:18px;margin:0 4px;background:var(--dsw-alias-border-l2);flex:none}
+
+.mmb-zoom-hud{position:absolute;left:14px;bottom:16px;z-index:48;display:inline-flex;align-items:center;gap:2px;padding:3px 5px;border:.5px solid var(--dsw-alias-border-l2);border-radius:11px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 92%,transparent);backdrop-filter:blur(10px);box-shadow:0 6px 18px rgba(0,0,0,.10)}
+
+.mmb-ai-bar{position:absolute;right:14px;top:12px;z-index:48;display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 94%,transparent);backdrop-filter:blur(12px);box-shadow:0 8px 24px rgba(0,0,0,.12);max-width:min(460px,calc(100% - 28px))}
+.mmb-ai-scope{flex:none;font-size:11.5px;font-weight:600;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.mmb-ai-input{flex:1 1 150px;min-width:110px}
+.mmb-ai-input>*{width:100%;min-width:0}
+
+.mmb-empty{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:35;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:440px;padding:22px 26px;border:.5px solid var(--dsw-alias-border-l2);border-radius:16px;background:var(--dsw-alias-bg-layer-1);text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+.mmb-empty-title{font-size:15.5px;font-weight:650;color:var(--dsw-alias-label-primary)}
+.mmb-empty-desc{font-size:13px;line-height:1.55;color:var(--dsw-alias-label-secondary)}
+.mmb-empty-acts{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:4px}
+
+.mmb-drop-banner{position:absolute;inset:16px;z-index:60;display:flex;align-items:center;justify-content:center;border:2px dashed var(--dsw-alias-state-business-primary);border-radius:16px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 86%,transparent);color:var(--dsw-alias-state-business-primary);font-size:15px;font-weight:600;pointer-events:none}
+
+.mmb-lb{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.78);padding:24px}
+.mmb-lb-close{position:absolute;top:16px;right:16px;width:34px;height:34px;border:0;border-radius:999px;background:rgba(255,255,255,.15);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.mmb-lb-img{max-width:92vw;max-height:88vh;border-radius:10px;object-fit:contain}
+
+@media (hover:hover){
+  .mmb-frame-send:hover{background:var(--dsw-alias-interactive-bg-hover)}
+}
+@media (pointer:coarse),(max-width:600px){
+  .mmb-inspector,.mmb-dock,.mmb-zoom-hud,.mmb-ai-bar{backdrop-filter:none;background:var(--dsw-alias-bg-layer-2)}
+  .mmb-ai-bar{top:auto;bottom:68px;left:12px;right:12px;max-width:none}
+  .mmb-zoom-hud{display:none}
+  .mmb-status-pill{display:none}
+  .mmb-sticky-ta,.mmb-text-ta,.mmb-md-ta{font-size:16px}
+}
+`,
+      },
+    },
+  }),
+})

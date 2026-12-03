@@ -7,6 +7,12 @@ import {
   resolveMemorialAssetFile,
   saveUploadedAsset,
 } from './artifacts.js'
+import {
+  BOARD_COLORS,
+  BOARD_NODE_TYPES,
+  formatBoardFeedback,
+  syncBoardToDisk,
+} from './board.js'
 import { DEFAULT_GENERATE_PROMPT, generateMemorialFromSession, resolveBackgroundRoute, resolveRouteLabel, resolveSessionRoute } from './generator.js'
 import { createRuntimeTracker } from './runtime.js'
 import { SKILL_CONTENT, SKILL_DESCRIPTION, SKILL_NAME, SKILL_WHEN_TO_USE } from './skill.js'
@@ -46,10 +52,12 @@ export const SETTINGS_PATH = '/memorial/settings'
 export const GENERATE_PATH = '/memorial/generate'
 export const SUBMIT_TOOL = 'memorial_submit'
 export const READ_TOOL = 'memorial_read'
+export const BOARD_TOOL = 'memorial_board'
 export const SOURCE_KIND = 'memorial'
 export const PROVIDER_NAME = 'dsh-memorial'
 
 const MAX_BODY_BYTES = 256 * 1024
+const MAX_OP_BODY_BYTES = 1024 * 1024
 const MAX_DISPATCH_BODY_BYTES = 8 * 1024 * 1024
 const MAX_UPLOAD_BODY_BYTES = 14 * 1024 * 1024
 const MAX_DISPATCH_SNAPSHOTS = 3
@@ -432,7 +440,7 @@ export function apply(ctx) {
     handler: async (req, res, peer) => {
       if (!requireOwner(res, peer)) return
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
-      const body = await readJsonObject(req, res)
+      const body = await readJsonObject(req, res, MAX_OP_BODY_BYTES)
       if (!body) return
       try {
         let deleteFileCtx = null
@@ -449,13 +457,33 @@ export function apply(ctx) {
                 if (MEMORIAL_ASSETS_DIR_RE.test(imgPath)) allowedPaths.add(imgPath)
               }
             }
+            for (const node of preTarget.board?.nodes ?? []) {
+              if (typeof node?.path === 'string' && MEMORIAL_ASSETS_DIR_RE.test(node.path)) {
+                allowedPaths.add(node.path.trim())
+              }
+            }
             deleteFileCtx = { cwd: preTarget.workspacePath ?? '', allowedPaths }
           }
         }
         const opCtx = { author: 'user' }
+        if (body.action === 'create_board' && typeof body.sessionId === 'string' && validSessionId(body.sessionId.trim())) {
+          const sid = body.sessionId.trim()
+          try {
+            const sessionData = await ctx.get?.('sessionQuery')?.readSession?.(sid)
+            if (typeof sessionData?.header?.cwd === 'string' && sessionData.header.cwd.trim()) {
+              opCtx.cwd = sessionData.header.cwd.trim()
+            }
+            if (typeof sessionData?.header?.title === 'string' && sessionData.header.title.trim()) {
+              opCtx.sessionTitle = sessionData.header.title.trim()
+            }
+          } catch {}
+        }
         const { state, result } = await runOp(body, opCtx)
         if (deleteFileCtx && result?.deleted) {
           result.fileCleanup = await deleteMemorialFiles(deleteFileCtx.cwd, body.deleteFilePaths, deleteFileCtx.allowedPaths)
+        }
+        if (result?.memorial?.board && result.memorial.workspacePath && result.memorial.boardPath) {
+          await syncBoardToDisk(result.memorial.workspacePath, result.memorial.boardPath, result.memorial.board).catch(() => {})
         }
         const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, body.sessionId ? [body.sessionId] : []))
         sendJson(res, 200, { ok: true, rev: state.rev, result, state, runtime: runtimeSnap })
@@ -590,6 +618,9 @@ export function apply(ctx) {
           for (const imgPath of extractMarkdownImagePaths(rev.body)) {
             allowedPaths.add(imgPath)
           }
+        }
+        for (const node of memorial.board?.nodes ?? []) {
+          if (typeof node?.path === 'string' && node.path.trim()) allowedPaths.add(node.path.trim())
         }
         let targetPath = (q.get('path') ?? '').trim()
         if (!targetPath && attachmentId) {
@@ -861,17 +892,26 @@ export function apply(ctx) {
         const draftItems = memorial.annotations.filter(a => a.state === 'draft' && a.enabled)
         const snapshots = normalizeDispatchSnapshots(body.snapshots)
         const snapshotShortIds = snapshots.flatMap(s => s.annotationShortIds)
-        const formatted = formatFeedbackBlock(memorial, draftItems, {
-          mode,
-          extraNote: body.extraNote,
-          observedVersion: body.observedVersion,
-          snapshotShortIds,
-        })
+        const isBoardDispatch = body.surface === 'board' || (memorial.kind === 'board' && body.surface !== 'doc')
+        const formatted = isBoardDispatch
+          ? formatBoardFeedback(memorial, {
+              mode,
+              extraNote: body.extraNote,
+              selectedNodeIds: body.selectedNodeIds,
+              snapshotShortIds,
+              hasBoardSnapshot: snapshots.length > 0,
+            })
+          : formatFeedbackBlock(memorial, draftItems, {
+              mode,
+              extraNote: body.extraNote,
+              observedVersion: body.observedVersion,
+              snapshotShortIds,
+            })
         if (!formatted) {
           throw new OpError('Add at least one annotation, decision pick, or follow-up note first')
         }
 
-        const promptText = buildDispatchPrompt(memorial, mode, body.extraNote, draftItems.length, {
+        const promptText = buildDispatchPrompt(memorial, mode, body.extraNote, isBoardDispatch ? formatted.shortIds.length : draftItems.length, {
           observedVersion: formatted.observedVersion,
           shortIds: formatted.shortIds,
         })
@@ -893,11 +933,18 @@ export function apply(ctx) {
         } catch (promptError) {
           removePendingDispatch(memorial.sessionId, dispatchEntry)
           if (snapshots.length > 0 && isImageRejectionError(promptError)) {
-            const fallbackFormatted = formatFeedbackBlock(memorial, draftItems, {
-              mode,
-              extraNote: body.extraNote,
-              observedVersion: body.observedVersion,
-            }) ?? formatted
+            const fallbackFormatted = (isBoardDispatch
+              ? formatBoardFeedback(memorial, {
+                  mode,
+                  extraNote: body.extraNote,
+                  selectedNodeIds: body.selectedNodeIds,
+                  hasBoardSnapshot: false,
+                })
+              : formatFeedbackBlock(memorial, draftItems, {
+                  mode,
+                  extraNote: body.extraNote,
+                  observedVersion: body.observedVersion,
+                })) ?? formatted
             const fallbackEntry = { memorialId: memorial.id, formatted: fallbackFormatted }
             enqueuePendingDispatch(memorial.sessionId, fallbackEntry)
             try {
@@ -1130,6 +1177,134 @@ export function apply(ctx) {
         return { ok: true, total: items.length, memorials: items }
       },
     }), `memorial: ${READ_TOOL} tool`)
+
+    toolCtx.effect(() => toolCtx.tools.register({
+      name: BOARD_TOOL,
+      description: 'Read, create, replace, or incrementally patch an infinite 2D spatial canvas board (.dsh/boards/*.board.json) containing side-by-side images, Markdown cards, frames, sticky notes, freehand strokes, and node-bound arrows.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['read', 'create', 'replace', 'patch'], description: 'Operation to perform on the spatial board.' },
+          memorialId: { type: 'string', description: 'Target memorial/board id (required for replace/patch; optional for read, defaults to latest in session).' },
+          title: { type: 'string', description: 'Board title for create/replace/patch.' },
+          nodes: {
+            type: 'array',
+            description: 'Nodes to initialize or replace on the board (for create/replace).',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                type: { type: 'string', enum: BOARD_NODE_TYPES },
+                x: { type: 'number' },
+                y: { type: 'number' },
+                w: { type: 'number' },
+                h: { type: 'number' },
+                color: { type: 'string', enum: BOARD_COLORS },
+                path: { type: 'string' },
+                title: { type: 'string' },
+                text: { type: 'string' },
+                caption: { type: 'string' },
+                alt: { type: 'string' },
+                label: { type: 'string' },
+                note: { type: 'string' },
+                points: { type: 'array', items: { type: 'array', items: { type: 'number' } } },
+                fromBinding: { type: 'object' },
+                toBinding: { type: 'object' },
+                placeRightOf: { type: 'string' },
+                placeBelow: { type: 'string' },
+              },
+              required: ['type'],
+            },
+          },
+          add: {
+            type: 'array',
+            description: 'patch: nodes to append (supports placeRightOf / placeBelow another nodeId for automatic side-by-side layout).',
+            items: { type: 'object' },
+          },
+          update: {
+            type: 'array',
+            description: 'patch: partial updates by node id.',
+            items: { type: 'object' },
+          },
+          removeIds: {
+            type: 'array',
+            description: 'patch: node ids to remove.',
+            items: { type: 'string' },
+          },
+          switchToBoard: { type: 'boolean', description: 'patch: switch an existing doc memorial into board mode.' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args, exec) {
+        const session = exec?.agent?.session ?? null
+        const sessionId = session?.id ?? ''
+        const cwd = session ? (ctx.get?.('workingDirectory')?.get?.(session) ?? session?.header?.cwd ?? '') : ''
+        const sessionTitle = typeof session?.header?.title === 'string' ? session.header.title : ''
+        if (args.action === 'read') {
+          const state = await readState()
+          const target = args.memorialId
+            ? findMemorial(state, args.memorialId)
+            : (sessionId ? findMemorialsBySession(state, sessionId)[0] ?? null : null)
+          if (!target) throw new OpError('Board not found', 'not_found', 404)
+          return {
+            ok: true,
+            memorialId: target.id,
+            title: target.title,
+            kind: target.kind,
+            boardPath: target.boardPath || '',
+            board: target.board ?? null,
+          }
+        }
+        if (args.action === 'create') {
+          const { state, result } = await runOp({
+            action: 'create_board',
+            title: args.title,
+            nodes: args.nodes,
+          }, { author: 'agent', sessionId, cwd, sessionTitle })
+          if (result.memorial.workspacePath && result.memorial.boardPath && result.memorial.board) {
+            await syncBoardToDisk(result.memorial.workspacePath, result.memorial.boardPath, result.memorial.board).catch(() => {})
+          }
+          return {
+            ok: true,
+            rev: state.rev,
+            memorialId: result.memorial.id,
+            boardPath: result.memorial.boardPath || '',
+            nodeCount: result.memorial.board?.nodes?.length ?? 0,
+          }
+        }
+        const memorialId = typeof args.memorialId === 'string' ? args.memorialId.trim() : ''
+        if (!memorialId) throw new OpError('memorialId is required for replace/patch')
+        const op = args.action === 'replace'
+          ? { action: 'update_board', memorialId, board: { title: args.title, nodes: args.nodes ?? [] } }
+          : {
+              action: 'patch_board',
+              memorialId,
+              switchToBoard: args.switchToBoard !== false,
+              patch: {
+                ...(args.title ? { title: args.title } : {}),
+                ...(Array.isArray(args.add) ? { add: args.add } : {}),
+                ...(Array.isArray(args.update) ? { update: args.update } : {}),
+                ...(Array.isArray(args.removeIds) ? { removeIds: args.removeIds } : {}),
+              },
+            }
+        const { state, result } = await runOp(op, { author: 'agent', sessionId, cwd, sessionTitle })
+        if (result.memorial.workspacePath && result.memorial.boardPath && result.memorial.board) {
+          await syncBoardToDisk(result.memorial.workspacePath, result.memorial.boardPath, result.memorial.board).catch(() => {})
+        }
+        return {
+          ok: true,
+          rev: state.rev,
+          memorialId: result.memorial.id,
+          boardPath: result.memorial.boardPath || '',
+          nodeCount: result.memorial.board?.nodes?.length ?? 0,
+        }
+      },
+    }), `memorial: ${BOARD_TOOL} tool`)
   })
 }
 

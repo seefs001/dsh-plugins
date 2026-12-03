@@ -411,8 +411,8 @@ export class DelegationHub {
       }
       if (forwarded.includes('memorial')) {
         lines.push(resolvedAdapter?.compactMcpBridge
-          ? '- Memorial briefs: when delivering a memorial or handling `<memorial-feedback>`, call `dsh_mcp` `call_tool` with `server: "memorial"`, `tool: "memorial_submit"` or `"memorial_read"`.'
-          : '- Memorial briefs: when delivering a memorial or handling `<memorial-feedback>`, call `memorial_submit` or `memorial_read` on the `memorial` MCP server.')
+          ? '- Memorial briefs: when delivering a memorial or handling `<memorial-feedback>`, call `dsh_mcp` `call_tool` with `server: "memorial"`, `tool: "memorial_submit"`, `"memorial_read"`, or `"memorial_board"` (spatial canvas boards, including `<memorial-feedback surface="board">`).'
+          : '- Memorial briefs: when delivering a memorial or handling `<memorial-feedback>`, call `memorial_submit`, `memorial_read`, or `memorial_board` (spatial canvas boards, including `<memorial-feedback surface="board">`) on the `memorial` MCP server.')
       }
     }
     return lines.join('\n')

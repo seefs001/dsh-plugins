@@ -1,5 +1,13 @@
 import { basename } from 'node:path'
+import {
+  applyBoardPatch,
+  createEmptyBoard,
+  normalizeBoard,
+  resolveBoardFilePath,
+  seedBoardFromMemorial,
+} from './board.js'
 
+export const MEMORIAL_KINDS = ['doc', 'board']
 export const REVIEW_STATUSES = ['needs-decision', 'unread', 'done']
 export const EVIDENCE_STATUSES = ['verified', 'observed', 'reported', 'unverified', 'inconclusive', 'stale']
 export const SECTION_TYPES = ['markdown', 'comparison', 'evidence-list', 'decision']
@@ -583,8 +591,14 @@ function normalizeMemorial(raw) {
   const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : latestRev.capturedAt
   const pinned = Boolean(raw.pinned)
   const sortOrder = typeof raw.sortOrder === 'number' && Number.isFinite(raw.sortOrder) ? Math.round(raw.sortOrder) : null
+  const kind = raw.kind === 'board' ? 'board' : 'doc'
+  const board = normalizeBoard(raw.board, title)
+  const boardPath = typeof raw.boardPath === 'string' && raw.boardPath.trim()
+    ? clampText(raw.boardPath, MAX_PATH_CHARS)
+    : (board && workspacePath ? resolveBoardFilePath(workspacePath, id, title) : '')
   return {
     id,
+    kind,
     sessionId,
     sessionTitle,
     workspacePath,
@@ -596,6 +610,8 @@ function normalizeMemorial(raw) {
     revisions,
     pickedOptions,
     annotations,
+    ...(board ? { board } : {}),
+    ...(boardPath ? { boardPath } : {}),
     lastDispatch,
     createdAt,
     updatedAt,
@@ -955,6 +971,57 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
     return { state: nextState, result: { settings } }
   }
 
+  if (action === 'create_board') {
+    const sessionId = clampText(rawOp.sessionId ?? opCtx.sessionId ?? '', 200)
+    const workspacePath = typeof (rawOp.workspacePath ?? opCtx.cwd) === 'string' && String(rawOp.workspacePath ?? opCtx.cwd).trim()
+      ? clampText(String(rawOp.workspacePath ?? opCtx.cwd), MAX_PATH_CHARS)
+      : null
+    const sessionTitle = clampText(rawOp.sessionTitle ?? opCtx.sessionTitle ?? '', MAX_TITLE_CHARS)
+    const id = makeId('mem')
+    const title = clampText(rawOp.title, MAX_TITLE_CHARS) || (sessionTitle ? `${sessionTitle} · Board` : 'Free Canvas Board')
+    const baseBoard = isRecord(rawOp.board)
+      ? normalizeBoard(rawOp.board, title)
+      : (Array.isArray(rawOp.nodes)
+          ? applyBoardPatch(createEmptyBoard(title), { title, add: rawOp.nodes })
+          : createEmptyBoard(title))
+    const boardPath = workspacePath ? resolveBoardFilePath(workspacePath, id, title) : ''
+    const rev = normalizeRevision({
+      version: 1,
+      capturedAt: now,
+      author: opCtx.author ?? 'user',
+      body: '',
+      summary: { conclusion: '', impact: '', unverified: '', decisionPrompt: '' },
+      sections: [],
+      evidence: [],
+      attachments: [],
+    }, 1)
+    const memorial = normalizeMemorial({
+      id,
+      kind: 'board',
+      sessionId,
+      sessionTitle,
+      workspacePath,
+      title,
+      reviewStatus: 'unread',
+      currentVersion: 1,
+      revisions: [rev],
+      pickedOptions: {},
+      annotations: [],
+      board: baseBoard,
+      ...(boardPath ? { boardPath } : {}),
+      lastDispatch: null,
+      createdAt: now,
+      updatedAt: now,
+    })
+    const nextState = pruneState({
+      version: 1,
+      rev: state.rev + 1,
+      settings: state.settings,
+      memorials: [memorial, ...state.memorials],
+    })
+    return { state: nextState, result: { memorial, created: true } }
+  }
+
   if (action === 'submit') {
     const sessionId = clampText(rawOp.sessionId ?? opCtx.sessionId ?? '', 200)
     const createNew = rawOp.createNew === true
@@ -1035,6 +1102,7 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
         }
       : {
           id: makeId('mem'),
+          kind: 'doc',
           sessionId,
           sessionTitle,
           workspacePath,
@@ -1156,6 +1224,52 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
       ...target,
       pinned: nextPinned,
       sortOrder: topSortOrderFor(others, nextPinned),
+      updatedAt: now,
+    }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
+  }
+
+  if (action === 'update_board') {
+    const nextBoard = normalizeBoard(rawOp.board, target.title)
+    if (!nextBoard) throw new OpError('Valid board payload is required')
+    const nextBoardPath = target.boardPath || (target.workspacePath ? resolveBoardFilePath(target.workspacePath, target.id, target.title) : '')
+    const updated = {
+      ...target,
+      board: { ...nextBoard, updatedAt: now },
+      ...(nextBoardPath ? { boardPath: nextBoardPath } : {}),
+      updatedAt: now,
+    }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
+  }
+
+  if (action === 'patch_board') {
+    const baseBoard = target.board ?? seedBoardFromMemorial(target)
+    const patch = isRecord(rawOp.patch) ? rawOp.patch : rawOp
+    const nextBoard = applyBoardPatch(baseBoard, patch)
+    const nextBoardPath = target.boardPath || (target.workspacePath ? resolveBoardFilePath(target.workspacePath, target.id, target.title) : '')
+    const updated = {
+      ...target,
+      kind: rawOp.switchToBoard === true ? 'board' : target.kind,
+      board: { ...nextBoard, updatedAt: now },
+      ...(nextBoardPath ? { boardPath: nextBoardPath } : {}),
+      updatedAt: now,
+    }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
+  }
+
+  if (action === 'set_memorial_kind') {
+    const kind = rawOp.kind === 'board' ? 'board' : 'doc'
+    if (kind === target.kind) return { state, result: { memorial: target } }
+    if (kind === 'doc' && !String(target.revisions.at(-1)?.body ?? '').trim()) {
+      throw new OpError('This board has no document body to switch back to')
+    }
+    const board = kind === 'board' ? (target.board ?? seedBoardFromMemorial(target)) : target.board
+    const boardPath = target.boardPath || (board && target.workspacePath ? resolveBoardFilePath(target.workspacePath, target.id, target.title) : '')
+    const updated = {
+      ...target,
+      kind,
+      ...(board ? { board } : {}),
+      ...(boardPath ? { boardPath } : {}),
       updatedAt: now,
     }
     return { state: replaceMemorial(updated), result: { memorial: updated } }

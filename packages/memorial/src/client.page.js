@@ -21,6 +21,15 @@ window.__ModuleLoader__.load({
 
     const EN = {
       inboxTitle: 'Memorials',
+      viewDoc: 'Document',
+      viewBoard: 'Canvas',
+      viewSwitchLabel: 'View mode',
+      openAsBoard: 'Open as free canvas',
+      backToDoc: 'Back to document',
+      newBoardItem: 'New blank canvas',
+      boardCreatedToast: 'Blank canvas created',
+      boardLoading: 'Loading canvas…',
+      boardTag: 'Canvas',
       refresh: 'Refresh',
       searchPh: 'Search memorials…',
       filterLabel: 'Filter memorials',
@@ -288,6 +297,15 @@ window.__ModuleLoader__.load({
 
     const ZH = {
       inboxTitle: '奏折箱',
+      viewDoc: '文档',
+      viewBoard: '画布',
+      viewSwitchLabel: '视图模式',
+      openAsBoard: '在自由画布中展开',
+      backToDoc: '回到文档',
+      newBoardItem: '新建空白画布',
+      boardCreatedToast: '已新建空白画布',
+      boardLoading: '正在加载画布…',
+      boardTag: '画布',
       refresh: '刷新',
       searchPh: '搜索奏折…',
       filterLabel: '筛选奏折状态',
@@ -1926,6 +1944,40 @@ window.__ModuleLoader__.load({
       const wrapTip = (label, child, side = 'top') => (Tooltip
         ? h(Tooltip, { label, side, portal: true, delayMs: 300 }, child)
         : child)
+
+      let boardViews = null
+      let boardPromise = null
+      const initBoard = mod => {
+        if (!boardViews) {
+          const factory = mod?.createBoardViews ?? mod?.default?.createBoardViews
+          if (typeof factory === 'function') boardViews = factory({ ctx, store })
+        }
+        return boardViews
+      }
+      const loadBoard = () => {
+        if (boardViews) return Promise.resolve(boardViews)
+        if (!boardPromise) {
+          boardPromise = require.async('./client.board.js').then(initBoard, err => { boardPromise = null; throw err })
+        }
+        return boardPromise
+      }
+
+      function BoardHost({ memorial, onToast, t }) {
+        const [, setReady] = React.useState(0)
+        const [err, setErr] = React.useState('')
+        const synced = !boardViews && typeof require.syncChunk === 'function' ? initBoard(require.syncChunk('./client.board.js')) : boardViews
+        React.useEffect(() => {
+          if (synced) return
+          let alive = true
+          loadBoard().then(() => { if (alive) setReady(n => n + 1) }, e => { if (alive) setErr(e?.message || String(e)) })
+          return () => { alive = false }
+        }, [synced])
+        const Workspace = synced?.BoardWorkspace
+        return h('div', { className: 'mmp-board-host' },
+          Workspace
+            ? h(Workspace, { key: memorial.id, memorial, onToast })
+            : h('div', { className: 'mmp-board-loading' }, err || t('boardLoading')))
+      }
 
       const hasSideChatTab = () => {
         const tabs = ctx.get?.('sidebarRightTabs')
@@ -3638,19 +3690,39 @@ window.__ModuleLoader__.load({
         const isRunning = rt?.state === 'running' || rt?.state === 'needs_attention'
         const rtDot = rt?.state === 'running' ? 'running' : rt?.state === 'needs_attention' ? 'needs_attention' : 'idle'
 
+        const isBoard = memorial.kind === 'board'
+        const hasDocBody = Boolean(String(memorial.revisions?.at(-1)?.body ?? '').trim())
+        const switchKind = kind => {
+          void store.operate({ action: 'set_memorial_kind', memorialId: memorial.id, kind })
+            .catch(err => showToast(err?.message || String(err)))
+        }
+        const createBlankBoard = () => {
+          if (!memorial.sessionId) return
+          void store.operate({ action: 'create_board', sessionId: memorial.sessionId })
+            .then(res => {
+              const createdId = res?.result?.memorial?.id
+              if (createdId) onSelectSessionMemorial?.(createdId)
+              showToast(t('boardCreatedToast'), 'success')
+            }, err => showToast(err?.message || String(err)))
+        }
+
         const moreItems = [
           { id: 'pin', label: memorial.pinned ? t('unpinItem') : t('pinItem') },
           { id: 'rename', label: t('renameItem') },
+          ...(isBoard && !hasDocBody ? [] : [{ id: 'kind', label: isBoard ? t('backToDoc') : t('openAsBoard') }]),
+          ...(memorial.sessionId ? [{ id: 'new-board', label: t('newBoardItem') }] : []),
           { type: 'separator', id: 'sep-edit' },
-          { id: 'copy', label: t('copyMd') },
-          { id: 'upload', label: t('uploadAssetBtn') },
-          { id: 'attach', label: t('addFileBtn') },
-          ...(memorial.sessionId ? [{ id: 'recollect', label: t('recollectItem') }] : []),
-          { type: 'separator', id: 'sep-w' },
-          ...WIDTH_PRESETS.map(p => ({
-            id: `width:${p.id}`,
-            label: `${t(p.key)} · ${p.detail}${paperMaxWidth === p.value ? ' ✓' : ''}`,
-          })),
+          ...(isBoard ? [] : [
+            { id: 'copy', label: t('copyMd') },
+            { id: 'upload', label: t('uploadAssetBtn') },
+            { id: 'attach', label: t('addFileBtn') },
+            ...(memorial.sessionId ? [{ id: 'recollect', label: t('recollectItem') }] : []),
+            { type: 'separator', id: 'sep-w' },
+            ...WIDTH_PRESETS.map(p => ({
+              id: `width:${p.id}`,
+              label: `${t(p.key)} · ${p.detail}${paperMaxWidth === p.value ? ' ✓' : ''}`,
+            })),
+          ]),
           ...(attachments.length > 0 ? [{ type: 'separator', id: 'sep-att' }, ...attachments.map(att => ({ id: `att:${att.id}`, label: att.label }))] : []),
           { type: 'separator', id: 'sep-del' },
           { id: 'delete', label: t('deleteMemorial'), danger: true },
@@ -3664,6 +3736,10 @@ window.__ModuleLoader__.load({
               .then(() => showToast(nextPinned ? t('pinnedToast') : t('unpinnedToast'), 'success'), err => showToast(err?.message || String(err)))
           } else if (id === 'rename') {
             setRenameTarget(memorial)
+          } else if (id === 'kind') {
+            switchKind(isBoard ? 'doc' : 'board')
+          } else if (id === 'new-board') {
+            createBlankBoard()
           } else if (id === 'copy') {
             void copyToClipboard(`# ${memorial.title}\n\n${docMarkdown}`).then(ok => showToast(ok ? t('copied') : t('copyFailed'), ok ? 'success' : undefined))
           } else if (id === 'upload') {
@@ -4033,7 +4109,17 @@ window.__ModuleLoader__.load({
                 revision?.capturedAt ? h('span', { className: 'mmp-caption mmp-hide-sm' }, formatRelTime(revision.capturedAt, t)) : null),
 
               h('div', { className: 'mmp-row' },
-                hasToc ? h(Button, {
+                hasDocBody ? h(SegmentedTabs, {
+                  size: 'sm',
+                  label: t('viewSwitchLabel'),
+                  value: isBoard ? 'board' : 'doc',
+                  items: [
+                    { id: 'mmp-v-doc', value: 'doc', label: t('viewDoc') },
+                    { id: 'mmp-v-board', value: 'board', label: t('viewBoard') },
+                  ],
+                  onChange: switchKind,
+                }) : null,
+                !isBoard && hasToc ? h(Button, {
                   size: 'sm',
                   variant: tocDockedVisible || tocPopoverVisible ? 'outline' : 'ghost',
                   title: tocDockedVisible || tocPopoverVisible ? t('tocHide') : t('tocShow'),
@@ -4042,14 +4128,14 @@ window.__ModuleLoader__.load({
                   icon: h(IconTool, { kind: 'toc', size: 13 }),
                   onClick: toggleToc,
                 }, t('tocTitle')) : null,
-                h(Button, {
+                isBoard ? null : h(Button, {
                   size: 'sm',
                   variant: toolbarCollapsed ? 'ghost' : 'outline',
                   'aria-pressed': !toolbarCollapsed,
                   icon: h(IconEditOutlineRegular, { size: 13 }),
                   onClick: toggleToolbarCollapse,
                 }, t('toolAnnotate')),
-                memorial.sessionId ? (isGenerating
+                !isBoard && memorial.sessionId ? (isGenerating
                   ? h(Button, {
                     size: 'sm', variant: 'outline',
                     icon: h(IconCloseOutlineRegular, { size: 13 }),
@@ -4076,6 +4162,7 @@ window.__ModuleLoader__.load({
                         { id: 'update-custom', label: t('updateCustomItem') },
                         { type: 'separator', id: 'sep-gen' },
                         { id: 'new-collect', label: t('newMemorialCollectItem') },
+                        { id: 'new-board', label: t('newBoardItem') },
                       ],
                       onSelect: itemId => {
                         setGenMenuOpen(false)
@@ -4083,6 +4170,8 @@ window.__ModuleLoader__.load({
                           setCustomGenModal('create')
                         } else if (itemId === 'update-custom') {
                           setCustomGenModal('update')
+                        } else if (itemId === 'new-board') {
+                          createBlankBoard()
                         } else if (itemId === 'new-collect') {
                           void store.collect(memorial.sessionId, { createNew: true })
                             .then(() => showToast(t('collectedToast'), 'success'), err => showToast(err?.message || String(err)))
@@ -4134,7 +4223,7 @@ window.__ModuleLoader__.load({
                   onSelect: onMoreSelect,
                 }))),
 
-            isConvView && (hasPendingFeedback || trayOpen) ? h('div', { className: 'mmp-conv-dispatch' },
+            !isBoard && isConvView && (hasPendingFeedback || trayOpen) ? h('div', { className: 'mmp-conv-dispatch' },
               h('div', { className: 'mmp-conv-dispatch-inner', style: alignedContainerStyle },
                 h('div', { className: 'mmp-row mmp-min0 mmp-wrap' },
                   (draftAnns.length > 0 || sentAnns.length > 0 || trayOpen) ? h(Button, {
@@ -4175,7 +4264,7 @@ window.__ModuleLoader__.load({
               h('span', null, newGeneratingInfo.error),
               h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(`new:${memorial.sessionId}`) })) : null,
 
-            !toolbarCollapsed ? h('div', {
+            !isBoard && !toolbarCollapsed ? h('div', {
               ref: dockRef,
               className: 'mmp-tool-dock',
             },
@@ -4240,7 +4329,7 @@ window.__ModuleLoader__.load({
               icon: h(IconTool, { kind: 'collapse', size: 14 }),
               onClick: toggleToolbarCollapse,
             }), 'bottom'))) : null,
-            hasToc ? h('div', { className: `mmp-toc-anchor${tocPopoverVisible ? ' is-pop' : ''}` },
+            !isBoard && hasToc ? h('div', { className: `mmp-toc-anchor${tocPopoverVisible ? ' is-pop' : ''}` },
               tocDockedVisible || tocPopoverVisible ? h('nav', {
                 className: `mmp-toc-card${tocPopoverVisible ? ' is-popover' : ' is-docked'}${hasFloatingBar && !tocPopoverVisible ? ' is-with-bar' : ''}${hasSessionStrip && !tocPopoverVisible ? ' is-with-strip' : ''}`,
                 'aria-label': t('tocTitle'),
@@ -4274,7 +4363,7 @@ window.__ModuleLoader__.load({
                 className: `mmp-toc-tick is-l${item.level}${activeHeadingIdx === item.index ? ' is-active' : ''}`,
               }))), 'right') : null) : null),
 
-          h('div', {
+          isBoard ? h(BoardHost, { memorial, onToast: showToast, t }) : h('div', {
             ref: scrollRef,
             className: `mmp-doc-scroll${isConvView ? ' is-conv' : ''}${hasFloatingBar ? ' has-float-bar' : ''}`,
           },
@@ -4666,7 +4755,7 @@ window.__ModuleLoader__.load({
               t,
             })))) : null),
 
-          !isConvView ? h('footer', { className: 'mmp-reply-dock' },
+          !isConvView && !isBoard ? h('footer', { className: 'mmp-reply-dock' },
             trayOpen ? renderTraySheet() : null,
             h('div', { className: 'mmp-reply-bar', style: alignedContainerStyle },
               h(Button, {
@@ -5587,7 +5676,15 @@ window.__ModuleLoader__.load({
                       size: 'sm', variant: 'outline', disabled: collecting || !sessionId,
                       icon: h(IconPaperclipOutlineRegular, { size: 14 }),
                       onClick: () => void handleCollect(),
-                    }, collecting ? t('collecting') : t('collectBtn'))),
+                    }, collecting ? t('collecting') : t('collectBtn')),
+                    h(Button, {
+                      size: 'sm', variant: 'outline', disabled: collecting || !sessionId,
+                      onClick: () => void store.operate({ action: 'create_board', sessionId })
+                        .then(res => {
+                          const createdId = res?.result?.memorial?.id
+                          if (createdId) store.selectSessionMemorial(sessionId, createdId)
+                        }, e2 => setErr(e2?.message || String(e2))),
+                    }, t('newBoardItem'))),
                   h(Button, {
                     size: 'sm', variant: 'ghost', disabled: !sessionId,
                     onClick: () => setCustomOpen(true),
@@ -5877,6 +5974,9 @@ window.__ModuleLoader__.load({
 .mmp-toc-tick.is-l3{width:10px}
 .mmp-toc-tick.is-active{background:var(--dsw-alias-label-primary);width:20px}
 
+.mmp-board-host{position:relative;display:flex;flex:1 1 auto;min-height:0;min-width:0}
+.mmp-board-host>*{flex:1 1 auto;min-height:0;min-width:0}
+.mmp-board-loading{display:flex;align-items:center;justify-content:center;flex:1 1 auto;color:var(--dsw-alias-label-tertiary);font-size:13px}
 .mmp-doc-scroll{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:18px 32px 64px}
 .mmp-doc-scroll.has-float-bar{padding-top:58px}
 .mmp-doc-scroll.is-conv{flex:0 0 auto;overflow:visible;padding-bottom:180px}

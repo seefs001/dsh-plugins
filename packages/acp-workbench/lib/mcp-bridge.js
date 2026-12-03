@@ -35,7 +35,7 @@ const DEFAULT_LIST_LIMIT = 50
 const MAX_LIST_LIMIT = 200
 const MAX_DESC_SERVERS = 12
 const HOST_VIRTUAL_MCP_SERVERS = new Map([
-  ['memorial', new Set(['memorial_submit', 'memorial_read'])],
+  ['memorial', new Set(['memorial_submit', 'memorial_read', 'memorial_board'])],
 ])
 
 function isPlainObject(value) {

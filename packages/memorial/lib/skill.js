@@ -62,4 +62,10 @@ When \`<memorial-feedback memorialId="...">\` arrives:
 - Respect \`mode\`: \`ask-only\` means explain only; do not edit files or run Git writes.
 - Respect each annotation's intent (\`fix\`, \`spec\`, \`evidence\`, \`question\`) and its anchored excerpt or drawn region.
 - After completing requested revisions, publish an updated revision via \`memorial_submit\` (or via \`dsh_mcp\` \`server: "memorial"\`, \`tool: "memorial_submit"\` in ACP sessions) with the exact \`memorialId\` from the feedback tag.
+
+## Spatial Canvas Boards (\`memorial_board\`)
+
+When comparing multiple screenshots, mockups, diagrams, or co-editing visually on a 2D infinite board:
+- Call \`memorial_board\` with \`action: "create"\` to place side-by-side \`image\`, \`markdown\`, \`sticky\`, \`frame\`, \`canvas\`, and bound \`arrow\` nodes (saved cleanly to \`.dsh/boards/*.board.json\`).
+- When \`<memorial-feedback ... surface="board">\` arrives, call \`memorial_board\` with \`action: "patch"\` (supports \`placeRightOf\` / \`placeBelow\` to lay out new images or comparison cards directly beside the user's originals without erasing their drawings).
 `
