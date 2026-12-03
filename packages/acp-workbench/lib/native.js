@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { extname, isAbsolute, join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -6,6 +7,7 @@ import { connectionNotices } from './notices.js'
 import { classifyCancelCause, formatErrorMessage } from './activity.js'
 import { installContinuations } from './continuations.js'
 import { DelegationHub } from './delegation.js'
+import { streamUtilityRequest } from './utility-stream.js'
 import { computeTps, contextWindow as usageContextWindow, diffSessionTotals, estimateStepUsage, isPerTurnUsage, promptResultUsage, reconcileFinalStepUsage, toDshTokenUsage } from './usage.js'
 import {
   BYPASS_MODE_ID,
@@ -1916,6 +1918,7 @@ export class NativeAcp {
     this.sessionOptions = new Map()
     this.suppressedContext = new Map()
     this.finishedTurns = new Map()
+    this.preStepAcpScope = new AsyncLocalStorage()
     this.delegation = new DelegationHub(this, isRoute)
   }
 
@@ -2567,7 +2570,10 @@ export class NativeAcp {
       ...models.map(model => this.formatModelEntry(provider, source, model.id, model.name ?? model.id, `Switches ${label} to this model before sending. Runs outside the DSH sandbox.`)),
     ]
   }
-  async resolveModel(provider, model) {
+  runWithoutAutomaticCompaction(provider, fn) {
+    return this.preStepAcpScope.run(provider, fn)
+  }
+  async resolveModelEntry(provider, model) {
     const listed = await this.listModels(provider)
     const found = listed.find(entry => entry.id === model)
     if (found) return found
@@ -2580,9 +2586,18 @@ export class NativeAcp {
     }
     throw new Error(`Model "${model}" is not enabled for ${source.label}. Refresh models in ACP Workbench → Providers, or choose CLI default.`)
   }
+  async resolveModel(provider, model) {
+    const entry = await this.resolveModelEntry(provider, model)
+    // external: ACP engines manage their own remote context window and compaction; omit context during DSH agent/pre-step so dsh-compaction-basic skips automatic step compaction without affecting model switches or ContextMeter.
+    if (this.preStepAcpScope.getStore() === provider && entry.context) {
+      const { context: _omitted, ...withoutContext } = entry
+      return withoutContext
+    }
+    return entry
+  }
   async prepareCall(provider, model, signal) {
     signal?.throwIfAborted()
-    const resolved = await this.resolveModel(provider, model)
+    const resolved = await this.resolveModelEntry(provider, model)
     return { model: resolved, stream: options => this.stream(options, resolved.id) }
   }
 
@@ -3576,10 +3591,7 @@ export class NativeAcp {
     if (!agent || agent.status !== 'running' || position?.provider !== options.provider || options.purpose) {
       const utility = this.utilityRoute()
       if (utility && typeof this.ctx.llm?.stream === 'function') {
-        const next = { ...options, provider: utility.provider, model: utility.model }
-        if (utility.reasoningEffort !== undefined) next.reasoningEffort = utility.reasoningEffort
-        else delete next.reasoningEffort
-        yield* this.ctx.llm.stream(next)
+        yield* streamUtilityRequest(this.ctx, utility, options)
         return
       }
       throw new Error('ACP routes are conversation execution engines, not utility completion models')

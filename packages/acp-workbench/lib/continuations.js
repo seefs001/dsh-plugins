@@ -454,7 +454,10 @@ export function installContinuations(native, isRoute) {
 
   // external: DSH steering, send_message, subagent coalescing, and post-turn continuations run outermost after built-in context plugins so deferring or coalescing a turn leaves decision.messages truly empty.
   disposers.push(ctx.on('agent/pre-step', async ({ agent, turn, step, modelSelection, signal, messages }, next) => {
-    const decision = await next()
+    const headerProvider = agent?.session?.requestHeader?.()?.config?.provider
+    const decision = isRoute(headerProvider) && typeof native.runWithoutAutomaticCompaction === 'function'
+      ? await native.runWithoutAutomaticCompaction(headerProvider, next)
+      : await next()
     if (decision.kind !== 'enter' || !isRoute(modelSelection.provider)) return decision
 
     const active = native.active.get(agent.id)
