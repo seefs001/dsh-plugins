@@ -592,7 +592,6 @@ window.__ModuleLoader__.load({
     const SHAPE_COLORS = Object.keys(COLOR_LABELS)
     const MEMORIAL_DRAG_MIME = 'application/x-dsh-memorial'
     const STORAGE_WIDTH = 'dsh.memorial.paperWidth'
-    const STORAGE_TOOLBAR_COLLAPSED = 'dsh.memorial.toolbarCollapsed'
     const STORAGE_TOOLBAR_POS = 'dsh.memorial.toolbarPos'
     const STORAGE_NOTE_POS = 'dsh.memorial.noteCardPos'
     const STORAGE_TOC_OPEN = 'dsh.memorial.tocOpen'
@@ -2691,7 +2690,7 @@ window.__ModuleLoader__.load({
         const [paperWidth, setPaperWidth] = React.useState(760)
         const [paperMaxWidth, setPaperMaxWidth] = React.useState(readStoredPaperWidth)
         const [resizingWidth, setResizingWidth] = React.useState(false)
-        const [toolbarCollapsed, setToolbarCollapsed] = React.useState(() => readStoredBool(STORAGE_TOOLBAR_COLLAPSED, true))
+        const [toolbarCollapsed, setToolbarCollapsed] = React.useState(true)
         const [toolbarPos, setToolbarPos] = React.useState(readStoredToolbarPos)
         const [toolbarDragging, setToolbarDragging] = React.useState(false)
         const [notePosMap, setNotePosMap] = React.useState(readStoredNotePos)
@@ -2716,6 +2715,7 @@ window.__ModuleLoader__.load({
         const titleCommittedRef = React.useRef(false)
         const erasingDragRef = React.useRef(false)
         const markerPrefix = React.useId()
+        const openedMemorialRef = React.useRef(null)
 
         React.useEffect(() => {
           const el = shellRef.current
@@ -2766,17 +2766,12 @@ window.__ModuleLoader__.load({
         }, [Boolean(toolbarPos), clampToolbarPos])
 
         const expandToolbar = React.useCallback(() => {
-          setToolbarCollapsed(prev => {
-            if (!prev) return prev
-            writeStored(STORAGE_TOOLBAR_COLLAPSED, '0')
-            return false
-          })
+          setToolbarCollapsed(false)
         }, [])
 
         const toggleToolbarCollapse = React.useCallback(() => {
           setToolbarCollapsed(prev => {
             const next = !prev
-            writeStored(STORAGE_TOOLBAR_COLLAPSED, next ? '1' : '0')
             if (next) setTool('read')
             return next
           })
@@ -2873,8 +2868,23 @@ window.__ModuleLoader__.load({
           [attachments],
         )
 
-        React.useEffect(() => {
-          setViewedVersionById(prev => (prev[memorial.id] ? prev : { ...prev, [memorial.id]: memorial.currentVersion }))
+        React.useLayoutEffect(() => {
+          const target = focusTarget?.memorialId === memorial.id ? focusTarget : null
+          if (!target && openedMemorialRef.current === memorial.id) return
+          openedMemorialRef.current = memorial.id
+          const version = target?.version && revisions.some(r => r.version === target.version) ? target.version : null
+          setViewedVersionById(prev => {
+            const next = version ?? prev[memorial.id] ?? memorial.currentVersion
+            return prev[memorial.id] === next ? prev : { ...prev, [memorial.id]: next }
+          })
+          const wanted = target?.focusIds?.[0]
+          const hit = wanted && memorial.annotations?.find(a => a.shortId === wanted || a.id === wanted)
+          if (hit) setShowLayer(true)
+          setFlashAnnId(hit?.id ?? null)
+          setToolbarCollapsed(true)
+          setDrawing(null)
+          setDragOp(null)
+          setTrayOpen(false)
           setSelectedAnnId(null)
           setEditingAnnId(null)
           setHoveredAnnId(null)
@@ -2889,7 +2899,7 @@ window.__ModuleLoader__.load({
           setDragOver(false)
           dragDepthRef.current = 0
           setTool('read')
-        }, [memorial.id])
+        }, [memorial.id, focusTarget?.seq])
 
         React.useEffect(() => {
           if (!editingTitle) return
@@ -2955,7 +2965,7 @@ window.__ModuleLoader__.load({
         }, [Boolean(selectionPill)])
 
         React.useEffect(() => {
-          if (focusTarget?.memorialId === memorial.id) return
+          if (focusTarget?.memorialId === memorial.id && focusTarget.focusIds?.length) return
           if (!showInboxLink) return
           const target = findScrollContainer(scrollRef.current)
           if (target && typeof target.scrollTo === 'function') {
@@ -2980,27 +2990,12 @@ window.__ModuleLoader__.load({
         }, [memorial.id])
 
         React.useEffect(() => {
-          if (!focusTarget || focusTarget.memorialId !== memorial.id) return
-          if (focusTarget.version && revisions.some(r => r.version === focusTarget.version)) {
-            setViewedVersionById(prev => ({ ...prev, [memorial.id]: focusTarget.version }))
-          }
-          setShowLayer(true)
-          const wanted = focusTarget.focusIds?.[0]
-          if (!wanted) return
-          const hit = (memorial.annotations ?? []).find(a => a.shortId === wanted || a.id === wanted)
-          if (!hit) return
-          expandToolbar()
-          setSelectedAnnId(hit.id)
-          setEditingAnnId(hit.id)
-          setFlashAnnId(hit.id)
-        }, [focusTarget?.seq, memorial.id])
-
-        React.useEffect(() => {
           if (!flashAnnId) return undefined
-          document.getElementById(`${markerPrefix}-pin-${flashAnnId}`)?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+          const anchor = document.getElementById(`${markerPrefix}-pin-${flashAnnId}`) ?? paperRef.current?.querySelector('.mmp-shape-pulse')
+          anchor?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
           const timer = setTimeout(() => setFlashAnnId(null), 2200)
           return () => clearTimeout(timer)
-        }, [flashAnnId, viewedVersion, markerPrefix])
+        }, [flashAnnId, viewedVersion, markerPrefix, focusTarget?.seq])
 
         const allAnns = memorial.annotations ?? []
         const visibleAnns = allAnns.filter(a => a.observedVersion === viewedVersion)
@@ -3966,8 +3961,8 @@ window.__ModuleLoader__.load({
           setViewedVersionById(prev => ({ ...prev, [memorial.id]: item.observedVersion }))
           setShowLayer(true)
           setTool('read')
-          setSelectedAnnId(item.id)
-          setEditingAnnId(item.id)
+          setSelectedAnnId(null)
+          setEditingAnnId(null)
           setFlashAnnId(item.id)
         }
         const renderRevisionNotes = rev => {
@@ -5621,7 +5616,7 @@ window.__ModuleLoader__.load({
             h(MemorialReader, {
               memorial: snap.memorial,
               sessionMemorials: snap.sessionMemorials,
-              onSelectSessionMemorial: id => store.selectSessionMemorial(sessionId, id),
+              onSelectSessionMemorial: id => store.setFocusTarget({ sessionId, memorialId: id }),
               rt: snap.rt,
               onBack: null,
               showInboxLink: true,

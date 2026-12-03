@@ -406,7 +406,7 @@ window.__ModuleLoader__.load({
 
       function selectMemorial(id) {
         const nextId = id || null
-        if (snap.selectedMemorialId !== nextId) emit({ ...snap, selectedMemorialId: nextId })
+        emit({ ...snap, selectedMemorialId: nextId, focusTarget: nextId ? { memorialId: nextId, seq: ++focusSeq } : null })
       }
 
       function selectSessionMemorial(sessionId, memorialId) {
