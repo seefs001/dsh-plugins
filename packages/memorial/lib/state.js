@@ -913,11 +913,13 @@ export function buildMemorialRefToken(memorial, observedVersion, shortIds = []) 
 export function buildDispatchPrompt(memorial, mode, extraNote = '', count = 0, options = {}) {
   const cleanExtra = clampText(extraNote, MAX_NOTE_CHARS)
   const ref = buildMemorialRefToken(memorial, options.observedVersion ?? memorial.currentVersion, options.shortIds ?? [])
-  if (mode === 'ask-only') {
-    if (cleanExtra) return `${ref} ${cleanExtra}`
-    return `${ref} 请仅针对附带的奏折标注做只读解答，不要改动文件。`
-  }
   if (cleanExtra) return `${ref} ${cleanExtra}`
+  if (options.surface === 'board') {
+    return mode === 'ask-only'
+      ? `${ref} 请回答这张画布上的问题，不改动画布或文件。`
+      : `${ref} 请按画布上的反馈修改，在原画布上更新相关内容，保留其他卡片和朱批。`
+  }
+  if (mode === 'ask-only') return `${ref} 请仅针对附带的奏折标注做只读解答，不要改动文件。`
   return `${ref} 请按附带的 ${count > 0 ? `${count} 条朱批` : '已选方案'} 修改，完成后更新奏折新版本。`
 }
 

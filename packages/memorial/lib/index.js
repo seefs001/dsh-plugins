@@ -913,6 +913,7 @@ export function apply(ctx) {
         }
 
         const promptText = buildDispatchPrompt(memorial, mode, body.extraNote, isBoardDispatch ? formatted.shortIds.length : draftItems.length, {
+          surface: isBoardDispatch ? 'board' : 'doc',
           observedVersion: formatted.observedVersion,
           shortIds: formatted.shortIds,
         })
@@ -1182,7 +1183,7 @@ export function apply(ctx) {
 
     toolCtx.effect(() => toolCtx.tools.register({
       name: BOARD_TOOL,
-      description: 'Read, create, replace, or incrementally patch an infinite 2D spatial canvas board (.dsh/boards/*.board.json) containing side-by-side images, Markdown cards, frames, sticky notes, freehand strokes, and node-bound arrows.',
+      description: 'Use for a movable, annotatable Memorial board of screenshots, diagrams, or comparison cards. Create with nodes; read and patch the same memorialId on revisions to preserve user marks. See the memorial skill for layout examples.',
       parameters: {
         type: 'object',
         properties: {

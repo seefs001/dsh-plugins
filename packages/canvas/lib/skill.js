@@ -279,18 +279,20 @@ export const CANVAS_TEMPLATES = [
 
 export const SKILL_CONTENT = `# DSH Canvas Authoring Guide
 
-Canvas renders live interactive artifacts beside a DSH conversation.
+Start with the answer the user came for, in their language. For “which tasks are blocked?”, show the tasks and their blockers before offering filters. Use workspace data. If the source is missing, say what is missing instead of inventing chart values. Label sample data in a requested mockup.
 
-## Supported Formats
-- \`.canvas.tsx\` (default): TypeScript React app compiled with strict TS checks and live data hooks.
+Make the first view readable in a narrow sidebar. Show chart values without requiring hover. Leave editors closed until the user chooses to edit.
+
+## Choose the format
+- \`.canvas.tsx\`: React app for live data, working filters, or persistent controls.
 - \`.canvas.html\`: Self-contained offline HTML/CSS/JS prototype (no external script tags or network calls).
-- \`.canvas.svg\`: Standalone vector diagram (no inline scripts or event handlers).
+- \`.canvas.svg\`: Static vector diagram (no inline scripts or event handlers). For a board of movable screenshots and annotations, use \`memorial_board\` when available instead.
 
 ## Imports & Sandbox Rules (.canvas.tsx)
 1. Allowed imports: \`'dsh/canvas'\`, \`'react'\`, and \`'lucide-react'\` (curated offline icon set).
 2. Must \`export default function MyCanvas() { ... }\`.
 3. Forbidden: \`fetch\`, \`XMLHttpRequest\`, \`WebSocket\`, \`EventSource\`, \`eval\`, \`Function\`, \`Worker\`, dynamic \`import()\`, \`require()\`.
-4. Always use \`canvas_write\` to save and verify artifacts.
+4. Save with \`canvas_write\`. On revision, reuse the same path and keep state keys for unchanged controls. Inspect the returned diagnostics: a previous preview can remain visible when the new source fails to compile.
 
 ## Live Data Hooks (0-token reactive updates)
 - \`useCanvasFile(uri, { parse?: 'auto' | 'json' | 'text' | 'markdown' | 'lines' })\`
@@ -324,6 +326,6 @@ export function buildSystemPromptSection() {
     'Canvas mode is enabled for this session. Use `canvas_write` (and `canvas_check` / `canvas_state`) to create or update live interactive artifacts beside the chat.',
     '- Workspace artifacts default to `.dsh/canvases/<name>.canvas.tsx` relative to the session working directory (supports `.canvas.tsx`, `.canvas.html`, `.canvas.svg`).',
     '- React canvases may import from `dsh/canvas`, `react`, and `lucide-react`, and can subscribe to live data via `useCanvasFile`, `useCanvasGlob`, and `useHostData`.',
-    '- Load the `canvas` skill before authoring a complex artifact to review all components, live data hooks, and host actions.',
+    '- Before creating or revising an artifact, load the `canvas` skill. Use real data unless the user asks for a mockup.',
   ].join('\n')
 }

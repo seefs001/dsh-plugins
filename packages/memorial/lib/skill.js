@@ -1,8 +1,10 @@
 export const SKILL_NAME = 'memorial'
-export const SKILL_DESCRIPTION = 'Present task outcomes, specs, and visual charts as a clean Markdown DSH Memorial brief so the user can read, draw freehand annotations, and reply without scrolling chat transcripts.'
-export const SKILL_WHEN_TO_USE = 'Use when delivering a non-trivial investigation, spec, comparison, design review, or implementation summary that the user will review in the Memorial view.'
+export const SKILL_DESCRIPTION = 'Create a Markdown Memorial brief for reading or a spatial Memorial board for arranging screenshots, diagrams, and notes that the user can annotate.'
+export const SKILL_WHEN_TO_USE = 'Use when delivering a reviewable brief, creating a spatial board, or replying to annotations on an existing Memorial document or board.'
 
 export const SKILL_CONTENT = `# DSH Memorial Authoring Guide
+
+For a spatial board or \`surface="board"\` feedback, follow **Spatial canvas boards** below. The document instructions apply only to Markdown briefs.
 
 Submit a crisp, standalone, shareable WHOLE-SESSION Markdown brief (全局奏折) via \`memorial_submit\` (\`title\`, \`body\`, optional \`conclusion\`, optional \`decision\`, optional \`attachments\`). Write for an end user or decision maker who has NOT read this chat and does NOT care about code implementation.
 
@@ -56,16 +58,19 @@ When pstack skills are installed in the workspace, apply them in this exact sequ
 - Pass \`memorialId\` when publishing a new revision (\`v2\`, \`v3\`...) of an existing memorial or responding to \`<memorial-feedback memorialId="...">\`.
 - Call \`memorial_read\` with \`action: "current"\` to inspect all memorials already in the current session before deciding whether to create or update.
 
-## Handling User Annotations
+## Handling document annotations
 
-When \`<memorial-feedback memorialId="...">\` arrives:
+For a Markdown brief, when \`<memorial-feedback memorialId="...">\` arrives:
 - Respect \`mode\`: \`ask-only\` means explain only; do not edit files or run Git writes.
 - Respect each annotation's intent (\`fix\`, \`spec\`, \`evidence\`, \`question\`) and its anchored excerpt or drawn region.
 - After completing requested revisions, publish an updated revision via \`memorial_submit\` (or via \`dsh_mcp\` \`server: "memorial"\`, \`tool: "memorial_submit"\` in ACP sessions) with the exact \`memorialId\` from the feedback tag.
 
-## Spatial Canvas Boards (\`memorial_board\`)
+## Spatial canvas boards
 
-When comparing multiple screenshots, mockups, diagrams, or co-editing visually on a 2D infinite board:
-- Call \`memorial_board\` with \`action: "create"\` to place side-by-side \`image\`, \`markdown\`, \`sticky\`, \`frame\`, \`canvas\`, and bound \`arrow\` nodes (saved cleanly to \`.dsh/boards/*.board.json\`).
-- When \`<memorial-feedback ... surface="board">\` arrives, call \`memorial_board\` with \`action: "patch"\` (supports \`placeRightOf\` / \`placeBelow\` to lay out new images or comparison cards directly beside the user's originals without erasing their drawings).
+Use \`memorial_board\` for screenshots, alternatives, or a diagram the user wants to move and mark up. For a working filter or live dashboard, use the separate Canvas tool \`canvas_write\` when available.
+
+- **Create.** Call \`action: "create"\` with a title that names the question and a \`nodes\` array. Put the takeaway or open question near the origin. Use the user's language. Add only the cards needed to answer the question.
+- **Lay out the evidence.** For a before/after review, place the original screenshot on the left and the change on the right. Caption the visible difference and leave room for markup. Use real image paths; if a screenshot is missing, say which one is needed instead of inventing it. For a flow, use named steps and arrows that say what passes between them.
+- **Keep relationships editable.** Give nodes stable IDs. Place the first node with \`x\` and \`y\`; use \`placeRightOf\` or \`placeBelow\` with an earlier node ID for the next card. Bind arrows with \`fromBinding\` and \`toBinding\` (e.g. \`{"nodeId":"before","anchor":"right"}\`).
+- **Follow up on the same board.** For \`surface="board"\`, read the supplied \`memorialId\`. In \`ask-only\`, answer without writes. In \`revise\`, patch the requested nodes by ID and preserve the user's layout and marks. Do not replace the board or publish a Markdown revision unless asked.
 `

@@ -577,8 +577,8 @@ export function formatBoardFeedback(memorial, options = {}) {
   const lines = [
     `<memorial-feedback memorialId="${memorial.id}" title="${String(memorial.title || 'Board').replace(/"/g, "'")}" observedVersion="v${memorial.currentVersion || 1}" mode="${mode}" surface="board">`,
     mode === 'ask-only'
-      ? 'Scope boundary: Read-only follow-up on the spatial canvas board below. Explain rationale or answer directly without editing workspace files.'
-      : `Scope boundary: Address the spatial board annotations below. You may update the workspace and patch this board directly via memorial_board (action="patch", memorialId="${memorial.id}") or submit an updated memorial revision.`,
+      ? 'Scope boundary: Read-only follow-up on the spatial canvas board below. Answer directly without changing the board or workspace files.'
+      : `Scope boundary: Address the spatial board annotations below. For board changes, use memorial_board (action="patch", memorialId="${memorial.id}"). Preserve unrelated cards and user marks. Do not submit a document revision unless requested.`,
   ]
 
   if (memorial.boardPath) {
