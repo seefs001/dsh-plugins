@@ -50,10 +50,53 @@ export const SOURCE_KIND = 'memorial'
 export const PROVIDER_NAME = 'dsh-memorial'
 
 const MAX_BODY_BYTES = 256 * 1024
+const MAX_DISPATCH_BODY_BYTES = 8 * 1024 * 1024
 const MAX_UPLOAD_BODY_BYTES = 14 * 1024 * 1024
+const MAX_DISPATCH_SNAPSHOTS = 3
+const MAX_SNAPSHOT_DECODED_BYTES = 2 * 1024 * 1024
+const SNAPSHOT_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const MEMORIAL_ASSETS_DIR_RE = /(?:^|[\\/])\.dsh[\\/]memorial-assets[\\/]/
 const PRUNE_INTERVAL_MS = 10 * 60_000
 const PROMPT_TIMEOUT_MS = 30_000
+
+function normalizeDispatchSnapshots(raw) {
+  if (!Array.isArray(raw) || raw.length === 0) return []
+  const out = []
+  for (const item of raw) {
+    if (out.length >= MAX_DISPATCH_SNAPSHOTS) break
+    if (!item || typeof item !== 'object') continue
+    const mediaType = typeof item.mediaType === 'string' ? item.mediaType.trim().toLowerCase() : ''
+    if (!SNAPSHOT_MIMES.has(mediaType)) continue
+    let data = typeof item.data === 'string' ? item.data.trim() : ''
+    if (!data) continue
+    const commaIdx = data.indexOf(',')
+    if (data.startsWith('data:') && commaIdx > 0) data = data.slice(commaIdx + 1).trim()
+    data = data.replace(/\s+/g, '')
+    if (!data || !/^[A-Za-z0-9+/=]+$/.test(data)) continue
+    const decoded = Buffer.from(data, 'base64')
+    if (decoded.byteLength === 0 || decoded.byteLength > MAX_SNAPSHOT_DECODED_BYTES) continue
+    const rawName = typeof item.name === 'string' ? item.name.replace(/[\r\n/\\]+/g, ' ').trim().slice(0, 80) : ''
+    const ext = mediaType === 'image/jpeg' ? 'jpg' : (mediaType === 'image/webp' ? 'webp' : 'png')
+    const fileName = rawName || `memorial-annotation-${out.length + 1}.${ext}`
+    const annotationShortIds = Array.isArray(item.annotationShortIds)
+      ? item.annotationShortIds.map(s => (typeof s === 'string' ? s.trim().slice(0, 16) : '')).filter(Boolean).slice(0, 16)
+      : []
+    out.push({ mediaType, data, name: fileName, annotationShortIds })
+  }
+  return out
+}
+
+function isImageRejectionError(error) {
+  if (!error || typeof error !== 'object') return false
+  const code = String(error.code ?? '')
+  const reason = String(error.data?.reason ?? error.details?.reason ?? '')
+  const msg = String(error.message ?? '')
+  return (
+    code === 'session/attachment-invalid'
+    || reason === 'MODEL_DOES_NOT_SUPPORT_IMAGES'
+    || /image input|does not support image|attachment-invalid/i.test(msg)
+  )
+}
 
 function deepFreeze(value) {
   if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value
@@ -805,7 +848,7 @@ export function apply(ctx) {
     handler: async (req, res, peer) => {
       if (!requireOwner(res, peer)) return
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'POST only' }, { allow: 'POST' })
-      const body = await readJsonObject(req, res)
+      const body = await readJsonObject(req, res, MAX_DISPATCH_BODY_BYTES)
       if (!body) return
       try {
         const mode = DISPATCH_MODES.includes(body.mode) ? body.mode : 'revise'
@@ -816,10 +859,13 @@ export function apply(ctx) {
           throw new OpError('Memorial is not linked to a session', 'missing_session', 400)
         }
         const draftItems = memorial.annotations.filter(a => a.state === 'draft' && a.enabled)
+        const snapshots = normalizeDispatchSnapshots(body.snapshots)
+        const snapshotShortIds = snapshots.flatMap(s => s.annotationShortIds)
         const formatted = formatFeedbackBlock(memorial, draftItems, {
           mode,
           extraNote: body.extraNote,
           observedVersion: body.observedVersion,
+          snapshotShortIds,
         })
         if (!formatted) {
           throw new OpError('Add at least one annotation, decision pick, or follow-up note first')
@@ -829,31 +875,60 @@ export function apply(ctx) {
           observedVersion: formatted.observedVersion,
           shortIds: formatted.shortIds,
         })
-        const dispatchEntry = { memorialId: memorial.id, formatted }
+        const content = [
+          { type: 'text', text: promptText },
+          ...snapshots.map(s => ({ type: 'image', mediaType: s.mediaType, data: s.data, name: s.name })),
+        ]
+        let activeFormatted = formatted
+        let sentSnapshots = snapshots.length
+        const dispatchEntry = { memorialId: memorial.id, formatted: activeFormatted }
         enqueuePendingDispatch(memorial.sessionId, dispatchEntry)
         try {
           await ctx.sessionController.prompt({
             requestId: randomUUID(),
             sessionId: memorial.sessionId,
             mode: 'queue',
-            content: [{ type: 'text', text: promptText }],
+            content,
           }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
         } catch (promptError) {
           removePendingDispatch(memorial.sessionId, dispatchEntry)
-          throw promptError
+          if (snapshots.length > 0 && isImageRejectionError(promptError)) {
+            const fallbackFormatted = formatFeedbackBlock(memorial, draftItems, {
+              mode,
+              extraNote: body.extraNote,
+              observedVersion: body.observedVersion,
+            }) ?? formatted
+            const fallbackEntry = { memorialId: memorial.id, formatted: fallbackFormatted }
+            enqueuePendingDispatch(memorial.sessionId, fallbackEntry)
+            try {
+              await ctx.sessionController.prompt({
+                requestId: randomUUID(),
+                sessionId: memorial.sessionId,
+                mode: 'queue',
+                content: [{ type: 'text', text: promptText }],
+              }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+              activeFormatted = fallbackFormatted
+              sentSnapshots = 0
+            } catch (retryError) {
+              removePendingDispatch(memorial.sessionId, fallbackEntry)
+              throw retryError
+            }
+          } else {
+            throw promptError
+          }
         }
 
         const dispatchRecord = {
           id: randomUUID(),
           mode,
-          observedVersion: formatted.observedVersion,
+          observedVersion: activeFormatted.observedVersion,
           sentAt: Date.now(),
-          annotationIds: formatted.annotationIds,
-          summary: formatted.summary,
+          annotationIds: activeFormatted.annotationIds,
+          summary: activeFormatted.summary,
         }
         const { state: nextState } = await mutate(current => {
-          const withSent = formatted.annotationIds.length > 0
-            ? markAnnotationsSent(current, memorial.id, formatted.annotationIds, { dispatch: dispatchRecord })
+          const withSent = activeFormatted.annotationIds.length > 0
+            ? markAnnotationsSent(current, memorial.id, activeFormatted.annotationIds, { dispatch: dispatchRecord })
             : pruneState({
                 version: 1,
                 rev: current.rev + 1,
@@ -867,6 +942,7 @@ export function apply(ctx) {
           ok: true,
           rev: nextState.rev,
           dispatch: dispatchRecord,
+          snapshotCount: sentSnapshots,
           state: nextState,
           runtime: nextRuntime,
         })

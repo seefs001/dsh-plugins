@@ -7,6 +7,11 @@ export const ANNOTATION_INTENTS = ['fix', 'spec', 'evidence', 'question']
 export const ANNOTATION_STATES = ['draft', 'sent', 'resolved']
 export const SHAPE_KINDS = ['freehand', 'rect', 'ellipse', 'arrow', 'pin']
 export const SHAPE_COLORS = ['vermilion', 'amber', 'blue']
+export const IMAGE_QUADRANTS = [
+  'top-left', 'top-center', 'top-right',
+  'middle-left', 'center', 'middle-right',
+  'bottom-left', 'bottom-center', 'bottom-right',
+]
 export const ATTACHMENT_KINDS = ['file', 'image', 'plan', 'canvas', 'diff']
 export const DISPATCH_MODES = ['revise', 'ask-only']
 
@@ -422,6 +427,34 @@ function normalizeShape(raw) {
   }
 }
 
+function quadrantOf(region) {
+  const cx = region.x + region.w / 2
+  const cy = region.y + region.h / 2
+  const col = cx < 1 / 3 ? 'left' : (cx > 2 / 3 ? 'right' : 'center')
+  const row = cy < 1 / 3 ? 'top' : (cy > 2 / 3 ? 'bottom' : 'middle')
+  return row === 'middle' && col === 'center' ? 'center' : `${row}-${col}`
+}
+
+function normalizeImageAnchor(raw) {
+  if (!isRecord(raw)) return null
+  const path = clampText(raw.path, MAX_PATH_CHARS)
+  if (!path || /^data:/i.test(path)) return null
+  const alt = clampText(raw.alt, 200)
+  const rawRegion = isRecord(raw.region) ? raw.region : null
+  const x = rawRegion ? clampNum(rawRegion.x, 0, 0.995, 0) : 0
+  const y = rawRegion ? clampNum(rawRegion.y, 0, 0.995, 0) : 0
+  const w = rawRegion ? clampNum(rawRegion.w, 0.005, round3(1 - x), round3(1 - x)) : 1
+  const h = rawRegion ? clampNum(rawRegion.h, 0.005, round3(1 - y), round3(1 - y)) : 1
+  const region = { x, y, w, h }
+  const quadrant = IMAGE_QUADRANTS.includes(raw.quadrant) ? raw.quadrant : quadrantOf(region)
+  return {
+    path,
+    ...(alt ? { alt } : {}),
+    region,
+    quadrant,
+  }
+}
+
 function normalizeRevision(raw, fallbackVersion) {
   if (!isRecord(raw)) return null
   const version = Number.isInteger(raw.version) && raw.version > 0 ? raw.version : fallbackVersion
@@ -463,6 +496,7 @@ function normalizeAnnotation(raw, index = 0) {
   const targetId = clampText(raw.targetId, 160) || 'brief'
   const targetLabel = clampText(raw.targetLabel, 160) || 'Memorial'
   const quote = clampText(raw.quote, MAX_QUOTE_CHARS)
+  const imageAnchor = normalizeImageAnchor(raw.imageAnchor)
   const intent = ANNOTATION_INTENTS.includes(raw.intent) ? raw.intent : 'fix'
   const state = ANNOTATION_STATES.includes(raw.state) ? raw.state : 'draft'
   const enabled = raw.enabled !== false
@@ -476,6 +510,7 @@ function normalizeAnnotation(raw, index = 0) {
     targetId,
     targetLabel,
     quote,
+    ...(imageAnchor ? { imageAnchor } : {}),
     intent,
     note,
     ...(shape ? { shape } : {}),
@@ -792,14 +827,31 @@ export function formatFeedbackBlock(memorial, items, options = {}) {
   }
 
   if (validItems.length > 0) {
+    const pct = n => Math.round(Math.min(1, Math.max(0, Number(n) || 0)) * 100)
     lines.push('Annotations:')
     for (const item of validItems) {
       const intentTag = INTENT_LABELS[item.intent] ?? item.intent
       const shapeTag = item.shape ? ` · ${SHAPE_LABELS[item.shape.kind] ?? item.shape.kind}` : ''
       lines.push(`- [${item.shortId}][v${item.observedVersion}][${intentTag}${shapeTag}] Target: ${item.targetLabel}`)
       if (item.quote) lines.push(`  Anchored excerpt: ${item.quote}`)
+      if (item.imageAnchor) {
+        const ia = item.imageAnchor
+        const x1 = pct(ia.region.x)
+        const x2 = pct(ia.region.x + ia.region.w)
+        const y1 = pct(ia.region.y)
+        const y2 = pct(ia.region.y + ia.region.h)
+        const altPart = ia.alt ? ` alt="${ia.alt.replace(/"/g, "'")}"` : ''
+        lines.push(`  Image anchor: path="${ia.path.replace(/"/g, "'")}"${altPart} region=${ia.quadrant} (x ${x1}%-${x2}%, y ${y1}%-${y2}%)`)
+      }
       if (item.note) lines.push(`  Note: ${item.note}`)
     }
+  }
+
+  const snapshotShortIds = Array.isArray(options.snapshotShortIds)
+    ? [...new Set(options.snapshotShortIds.map(s => clampText(s, 16)).filter(Boolean))]
+    : []
+  if (snapshotShortIds.length > 0) {
+    lines.push(`Visual snapshots attached: annotated image(s) with [${snapshotShortIds.join(', ')}] drawn directly on the target region.`)
   }
 
   if (extraNote) {
@@ -1154,6 +1206,7 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
     const observedVersion = Number.isInteger(rawOp.observedVersion) && rawOp.observedVersion > 0
       ? rawOp.observedVersion
       : target.currentVersion
+    const imageAnchor = normalizeImageAnchor(rawOp.imageAnchor)
     const item = normalizeAnnotation({
       id: makeId('ann'),
       shortId: nextShortId(target.annotations),
@@ -1161,6 +1214,7 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
       targetId: rawOp.targetId,
       targetLabel: rawOp.targetLabel,
       quote: rawOp.quote,
+      ...(imageAnchor ? { imageAnchor } : {}),
       intent: rawOp.intent,
       note,
       ...(shape ? { shape } : {}),
@@ -1190,6 +1244,9 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
     const nextStateVal = rawOp.state !== undefined && ANNOTATION_STATES.includes(rawOp.state) ? rawOp.state : prev.state
     const nextQuote = rawOp.quote !== undefined ? clampText(rawOp.quote, MAX_QUOTE_CHARS) : prev.quote
     const nextTargetLabel = rawOp.targetLabel !== undefined ? clampText(rawOp.targetLabel, 120) : prev.targetLabel
+    const nextImageAnchor = rawOp.imageAnchor !== undefined
+      ? (rawOp.imageAnchor === null ? null : normalizeImageAnchor(rawOp.imageAnchor))
+      : prev.imageAnchor
     const nextItem = {
       ...prev,
       note: nextNote,
@@ -1201,6 +1258,8 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
       ...(nextShape ? { shape: nextShape } : {}),
       updatedAt: now,
     }
+    if (nextImageAnchor) nextItem.imageAnchor = nextImageAnchor
+    else delete nextItem.imageAnchor
     const nextAnns = target.annotations.slice()
     nextAnns[idx] = nextItem
     const updated = { ...target, annotations: nextAnns, updatedAt: now }

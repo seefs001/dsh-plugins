@@ -272,6 +272,18 @@ window.__ModuleLoader__.load({
       dropStatusPending: 'Unread',
       dropStatusDecision: 'Decision',
       dropStatusDone: 'Reviewed',
+      quadTopLeft: 'top-left',
+      quadTopCenter: 'top-center',
+      quadTopRight: 'top-right',
+      quadMiddleLeft: 'middle-left',
+      quadCenter: 'center',
+      quadMiddleRight: 'middle-right',
+      quadBottomLeft: 'bottom-left',
+      quadBottomCenter: 'bottom-center',
+      quadBottomRight: 'bottom-right',
+      imageRegionLabel: 'Image · {quad} ({x1}-{x2}%, {y1}-{y2}%)',
+      dragNoteHint: 'Drag to move note (double-click to reset)',
+      resetNotePos: 'Reset position',
     }
 
     const ZH = {
@@ -527,6 +539,18 @@ window.__ModuleLoader__.load({
       dropStatusPending: '标为待阅',
       dropStatusDecision: '标为待批示',
       dropStatusDone: '标为已阅',
+      quadTopLeft: '左上',
+      quadTopCenter: '中上',
+      quadTopRight: '右上',
+      quadMiddleLeft: '左中',
+      quadCenter: '正中',
+      quadMiddleRight: '右中',
+      quadBottomLeft: '左下',
+      quadBottomCenter: '中下',
+      quadBottomRight: '右下',
+      imageRegionLabel: '图片 · {quad}（横向 {x1}-{x2}%，纵向 {y1}-{y2}%）',
+      dragNoteHint: '按住拖动批注位置（双击复位）',
+      resetNotePos: '复位位置',
     }
 
     const INTENTS = ['fix', 'spec', 'evidence', 'question']
@@ -535,6 +559,7 @@ window.__ModuleLoader__.load({
     const STORAGE_WIDTH = 'dsh.memorial.paperWidth'
     const STORAGE_TOOLBAR_COLLAPSED = 'dsh.memorial.toolbarCollapsed'
     const STORAGE_TOOLBAR_POS = 'dsh.memorial.toolbarPos'
+    const STORAGE_NOTE_POS = 'dsh.memorial.noteCardPos'
     const STORAGE_TOC_OPEN = 'dsh.memorial.tocOpen'
     const STORAGE_SIDEBAR_COLLAPSED = 'dsh.memorial.sidebarCollapsed'
     const STORAGE_SIDEBAR_WIDTH = 'dsh.memorial.sidebarWidth'
@@ -596,6 +621,54 @@ window.__ModuleLoader__.load({
       return null
     }
 
+    function readStoredNotePos() {
+      if (typeof localStorage === 'undefined') return {}
+      try {
+        const raw = localStorage.getItem(STORAGE_NOTE_POS)
+        if (!raw) return {}
+        const parsed = JSON.parse(raw)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+        const out = {}
+        const entries = Object.entries(parsed).slice(-200)
+        for (const [k, v] of entries) {
+          if (v && Number.isFinite(v.x) && Number.isFinite(v.y)) {
+            out[k] = { x: Math.round(v.x), y: Math.round(v.y) }
+          }
+        }
+        return out
+      } catch {}
+      return {}
+    }
+
+    function writeStoredNotePos(map) {
+      if (typeof localStorage === 'undefined') return
+      try {
+        const entries = Object.entries(map || {}).slice(-200)
+        if (entries.length === 0) localStorage.removeItem(STORAGE_NOTE_POS)
+        else localStorage.setItem(STORAGE_NOTE_POS, JSON.stringify(Object.fromEntries(entries)))
+      } catch {}
+    }
+
+    function connectRects(shapeBox, cardBox) {
+      const sCx = shapeBox.x + shapeBox.w / 2
+      const sCy = shapeBox.y + Math.min(shapeBox.h, 28) / 2
+      const cCx = cardBox.x + cardBox.w / 2
+      const cCy = cardBox.y + Math.min(cardBox.h, 36) / 2
+      if (cardBox.x >= shapeBox.x + shapeBox.w - 4) {
+        return { x1: shapeBox.x + shapeBox.w + 2, y1: sCy, x2: cardBox.x, y2: cCy }
+      }
+      if (cardBox.x + cardBox.w <= shapeBox.x + 4) {
+        return { x1: shapeBox.x - 2, y1: sCy, x2: cardBox.x + cardBox.w, y2: cCy }
+      }
+      if (cardBox.y >= shapeBox.y + shapeBox.h - 4) {
+        return { x1: sCx, y1: shapeBox.y + shapeBox.h + 2, x2: cCx, y2: cardBox.y }
+      }
+      if (cardBox.y + cardBox.h <= shapeBox.y + 4) {
+        return { x1: sCx, y1: shapeBox.y - 2, x2: cCx, y2: cardBox.y + cardBox.h }
+      }
+      return null
+    }
+
     function writeStored(key, value) {
       if (typeof localStorage === 'undefined') return
       try {
@@ -607,6 +680,22 @@ window.__ModuleLoader__.load({
       vermilion: 'var(--dsw-alias-state-error-primary)',
       amber: 'var(--dsw-alias-state-warn-primary)',
       blue: 'var(--dsw-alias-state-business-primary)',
+    }
+    const COLOR_HEX = {
+      vermilion: '#e03e3e',
+      amber: '#d97706',
+      blue: '#2563eb',
+    }
+    const QUADRANT_KEYS = {
+      'top-left': 'quadTopLeft',
+      'top-center': 'quadTopCenter',
+      'top-right': 'quadTopRight',
+      'middle-left': 'quadMiddleLeft',
+      center: 'quadCenter',
+      'middle-right': 'quadMiddleRight',
+      'bottom-left': 'quadBottomLeft',
+      'bottom-center': 'quadBottomCenter',
+      'bottom-right': 'quadBottomRight',
     }
     const CHART_PALETTE = [
       'var(--dsw-alias-state-business-primary)',
@@ -1283,18 +1372,58 @@ window.__ModuleLoader__.load({
         }))
     }
 
+    function computeQuadrant(region) {
+      const cx = region.x + region.w / 2
+      const cy = region.y + region.h / 2
+      const col = cx < 1 / 3 ? 'left' : (cx > 2 / 3 ? 'right' : 'center')
+      const row = cy < 1 / 3 ? 'top' : (cy > 2 / 3 ? 'bottom' : 'middle')
+      return row === 'middle' && col === 'center' ? 'center' : `${row}-${col}`
+    }
+
+    function extractImagePathFromSrc(rawSrc) {
+      if (typeof rawSrc !== 'string') return ''
+      const trimmed = rawSrc.trim()
+      if (!trimmed || /^(?:data|blob):/i.test(trimmed)) return ''
+      const base = typeof document !== 'undefined' && document.baseURI ? document.baseURI : 'http://localhost/'
+      try {
+        const u = new URL(trimmed, base)
+        if (u.pathname.endsWith('/memorial/asset') || u.pathname.endsWith('/api/file')) {
+          return (u.searchParams.get('path') || '').trim().slice(0, 512)
+        }
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          return u.href.slice(0, 512)
+        }
+      } catch {}
+      return trimmed.slice(0, 512)
+    }
+
+    function formatImageRegion(t, imageAnchor) {
+      if (!imageAnchor?.region) return ''
+      const pct = n => Math.round(Math.min(1, Math.max(0, Number(n) || 0)) * 100)
+      const qKey = QUADRANT_KEYS[imageAnchor.quadrant] || 'quadCenter'
+      return tf(t, 'imageRegionLabel', {
+        quad: t(qKey),
+        x1: pct(imageAnchor.region.x),
+        x2: pct(imageAnchor.region.x + imageAnchor.region.w),
+        y1: pct(imageAnchor.region.y),
+        y2: pct(imageAnchor.region.y + imageAnchor.region.h),
+      })
+    }
+
     function extractSpatialAnchor(paperEl, box) {
       if (!paperEl || typeof paperEl.getBoundingClientRect !== 'function') {
-        return { quote: '', targetLabel: 'Document' }
+        return { quote: '', targetLabel: 'Document', imageAnchor: null }
       }
       const pRect = paperEl.getBoundingClientRect()
       const left = pRect.left + box.x * pRect.width
       const right = pRect.left + (box.x + Math.max(box.w, 0.04)) * pRect.width
       const top = pRect.top + box.y
       const bottom = pRect.top + box.y + Math.max(box.h, 24)
-      const candidates = paperEl.querySelectorAll('[data-chart-summary], [data-asset-label], .mmp-md-seg img, h1, h2, h3, h4, p, li, tr, blockquote, pre')
+      const candidates = paperEl.querySelectorAll('[data-chart-summary], [data-asset-label], .mmp-md-seg img, .mmp-asset-card img, h1, h2, h3, h4, p, li, tr, blockquote, pre')
       const hits = []
       let heading = ''
+      let bestImgArea = 0
+      let imageAnchor = null
       for (const el of candidates) {
         const r = el.getBoundingClientRect()
         if (r.width === 0 || r.height === 0) continue
@@ -1304,20 +1433,243 @@ window.__ModuleLoader__.load({
         }
         if (r.top > bottom + 8) continue
         if (r.right < left - 12 || r.left > right + 12) continue
-        const txt = (
-          el.getAttribute('data-chart-summary')
-          || el.getAttribute('data-asset-label')
-          || (el.tagName === 'IMG' ? (el.getAttribute('alt') || 'Image') : el.textContent)
-          || ''
-        ).replace(/\s+/g, ' ').trim()
-        if (txt && !hits.includes(txt)) hits.push(txt)
-        if (hits.join(' ').length >= 240) break
+        if (el.tagName === 'IMG') {
+          const ix1 = Math.max(r.left, left)
+          const iy1 = Math.max(r.top, top)
+          const ix2 = Math.min(r.right, right)
+          const iy2 = Math.min(r.bottom, bottom)
+          const area = ix2 > ix1 && iy2 > iy1 ? (ix2 - ix1) * (iy2 - iy1) : 1
+          if (area > bestImgArea) {
+            const imgPath = extractImagePathFromSrc(el.getAttribute('src') || el.currentSrc || el.src || '')
+            if (imgPath) {
+              bestImgArea = area
+              const rx = Math.max(0, Math.min(0.995, (ix1 - r.left) / r.width))
+              const ry = Math.max(0, Math.min(0.995, (iy1 - r.top) / r.height))
+              const rw = Math.max(0.005, Math.min(1 - rx, Math.max(0, ix2 - ix1) / r.width))
+              const rh = Math.max(0.005, Math.min(1 - ry, Math.max(0, iy2 - iy1) / r.height))
+              const round3 = v => Math.round(v * 1000) / 1000
+              const region = { x: round3(rx), y: round3(ry), w: round3(rw), h: round3(rh) }
+              const alt = (el.getAttribute('alt') || '').replace(/\s+/g, ' ').trim().slice(0, 200)
+              imageAnchor = {
+                path: imgPath,
+                ...(alt ? { alt } : {}),
+                region,
+                quadrant: computeQuadrant(region),
+              }
+            }
+          }
+        }
+        if (hits.join(' ').length < 240) {
+          const txt = (
+            el.getAttribute('data-chart-summary')
+            || el.getAttribute('data-asset-label')
+            || (el.tagName === 'IMG' ? (el.getAttribute('alt') || 'Image') : el.textContent)
+            || ''
+          ).replace(/\s+/g, ' ').trim()
+          if (txt && !hits.includes(txt)) hits.push(txt)
+        }
       }
       const quote = hits.join(' · ').slice(0, 320)
       return {
         quote,
         targetLabel: heading || (quote ? quote.slice(0, 42) : 'Canvas mark'),
+        imageAnchor,
       }
+    }
+
+    function captureAnnotatedSnapshots(paperEl, anns, paperWidth) {
+      if (!paperEl || !Array.isArray(anns) || anns.length === 0 || paperWidth <= 0) return []
+      if (typeof document === 'undefined' || typeof paperEl.getBoundingClientRect !== 'function') return []
+      const imgAnns = anns.filter(a => a?.shape && a?.imageAnchor?.path)
+      if (imgAnns.length === 0) return []
+      const pRect = paperEl.getBoundingClientRect()
+      const imgEls = [...paperEl.querySelectorAll('.mmp-md-seg img, .mmp-asset-card img')]
+        .map(el => {
+          const r = el.getBoundingClientRect()
+          const path = extractImagePathFromSrc(el.getAttribute('src') || el.currentSrc || el.src || '')
+          if (!path || !el.complete || !el.naturalWidth || !el.naturalHeight || r.width < 16 || r.height < 16) return null
+          return {
+            el,
+            path,
+            left: r.left - pRect.left,
+            top: r.top - pRect.top,
+            width: r.width,
+            height: r.height,
+          }
+        })
+        .filter(Boolean)
+      if (imgEls.length === 0) return []
+
+      const groups = new Map()
+      for (const ann of imgAnns) {
+        const matches = imgEls.filter(item => item.path === ann.imageAnchor.path)
+        if (matches.length === 0) continue
+        let best = matches[0]
+        if (matches.length > 1) {
+          const b = shapeBounds(ann.shape, paperWidth)
+          let bestOverlap = -1
+          for (const cand of matches) {
+            const ox = Math.max(0, Math.min(b.x + b.w, cand.left + cand.width) - Math.max(b.x, cand.left))
+            const oy = Math.max(0, Math.min(b.y + b.h, cand.top + cand.height) - Math.max(b.y, cand.top))
+            const ov = ox * oy
+            if (ov > bestOverlap) { bestOverlap = ov; best = cand }
+          }
+        }
+        const existing = groups.get(best.el)
+        if (existing) existing.anns.push(ann)
+        else groups.set(best.el, { info: best, anns: [ann] })
+      }
+
+      const snapshots = []
+      const MAX_SNAPS = 3
+      const MAX_EDGE = 1280
+      const MAX_PNG_B64 = 1_200_000
+      for (const group of groups.values()) {
+        if (snapshots.length >= MAX_SNAPS) break
+        const { info, anns: list } = group
+        try {
+          const natW = info.el.naturalWidth
+          const natH = info.el.naturalHeight
+          const baseW = Math.max(natW, Math.round(info.width))
+          const baseH = Math.max(1, Math.round(baseW * (natH / natW)))
+          const scale = Math.min(1, MAX_EDGE / Math.max(baseW, baseH))
+          const cw = Math.max(32, Math.round(baseW * scale))
+          const ch = Math.max(32, Math.round(baseH * scale))
+          const canvas = document.createElement('canvas')
+          canvas.width = cw
+          canvas.height = ch
+          const ctx2d = canvas.getContext?.('2d')
+          if (!ctx2d) continue
+          ctx2d.fillStyle = '#ffffff'
+          ctx2d.fillRect(0, 0, cw, ch)
+          ctx2d.drawImage(info.el, 0, 0, cw, ch)
+
+          const tx = px => ((px - info.left) / info.width) * cw
+          const ty = py => ((py - info.top) / info.height) * ch
+          const strokeW = Math.max(2.5, Math.round(Math.max(cw, ch) / 260))
+
+          for (const ann of list) {
+            const shp = ann.shape
+            const hex = COLOR_HEX[shp.color] || COLOR_HEX.vermilion
+            ctx2d.save()
+            ctx2d.strokeStyle = hex
+            ctx2d.fillStyle = hex
+            ctx2d.lineWidth = strokeW
+            ctx2d.lineCap = 'round'
+            ctx2d.lineJoin = 'round'
+
+            if (shp.kind === 'freehand' && Array.isArray(shp.points) && shp.points.length >= 2) {
+              ctx2d.beginPath()
+              ctx2d.moveTo(tx(shp.points[0][0] * paperWidth), ty(shp.points[0][1]))
+              for (let i = 1; i < shp.points.length; i += 1) {
+                ctx2d.lineTo(tx(shp.points[i][0] * paperWidth), ty(shp.points[i][1]))
+              }
+              ctx2d.stroke()
+            } else if (shp.kind === 'rect') {
+              const rx = tx(shp.x * paperWidth)
+              const ry = ty(shp.y)
+              const rw = ((shp.w || 0) * paperWidth / info.width) * cw
+              const rh = ((shp.h || 0) / info.height) * ch
+              ctx2d.save()
+              ctx2d.globalAlpha = 0.1
+              ctx2d.fillRect(rx, ry, rw, rh)
+              ctx2d.restore()
+              ctx2d.strokeRect(rx, ry, rw, rh)
+            } else if (shp.kind === 'ellipse') {
+              const rx = tx(shp.x * paperWidth)
+              const ry = ty(shp.y)
+              const rw = ((shp.w || 0) * paperWidth / info.width) * cw
+              const rh = ((shp.h || 0) / info.height) * ch
+              ctx2d.beginPath()
+              ctx2d.ellipse(rx + rw / 2, ry + rh / 2, Math.max(2, rw / 2), Math.max(2, rh / 2), 0, 0, Math.PI * 2)
+              ctx2d.save()
+              ctx2d.globalAlpha = 0.1
+              ctx2d.fill()
+              ctx2d.restore()
+              ctx2d.stroke()
+            } else if (shp.kind === 'arrow' && Array.isArray(shp.points) && shp.points.length >= 2) {
+              const x1 = tx(shp.points[0][0] * paperWidth)
+              const y1 = ty(shp.points[0][1])
+              const x2 = tx(shp.points[1][0] * paperWidth)
+              const y2 = ty(shp.points[1][1])
+              ctx2d.beginPath()
+              ctx2d.moveTo(x1, y1)
+              ctx2d.lineTo(x2, y2)
+              ctx2d.stroke()
+              const angle = Math.atan2(y2 - y1, x2 - x1)
+              const head = Math.max(10, strokeW * 3.5)
+              ctx2d.beginPath()
+              ctx2d.moveTo(x2, y2)
+              ctx2d.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6))
+              ctx2d.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6))
+              ctx2d.closePath()
+              ctx2d.fill()
+            } else if (shp.kind === 'pin') {
+              const cx = tx(shp.x * paperWidth)
+              const cy = ty(shp.y)
+              const rad = Math.max(8, strokeW * 2.8)
+              ctx2d.beginPath()
+              ctx2d.arc(cx, cy, rad, 0, Math.PI * 2)
+              ctx2d.save()
+              ctx2d.globalAlpha = 0.18
+              ctx2d.fill()
+              ctx2d.restore()
+              ctx2d.stroke()
+              ctx2d.beginPath()
+              ctx2d.arc(cx, cy, Math.max(3, strokeW), 0, Math.PI * 2)
+              ctx2d.fill()
+            }
+
+            const b = shapeBounds(shp, paperWidth)
+            const label = String(ann.shortId || 'Z')
+            const fontSize = Math.max(12, Math.round(Math.max(cw, ch) / 48))
+            ctx2d.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, sans-serif`
+            const textW = ctx2d.measureText(label).width
+            const padX = Math.round(fontSize * 0.45)
+            const badgeW = Math.round(textW + padX * 2)
+            const badgeH = Math.round(fontSize * 1.45)
+            const bx = Math.max(4, Math.min(cw - badgeW - 4, tx(b.x)))
+            const by = Math.max(4, Math.min(ch - badgeH - 4, ty(b.y) - badgeH - 4))
+            const rad = Math.min(badgeH / 2, 8)
+            ctx2d.beginPath()
+            ctx2d.moveTo(bx + rad, by)
+            ctx2d.lineTo(bx + badgeW - rad, by)
+            ctx2d.quadraticCurveTo(bx + badgeW, by, bx + badgeW, by + rad)
+            ctx2d.lineTo(bx + badgeW, by + badgeH - rad)
+            ctx2d.quadraticCurveTo(bx + badgeW, by + badgeH, bx + badgeW - rad, by + badgeH)
+            ctx2d.lineTo(bx + rad, by + badgeH)
+            ctx2d.quadraticCurveTo(bx, by + badgeH, bx, by + badgeH - rad)
+            ctx2d.lineTo(bx, by + rad)
+            ctx2d.quadraticCurveTo(bx, by, bx + rad, by)
+            ctx2d.closePath()
+            ctx2d.fillStyle = hex
+            ctx2d.fill()
+            ctx2d.fillStyle = '#ffffff'
+            ctx2d.textBaseline = 'middle'
+            ctx2d.fillText(label, bx + padX, by + badgeH / 2 + 0.5)
+            ctx2d.restore()
+          }
+
+          let mediaType = 'image/png'
+          let dataUrl = canvas.toDataURL('image/png')
+          let b64 = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : ''
+          if (!b64 || b64.length > MAX_PNG_B64) {
+            mediaType = 'image/jpeg'
+            dataUrl = canvas.toDataURL('image/jpeg', 0.85)
+            b64 = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : ''
+          }
+          if (!b64) continue
+          const rawBase = info.path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') || 'image'
+          const ext = mediaType === 'image/jpeg' ? 'jpg' : 'png'
+          snapshots.push({
+            mediaType,
+            data: b64,
+            name: `${rawBase.slice(0, 48)}-annotated.${ext}`,
+            annotationShortIds: list.map(a => a.shortId).filter(Boolean),
+          })
+        } catch {}
+      }
+      return snapshots
     }
 
     function smoothFreehandPath(points, width) {
@@ -1695,7 +2047,26 @@ window.__ModuleLoader__.load({
         return t('intentFix')
       }
 
-      function MarginNoteCard({ item, editing, active, highlighted, style, onStartEdit, onUpdate, onDelete, onRequeue, onClose, onEnter, onLeave, t }) {
+      function MarginNoteCard({
+        item,
+        editing,
+        active,
+        highlighted,
+        floating = false,
+        dragging = false,
+        customPos = false,
+        style,
+        onStartDrag,
+        onResetPos,
+        onStartEdit,
+        onUpdate,
+        onDelete,
+        onRequeue,
+        onClose,
+        onEnter,
+        onLeave,
+        t,
+      }) {
         const [note, setNote] = React.useState(item.note || '')
         const [intent, setIntent] = React.useState(item.intent || 'fix')
         const inputRef = React.useRef(null)
@@ -1725,17 +2096,24 @@ window.__ModuleLoader__.load({
 
         const color = COLOR_CSS[item.shape?.color] || COLOR_CSS.vermilion
         const isSent = item.state !== 'draft'
+        const imgLoc = item.imageAnchor ? formatImageRegion(t, item.imageAnchor) : ''
 
         if (editing) {
           return h('div', {
-            className: `mmp-margin-card is-editing${highlighted ? ' is-flash' : ''}`,
+            className: `mmp-margin-card is-editing${floating ? ' is-floating' : ''}${dragging ? ' is-dragging' : ''}${highlighted ? ' is-flash' : ''}`,
             style: { ...style, '--ink': color },
             onPointerDown: e => e.stopPropagation(),
             onClick: e => e.stopPropagation(),
             onPointerEnter: onEnter,
             onPointerLeave: onLeave,
           },
-          h('div', { className: 'mmp-margin-head' },
+          h('div', {
+            className: `mmp-margin-head${floating ? ' is-draggable' : ''}`,
+            title: floating ? t('dragNoteHint') : undefined,
+            onPointerDown: floating ? e => { e.stopPropagation(); onStartDrag?.(e) } : undefined,
+            onDoubleClick: floating && customPos ? e => { e.stopPropagation(); onResetPos?.() } : undefined,
+          },
+            floating ? h('span', { className: 'mmp-margin-grip', 'aria-hidden': true }, h(IconTool, { kind: 'grip', size: 11 })) : null,
             h('span', { className: 'mmp-margin-id' }, item.shortId),
             h('div', { className: 'mmp-pop-intents' },
               INTENTS.map(code => h(Button, {
@@ -1747,11 +2125,17 @@ window.__ModuleLoader__.load({
                   void onUpdate(item.id, { intent: code })
                 },
               }, intentLabel(t, code)))),
+            customPos ? h(Button, {
+              size: 'sm', variant: 'ghost', 'aria-label': t('resetNotePos'), title: t('resetNotePos'),
+              icon: h(IconRefreshOutlineRegular, { size: 11 }),
+              onClick: e => { e.stopPropagation(); onResetPos?.() },
+            }) : null,
             h(Button, {
               size: 'sm', variant: 'ghost', 'aria-label': t('annDelete'),
               icon: h(IconTrashOutlineRegular, { size: 12 }),
               onClick: () => { void onDelete(item.id); onClose() },
             })),
+          imgLoc ? h('div', { className: 'mmp-margin-img-loc mmp-ellip', title: item.imageAnchor.path }, imgLoc) : null,
           item.quote ? h('div', { className: 'mmp-margin-quote mmp-ellip', title: item.quote }, item.quote) : null,
           h('div', { className: 'mmp-pop-row' },
             h(Input, {
@@ -1766,20 +2150,30 @@ window.__ModuleLoader__.load({
         }
 
         return h('div', {
-          className: `mmp-margin-card${active ? ' is-active' : ''}${highlighted ? ' is-flash' : ''}${isSent ? ' is-sent' : ''}`,
+          className: `mmp-margin-card${floating ? ' is-floating' : ''}${dragging ? ' is-dragging' : ''}${active ? ' is-active' : ''}${highlighted ? ' is-flash' : ''}${isSent ? ' is-sent' : ''}`,
           style: { ...style, '--ink': color },
-          title: t('clickToEditNote'),
-          onPointerDown: e => e.stopPropagation(),
+          title: floating ? `${t('clickToEditNote')} · ${t('dragNoteHint')}` : t('clickToEditNote'),
+          onPointerDown: e => {
+            e.stopPropagation()
+            if (floating) onStartDrag?.(e)
+          },
           onClick: e => { e.stopPropagation(); onStartEdit() },
+          onDoubleClick: floating && customPos ? e => { e.stopPropagation(); onResetPos?.() } : undefined,
           onPointerEnter: onEnter,
           onPointerLeave: onLeave,
         },
-        h('div', { className: 'mmp-margin-head' },
+        h('div', { className: `mmp-margin-head${floating ? ' is-draggable' : ''}` },
           h('div', { className: 'mmp-row mmp-min0' },
+            floating ? h('span', { className: 'mmp-margin-grip', 'aria-hidden': true }, h(IconTool, { kind: 'grip', size: 11 })) : null,
             h('span', { className: 'mmp-margin-id' }, item.shortId),
             h('span', { className: 'mmp-margin-intent' }, intentLabel(t, item.intent)),
             isSent ? h('span', { className: 'mmp-margin-sent' }, t('annStateSent')) : null),
           h('div', { className: 'mmp-margin-acts' },
+            customPos ? h(Button, {
+              size: 'sm', variant: 'ghost', 'aria-label': t('resetNotePos'), title: t('resetNotePos'),
+              icon: h(IconRefreshOutlineRegular, { size: 11 }),
+              onClick: e => { e.stopPropagation(); onResetPos?.() },
+            }) : null,
             isSent ? h(Button, {
               size: 'sm', variant: 'ghost',
               onClick: e => { e.stopPropagation(); onRequeue(item.id) },
@@ -1789,6 +2183,7 @@ window.__ModuleLoader__.load({
               icon: h(IconTrashOutlineRegular, { size: 12 }),
               onClick: e => { e.stopPropagation(); void onDelete(item.id) },
             }))),
+        imgLoc ? h('div', { className: 'mmp-margin-img-loc mmp-ellip', title: item.imageAnchor.path }, imgLoc) : null,
         item.quote ? h('div', { className: 'mmp-margin-quote mmp-ellip', title: item.quote }, item.quote) : null,
         h('p', { className: 'mmp-margin-text' }, item.note))
       }
@@ -1832,6 +2227,8 @@ window.__ModuleLoader__.load({
           ? Math.max(8, bounds.y - 6)
           : Math.max(8, bounds.y + bounds.h + 10)
 
+        const imgLoc = item.imageAnchor ? formatImageRegion(t, item.imageAnchor) : ''
+
         return h('div', {
           className: `mmp-pop${dockRight ? ' is-margin' : ''}`,
           style: { left: `${left}px`, top: `${top}px`, width: `${popWidth}px` },
@@ -1854,6 +2251,7 @@ window.__ModuleLoader__.load({
             icon: h(IconTrashOutlineRegular, { size: 13 }),
             onClick: () => { void onDelete(item.id); onClose() },
           })),
+        imgLoc ? h('div', { className: 'mmp-margin-img-loc mmp-ellip', title: item.imageAnchor.path }, imgLoc) : null,
         item.quote ? h('div', { className: 'mmp-pop-quote-line mmp-ellip', title: item.quote }, item.quote) : null,
         h('div', { className: 'mmp-pop-row' },
           h(Input, {
@@ -2214,6 +2612,9 @@ window.__ModuleLoader__.load({
         const [toolbarCollapsed, setToolbarCollapsed] = React.useState(() => readStoredBool(STORAGE_TOOLBAR_COLLAPSED, true))
         const [toolbarPos, setToolbarPos] = React.useState(readStoredToolbarPos)
         const [toolbarDragging, setToolbarDragging] = React.useState(false)
+        const [notePosMap, setNotePosMap] = React.useState(readStoredNotePos)
+        const [draggingCardId, setDraggingCardId] = React.useState(null)
+        const dragMovedCardRef = React.useRef(null)
         const [tocOpen, setTocOpen] = React.useState(() => readStoredBool(STORAGE_TOC_OPEN, true))
         const [tocPopoverOpen, setTocPopoverOpen] = React.useState(false)
         const [shellWidth, setShellWidth] = React.useState(1280)
@@ -2549,6 +2950,13 @@ window.__ModuleLoader__.load({
           setSelectedAnnId(cur => (cur === annId ? null : cur))
           setEditingAnnId(cur => (cur === annId ? null : cur))
           setHoveredAnnId(cur => (cur === annId ? null : cur))
+          setNotePosMap(prev => {
+            if (!prev[annId]) return prev
+            const next = { ...prev }
+            delete next[annId]
+            writeStoredNotePos(next)
+            return next
+          })
         }, [memorial.id])
 
         const undoLastDraft = React.useCallback(() => {
@@ -2698,6 +3106,7 @@ window.__ModuleLoader__.load({
                 shape: finalShape,
                 quote: anchor.quote,
                 targetLabel: anchor.targetLabel,
+                imageAnchor: anchor.imageAnchor ?? null,
               }).finally(() => {
                 setPreviewShapes(prev => {
                   const next = { ...prev }
@@ -2737,6 +3146,7 @@ window.__ModuleLoader__.load({
               targetId: 'brief',
               targetLabel: anchor.targetLabel,
               quote: anchor.quote,
+              ...(anchor.imageAnchor ? { imageAnchor: anchor.imageAnchor } : {}),
               intent: 'fix',
               note: '',
               shape,
@@ -2815,6 +3225,7 @@ window.__ModuleLoader__.load({
             targetId: 'brief',
             targetLabel: anchor.targetLabel,
             quote: anchor.quote,
+            ...(anchor.imageAnchor ? { imageAnchor: anchor.imageAnchor } : {}),
             intent: 'fix',
             note: '',
             shape,
@@ -2984,11 +3395,17 @@ window.__ModuleLoader__.load({
           }
           setSending(true)
           try {
+            const snapshots = captureAnnotatedSnapshots(
+              paperRef.current,
+              enabledDrafts.filter(a => a.observedVersion === viewedVersion),
+              paperWidth,
+            )
             await store.dispatch({
               memorialId: memorial.id,
               mode,
               extraNote: replyText.trim(),
               observedVersion: viewedVersion,
+              ...(snapshots.length > 0 ? { snapshots } : {}),
             })
             setReplyText('')
             setEditingAnnId(null)
@@ -3023,6 +3440,72 @@ window.__ModuleLoader__.load({
         const headings = React.useMemo(() => extractMarkdownHeadings(docMarkdown), [docMarkdown])
         const hasToc = headings.length >= 2
         const effectiveShapeOf = ann => previewShapes[ann.id] ?? ann.shape
+        const sideMarginWidth = Math.max(0, Math.floor((shellWidth - paperWidth) / 2))
+        const hasWideRightMargin = sideMarginWidth >= 224
+        const floatingCardW = hasWideRightMargin
+          ? Math.min(256, sideMarginWidth - 22)
+          : Math.min(228, Math.max(188, paperWidth - 32))
+        const defaultCardX = hasWideRightMargin
+          ? paperWidth + 14
+          : Math.max(8, paperWidth + sideMarginWidth - floatingCardW - 10)
+        const minCardX = -sideMarginWidth + 8
+
+        const resetNoteCardPos = React.useCallback(annId => {
+          setNotePosMap(prev => {
+            if (!prev[annId]) return prev
+            const next = { ...prev }
+            delete next[annId]
+            writeStoredNotePos(next)
+            return next
+          })
+        }, [])
+
+        const startNoteCardDrag = (e, card) => {
+          if (e.button !== 0 || typeof window === 'undefined') return
+          if (e.target?.closest?.('button, input, textarea')) return
+          const startClientX = e.clientX
+          const startClientY = e.clientY
+          const originX = card.x
+          const originY = card.y
+          const cardWidth = card.w
+          const hiX = Math.max(minCardX, paperWidth + sideMarginWidth - cardWidth - 8)
+          let moved = false
+          let latest = { x: originX, y: originY }
+          const onMove = ev => {
+            const dx = ev.clientX - startClientX
+            const dy = ev.clientY - startClientY
+            if (!moved && Math.hypot(dx, dy) < 4) return
+            if (!moved) {
+              moved = true
+              setDraggingCardId(card.ann.id)
+              setSelectedAnnId(card.ann.id)
+            }
+            latest = {
+              x: Math.round(Math.min(hiX, Math.max(minCardX, originX + dx))),
+              y: Math.round(Math.max(8, originY + dy)),
+            }
+            setNotePosMap(prev => ({ ...prev, [card.ann.id]: latest }))
+          }
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            setDraggingCardId(null)
+            if (moved) {
+              dragMovedCardRef.current = card.ann.id
+              setTimeout(() => {
+                if (dragMovedCardRef.current === card.ann.id) dragMovedCardRef.current = null
+              }, 0)
+              setNotePosMap(prev => {
+                const next = { ...prev, [card.ann.id]: latest }
+                writeStoredNotePos(next)
+                return next
+              })
+            }
+          }
+          window.addEventListener('pointermove', onMove)
+          window.addEventListener('pointerup', onUp)
+        }
+
         const marginLayout = React.useMemo(() => {
           const candidates = canvasAnns
             .filter(a => Boolean(a.note) || a.id === editingAnnId)
@@ -3035,28 +3518,40 @@ window.__ModuleLoader__.load({
           const byId = new Map()
           let cursor = 8
           for (const entry of candidates) {
-            const top = Math.max(8, Math.max(entry.bounds.y - 4, cursor))
             const noteChars = (entry.ann.note || '').length
             const estLines = Math.min(6, Math.max(1, Math.ceil(noteChars / 14)))
+            const imgExtra = entry.ann.imageAnchor ? 20 : 0
             const estH = entry.editing
-              ? (entry.ann.quote ? 136 : 112)
-              : (46 + (entry.ann.quote ? 22 : 0) + estLines * 19)
-            const card = { ...entry, top, estH }
+              ? (entry.ann.quote ? 136 : 112) + imgExtra
+              : (46 + (entry.ann.quote ? 22 : 0) + imgExtra + estLines * 19)
+            const w = entry.editing
+              ? Math.max(floatingCardW, Math.min(256, paperWidth - 16))
+              : floatingCardW
+            const hiX = Math.max(minCardX, paperWidth + sideMarginWidth - w - 8)
+            const custom = notePosMap[entry.ann.id]
+            let x
+            let y
+            if (custom) {
+              x = Math.round(Math.min(hiX, Math.max(minCardX, custom.x)))
+              y = Math.round(Math.max(8, custom.y))
+            } else {
+              y = Math.max(8, Math.max(entry.bounds.y - 4, cursor))
+              x = Math.round(Math.min(hiX, Math.max(minCardX, defaultCardX)))
+              cursor = y + estH + 10
+            }
+            const card = { ...entry, x, y, top: y, w, estH, customPos: Boolean(custom) }
             cards.push(card)
             byId.set(entry.ann.id, card)
-            cursor = top + estH + 10
           }
-          return { cards, byId, minHeight: cards.length > 0 ? cursor + 24 : 0 }
-        }, [canvasAnns, editingAnnId, previewShapes, paperWidth])
-        const hasMarginRail = showLayer && shellWidth >= 760 && marginLayout.cards.length > 0
-        const marginRailW = shellWidth >= 1140 ? 264 : 228
-        const stageMaxW = paperMaxWidth === 'full' ? shellWidth : (paperMaxWidth + (hasMarginRail ? marginRailW + 18 : 0))
-        const hasTocMargin = paperMaxWidth !== 'full' && shellWidth >= stageMaxW + 256
-        const rightMarginWidth = paperMaxWidth !== 'full' && !hasMarginRail ? Math.max(0, Math.floor((shellWidth - paperWidth) / 2) - 12) : 0
+          return { cards, byId }
+        }, [canvasAnns, editingAnnId, previewShapes, paperWidth, notePosMap, floatingCardW, defaultCardX, minCardX, sideMarginWidth])
+        const hasFloatingNotes = showLayer && shellWidth >= 560 && marginLayout.cards.length > 0
+        const hasTocMargin = paperMaxWidth !== 'full' && shellWidth >= paperMaxWidth + 256
+        const rightMarginWidth = Math.max(0, sideMarginWidth - 12)
         const tocDockedVisible = hasToc && hasTocMargin && tocOpen
         const tocMiniVisible = hasToc && hasTocMargin && !tocOpen
         const tocPopoverVisible = hasToc && !hasTocMargin && tocPopoverOpen
-        const tocRailWidth = hasTocMargin ? Math.min(208, Math.max(156, Math.floor((shellWidth - stageMaxW) / 2) - 20)) : 244
+        const tocRailWidth = hasTocMargin ? Math.min(208, Math.max(156, Math.floor((shellWidth - paperMaxWidth) / 2) - 20)) : 244
 
         React.useEffect(() => {
           setActiveHeadingIdx(0)
@@ -3783,7 +4278,6 @@ window.__ModuleLoader__.load({
             ref: scrollRef,
             className: `mmp-doc-scroll${isConvView ? ' is-conv' : ''}${hasFloatingBar ? ' has-float-bar' : ''}`,
           },
-          h('div', { className: `mmp-stage${hasMarginRail ? ' has-margin' : ''}` },
           h('article', {
             ref: paperRef,
             className: `mmp-paper${tool !== 'read' ? ' is-drawing' : ''}${tool === 'eraser' ? ' is-erasing' : ''}${resizingWidth ? ' is-resizing' : ''}${dragOver ? ' is-drag-over' : ''}`,
@@ -4027,24 +4521,25 @@ window.__ModuleLoader__.load({
                 )
               }),
               renderSelectionBox(),
-              hasMarginRail ? (() => {
-                const connId = editingAnnId || hoveredAnnId || selectedAnnId
-                const card = connId ? marginLayout.byId.get(connId) : null
-                if (!card) return null
+              hasFloatingNotes ? marginLayout.cards.map(card => {
+                const isFocused = card.ann.id === editingAnnId || card.ann.id === hoveredAnnId || card.ann.id === selectedAnnId || card.ann.id === draggingCardId
+                if (!isFocused && !card.customPos) return null
+                const seg = connectRects(card.bounds, { x: card.x, y: card.y, w: card.w, h: card.estH })
+                if (!seg) return null
                 const color = COLOR_CSS[card.ann.shape?.color] || COLOR_CSS.vermilion
                 return h('line', {
                   key: `conn-${card.ann.id}`,
-                  x1: Math.min(paperWidth, card.bounds.x + card.bounds.w + 2),
-                  y1: card.bounds.y + Math.min(card.bounds.h, 24) / 2,
-                  x2: paperWidth + 18,
-                  y2: card.top + 18,
+                  x1: seg.x1,
+                  y1: seg.y1,
+                  x2: seg.x2,
+                  y2: seg.y2,
                   stroke: color,
-                  strokeWidth: 1.25,
+                  strokeWidth: isFocused ? 1.35 : 1.1,
                   strokeDasharray: '3 3',
-                  opacity: 0.65,
+                  opacity: isFocused ? 0.72 : 0.28,
                   pointerEvents: 'none',
                 })
-              })() : (editingAnn && editingAnn.shape && rightMarginWidth >= 244 ? (() => {
+              }) : (editingAnn && editingAnn.shape && rightMarginWidth >= 244 ? (() => {
                 const b = shapeBounds(effectiveShapeOf(editingAnn), paperWidth)
                 const color = COLOR_CSS[editingAnn.shape?.color] || COLOR_CSS.vermilion
                 return h('line', {
@@ -4074,7 +4569,7 @@ window.__ModuleLoader__.load({
               const color = COLOR_CSS[shp?.color] || COLOR_CSS.vermilion
               const isPin = shp?.kind === 'pin'
               const isSel = a.targetId === 'sel' && shp?.kind === 'rect'
-              if (hasMarginRail && isSel && marginLayout.byId.has(a.id)) return null
+              if (hasFloatingNotes && isSel && marginLayout.byId.has(a.id)) return null
               const hasOuterSlot = rightMarginWidth >= 34
               const badgeLeft = isPin
                 ? Math.max(4, Math.min(paperWidth - 26, pos.x - 10))
@@ -4106,7 +4601,32 @@ window.__ModuleLoader__.load({
                 },
               }, a.shortId)
             }),
-            !hasMarginRail && editingAnn && editingAnn.shape ? h(InlineNotePopover, {
+            hasFloatingNotes ? marginLayout.cards.map(card => h(MarginNoteCard, {
+              key: `mc-${card.ann.id}`,
+              item: card.ann,
+              editing: card.editing,
+              active: hoveredAnnId === card.ann.id || selectedAnnId === card.ann.id,
+              highlighted: flashAnnId === card.ann.id,
+              floating: true,
+              dragging: draggingCardId === card.ann.id,
+              customPos: card.customPos,
+              style: { left: `${card.x}px`, top: `${card.y}px`, width: `${card.w}px` },
+              onStartDrag: e => startNoteCardDrag(e, card),
+              onResetPos: () => resetNoteCardPos(card.ann.id),
+              onStartEdit: () => {
+                if (dragMovedCardRef.current === card.ann.id) return
+                setSelectedAnnId(card.ann.id)
+                setEditingAnnId(card.ann.id)
+              },
+              onUpdate: (annId, patch) => store.operate({ action: 'update_annotation', memorialId: memorial.id, annotationId: annId, ...patch }),
+              onDelete: removeAnn,
+              onRequeue: annId => void store.operate({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: annId }),
+              onClose: () => setEditingAnnId(null),
+              onEnter: () => setHoveredAnnId(card.ann.id),
+              onLeave: () => setHoveredAnnId(cur => (cur === card.ann.id ? null : cur)),
+              t,
+            })) : null,
+            !hasFloatingNotes && editingAnn && editingAnn.shape ? h(InlineNotePopover, {
               item: editingAnn,
               bounds: shapeBounds(effectiveShapeOf(editingAnn), paperWidth),
               paperWidth,
@@ -4116,28 +4636,7 @@ window.__ModuleLoader__.load({
               onClose: () => setEditingAnnId(null),
               t,
             }) : null) : null),
-          hasMarginRail ? h('aside', {
-            className: 'mmp-margin-rail',
-            'aria-label': t('marginNotesLabel'),
-            style: { width: `${marginRailW}px`, minHeight: `${marginLayout.minHeight}px` },
-          },
-          marginLayout.cards.map(card => h(MarginNoteCard, {
-            key: `mc-${card.ann.id}`,
-            item: card.ann,
-            editing: card.editing,
-            active: hoveredAnnId === card.ann.id || selectedAnnId === card.ann.id,
-            highlighted: flashAnnId === card.ann.id,
-            style: { top: `${card.top}px` },
-            onStartEdit: () => { setSelectedAnnId(card.ann.id); setEditingAnnId(card.ann.id) },
-            onUpdate: (annId, patch) => store.operate({ action: 'update_annotation', memorialId: memorial.id, annotationId: annId, ...patch }),
-            onDelete: removeAnn,
-            onRequeue: annId => void store.operate({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: annId }),
-            onClose: () => setEditingAnnId(null),
-            onEnter: () => setHoveredAnnId(card.ann.id),
-            onLeave: () => setHoveredAnnId(cur => (cur === card.ann.id ? null : cur)),
-            t,
-          }))) : null),
-          !hasMarginRail && showLayer && marginLayout.cards.some(c => Boolean(c.ann.note)) ? h('section', {
+          !hasFloatingNotes && showLayer && marginLayout.cards.some(c => Boolean(c.ann.note)) ? h('section', {
             className: 'mmp-inline-notes',
             style: alignedContainerStyle,
             'aria-label': t('marginNotesLabel'),
@@ -5478,23 +5977,25 @@ window.__ModuleLoader__.load({
 .mmp-sel-act:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
 .mmp-sel-dot{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-error-primary);flex:none}
 .mmp-sel-sep{width:.5px;height:16px;margin:0 2px;background:var(--dsw-alias-border-l2);flex:none}
-.mmp-stage{display:flex;align-items:flex-start;justify-content:center;width:100%;min-width:0}
-.mmp-stage.has-margin{gap:18px}
-.mmp-stage.has-margin .mmp-paper{flex:1 1 0;min-width:0;margin:0}
-.mmp-margin-rail{position:relative;flex:none;box-sizing:border-box}
-.mmp-margin-rail .mmp-margin-card{position:absolute;left:0;right:0;transition:top 140ms ease,border-color 120ms,background-color 120ms,box-shadow 120ms}
 .mmp-margin-card{position:relative;display:flex;flex-direction:column;gap:5px;padding:8px 10px 8px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:11px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);cursor:pointer;box-sizing:border-box}
+.mmp-margin-card.is-floating{position:absolute;pointer-events:auto;z-index:16;box-shadow:0 3px 12px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);transition:border-color 120ms,background-color 120ms,box-shadow 120ms;touch-action:none}
+.mmp-margin-card.is-floating:not(.is-editing){cursor:grab}
 .mmp-margin-card::before{content:'';position:absolute;left:0;top:8px;bottom:8px;width:2.5px;border-radius:0 2px 2px 0;background:var(--ink)}
-.mmp-margin-card.is-active,.mmp-margin-card.is-editing{border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);box-shadow:0 4px 16px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.04)}
-.mmp-margin-card.is-editing{cursor:default;z-index:20;gap:6px}
+.mmp-margin-card.is-active,.mmp-margin-card.is-editing{z-index:24;border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);box-shadow:0 6px 20px rgba(0,0,0,.11),0 1px 4px rgba(0,0,0,.05)}
+.mmp-margin-card.is-editing{cursor:default;gap:6px}
+.mmp-margin-card.is-dragging{z-index:28;cursor:grabbing !important;user-select:none;-webkit-user-select:none;transition:none;border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-layer-2);box-shadow:0 12px 30px rgba(0,0,0,.16),0 2px 8px rgba(0,0,0,.08)}
 .mmp-margin-card.is-sent{opacity:.76}
 .mmp-margin-card.is-flash{animation:mmp-pulse 1.8s ease-out}
 .mmp-margin-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.mmp-margin-head.is-draggable{cursor:grab;user-select:none;-webkit-user-select:none}
+.mmp-margin-card.is-dragging .mmp-margin-head.is-draggable{cursor:grabbing}
+.mmp-margin-grip{flex:none;display:inline-flex;align-items:center;color:var(--dsw-alias-label-tertiary);margin-right:-2px}
 .mmp-margin-id{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:17px;padding:0 5px;border-radius:999px;background:var(--ink);color:#fff;font:600 10px/1 var(--ds-font-family-code,ui-monospace,monospace)}
 .mmp-margin-intent{font-size:11px;font-weight:500;color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .mmp-margin-sent{font-size:10.5px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .mmp-margin-acts{display:inline-flex;align-items:center;gap:2px;opacity:0;transition:opacity 110ms}
 .mmp-margin-card.is-active .mmp-margin-acts,.mmp-margin-card:focus-within .mmp-margin-acts{opacity:1}
+.mmp-margin-img-loc{font-size:11px;line-height:1.35;color:var(--dsw-alias-label-secondary)}
 .mmp-margin-quote{padding:2px 6px;border-left:2px solid var(--dsw-alias-border-l2);font-size:11px;line-height:1.35;color:var(--dsw-alias-label-tertiary)}
 .mmp-margin-text{margin:0;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-primary);white-space:pre-wrap;word-break:break-word}
 .mmp-inline-notes{width:100%;margin-top:8px;padding:12px 16px 0;border-top:.5px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column;gap:8px;box-sizing:border-box}
