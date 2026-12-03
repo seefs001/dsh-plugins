@@ -117,6 +117,28 @@ function extractHeadingTitle(markdown) {
   return ''
 }
 
+function normalizeHeadingText(text) {
+  return String(text ?? '')
+    .replace(/[`*_~#]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+export function stripLeadingH1(markdown, title = '') {
+  const src = String(markdown ?? '').replace(/\r\n?/g, '\n').trim()
+  const match = /^#\s+([^\n]+?)\s*(?:\n+|$)/.exec(src)
+  if (!match) return src
+  const rest = src.slice(match[0].length).trim()
+  if (!rest) return src
+  const h1Norm = normalizeHeadingText(match[1])
+  const titleNorm = normalizeHeadingText(title)
+  if (!titleNorm || h1Norm === titleNorm || titleNorm.includes(h1Norm) || h1Norm.includes(titleNorm)) {
+    return rest
+  }
+  return `## ${match[1].trim()}\n\n${rest}`
+}
+
 export function composeMarkdownFromStructured(rev) {
   if (!rev) return ''
   const parts = []
@@ -802,22 +824,25 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
       })
     }
 
+    const resolvedTitle = clampText(rawOp.title, MAX_TITLE_CHARS)
+      || extractHeadingTitle(bodyInput)
+      || existing?.title
+      || clampText(summary.conclusion, 64)
+      || 'Memorial'
+    const cleanBodyInput = bodyInput ? stripLeadingH1(bodyInput, resolvedTitle) : ''
+
     const revision = normalizeRevision({
       version: nextVersion,
       capturedAt: now,
       author: rawOp.author ?? opCtx.author ?? 'agent',
-      body: bodyInput,
+      body: cleanBodyInput,
       summary,
       sections: rawSections,
       evidence: Array.isArray(rawOp.evidence) ? rawOp.evidence : [],
       attachments: mergedAttachments,
     }, nextVersion)
 
-    const title = clampText(rawOp.title, MAX_TITLE_CHARS)
-      || extractHeadingTitle(revision.body)
-      || existing?.title
-      || clampText(revision.summary.conclusion, 64)
-      || 'Memorial'
+    const title = resolvedTitle
     const sessionTitle = clampText(rawOp.sessionTitle ?? opCtx.sessionTitle ?? existing?.sessionTitle ?? '', MAX_TITLE_CHARS)
     const workspacePath = typeof rawOp.workspacePath === 'string' && rawOp.workspacePath.trim()
       ? clampText(rawOp.workspacePath, MAX_PATH_CHARS)
@@ -943,10 +968,12 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
     const nextEnabled = rawOp.enabled !== undefined ? Boolean(rawOp.enabled) : prev.enabled
     const nextStateVal = rawOp.state !== undefined && ANNOTATION_STATES.includes(rawOp.state) ? rawOp.state : prev.state
     const nextQuote = rawOp.quote !== undefined ? clampText(rawOp.quote, MAX_QUOTE_CHARS) : prev.quote
+    const nextTargetLabel = rawOp.targetLabel !== undefined ? clampText(rawOp.targetLabel, 120) : prev.targetLabel
     const nextItem = {
       ...prev,
       note: nextNote,
       quote: nextQuote,
+      targetLabel: nextTargetLabel,
       intent: nextIntent,
       enabled: nextEnabled,
       state: nextStateVal,

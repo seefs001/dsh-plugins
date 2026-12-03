@@ -4,15 +4,15 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, CodeBlock, DisclosureRow, FileTypeIcon, Input, MarkdownText,
-      Menu, Modal, PathLabel, QuotePreview, SegmentedTabs, StateDot, Tag, Toast, Tooltip,
+      Button, Checkbox, CodeBlock, DisclosureRow, Input, MarkdownText,
+      Menu, Modal, QuotePreview, SegmentedTabs, StateDot, Tag, Toast, Tooltip,
       writeClipboard,
       IconCheckCircleOutlineRegular, IconCheckOutlineRegular, IconChevronDownOutlineRegular,
       IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular,
       IconEditOutlineRegular, IconEllipsisOutlineRegular,
-      IconEyeOffOutlineRegular, IconEyeOutlineRegular, IconFilesDiffOutlineRegular,
+      IconEyeOffOutlineRegular, IconEyeOutlineRegular,
       IconNewChatOutlineRegular, IconPaperPlaneOutlineRegular, IconPaperclipOutlineRegular,
-      IconPinOutlineRegular, IconPlanOutlineRegular,
+      IconPinOutlineRegular,
       IconQuestionOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular,
       IconSearchOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -51,8 +51,14 @@ window.__ModuleLoader__.load({
       recollectItem: 'Re-collect session artifacts',
       deleteMemorial: 'Delete Memorial',
       deleteConfirmTitle: 'Delete this Memorial?',
-      deleteConfirmBody: 'Removes the stored memorial and annotations. Original chat and files stay untouched.',
+      deleteConfirmBody: 'Removes the stored memorial and annotations. Original chat stays untouched.',
+      deleteFilesTitle: 'Also delete linked workspace files (optional)',
+      deleteFilesSelectAll: 'Select all',
+      deleteFilesClearAll: 'Clear',
+      deleteFilesWarn: 'Permanently deletes {n} selected local file(s). This cannot be undone.',
       deleteBtn: 'Delete',
+      deleteBtnWithFiles: 'Delete & remove {n} file(s)',
+      deletePartialFail: 'Memorial deleted, but {n} file(s) could not be removed.',
       cancel: 'Cancel',
       save: 'Save',
       add: 'Add',
@@ -70,15 +76,27 @@ window.__ModuleLoader__.load({
       switchToLatest: 'View v{latest}',
       tabsLabel: 'Document and attached artifacts',
       tabBrief: 'Brief',
-      toolRead: 'Read / Select (V)',
+      toolRead: 'Select / Read (V)',
       toolFreehand: 'Freehand Pen (P)',
-      toolRect: 'Box Region (R)',
-      toolEllipse: 'Circle (O)',
+      toolRect: 'Rectangle (R)',
+      toolEllipse: 'Ellipse (O)',
       toolArrow: 'Arrow (A)',
       toolPin: 'Pin Note (T)',
-      toolUndo: 'Undo last mark',
+      toolEraser: 'Eraser (E)',
+      toolDeleteSel: 'Delete selected (Del)',
+      toolUndo: 'Undo last mark (⌘Z)',
       toolHideLayer: 'Hide annotations layer',
       toolShowLayer: 'Show annotations layer',
+      toolDrag: 'Drag to move (double-click to reset)',
+      toolCollapse: 'Collapse toolbar',
+      toolExpand: 'Expand annotation tools',
+      toolAnnotate: 'Annotate',
+      widthMenuLabel: 'Reading width',
+      widthNarrow: 'Narrow',
+      widthMedium: 'Comfortable',
+      widthWide: 'Wide',
+      widthFull: 'Full',
+      widthDragHint: 'Drag edge to adjust reading width (double-click to reset)',
       colorVermilion: 'Vermilion ink',
       colorAmber: 'Amber highlight',
       colorBlue: 'Blue ink',
@@ -113,6 +131,7 @@ window.__ModuleLoader__.load({
       reopenedToast: 'Reopened for review',
       collectedToast: 'Collected session artifacts',
       generatedToast: 'Updated to v{v} ({model})',
+      generatedAgentToast: 'Requested update via session model ({model})',
       chartSource: 'Source',
       chartPreview: 'Chart',
       chartParseErr: 'Could not render chart JSON',
@@ -141,12 +160,14 @@ window.__ModuleLoader__.load({
       genPromptLabel: 'Prompt Override (optional for this run)',
       genPromptPh: 'Leave blank to use saved settings or built-in default…',
       genConfirm: 'Start Generating',
-      modelFollowSession: 'Auto (default LLM)',
+      modelFollowSession: 'Follow session model',
+      modelFollowSessionNamed: 'Follow session ({model})',
       effortDefault: 'Model default',
       modelMissing: '(unavailable)',
       settingsTitle: 'Memorial Generator',
-      settingsDesc: 'Pick a dedicated model and custom prompt for generating Memorial briefs. Custom prompts also apply to the memorial skill.',
+      settingsDesc: 'Follow each session’s active model by default, or pick a dedicated model and custom prompt. Custom prompts also apply to the memorial skill.',
       settingsModelLabel: 'Default Generator Model',
+      settingsModelHint: 'Follows each session’s current model (native sessions run in background; ACP sessions delegate to the session model). Pick a fixed model to always run background updates with it.',
       settingsEffortLabel: 'Reasoning Effort',
       settingsPromptLabel: 'Custom Memorial Prompt',
       settingsPromptPh: 'Leave empty to use the built-in Markdown + charts prompt…',
@@ -159,6 +180,17 @@ window.__ModuleLoader__.load({
       settingsPartial: 'Some providers failed to load models.',
       copyCode: 'Copy',
       copiedCode: 'Copied',
+      codeLabel: 'Code',
+      codeWrap: 'Wrap lines',
+      codeUnwrap: 'Disable wrap',
+      footnotesLabel: 'Footnotes',
+      tocTitle: 'Outline',
+      tocShow: 'Show outline',
+      tocHide: 'Collapse outline',
+      sidebarCollapse: 'Collapse list',
+      sidebarExpand: 'Show list',
+      sidebarResizeHint: 'Drag to resize list (double-click to reset)',
+      clearSearch: 'Clear search',
       justNow: 'just now',
       minsAgo: '{n}m',
       hoursAgo: '{n}h',
@@ -199,8 +231,14 @@ window.__ModuleLoader__.load({
       recollectItem: '重新收纳本会话产物',
       deleteMemorial: '删除奏折',
       deleteConfirmTitle: '删除此份奏折？',
-      deleteConfirmBody: '仅删除已存奏折与标注，不影响原对话与工作区文件。',
-      deleteBtn: '删除',
+      deleteConfirmBody: '仅删除已存奏折与标注，不影响原对话。',
+      deleteFilesTitle: '同时删除关联本地文件（可选）',
+      deleteFilesSelectAll: '全选',
+      deleteFilesClearAll: '取消全选',
+      deleteFilesWarn: '将永久删除选中的 {n} 个本地文件，无法撤销。',
+      deleteBtn: '删除奏折',
+      deleteBtnWithFiles: '删除奏折并删 {n} 个文件',
+      deletePartialFail: '奏折已删除，但有 {n} 个文件未能删除。',
       cancel: '取消',
       save: '保存',
       add: '添加',
@@ -218,15 +256,27 @@ window.__ModuleLoader__.load({
       switchToLatest: '查看 v{latest}',
       tabsLabel: '文档与关联产物',
       tabBrief: '正文',
-      toolRead: '阅读 / 划词 (V)',
-      toolFreehand: '自由红笔 (P)',
-      toolRect: '画框 (R)',
-      toolEllipse: '画圈 (O)',
-      toolArrow: '箭头 (A)',
+      toolRead: '选择 / 阅读 (V)',
+      toolFreehand: '自由画笔 (P)',
+      toolRect: '矩形框选 (R)',
+      toolEllipse: '椭圆圈画 (O)',
+      toolArrow: '箭头指引 (A)',
       toolPin: '图钉便签 (T)',
-      toolUndo: '撤销上一笔',
+      toolEraser: '橡皮擦 (E)',
+      toolDeleteSel: '删除选中 (Del)',
+      toolUndo: '撤销上一笔 (⌘Z)',
       toolHideLayer: '隐藏批注层',
       toolShowLayer: '显示批注层',
+      toolDrag: '拖动移动位置（双击复位）',
+      toolCollapse: '折叠工具栏',
+      toolExpand: '展开批注工具栏',
+      toolAnnotate: '批注',
+      widthMenuLabel: '阅读宽度',
+      widthNarrow: '窄版',
+      widthMedium: '适中',
+      widthWide: '宽版',
+      widthFull: '全宽',
+      widthDragHint: '拖动边缘调节阅读宽度（双击恢复适中）',
       colorVermilion: '朱红',
       colorAmber: '琥珀黄',
       colorBlue: '标蓝',
@@ -261,6 +311,7 @@ window.__ModuleLoader__.load({
       reopenedToast: '已重新标为待阅',
       collectedToast: '已收纳本会话产物',
       generatedToast: '已更新到 v{v}（{model}）',
+      generatedAgentToast: '已交由当前会话模型（{model}）更新奏折',
       chartSource: '源码',
       chartPreview: '图表',
       chartParseErr: '无法解析图表 JSON',
@@ -289,12 +340,14 @@ window.__ModuleLoader__.load({
       genPromptLabel: '本次临时提示词覆盖（可选）',
       genPromptPh: '留空则沿用设置中的提示词或内置默认…',
       genConfirm: '开始生成',
-      modelFollowSession: '自动（默认模型）',
+      modelFollowSession: '跟随当前会话模型',
+      modelFollowSessionNamed: '跟随会话模型（{model}）',
       effortDefault: '模型默认',
       modelMissing: '（不可用）',
       settingsTitle: '奏折生成设置',
-      settingsDesc: '单独指定生成奏折所使用的模型与自定义提示词。自定义提示词会同时生效于主会话的 memorial 技能。',
+      settingsDesc: '默认跟随各会话当前使用的模型，也可单独指定固定模型与自定义提示词。自定义提示词会同时生效于主会话的 memorial 技能。',
       settingsModelLabel: '默认生成模型',
+      settingsModelHint: '留空则跟随各会话当前模型（原生会话在后台直调当前模型；ACP 会话交由当前会话模型提交更新）。也可指定独立模型固定在后台生成。',
       settingsEffortLabel: '推理强度',
       settingsPromptLabel: '自定义奏折提示词',
       settingsPromptPh: '留空则使用内置的 Markdown + 图表提示词…',
@@ -307,6 +360,17 @@ window.__ModuleLoader__.load({
       settingsPartial: '部分 provider 加载模型列表失败。',
       copyCode: '复制',
       copiedCode: '已复制',
+      codeLabel: '代码',
+      codeWrap: '自动换行',
+      codeUnwrap: '取消换行',
+      footnotesLabel: '脚注',
+      tocTitle: '目录',
+      tocShow: '展开目录',
+      tocHide: '收起目录',
+      sidebarCollapse: '收起奏折列表',
+      sidebarExpand: '展开奏折列表',
+      sidebarResizeHint: '拖动调节列表宽度（双击恢复默认）',
+      clearSearch: '清空搜索',
       justNow: '刚刚',
       minsAgo: '{n}分钟',
       hoursAgo: '{n}小时',
@@ -317,6 +381,76 @@ window.__ModuleLoader__.load({
 
     const INTENTS = ['fix', 'spec', 'evidence', 'question']
     const SHAPE_COLORS = ['vermilion', 'amber', 'blue']
+    const STORAGE_WIDTH = 'dsh.memorial.paperWidth'
+    const STORAGE_TOOLBAR_COLLAPSED = 'dsh.memorial.toolbarCollapsed'
+    const STORAGE_TOOLBAR_POS = 'dsh.memorial.toolbarPos'
+    const STORAGE_TOC_OPEN = 'dsh.memorial.tocOpen'
+    const STORAGE_SIDEBAR_COLLAPSED = 'dsh.memorial.sidebarCollapsed'
+    const STORAGE_SIDEBAR_WIDTH = 'dsh.memorial.sidebarWidth'
+    const SIDEBAR_DEFAULT = 328
+    const SIDEBAR_MIN = 256
+    const SIDEBAR_MAX = 460
+    const WIDTH_DEFAULT = 920
+    const WIDTH_MIN = 560
+    const WIDTH_MAX = 1600
+    const WIDTH_PRESETS = [
+      { id: '720', value: 720, key: 'widthNarrow', detail: '720px' },
+      { id: '920', value: 920, key: 'widthMedium', detail: '920px' },
+      { id: '1160', value: 1160, key: 'widthWide', detail: '1160px' },
+      { id: 'full', value: 'full', key: 'widthFull', detail: '100%' },
+    ]
+
+    function readStoredPaperWidth() {
+      if (typeof localStorage === 'undefined') return WIDTH_DEFAULT
+      try {
+        const raw = localStorage.getItem(STORAGE_WIDTH)
+        if (!raw) return WIDTH_DEFAULT
+        if (raw === 'full') return 'full'
+        const n = Number(raw)
+        if (Number.isFinite(n) && n >= WIDTH_MIN && n <= WIDTH_MAX) return Math.round(n)
+      } catch {}
+      return WIDTH_DEFAULT
+    }
+
+    function readStoredSidebarWidth() {
+      if (typeof localStorage === 'undefined') return SIDEBAR_DEFAULT
+      try {
+        const n = Number(localStorage.getItem(STORAGE_SIDEBAR_WIDTH))
+        if (Number.isFinite(n) && n >= SIDEBAR_MIN && n <= SIDEBAR_MAX) return Math.round(n)
+      } catch {}
+      return SIDEBAR_DEFAULT
+    }
+
+    function readStoredBool(key, fallback = false) {
+      if (typeof localStorage === 'undefined') return fallback
+      try {
+        const raw = localStorage.getItem(key)
+        if (raw === '1') return true
+        if (raw === '0') return false
+      } catch {}
+      return fallback
+    }
+
+    function readStoredToolbarPos() {
+      if (typeof localStorage === 'undefined') return null
+      try {
+        const raw = localStorage.getItem(STORAGE_TOOLBAR_POS)
+        if (!raw) return null
+        const parsed = JSON.parse(raw)
+        if (parsed && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+          return { x: Math.round(parsed.x), y: Math.round(parsed.y) }
+        }
+      } catch {}
+      return null
+    }
+
+    function writeStored(key, value) {
+      if (typeof localStorage === 'undefined') return
+      try {
+        if (value == null) localStorage.removeItem(key)
+        else localStorage.setItem(key, String(value))
+      } catch {}
+    }
     const COLOR_CSS = {
       vermilion: 'var(--dsw-alias-state-error-primary)',
       amber: 'var(--dsw-alias-state-warn-primary)',
@@ -435,6 +569,36 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function measureTextPx(str) {
+      let w = 0
+      for (const ch of String(str ?? '')) {
+        w += /[\u2e80-\uffff]/.test(ch) ? 13 : 7.4
+      }
+      return w
+    }
+
+    function wrapNodeLabel(label, maxPx = 168) {
+      const clean = String(label ?? '').trim()
+      if (!clean) return ['']
+      if (measureTextPx(clean) <= maxPx) return [clean]
+      const chars = [...clean]
+      const totalPx = measureTextPx(clean)
+      const targetFirst = Math.min(maxPx, Math.max(maxPx * 0.55, totalPx / 2))
+      let line1 = ''
+      let idx = 0
+      while (idx < chars.length && measureTextPx(line1 + chars[idx]) <= targetFirst) {
+        line1 += chars[idx]
+        idx += 1
+      }
+      if (!line1) { line1 = chars[0]; idx = 1 }
+      let line2 = chars.slice(idx).join('').trim()
+      if (measureTextPx(line2) > maxPx) {
+        while (line2.length > 1 && measureTextPx(`${line2}…`) > maxPx) line2 = line2.slice(0, -1)
+        line2 = `${line2}…`
+      }
+      return line2 ? [line1.trim(), line2] : [line1.trim()]
+    }
+
     function parseSimpleMermaidFlow(code) {
       const lines = String(code ?? '').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('%%'))
       if (lines.length === 0) return null
@@ -451,8 +615,13 @@ window.__ModuleLoader__.load({
         const id = m[1]
         const label = (m[2] ?? m[3] ?? m[4] ?? id).trim()
         const shape = m[4] ? 'diamond' : (m[3] ? 'round' : 'rect')
-        if (!nodes.has(id)) nodes.set(id, { id, label, shape })
-        else if (m[2] || m[3] || m[4]) nodes.set(id, { id, label, shape })
+        const wrapped = wrapNodeLabel(label, 168)
+        const maxLineW = Math.max(...wrapped.map(measureTextPx))
+        const nw = Math.max(116, Math.min(204, Math.ceil(maxLineW + 30)))
+        const nh = wrapped.length > 1 ? 56 : 42
+        if (!nodes.has(id) || m[2] || m[3] || m[4]) {
+          nodes.set(id, { id, label, lines: wrapped, shape, w: nw, h: nh })
+        }
         return id
       }
       for (const line of lines.slice(1)) {
@@ -485,23 +654,44 @@ window.__ModuleLoader__.load({
         if (!columns.has(d)) columns.set(d, [])
         columns.get(d).push(node)
       }
+      const sortedLayers = [...columns.entries()].toSorted((a, b) => a[0] - b[0])
       const positions = new Map()
-      const nw = 148
-      const nh = 42
-      const gx = horizontal ? 56 : 28
-      const gy = horizontal ? 24 : 52
+      const gx = horizontal ? 52 : 28
+      const gy = horizontal ? 24 : 48
       let maxW = 0
       let maxH = 0
-      for (const [layer, list] of [...columns.entries()].toSorted((a, b) => a[0] - b[0])) {
-        list.forEach((node, i) => {
-          const x = horizontal ? 20 + layer * (nw + gx) : 20 + i * (nw + gx)
-          const y = horizontal ? 20 + i * (nh + gy) : 20 + layer * (nh + gy)
-          positions.set(node.id, { x, y, w: nw, h: nh, cx: x + nw / 2, cy: y + nh / 2, ...node })
-          maxW = Math.max(maxW, x + nw + 20)
-          maxH = Math.max(maxH, y + nh + 20)
-        })
+      if (horizontal) {
+        let cursorX = 24
+        for (const [, list] of sortedLayers) {
+          const colW = Math.max(...list.map(n => n.w))
+          let cursorY = 24
+          for (const node of list) {
+            const x = cursorX + Math.round((colW - node.w) / 2)
+            const y = cursorY
+            positions.set(node.id, { ...node, x, y, cx: x + node.w / 2, cy: y + node.h / 2 })
+            cursorY += node.h + gy
+            maxW = Math.max(maxW, x + node.w + 24)
+            maxH = Math.max(maxH, y + node.h + 24)
+          }
+          cursorX += colW + gx
+        }
+      } else {
+        let cursorY = 24
+        for (const [, list] of sortedLayers) {
+          const rowH = Math.max(...list.map(n => n.h))
+          let cursorX = 24
+          for (const node of list) {
+            const x = cursorX
+            const y = cursorY + Math.round((rowH - node.h) / 2)
+            positions.set(node.id, { ...node, x, y, cx: x + node.w / 2, cy: y + node.h / 2 })
+            cursorX += node.w + gx
+            maxW = Math.max(maxW, x + node.w + 24)
+            maxH = Math.max(maxH, y + node.h + 24)
+          }
+          cursorY += rowH + gy
+        }
       }
-      return { horizontal, positions, edges, width: Math.max(320, maxW), height: Math.max(120, maxH) }
+      return { horizontal, positions, edges, width: Math.max(320, maxW), height: Math.max(108, maxH) }
     }
 
     function ChartBlock({ code, t }) {
@@ -649,6 +839,7 @@ window.__ModuleLoader__.load({
     function MermaidBlock({ code, t }) {
       const [showSource, setShowSource] = React.useState(false)
       const parsed = React.useMemo(() => parseSimpleMermaidFlow(code), [code])
+      const markerId = React.useId()
       const summaryAttr = parsed
         ? `Mermaid diagram: ${[...parsed.positions.values()].map(n => n.label).join(' -> ')}`
         : 'Mermaid diagram'
@@ -659,7 +850,6 @@ window.__ModuleLoader__.load({
             parsed ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => setShowSource(false) }, t('chartPreview')) : null),
           h(CodeBlock, { code, lang: 'mermaid', showHeader: false, copyLabel: t('copyCode'), copiedLabel: t('copiedCode') }))
       }
-      const markerId = React.useId()
       return h('figure', { className: 'mmp-vis', 'data-chart-summary': summaryAttr },
         h('figcaption', { className: 'mmp-vis-bar' },
           h('span', { className: 'mmp-vis-title' }, 'Mermaid'),
@@ -668,36 +858,47 @@ window.__ModuleLoader__.load({
             onClick: () => setShowSource(true),
           }, t('chartSource'))),
         h('div', { className: 'mmp-svg-scroll' },
-          h('svg', { viewBox: `0 0 ${parsed.width} ${parsed.height}`, className: 'mmp-chart-svg', role: 'img', 'aria-label': 'Mermaid diagram' },
-            h('defs', null,
-              h('marker', { id: markerId, viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse' },
-                h('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: 'var(--dsw-alias-label-tertiary)' }))),
-            parsed.edges.map((e, i) => {
-              const a = parsed.positions.get(e.from)
-              const b = parsed.positions.get(e.to)
-              if (!a || !b) return null
-              const x1 = parsed.horizontal ? a.x + a.w : a.cx
-              const y1 = parsed.horizontal ? a.cy : a.y + a.h
-              const x2 = parsed.horizontal ? b.x : b.cx
-              const y2 = parsed.horizontal ? b.cy : b.y
-              const mx = (x1 + x2) / 2
-              const my = (y1 + y2) / 2
-              return h('g', { key: `e-${i}` },
-                h('path', {
-                  d: parsed.horizontal ? `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}` : `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`,
-                  fill: 'none', stroke: 'var(--dsw-alias-label-tertiary)', strokeWidth: 1.5, markerEnd: `url(#${markerId})`,
-                }),
-                e.label ? h('text', { x: mx, y: my - 4, textAnchor: 'middle', className: 'mmp-svg-lbl' }, e.label) : null)
-            }),
-            [...parsed.positions.values()].map(node => h('g', { key: node.id },
-              h('rect', {
-                x: node.x, y: node.y, width: node.w, height: node.h,
-                rx: node.shape === 'round' ? 20 : 8,
-                fill: 'var(--dsw-alias-bg-layer-2)',
-                stroke: node.shape === 'diamond' ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-border-l2)',
-                strokeWidth: 1.2,
+          h('svg', {
+            viewBox: `0 0 ${parsed.width} ${parsed.height}`,
+            width: parsed.width,
+            height: parsed.height,
+            className: 'mmp-mermaid-svg',
+            role: 'img',
+            'aria-label': 'Mermaid diagram',
+          },
+          h('defs', null,
+            h('marker', { id: markerId, viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 6.5, markerHeight: 6.5, orient: 'auto-start-reverse' },
+              h('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: 'var(--dsw-alias-label-tertiary)' }))),
+          parsed.edges.map((e, i) => {
+            const a = parsed.positions.get(e.from)
+            const b = parsed.positions.get(e.to)
+            if (!a || !b) return null
+            const x1 = parsed.horizontal ? a.x + a.w : a.cx
+            const y1 = parsed.horizontal ? a.cy : a.y + a.h
+            const x2 = parsed.horizontal ? b.x - 4 : b.cx
+            const y2 = parsed.horizontal ? b.cy : b.y - 4
+            const mx = (x1 + x2) / 2
+            const my = (y1 + y2) / 2
+            return h('g', { key: `e-${i}` },
+              h('path', {
+                d: parsed.horizontal ? `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}` : `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`,
+                fill: 'none', stroke: 'var(--dsw-alias-label-tertiary)', strokeWidth: 1.5, markerEnd: `url(#${markerId})`,
               }),
-              h('text', { x: node.cx, y: node.cy + 4, textAnchor: 'middle', className: 'mmp-svg-node' }, node.label.slice(0, 18)))))))
+              e.label ? h('text', { x: mx, y: my - 6, textAnchor: 'middle', className: 'mmp-svg-lbl' }, e.label) : null)
+          }),
+          [...parsed.positions.values()].map(node => h('g', { key: node.id },
+            h('rect', {
+              x: node.x, y: node.y, width: node.w, height: node.h,
+              rx: node.shape === 'round' ? 20 : 10,
+              fill: 'var(--dsw-alias-bg-base)',
+              stroke: node.shape === 'diamond' ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-border-l2)',
+              strokeWidth: 1.35,
+            }),
+            node.lines.length > 1
+              ? h('text', { x: node.cx, y: node.cy - 5, textAnchor: 'middle', className: 'mmp-svg-node' },
+                h('tspan', { x: node.cx, dy: 0 }, node.lines[0]),
+                h('tspan', { x: node.cx, dy: 16 }, node.lines[1]))
+              : h('text', { x: node.cx, y: node.cy + 4.5, textAnchor: 'middle', className: 'mmp-svg-node' }, node.lines[0]))))))
     }
 
     function SvgBlock({ code, t }) {
@@ -722,14 +923,74 @@ window.__ModuleLoader__.load({
           h('img', { src: dataUrl, alt: 'SVG diagram', className: 'mmp-svg-img' })))
     }
 
+    function normalizeHeadingText(text) {
+      return String(text ?? '')
+        .replace(/[`*_~#]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase()
+    }
+
+    function stripLeadingH1(markdown, title = '') {
+      const src = String(markdown ?? '').replace(/\r\n?/g, '\n').trim()
+      const match = /^#\s+([^\n]+?)\s*(?:\n+|$)/.exec(src)
+      if (!match) return src
+      const rest = src.slice(match[0].length).trim()
+      if (!rest) return src
+      const h1Norm = normalizeHeadingText(match[1])
+      const titleNorm = normalizeHeadingText(title)
+      if (!titleNorm || h1Norm === titleNorm || titleNorm.includes(h1Norm) || h1Norm.includes(titleNorm)) {
+        return rest
+      }
+      return `## ${match[1].trim()}\n\n${rest}`
+    }
+
+    function extractMarkdownHeadings(markdown) {
+      const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n')
+      const out = []
+      let fence = null
+      for (const rawLine of lines) {
+        const trimmed = rawLine.trim()
+        const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed)
+        if (fenceMatch) {
+          if (!fence) fence = fenceMatch[1][0]
+          else if (trimmed.startsWith(fence.repeat(3))) fence = null
+          continue
+        }
+        if (fence) continue
+        const m = /^(#{2,3})\s+(.+?)\s*#*$/.exec(trimmed)
+        if (!m) continue
+        const text = m[2]
+          .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+          .replace(/[`*_~]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+        if (!text) continue
+        out.push({ id: `toc-${out.length}`, level: m[1].length, text, index: out.length })
+      }
+      return out
+    }
+
     function RichMarkdown({ text, t }) {
       const segments = React.useMemo(() => splitMarkdownSegments(text), [text])
+      const mdLabels = React.useMemo(() => ({
+        code: {
+          copyLabel: t('copyCode'),
+          copiedLabel: t('copiedCode'),
+          toolbarLabels: {
+            codeLabel: t('codeLabel'),
+            wrapLabel: t('codeWrap'),
+            unwrapLabel: t('codeUnwrap'),
+          },
+        },
+        footnotes: t('footnotesLabel'),
+      }), [t])
       return h('div', { className: 'mmp-doc-flow' },
         segments.map(seg => {
           if (seg.kind === 'chart') return h(ChartBlock, { key: seg.key, code: seg.code, t })
           if (seg.kind === 'mermaid') return h(MermaidBlock, { key: seg.key, code: seg.code, t })
           if (seg.kind === 'svg') return h(SvgBlock, { key: seg.key, code: seg.code, t })
-          return h('div', { key: seg.key, className: 'mmp-md-seg' }, h(MarkdownText, { text: seg.text }))
+          return h('div', { key: seg.key, className: 'mmp-md-seg' }, h(MarkdownText, { text: seg.text, labels: mdLabels }))
         }))
     }
 
@@ -765,38 +1026,121 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function renderShapeSvg(shape, width, keyPrefix, markerId, active, highlighted) {
+    function smoothFreehandPath(points, width) {
+      if (!Array.isArray(points) || points.length < 2) return ''
+      const coords = points.map(pt => [pt[0] * width, pt[1]])
+      if (coords.length === 2) {
+        return `M ${coords[0][0].toFixed(1)} ${coords[0][1].toFixed(1)} L ${coords[1][0].toFixed(1)} ${coords[1][1].toFixed(1)}`
+      }
+      let d = `M ${coords[0][0].toFixed(1)} ${coords[0][1].toFixed(1)}`
+      for (let i = 1; i < coords.length - 1; i += 1) {
+        const [x1, y1] = coords[i]
+        const [x2, y2] = coords[i + 1]
+        const mx = (x1 + x2) / 2
+        const my = (y1 + y2) / 2
+        d += ` Q ${x1.toFixed(1)} ${y1.toFixed(1)} ${mx.toFixed(1)} ${my.toFixed(1)}`
+      }
+      const last = coords[coords.length - 1]
+      return `${d} L ${last[0].toFixed(1)} ${last[1].toFixed(1)}`
+    }
+
+    function shapeBounds(shape, width) {
+      if (!shape || width <= 0) return { x: 16, y: 16, w: 32, h: 32 }
+      if (shape.kind === 'freehand' && Array.isArray(shape.points) && shape.points.length > 0) {
+        const xs = shape.points.map(p => p[0] * width)
+        const ys = shape.points.map(p => p[1])
+        const minX = Math.min(...xs)
+        const minY = Math.min(...ys)
+        return { x: minX, y: minY, w: Math.max(20, Math.max(...xs) - minX), h: Math.max(20, Math.max(...ys) - minY) }
+      }
+      if (shape.kind === 'arrow' && Array.isArray(shape.points) && shape.points.length >= 2) {
+        const x1 = shape.points[0][0] * width
+        const y1 = shape.points[0][1]
+        const x2 = shape.points[1][0] * width
+        const y2 = shape.points[1][1]
+        return { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.max(20, Math.abs(x2 - x1)), h: Math.max(20, Math.abs(y2 - y1)) }
+      }
+      if (shape.kind === 'pin') {
+        return { x: shape.x * width - 14, y: shape.y - 14, w: 28, h: 28 }
+      }
+      return {
+        x: shape.x * width,
+        y: shape.y,
+        w: Math.max(16, (shape.w || 0) * width),
+        h: Math.max(16, shape.h || 0),
+      }
+    }
+
+    function translateShape(shape, dxNorm, dyPx) {
+      const clampX = v => Math.min(0.98, Math.max(0.005, v))
+      const clampY = v => Math.max(4, v)
+      if (shape.kind === 'freehand' || shape.kind === 'arrow') {
+        const pts = (shape.points ?? []).map(([px, py]) => [clampX(px + dxNorm), clampY(py + dyPx)])
+        const xs = pts.map(p => p[0])
+        const ys = pts.map(p => p[1])
+        return {
+          ...shape,
+          x: xs.length ? Math.min(...xs) : clampX(shape.x + dxNorm),
+          y: ys.length ? Math.min(...ys) : clampY(shape.y + dyPx),
+          points: pts,
+        }
+      }
+      return {
+        ...shape,
+        x: Math.min(Math.max(0, 1 - (shape.w || 0.04)), Math.max(0, shape.x + dxNorm)),
+        y: clampY(shape.y + dyPx),
+      }
+    }
+
+    function renderShapeSvg(shape, width, keyPrefix, markerId, { selected, hovered, highlighted, interactive, erasing, onPointerDown, onDoubleClick, onEnter, onLeave } = {}) {
       if (!shape || width <= 0) return null
-      const color = COLOR_CSS[shape.color] || COLOR_CSS.vermilion
-      const sw = highlighted ? 3.5 : (active ? 2.8 : 2.2)
-      const cls = highlighted ? 'mmp-shape-pulse' : undefined
+      const color = erasing && hovered ? 'var(--dsw-alias-state-error-primary)' : (COLOR_CSS[shape.color] || COLOR_CSS.vermilion)
+      const sw = highlighted ? 3.4 : (selected ? 2.8 : (hovered ? 2.7 : 2.2))
+      const cls = [
+        highlighted ? 'mmp-shape-pulse' : '',
+        interactive ? 'mmp-shape-hit' : '',
+        erasing && hovered ? 'mmp-shape-erase' : '',
+      ].filter(Boolean).join(' ') || undefined
+      const handlers = interactive ? {
+        onPointerDown,
+        onClick: e => e.stopPropagation(),
+        onDoubleClick,
+        onPointerEnter: onEnter,
+        onPointerLeave: onLeave,
+      } : {}
 
       if (shape.kind === 'freehand' && Array.isArray(shape.points) && shape.points.length > 1) {
-        const d = shape.points.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${(pt[0] * width).toFixed(1)} ${pt[1].toFixed(1)}`).join(' ')
-        return h('path', {
-          key: keyPrefix,
-          d,
-          fill: 'none',
-          stroke: color,
-          strokeWidth: sw,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          className: cls,
-        })
+        const d = smoothFreehandPath(shape.points, width)
+        return h('g', { key: keyPrefix, className: cls, ...handlers },
+          interactive ? h('path', { d, fill: 'none', stroke: 'transparent', strokeWidth: 16, strokeLinecap: 'round', strokeLinejoin: 'round' }) : null,
+          h('path', {
+            d,
+            fill: 'none',
+            stroke: color,
+            strokeWidth: sw,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            opacity: erasing && hovered ? 0.55 : 0.92,
+          }))
       }
       if (shape.kind === 'rect') {
+        const rx = shape.x * width
+        const ry = shape.y
+        const rw = Math.max(12, (shape.w || 0) * width)
+        const rh = Math.max(12, shape.h || 0)
         return h('rect', {
           key: keyPrefix,
-          x: shape.x * width,
-          y: shape.y,
-          width: Math.max(12, (shape.w || 0) * width),
-          height: Math.max(12, shape.h || 0),
-          rx: 6,
+          x: rx,
+          y: ry,
+          width: rw,
+          height: rh,
+          rx: 8,
           fill: color,
-          fillOpacity: active || highlighted ? 0.14 : 0.08,
+          fillOpacity: erasing && hovered ? 0.22 : (selected || highlighted ? 0.13 : (hovered ? 0.11 : 0.06)),
           stroke: color,
           strokeWidth: sw,
           className: cls,
+          ...handlers,
         })
       }
       if (shape.kind === 'ellipse') {
@@ -809,10 +1153,11 @@ window.__ModuleLoader__.load({
           rx: rw,
           ry: rh,
           fill: color,
-          fillOpacity: active || highlighted ? 0.14 : 0.07,
+          fillOpacity: erasing && hovered ? 0.22 : (selected || highlighted ? 0.13 : (hovered ? 0.11 : 0.06)),
           stroke: color,
           strokeWidth: sw,
           className: cls,
+          ...handlers,
         })
       }
       if (shape.kind === 'arrow') {
@@ -821,15 +1166,16 @@ window.__ModuleLoader__.load({
         const y1 = pts?.[0]?.[1] ?? shape.y
         const x2 = (pts?.[1]?.[0] ?? (shape.x + (shape.w || 0.08))) * width
         const y2 = pts?.[1]?.[1] ?? (shape.y + (shape.h || 24))
-        return h('line', {
-          key: keyPrefix,
-          x1, y1, x2, y2,
-          stroke: color,
-          strokeWidth: sw,
-          strokeLinecap: 'round',
-          markerEnd: `url(#${markerId})`,
-          className: cls,
-        })
+        return h('g', { key: keyPrefix, className: cls, ...handlers },
+          interactive ? h('line', { x1, y1, x2, y2, stroke: 'transparent', strokeWidth: 16, strokeLinecap: 'round' }) : null,
+          h('line', {
+            x1, y1, x2, y2,
+            stroke: color,
+            strokeWidth: sw,
+            strokeLinecap: 'round',
+            markerEnd: `url(#${markerId})`,
+            opacity: erasing && hovered ? 0.55 : 0.95,
+          }))
       }
       return null
     }
@@ -852,7 +1198,31 @@ window.__ModuleLoader__.load({
       if (kind === 'rect') return h('svg', common, h('rect', { x: 2.5, y: 3.5, width: 11, height: 9, rx: 1.5 }))
       if (kind === 'ellipse') return h('svg', common, h('ellipse', { cx: 8, cy: 8, rx: 5.5, ry: 4.2 }))
       if (kind === 'arrow') return h('svg', common, h('path', { d: 'M3 13L13 3M7 3h6v6' }))
+      if (kind === 'eraser') return h('svg', common, h('path', { d: 'M3.2 10.5l5.4-5.4a1.4 1.4 0 0 1 2 0l2.2 2.2a1.4 1.4 0 0 1 0 2L9.5 12.6H5.3L3.2 10.5Z' }), h('path', { d: 'M7 6.8l3.2 3.2M2.5 12.6h11' }))
+      if (kind === 'grip') return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': true },
+        h('circle', { cx: 6, cy: 4, r: 1.15 }),
+        h('circle', { cx: 10, cy: 4, r: 1.15 }),
+        h('circle', { cx: 6, cy: 8, r: 1.15 }),
+        h('circle', { cx: 10, cy: 8, r: 1.15 }),
+        h('circle', { cx: 6, cy: 12, r: 1.15 }),
+        h('circle', { cx: 10, cy: 12, r: 1.15 }))
+      if (kind === 'collapse') return h('svg', common, h('path', { d: 'M4 10l4-4 4 4' }))
+      if (kind === 'width') return h('svg', common, h('path', { d: 'M2.5 8h11M5.5 5L2.5 8l3 3M10.5 5l3 3-3 3' }))
+      if (kind === 'toc') return h('svg', common, h('path', { d: 'M2.5 4h11M5.5 8h8M5.5 12h6.5' }))
+      if (kind === 'sidebar') return h('svg', common, h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2 }), h('path', { d: 'M6 2.5v11' }))
       return h(IconPinOutlineRegular, { size })
+    }
+
+    function findScrollContainer(el) {
+      let cur = el
+      while (cur && cur !== document.body) {
+        if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+          const ov = window.getComputedStyle(cur).overflowY
+          if ((ov === 'auto' || ov === 'scroll') && cur.scrollHeight > cur.clientHeight + 4) return cur
+        }
+        cur = cur.parentElement
+      }
+      return el
     }
 
     function createMemorialViews({ ctx, store, IconMemorial, useSlice, shallowEq }) {
@@ -946,8 +1316,11 @@ window.__ModuleLoader__.load({
         })
       }
 
-      function buildModelOptions(groups, currentKey, t) {
-        const options = [{ value: '', label: t('modelFollowSession') }]
+      function buildModelOptions(groups, currentKey, t, sessionRouteLabel = '') {
+        const defaultLabel = sessionRouteLabel
+          ? tf(t, 'modelFollowSessionNamed', { model: sessionRouteLabel })
+          : t('modelFollowSession')
+        const options = [{ value: '', label: defaultLabel }]
         const known = new Set([''])
         for (const group of Array.isArray(groups) ? groups : []) {
           if (!Array.isArray(group.models) || group.models.length === 0) continue
@@ -987,7 +1360,7 @@ window.__ModuleLoader__.load({
         return t('intentFix')
       }
 
-      function InlineNotePopover({ item, pos, paperWidth, onUpdate, onDelete, onClose, t }) {
+      function InlineNotePopover({ item, bounds, paperWidth, onUpdate, onDelete, onClose, t }) {
         const [note, setNote] = React.useState(item.note || '')
         const [intent, setIntent] = React.useState(item.intent || 'fix')
         const inputRef = React.useRef(null)
@@ -1011,26 +1384,30 @@ window.__ModuleLoader__.load({
 
         const onKeyDown = e => {
           if (isImeComposing(e)) return
-          if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
+          if (e.key === 'Escape') { e.preventDefault(); save(); return }
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save() }
         }
 
-        const left = Math.max(8, Math.min(Math.max(8, paperWidth - 310), pos.x + 14))
-        const top = Math.max(8, pos.y + 8)
+        const popWidth = Math.min(324, Math.max(240, paperWidth - 16))
+        const left = Math.max(8, Math.min(Math.max(8, paperWidth - popWidth - 8), bounds.x))
+        const top = Math.max(8, bounds.y + bounds.h + 12)
 
         return h('div', {
           className: 'mmp-pop',
-          style: { left: `${left}px`, top: `${top}px` },
+          style: { left: `${left}px`, top: `${top}px`, width: `${popWidth}px` },
           onPointerDown: e => e.stopPropagation(),
+          onClick: e => e.stopPropagation(),
         },
         h('div', { className: 'mmp-pop-head' },
-          h('span', { className: 'mmp-pop-id' }, item.shortId),
           h('div', { className: 'mmp-pop-intents' },
             INTENTS.map(code => h(Button, {
               key: code,
               size: 'sm',
               variant: intent === code ? 'primary' : 'ghost',
-              onClick: () => setIntent(code),
+              onClick: () => {
+                setIntent(code)
+                void onUpdate(item.id, { intent: code })
+              },
             }, intentLabel(t, code)))),
           h(Button, {
             size: 'sm', variant: 'ghost', 'aria-label': t('annDelete'),
@@ -1047,6 +1424,79 @@ window.__ModuleLoader__.load({
             onKeyDown,
           }),
           h(Button, { size: 'sm', variant: 'primary', onClick: save }, t('done'))))
+      }
+
+      function DeleteMemorialModal({ memorial, onClose, onConfirm, t }) {
+        const fileAttachments = React.useMemo(() => {
+          const out = []
+          const seen = new Set()
+          for (const rev of (memorial?.revisions ?? []).toReversed()) {
+            for (const att of rev?.attachments ?? []) {
+              const p = typeof att?.path === 'string' ? att.path.trim() : ''
+              if (!p || seen.has(p)) continue
+              seen.add(p)
+              out.push({ path: p, label: att.label || p })
+            }
+          }
+          return out
+        }, [memorial?.id, memorial?.revisions])
+        const [selected, setSelected] = React.useState([])
+        const [busy, setBusy] = React.useState(false)
+
+        const selectedSet = new Set(selected)
+        const allPicked = fileAttachments.length > 0 && selected.length === fileAttachments.length
+
+        const togglePath = (path, checked) => {
+          setSelected(prev => {
+            if (checked) return prev.includes(path) ? prev : [...prev, path]
+            return prev.filter(p => p !== path)
+          })
+        }
+
+        const handleConfirm = async () => {
+          if (busy) return
+          setBusy(true)
+          try {
+            await onConfirm(selected)
+          } finally {
+            setBusy(false)
+          }
+        }
+
+        return h(Modal, {
+          open: true,
+          onClose: () => { if (!busy) onClose() },
+          title: t('deleteConfirmTitle'),
+          tone: 'warning',
+          closeLabel: t('cancel'),
+          className: 'mmp-modal',
+          contentClassName: 'mmp-modal-body',
+          footer: h(React.Fragment, null,
+            h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: onClose }, t('cancel')),
+            h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => void handleConfirm() },
+              selected.length > 0 ? tf(t, 'deleteBtnWithFiles', { n: selected.length }) : t('deleteBtn'))),
+        },
+        h('div', { className: 'mmp-col mmp-gap-md' },
+          h('p', { className: 'mmp-body-note' }, t('deleteConfirmBody')),
+          fileAttachments.length > 0 ? h('div', { className: 'mmp-del-files' },
+            h('div', { className: 'mmp-del-head' },
+              h('span', { className: 'mmp-field-lbl' }, t('deleteFilesTitle')),
+              fileAttachments.length > 1 ? h(Button, {
+                size: 'sm',
+                variant: 'ghost',
+                disabled: busy,
+                onClick: () => setSelected(allPicked ? [] : fileAttachments.map(f => f.path)),
+              }, allPicked ? t('deleteFilesClearAll') : t('deleteFilesSelectAll')) : null),
+            h('div', { className: 'mmp-del-list' },
+              fileAttachments.map(f => h('div', { key: f.path, className: 'mmp-del-row' },
+                h(Checkbox, {
+                  checked: selectedSet.has(f.path),
+                  disabled: busy,
+                  label: f.label,
+                  onChange: checked => togglePath(f.path, checked),
+                }),
+                f.path !== f.label ? h('span', { className: 'mmp-del-path mmp-ellip', title: f.path }, f.path) : null))),
+            selected.length > 0 ? h('p', { className: 'mmp-err', role: 'alert' }, tf(t, 'deleteFilesWarn', { n: selected.length })) : null) : null))
       }
 
       function AttachFileModal({ onClose, onAdd, busy, t }) {
@@ -1088,22 +1538,24 @@ window.__ModuleLoader__.load({
       function CustomGenerateModal({ sessionId, memorialId, onClose, onStart, t }) {
         const [loadingCfg, setLoadingCfg] = React.useState(true)
         const [groups, setGroups] = React.useState([])
+        const [sessionRouteLabel, setSessionRouteLabel] = React.useState('')
         const [routeVal, setRouteVal] = React.useState('')
         const [effort, setEffort] = React.useState('')
         const [promptOverride, setPromptOverride] = React.useState('')
 
         React.useEffect(() => {
           let alive = true
-          store.getSettings().then(res => {
+          store.getSettings(sessionId).then(res => {
             if (!alive) return
             setGroups(res?.groups ?? [])
+            setSessionRouteLabel(res?.sessionRouteLabel ?? '')
             const s = res?.settings ?? {}
             setRouteVal(routeKey(s.provider, s.model))
             setEffort(s.reasoningEffort ?? '')
             setLoadingCfg(false)
           }, () => { if (alive) setLoadingCfg(false) })
           return () => { alive = false }
-        }, [])
+        }, [sessionId])
 
         const efforts = effortsForRoute(groups, routeVal)
         const effortOptions = [{ value: '', label: t('effortDefault') }, ...efforts.map(e => ({ value: e.id, label: e.label || e.id }))]
@@ -1142,7 +1594,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'mmp-field-lbl' }, t('genModelLabel')),
               h(NativeSelect, {
                 value: routeVal,
-                options: buildModelOptions(groups, routeVal, t),
+                options: buildModelOptions(groups, routeVal, t, sessionRouteLabel),
                 disabled: loadingCfg,
                 ariaLabel: t('genModelLabel'),
                 onChange: next => { setRouteVal(next); setEffort('') },
@@ -1169,13 +1621,11 @@ window.__ModuleLoader__.load({
             }))))
       }
 
-      function MemorialReader({ memorial, rt, onBack, showInboxLink, focusTarget, generatingInfo, t }) {
+      function MemorialReader({ memorial, rt, onBack, showInboxLink, onExpandSidebar, focusTarget, generatingInfo, t }) {
         const [viewedVersionById, setViewedVersionById] = React.useState({})
-        const [activeTab, setActiveTab] = React.useState('brief')
         const [versionMenuOpen, setVersionMenuOpen] = React.useState(false)
         const [moreMenuOpen, setMoreMenuOpen] = React.useState(false)
         const [genMenuOpen, setGenMenuOpen] = React.useState(false)
-        const [artifactCache, setArtifactCache] = React.useState({})
         const [attachModal, setAttachModal] = React.useState(false)
         const [customGenModal, setCustomGenModal] = React.useState(false)
         const [deleteModal, setDeleteModal] = React.useState(false)
@@ -1183,7 +1633,11 @@ window.__ModuleLoader__.load({
         const [inkColor, setInkColor] = React.useState('vermilion')
         const [showLayer, setShowLayer] = React.useState(true)
         const [drawing, setDrawing] = React.useState(null)
-        const [activeAnnId, setActiveAnnId] = React.useState(null)
+        const [selectedAnnId, setSelectedAnnId] = React.useState(null)
+        const [editingAnnId, setEditingAnnId] = React.useState(null)
+        const [hoveredAnnId, setHoveredAnnId] = React.useState(null)
+        const [dragOp, setDragOp] = React.useState(null)
+        const [previewShapes, setPreviewShapes] = React.useState({})
         const [flashAnnId, setFlashAnnId] = React.useState(null)
         const [selectionPill, setSelectionPill] = React.useState(null)
         const [trayOpen, setTrayOpen] = React.useState(false)
@@ -1191,10 +1645,153 @@ window.__ModuleLoader__.load({
         const [sending, setSending] = React.useState(false)
         const [toast, setToast] = React.useState(null)
         const [paperWidth, setPaperWidth] = React.useState(760)
+        const [paperMaxWidth, setPaperMaxWidth] = React.useState(readStoredPaperWidth)
+        const [widthMenuOpen, setWidthMenuOpen] = React.useState(false)
+        const [resizingWidth, setResizingWidth] = React.useState(false)
+        const [toolbarCollapsed, setToolbarCollapsed] = React.useState(() => readStoredBool(STORAGE_TOOLBAR_COLLAPSED, false))
+        const [toolbarPos, setToolbarPos] = React.useState(readStoredToolbarPos)
+        const [toolbarDragging, setToolbarDragging] = React.useState(false)
+        const [tocOpen, setTocOpen] = React.useState(() => readStoredBool(STORAGE_TOC_OPEN, true))
+        const [tocPopoverOpen, setTocPopoverOpen] = React.useState(false)
+        const [shellWidth, setShellWidth] = React.useState(1280)
+        const [activeHeadingIdx, setActiveHeadingIdx] = React.useState(0)
+        const shellRef = React.useRef(null)
+        const dockRef = React.useRef(null)
+        const pillRef = React.useRef(null)
         const scrollRef = React.useRef(null)
         const paperRef = React.useRef(null)
+        const headingElsRef = React.useRef([])
         const toastSeqRef = React.useRef(0)
+        const erasingDragRef = React.useRef(false)
         const markerPrefix = React.useId()
+
+        React.useEffect(() => {
+          const el = shellRef.current
+          if (!el) return undefined
+          const measure = () => {
+            const w = Math.round(el.clientWidth)
+            if (w > 0) setShellWidth(prev => (Math.abs(prev - w) >= 4 ? w : prev))
+          }
+          measure()
+          if (typeof ResizeObserver === 'function') {
+            const ro = new ResizeObserver(measure)
+            ro.observe(el)
+            return () => ro.disconnect()
+          }
+          return undefined
+        }, [])
+
+        const clampToolbarPos = React.useCallback((x, y) => {
+          if (typeof window === 'undefined') return { x: Math.round(x), y: Math.round(y) }
+          const shell = shellRef.current?.getBoundingClientRect()
+          const dock = dockRef.current?.getBoundingClientRect()
+          const pill = pillRef.current?.getBoundingClientRect()
+          if (!shell || !dock) return { x: Math.round(x), y: Math.round(y) }
+          const halfW = (pill?.width || 220) / 2
+          const centerX = dock.left + dock.width / 2
+          const minX = Math.min(0, (shell.left + 8 + halfW) - centerX)
+          const maxX = Math.max(0, (shell.right - 8 - halfW) - centerX)
+          const minY = -2
+          const pillH = pill?.height || 40
+          const maxY = Math.max(0, (window.innerHeight - pillH - 20) - (dock.top + 10))
+          return {
+            x: Math.round(Math.min(maxX, Math.max(minX, x))),
+            y: Math.round(Math.min(maxY, Math.max(minY, y))),
+          }
+        }, [])
+
+        React.useEffect(() => {
+          if (!toolbarPos || typeof window === 'undefined') return undefined
+          const onResize = () => {
+            setToolbarPos(prev => {
+              if (!prev) return null
+              const next = clampToolbarPos(prev.x, prev.y)
+              return next.x === prev.x && next.y === prev.y ? prev : next
+            })
+          }
+          window.addEventListener('resize', onResize)
+          return () => window.removeEventListener('resize', onResize)
+        }, [Boolean(toolbarPos), clampToolbarPos])
+
+        const toggleToolbarCollapse = React.useCallback(() => {
+          setToolbarCollapsed(prev => {
+            const next = !prev
+            writeStored(STORAGE_TOOLBAR_COLLAPSED, next ? '1' : '0')
+            return next
+          })
+        }, [])
+
+        const resetToolbarPos = React.useCallback(() => {
+          setToolbarPos(null)
+          writeStored(STORAGE_TOOLBAR_POS, null)
+        }, [])
+
+        const startToolbarDrag = e => {
+          if (e.button !== 0 || typeof window === 'undefined') return
+          e.preventDefault()
+          e.stopPropagation()
+          const dock = dockRef.current?.getBoundingClientRect()
+          const pill = pillRef.current?.getBoundingClientRect()
+          const baseX = toolbarPos
+            ? toolbarPos.x
+            : (dock && pill ? Math.round((pill.left + pill.width / 2) - (dock.left + dock.width / 2)) : 0)
+          const baseY = toolbarPos ? toolbarPos.y : 0
+          const startClientX = e.clientX
+          const startClientY = e.clientY
+          let moved = false
+          let latest = { x: baseX, y: baseY }
+          setToolbarDragging(true)
+          const onMove = ev => {
+            const dx = ev.clientX - startClientX
+            const dy = ev.clientY - startClientY
+            if (!moved && Math.hypot(dx, dy) < 3) return
+            moved = true
+            latest = clampToolbarPos(baseX + dx, baseY + dy)
+            setToolbarPos(latest)
+          }
+          const onUp = () => {
+            setToolbarDragging(false)
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            if (moved) writeStored(STORAGE_TOOLBAR_POS, JSON.stringify(latest))
+          }
+          window.addEventListener('pointermove', onMove)
+          window.addEventListener('pointerup', onUp)
+        }
+
+        const updatePaperMaxWidth = React.useCallback(next => {
+          setPaperMaxWidth(next)
+          writeStored(STORAGE_WIDTH, next)
+        }, [])
+
+        const startWidthResize = (e, side) => {
+          if (e.button !== 0 || typeof window === 'undefined') return
+          const paper = paperRef.current
+          if (!paper) return
+          e.preventDefault()
+          e.stopPropagation()
+          const startX = e.clientX
+          const startW = paper.offsetWidth
+          const availW = Math.max(WIDTH_MIN, (scrollRef.current?.clientWidth || window.innerWidth) - 48)
+          const upper = Math.min(WIDTH_MAX, availW)
+          let latest = paperMaxWidth
+          setResizingWidth(true)
+          const onMove = ev => {
+            const delta = (side === 'right' ? 1 : -1) * (ev.clientX - startX) * 2
+            const raw = Math.round(startW + delta)
+            if (raw >= availW - 24) latest = 'full'
+            else latest = Math.min(upper, Math.max(WIDTH_MIN, raw))
+            setPaperMaxWidth(latest)
+          }
+          const onUp = () => {
+            setResizingWidth(false)
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            writeStored(STORAGE_WIDTH, latest)
+          }
+          window.addEventListener('pointermove', onMove)
+          window.addEventListener('pointerup', onUp)
+        }
 
         const showToast = (text, tone, action = null) => {
           toastSeqRef.current += 1
@@ -1210,21 +1807,25 @@ window.__ModuleLoader__.load({
         const revision = revisions.find(r => r.version === viewedVersion) ?? latestRev
         const hasNewerVersion = memorial.currentVersion > viewedVersion
         const attachments = revision?.attachments ?? []
-        const activeAtt = activeTab.startsWith('att:')
-          ? attachments.find(a => `att:${a.id}` === activeTab) ?? null
-          : null
 
         React.useEffect(() => {
           setViewedVersionById(prev => (prev[memorial.id] ? prev : { ...prev, [memorial.id]: memorial.currentVersion }))
-          setActiveTab('brief')
-          setActiveAnnId(null)
+          setSelectedAnnId(null)
+          setEditingAnnId(null)
+          setHoveredAnnId(null)
+          setPreviewShapes({})
           setSelectionPill(null)
           setTool('read')
         }, [memorial.id])
 
         React.useEffect(() => {
-          if (activeTab !== 'brief' && !activeAtt) setActiveTab('brief')
-        }, [activeTab, activeAtt])
+          if (focusTarget?.memorialId === memorial.id) return
+          if (!showInboxLink) return
+          const target = findScrollContainer(scrollRef.current)
+          if (target && typeof target.scrollTo === 'function') {
+            target.scrollTo({ top: 0 })
+          }
+        }, [memorial.id, showInboxLink])
 
         React.useEffect(() => {
           const el = paperRef.current
@@ -1240,72 +1841,74 @@ window.__ModuleLoader__.load({
             return () => ro.disconnect()
           }
           return undefined
-        }, [memorial.id, activeTab])
+        }, [memorial.id])
 
         React.useEffect(() => {
           if (!focusTarget || focusTarget.memorialId !== memorial.id) return
           if (focusTarget.version && revisions.some(r => r.version === focusTarget.version)) {
             setViewedVersionById(prev => ({ ...prev, [memorial.id]: focusTarget.version }))
           }
-          setActiveTab('brief')
           setShowLayer(true)
           const wanted = focusTarget.focusIds?.[0]
           if (!wanted) return
           const hit = (memorial.annotations ?? []).find(a => a.shortId === wanted || a.id === wanted)
           if (!hit) return
-          setActiveAnnId(hit.id)
+          setSelectedAnnId(hit.id)
+          setEditingAnnId(hit.id)
           setFlashAnnId(hit.id)
           const timer = setTimeout(() => setFlashAnnId(cur => (cur === hit.id ? null : cur)), 2200)
-          const scrollEl = scrollRef.current
+          const scrollEl = findScrollContainer(scrollRef.current)
           if (scrollEl && hit.shape?.y !== undefined) {
-            scrollEl.scrollTo?.({ top: Math.max(0, hit.shape.y - 120), behavior: 'smooth' })
+            scrollEl.scrollTo?.({ top: Math.max(0, hit.shape.y - 160), behavior: 'smooth' })
           }
           return () => clearTimeout(timer)
         }, [focusTarget?.seq, memorial.id])
 
         const allAnns = memorial.annotations ?? []
         const visibleAnns = allAnns.filter(a => a.observedVersion === viewedVersion)
-        const canvasAnns = visibleAnns.filter(a => a.shape && ((activeTab === 'brief' && !a.targetId.startsWith('att:')) || a.targetId === activeTab))
+        const canvasAnns = visibleAnns.filter(a => Boolean(a.shape))
         const draftAnns = allAnns.filter(a => a.state === 'draft')
         const enabledDrafts = draftAnns.filter(a => a.enabled)
         const sentAnns = allAnns.filter(a => a.state !== 'draft')
         const decisionSections = (revision?.sections ?? []).filter(s => s.type === 'decision' && s.options?.length > 0)
 
-        const loadArtifact = React.useCallback((memorialId, attachmentId, version) => {
-          const key = `${memorialId}:${version}:${attachmentId}`
-          setArtifactCache(prev => (prev[key] ? prev : { ...prev, [key]: { loading: true, data: null, error: null } }))
-          void store.readArtifact(memorialId, attachmentId, version).then(
-            data => setArtifactCache(prev => ({ ...prev, [key]: { loading: false, data, error: null } })),
-            error => setArtifactCache(prev => ({ ...prev, [key]: { loading: false, data: null, error: error?.message || t('artifactError') } })),
-          )
-        }, [t])
-
-        React.useEffect(() => {
-          if (!activeAtt || activeAtt.kind === 'diff') return
-          const key = `${memorial.id}:${viewedVersion}:${activeAtt.id}`
-          if (!artifactCache[key]) loadArtifact(memorial.id, activeAtt.id, viewedVersion)
-        }, [activeAtt?.id, memorial.id, viewedVersion])
-
         const runGenerateBg = React.useCallback(payload => {
           void store.generate(payload).then(json => {
+            if (json?.mode === 'session-agent') {
+              showToast(tf(t, 'generatedAgentToast', {
+                model: json?.routeLabel || json?.route?.model || t('modelFollowSession'),
+              }), 'success', memorial.sessionId ? {
+                label: t('viewInChat'),
+                onClick: () => store.openSession(memorial.sessionId, 'chat'),
+              } : null)
+              return
+            }
             if (json?.memorial?.currentVersion) {
               setViewedVersionById(prev => ({ ...prev, [json.memorial.id]: json.memorial.currentVersion }))
             }
             showToast(tf(t, 'generatedToast', {
               v: json?.memorial?.currentVersion ?? memorial.currentVersion,
-              model: json?.route?.model || t('modelFollowSession'),
+              model: json?.routeLabel || json?.route?.model || t('modelFollowSession'),
             }), 'success')
           }, err => {
             if (err?.name !== 'AbortError') showToast(err?.message || String(err))
           })
-        }, [memorial.currentVersion, t])
+        }, [memorial.currentVersion, memorial.sessionId, t])
+
+        const removeAnn = React.useCallback(annId => {
+          if (!annId) return
+          void store.operate({ action: 'remove_annotation', memorialId: memorial.id, annotationId: annId })
+            .catch(e => showToast(e?.message || String(e)))
+          setSelectedAnnId(cur => (cur === annId ? null : cur))
+          setEditingAnnId(cur => (cur === annId ? null : cur))
+          setHoveredAnnId(cur => (cur === annId ? null : cur))
+        }, [memorial.id])
 
         const undoLastDraft = React.useCallback(() => {
           const lastDraft = draftAnns[draftAnns.length - 1]
           if (!lastDraft) return
-          void store.operate({ action: 'remove_annotation', memorialId: memorial.id, annotationId: lastDraft.id }).catch(e => showToast(e?.message || String(e)))
-          if (activeAnnId === lastDraft.id) setActiveAnnId(null)
-        }, [draftAnns, memorial.id, activeAnnId])
+          removeAnn(lastDraft.id)
+        }, [draftAnns, removeAnn])
 
         React.useEffect(() => {
           if (typeof window === 'undefined') return undefined
@@ -1320,17 +1923,29 @@ window.__ModuleLoader__.load({
             }
             if (e.metaKey || e.ctrlKey || e.altKey) return
             const k = e.key.toLowerCase()
-            if (k === 'v') setTool('read')
-            else if (k === 'p') { setTool('freehand'); setShowLayer(true) }
-            else if (k === 'r') { setTool('rect'); setShowLayer(true) }
-            else if (k === 'o') { setTool('ellipse'); setShowLayer(true) }
-            else if (k === 'a') { setTool('arrow'); setShowLayer(true) }
-            else if (k === 't') { setTool('pin'); setShowLayer(true) }
-            else if (k === 'escape') { setTool('read'); setActiveAnnId(null); setSelectionPill(null) }
+            if (k === 'v') { setTool('read'); setEditingAnnId(null) }
+            else if (k === 'p') { setTool('freehand'); setShowLayer(true); setEditingAnnId(null) }
+            else if (k === 'r') { setTool('rect'); setShowLayer(true); setEditingAnnId(null) }
+            else if (k === 'o') { setTool('ellipse'); setShowLayer(true); setEditingAnnId(null) }
+            else if (k === 'a') { setTool('arrow'); setShowLayer(true); setEditingAnnId(null) }
+            else if (k === 't') { setTool('pin'); setShowLayer(true); setEditingAnnId(null) }
+            else if (k === 'e') { setTool('eraser'); setShowLayer(true); setEditingAnnId(null); setSelectedAnnId(null) }
+            else if ((k === 'delete' || k === 'backspace') && selectedAnnId && !editingAnnId) {
+              e.preventDefault()
+              removeAnn(selectedAnnId)
+            } else if (k === 'enter' && selectedAnnId && !editingAnnId) {
+              e.preventDefault()
+              setEditingAnnId(selectedAnnId)
+            } else if (k === 'escape') {
+              if (tocPopoverOpen) setTocPopoverOpen(false)
+              else if (editingAnnId) setEditingAnnId(null)
+              else if (selectedAnnId) setSelectedAnnId(null)
+              else { setTool('read'); setSelectionPill(null) }
+            }
           }
           window.addEventListener('keydown', onKeyDown)
           return () => window.removeEventListener('keydown', onKeyDown)
-        }, [draftAnns.length, undoLastDraft])
+        }, [draftAnns.length, undoLastDraft, selectedAnnId, editingAnnId, removeAnn, tocPopoverOpen])
 
         const getPaperPoint = e => {
           const el = paperRef.current
@@ -1342,12 +1957,125 @@ window.__ModuleLoader__.load({
           return { x, y }
         }
 
+        const startShapeDrag = (e, ann, mode) => {
+          if (e.button !== 0) return
+          e.stopPropagation()
+          if (tool === 'eraser') {
+            e.preventDefault()
+            removeAnn(ann.id)
+            return
+          }
+          const pt = getPaperPoint(e)
+          if (!pt || !ann.shape) return
+          e.preventDefault()
+          setSelectedAnnId(ann.id)
+          if (editingAnnId && editingAnnId !== ann.id) setEditingAnnId(null)
+          setSelectionPill(null)
+          setDragOp({
+            annId: ann.id,
+            mode,
+            startX: pt.x,
+            startY: pt.y,
+            origShape: ann.shape,
+            moved: false,
+          })
+        }
+
+        React.useEffect(() => {
+          if (!dragOp || typeof window === 'undefined') return undefined
+          const onMove = e => {
+            const pt = getPaperPoint(e)
+            if (!pt) return
+            const dxNorm = pt.x - dragOp.startX
+            const dyPx = pt.y - dragOp.startY
+            if (!dragOp.moved && Math.hypot(dxNorm * paperWidth, dyPx) < 3) return
+            let nextShape = dragOp.origShape
+            const orig = dragOp.origShape
+            if (dragOp.mode === 'move') {
+              nextShape = translateShape(orig, dxNorm, dyPx)
+            } else if (dragOp.mode === 'arrow-start' && orig.kind === 'arrow') {
+              const p1 = orig.points?.[1] ?? [orig.x + (orig.w || 0.08), orig.y + (orig.h || 24)]
+              nextShape = {
+                ...orig,
+                x: Math.min(pt.x, p1[0]),
+                y: Math.min(pt.y, p1[1]),
+                w: Math.abs(p1[0] - pt.x),
+                h: Math.abs(p1[1] - pt.y),
+                points: [[pt.x, pt.y], p1],
+              }
+            } else if (dragOp.mode === 'arrow-end' && orig.kind === 'arrow') {
+              const p0 = orig.points?.[0] ?? [orig.x, orig.y]
+              nextShape = {
+                ...orig,
+                x: Math.min(p0[0], pt.x),
+                y: Math.min(p0[1], pt.y),
+                w: Math.abs(pt.x - p0[0]),
+                h: Math.abs(pt.y - p0[1]),
+                points: [p0, [pt.x, pt.y]],
+              }
+            } else if (dragOp.mode.startsWith('resize-')) {
+              const corner = dragOp.mode.slice(7)
+              let left = orig.x
+              let right = orig.x + (orig.w || 0.06)
+              let top = orig.y
+              let bottom = orig.y + (orig.h || 24)
+              if (corner.includes('w')) left = Math.min(right - 0.025, Math.max(0, pt.x))
+              if (corner.includes('e')) right = Math.max(left + 0.025, Math.min(1, pt.x))
+              if (corner.includes('n')) top = Math.min(bottom - 16, Math.max(4, pt.y))
+              if (corner.includes('s')) bottom = Math.max(top + 16, pt.y)
+              nextShape = { ...orig, x: left, y: top, w: right - left, h: bottom - top }
+            }
+            dragOp.moved = true
+            dragOp.latestShape = nextShape
+            setPreviewShapes(prev => ({ ...prev, [dragOp.annId]: nextShape }))
+          }
+          const onUp = () => {
+            const finalShape = dragOp.latestShape
+            const annId = dragOp.annId
+            setDragOp(null)
+            if (dragOp.moved && finalShape) {
+              const box = {
+                x: finalShape.x,
+                y: finalShape.y,
+                w: finalShape.w || 0.08,
+                h: finalShape.h || 24,
+              }
+              const anchor = extractSpatialAnchor(paperRef.current, box)
+              void store.operate({
+                action: 'update_annotation',
+                memorialId: memorial.id,
+                annotationId: annId,
+                shape: finalShape,
+                quote: anchor.quote,
+                targetLabel: anchor.targetLabel,
+              }).finally(() => {
+                setPreviewShapes(prev => {
+                  const next = { ...prev }
+                  delete next[annId]
+                  return next
+                })
+              })
+            }
+          }
+          window.addEventListener('pointermove', onMove)
+          window.addEventListener('pointerup', onUp)
+          return () => {
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+          }
+        }, [dragOp, paperWidth, memorial.id])
+
         const onCanvasPointerDown = e => {
           if (tool === 'read' || e.button !== 0) return
+          if (tool === 'eraser') {
+            erasingDragRef.current = true
+            return
+          }
           const pt = getPaperPoint(e)
           if (!pt) return
           e.preventDefault()
-          setActiveAnnId(null)
+          setEditingAnnId(null)
+          setSelectedAnnId(null)
           setSelectionPill(null)
           if (tool === 'pin') {
             const shape = { kind: 'pin', color: inkColor, x: pt.x, y: pt.y }
@@ -1356,14 +2084,15 @@ window.__ModuleLoader__.load({
               action: 'add_annotation',
               memorialId: memorial.id,
               observedVersion: viewedVersion,
-              targetId: activeTab,
+              targetId: 'brief',
               targetLabel: anchor.targetLabel,
               quote: anchor.quote,
               intent: 'fix',
               note: '',
               shape,
             }).then(res => {
-              if (res?.result?.annotation?.id) setActiveAnnId(res.result.annotation.id)
+              const nid = res?.result?.annotation?.id
+              if (nid) { setSelectedAnnId(nid); setEditingAnnId(nid) }
             }, err => showToast(err?.message || String(err)))
             return
           }
@@ -1406,6 +2135,7 @@ window.__ModuleLoader__.load({
         }
 
         const onCanvasPointerUp = () => {
+          erasingDragRef.current = false
           if (!drawing) return
           const d = drawing
           setDrawing(null)
@@ -1432,15 +2162,25 @@ window.__ModuleLoader__.load({
             action: 'add_annotation',
             memorialId: memorial.id,
             observedVersion: viewedVersion,
-            targetId: activeTab,
+            targetId: 'brief',
             targetLabel: anchor.targetLabel,
             quote: anchor.quote,
             intent: 'fix',
             note: '',
             shape,
           }).then(res => {
-            if (res?.result?.annotation?.id) setActiveAnnId(res.result.annotation.id)
+            const nid = res?.result?.annotation?.id
+            if (nid) { setSelectedAnnId(nid); setEditingAnnId(nid) }
           }, err => showToast(err?.message || String(err)))
+        }
+
+        const handlePaperClick = () => {
+          if (tocPopoverOpen) setTocPopoverOpen(false)
+          if (tool !== 'read' || dragOp) return
+          const sel = typeof window !== 'undefined' ? window.getSelection?.() : null
+          if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) return
+          if (editingAnnId) setEditingAnnId(null)
+          if (selectedAnnId) setSelectedAnnId(null)
         }
 
         const handleTextSelection = () => {
@@ -1459,13 +2199,16 @@ window.__ModuleLoader__.load({
           const range = sel.getRangeAt(0)
           const rect = range.getBoundingClientRect?.()
           const pRect = paper.getBoundingClientRect?.()
-          if (!rect || !pRect || pRect.width <= 0) { setSelectionPill(null); return }
+          if (!rect || !pRect || pRect.width <= 0 || (rect.width === 0 && rect.height === 0)) {
+            setSelectionPill(null)
+            return
+          }
           setSelectionPill({
             quote: quote.slice(0, 800),
-            x: Math.min(0.95, Math.max(0.02, (rect.left - pRect.left) / pRect.width)),
+            x: Math.min(0.95, Math.max(0.01, (rect.left - pRect.left) / pRect.width)),
             y: Math.max(4, rect.top - pRect.top),
-            w: Math.min(1, Math.max(0.05, rect.width / pRect.width)),
-            h: Math.max(18, rect.height),
+            w: Math.min(0.98, Math.max(0.04, rect.width / pRect.width)),
+            h: Math.max(20, rect.height),
           })
         }
 
@@ -1474,18 +2217,20 @@ window.__ModuleLoader__.load({
           const s = selectionPill
           setSelectionPill(null)
           setShowLayer(true)
+          if (typeof window !== 'undefined') window.getSelection?.()?.removeAllRanges?.()
           void store.operate({
             action: 'add_annotation',
             memorialId: memorial.id,
             observedVersion: viewedVersion,
-            targetId: activeTab,
+            targetId: 'brief',
             targetLabel: s.quote.slice(0, 44),
             quote: s.quote,
             intent: 'fix',
             note: '',
             shape: { kind: 'rect', color: inkColor, x: s.x, y: s.y, w: s.w, h: s.h },
           }).then(res => {
-            if (res?.result?.annotation?.id) setActiveAnnId(res.result.annotation.id)
+            const nid = res?.result?.annotation?.id
+            if (nid) { setSelectedAnnId(nid); setEditingAnnId(nid) }
           }, err => showToast(err?.message || String(err)))
         }
 
@@ -1505,7 +2250,8 @@ window.__ModuleLoader__.load({
               observedVersion: viewedVersion,
             })
             setReplyText('')
-            setActiveAnnId(null)
+            setEditingAnnId(null)
+            setSelectedAnnId(null)
             showToast(t('sentToast'), 'success', {
               label: t('viewInChat'),
               onClick: () => store.openSession(memorial.sessionId, 'chat'),
@@ -1526,22 +2272,106 @@ window.__ModuleLoader__.load({
         }
 
         const isGenerating = Boolean(generatingInfo && generatingInfo.startedAt > 0)
-        const docMarkdown = revision?.body || revision?.summary?.conclusion || ''
-        const activeAnn = allAnns.find(a => a.id === activeAnnId) ?? null
+        const isConvView = Boolean(showInboxLink)
+        const docMarkdown = React.useMemo(
+          () => stripLeadingH1(revision?.body || revision?.summary?.conclusion || '', memorial.title),
+          [revision?.body, revision?.summary?.conclusion, memorial.title],
+        )
+        const headings = React.useMemo(() => extractMarkdownHeadings(docMarkdown), [docMarkdown])
+        const hasToc = headings.length >= 2
+        const hasTocMargin = paperMaxWidth !== 'full' && shellWidth >= paperMaxWidth + 276
+        const tocDockedVisible = hasToc && hasTocMargin && tocOpen
+        const tocMiniVisible = hasToc && hasTocMargin && !tocOpen
+        const tocPopoverVisible = hasToc && !hasTocMargin && tocPopoverOpen
+        const tocRailWidth = hasTocMargin ? Math.min(208, Math.max(156, Math.floor((shellWidth - paperMaxWidth) / 2) - 24)) : 244
+
+        React.useEffect(() => {
+          setActiveHeadingIdx(0)
+          setTocPopoverOpen(false)
+        }, [memorial.id, viewedVersion])
+
+        React.useEffect(() => {
+          if (!hasToc || typeof window === 'undefined') {
+            headingElsRef.current = []
+            return undefined
+          }
+          const collect = () => {
+            const paper = paperRef.current
+            if (!paper) return []
+            const els = Array.from(paper.querySelectorAll('.mmp-md-seg h2, .mmp-md-seg h3'))
+            headingElsRef.current = els
+            return els
+          }
+          collect()
+          const scroller = findScrollContainer(scrollRef.current)
+          if (!scroller || typeof scroller.addEventListener !== 'function') return undefined
+          let raf = 0
+          const syncActive = () => {
+            raf = 0
+            if (typeof document !== 'undefined' && document.hidden) return
+            const els = headingElsRef.current.length ? headingElsRef.current : collect()
+            if (els.length === 0) return
+            const topRef = scroller.getBoundingClientRect ? scroller.getBoundingClientRect().top + 140 : 140
+            let next = 0
+            for (let i = 0; i < els.length; i += 1) {
+              const r = els[i].getBoundingClientRect?.()
+              if (r && r.top <= topRef) next = i
+              else break
+            }
+            setActiveHeadingIdx(prev => (prev === next ? prev : next))
+          }
+          const onScroll = () => {
+            if (!raf && typeof window.requestAnimationFrame === 'function') {
+              raf = window.requestAnimationFrame(syncActive)
+            }
+          }
+          scroller.addEventListener('scroll', onScroll, { passive: true })
+          return () => {
+            scroller.removeEventListener('scroll', onScroll)
+            if (raf && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(raf)
+          }
+        }, [hasToc, docMarkdown, memorial.id, viewedVersion])
+
+        const toggleToc = React.useCallback(() => {
+          if (hasTocMargin) {
+            setTocOpen(prev => {
+              const next = !prev
+              writeStored(STORAGE_TOC_OPEN, next ? '1' : '0')
+              return next
+            })
+          } else {
+            setTocPopoverOpen(prev => !prev)
+          }
+        }, [hasTocMargin])
+
+        const jumpToHeading = React.useCallback(idx => {
+          const paper = paperRef.current
+          if (!paper) return
+          const els = headingElsRef.current.length ? headingElsRef.current : Array.from(paper.querySelectorAll('.mmp-md-seg h2, .mmp-md-seg h3'))
+          headingElsRef.current = els
+          const el = els[idx]
+          if (!el) return
+          setActiveHeadingIdx(idx)
+          const scroller = findScrollContainer(scrollRef.current)
+          if (scroller && typeof scroller.scrollTo === 'function' && el.getBoundingClientRect && scroller.getBoundingClientRect) {
+            const top = scroller.scrollTop + (el.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - 108
+            scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+          } else if (typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
+          if (!hasTocMargin) setTocPopoverOpen(false)
+        }, [hasTocMargin])
+        const editingAnn = allAnns.find(a => a.id === editingAnnId) ?? null
+        const selectedAnn = canvasAnns.find(a => a.id === selectedAnnId) ?? null
+        const effectiveShapeOf = ann => previewShapes[ann.id] ?? ann.shape
         const isRunning = rt?.state === 'running' || rt?.state === 'needs_attention'
         const rtDot = rt?.state === 'running' ? 'running' : rt?.state === 'needs_attention' ? 'needs_attention' : 'idle'
-
-        const tabItems = attachments.length > 0
-          ? [
-              { id: 'mmp-tab-brief', panelId: 'mmp-doc-panel', value: 'brief', label: t('tabBrief') },
-              ...attachments.map(att => ({ id: `mmp-tab-${att.id}`, panelId: 'mmp-doc-panel', value: `att:${att.id}`, label: att.label })),
-            ]
-          : []
 
         const moreItems = [
           { id: 'copy', label: t('copyMd') },
           { id: 'attach', label: t('addFileBtn') },
           ...(memorial.sessionId ? [{ id: 'recollect', label: t('recollectItem') }] : []),
+          ...(attachments.length > 0 ? [{ type: 'separator', id: 'sep-att' }, ...attachments.map(att => ({ id: `att:${att.id}`, label: att.label }))] : []),
           { type: 'separator', id: 'sep-del' },
           { id: 'delete', label: t('deleteMemorial') },
         ]
@@ -1554,50 +2384,12 @@ window.__ModuleLoader__.load({
             setAttachModal(true)
           } else if (id === 'recollect' && memorial.sessionId) {
             void store.collect(memorial.sessionId).then(() => showToast(t('collectedToast'), 'success'), err => showToast(err?.message || String(err)))
+          } else if (id.startsWith('att:')) {
+            const hit = attachments.find(a => `att:${a.id}` === id)
+            if (hit) openAttachmentInSidebar(memorial, hit)
           } else if (id === 'delete') {
             setDeleteModal(true)
           }
-        }
-
-        const renderArtifactBody = () => {
-          if (!activeAtt) return null
-          if (activeAtt.kind === 'diff') {
-            return h('div', { className: 'mmp-att-diff' },
-              h('div', { className: 'mmp-row' },
-                h(IconFilesDiffOutlineRegular, { size: 16 }),
-                h('strong', null, activeAtt.label),
-                activeAtt.fileCount !== undefined ? h(Tag, { tone: 'quiet' }, tf(t, 'diffFilesCount', { n: activeAtt.fileCount })) : null),
-              h('p', { className: 'mmp-body-note' }, t('diffCardDesc')),
-              h('div', { className: 'mmp-row' },
-                h(Button, { size: 'sm', variant: 'primary', icon: h(IconRightUpOutlineRegular, { size: 14 }), onClick: () => openAttachmentInSidebar(memorial, activeAtt) }, t('openDiffInSidebar')),
-                h(Button, { size: 'sm', variant: 'ghost', onClick: () => void store.operate({ action: 'remove_attachment', memorialId: memorial.id, attachmentId: activeAtt.id }) }, t('removeAttachment'))))
-          }
-          const cacheKey = `${memorial.id}:${viewedVersion}:${activeAtt.id}`
-          const entry = artifactCache[cacheKey]
-          const art = entry?.data
-          return h('div', { className: 'mmp-col mmp-gap-md' },
-            h('div', { className: 'mmp-att-bar' },
-              h('div', { className: 'mmp-row mmp-min0' },
-                activeAtt.kind === 'plan' ? h(IconPlanOutlineRegular, { size: 15 }) : h(FileTypeIcon, { path: activeAtt.path || activeAtt.label, size: 15 }),
-                activeAtt.path ? h(PathLabel, { path: activeAtt.path }) : h('span', { className: 'mmp-ellip' }, activeAtt.label),
-                art?.truncated ? h(Tag, { tone: 'warning' }, t('artifactTruncated')) : null),
-              h('div', { className: 'mmp-row' },
-                activeAtt.path && memorial.sessionId ? h(Button, {
-                  size: 'sm', variant: 'outline', icon: h(IconRightUpOutlineRegular, { size: 13 }),
-                  onClick: () => openAttachmentInSidebar(memorial, activeAtt),
-                }, activeAtt.kind === 'canvas' ? t('openCanvasInSidebar') : t('openInSidebar')) : null,
-                h(Button, {
-                  size: 'sm', variant: 'ghost', 'aria-label': t('removeAttachment'),
-                  icon: h(IconTrashOutlineRegular, { size: 13 }),
-                  onClick: () => void store.operate({ action: 'remove_attachment', memorialId: memorial.id, attachmentId: activeAtt.id }),
-                }))),
-            entry?.loading ? h('p', { className: 'mmp-caption' }, t('artifactLoading')) : null,
-            entry?.error ? h('p', { className: 'mmp-err' }, entry.error) : null,
-            art?.kind === 'binary' ? h('p', { className: 'mmp-body-note' }, tf(t, 'artifactBinary', { size: `${Math.round((art.size ?? 0) / 1024)} KB` })) : null,
-            art?.kind === 'markdown' ? h(RichMarkdown, { text: art.content || '', t }) : null,
-            art && art.kind !== 'markdown' && art.kind !== 'binary'
-              ? h(CodeBlock, { code: art.content || '', lang: activeAtt.kind === 'canvas' ? 'tsx' : 'text', showHeader: false, copyLabel: t('copyCode'), copiedLabel: t('copiedCode') })
-              : null)
         }
 
         const tools = [
@@ -1607,9 +2399,100 @@ window.__ModuleLoader__.load({
           { id: 'ellipse', label: t('toolEllipse') },
           { id: 'arrow', label: t('toolArrow') },
           { id: 'pin', label: t('toolPin') },
+          { id: 'eraser', label: t('toolEraser') },
         ]
 
-        return h('div', { className: 'mmp-reader-shell' },
+        const renderSelectionBox = () => {
+          if (!selectedAnn || tool !== 'read') return null
+          const shp = effectiveShapeOf(selectedAnn)
+          if (!shp || shp.kind === 'pin') return null
+          const b = shapeBounds(shp, paperWidth)
+          const pad = 5
+          if (shp.kind === 'arrow' && Array.isArray(shp.points) && shp.points.length >= 2) {
+            const p0 = [shp.points[0][0] * paperWidth, shp.points[0][1]]
+            const p1 = [shp.points[1][0] * paperWidth, shp.points[1][1]]
+            return h('g', { key: `sel-${selectedAnn.id}`, className: 'mmp-sel-chrome' },
+              h('circle', {
+                cx: p0[0], cy: p0[1], r: 5.5,
+                className: 'mmp-handle',
+                onClick: e => e.stopPropagation(),
+                onPointerDown: e => startShapeDrag(e, selectedAnn, 'arrow-start'),
+              }),
+              h('circle', {
+                cx: p1[0], cy: p1[1], r: 5.5,
+                className: 'mmp-handle',
+                onClick: e => e.stopPropagation(),
+                onPointerDown: e => startShapeDrag(e, selectedAnn, 'arrow-end'),
+              }))
+          }
+          const resizable = shp.kind === 'rect' || shp.kind === 'ellipse'
+          const corners = resizable ? [
+            ['nw', b.x - pad, b.y - pad],
+            ['ne', b.x + b.w + pad, b.y - pad],
+            ['sw', b.x - pad, b.y + b.h + pad],
+            ['se', b.x + b.w + pad, b.y + b.h + pad],
+          ] : []
+          return h('g', { key: `sel-${selectedAnn.id}`, className: 'mmp-sel-chrome' },
+            h('rect', {
+              x: b.x - pad, y: b.y - pad, width: b.w + pad * 2, height: b.h + pad * 2,
+              rx: 6, fill: 'none', stroke: 'var(--dsw-alias-state-business-primary)',
+              strokeWidth: 1.25, strokeDasharray: '4 3', pointerEvents: 'none',
+            }),
+            corners.map(([dir, cx, cy]) => h('rect', {
+              key: dir,
+              x: cx - 4.5, y: cy - 4.5, width: 9, height: 9, rx: 2,
+              className: `mmp-handle mmp-handle-${dir}`,
+              onClick: e => e.stopPropagation(),
+              onPointerDown: e => startShapeDrag(e, selectedAnn, `resize-${dir}`),
+            })))
+        }
+
+        const widthPresetHit = WIDTH_PRESETS.find(p => p.value === paperMaxWidth)
+        const widthButtonLabel = widthPresetHit ? t(widthPresetHit.key) : `${paperMaxWidth}px`
+        const alignedContainerStyle = paperMaxWidth === 'full' ? undefined : { maxWidth: `${paperMaxWidth + 64}px`, marginInline: 'auto' }
+
+        const renderTraySheet = () => h('div', { className: `mmp-tray-sheet${isConvView ? ' is-top' : ''}`, style: alignedContainerStyle },
+          h('div', { className: 'mmp-tray-head' },
+            h('span', { className: 'mmp-field-lbl' }, tf(t, 'trayToggle', { n: draftAnns.length })),
+            draftAnns.length > 0 ? h(Button, {
+              size: 'sm', variant: 'ghost',
+              onClick: () => void store.operate({ action: 'clear_draft_annotations', memorialId: memorial.id }),
+            }, t('trayClear')) : null),
+          draftAnns.length === 0 ? h('p', { className: 'mmp-caption' }, t('trayEmpty')) : h('div', { className: 'mmp-tray-items' },
+            draftAnns.map(a => h('div', { key: a.id, className: 'mmp-tray-row' },
+              h(Checkbox, {
+                checked: a.enabled,
+                label: tf(t, 'trayEnableLabel', { id: a.shortId }),
+                onChange: () => void store.operate({ action: 'toggle_annotation', memorialId: memorial.id, annotationId: a.id }),
+              }),
+              h('button', {
+                type: 'button',
+                className: 'mmp-tray-jump',
+                onClick: () => {
+                  setShowLayer(true)
+                  setSelectedAnnId(a.id)
+                  setEditingAnnId(a.id)
+                  setFlashAnnId(a.id)
+                  setTimeout(() => setFlashAnnId(cur => (cur === a.id ? null : cur)), 1800)
+                  const scroller = findScrollContainer(scrollRef.current)
+                  if (a.shape?.y !== undefined) scroller?.scrollTo?.({ top: Math.max(0, a.shape.y - 160), behavior: 'smooth' })
+                },
+              },
+              h('span', { className: 'mmp-tray-tag' }, `${a.shortId} · ${intentLabel(t, a.intent)}`),
+              h('span', { className: 'mmp-ellip' }, a.note || a.quote || a.targetLabel)),
+              h(Button, {
+                size: 'sm', variant: 'ghost', 'aria-label': t('annDelete'),
+                icon: h(IconTrashOutlineRegular, { size: 12 }),
+                onClick: () => removeAnn(a.id),
+              })))),
+          sentAnns.length > 0 ? h(DisclosureRow, { title: tf(t, 'traySentTitle', { n: sentAnns.length }), expandOnRowClick: true },
+            h('div', { className: 'mmp-tray-items' },
+              sentAnns.map(a => h('div', { key: a.id, className: 'mmp-tray-row is-sent' },
+                h('span', { className: 'mmp-tray-tag' }, a.shortId),
+                h('span', { className: 'mmp-ellip' }, a.note || a.quote || a.targetLabel),
+                h(Button, { size: 'sm', variant: 'ghost', onClick: () => void store.operate({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }) }, t('annRequeue')))))) : null)
+
+        return h('div', { ref: shellRef, className: `mmp-reader-shell${toolbarDragging || resizingWidth ? ' is-dragging-ui' : ''}` },
           toast && Toast ? h(Toast, {
             key: toast.id,
             text: toast.text,
@@ -1618,143 +2501,296 @@ window.__ModuleLoader__.load({
             onDone: () => setToast(null),
           }) : null,
 
-          h('header', { className: 'mmp-doc-topbar' },
-            h('div', { className: 'mmp-row mmp-min0' },
-              onBack ? h(Button, { size: 'sm', variant: 'ghost', className: 'mmp-mobile-back', icon: h(IconChevronLeftOutlineRegular, { size: 15 }), onClick: onBack }, t('backToList')) : null,
-              showInboxLink ? h(Button, { size: 'sm', variant: 'ghost', icon: h(IconMemorial, { size: 14 }), onClick: () => store.openPanel(memorial.id) }, t('openInbox')) : null,
-              revisions.length > 1 ? h(Menu, {
-                open: versionMenuOpen,
-                onClose: () => setVersionMenuOpen(false),
-                portal: true,
-                dense: true,
-                selectedId: `v:${viewedVersion}`,
-                anchor: h(Button, { size: 'sm', variant: 'ghost', onClick: () => setVersionMenuOpen(v => !v) },
-                  tf(t, 'versionSwitchLabel', { v: viewedVersion }), h(IconChevronDownOutlineRegular, { size: 12 })),
-                items: revisions.toReversed().map(r => ({ id: `v:${r.version}`, label: `v${r.version} · ${formatRelTime(r.capturedAt, t)}` })),
-                onSelect: itemId => {
-                  setVersionMenuOpen(false)
-                  const nextV = Number.parseInt(itemId.replace(/^v:/, ''), 10)
-                  if (Number.isInteger(nextV)) setViewedVersionById(prev => ({ ...prev, [memorial.id]: nextV }))
-                },
-              }) : h('span', { className: 'mmp-ver-pill' }, `v${viewedVersion}`),
-              h(Tag, { tone: memorial.reviewStatus === 'done' ? 'success' : (memorial.reviewStatus === 'needs-decision' ? 'warning' : 'neutral') },
-                memorial.reviewStatus === 'done' ? t('statusDone') : (memorial.reviewStatus === 'needs-decision' ? t('statusNeedsDecision') : t('statusUnread'))),
-              h('span', { className: 'mmp-rt-pill' },
-                h(StateDot, { state: rtDot, size: rtDot === 'running' ? 9 : 6 }),
-                h('span', { className: 'mmp-hide-sm' }, rt?.state === 'running' ? t('rtRunning') : rt?.state === 'needs_attention' ? t('rtAttention') : t('rtIdle'))),
-              revision?.capturedAt ? h('span', { className: 'mmp-caption mmp-hide-sm' }, formatRelTime(revision.capturedAt, t)) : null),
+          h('div', { className: 'mmp-sticky-top' },
+            h('header', { className: 'mmp-doc-topbar' },
+              h('div', { className: 'mmp-row mmp-min0' },
+                onBack ? h(Button, { size: 'sm', variant: 'ghost', className: 'mmp-mobile-back', icon: h(IconChevronLeftOutlineRegular, { size: 15 }), onClick: onBack }, t('backToList')) : null,
+                onExpandSidebar ? wrapTip(t('sidebarExpand'), h(Button, {
+                  size: 'sm',
+                  variant: 'ghost',
+                  className: 'mmp-hide-sm',
+                  'aria-label': t('sidebarExpand'),
+                  icon: h(IconTool, { kind: 'sidebar', size: 14 }),
+                  onClick: onExpandSidebar,
+                }), 'bottom') : null,
+                showInboxLink ? h(Button, { size: 'sm', variant: 'ghost', icon: h(IconMemorial, { size: 14 }), onClick: () => store.openPanel(memorial.id) }, t('openInbox')) : null,
+                revisions.length > 1 ? h(Menu, {
+                  open: versionMenuOpen,
+                  onClose: () => setVersionMenuOpen(false),
+                  portal: true,
+                  dense: true,
+                  selectedId: `v:${viewedVersion}`,
+                  anchor: h(Button, { size: 'sm', variant: 'ghost', onClick: () => setVersionMenuOpen(v => !v) },
+                    tf(t, 'versionSwitchLabel', { v: viewedVersion }), h(IconChevronDownOutlineRegular, { size: 12 })),
+                  items: revisions.toReversed().map(r => ({ id: `v:${r.version}`, label: `v${r.version} · ${formatRelTime(r.capturedAt, t)}` })),
+                  onSelect: itemId => {
+                    setVersionMenuOpen(false)
+                    const nextV = Number.parseInt(itemId.replace(/^v:/, ''), 10)
+                    if (Number.isInteger(nextV)) setViewedVersionById(prev => ({ ...prev, [memorial.id]: nextV }))
+                  },
+                }) : h('span', { className: 'mmp-ver-pill' }, `v${viewedVersion}`),
+                h(Tag, { tone: memorial.reviewStatus === 'done' ? 'success' : (memorial.reviewStatus === 'needs-decision' ? 'warning' : 'neutral') },
+                  memorial.reviewStatus === 'done' ? t('statusDone') : (memorial.reviewStatus === 'needs-decision' ? t('statusNeedsDecision') : t('statusUnread'))),
+                h('span', { className: 'mmp-rt-pill' },
+                  h(StateDot, { state: rtDot, size: rtDot === 'running' ? 9 : 6 }),
+                  h('span', { className: 'mmp-hide-sm' }, rt?.state === 'running' ? t('rtRunning') : rt?.state === 'needs_attention' ? t('rtAttention') : t('rtIdle'))),
+                revision?.capturedAt ? h('span', { className: 'mmp-caption mmp-hide-sm' }, formatRelTime(revision.capturedAt, t)) : null),
 
-            h('div', { className: 'mmp-row' },
-              memorial.sessionId ? (isGenerating
-                ? h(Button, {
-                  size: 'sm', variant: 'outline',
-                  icon: h(IconCloseOutlineRegular, { size: 13 }),
-                  onClick: () => store.cancelGenerate(memorial.sessionId),
-                }, `${t('generating')} (${t('cancelGen')})`)
-                : h('div', { className: 'mmp-split-btn' },
-                  h(Button, {
-                    size: 'sm', variant: 'outline',
-                    icon: h(IconSparkleRegular, { size: 13 }),
-                    onClick: () => runGenerateBg({ sessionId: memorial.sessionId, memorialId: memorial.id }),
-                  }, t('updateBtn')),
-                  h(Menu, {
-                    open: genMenuOpen,
-                    onClose: () => setGenMenuOpen(false),
-                    portal: true,
-                    dense: true,
-                    anchor: h(Button, {
-                      size: 'sm', variant: 'outline', 'aria-label': t('genCustomItem'),
-                      icon: h(IconChevronDownOutlineRegular, { size: 12 }),
-                      onClick: () => setGenMenuOpen(v => !v),
-                    }),
-                    items: [{ id: 'custom', label: t('genCustomItem') }],
-                    onSelect: () => { setGenMenuOpen(false); setCustomGenModal(true) },
-                  }))) : null,
-              h(Button, {
-                size: 'sm', variant: 'ghost',
-                icon: h(IconCheckCircleOutlineRegular, { size: 14 }),
-                onClick: () => {
-                  const next = memorial.reviewStatus === 'done' ? 'unread' : 'done'
-                  void store.operate({ action: 'set_review_status', memorialId: memorial.id, reviewStatus: next })
-                    .then(() => showToast(next === 'done' ? t('approvedToast') : t('reopenedToast'), 'success'))
-                },
-              }, memorial.reviewStatus === 'done' ? t('reopenReview') : t('markReviewed')),
-              memorial.sessionId ? h(Button, {
-                size: 'sm', variant: 'ghost',
-                icon: h(IconRightUpOutlineRegular, { size: 13 }),
-                onClick: () => store.openSession(memorial.sessionId, 'chat'),
-              }, t('openChat')) : null,
-              h(Menu, {
-                open: moreMenuOpen,
-                onClose: () => setMoreMenuOpen(false),
-                portal: true,
-                dense: true,
-                anchor: h(Button, {
-                  size: 'sm', variant: 'ghost', 'aria-label': t('moreActions'),
-                  icon: h(IconEllipsisOutlineRegular, { size: 15 }),
-                  onClick: () => setMoreMenuOpen(v => !v),
+              h('div', { className: 'mmp-row' },
+                hasToc ? h(Button, {
+                  size: 'sm',
+                  variant: tocDockedVisible || tocPopoverVisible ? 'outline' : 'ghost',
+                  title: tocDockedVisible || tocPopoverVisible ? t('tocHide') : t('tocShow'),
+                  'aria-label': tocDockedVisible || tocPopoverVisible ? t('tocHide') : t('tocShow'),
+                  'aria-expanded': tocDockedVisible || tocPopoverVisible,
+                  icon: h(IconTool, { kind: 'toc', size: 13 }),
+                  onClick: toggleToc,
+                }, t('tocTitle')) : null,
+                h(Menu, {
+                  open: widthMenuOpen,
+                  onClose: () => setWidthMenuOpen(false),
+                  portal: true,
+                  dense: true,
+                  selectedId: widthPresetHit ? widthPresetHit.id : '',
+                  anchor: h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    className: 'mmp-hide-sm',
+                    title: t('widthMenuLabel'),
+                    'aria-label': t('widthMenuLabel'),
+                    icon: h(IconTool, { kind: 'width', size: 13 }),
+                    onClick: () => setWidthMenuOpen(v => !v),
+                  }, widthButtonLabel),
+                  items: WIDTH_PRESETS.map(p => ({ id: p.id, label: `${t(p.key)} · ${p.detail}` })),
+                  onSelect: itemId => {
+                    setWidthMenuOpen(false)
+                    const picked = WIDTH_PRESETS.find(p => p.id === itemId)
+                    if (picked) updatePaperMaxWidth(picked.value)
+                  },
                 }),
-                items: moreItems,
-                onSelect: onMoreSelect,
-              }))),
+                memorial.sessionId ? (isGenerating
+                  ? h(Button, {
+                    size: 'sm', variant: 'outline',
+                    icon: h(IconCloseOutlineRegular, { size: 13 }),
+                    onClick: () => store.cancelGenerate(memorial.sessionId),
+                  }, `${t('generating')} (${t('cancelGen')})`)
+                  : h('div', { className: 'mmp-split-btn' },
+                    h(Button, {
+                      size: 'sm', variant: 'outline',
+                      icon: h(IconSparkleRegular, { size: 13 }),
+                      onClick: () => runGenerateBg({ sessionId: memorial.sessionId, memorialId: memorial.id }),
+                    }, t('updateBtn')),
+                    h(Menu, {
+                      open: genMenuOpen,
+                      onClose: () => setGenMenuOpen(false),
+                      portal: true,
+                      dense: true,
+                      anchor: h(Button, {
+                        size: 'sm', variant: 'outline', 'aria-label': t('genCustomItem'),
+                        icon: h(IconChevronDownOutlineRegular, { size: 12 }),
+                        onClick: () => setGenMenuOpen(v => !v),
+                      }),
+                      items: [{ id: 'custom', label: t('genCustomItem') }],
+                      onSelect: () => { setGenMenuOpen(false); setCustomGenModal(true) },
+                    }))) : null,
+                h(Button, {
+                  size: 'sm', variant: 'ghost',
+                  icon: h(IconCheckCircleOutlineRegular, { size: 14 }),
+                  onClick: () => {
+                    const next = memorial.reviewStatus === 'done' ? 'unread' : 'done'
+                    void store.operate({ action: 'set_review_status', memorialId: memorial.id, reviewStatus: next })
+                      .then(() => showToast(next === 'done' ? t('approvedToast') : t('reopenedToast'), 'success'))
+                  },
+                }, memorial.reviewStatus === 'done' ? t('reopenReview') : t('markReviewed')),
+                memorial.sessionId && !showInboxLink ? h(Button, {
+                  size: 'sm', variant: 'ghost',
+                  icon: h(IconRightUpOutlineRegular, { size: 13 }),
+                  onClick: () => store.openSession(memorial.sessionId, 'chat'),
+                }, t('openChat')) : null,
+                h(Menu, {
+                  open: moreMenuOpen,
+                  onClose: () => setMoreMenuOpen(false),
+                  portal: true,
+                  dense: true,
+                  anchor: h(Button, {
+                    size: 'sm', variant: 'ghost', 'aria-label': t('moreActions'),
+                    icon: h(IconEllipsisOutlineRegular, { size: 15 }),
+                    onClick: () => setMoreMenuOpen(v => !v),
+                  }),
+                  items: moreItems,
+                  onSelect: onMoreSelect,
+                }))),
 
-          hasNewerVersion ? h('div', { className: 'mmp-update-strip', role: 'status' },
-            h('span', null, tf(t, 'newVersionBanner', { latest: memorial.currentVersion, viewed: viewedVersion })),
-            h(Button, { size: 'sm', variant: 'primary', onClick: () => setViewedVersionById(prev => ({ ...prev, [memorial.id]: memorial.currentVersion })) }, tf(t, 'switchToLatest', { latest: memorial.currentVersion }))) : null,
+            hasNewerVersion ? h('div', { className: 'mmp-update-strip', role: 'status' },
+              h('span', null, tf(t, 'newVersionBanner', { latest: memorial.currentVersion, viewed: viewedVersion })),
+              h(Button, { size: 'sm', variant: 'primary', onClick: () => setViewedVersionById(prev => ({ ...prev, [memorial.id]: memorial.currentVersion })) }, tf(t, 'switchToLatest', { latest: memorial.currentVersion }))) : null,
 
-          generatingInfo?.error ? h('div', { className: 'mmp-err-strip', role: 'alert' },
-            h('span', null, generatingInfo.error),
-            h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(memorial.sessionId) })) : null,
+            generatingInfo?.error ? h('div', { className: 'mmp-err-strip', role: 'alert' },
+              h('span', null, generatingInfo.error),
+              h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(memorial.sessionId) })) : null,
 
-          h('div', { className: 'mmp-tool-dock' },
-            h('div', { className: 'mmp-tool-pill', role: 'toolbar', 'aria-label': 'Annotation tools' },
-              tools.map(item => wrapTip(item.label, h(Button, {
-                key: item.id,
-                size: 'sm',
-                variant: tool === item.id ? 'primary' : 'ghost',
-                'aria-label': item.label,
-                'aria-pressed': tool === item.id,
-                icon: h(IconTool, { kind: item.id, size: 14 }),
-                onClick: () => { setTool(item.id); if (item.id !== 'read') setShowLayer(true) },
-              }), 'bottom')),
-              h('span', { className: 'mmp-tool-sep', 'aria-hidden': true }),
-              SHAPE_COLORS.map(c => wrapTip(t(c === 'amber' ? 'colorAmber' : c === 'blue' ? 'colorBlue' : 'colorVermilion'), h('button', {
-                key: c,
-                type: 'button',
-                className: `mmp-color-dot${inkColor === c ? ' is-active' : ''}`,
-                style: { '--ink': COLOR_CSS[c] },
-                'aria-label': c,
-                'aria-pressed': inkColor === c,
-                onClick: () => setInkColor(c),
-              }), 'bottom')),
-              h('span', { className: 'mmp-tool-sep', 'aria-hidden': true }),
-              wrapTip(t('toolUndo'), h(Button, {
-                size: 'sm', variant: 'ghost', disabled: draftAnns.length === 0, 'aria-label': t('toolUndo'),
-                icon: h(IconRefreshOutlineRegular, { size: 13 }),
-                onClick: undoLastDraft,
-              }), 'bottom'),
-              wrapTip(showLayer ? t('toolHideLayer') : t('toolShowLayer'), h(Button, {
-                size: 'sm', variant: 'ghost', 'aria-label': showLayer ? t('toolHideLayer') : t('toolShowLayer'),
-                icon: h(showLayer ? IconEyeOutlineRegular : IconEyeOffOutlineRegular, { size: 14 }),
-                onClick: () => setShowLayer(v => !v),
-              }), 'bottom'))),
-
-          h('div', { ref: scrollRef, className: 'mmp-doc-scroll' },
-            h('article', {
-              ref: paperRef,
-              className: `mmp-paper${tool !== 'read' ? ' is-drawing' : ''}`,
-              onMouseUp: handleTextSelection,
-              onKeyUp: handleTextSelection,
+            h('div', {
+              ref: dockRef,
+              className: `mmp-tool-dock${toolbarCollapsed && !toolbarPos ? ' is-corner' : ''}`,
             },
+            h('div', {
+              ref: pillRef,
+              className: `mmp-tool-pill${toolbarCollapsed ? ' is-collapsed' : ''}${toolbarDragging ? ' is-dragging' : ''}`,
+              role: 'toolbar',
+              'aria-label': 'Annotation tools',
+              style: toolbarPos ? { transform: `translate3d(${toolbarPos.x}px, ${toolbarPos.y}px, 0)` } : undefined,
+            },
+            wrapTip(t('toolDrag'), h('button', {
+              type: 'button',
+              className: 'mmp-tool-grip',
+              'aria-label': t('toolDrag'),
+              onPointerDown: startToolbarDrag,
+              onDoubleClick: resetToolbarPos,
+            }, h(IconTool, { kind: 'grip', size: 14 })), 'bottom'),
+            toolbarCollapsed
+              ? h(Button, {
+                size: 'sm',
+                variant: enabledDrafts.length > 0 ? 'outline' : 'ghost',
+                'aria-label': t('toolExpand'),
+                icon: h(IconTool, { kind: tool === 'read' ? 'freehand' : tool, size: 14 }),
+                onClick: toggleToolbarCollapse,
+              }, enabledDrafts.length > 0 ? tf(t, 'trayToggle', { n: enabledDrafts.length }) : t('toolAnnotate'), h(IconChevronDownOutlineRegular, { size: 12 }))
+              : h(React.Fragment, null,
+                tools.map(item => wrapTip(item.label, h(Button, {
+                  key: item.id,
+                  size: 'sm',
+                  variant: tool === item.id ? 'primary' : 'ghost',
+                  'aria-label': item.label,
+                  'aria-pressed': tool === item.id,
+                  icon: h(IconTool, { kind: item.id, size: 14 }),
+                  onClick: () => {
+                    setTool(item.id)
+                    setEditingAnnId(null)
+                    if (item.id !== 'read') { setShowLayer(true); setSelectedAnnId(null) }
+                  },
+                }), 'bottom')),
+                h('span', { className: 'mmp-tool-sep', 'aria-hidden': true }),
+                SHAPE_COLORS.map(c => wrapTip(t(c === 'amber' ? 'colorAmber' : c === 'blue' ? 'colorBlue' : 'colorVermilion'), h('button', {
+                  key: c,
+                  type: 'button',
+                  className: `mmp-color-dot${inkColor === c ? ' is-active' : ''}`,
+                  style: { '--ink': COLOR_CSS[c] },
+                  'aria-label': c,
+                  'aria-pressed': inkColor === c,
+                  onClick: () => setInkColor(c),
+                }), 'bottom')),
+                h('span', { className: 'mmp-tool-sep', 'aria-hidden': true }),
+                selectedAnn ? wrapTip(t('toolDeleteSel'), h(Button, {
+                  size: 'sm', variant: 'ghost', 'aria-label': t('toolDeleteSel'),
+                  icon: h(IconTrashOutlineRegular, { size: 13 }),
+                  onClick: () => removeAnn(selectedAnn.id),
+                }), 'bottom') : null,
+                wrapTip(t('toolUndo'), h(Button, {
+                  size: 'sm', variant: 'ghost', disabled: draftAnns.length === 0, 'aria-label': t('toolUndo'),
+                  icon: h(IconRefreshOutlineRegular, { size: 13 }),
+                  onClick: undoLastDraft,
+                }), 'bottom'),
+                wrapTip(showLayer ? t('toolHideLayer') : t('toolShowLayer'), h(Button, {
+                  size: 'sm', variant: 'ghost', 'aria-label': showLayer ? t('toolHideLayer') : t('toolShowLayer'),
+                  icon: h(showLayer ? IconEyeOutlineRegular : IconEyeOffOutlineRegular, { size: 14 }),
+                  onClick: () => setShowLayer(v => !v),
+                }), 'bottom'),
+                isConvView ? h(React.Fragment, null,
+                  h('span', { className: 'mmp-tool-sep', 'aria-hidden': true }),
+                  h(Button, {
+                    size: 'sm',
+                    variant: enabledDrafts.length > 0 || trayOpen ? 'outline' : 'ghost',
+                    onClick: () => setTrayOpen(v => !v),
+                  }, tf(t, 'trayToggle', { n: enabledDrafts.length })),
+                  enabledDrafts.length > 0 && memorial.sessionId ? h(React.Fragment, null,
+                    h(Button, {
+                      size: 'sm', variant: 'ghost', disabled: sending,
+                      icon: h(IconQuestionOutlineRegular, { size: 13 }),
+                      onClick: () => void handleQuickDispatch('ask-only'),
+                    }, t('sendAsk')),
+                    h(Button, {
+                      size: 'sm', variant: 'primary', disabled: sending,
+                      icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
+                      onClick: () => void handleQuickDispatch('revise'),
+                    }, sending ? t('sending') : t('sendRevise'))) : null) : null,
+                h('span', { className: 'mmp-tool-sep', 'aria-hidden': true }),
+                wrapTip(t('toolCollapse'), h(Button, {
+                  size: 'sm',
+                  variant: 'ghost',
+                  'aria-label': t('toolCollapse'),
+                  icon: h(IconTool, { kind: 'collapse', size: 14 }),
+                  onClick: toggleToolbarCollapse,
+                }), 'bottom')))),
+            isConvView && trayOpen ? renderTraySheet() : null,
+            hasToc ? h('div', { className: `mmp-toc-anchor${tocPopoverVisible ? ' is-pop' : ''}` },
+              tocDockedVisible || tocPopoverVisible ? h('nav', {
+                className: `mmp-toc-card${tocPopoverVisible ? ' is-popover' : ' is-docked'}`,
+                'aria-label': t('tocTitle'),
+                style: tocDockedVisible ? { width: `${tocRailWidth}px` } : undefined,
+                onClick: e => e.stopPropagation(),
+              },
+              h('div', { className: 'mmp-toc-head' },
+                h('span', { className: 'mmp-toc-lbl' }, t('tocTitle')),
+                h(Button, {
+                  size: 'sm',
+                  variant: 'ghost',
+                  'aria-label': t('tocHide'),
+                  icon: h(IconChevronLeftOutlineRegular, { size: 13 }),
+                  onClick: toggleToc,
+                })),
+              h('ol', { className: 'mmp-toc-list' },
+                headings.map(item => h('li', { key: item.id, className: `mmp-toc-item is-l${item.level}` },
+                  h('button', {
+                    type: 'button',
+                    className: `mmp-toc-btn${activeHeadingIdx === item.index ? ' is-active' : ''}`,
+                    title: item.text,
+                    onClick: () => jumpToHeading(item.index),
+                  }, h('span', { className: 'mmp-ellip' }, item.text)))))) : null,
+              tocMiniVisible ? wrapTip(t('tocShow'), h('button', {
+                type: 'button',
+                className: 'mmp-toc-mini',
+                'aria-label': t('tocShow'),
+                onClick: toggleToc,
+              }, headings.slice(0, 14).map(item => h('span', {
+                key: item.id,
+                className: `mmp-toc-tick is-l${item.level}${activeHeadingIdx === item.index ? ' is-active' : ''}`,
+              }))), 'right') : null) : null),
+
+          h('div', {
+            ref: scrollRef,
+            className: `mmp-doc-scroll${isConvView ? ' is-conv' : ''}${!toolbarCollapsed && !toolbarPos ? ' has-float-bar' : ''}`,
+          },
+          h('article', {
+            ref: paperRef,
+            className: `mmp-paper${tool !== 'read' ? ' is-drawing' : ''}${tool === 'eraser' ? ' is-erasing' : ''}${resizingWidth ? ' is-resizing' : ''}`,
+            style: { maxWidth: paperMaxWidth === 'full' ? 'none' : `${paperMaxWidth}px` },
+            onClick: handlePaperClick,
+            onMouseUp: handleTextSelection,
+            onKeyUp: handleTextSelection,
+          },
+          h('div', {
+            className: 'mmp-width-rail is-left',
+            title: t('widthDragHint'),
+            'aria-hidden': true,
+            onClick: e => e.stopPropagation(),
+            onPointerDown: e => startWidthResize(e, 'left'),
+            onDoubleClick: () => updatePaperMaxWidth(WIDTH_DEFAULT),
+          }),
+          h('div', {
+            className: 'mmp-width-rail is-right',
+            title: t('widthDragHint'),
+            'aria-hidden': true,
+            onClick: e => e.stopPropagation(),
+            onPointerDown: e => startWidthResize(e, 'right'),
+            onDoubleClick: () => updatePaperMaxWidth(WIDTH_DEFAULT),
+          }),
             h('div', { className: 'mmp-paper-head' },
-              h('h1', { className: 'mmp-doc-title' }, memorial.title),
-              tabItems.length > 0 ? h('div', { className: 'mmp-att-tabs' },
-                h(SegmentedTabs, { size: 'sm', label: t('tabsLabel'), value: activeTab, items: tabItems, onChange: setActiveTab })) : null),
+              h('h1', { className: 'mmp-doc-title' }, memorial.title)),
 
             h('div', { id: 'mmp-doc-panel', className: 'mmp-doc-body' },
-              activeAtt ? renderArtifactBody() : h(RichMarkdown, { text: docMarkdown, t }),
+              h(RichMarkdown, { text: docMarkdown, t }),
 
-              !activeAtt && decisionSections.length > 0 ? h('div', { className: 'mmp-decisions' },
+              decisionSections.length > 0 ? h('div', { className: 'mmp-decisions' },
                 decisionSections.map(sec => {
                   const picked = Array.isArray(memorial.pickedOptions?.[sec.id]) ? memorial.pickedOptions[sec.id] : []
                   return h('div', { key: sec.id, className: 'mmp-dec-block' },
@@ -1781,7 +2817,8 @@ window.__ModuleLoader__.load({
 
             selectionPill && tool === 'read' ? h('div', {
               className: 'mmp-sel-pop',
-              style: { left: `${Math.max(8, Math.min(paperWidth - 140, selectionPill.x * paperWidth))}px`, top: `${Math.max(4, selectionPill.y - 36)}px` },
+              style: { left: `${Math.max(8, Math.min(paperWidth - 140, selectionPill.x * paperWidth))}px`, top: `${Math.max(4, selectionPill.y - 38)}px` },
+              onPointerDown: e => e.stopPropagation(),
             },
             h(Button, {
               size: 'sm', variant: 'primary',
@@ -1791,7 +2828,7 @@ window.__ModuleLoader__.load({
             }, t('annotateSelection'))) : null,
 
             showLayer ? h('div', {
-              className: `mmp-overlay${tool !== 'read' ? ' is-active' : ''}`,
+              className: `mmp-overlay${tool !== 'read' ? ' is-active' : ''}${tool === 'eraser' ? ' is-erasing' : ''}`,
               onPointerDown: onCanvasPointerDown,
               onPointerMove: onCanvasPointerMove,
               onPointerUp: onCanvasPointerUp,
@@ -1803,86 +2840,78 @@ window.__ModuleLoader__.load({
                   id: `${markerPrefix}-arr-${c}`,
                   viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse',
                 }, h('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: COLOR_CSS[c] })))),
-              canvasAnns.map(a => renderShapeSvg(
-                a.shape,
-                paperWidth,
-                a.id,
-                `${markerPrefix}-arr-${a.shape.color || 'vermilion'}`,
-                activeAnnId === a.id,
-                flashAnnId === a.id,
-              )),
+              canvasAnns.map(a => {
+                const shp = effectiveShapeOf(a)
+                return renderShapeSvg(
+                  shp,
+                  paperWidth,
+                  a.id,
+                  `${markerPrefix}-arr-${shp?.color || 'vermilion'}`,
+                  {
+                    selected: selectedAnnId === a.id || editingAnnId === a.id,
+                    hovered: hoveredAnnId === a.id,
+                    highlighted: flashAnnId === a.id,
+                    interactive: tool === 'read' || tool === 'eraser',
+                    erasing: tool === 'eraser',
+                    onPointerDown: e => startShapeDrag(e, a, 'move'),
+                    onDoubleClick: e => {
+                      e.stopPropagation()
+                      if (tool === 'eraser') return
+                      setSelectedAnnId(a.id)
+                      setEditingAnnId(a.id)
+                    },
+                    onEnter: () => {
+                      setHoveredAnnId(a.id)
+                      if (tool === 'eraser' && erasingDragRef.current) removeAnn(a.id)
+                    },
+                    onLeave: () => setHoveredAnnId(cur => (cur === a.id ? null : cur)),
+                  },
+                )
+              }),
+              renderSelectionBox(),
               drawing ? renderShapeSvg(
                 drawing,
                 paperWidth,
                 'live-drawing',
                 `${markerPrefix}-arr-${drawing.color || 'vermilion'}`,
-                true,
-                false,
+                { selected: true },
               ) : null),
             canvasAnns.map(a => {
-              const pos = shapeAnchorPos(a.shape, paperWidth)
-              const color = COLOR_CSS[a.shape.color] || COLOR_CSS.vermilion
+              const shp = effectiveShapeOf(a)
+              const pos = shapeAnchorPos(shp, paperWidth)
+              const color = COLOR_CSS[shp?.color] || COLOR_CSS.vermilion
               return h('button', {
                 key: `pin-${a.id}`,
                 type: 'button',
-                className: `mmp-pin-badge${activeAnnId === a.id ? ' is-open' : ''}${flashAnnId === a.id ? ' is-flash' : ''}${a.state !== 'draft' ? ' is-sent' : ''}`,
+                className: `mmp-pin-badge${editingAnnId === a.id || selectedAnnId === a.id ? ' is-open' : ''}${flashAnnId === a.id ? ' is-flash' : ''}${a.state !== 'draft' ? ' is-sent' : ''}`,
                 style: { left: `${Math.max(4, Math.min(paperWidth - 30, pos.x - 10))}px`, top: `${Math.max(4, pos.y - 12)}px`, '--ink': color },
                 title: a.note || a.quote || a.shortId,
-                onPointerDown: e => e.stopPropagation(),
-                onClick: () => setActiveAnnId(cur => (cur === a.id ? null : a.id)),
+                onPointerDown: e => {
+                  e.stopPropagation()
+                  if (tool === 'eraser') { removeAnn(a.id); return }
+                  if (shp?.kind === 'pin' && tool === 'read') startShapeDrag(e, a, 'move')
+                },
+                onClick: e => {
+                  e.stopPropagation()
+                  if (tool === 'eraser') return
+                  setSelectedAnnId(a.id)
+                  setEditingAnnId(cur => (cur === a.id ? null : a.id))
+                },
               }, a.shortId)
             }),
-            activeAnn && activeAnn.shape ? h(InlineNotePopover, {
-              item: activeAnn,
-              pos: shapeAnchorPos(activeAnn.shape, paperWidth),
+            editingAnn && editingAnn.shape ? h(InlineNotePopover, {
+              item: editingAnn,
+              bounds: shapeBounds(effectiveShapeOf(editingAnn), paperWidth),
               paperWidth,
               onUpdate: (annId, patch) => store.operate({ action: 'update_annotation', memorialId: memorial.id, annotationId: annId, ...patch }),
-              onDelete: annId => store.operate({ action: 'remove_annotation', memorialId: memorial.id, annotationId: annId }),
-              onClose: () => setActiveAnnId(null),
+              onDelete: removeAnn,
+              onClose: () => setEditingAnnId(null),
               t,
             }) : null) : null)),
 
-          h('footer', { className: 'mmp-reply-dock' },
-            trayOpen ? h('div', { className: 'mmp-tray-sheet' },
-              h('div', { className: 'mmp-tray-head' },
-                h('span', { className: 'mmp-field-lbl' }, tf(t, 'trayToggle', { n: draftAnns.length })),
-                draftAnns.length > 0 ? h(Button, {
-                  size: 'sm', variant: 'ghost',
-                  onClick: () => void store.operate({ action: 'clear_draft_annotations', memorialId: memorial.id }),
-                }, t('trayClear')) : null),
-              draftAnns.length === 0 ? h('p', { className: 'mmp-caption' }, t('trayEmpty')) : h('div', { className: 'mmp-tray-items' },
-                draftAnns.map(a => h('div', { key: a.id, className: 'mmp-tray-row' },
-                  h(Checkbox, {
-                    checked: a.enabled,
-                    label: tf(t, 'trayEnableLabel', { id: a.shortId }),
-                    onChange: () => void store.operate({ action: 'toggle_annotation', memorialId: memorial.id, annotationId: a.id }),
-                  }),
-                  h('button', {
-                    type: 'button',
-                    className: 'mmp-tray-jump',
-                    onClick: () => {
-                      setShowLayer(true)
-                      setActiveAnnId(a.id)
-                      setFlashAnnId(a.id)
-                      setTimeout(() => setFlashAnnId(cur => (cur === a.id ? null : cur)), 1800)
-                      if (a.shape?.y !== undefined) scrollRef.current?.scrollTo?.({ top: Math.max(0, a.shape.y - 120), behavior: 'smooth' })
-                    },
-                  },
-                  h('span', { className: 'mmp-tray-tag' }, `${a.shortId} · ${intentLabel(t, a.intent)}`),
-                  h('span', { className: 'mmp-ellip' }, a.note || a.quote || a.targetLabel)),
-                  h(Button, {
-                    size: 'sm', variant: 'ghost', 'aria-label': t('annDelete'),
-                    icon: h(IconTrashOutlineRegular, { size: 12 }),
-                    onClick: () => void store.operate({ action: 'remove_annotation', memorialId: memorial.id, annotationId: a.id }),
-                  })))),
-              sentAnns.length > 0 ? h(DisclosureRow, { title: tf(t, 'traySentTitle', { n: sentAnns.length }), expandOnRowClick: true },
-                h('div', { className: 'mmp-tray-items' },
-                  sentAnns.map(a => h('div', { key: a.id, className: 'mmp-tray-row is-sent' },
-                    h('span', { className: 'mmp-tray-tag' }, a.shortId),
-                    h('span', { className: 'mmp-ellip' }, a.note || a.quote || a.targetLabel),
-                    h(Button, { size: 'sm', variant: 'ghost', onClick: () => void store.operate({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: a.id }) }, t('annRequeue')))))) : null) : null,
-
-            h('div', { className: 'mmp-reply-bar' },
+          !isConvView ? h('footer', { className: 'mmp-reply-dock' },
+            trayOpen ? renderTraySheet() : null,
+            h('div', { className: 'mmp-reply-bar', style: alignedContainerStyle },
               h(Button, {
                 size: 'sm',
                 variant: enabledDrafts.length > 0 ? 'outline' : 'ghost',
@@ -1911,7 +2940,7 @@ window.__ModuleLoader__.load({
                   size: 'sm', variant: 'primary', disabled: sending || !memorial.sessionId,
                   icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
                   onClick: () => void handleQuickDispatch('revise'),
-                }, sending ? t('sending') : t('sendRevise'))))),
+                }, sending ? t('sending') : t('sendRevise'))))) : null,
 
           toast?.action ? h('div', { className: 'mmp-toast-jump' },
             h(Button, { size: 'sm', variant: 'outline', icon: h(IconRightUpOutlineRegular, { size: 12 }), onClick: () => { toast.action.onClick(); setToast(null) } }, toast.action.label)) : null,
@@ -1933,18 +2962,25 @@ window.__ModuleLoader__.load({
             t,
           }) : null,
 
-          deleteModal ? h(Modal, {
-            open: true,
+          deleteModal ? h(DeleteMemorialModal, {
+            memorial,
             onClose: () => setDeleteModal(false),
-            title: t('deleteConfirmTitle'),
-            tone: 'warning',
-            closeLabel: t('cancel'),
-            className: 'mmp-modal',
-            contentClassName: 'mmp-modal-body',
-            footer: h(React.Fragment, null,
-              h(Button, { size: 'sm', variant: 'ghost', onClick: () => setDeleteModal(false) }, t('cancel')),
-              h(Button, { size: 'sm', variant: 'primary', onClick: () => { void store.operate({ action: 'delete_memorial', memorialId: memorial.id }); setDeleteModal(false) } }, t('deleteBtn'))),
-          }, h('p', { className: 'mmp-body-note' }, t('deleteConfirmBody'))) : null)
+            onConfirm: async deleteFilePaths => {
+              try {
+                const res = await store.operate({
+                  action: 'delete_memorial',
+                  memorialId: memorial.id,
+                  ...(deleteFilePaths.length > 0 ? { deleteFilePaths } : {}),
+                })
+                setDeleteModal(false)
+                const failedCount = res?.result?.fileCleanup?.failed?.length ?? 0
+                if (failedCount > 0) showToast(tf(t, 'deletePartialFail', { n: failedCount }))
+              } catch (err) {
+                showToast(err?.message || String(err))
+              }
+            },
+            t,
+          }) : null)
       }
 
       function InboxPage() {
@@ -1962,10 +2998,48 @@ window.__ModuleLoader__.load({
         const [filter, setFilter] = React.useState('all')
         const [query, setQuery] = React.useState('')
         const [mobileView, setMobileView] = React.useState('list')
+        const [sidebarCollapsed, setSidebarCollapsed] = React.useState(() => readStoredBool(STORAGE_SIDEBAR_COLLAPSED, false))
+        const [sidebarWidth, setSidebarWidth] = React.useState(readStoredSidebarWidth)
+        const [resizingSide, setResizingSide] = React.useState(false)
 
         React.useEffect(() => {
           if (!store.getSnapshot().loaded) void store.refresh()
         }, [])
+
+        const toggleSidebar = React.useCallback(() => {
+          setSidebarCollapsed(prev => {
+            const next = !prev
+            writeStored(STORAGE_SIDEBAR_COLLAPSED, next ? '1' : '0')
+            return next
+          })
+        }, [])
+
+        const startSidebarResize = e => {
+          if (e.button !== 0 || typeof window === 'undefined') return
+          e.preventDefault()
+          e.stopPropagation()
+          const startX = e.clientX
+          const startW = sidebarWidth
+          let latest = startW
+          setResizingSide(true)
+          const onMove = ev => {
+            latest = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(startW + (ev.clientX - startX))))
+            setSidebarWidth(latest)
+          }
+          const onUp = () => {
+            setResizingSide(false)
+            window.removeEventListener('pointermove', onMove)
+            window.removeEventListener('pointerup', onUp)
+            writeStored(STORAGE_SIDEBAR_WIDTH, latest)
+          }
+          window.addEventListener('pointermove', onMove)
+          window.addEventListener('pointerup', onUp)
+        }
+
+        const resetSidebarWidth = () => {
+          setSidebarWidth(SIDEBAR_DEFAULT)
+          writeStored(STORAGE_SIDEBAR_WIDTH, SIDEBAR_DEFAULT)
+        }
 
         const filtered = React.useMemo(() => {
           const q = query.trim().toLowerCase()
@@ -1996,24 +3070,38 @@ window.__ModuleLoader__.load({
         }
 
         return h('section', {
-          className: `mmp-inbox${mobileView === 'detail' && active ? ' is-detail' : ''}`,
+          className: `mmp-inbox${mobileView === 'detail' && active ? ' is-detail' : ''}${sidebarCollapsed ? ' is-collapsed' : ''}${resizingSide ? ' is-resizing-side' : ''}`,
+          style: sidebarCollapsed ? undefined : { '--mmp-side-w': `${sidebarWidth}px` },
           'aria-label': t('inboxTitle'),
         },
         h('aside', { className: 'mmp-sidebar' },
           h('div', { className: 'mmp-side-head' },
-            h('div', { className: 'mmp-row' },
+            h('div', { className: 'mmp-row mmp-min0' },
               h(IconMemorial, { size: 16 }),
-              h('h2', { className: 'mmp-side-title' }, t('inboxTitle'))),
-            wrapTip(t('refresh'), h(Button, {
-              size: 'sm', variant: 'ghost', disabled: snap.loading, 'aria-label': t('refresh'),
-              icon: h(IconRefreshOutlineRegular, { size: 14 }),
-              onClick: () => void store.refresh({ force: true }),
-            }))),
+              h('h2', { className: 'mmp-side-title' }, t('inboxTitle')),
+              snap.memorials.length > 0 ? h('span', { className: 'mmp-side-count' }, String(snap.memorials.length)) : null),
+            h('div', { className: 'mmp-row' },
+              wrapTip(t('refresh'), h(Button, {
+                size: 'sm', variant: 'ghost', disabled: snap.loading, 'aria-label': t('refresh'),
+                icon: h(IconRefreshOutlineRegular, { size: 14 }),
+                onClick: () => void store.refresh({ force: true }),
+              }), 'bottom'),
+              wrapTip(t('sidebarCollapse'), h(Button, {
+                size: 'sm', variant: 'ghost', className: 'mmp-hide-sm', 'aria-label': t('sidebarCollapse'),
+                icon: h(IconTool, { kind: 'sidebar', size: 14 }),
+                onClick: toggleSidebar,
+              }), 'bottom'))),
           h('div', { className: 'mmp-side-controls' },
             h(SegmentedTabs, { size: 'sm', label: t('filterLabel'), value: filter, items: filterItems, onChange: setFilter }),
             h('div', { className: 'mmp-search-wrap' },
               h(IconSearchOutlineRegular, { size: 14, className: 'mmp-search-ico' }),
-              h(Input, { className: 'mmp-search-in', value: query, placeholder: t('searchPh'), 'aria-label': t('searchPh'), onChange: e => setQuery(e.target.value), onKeyDown: onSearchKeyDown }))),
+              h(Input, { className: 'mmp-search-in', value: query, placeholder: t('searchPh'), 'aria-label': t('searchPh'), onChange: e => setQuery(e.target.value), onKeyDown: onSearchKeyDown }),
+              query ? h('button', {
+                type: 'button',
+                className: 'mmp-search-clr',
+                'aria-label': t('clearSearch'),
+                onClick: () => setQuery(''),
+              }, h(IconCloseOutlineRegular, { size: 12 })) : null)),
           snap.error ? h('p', { className: 'mmp-err mmp-pad-x', role: 'alert' }, snap.error) : null,
           h('div', { id: 'mmp-inbox-list', className: 'mmp-list' },
             filtered.length === 0
@@ -2023,25 +3111,37 @@ window.__ModuleLoader__.load({
                 const draftCount = (item.annotations ?? []).filter(a => a.state === 'draft' && a.enabled).length
                 const isSelected = active?.id === item.id
                 const rtInfo = snap.runtime[item.sessionId]
-                const dot = rtInfo?.state === 'running' ? 'running' : rtInfo?.state === 'needs_attention' ? 'needs_attention' : 'idle'
+                const activeRt = rtInfo?.state === 'running' || rtInfo?.state === 'needs_attention'
+                const statusTone = item.reviewStatus === 'needs-decision' ? 'decision' : (item.reviewStatus === 'unread' ? 'unread' : 'done')
                 return h('button', {
                   key: item.id,
                   type: 'button',
-                  className: `mmp-list-item${isSelected ? ' is-active' : ''}`,
+                  className: `mmp-list-item${isSelected ? ' is-active' : ''}${statusTone !== 'done' ? ' is-unread' : ''}`,
                   'aria-current': isSelected ? 'true' : undefined,
                   onClick: () => { store.selectMemorial(item.id); setMobileView('detail') },
                 },
-                h('div', { className: 'mmp-list-top' },
-                  h('span', { className: 'mmp-list-title mmp-ellip' }, item.title),
-                  h('span', { className: 'mmp-caption' }, formatRelTime(item.updatedAt, t))),
+                h('div', { className: 'mmp-list-head' },
+                  statusTone !== 'done' ? h('span', { className: `mmp-status-dot is-${statusTone}`, 'aria-hidden': true }) : null,
+                  h('span', { className: 'mmp-list-title', title: item.title }, item.title)),
                 latest?.summary?.conclusion ? h('p', { className: 'mmp-list-excerpt' }, latest.summary.conclusion) : null,
                 h('div', { className: 'mmp-list-foot' },
-                  h('span', { className: 'mmp-caption' }, `v${item.currentVersion}`),
-                  item.reviewStatus !== 'done' ? h('span', { className: `mmp-dot-lbl${item.reviewStatus === 'needs-decision' ? ' is-warn' : ''}` },
-                    item.reviewStatus === 'needs-decision' ? t('statusNeedsDecision') : t('statusUnread')) : null,
-                  draftCount > 0 ? h('span', { className: 'mmp-dot-lbl is-ink' }, tf(t, 'trayToggle', { n: draftCount })) : null,
-                  h(StateDot, { state: dot, size: dot === 'running' ? 8 : 5 })))
-              }))),
+                  h('div', { className: 'mmp-list-meta' },
+                    h('span', { className: `mmp-status-chip is-${statusTone}` },
+                      statusTone === 'decision' ? t('statusNeedsDecision') : (statusTone === 'unread' ? t('statusUnread') : t('statusDone'))),
+                    h('span', { className: 'mmp-ver-chip' }, `v${item.currentVersion}`),
+                    draftCount > 0 ? h('span', { className: 'mmp-dot-lbl is-ink' }, tf(t, 'trayToggle', { n: draftCount })) : null,
+                    activeRt ? h('span', { className: 'mmp-rt-mini' },
+                      h(StateDot, { state: rtInfo.state, size: 7 }),
+                      rtInfo.state === 'running' ? t('rtRunning') : t('rtAttention')) : null),
+                  h('span', { className: 'mmp-list-time' }, formatRelTime(item.updatedAt, t))))
+              })),
+          h('div', {
+            className: 'mmp-side-resizer',
+            title: t('sidebarResizeHint'),
+            'aria-hidden': true,
+            onPointerDown: startSidebarResize,
+            onDoubleClick: resetSidebarWidth,
+          })),
 
         h('main', { className: 'mmp-detail' },
           active
@@ -2050,11 +3150,13 @@ window.__ModuleLoader__.load({
               rt: snap.runtime[active.sessionId],
               onBack: () => setMobileView('list'),
               showInboxLink: false,
+              onExpandSidebar: sidebarCollapsed ? toggleSidebar : null,
               focusTarget: snap.focusTarget,
               generatingInfo: snap.generating[active.sessionId] ?? null,
               t,
             })
             : h('div', { className: 'mmp-empty-state' },
+              sidebarCollapsed ? h(Button, { size: 'sm', variant: 'outline', icon: h(IconTool, { kind: 'sidebar', size: 14 }), onClick: toggleSidebar }, t('sidebarExpand')) : null,
               h(IconMemorial, { size: 28, className: 'mmp-empty-ico' }),
               h('h3', { className: 'mmp-empty-title' }, t('emptyInboxTitle')),
               h('p', { className: 'mmp-empty-desc' }, t('emptyInboxDesc')))))
@@ -2226,14 +3328,15 @@ window.__ModuleLoader__.load({
             h(Button, { size: 'sm', variant: 'ghost', disabled: loading || saving, icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: () => void load() }, t('refresh'))),
           loading ? h('p', { className: 'mmp-caption' }, t('settingsLoading')) : h('div', { className: 'mmp-col mmp-gap-md' },
             failures.length > 0 ? h('p', { className: 'mmp-caption' }, t('settingsPartial')) : null,
-            h('div', { className: 'mmp-set-card' },
+            h('div', { className: 'mmp-set-card mmp-col mmp-gap-xs' },
               h('div', { className: 'mmp-set-grid' },
                 h('div', { className: 'mmp-col mmp-gap-xs' },
                   h('span', { className: 'mmp-field-lbl' }, t('settingsModelLabel')),
                   h(NativeSelect, { value: routeVal, options: buildModelOptions(groups, routeVal, t), disabled: saving, ariaLabel: t('settingsModelLabel'), onChange: next => { setRouteVal(next); setEffort(''); setStatusMsg('') } })),
                 efforts.length > 0 ? h('div', { className: 'mmp-col mmp-gap-xs' },
                   h('span', { className: 'mmp-field-lbl' }, t('settingsEffortLabel')),
-                  h(NativeSelect, { value: effort, options: effortOptions, disabled: saving, ariaLabel: t('settingsEffortLabel'), onChange: next => { setEffort(next); setStatusMsg('') } })) : null)),
+                  h(NativeSelect, { value: effort, options: effortOptions, disabled: saving, ariaLabel: t('settingsEffortLabel'), onChange: next => { setEffort(next); setStatusMsg('') } })) : null),
+              h('p', { className: 'mmp-caption' }, t('settingsModelHint'))),
             h('div', { className: 'mmp-set-card mmp-col mmp-gap-xs' },
               h('div', { className: 'mmp-sec-head' },
                 h('label', { className: 'mmp-field-lbl', htmlFor: 'mmp-set-prompt' }, t('settingsPromptLabel')),
@@ -2277,47 +3380,101 @@ window.__ModuleLoader__.load({
 .mmp-body-note{margin:0;font-size:13px;line-height:1.55;color:var(--dsw-alias-label-secondary)}
 .mmp-field-lbl{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 
-.mmp-inbox{display:grid;grid-template-columns:272px minmax(0,1fr);height:100%;min-height:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
-.mmp-conv-root{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
-.mmp-sidebar{display:flex;flex-direction:column;min-height:0;border-right:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
-.mmp-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 12px 8px}
+.mmp-inbox{display:grid;grid-template-columns:var(--mmp-side-w,328px) minmax(0,1fr);height:100%;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+.mmp-inbox.is-collapsed{grid-template-columns:minmax(0,1fr)}
+.mmp-inbox.is-collapsed .mmp-sidebar{display:none}
+.mmp-inbox.is-resizing-side{user-select:none;-webkit-user-select:none;cursor:col-resize}
+.mmp-conv-root{display:flex;flex-direction:column;flex:1 0 auto;min-height:100%;width:100%;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+.mmp-sidebar{position:relative;display:flex;flex-direction:column;min-height:0;border-right:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
+.mmp-side-resizer{position:absolute;top:0;right:-4px;bottom:0;width:9px;cursor:col-resize;z-index:20;touch-action:none}
+.mmp-side-resizer::after{content:'';position:absolute;top:0;bottom:0;left:4px;width:2px;background:transparent;transition:background-color 140ms}
+.mmp-inbox.is-resizing-side .mmp-side-resizer::after{background:var(--dsw-alias-state-business-primary)}
+.mmp-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 12px 8px}
 .mmp-side-title{margin:0;font-size:14.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
+.mmp-side-count{font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);padding:1px 6px;border-radius:999px;background:var(--dsw-alias-bg-layer-2)}
 .mmp-side-controls{display:flex;flex-direction:column;gap:8px;padding:0 12px 10px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
-.mmp-search-wrap{position:relative;display:flex;align-items:center}
-.mmp-search-ico{position:absolute;left:10px;color:var(--dsw-alias-label-tertiary);pointer-events:none}
-.mmp-search-in{width:100%;padding-left:30px}
-.mmp-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:2px}
+.mmp-side-controls [role="tab"]{white-space:nowrap;padding-inline:8px}
+.mmp-search-wrap{position:relative;display:flex;align-items:center;width:100%}
+.mmp-search-wrap>*{width:100%;min-width:0}
+.mmp-search-ico{position:absolute;left:10px;width:auto;color:var(--dsw-alias-label-tertiary);pointer-events:none;z-index:1}
+.mmp-search-in{width:100%;padding-left:30px;padding-right:26px}
+.mmp-search-clr{position:absolute;right:6px;width:20px;height:20px;padding:0;border:0;border-radius:999px;background:transparent;color:var(--dsw-alias-label-tertiary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;z-index:1}
+.mmp-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
 .mmp-empty-list{padding:24px 12px;text-align:center}
-.mmp-list-item{display:flex;flex-direction:column;gap:4px;width:100%;padding:9px 10px;border:0;border-radius:var(--dsw-radius-md,10px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms}
-.mmp-list-item.is-active{background:var(--dsw-alias-interactive-bg-hover)}
-.mmp-list-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
-.mmp-list-title{font-size:13.5px;font-weight:500;color:var(--dsw-alias-label-primary)}
-.mmp-list-item.is-active .mmp-list-title{font-weight:600}
-.mmp-list-excerpt{margin:0;font-size:12px;line-height:1.4;color:var(--dsw-alias-label-tertiary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.mmp-list-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mmp-list-item{position:relative;display:flex;flex-direction:column;gap:6px;width:100%;padding:11px 12px;border:.5px solid transparent;border-radius:var(--dsw-radius-md,11px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms,border-color 120ms}
+.mmp-list-item.is-active{background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l2)}
+.mmp-list-item.is-active::before{content:'';position:absolute;left:0;top:10px;bottom:10px;width:2.5px;border-radius:0 2px 2px 0;background:var(--dsw-alias-state-business-primary)}
+.mmp-list-head{display:flex;align-items:flex-start;gap:7px;min-width:0}
+.mmp-status-dot{flex:none;width:6px;height:6px;margin-top:6px;border-radius:999px;background:var(--dsw-alias-state-business-primary)}
+.mmp-status-dot.is-decision{background:var(--dsw-alias-state-warn-primary)}
+.mmp-list-title{flex:1 1 auto;min-width:0;font-size:13.5px;font-weight:500;line-height:1.42;color:var(--dsw-alias-label-primary);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.mmp-list-item.is-unread .mmp-list-title,.mmp-list-item.is-active .mmp-list-title{font-weight:600}
+.mmp-list-excerpt{margin:0;font-size:12px;line-height:1.48;color:var(--dsw-alias-label-tertiary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.mmp-list-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding-top:2px}
+.mmp-list-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.mmp-status-chip{font-size:11px;font-weight:500;line-height:1.2;padding:2px 6px;border-radius:6px;white-space:nowrap}
+.mmp-status-chip.is-done{color:var(--dsw-alias-label-tertiary);background:transparent;padding-inline:0}
+.mmp-status-chip.is-unread{color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-interactive-bg-hover)}
+.mmp-status-chip.is-decision{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));background:var(--dsw-alias-state-warn-tertiary)}
+.mmp-ver-chip{font-size:11px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
+.mmp-rt-mini{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.mmp-list-time{flex:none;font-size:11px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .mmp-dot-lbl{font-size:11px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 .mmp-dot-lbl.is-warn{color:var(--dsw-alias-state-warn-primary)}
 .mmp-dot-lbl.is-ink{color:var(--dsw-alias-state-error-primary)}
 
-.mmp-detail{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--dsw-alias-bg-base)}
+.mmp-detail{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-base)}
 .mmp-reader-shell{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0}
+.mmp-reader-shell.is-dragging-ui{user-select:none;-webkit-user-select:none}
+.mmp-sticky-top{position:sticky;top:0;z-index:30;flex:none;background:var(--dsw-alias-bg-base);will-change:transform}
 .mmp-doc-topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 18px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);flex-wrap:wrap}
 .mmp-ver-pill{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary);padding:2px 6px}
-.mmp-rt-pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.mmp-rt-pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .mmp-split-btn{display:inline-flex;align-items:center;gap:2px}
 .mmp-mobile-back{display:none}
 .mmp-update-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 18px;background:var(--dsw-alias-state-warn-tertiary);font-size:12.5px;color:var(--dsw-alias-label-primary)}
 .mmp-err-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 18px;background:var(--dsw-alias-state-error-tertiary,var(--dsw-alias-bg-layer-2));font-size:12.5px;color:var(--dsw-alias-state-error-primary)}
 
-.mmp-tool-dock{display:flex;justify-content:center;padding:8px 14px 2px;pointer-events:none}
-.mmp-tool-pill{pointer-events:auto;display:inline-flex;align-items:center;gap:2px;padding:3px 6px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent);flex-wrap:wrap}
-.mmp-tool-sep{width:.5px;height:16px;margin:0 4px;background:var(--dsw-alias-border-l2)}
-.mmp-color-dot{width:16px;height:16px;padding:0;margin:0 2px;border:2px solid transparent;border-radius:999px;background:var(--ink);cursor:pointer;transition:transform 100ms}
-.mmp-color-dot.is-active{border-color:var(--dsw-alias-label-primary);transform:scale(1.12)}
+.mmp-tool-dock{position:relative;z-index:32;display:flex;justify-content:center;align-items:flex-start;height:0;overflow:visible;pointer-events:none}
+.mmp-tool-dock.is-corner{justify-content:flex-end;padding-right:18px}
+.mmp-tool-pill{pointer-events:auto;margin-top:10px;display:inline-flex;align-items:center;gap:2px;padding:4px 7px;border:.5px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-2);box-shadow:0 4px 18px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05);flex-wrap:wrap;max-width:calc(100% - 20px)}
+.mmp-tool-pill.is-collapsed{padding:3px 6px;border-radius:999px;flex-wrap:nowrap}
+.mmp-tool-pill.is-dragging{box-shadow:0 12px 28px rgba(0,0,0,.16),0 2px 6px rgba(0,0,0,.08)}
+.mmp-tool-grip{display:inline-flex;align-items:center;justify-content:center;width:20px;height:26px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:grab;touch-action:none;flex:none}
+.mmp-tool-grip:active,.mmp-tool-pill.is-dragging .mmp-tool-grip{cursor:grabbing;color:var(--dsw-alias-label-primary)}
+.mmp-tool-sep{width:.5px;height:18px;margin:0 5px;background:var(--dsw-alias-border-l2)}
+.mmp-color-dot{width:17px;height:17px;padding:0;margin:0 2px;border:2px solid var(--dsw-alias-bg-layer-2);box-shadow:0 0 0 1px transparent;border-radius:999px;background:var(--ink);cursor:pointer;transition:transform 110ms,box-shadow 110ms}
+.mmp-color-dot.is-active{box-shadow:0 0 0 1.5px var(--dsw-alias-label-primary);transform:scale(1.12)}
 
-.mmp-doc-scroll{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;padding:12px 24px 48px}
-.mmp-paper{position:relative;max-width:820px;margin:0 auto;padding:12px 16px 64px;min-height:100%}
-.mmp-paper.is-drawing{user-select:none;-webkit-user-select:none}
+.mmp-toc-anchor{position:relative;z-index:29;height:0;overflow:visible;pointer-events:none}
+.mmp-toc-anchor.is-pop{z-index:35}
+.mmp-toc-card{pointer-events:auto;position:absolute;left:14px;display:flex;flex-direction:column;gap:4px;max-height:calc(100dvh - 180px);box-sizing:border-box}
+.mmp-toc-card.is-docked{top:58px;padding:6px 4px;background:transparent}
+.mmp-toc-card.is-popover{top:10px;width:min(264px,calc(100% - 28px));padding:10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-2);box-shadow:0 12px 32px rgba(0,0,0,.14),0 2px 6px rgba(0,0,0,.06)}
+.mmp-toc-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 4px 2px 8px}
+.mmp-toc-lbl{font-size:11.5px;font-weight:600;letter-spacing:.02em;color:var(--dsw-alias-label-tertiary)}
+.mmp-toc-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:1px;overflow-y:auto;border-left:1px solid var(--dsw-alias-border-l1)}
+.mmp-toc-item{min-width:0}
+.mmp-toc-btn{position:relative;display:flex;align-items:center;width:100%;padding:5px 8px 5px 11px;border:0;border-radius:0 8px 8px 0;background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12.5px;line-height:1.35;text-align:left;cursor:pointer;transition:color 120ms,background-color 120ms}
+.mmp-toc-item.is-l3 .mmp-toc-btn{padding-left:20px;font-size:12px}
+.mmp-toc-btn.is-active{color:var(--dsw-alias-label-primary);font-weight:500}
+.mmp-toc-btn.is-active::before{content:'';position:absolute;left:-1px;top:5px;bottom:5px;width:2px;border-radius:2px;background:var(--dsw-alias-state-business-primary)}
+.mmp-toc-mini{pointer-events:auto;position:absolute;left:14px;top:64px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:10px 8px;border:0;border-radius:10px;background:transparent;cursor:pointer;transition:background-color 120ms}
+.mmp-toc-tick{display:block;height:2px;border-radius:2px;background:var(--dsw-alias-border-l2);transition:background-color 120ms,width 120ms}
+.mmp-toc-tick.is-l2{width:16px}
+.mmp-toc-tick.is-l3{width:10px}
+.mmp-toc-tick.is-active{background:var(--dsw-alias-label-primary);width:20px}
+
+.mmp-doc-scroll{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:18px 32px 64px}
+.mmp-doc-scroll.has-float-bar{padding-top:58px}
+.mmp-doc-scroll.is-conv{flex:0 0 auto;overflow:visible;padding-bottom:180px}
+.mmp-paper{position:relative;width:100%;max-width:920px;margin:0 auto;padding:10px 16px 80px;min-height:100%;box-sizing:border-box}
+.mmp-paper.is-drawing,.mmp-paper.is-resizing{user-select:none;-webkit-user-select:none}
+.mmp-width-rail{position:absolute;top:0;bottom:0;width:14px;cursor:ew-resize;z-index:15;touch-action:none}
+.mmp-width-rail.is-left{left:-10px}
+.mmp-width-rail.is-right{right:-10px}
+.mmp-width-rail::after{content:'';position:absolute;top:24px;bottom:24px;left:50%;width:2px;margin-left:-1px;border-radius:2px;background:transparent;transition:background-color 140ms}
+.mmp-paper.is-resizing .mmp-width-rail::after{background:var(--dsw-alias-state-business-primary)}
 .mmp-paper-head{display:flex;flex-direction:column;gap:12px;margin-bottom:20px;padding-bottom:14px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .mmp-doc-title{margin:0;font-size:24px;font-weight:650;line-height:1.3;letter-spacing:-0.015em;color:var(--dsw-alias-label-primary)}
 .mmp-att-tabs{display:flex;overflow-x:auto}
@@ -2325,8 +3482,8 @@ window.__ModuleLoader__.load({
 .mmp-doc-flow{display:flex;flex-direction:column;gap:14px}
 .mmp-md-seg{font-size:15px;line-height:1.75;color:var(--dsw-alias-label-primary)}
 
-.mmp-vis{margin:4px 0;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
-.mmp-vis-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.mmp-vis{margin:4px 0;padding:14px 16px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
+.mmp-vis-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
 .mmp-vis-title{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-secondary)}
 .mmp-hbar-list{display:flex;flex-direction:column;gap:8px}
 .mmp-hbar-row{display:grid;grid-template-columns:minmax(72px,140px) minmax(0,1fr) auto;align-items:center;gap:10px;font-size:13px;padding:2px 4px;border-radius:6px}
@@ -2335,11 +3492,12 @@ window.__ModuleLoader__.load({
 .mmp-hbar-track{height:12px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
 .mmp-hbar-fill{height:100%;border-radius:999px;transition:width 180ms ease}
 .mmp-hbar-val{font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);white-space:nowrap}
-.mmp-svg-scroll{overflow-x:auto}
+.mmp-svg-scroll{overflow-x:auto;padding-bottom:4px}
 .mmp-chart-svg{display:block;width:100%;max-height:300px;height:auto}
+.mmp-mermaid-svg{display:block;flex:none;max-width:none}
 .mmp-svg-val{font-size:11px;font-weight:600;fill:var(--dsw-alias-label-primary)}
 .mmp-svg-lbl{font-size:11px;fill:var(--dsw-alias-label-tertiary)}
-.mmp-svg-node{font-size:12px;font-weight:500;fill:var(--dsw-alias-label-primary)}
+.mmp-svg-node{font-size:12.5px;font-weight:500;fill:var(--dsw-alias-label-primary)}
 .mmp-donut-wrap{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
 .mmp-donut-svg{width:144px;height:144px;flex:none}
 .mmp-donut-legend{flex:1 1 180px;display:flex;flex-direction:column;gap:6px}
@@ -2357,26 +3515,36 @@ window.__ModuleLoader__.load({
 
 .mmp-overlay{position:absolute;inset:0;pointer-events:none;z-index:10}
 .mmp-overlay.is-active{pointer-events:auto;cursor:crosshair;touch-action:none}
+.mmp-overlay.is-erasing{cursor:not-allowed}
 .mmp-overlay-svg{display:block;width:100%;height:100%;overflow:visible}
-.mmp-pin-badge{position:absolute;pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 5px;border:1.5px solid var(--dsw-alias-bg-base);border-radius:999px;background:var(--ink);color:#fff;font:600 10.5px/1 var(--ds-font-family-code,ui-monospace,monospace);cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.22);z-index:12;transition:transform 120ms}
+.mmp-shape-hit{pointer-events:all;cursor:grab}
+.mmp-shape-hit:active{cursor:grabbing}
+.mmp-overlay.is-erasing .mmp-shape-hit{cursor:pointer}
+.mmp-shape-erase{filter:drop-shadow(0 0 4px var(--dsw-alias-state-error-primary))}
+.mmp-handle{fill:var(--dsw-alias-bg-base);stroke:var(--dsw-alias-state-business-primary);stroke-width:1.5;pointer-events:all;cursor:grab}
+.mmp-handle-nw,.mmp-handle-se{cursor:nwse-resize}
+.mmp-handle-ne,.mmp-handle-sw{cursor:nesw-resize}
+.mmp-pin-badge{position:absolute;pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 6px;border:1.5px solid var(--dsw-alias-bg-base);border-radius:999px;background:var(--ink);color:#fff;font:600 10.5px/1 var(--ds-font-family-code,ui-monospace,monospace);cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.2);z-index:12;transition:transform 120ms}
 .mmp-pin-badge.is-sent{opacity:.72}
 .mmp-pin-badge.is-open{transform:scale(1.12)}
 .mmp-pin-badge.is-flash,.mmp-shape-pulse{animation:mmp-pulse 1.8s ease-out}
 @keyframes mmp-pulse{0%{filter:drop-shadow(0 0 8px var(--dsw-alias-state-error-primary))}100%{filter:none}}
 
 .mmp-sel-pop{position:absolute;z-index:20;padding:3px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent)}
-.mmp-pop{position:absolute;z-index:25;width:min(300px,calc(100% - 16px));padding:10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-prominent);display:flex;flex-direction:column;gap:8px;pointer-events:auto}
+.mmp-pop{position:absolute;z-index:25;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-2);box-shadow:0 10px 30px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.06);display:flex;flex-direction:column;gap:8px;pointer-events:auto}
 .mmp-pop-head{display:flex;align-items:center;justify-content:space-between;gap:4px}
-.mmp-pop-id{font:600 11.5px/1 var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-state-error-primary)}
 .mmp-pop-intents{display:flex;align-items:center;gap:2px;flex-wrap:wrap}
 .mmp-pop-quote{max-height:56px;overflow:hidden}
 .mmp-pop-row{display:flex;align-items:center;gap:6px}
 .mmp-pop-row>*:first-child{flex:1 1 auto;min-width:0}
+.mmp-pop-row>*:last-child{flex:none;white-space:nowrap}
 
-.mmp-reply-dock{flex:none;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}
-.mmp-reply-bar{max-width:852px;margin:0 auto;display:flex;align-items:center;gap:8px;padding:10px 16px;flex-wrap:wrap}
-.mmp-reply-input-wrap{flex:1 1 220px;min-width:0}
-.mmp-tray-sheet{max-width:852px;margin:0 auto;max-height:220px;overflow-y:auto;padding:10px 16px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;gap:8px}
+.mmp-reply-dock{position:sticky;bottom:0;z-index:30;flex:none;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}
+.mmp-reply-bar{width:100%;margin:0;display:flex;align-items:center;gap:8px;padding:10px 32px;flex-wrap:wrap;box-sizing:border-box}
+.mmp-reply-input-wrap{flex:1 1 220px;min-width:0;display:flex}
+.mmp-reply-input-wrap>*{width:100%;min-width:0}
+.mmp-tray-sheet{width:100%;margin:0;max-height:220px;overflow-y:auto;padding:10px 32px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;gap:8px;box-sizing:border-box}
+.mmp-tray-sheet.is-top{border-top:.5px solid var(--dsw-alias-border-l1);box-shadow:0 8px 24px rgba(0,0,0,.08)}
 .mmp-tray-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .mmp-tray-items{display:flex;flex-direction:column;gap:6px}
 .mmp-tray-row{display:flex;align-items:center;gap:8px;min-width:0}
@@ -2392,6 +3560,11 @@ window.__ModuleLoader__.load({
 
 [role="dialog"].mmp-modal{box-sizing:border-box;width:min(500px,100%);max-height:calc(100dvh - 48px)}
 .mmp-modal-body{min-height:0;overflow-y:auto}
+.mmp-del-files{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1)}
+.mmp-del-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mmp-del-list{display:flex;flex-direction:column;gap:6px;max-height:180px;overflow-y:auto}
+.mmp-del-row{display:flex;flex-direction:column;gap:2px;min-width:0}
+.mmp-del-path{padding-left:24px;font:11.5px/1.35 var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-tertiary)}
 .mmp-textarea{box-sizing:border-box;width:100%;min-width:0;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:1.5;resize:vertical}
 .mmp-textarea:focus{border-color:var(--dsw-alias-state-business-primary);outline:none}
 .mmp-set-root{display:flex;flex-direction:column;gap:14px;max-width:640px}
@@ -2404,18 +3577,26 @@ window.__ModuleLoader__.load({
 .mmp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 
 @media (hover:hover){
-  .mmp-list-item:hover,.mmp-tray-jump:hover{background:var(--dsw-alias-interactive-bg-hover)}
+  .mmp-list-item:hover,.mmp-tray-jump:hover,.mmp-tool-grip:hover,.mmp-toc-btn:hover,.mmp-toc-mini:hover,.mmp-search-clr:hover{background:var(--dsw-alias-interactive-bg-hover)}
+  .mmp-toc-btn:hover,.mmp-search-clr:hover{color:var(--dsw-alias-label-primary)}
   .mmp-pin-badge:hover{transform:scale(1.12)}
+  .mmp-width-rail:hover::after,.mmp-side-resizer:hover::after{background:var(--dsw-alias-border-l2)}
 }
 @media (max-width:860px){
-  .mmp-inbox{grid-template-columns:minmax(0,1fr)}
+  .mmp-inbox,.mmp-inbox.is-collapsed{grid-template-columns:minmax(0,1fr)}
+  .mmp-inbox.is-collapsed .mmp-sidebar{display:flex}
   .mmp-inbox:not(.is-detail) .mmp-detail{display:none}
   .mmp-inbox.is-detail .mmp-sidebar{display:none}
   .mmp-mobile-back{display:inline-flex}
-  .mmp-hide-sm{display:none}
-  .mmp-doc-scroll{padding:8px 10px 40px}
+  .mmp-hide-sm,.mmp-side-resizer{display:none}
+  .mmp-width-rail{display:none}
+  .mmp-doc-scroll{padding:14px 10px 40px}
+  .mmp-doc-scroll.has-float-bar{padding-top:58px}
   .mmp-paper{padding:8px 10px 56px}
   .mmp-reply-bar{padding:8px 12px}
+}
+@media (pointer:coarse){
+  .mmp-width-rail,.mmp-side-resizer{display:none}
 }
 @media (max-width:768px),(pointer:coarse){
   .mmp-textarea,.mmp-search-in{font-size:16px}

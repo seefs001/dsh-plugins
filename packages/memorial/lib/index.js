@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { collectSessionArtifacts, readArtifactPreview } from './artifacts.js'
-import { DEFAULT_GENERATE_PROMPT, generateMemorialFromSession } from './generator.js'
+import { collectSessionArtifacts, deleteMemorialFiles, readArtifactPreview } from './artifacts.js'
+import { DEFAULT_GENERATE_PROMPT, generateMemorialFromSession, resolveRouteLabel, resolveSessionRoute } from './generator.js'
 import { createRuntimeTracker } from './runtime.js'
 import { SKILL_CONTENT, SKILL_DESCRIPTION, SKILL_NAME, SKILL_WHEN_TO_USE } from './skill.js'
 import {
@@ -358,8 +358,25 @@ export function apply(ctx) {
       const body = await readJsonObject(req, res)
       if (!body) return
       try {
+        let deleteFileCtx = null
+        if (body.action === 'delete_memorial' && Array.isArray(body.deleteFilePaths) && body.deleteFilePaths.length > 0) {
+          const preState = await readState()
+          const preTarget = findMemorial(preState, body.memorialId ?? body.id)
+          if (preTarget) {
+            const allowedPaths = new Set()
+            for (const rev of preTarget.revisions ?? []) {
+              for (const att of rev.attachments ?? []) {
+                if (typeof att?.path === 'string' && att.path.trim()) allowedPaths.add(att.path.trim())
+              }
+            }
+            deleteFileCtx = { cwd: preTarget.workspacePath ?? '', allowedPaths }
+          }
+        }
         const opCtx = { author: 'user' }
         const { state, result } = await runOp(body, opCtx)
+        if (deleteFileCtx && result?.deleted) {
+          result.fileCleanup = await deleteMemorialFiles(deleteFileCtx.cwd, body.deleteFilePaths, deleteFileCtx.allowedPaths)
+        }
         const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, body.sessionId ? [body.sessionId] : []))
         sendJson(res, 200, { ok: true, rev: state.rev, result, state, runtime: runtimeSnap })
       } catch (error) {
@@ -475,15 +492,21 @@ export function apply(ctx) {
       if (!requireOwner(res, peer)) return
       if (req.method === 'GET') {
         try {
+          const url = new URL(req.url ?? SETTINGS_PATH, 'http://localhost')
+          const sessionId = (url.searchParams.get('sessionId') ?? '').trim()
           const state = await readState()
           const catalog = await ctx.sessionController.modelCatalog?.().catch(() => ({ groups: [], failures: [] }))
           const groups = (catalog?.groups ?? []).filter(g => typeof g?.id === 'string' && !g.id.startsWith('acp-'))
+          const sessionRoute = validSessionId(sessionId) ? await resolveSessionRoute(ctx, sessionId) : null
+          const sessionRouteLabel = sessionRoute ? resolveRouteLabel(catalog, sessionRoute) : ''
           sendJson(res, 200, {
             ok: true,
             settings: state.settings,
             defaultPrompt: DEFAULT_GENERATE_PROMPT,
             groups,
             failures: catalog?.failures ?? [],
+            sessionRoute,
+            sessionRouteLabel,
           })
         } catch (error) {
           sendOpError(res, error, 'settings_unavailable')
@@ -561,6 +584,28 @@ export function apply(ctx) {
           },
           signal: controller.signal,
         })
+        if (generated.mode === 'session-agent') {
+          const promptSignal = typeof AbortSignal.any === 'function'
+            ? AbortSignal.any([controller.signal, AbortSignal.timeout(PROMPT_TIMEOUT_MS)])
+            : AbortSignal.timeout(PROMPT_TIMEOUT_MS)
+          await ctx.sessionController.prompt({
+            requestId: randomUUID(),
+            sessionId,
+            mode: 'queue',
+            content: [{ type: 'text', text: generated.prompt }],
+          }, promptSignal)
+          const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(currentState, [sessionId]))
+          return sendJson(res, 200, {
+            ok: true,
+            mode: 'session-agent',
+            rev: currentState.rev,
+            memorial: existing ?? null,
+            route: generated.route,
+            routeLabel: generated.routeLabel,
+            state: currentState,
+            runtime: runtimeSnap,
+          })
+        }
         const parsed = generated.parsed
         const rawSummary = parsed.summary && typeof parsed.summary === 'object' ? parsed.summary : {}
         const parsedBody = typeof parsed.body === 'string' && parsed.body.trim()
@@ -599,9 +644,11 @@ export function apply(ctx) {
         const runtimeSnap = runtime.snapshotFor(collectRuntimeIds(state, [sessionId]))
         sendJson(res, 200, {
           ok: true,
+          mode: 'background',
           rev: state.rev,
           memorial: result.memorial,
           route: generated.route,
+          routeLabel: generated.routeLabel,
           state,
           runtime: runtimeSnap,
         })

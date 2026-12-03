@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { lstat, readdir, readFile, realpath, stat, unlink } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const MAX_PREVIEW_BYTES = 256 * 1024
@@ -218,4 +218,83 @@ export async function readArtifactPreview(cwd, targetPath, allowedPaths = new Se
     content: slice.toString('utf8').replace(/\r\n?/g, '\n'),
     truncated,
   }
+}
+
+export async function deleteMemorialFiles(cwd, requestedPaths, allowedRawPaths = new Set()) {
+  const deleted = []
+  const missing = []
+  const failed = []
+  if (!Array.isArray(requestedPaths) || requestedPaths.length === 0) {
+    return { deleted, missing, failed }
+  }
+  const allowedSet = new Set()
+  for (const p of allowedRawPaths) {
+    if (typeof p === 'string' && p.trim()) {
+      const clean = p.trim()
+      allowedSet.add(clean)
+      allowedSet.add(isAbsolute(clean) || !cwd ? resolve(clean) : resolve(cwd, clean))
+    }
+  }
+  let realRoot = null
+  if (cwd) {
+    try { realRoot = await realpath(resolve(cwd)) } catch { realRoot = null }
+  }
+  const seen = new Set()
+  for (const item of requestedPaths) {
+    if (typeof item !== 'string') continue
+    const rawPath = item.trim()
+    if (!rawPath || seen.has(rawPath)) continue
+    seen.add(rawPath)
+    if (seen.size > 64) break
+    const resolved = isAbsolute(rawPath) || !cwd ? resolve(rawPath) : resolve(cwd, rawPath)
+    if (!allowedSet.has(rawPath) && !allowedSet.has(resolved)) {
+      failed.push({ path: rawPath, error: 'File is not linked to this memorial' })
+      continue
+    }
+    if (!isAbsolute(rawPath) && cwd) {
+      const preRel = relative(resolve(cwd), resolved)
+      if (preRel.startsWith(`..${sep}`) || preRel === '..' || isAbsolute(preRel)) {
+        failed.push({ path: rawPath, error: 'File resolves outside workspace' })
+        continue
+      }
+    }
+    let info
+    try {
+      info = await lstat(resolved)
+    } catch (err) {
+      if (err?.code === 'ENOENT') missing.push(rawPath)
+      else failed.push({ path: rawPath, error: err?.message || 'Unable to inspect file' })
+      continue
+    }
+    if (!info.isFile()) {
+      failed.push({ path: rawPath, error: 'Target is not a regular file' })
+      continue
+    }
+    let realTarget
+    try {
+      realTarget = await realpath(resolved)
+    } catch (err) {
+      failed.push({ path: rawPath, error: err?.message || 'Unable to resolve file path' })
+      continue
+    }
+    if (/(?:^|[\\/])\.git(?:[\\/]|$)/.test(realTarget)) {
+      failed.push({ path: rawPath, error: 'Refused to delete git metadata file' })
+      continue
+    }
+    if (!isAbsolute(rawPath) && realRoot) {
+      const rel = relative(realRoot, realTarget)
+      if (rel.startsWith(`..${sep}`) || rel === '..' || isAbsolute(rel)) {
+        failed.push({ path: rawPath, error: 'File resolves outside workspace' })
+        continue
+      }
+    }
+    try {
+      await unlink(realTarget)
+      deleted.push(rawPath)
+    } catch (err) {
+      if (err?.code === 'ENOENT') missing.push(rawPath)
+      else failed.push({ path: rawPath, error: err?.message || 'Delete failed' })
+    }
+  }
+  return { deleted, missing, failed }
 }

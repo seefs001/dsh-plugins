@@ -286,8 +286,9 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function getSettings() {
-        return requestJson(SETTINGS_URL, { cache: 'no-store' })
+      async function getSettings(sessionId = '') {
+        const qs = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''
+        return requestJson(`${SETTINGS_URL}${qs}`, { cache: 'no-store' })
       }
 
       async function saveSettings(payload) {
@@ -362,6 +363,67 @@ window.__ModuleLoader__.load({
         })
       }
 
+      const viewActionsBySession = new Map()
+      let pendingViewSwitch = null
+      let hasViewBridge = false
+
+      function registerViewBridge(active) {
+        hasViewBridge = Boolean(active)
+      }
+
+      function applyViewActions(sessionId, view, focus, actions) {
+        try { ctx.get?.('uiConversation')?.binding?.(sessionId)?.activate?.(view) } catch {}
+        if (typeof actions?.openView === 'function') {
+          actions.openView(view, focus)
+          return true
+        }
+        if (typeof actions?.setView === 'function') {
+          actions.setView(view)
+          return true
+        }
+        return false
+      }
+
+      function bindSessionViewActions(sessionId, actions) {
+        if (!sessionId || !actions) return () => {}
+        viewActionsBySession.set(sessionId, actions)
+        if (pendingViewSwitch && pendingViewSwitch.sessionId === sessionId && Date.now() - pendingViewSwitch.ts < 4000) {
+          const pending = pendingViewSwitch
+          pendingViewSwitch = null
+          applyViewActions(sessionId, pending.view, pending.focus, actions)
+        }
+        return () => {
+          if (viewActionsBySession.get(sessionId) === actions) {
+            viewActionsBySession.delete(sessionId)
+          }
+        }
+      }
+
+      function tryDomSelectView(viewLabel) {
+        if (!viewLabel || typeof document === 'undefined') return false
+        const tabs = document.querySelectorAll('[data-conversation-tabs] button[role="tab"]')
+        for (const tab of tabs) {
+          if ((tab.textContent || '').trim() === viewLabel) {
+            tab.click()
+            return true
+          }
+        }
+        return false
+      }
+
+      function switchConversationView(sessionId, view, focus = '', directActions = null, viewLabel = '') {
+        if (!sessionId || !view) return false
+        const actions = directActions || viewActionsBySession.get(sessionId)
+        if (actions && applyViewActions(sessionId, view, focus, actions)) return true
+        try { ctx.get?.('uiConversation')?.binding?.(sessionId)?.activate?.(view) } catch {}
+        if (hasViewBridge) {
+          pendingViewSwitch = { sessionId, view, focus, ts: Date.now() }
+          return true
+        }
+        if (viewLabel && tryDomSelectView(viewLabel)) return true
+        return false
+      }
+
       function openPanel(memorialId, target = null) {
         if (target) setFocusTarget({ ...target, memorialId: memorialId || target.memorialId })
         else if (memorialId) selectMemorial(memorialId)
@@ -369,29 +431,31 @@ window.__ModuleLoader__.load({
         void refresh({ force: true })
       }
 
-      function openSession(sessionId, view = 'chat') {
+      function openSession(sessionId, view = 'chat', viewLabel = '') {
         if (!sessionId) return
         const uiWorkspace = ctx.get?.('uiWorkspace')
         const sessions = ctx.get?.('sessions')
         if (typeof uiWorkspace?.openSession === 'function') uiWorkspace.openSession(sessionId)
         else if (typeof sessions?.open === 'function') sessions.open(sessionId)
         ctx.layout?.selectPanel?.('conversation')
-        if (view) {
-          try { ctx.get?.('uiConversation')?.binding?.(sessionId)?.activate?.(view) } catch {}
-        }
+        if (view) switchConversationView(sessionId, view, '', null, viewLabel)
       }
 
-      function jumpToMemorial({ memorialId, version, focusIds = [], sessionId = '' }) {
+      function jumpToMemorial({ memorialId, version, focusIds = [], sessionId = '', convActions = null, viewLabel = '' }) {
         setFocusTarget({ memorialId, version, focusIds })
         const existing = (snap.state?.memorials ?? []).find(m => m.id === memorialId)
         const targetSid = sessionId || existing?.sessionId || ''
-        if (targetSid && ctx.get?.('uiConversation')?.binding) {
+        if (targetSid) {
           try {
             const uiWorkspace = ctx.get?.('uiWorkspace')
             if (typeof uiWorkspace?.openSession === 'function') uiWorkspace.openSession(targetSid)
-            const binding = ctx.get('uiConversation').binding(targetSid)
-            if (typeof binding?.activate === 'function') {
-              binding.activate(VIEW_ID)
+            const switched = switchConversationView(targetSid, VIEW_ID, memorialId || '', convActions, viewLabel)
+            if (switched) {
+              ctx.layout?.selectPanel?.('conversation')
+              void refresh({ force: true, sessionId: targetSid })
+              return
+            }
+            if (typeof document === 'undefined' && ctx.get?.('uiConversation')?.binding) {
               ctx.layout?.selectPanel?.('conversation')
               void refresh({ force: true, sessionId: targetSid })
               return
@@ -442,11 +506,16 @@ window.__ModuleLoader__.load({
         cancelGenerate,
         selectMemorial,
         setFocusTarget,
+        registerViewBridge,
+        bindSessionViewActions,
         openPanel,
         openSession,
         jumpToMemorial,
         dispose() {
           disposed = true
+          viewActionsBySession.clear()
+          pendingViewSwitch = null
+          hasViewBridge = false
           for (const ctrl of genControllers.values()) ctrl.abort()
           genControllers.clear()
           if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null }
@@ -574,6 +643,7 @@ window.__ModuleLoader__.load({
             version: data.version || 1,
             focusIds: data.focusIds ?? [],
             sessionId: sessionId || '',
+            viewLabel: t('view'),
           })
           if (ReferenceChip) {
             return h('span', { className: 'mmc-ref-wrap' },
@@ -683,7 +753,15 @@ window.__ModuleLoader__.load({
                   size: 'sm',
                   variant: 'outline',
                   icon: h(IconRightUpOutlineRegular, { size: 13 }),
-                  onClick: () => store.jumpToMemorial({ memorialId, version: payload?.version, sessionId: sessionId ?? '' }),
+                  onClick: e => {
+                    e?.stopPropagation?.()
+                    store.jumpToMemorial({
+                      memorialId,
+                      version: payload?.version,
+                      sessionId: sessionId ?? '',
+                      viewLabel: tr('view'),
+                    })
+                  },
                 }, tr('tvOpen'))) : null,
               h('div', { className: 'mmc-io' },
                 inText ? h('div', { className: 'mmc-is' }, h('span', { className: 'mmc-il' }, tr('tvIn')), h('span', { className: 'mmc-t' }, inText)) : null,
@@ -717,12 +795,48 @@ window.__ModuleLoader__.load({
           }, 'memorial: /memorial')
         })
 
+        const resolveConversationStore = () => {
+          try {
+            return ctx.slots.entries?.('conversation.session')?.[0]?.store
+              ?? ctx.slots.entries?.('conversation.session.header')?.[0]?.store
+              ?? null
+          } catch {
+            return null
+          }
+        }
+
+        function MemorialViewBridge({ sessionId, convActions }) {
+          React.useEffect(() => {
+            if (!sessionId || !convActions) return undefined
+            return store.bindSessionViewActions(sessionId, convActions)
+          }, [sessionId, convActions])
+          return null
+        }
+
+        ctx.slots.inject('conversation.session.header.utilities', () => {
+          const convStore = resolveConversationStore()
+          if (!convStore) return () => {}
+          store.registerViewBridge(true)
+          const disposeSlot = ctx.slots.register({
+            name: 'conversation.session.header.utilities',
+            id: `${PANEL_ID}-view-bridge`,
+            order: 999,
+            store: convStore,
+            inject: (sessionId, actions) => ({ sessionId, convActions: actions }),
+          }, MemorialViewBridge)
+          return () => {
+            store.registerViewBridge(false)
+            disposeSlot?.()
+          }
+        })
+
         for (const key of ['memorial_submit', 'memorial_read', 'mcp__memorial__memorial_submit', 'mcp__memorial__memorial_read']) {
           ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
             name: 'tool.call.toolview',
             key,
             locale: NS,
             priority: -10,
+            inject: sessionId => ({ sessionId }),
           }, MemorialToolRow))
         }
 
