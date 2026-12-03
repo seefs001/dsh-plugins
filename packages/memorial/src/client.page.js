@@ -137,6 +137,8 @@ window.__ModuleLoader__.load({
       selCopied: 'Quote copied',
       selToolbarLabel: 'Selection actions',
       notePh: 'Add a quick note (optional for drawings)…',
+      marginNotesLabel: 'Margin annotations',
+      clickToEditNote: 'Click to edit note',
       intentFix: 'Fix',
       intentSpec: 'Spec',
       intentEvidence: 'Proof',
@@ -390,6 +392,8 @@ window.__ModuleLoader__.load({
       selCopied: '已复制摘录',
       selToolbarLabel: '划词操作',
       notePh: '写一句批示（纯画图可留空直接回车）…',
+      marginNotesLabel: '旁批朱批',
+      clickToEditNote: '点击编辑批示',
       intentFix: '修',
       intentSpec: '改需求',
       intentEvidence: '补证',
@@ -1691,6 +1695,104 @@ window.__ModuleLoader__.load({
         return t('intentFix')
       }
 
+      function MarginNoteCard({ item, editing, active, highlighted, style, onStartEdit, onUpdate, onDelete, onRequeue, onClose, onEnter, onLeave, t }) {
+        const [note, setNote] = React.useState(item.note || '')
+        const [intent, setIntent] = React.useState(item.intent || 'fix')
+        const inputRef = React.useRef(null)
+
+        React.useEffect(() => {
+          setNote(item.note || '')
+          setIntent(item.intent || 'fix')
+        }, [item.id, item.note, item.intent])
+
+        React.useEffect(() => {
+          if (editing) inputRef.current?.focus({ preventScroll: true })
+        }, [editing, item.id])
+
+        const save = () => {
+          const trimmed = note.trim()
+          if (trimmed !== (item.note || '') || intent !== item.intent) {
+            void onUpdate(item.id, { note: trimmed, intent })
+          }
+          onClose()
+        }
+
+        const onKeyDown = e => {
+          if (isImeComposing(e)) return
+          if (e.key === 'Escape') { e.preventDefault(); save(); return }
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save() }
+        }
+
+        const color = COLOR_CSS[item.shape?.color] || COLOR_CSS.vermilion
+        const isSent = item.state !== 'draft'
+
+        if (editing) {
+          return h('div', {
+            className: `mmp-margin-card is-editing${highlighted ? ' is-flash' : ''}`,
+            style: { ...style, '--ink': color },
+            onPointerDown: e => e.stopPropagation(),
+            onClick: e => e.stopPropagation(),
+            onPointerEnter: onEnter,
+            onPointerLeave: onLeave,
+          },
+          h('div', { className: 'mmp-margin-head' },
+            h('span', { className: 'mmp-margin-id' }, item.shortId),
+            h('div', { className: 'mmp-pop-intents' },
+              INTENTS.map(code => h(Button, {
+                key: code,
+                size: 'sm',
+                variant: intent === code ? 'primary' : 'ghost',
+                onClick: () => {
+                  setIntent(code)
+                  void onUpdate(item.id, { intent: code })
+                },
+              }, intentLabel(t, code)))),
+            h(Button, {
+              size: 'sm', variant: 'ghost', 'aria-label': t('annDelete'),
+              icon: h(IconTrashOutlineRegular, { size: 12 }),
+              onClick: () => { void onDelete(item.id); onClose() },
+            })),
+          item.quote ? h('div', { className: 'mmp-margin-quote mmp-ellip', title: item.quote }, item.quote) : null,
+          h('div', { className: 'mmp-pop-row' },
+            h(Input, {
+              ref: inputRef,
+              className: 'mmp-margin-input',
+              value: note,
+              placeholder: t('notePh'),
+              onChange: e => setNote(e.target.value),
+              onKeyDown,
+            }),
+            h(Button, { size: 'sm', variant: 'primary', onClick: save }, t('done'))))
+        }
+
+        return h('div', {
+          className: `mmp-margin-card${active ? ' is-active' : ''}${highlighted ? ' is-flash' : ''}${isSent ? ' is-sent' : ''}`,
+          style: { ...style, '--ink': color },
+          title: t('clickToEditNote'),
+          onPointerDown: e => e.stopPropagation(),
+          onClick: e => { e.stopPropagation(); onStartEdit() },
+          onPointerEnter: onEnter,
+          onPointerLeave: onLeave,
+        },
+        h('div', { className: 'mmp-margin-head' },
+          h('div', { className: 'mmp-row mmp-min0' },
+            h('span', { className: 'mmp-margin-id' }, item.shortId),
+            h('span', { className: 'mmp-margin-intent' }, intentLabel(t, item.intent)),
+            isSent ? h('span', { className: 'mmp-margin-sent' }, t('annStateSent')) : null),
+          h('div', { className: 'mmp-margin-acts' },
+            isSent ? h(Button, {
+              size: 'sm', variant: 'ghost',
+              onClick: e => { e.stopPropagation(); onRequeue(item.id) },
+            }, t('annRequeue')) : null,
+            h(Button, {
+              size: 'sm', variant: 'ghost', 'aria-label': t('annDelete'),
+              icon: h(IconTrashOutlineRegular, { size: 12 }),
+              onClick: e => { e.stopPropagation(); void onDelete(item.id) },
+            }))),
+        item.quote ? h('div', { className: 'mmp-margin-quote mmp-ellip', title: item.quote }, item.quote) : null,
+        h('p', { className: 'mmp-margin-text' }, item.note))
+      }
+
       function InlineNotePopover({ item, bounds, paperWidth, rightMargin = 0, onUpdate, onDelete, onClose, t }) {
         const [note, setNote] = React.useState(item.note || '')
         const [intent, setIntent] = React.useState(item.intent || 'fix')
@@ -2920,12 +3022,41 @@ window.__ModuleLoader__.load({
         )
         const headings = React.useMemo(() => extractMarkdownHeadings(docMarkdown), [docMarkdown])
         const hasToc = headings.length >= 2
-        const hasTocMargin = paperMaxWidth !== 'full' && shellWidth >= paperMaxWidth + 276
-        const rightMarginWidth = paperMaxWidth !== 'full' ? Math.max(0, Math.floor((shellWidth - paperWidth) / 2) - 12) : 0
+        const effectiveShapeOf = ann => previewShapes[ann.id] ?? ann.shape
+        const marginLayout = React.useMemo(() => {
+          const candidates = canvasAnns
+            .filter(a => Boolean(a.note) || a.id === editingAnnId)
+            .map(a => {
+              const shp = previewShapes[a.id] ?? a.shape
+              return { ann: a, bounds: shapeBounds(shp, paperWidth), editing: a.id === editingAnnId }
+            })
+            .toSorted((a, b) => (a.bounds.y - b.bounds.y) || ((a.ann.createdAt ?? 0) - (b.ann.createdAt ?? 0)))
+          const cards = []
+          const byId = new Map()
+          let cursor = 8
+          for (const entry of candidates) {
+            const top = Math.max(8, Math.max(entry.bounds.y - 4, cursor))
+            const noteChars = (entry.ann.note || '').length
+            const estLines = Math.min(6, Math.max(1, Math.ceil(noteChars / 14)))
+            const estH = entry.editing
+              ? (entry.ann.quote ? 136 : 112)
+              : (46 + (entry.ann.quote ? 22 : 0) + estLines * 19)
+            const card = { ...entry, top, estH }
+            cards.push(card)
+            byId.set(entry.ann.id, card)
+            cursor = top + estH + 10
+          }
+          return { cards, byId, minHeight: cards.length > 0 ? cursor + 24 : 0 }
+        }, [canvasAnns, editingAnnId, previewShapes, paperWidth])
+        const hasMarginRail = showLayer && shellWidth >= 760 && marginLayout.cards.length > 0
+        const marginRailW = shellWidth >= 1140 ? 264 : 228
+        const stageMaxW = paperMaxWidth === 'full' ? shellWidth : (paperMaxWidth + (hasMarginRail ? marginRailW + 18 : 0))
+        const hasTocMargin = paperMaxWidth !== 'full' && shellWidth >= stageMaxW + 256
+        const rightMarginWidth = paperMaxWidth !== 'full' && !hasMarginRail ? Math.max(0, Math.floor((shellWidth - paperWidth) / 2) - 12) : 0
         const tocDockedVisible = hasToc && hasTocMargin && tocOpen
         const tocMiniVisible = hasToc && hasTocMargin && !tocOpen
         const tocPopoverVisible = hasToc && !hasTocMargin && tocPopoverOpen
-        const tocRailWidth = hasTocMargin ? Math.min(208, Math.max(156, Math.floor((shellWidth - paperMaxWidth) / 2) - 24)) : 244
+        const tocRailWidth = hasTocMargin ? Math.min(208, Math.max(156, Math.floor((shellWidth - stageMaxW) / 2) - 20)) : 244
 
         React.useEffect(() => {
           setActiveHeadingIdx(0)
@@ -3009,7 +3140,6 @@ window.__ModuleLoader__.load({
         }, [hasTocMargin, hasSessionStrip, toolbarCollapsed, toolbarPos])
         const editingAnn = allAnns.find(a => a.id === editingAnnId) ?? null
         const selectedAnn = canvasAnns.find(a => a.id === selectedAnnId) ?? null
-        const effectiveShapeOf = ann => previewShapes[ann.id] ?? ann.shape
         const isRunning = rt?.state === 'running' || rt?.state === 'needs_attention'
         const rtDot = rt?.state === 'running' ? 'running' : rt?.state === 'needs_attention' ? 'needs_attention' : 'idle'
 
@@ -3653,6 +3783,7 @@ window.__ModuleLoader__.load({
             ref: scrollRef,
             className: `mmp-doc-scroll${isConvView ? ' is-conv' : ''}${hasFloatingBar ? ' has-float-bar' : ''}`,
           },
+          h('div', { className: `mmp-stage${hasMarginRail ? ' has-margin' : ''}` },
           h('article', {
             ref: paperRef,
             className: `mmp-paper${tool !== 'read' ? ' is-drawing' : ''}${tool === 'eraser' ? ' is-erasing' : ''}${resizingWidth ? ' is-resizing' : ''}${dragOver ? ' is-drag-over' : ''}`,
@@ -3896,7 +4027,24 @@ window.__ModuleLoader__.load({
                 )
               }),
               renderSelectionBox(),
-              editingAnn && editingAnn.shape && rightMarginWidth >= 244 ? (() => {
+              hasMarginRail ? (() => {
+                const connId = editingAnnId || hoveredAnnId || selectedAnnId
+                const card = connId ? marginLayout.byId.get(connId) : null
+                if (!card) return null
+                const color = COLOR_CSS[card.ann.shape?.color] || COLOR_CSS.vermilion
+                return h('line', {
+                  key: `conn-${card.ann.id}`,
+                  x1: Math.min(paperWidth, card.bounds.x + card.bounds.w + 2),
+                  y1: card.bounds.y + Math.min(card.bounds.h, 24) / 2,
+                  x2: paperWidth + 18,
+                  y2: card.top + 18,
+                  stroke: color,
+                  strokeWidth: 1.25,
+                  strokeDasharray: '3 3',
+                  opacity: 0.65,
+                  pointerEvents: 'none',
+                })
+              })() : (editingAnn && editingAnn.shape && rightMarginWidth >= 244 ? (() => {
                 const b = shapeBounds(effectiveShapeOf(editingAnn), paperWidth)
                 const color = COLOR_CSS[editingAnn.shape?.color] || COLOR_CSS.vermilion
                 return h('line', {
@@ -3911,7 +4059,7 @@ window.__ModuleLoader__.load({
                   opacity: 0.55,
                   pointerEvents: 'none',
                 })
-              })() : null,
+              })() : null),
               drawing ? renderShapeSvg(
                 drawing,
                 paperWidth,
@@ -3926,6 +4074,7 @@ window.__ModuleLoader__.load({
               const color = COLOR_CSS[shp?.color] || COLOR_CSS.vermilion
               const isPin = shp?.kind === 'pin'
               const isSel = a.targetId === 'sel' && shp?.kind === 'rect'
+              if (hasMarginRail && isSel && marginLayout.byId.has(a.id)) return null
               const hasOuterSlot = rightMarginWidth >= 34
               const badgeLeft = isPin
                 ? Math.max(4, Math.min(paperWidth - 26, pos.x - 10))
@@ -3957,7 +4106,7 @@ window.__ModuleLoader__.load({
                 },
               }, a.shortId)
             }),
-            editingAnn && editingAnn.shape ? h(InlineNotePopover, {
+            !hasMarginRail && editingAnn && editingAnn.shape ? h(InlineNotePopover, {
               item: editingAnn,
               bounds: shapeBounds(effectiveShapeOf(editingAnn), paperWidth),
               paperWidth,
@@ -3966,7 +4115,57 @@ window.__ModuleLoader__.load({
               onDelete: removeAnn,
               onClose: () => setEditingAnnId(null),
               t,
-            }) : null) : null)),
+            }) : null) : null),
+          hasMarginRail ? h('aside', {
+            className: 'mmp-margin-rail',
+            'aria-label': t('marginNotesLabel'),
+            style: { width: `${marginRailW}px`, minHeight: `${marginLayout.minHeight}px` },
+          },
+          marginLayout.cards.map(card => h(MarginNoteCard, {
+            key: `mc-${card.ann.id}`,
+            item: card.ann,
+            editing: card.editing,
+            active: hoveredAnnId === card.ann.id || selectedAnnId === card.ann.id,
+            highlighted: flashAnnId === card.ann.id,
+            style: { top: `${card.top}px` },
+            onStartEdit: () => { setSelectedAnnId(card.ann.id); setEditingAnnId(card.ann.id) },
+            onUpdate: (annId, patch) => store.operate({ action: 'update_annotation', memorialId: memorial.id, annotationId: annId, ...patch }),
+            onDelete: removeAnn,
+            onRequeue: annId => void store.operate({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: annId }),
+            onClose: () => setEditingAnnId(null),
+            onEnter: () => setHoveredAnnId(card.ann.id),
+            onLeave: () => setHoveredAnnId(cur => (cur === card.ann.id ? null : cur)),
+            t,
+          }))) : null),
+          !hasMarginRail && showLayer && marginLayout.cards.some(c => Boolean(c.ann.note)) ? h('section', {
+            className: 'mmp-inline-notes',
+            style: alignedContainerStyle,
+            'aria-label': t('marginNotesLabel'),
+          },
+          h('div', { className: 'mmp-inline-notes-head' },
+            h('span', { className: 'mmp-field-lbl' }, `${t('marginNotesLabel')} (${marginLayout.cards.filter(c => Boolean(c.ann.note)).length})`)),
+          h('div', { className: 'mmp-inline-notes-list' },
+            marginLayout.cards.filter(c => Boolean(c.ann.note)).map(card => h(MarginNoteCard, {
+              key: `in-${card.ann.id}`,
+              item: card.ann,
+              editing: false,
+              active: hoveredAnnId === card.ann.id || selectedAnnId === card.ann.id,
+              highlighted: flashAnnId === card.ann.id,
+              style: null,
+              onStartEdit: () => {
+                setSelectedAnnId(card.ann.id)
+                setEditingAnnId(card.ann.id)
+                const scroller = findScrollContainer(scrollRef.current)
+                if (card.bounds?.y !== undefined) scroller?.scrollTo?.({ top: Math.max(0, card.bounds.y - 160), behavior: 'smooth' })
+              },
+              onUpdate: (annId, patch) => store.operate({ action: 'update_annotation', memorialId: memorial.id, annotationId: annId, ...patch }),
+              onDelete: removeAnn,
+              onRequeue: annId => void store.operate({ action: 'requeue_annotation', memorialId: memorial.id, annotationId: annId }),
+              onClose: () => setEditingAnnId(null),
+              onEnter: () => setHoveredAnnId(card.ann.id),
+              onLeave: () => setHoveredAnnId(cur => (cur === card.ann.id ? null : cur)),
+              t,
+            })))) : null),
 
           !isConvView ? h('footer', { className: 'mmp-reply-dock' },
             trayOpen ? renderTraySheet() : null,
@@ -5279,6 +5478,28 @@ window.__ModuleLoader__.load({
 .mmp-sel-act:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
 .mmp-sel-dot{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-error-primary);flex:none}
 .mmp-sel-sep{width:.5px;height:16px;margin:0 2px;background:var(--dsw-alias-border-l2);flex:none}
+.mmp-stage{display:flex;align-items:flex-start;justify-content:center;width:100%;min-width:0}
+.mmp-stage.has-margin{gap:18px}
+.mmp-stage.has-margin .mmp-paper{flex:1 1 0;min-width:0;margin:0}
+.mmp-margin-rail{position:relative;flex:none;box-sizing:border-box}
+.mmp-margin-rail .mmp-margin-card{position:absolute;left:0;right:0;transition:top 140ms ease,border-color 120ms,background-color 120ms,box-shadow 120ms}
+.mmp-margin-card{position:relative;display:flex;flex-direction:column;gap:5px;padding:8px 10px 8px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:11px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);cursor:pointer;box-sizing:border-box}
+.mmp-margin-card::before{content:'';position:absolute;left:0;top:8px;bottom:8px;width:2.5px;border-radius:0 2px 2px 0;background:var(--ink)}
+.mmp-margin-card.is-active,.mmp-margin-card.is-editing{border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);box-shadow:0 4px 16px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.04)}
+.mmp-margin-card.is-editing{cursor:default;z-index:20;gap:6px}
+.mmp-margin-card.is-sent{opacity:.76}
+.mmp-margin-card.is-flash{animation:mmp-pulse 1.8s ease-out}
+.mmp-margin-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.mmp-margin-id{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:17px;padding:0 5px;border-radius:999px;background:var(--ink);color:#fff;font:600 10px/1 var(--ds-font-family-code,ui-monospace,monospace)}
+.mmp-margin-intent{font-size:11px;font-weight:500;color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.mmp-margin-sent{font-size:10.5px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.mmp-margin-acts{display:inline-flex;align-items:center;gap:2px;opacity:0;transition:opacity 110ms}
+.mmp-margin-card.is-active .mmp-margin-acts,.mmp-margin-card:focus-within .mmp-margin-acts{opacity:1}
+.mmp-margin-quote{padding:2px 6px;border-left:2px solid var(--dsw-alias-border-l2);font-size:11px;line-height:1.35;color:var(--dsw-alias-label-tertiary)}
+.mmp-margin-text{margin:0;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-primary);white-space:pre-wrap;word-break:break-word}
+.mmp-inline-notes{width:100%;margin-top:8px;padding:12px 16px 0;border-top:.5px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column;gap:8px;box-sizing:border-box}
+.mmp-inline-notes-head{display:flex;align-items:center;justify-content:space-between}
+.mmp-inline-notes-list{display:flex;flex-direction:column;gap:8px}
 .mmp-pop{position:absolute;z-index:25;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-2);box-shadow:0 10px 28px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.06);display:flex;flex-direction:column;gap:6px;pointer-events:auto}
 .mmp-pop.is-margin{box-shadow:0 4px 16px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05)}
 .mmp-pop-head{display:flex;align-items:center;justify-content:space-between;gap:4px}
@@ -5343,6 +5564,8 @@ window.__ModuleLoader__.load({
 
 @media (hover:hover){
   .mmp-list-item:hover,.mmp-tray-jump:hover,.mmp-tool-grip:hover,.mmp-toc-btn:hover,.mmp-toc-mini:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover{background:var(--dsw-alias-interactive-bg-hover)}
+  .mmp-margin-card:not(.is-editing):hover{border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
+  .mmp-margin-card:hover .mmp-margin-acts{opacity:1}
   .mmp-toc-btn:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover{color:var(--dsw-alias-label-primary)}
   .mmp-pin-badge:hover{transform:scale(1.12)}
   .mmp-width-rail:hover::after,.mmp-side-resizer:hover::after{background:var(--dsw-alias-border-l2)}
@@ -5366,9 +5589,10 @@ window.__ModuleLoader__.load({
 }
 @media (pointer:coarse){
   .mmp-width-rail,.mmp-side-resizer{display:none}
+  .mmp-margin-acts{opacity:1}
 }
 @media (max-width:768px),(pointer:coarse){
-  .mmp-textarea,.mmp-search-in,.mmp-create-input,.mmp-gen-focus,.mmp-title-input,.mmp-rename-input{font-size:16px}
+  .mmp-textarea,.mmp-search-in,.mmp-create-input,.mmp-gen-focus,.mmp-title-input,.mmp-rename-input,.mmp-margin-input{font-size:16px}
 }
 ` },
     },
