@@ -4,7 +4,13 @@ export const SKILL_WHEN_TO_USE = 'Use when delivering a non-trivial investigatio
 
 export const SKILL_CONTENT = `# DSH Memorial Authoring Guide
 
-Submit a crisp, standalone, shareable Markdown brief via \`memorial_submit\` (\`title\`, \`body\`, optional \`conclusion\`, optional \`decision\`, optional \`attachments\`). Write for an end user or decision maker who has NOT read this chat and does NOT care about code implementation.
+Submit a crisp, standalone, shareable WHOLE-SESSION Markdown brief (全局奏折) via \`memorial_submit\` (\`title\`, \`body\`, optional \`conclusion\`, optional \`decision\`, optional \`attachments\`). Write for an end user or decision maker who has NOT read this chat and does NOT care about code implementation.
+
+## Whole-Session Global Scope (CRITICAL)
+
+- Unless the user explicitly asked for a narrow single-topic brief, cover the **entire arc of the session from start to finish** (original goal, earlier completed milestones and settled decisions, plus the latest changes and remaining gaps).
+- NEVER write only about the last 1-2 turns while ignoring earlier deliverables in the same session.
+- Organize all work by theme or user-visible outcome (not a turn-by-turn chronological log). When updating an existing memorial (\`v2\`, \`v3\`...), merge new progress with earlier still-valid outcomes so the brief remains a complete global view.
 
 ## pstack Skill Orchestration
 
@@ -24,10 +30,10 @@ When pstack skills are installed in the workspace, apply them in this exact sequ
 
 ## Structure (60-Second Story with Clean TOC Headings)
 
-1. **Concrete \`title\` + blockquote bottom line**: open \`body\` with a 1-2 sentence blockquote (\`>\`) stating the conclusion, what changed for the user, and whether anything still needs a decision.
-2. **\`## 前因与问题\` (Why & What Went Wrong)**: explain in plain language why this came up and what felt broken or frustrating. Never replay chat turns chronologically.
-3. **\`## 现在如何\` (What Changed)**: describe the new user experience clearly (a short before/after table works best when 3+ behaviors changed).
-4. **\`## 方案与取舍\` (Key Trade-offs)**: explain why this direction won over alternatives in user/product terms.
+1. **Concrete \`title\` + blockquote bottom line**: open \`body\` with a 1-2 sentence blockquote (\`>\`) stating the global conclusion across the whole session, the overall user-visible outcome, and whether anything still needs a decision.
+2. **\`## 全局背景与核心目标\` (Global Context & Problems Solved)**: explain in plain language what this entire session set out to solve and the main problems uncovered across earlier and recent stages. Never replay chat turns chronologically.
+3. **\`## 整体成果与现状\` (Full Outcomes Across the Session)**: present ALL key user-visible capabilities, milestones, and fixes achieved from start to finish (a short table or grouped bullets works best when 3+ outcomes exist).
+4. **\`## 关键方案与取舍\` (Key Decisions & Trade-offs)**: summarize the key product/workflow decisions settled across the session (earlier and recent) in plain user terms.
 5. **Inline visuals only when clearer than prose**:
    - Local screenshots, UI diffs, or generated images: embed directly with Markdown \`![简短说明](path)\` (and/or include them in \`attachments\`) so the user can view them inline, zoom in, and annotate right on top of them.
    - \`\`\`mermaid\`\`\` (\`flowchart LR\` / \`flowchart TD\`, <= 5 concise nodes, short labels <= 12 chars) for high-level flow.

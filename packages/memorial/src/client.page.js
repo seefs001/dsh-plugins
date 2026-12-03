@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const {
       Button, Checkbox, CodeBlock, DisclosureRow, ImageLightbox, Input, MarkdownText,
-      Menu, Modal, QuotePreview, SegmentedTabs, StateDot, Tag, Toast, Tooltip,
+      Menu, Modal, SegmentedTabs, StateDot, Tag, Toast, Tooltip,
       writeClipboard,
       IconCheckCircleOutlineRegular, IconCheckOutlineRegular, IconChevronDownOutlineRegular,
       IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular,
@@ -1382,13 +1382,18 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function renderShapeSvg(shape, width, keyPrefix, markerId, { selected, hovered, highlighted, interactive, erasing, onPointerDown, onDoubleClick, onEnter, onLeave } = {}) {
+    function renderShapeSvg(shape, width, keyPrefix, markerId, { selected, hovered, highlighted, interactive, erasing, isTextHighlight, onPointerDown, onDoubleClick, onEnter, onLeave } = {}) {
       if (!shape || width <= 0) return null
       const color = erasing && hovered ? 'var(--dsw-alias-state-error-primary)' : (COLOR_CSS[shape.color] || COLOR_CSS.vermilion)
-      const sw = highlighted ? 3.4 : (selected ? 2.8 : (hovered ? 2.7 : 2.2))
+      const sw = highlighted ? 3.2 : (selected ? 2.5 : (hovered ? 2.4 : 2))
       const cls = [
         highlighted ? 'mmp-shape-pulse' : '',
         interactive ? 'mmp-shape-hit' : '',
+        erasing && hovered ? 'mmp-shape-erase' : '',
+      ].filter(Boolean).join(' ') || undefined
+      const strokeCls = [
+        highlighted ? 'mmp-shape-pulse' : '',
+        interactive ? (erasing ? 'mmp-shape-hit' : 'mmp-shape-hit-stroke') : '',
         erasing && hovered ? 'mmp-shape-erase' : '',
       ].filter(Boolean).join(' ') || undefined
       const handlers = interactive ? {
@@ -1418,6 +1423,37 @@ window.__ModuleLoader__.load({
         const ry = shape.y
         const rw = Math.max(12, (shape.w || 0) * width)
         const rh = Math.max(12, shape.h || 0)
+        if (isTextHighlight) {
+          const ulY = ry + rh
+          return h('g', { key: keyPrefix, className: highlighted ? 'mmp-shape-pulse' : undefined },
+            h('rect', {
+              x: rx,
+              y: ry,
+              width: rw,
+              height: rh,
+              rx: 3,
+              fill: color,
+              fillOpacity: erasing && hovered ? 0.2 : (selected || highlighted ? 0.14 : (hovered ? 0.11 : 0.08)),
+              stroke: 'none',
+              pointerEvents: erasing ? 'all' : 'none',
+              ...(erasing ? handlers : {}),
+            }),
+            interactive ? h('line', {
+              x1: rx, y1: ulY, x2: rx + rw, y2: ulY,
+              stroke: 'transparent',
+              strokeWidth: 10,
+              className: erasing ? 'mmp-shape-hit' : 'mmp-shape-ul-hit',
+              ...handlers,
+            }) : null,
+            h('line', {
+              x1: rx, y1: ulY, x2: rx + rw, y2: ulY,
+              stroke: color,
+              strokeWidth: selected || highlighted ? 2.2 : (hovered ? 2 : 1.6),
+              strokeLinecap: 'round',
+              opacity: erasing && hovered ? 0.6 : 0.88,
+              pointerEvents: 'none',
+            }))
+        }
         return h('rect', {
           key: keyPrefix,
           x: rx,
@@ -1426,10 +1462,10 @@ window.__ModuleLoader__.load({
           height: rh,
           rx: 8,
           fill: color,
-          fillOpacity: erasing && hovered ? 0.22 : (selected || highlighted ? 0.13 : (hovered ? 0.11 : 0.06)),
+          fillOpacity: erasing && hovered ? 0.16 : (selected || highlighted ? 0.06 : (hovered ? 0.05 : 0.02)),
           stroke: color,
           strokeWidth: sw,
-          className: cls,
+          className: strokeCls,
           ...handlers,
         })
       }
@@ -1443,10 +1479,10 @@ window.__ModuleLoader__.load({
           rx: rw,
           ry: rh,
           fill: color,
-          fillOpacity: erasing && hovered ? 0.22 : (selected || highlighted ? 0.13 : (hovered ? 0.11 : 0.06)),
+          fillOpacity: erasing && hovered ? 0.16 : (selected || highlighted ? 0.06 : (hovered ? 0.05 : 0.02)),
           stroke: color,
           strokeWidth: sw,
-          className: cls,
+          className: strokeCls,
           ...handlers,
         })
       }
@@ -1655,7 +1691,7 @@ window.__ModuleLoader__.load({
         return t('intentFix')
       }
 
-      function InlineNotePopover({ item, bounds, paperWidth, onUpdate, onDelete, onClose, t }) {
+      function InlineNotePopover({ item, bounds, paperWidth, rightMargin = 0, onUpdate, onDelete, onClose, t }) {
         const [note, setNote] = React.useState(item.note || '')
         const [intent, setIntent] = React.useState(item.intent || 'fix')
         const inputRef = React.useRef(null)
@@ -1683,12 +1719,19 @@ window.__ModuleLoader__.load({
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save() }
         }
 
-        const popWidth = Math.min(324, Math.max(240, paperWidth - 16))
-        const left = Math.max(8, Math.min(Math.max(8, paperWidth - popWidth - 8), bounds.x))
-        const top = Math.max(8, bounds.y + bounds.h + 12)
+        const dockRight = rightMargin >= 244
+        const popWidth = dockRight
+          ? Math.min(296, Math.max(232, rightMargin - 12))
+          : Math.min(316, Math.max(240, paperWidth - 16))
+        const left = dockRight
+          ? paperWidth + 14
+          : Math.max(8, Math.min(Math.max(8, paperWidth - popWidth - 8), bounds.x))
+        const top = dockRight
+          ? Math.max(8, bounds.y - 6)
+          : Math.max(8, bounds.y + bounds.h + 10)
 
         return h('div', {
-          className: 'mmp-pop',
+          className: `mmp-pop${dockRight ? ' is-margin' : ''}`,
           style: { left: `${left}px`, top: `${top}px`, width: `${popWidth}px` },
           onPointerDown: e => e.stopPropagation(),
           onClick: e => e.stopPropagation(),
@@ -1709,7 +1752,7 @@ window.__ModuleLoader__.load({
             icon: h(IconTrashOutlineRegular, { size: 13 }),
             onClick: () => { void onDelete(item.id); onClose() },
           })),
-        item.quote ? h('div', { className: 'mmp-pop-quote' }, h(QuotePreview, { text: item.quote })) : null,
+        item.quote ? h('div', { className: 'mmp-pop-quote-line mmp-ellip', title: item.quote }, item.quote) : null,
         h('div', { className: 'mmp-pop-row' },
           h(Input, {
             ref: inputRef,
@@ -2818,7 +2861,7 @@ window.__ModuleLoader__.load({
             action: 'add_annotation',
             memorialId: memorial.id,
             observedVersion: viewedVersion,
-            targetId: 'brief',
+            targetId: 'sel',
             targetLabel: s.quote.slice(0, 44),
             quote: s.quote,
             intent,
@@ -2826,7 +2869,7 @@ window.__ModuleLoader__.load({
             shape: { kind: 'rect', color: inkColor, x: s.x, y: s.y, w: s.w, h: s.h },
           }).then(res => {
             const nid = res?.result?.annotation?.id
-            if (nid) { expandToolbar(); setSelectedAnnId(nid); setEditingAnnId(nid) }
+            if (nid) { setSelectedAnnId(nid); setEditingAnnId(nid) }
           }, err => showToast(err?.message || String(err)))
         }
 
@@ -2878,6 +2921,7 @@ window.__ModuleLoader__.load({
         const headings = React.useMemo(() => extractMarkdownHeadings(docMarkdown), [docMarkdown])
         const hasToc = headings.length >= 2
         const hasTocMargin = paperMaxWidth !== 'full' && shellWidth >= paperMaxWidth + 276
+        const rightMarginWidth = paperMaxWidth !== 'full' ? Math.max(0, Math.floor((shellWidth - paperWidth) / 2) - 12) : 0
         const tocDockedVisible = hasToc && hasTocMargin && tocOpen
         const tocMiniVisible = hasToc && hasTocMargin && !tocOpen
         const tocPopoverVisible = hasToc && !hasTocMargin && tocPopoverOpen
@@ -3100,7 +3144,7 @@ window.__ModuleLoader__.load({
         ]
 
         const renderSelectionBox = () => {
-          if (!selectedAnn || tool !== 'read') return null
+          if (!selectedAnn || tool !== 'read' || selectedAnn.targetId === 'sel') return null
           const shp = effectiveShapeOf(selectedAnn)
           if (!shp || shp.kind === 'pin') return null
           const b = shapeBounds(shp, paperWidth)
@@ -3814,6 +3858,7 @@ window.__ModuleLoader__.load({
                 }, h('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: COLOR_CSS[c] })))),
               canvasAnns.map(a => {
                 const shp = effectiveShapeOf(a)
+                const isSel = a.targetId === 'sel' && shp?.kind === 'rect'
                 return renderShapeSvg(
                   shp,
                   paperWidth,
@@ -3825,11 +3870,20 @@ window.__ModuleLoader__.load({
                     highlighted: flashAnnId === a.id,
                     interactive: tool === 'read' || tool === 'eraser',
                     erasing: tool === 'eraser',
-                    onPointerDown: e => startShapeDrag(e, a, 'move'),
+                    isTextHighlight: isSel,
+                    onPointerDown: e => {
+                      if (isSel && tool === 'read') {
+                        e.stopPropagation()
+                        setSelectedAnnId(a.id)
+                        setEditingAnnId(cur => (cur === a.id ? null : a.id))
+                        return
+                      }
+                      startShapeDrag(e, a, 'move')
+                    },
                     onDoubleClick: e => {
                       e.stopPropagation()
                       if (tool === 'eraser') return
-                      expandToolbar()
+                      if (!isSel) expandToolbar()
                       setSelectedAnnId(a.id)
                       setEditingAnnId(a.id)
                     },
@@ -3842,6 +3896,22 @@ window.__ModuleLoader__.load({
                 )
               }),
               renderSelectionBox(),
+              editingAnn && editingAnn.shape && rightMarginWidth >= 244 ? (() => {
+                const b = shapeBounds(effectiveShapeOf(editingAnn), paperWidth)
+                const color = COLOR_CSS[editingAnn.shape?.color] || COLOR_CSS.vermilion
+                return h('line', {
+                  key: `conn-${editingAnn.id}`,
+                  x1: Math.min(paperWidth, b.x + b.w + 2),
+                  y1: b.y + Math.min(b.h, 24) / 2,
+                  x2: paperWidth + 14,
+                  y2: Math.max(14, b.y + 8),
+                  stroke: color,
+                  strokeWidth: 1.2,
+                  strokeDasharray: '3 3',
+                  opacity: 0.55,
+                  pointerEvents: 'none',
+                })
+              })() : null,
               drawing ? renderShapeSvg(
                 drawing,
                 paperWidth,
@@ -3851,23 +3921,37 @@ window.__ModuleLoader__.load({
               ) : null),
             canvasAnns.map(a => {
               const shp = effectiveShapeOf(a)
+              const b = shapeBounds(shp, paperWidth)
               const pos = shapeAnchorPos(shp, paperWidth)
               const color = COLOR_CSS[shp?.color] || COLOR_CSS.vermilion
+              const isPin = shp?.kind === 'pin'
+              const isSel = a.targetId === 'sel' && shp?.kind === 'rect'
+              const hasOuterSlot = rightMarginWidth >= 34
+              const badgeLeft = isPin
+                ? Math.max(4, Math.min(paperWidth - 26, pos.x - 10))
+                : isSel
+                  ? (hasOuterSlot ? paperWidth + 8 : Math.max(4, paperWidth - 26))
+                  : Math.max(4, Math.min(hasOuterSlot ? paperWidth + 8 : paperWidth - 26, b.x + b.w + 4))
+              const badgeTop = isPin
+                ? Math.max(4, pos.y - 10)
+                : isSel
+                  ? Math.max(2, b.y + 1)
+                  : Math.max(2, b.y - 9)
               return h('button', {
                 key: `pin-${a.id}`,
                 type: 'button',
                 className: `mmp-pin-badge${editingAnnId === a.id || selectedAnnId === a.id ? ' is-open' : ''}${flashAnnId === a.id ? ' is-flash' : ''}${a.state !== 'draft' ? ' is-sent' : ''}`,
-                style: { left: `${Math.max(4, Math.min(paperWidth - 30, pos.x - 10))}px`, top: `${Math.max(4, pos.y - 12)}px`, '--ink': color },
+                style: { left: `${badgeLeft}px`, top: `${badgeTop}px`, '--ink': color },
                 title: a.note || a.quote || a.shortId,
                 onPointerDown: e => {
                   e.stopPropagation()
                   if (tool === 'eraser') { removeAnn(a.id); return }
-                  if (shp?.kind === 'pin' && tool === 'read') startShapeDrag(e, a, 'move')
+                  if (isPin && tool === 'read') startShapeDrag(e, a, 'move')
                 },
                 onClick: e => {
                   e.stopPropagation()
                   if (tool === 'eraser') return
-                  expandToolbar()
+                  if (!isSel) expandToolbar()
                   setSelectedAnnId(a.id)
                   setEditingAnnId(cur => (cur === a.id ? null : a.id))
                 },
@@ -3877,6 +3961,7 @@ window.__ModuleLoader__.load({
               item: editingAnn,
               bounds: shapeBounds(effectiveShapeOf(editingAnn), paperWidth),
               paperWidth,
+              rightMargin: rightMarginWidth,
               onUpdate: (annId, patch) => store.operate({ action: 'update_annotation', memorialId: memorial.id, annotationId: annId, ...patch }),
               onDelete: removeAnn,
               onClose: () => setEditingAnnId(null),
@@ -5169,13 +5254,15 @@ window.__ModuleLoader__.load({
 .mmp-overlay.is-erasing{cursor:not-allowed}
 .mmp-overlay-svg{display:block;width:100%;height:100%;overflow:visible}
 .mmp-shape-hit{pointer-events:all;cursor:grab}
-.mmp-shape-hit:active{cursor:grabbing}
-.mmp-overlay.is-erasing .mmp-shape-hit{cursor:pointer}
+.mmp-shape-hit:active,.mmp-shape-hit-stroke:active{cursor:grabbing}
+.mmp-shape-hit-stroke{pointer-events:stroke;cursor:grab}
+.mmp-shape-ul-hit{pointer-events:stroke;cursor:pointer}
+.mmp-overlay.is-erasing .mmp-shape-hit,.mmp-overlay.is-erasing .mmp-shape-hit-stroke,.mmp-overlay.is-erasing .mmp-shape-ul-hit{cursor:pointer}
 .mmp-shape-erase{filter:drop-shadow(0 0 4px var(--dsw-alias-state-error-primary))}
 .mmp-handle{fill:var(--dsw-alias-bg-base);stroke:var(--dsw-alias-state-business-primary);stroke-width:1.5;pointer-events:all;cursor:grab}
 .mmp-handle-nw,.mmp-handle-se{cursor:nwse-resize}
 .mmp-handle-ne,.mmp-handle-sw{cursor:nesw-resize}
-.mmp-pin-badge{position:absolute;pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 6px;border:1.5px solid var(--dsw-alias-bg-base);border-radius:999px;background:var(--ink);color:#fff;font:600 10.5px/1 var(--ds-font-family-code,ui-monospace,monospace);cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.2);z-index:12;transition:transform 120ms}
+.mmp-pin-badge{position:absolute;pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:18px;padding:0 5px;border:1.5px solid var(--dsw-alias-bg-base);border-radius:999px;background:var(--ink);color:#fff;font:600 10px/1 var(--ds-font-family-code,ui-monospace,monospace);cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.18);z-index:12;transition:transform 120ms}
 .mmp-pin-badge.is-sent{opacity:.72}
 .mmp-pin-badge.is-open{transform:scale(1.12)}
 .mmp-pin-badge.is-flash,.mmp-shape-pulse{animation:mmp-pulse 1.8s ease-out}
@@ -5192,10 +5279,11 @@ window.__ModuleLoader__.load({
 .mmp-sel-act:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
 .mmp-sel-dot{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-error-primary);flex:none}
 .mmp-sel-sep{width:.5px;height:16px;margin:0 2px;background:var(--dsw-alias-border-l2);flex:none}
-.mmp-pop{position:absolute;z-index:25;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:14px;background:var(--dsw-alias-bg-layer-2);box-shadow:0 10px 30px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.06);display:flex;flex-direction:column;gap:8px;pointer-events:auto}
+.mmp-pop{position:absolute;z-index:25;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-2);box-shadow:0 10px 28px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.06);display:flex;flex-direction:column;gap:6px;pointer-events:auto}
+.mmp-pop.is-margin{box-shadow:0 4px 16px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.05)}
 .mmp-pop-head{display:flex;align-items:center;justify-content:space-between;gap:4px}
 .mmp-pop-intents{display:flex;align-items:center;gap:2px;flex-wrap:wrap}
-.mmp-pop-quote{max-height:56px;overflow:hidden}
+.mmp-pop-quote-line{padding:3px 7px;border-left:2px solid var(--dsw-alias-border-l2);font-size:11.5px;line-height:1.35;color:var(--dsw-alias-label-tertiary)}
 .mmp-pop-row{display:flex;align-items:center;gap:6px}
 .mmp-pop-row>*:first-child{flex:1 1 auto;min-width:0}
 .mmp-pop-row>*:last-child{flex:none;white-space:nowrap}
