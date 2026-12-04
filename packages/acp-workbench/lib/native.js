@@ -1145,6 +1145,9 @@ class AcpTurn {
               this.emitSubCallStart(record, parentRecord)
             }
           }
+        } else if (!cliParentOf(call) && !agySubagentIdOf(call)) {
+          const created = this.ingestTopToolUpdate({ ...mergePermissionToolCall({}, call), toolCallId: call.toolCallId })
+          delete created.tool.toolCallId
         }
       }
       this.wake()
@@ -1228,7 +1231,7 @@ class AcpTurn {
       const text = content?.type === 'text' ? content.text
         : content?.type === 'resource' && typeof content.resource?.text === 'string' ? content.resource.text
           : content?.type ? pointer(content) : null
-      if (typeof text === 'string' && text !== '') this.queue.push({ kind: 'thought', text })
+      if (typeof text === 'string' && text !== '') this.queue.push({ kind: 'thought', text, messageId: update.messageId })
       this.wake()
       return
     }
@@ -1242,7 +1245,7 @@ class AcpTurn {
           : content.type === 'resource' && typeof content.resource?.text === 'string' ? content.resource.text
             : pointer(content)
         if (typeof text === 'string' && text !== '') {
-          this.queue.push({ kind: 'text', text })
+          this.queue.push({ kind: 'text', text, messageId: update.messageId })
           if (this.replyHead.length < 320) {
             this.replyHead += text.slice(0, 320 - this.replyHead.length)
             const preview = compactPreview(this.replyHead)
@@ -1682,6 +1685,7 @@ class AcpTurn {
     let openKind = null
     let openText = ''
     let openNormalizer = null
+    let openMessageId = null
     const pendingCalls = []
     let batchDeadline = null
     let batchMaxDeadline = null
@@ -1706,6 +1710,7 @@ class AcpTurn {
       openKind = null
       openText = ''
       openNormalizer = null
+      openMessageId = null
     }
 
     try {
@@ -1851,13 +1856,15 @@ class AcpTurn {
 
         this.shiftQueue()
         const nextKind = next.kind === 'thought' ? 'reasoning' : 'text'
-        if (openKind !== nextKind) {
+        const nextMessageId = typeof next.messageId === 'string' && next.messageId ? next.messageId : null
+        if (openKind !== nextKind || (nextMessageId && openMessageId && nextMessageId !== openMessageId)) {
           yield* closeOpenBlock()
           openKind = nextKind
           openText = ''
           openNormalizer = createMarkdownFileLinkNormalizer()
           yield { type: 'block-start', index, blockType: openKind }
         }
+        if (nextMessageId) openMessageId = nextMessageId
         const normalized = openNormalizer.push(next.text)
         if (normalized) {
           markDeltaTime()
@@ -1891,7 +1898,9 @@ class AcpTurn {
       if (emittedUsage) yield { type: 'usage', usage: emittedUsage }
       const reason = this.result.stopReason === 'cancelled'
         ? { kind: 'aborted', failure: { code: 'ABORTED', message: 'The external agent canceled this turn' } }
-        : { kind: this.result.stopReason === 'max_tokens' ? 'max-tokens' : 'stop' }
+        : this.result.stopReason === 'refusal'
+          ? { kind: 'error', failure: { code: 'CONTENT_REFUSED', message: 'The external agent refused to answer this turn' } }
+          : { kind: this.result.stopReason === 'max_tokens' ? 'max-tokens' : 'stop' }
       yield { type: 'finish', reason, replayState: { response: { acp: this.acpCheckpoint() } } }
     } catch (error) {
       await this.failTurn(error)
