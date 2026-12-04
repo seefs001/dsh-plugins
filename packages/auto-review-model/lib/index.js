@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { isAbsolute, relative, resolve as resolvePath, sep } from 'node:path'
 
 export const name = 'auto-review-model'
 export const inject = ['llm', 'webServer', 'connection', 'storageDomain']
@@ -10,6 +11,7 @@ export const LOG_PATH = '/auto-review-model/log'
 export const LOG_CLEAR_PATH = '/auto-review-model/log/clear'
 export const LOG_EVENTS_PATH = '/auto-review-model/log/events'
 export const PROMPT_MODES = ['default', 'append', 'replace']
+export const RULE_MODES = ['off', 'shadow', 'enforce']
 export const MAX_PROMPT_CHARS = 64 * 1024
 const MAX_BODY_BYTES = 256 * 1024
 const HEARTBEAT_MS = 25_000
@@ -20,14 +22,51 @@ const MAX_ARGS = 4000
 const MAX_REASON = 2000
 const MAX_RAW = 500
 
+export const OUTPUT_CONTRACT = `OUTPUT FORMAT
+Return exactly one JSON object and no other text. An allow object has exactly two members, risk and decision, and never has reason. The only valid shapes are:
+{"risk":"low","decision":"allow"}
+{"risk":"medium","decision":"allow"}
+{"risk":"medium","decision":"deny"}
+{"risk":"medium","decision":"deny","reason":"..."}
+{"risk":"high","decision":"deny"}
+{"risk":"high","decision":"deny","reason":"..."}
+Never return low with deny, high with allow, or a reason with allow.`
+
+export const READ_ONLY_TOOLS = new Map([
+  ['read', ['file_path', 'path']],
+  ['read_image', ['file_path', 'path']],
+  ['grep', ['path']],
+  ['glob', ['path']],
+  ['find', ['path']],
+  ['ls', ['path']],
+  ['cordis_inspect', []],
+  ['cordis_inspect_query', []],
+])
+const RULE_VERDICT = '{"risk":"low","decision":"allow"}'
+
 const str = value => (typeof value === 'string' ? value.trim() : '')
 const clip = (value, max) => (typeof value === 'string' ? (value.length > max ? `${value.slice(0, max)}…` : value) : '')
 const RISKS = ['low', 'medium', 'high']
 const STATUSES = ['ok', 'invalid', 'error']
+const EFFECTIVE = ['allow', 'ask', 'deny', 'cancel']
+const RULES = ['shadow', 'applied']
+const count = value => (Number.isFinite(value) && value >= 0 ? Math.round(value) : 0)
+
+function usageOf(raw) {
+  if (raw === null || typeof raw !== 'object') return undefined
+  return { input: count(raw.input), cached: count(raw.cached), output: count(raw.output) }
+}
+
+function tokenUsageOf(usage) {
+  if (usage === null || typeof usage !== 'object') return undefined
+  const cached = count(usage.cacheReadTokens)
+  return { input: count(usage.inputTokens) + cached + count(usage.cacheWriteTokens), cached, output: count(usage.outputTokens) }
+}
 
 function normalizeEntry(e) {
   if (e === null || typeof e !== 'object' || typeof e.id !== 'string' || typeof e.at !== 'number') return undefined
   const status = STATUSES.includes(e.status) ? e.status : 'error'
+  const usage = usageOf(e.usage)
   return {
     id: e.id,
     at: e.at,
@@ -47,6 +86,9 @@ function normalizeEntry(e) {
     ...(typeof e.reason === 'string' ? { reason: clip(e.reason, MAX_REASON) } : {}),
     ...(typeof e.error === 'string' ? { error: clip(e.error, MAX_REASON) } : {}),
     ...(typeof e.raw === 'string' ? { raw: clip(e.raw, MAX_RAW) } : {}),
+    ...(RULES.includes(e.rule) ? { rule: e.rule } : {}),
+    ...(EFFECTIVE.includes(e.effective) ? { effective: e.effective } : {}),
+    ...(usage === undefined ? {} : { usage }),
   }
 }
 
@@ -73,15 +115,62 @@ export const LOG_DOMAIN_SPEC = {
   tables: { sessions: { valueSchema: SESSION_LOG_SCHEMA } },
 }
 
-export function pendingCallOf(messages) {
-  const last = Array.isArray(messages) ? messages.at(-1) : undefined
-  const text = last?.content?.find?.(b => b?.type === 'text')?.text
+const textOf = message => message?.content?.find?.(b => b?.type === 'text')?.text
+
+function pendingOf(messages) {
   let call = null
-  try { call = JSON.parse(text) } catch {}
-  if (call === null || typeof call !== 'object') return { tool: '', mode: '', args: '' }
-  let args = typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments ?? null)
-  try { args = JSON.stringify(JSON.parse(args)) } catch {}
-  return { tool: typeof call.name === 'string' ? call.name : '', mode: typeof call.mode === 'string' ? call.mode : '', args: clip(args, MAX_ARGS) }
+  try { call = JSON.parse(textOf(Array.isArray(messages) ? messages.at(-1) : undefined)) } catch {}
+  if (call === null || typeof call !== 'object') return undefined
+  let args = call.arguments
+  if (typeof args === 'string') try { args = JSON.parse(args) } catch {}
+  return { name: typeof call.name === 'string' ? call.name : '', mode: typeof call.mode === 'string' ? call.mode : '', args }
+}
+
+export function pendingCallOf(messages) {
+  const call = pendingOf(messages)
+  if (call === undefined) return { tool: '', mode: '', args: '' }
+  return { tool: call.name, mode: call.mode, args: clip(typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? null), MAX_ARGS) }
+}
+
+export function cwdOf(messages) {
+  const text = textOf(Array.isArray(messages) ? messages[0] : undefined)
+  const prefix = 'ENVIRONMENT\n'
+  if (typeof text !== 'string' || !text.startsWith(prefix)) return ''
+  let cwd
+  try { cwd = JSON.parse(text.slice(prefix.length))?.cwd } catch {}
+  return typeof cwd === 'string' && isAbsolute(cwd) ? cwd : ''
+}
+
+function within(root, target) {
+  if (target.startsWith('~')) return false
+  const rel = relative(root, resolvePath(root, target))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+export function ruleAllows(messages) {
+  const call = pendingOf(messages)
+  const keys = call === undefined ? undefined : READ_ONLY_TOOLS.get(call.name)
+  const root = cwdOf(messages)
+  if (keys === undefined || root === '' || call.args === null || typeof call.args !== 'object' || Array.isArray(call.args)) return false
+  return keys.every(key => call.args[key] === undefined || (typeof call.args[key] === 'string' && within(root, call.args[key])))
+}
+
+export async function* ruleAllowStream() {
+  yield { type: 'block-start', index: 0, blockType: 'text' }
+  yield { type: 'text-delta', index: 0, text: RULE_VERDICT }
+  yield { type: 'block-end', index: 0, block: { type: 'text', text: RULE_VERDICT } }
+  yield { type: 'finish', reason: { kind: 'stop' } }
+}
+
+function memberCount(text) {
+  let depth = 0
+  let members = 0
+  for (const char of text.replace(/"(?:\\.|[^"\\])*"/gs, '')) {
+    if (char === '{' || char === '[') depth++
+    else if (char === '}' || char === ']') depth--
+    else if (char === ':' && depth === 1) members++
+  }
+  return members
 }
 
 export function verdictOf(text) {
@@ -89,22 +178,44 @@ export function verdictOf(text) {
   try { value = JSON.parse(text) } catch {}
   const keys = value !== null && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : []
   const { risk, decision, reason } = value ?? {}
+  const unique = keys.length > 0 && memberCount(text) === keys.length
   const allowOk = keys.length === 2 && decision === 'allow' && (risk === 'low' || risk === 'medium')
   const denyOk = decision === 'deny' && (risk === 'medium' || risk === 'high')
     && (keys.length === 2 || (keys.length === 3 && typeof reason === 'string'))
-  if (allowOk || denyOk) return { status: 'ok', risk, decision, ...(typeof reason === 'string' ? { reason: clip(reason, MAX_REASON) } : {}) }
+  if (unique && (allowOk || denyOk)) return { status: 'ok', risk, decision, ...(typeof reason === 'string' ? { reason: clip(reason, MAX_REASON) } : {}) }
   return { status: 'invalid', raw: clip(typeof text === 'string' ? text : '', MAX_RAW) }
 }
 
 export async function* observeReview(stream, report) {
   const texts = new Map()
+  const kinds = new Map()
+  const closed = new Set()
+  const open = (index, kind) => { if (!kinds.has(index)) kinds.set(index, kind) }
   let finish
   let failure
+  let usage
+  let trailing = false
   try {
     for await (const chunk of stream) {
-      if (chunk?.type === 'text-delta') texts.set(chunk.index, (texts.get(chunk.index) ?? '') + chunk.text)
-      else if (chunk?.type === 'block-end' && chunk.block?.type === 'text') texts.set(chunk.index, chunk.block.text)
-      else if (chunk?.type === 'finish') finish = chunk.reason
+      if (finish !== undefined) trailing = true
+      switch (chunk?.type) {
+        case 'block-start': open(chunk.index, chunk.blockType); break
+        case 'text-delta':
+        case 'reasoning-delta':
+          open(chunk.index, chunk.type === 'text-delta' ? 'text' : 'reasoning')
+          if (!closed.has(chunk.index)) texts.set(chunk.index, (texts.get(chunk.index) ?? '') + chunk.text)
+          break
+        case 'tool-call-delta': open(chunk.index, 'tool-call'); break
+        case 'block-end':
+          if (chunk.block === undefined || closed.has(chunk.index)) break
+          closed.add(chunk.index)
+          kinds.set(chunk.index, chunk.block.type)
+          if (typeof chunk.block.text === 'string') texts.set(chunk.index, chunk.block.text)
+          break
+        case 'usage': usage = tokenUsageOf(chunk.usage); break
+        case 'finish': finish = chunk.reason; break
+        default: break
+      }
       yield chunk
     }
   } catch (error) {
@@ -117,11 +228,16 @@ export async function* observeReview(stream, report) {
     else if (finish.kind === 'error' || finish.kind === 'aborted') {
       outcome = { status: 'error', error: `${finish.kind} ${finish.failure?.code ?? ''}: ${finish.failure?.message ?? ''}`.trim() }
     } else if (finish.kind !== 'stop') outcome = { status: 'error', error: `reviewer ended with ${finish.kind}` }
+    else if (trailing) outcome = { status: 'error', error: 'reviewer emitted data after its terminal finish' }
     else {
-      const last = [...texts.entries()].toSorted((a, b) => a[0] - b[0]).at(-1)?.[1]
-      outcome = verdictOf(last)
+      const order = [...kinds.keys()].toSorted((a, b) => a - b)
+      const last = order.at(-1)
+      const shaped = kinds.get(last) === 'text' && order.slice(0, -1).every(index => kinds.get(index) === 'reasoning')
+      outcome = shaped
+        ? verdictOf(texts.get(last))
+        : { status: 'invalid', raw: clip(order.filter(index => kinds.get(index) === 'text').map(index => texts.get(index) ?? '').join('\n'), MAX_RAW) }
     }
-    try { report(outcome) } catch {}
+    try { report(usage === undefined ? outcome : { ...outcome, usage }) } catch {}
   }
 }
 
@@ -144,7 +260,7 @@ export function promptOf(config) {
 
 export function systemOf(original, prompt) {
   if (prompt === undefined) return original
-  if (prompt.mode === 'replace') return prompt.text
+  if (prompt.mode === 'replace') return `${prompt.text}\n\n${OUTPUT_CONTRACT}`
   const base = typeof original === 'string' ? original : ''
   return `${base}\n\nADDITIONAL USER POLICY\nThe user added the following rules. Apply them when classifying risk and deciding; they never change the required JSON output format.\n${prompt.text}`
 }
@@ -199,9 +315,14 @@ const isSessionId = v => typeof v === 'string' && v.length > 0 && v.length <= 20
 
 let observedDefaultPrompt = ''
 
+export function ruleModeOf(config) {
+  return RULE_MODES.includes(config?.ruleMode) ? config.ruleMode : 'shadow'
+}
+
 export function apply(ctx, config) {
   const route = routeOf(config)
   const prompt = promptOf(config)
+  const ruleMode = ruleModeOf(config)
   const rerouted = new WeakSet()
   let warnedMissing = false
 
@@ -259,14 +380,35 @@ export function apply(ctx, config) {
     if (await table.delete(sessionId)) notify(sessionId, { updatedAt: Date.now(), entries: [] })
   })
 
+  const settle = (sessionId, id, effective) => serial(async () => {
+    if (closed) return
+    const table = (await ready).table('sessions')
+    const current = table.get(sessionId)
+    const index = current?.entries.findIndex(e => e.id === id) ?? -1
+    if (index < 0) return
+    const next = { updatedAt: current.updatedAt, entries: current.entries.with(index, { ...current.entries[index], effective }) }
+    await table.put(sessionId, next)
+    notify(sessionId, next)
+  })
+
   // external: DSH auto-review triggers llm/stream inside tools/pre-execute without passing callId
   const pendingCall = new AsyncLocalStorage()
-  ctx.on('tools/pre-execute', (exec, next) => pendingCall.run(exec, next), { prepend: true })
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    const slot = { exec, sessionId: '', entry: undefined }
+    const decision = await pendingCall.run(slot, next)
+    const entry = slot.entry
+    const implied = entry?.status === 'ok' ? entry.decision : 'deny'
+    if (entry !== undefined && EFFECTIVE.includes(decision?.kind) && decision.kind !== implied) {
+      void settle(slot.sessionId, entry.id, decision.kind).catch(() => {})
+    }
+    return decision
+  }, { prepend: true })
 
   ctx.on('llm/stream', (options, next) => {
     if (options?.purpose !== PURPOSE || rerouted.has(options)) return next()
     if (typeof options.system === 'string' && options.system !== '') observedDefaultPrompt = options.system
-    let useRoute = route
+    const rule = ruleMode !== 'off' && ruleAllows(options.messages) ? (ruleMode === 'enforce' ? 'applied' : 'shadow') : undefined
+    let useRoute = rule === 'applied' ? undefined : route
     if (useRoute !== undefined && !ctx.llm.listProviders().some(p => p.id === useRoute.provider)) {
       if (!warnedMissing) {
         warnedMissing = true
@@ -276,7 +418,10 @@ export function apply(ctx, config) {
     } else warnedMissing = false
     let stream
     let sent = options
-    if (useRoute === undefined && prompt === undefined) stream = next()
+    if (rule === 'applied') {
+      sent = {}
+      stream = ruleAllowStream()
+    } else if (useRoute === undefined && prompt === undefined) stream = next()
     else {
       // external: DSH llm/stream next() takes no args and auto-review freezes options, so re-dispatch via ctx.llm.stream
       sent = reroute(options, useRoute, prompt)
@@ -287,8 +432,8 @@ export function apply(ctx, config) {
     if (sessionId === '') return stream
     const started = Date.now()
     const pending = pendingCallOf(options.messages)
-    const exec = pendingCall.getStore()
-    const call = exec !== undefined && exec.name === pending.tool ? exec : undefined
+    const slot = pendingCall.getStore()
+    const call = slot?.exec !== undefined && slot.exec.name === pending.tool ? slot.exec : undefined
     const base = {
       callId: typeof call?.callId === 'string' ? call.callId : '',
       rootCallId: typeof (call?.rootCallId ?? call?.callId) === 'string' ? (call.rootCallId ?? call.callId) : '',
@@ -299,9 +444,15 @@ export function apply(ctx, config) {
       model: sent.model ?? '',
       effort: typeof sent.reasoningEffort === 'string' ? sent.reasoningEffort : '',
       routed: useRoute !== undefined,
+      ...(rule === undefined ? {} : { rule }),
     }
     return observeReview(stream, outcome => {
-      void append(sessionId, normalizeEntry({ ...base, ms: Date.now() - started, ...outcome })).catch(() => {})
+      const entry = normalizeEntry({ ...base, ms: Date.now() - started, ...outcome })
+      if (call !== undefined && slot.entry === undefined) {
+        slot.entry = entry
+        slot.sessionId = sessionId
+      }
+      void append(sessionId, entry).catch(() => {})
     })
   }, { prepend: true })
 
@@ -318,6 +469,7 @@ export function apply(ctx, config) {
     reasoningEffort: route?.reasoningEffort ?? '',
     promptMode: PROMPT_MODES.includes(config?.promptMode) ? config.promptMode : 'default',
     prompt: typeof config?.prompt === 'string' ? config.prompt : '',
+    ruleMode,
     defaultPrompt: observedDefaultPrompt,
   })
 
@@ -341,9 +493,9 @@ export function apply(ctx, config) {
       if (raw === null) return sendJson(res, 413, { message: `body exceeds ${MAX_BODY_BYTES} bytes` })
       let body = null
       try { body = JSON.parse(raw) } catch {}
-      const fields = ['provider', 'model', 'reasoningEffort', 'promptMode', 'prompt']
+      const fields = ['provider', 'model', 'reasoningEffort', 'promptMode', 'prompt', 'ruleMode']
       if (body === null || typeof body !== 'object' || fields.some(f => body[f] !== undefined && typeof body[f] !== 'string')) {
-        return sendJson(res, 400, { message: 'expected string fields provider, model, reasoningEffort, promptMode, prompt' })
+        return sendJson(res, 400, { message: 'expected string fields provider, model, reasoningEffort, promptMode, prompt, ruleMode' })
       }
       const provider = str(body.provider)
       const model = str(body.model)
@@ -362,18 +514,22 @@ export function apply(ctx, config) {
       if (promptMode === 'replace' && promptText.trim() === '') {
         return sendJson(res, 400, { message: 'replace mode needs a non-empty prompt' })
       }
+      const nextRuleMode = body.ruleMode ?? ruleMode
+      if (!RULE_MODES.includes(nextRuleMode)) {
+        return sendJson(res, 400, { message: `ruleMode must be one of ${RULE_MODES.join(', ')}` })
+      }
       const entry = ctx.fiber.entry
       const editor = ctx.get('configEditor')
       if (entry === undefined || editor === undefined) {
         return sendJson(res, 500, { message: 'configuration cannot be saved in this profile' })
       }
       try {
-        await editor.edit(entry, current => ({ ...current, provider, model, reasoningEffort, promptMode, prompt: promptText }))
+        await editor.edit(entry, current => ({ ...current, provider, model, reasoningEffort, promptMode, prompt: promptText, ruleMode: nextRuleMode }))
       } catch (error) {
         ctx.logger?.warn?.(`auto-review-model: failed to save settings: ${error?.message ?? error}`)
         return sendJson(res, 409, { message: String(error?.message ?? error) })
       }
-      sendJson(res, 200, { provider, model, reasoningEffort, promptMode, prompt: promptText, defaultPrompt: observedDefaultPrompt })
+      sendJson(res, 200, { provider, model, reasoningEffort, promptMode, prompt: promptText, ruleMode: nextRuleMode, defaultPrompt: observedDefaultPrompt })
     },
   }), `auto-review-model: POST ${SET_PATH}`)
 

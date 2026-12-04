@@ -44,10 +44,20 @@ window.__ModuleLoader__.load({
       modeAppend: 'Append rules',
       modeReplace: 'Replace',
       appendHint: 'Appended to the built-in policy while keeping risk levels and JSON output rules.',
-      replaceHint: 'Replaces the built-in policy. Output must strictly be {"risk":"low|medium","decision":"allow"} or {"risk":"medium|high","decision":"deny","reason":"..."}.',
+      replaceHint: 'Replaces the built-in policy. The required JSON output format is appended automatically, so the reviewer still answers with a valid verdict.',
       appendPlaceholder: 'For example:\n- Treat git push as medium risk unless I named the branch.\n- Deleting files under /tmp is low risk.',
       loadDefault: 'Load built-in prompt',
       defaultUnknown: 'Available after Auto review runs once.',
+      ruleTitle: 'Rule pre-check',
+      ruleHint: 'Read-only calls inside the session workspace (read, grep, glob, runtime queries) are low risk under the built-in policy.',
+      ruleMode: 'Mode',
+      ruleOff: 'Off',
+      ruleShadow: 'Record only',
+      ruleEnforce: 'Allow directly',
+      ruleHint_off: 'Every call goes to the review model.',
+      ruleHint_shadow: 'The review model still decides. The log marks calls the rule would allow, so you can compare before switching.',
+      ruleHint_enforce: 'Matching calls skip the review model and run at once. Other calls still go to the review model.',
+      chipRule: 'Read-only calls in the workspace skip the review model.',
       chipPrefix: 'Review',
       chipSession: 'Same as session',
       chipTitle: 'Auto review model: {model}',
@@ -74,6 +84,15 @@ window.__ModuleLoader__.load({
       logInvalid: 'Invalid answer',
       logRaw: 'Reviewer said:',
       logSessionModel: 'session model',
+      logRule: 'rule',
+      logRuleMeta: 'Local rule: read-only call inside the workspace',
+      logRuleShadow: 'rule would allow',
+      logRuleDisagree: 'The rule would allow this call, but the review model did not.',
+      logTokens: '{input} in / {output} out tokens',
+      effective_allow: 'allowed',
+      effective_ask: 'asked you',
+      effective_deny: 'blocked',
+      effective_cancel: 'cancelled',
       logMore: 'Show older ({n} more)',
       logJump: 'Jump to this tool call',
       logJumpPtc: 'Jump to the run_code call that made this call',
@@ -105,10 +124,20 @@ window.__ModuleLoader__.load({
       modeAppend: '追加规则',
       modeReplace: '替换',
       appendHint: '接在内置规则末尾，沿用原有风险分级和 JSON 格式要求。',
-      replaceHint: '整段替换内置规则；必须严格输出 {"risk":"low|medium","decision":"allow"} 或 {"risk":"medium|high","decision":"deny","reason":"..."}。',
+      replaceHint: '整段替换内置规则。插件会自动追加 JSON 输出格式要求，审查模型仍会按合规格式作答。',
       appendPlaceholder: '例如：\n- git push 一律视为 medium，除非我点名了分支。\n- 删除 /tmp 下的文件视为低风险。',
       loadDefault: '载入内置提示词',
       defaultUnknown: '自动审查运行过一次后即可载入。',
+      ruleTitle: '规则预审',
+      ruleHint: '会话工作区内的只读调用（read、grep、glob、运行时查询）在内置策略中属于低风险。',
+      ruleMode: '模式',
+      ruleOff: '关闭',
+      ruleShadow: '仅记录',
+      ruleEnforce: '直接放行',
+      ruleHint_off: '所有调用都交给审查模型。',
+      ruleHint_shadow: '仍由审查模型判定。日志会标出规则可直接放行的调用，方便对比后再切换。',
+      ruleHint_enforce: '命中的调用跳过审查模型直接执行，其余调用照常送审。',
+      chipRule: '工作区内的只读调用跳过审查模型。',
       chipPrefix: '审查',
       chipSession: '跟随会话',
       chipTitle: '自动审查模型：{model}',
@@ -135,6 +164,15 @@ window.__ModuleLoader__.load({
       logInvalid: '回复不合规',
       logRaw: '审查模型回复：',
       logSessionModel: '会话模型',
+      logRule: '规则',
+      logRuleMeta: '本地规则：工作区内只读调用',
+      logRuleShadow: '规则可放行',
+      logRuleDisagree: '规则判定可放行，但审查模型没有放行。',
+      logTokens: '输入 {input} / 输出 {output} tokens',
+      effective_allow: '已放行',
+      effective_ask: '转为询问',
+      effective_deny: '已拦截',
+      effective_cancel: '已取消',
       logMore: '显示更早的（还有 {n} 条）',
       logJump: '跳转到这次工具调用',
       logJumpPtc: '跳转到发起这次调用的 run_code',
@@ -154,6 +192,7 @@ window.__ModuleLoader__.load({
     }
 
     const MODES = ['default', 'append', 'replace']
+    const RULE_MODES = ['off', 'shadow', 'enforce']
     function normalize(s) {
       const text = v => (typeof v === 'string' ? v : '')
       return {
@@ -162,6 +201,7 @@ window.__ModuleLoader__.load({
         reasoningEffort: text(s?.reasoningEffort),
         promptMode: MODES.includes(s?.promptMode) ? s.promptMode : 'default',
         prompt: text(s?.prompt),
+        ruleMode: RULE_MODES.includes(s?.ruleMode) ? s.ruleMode : 'shadow',
         defaultPrompt: text(s?.defaultPrompt),
       }
     }
@@ -269,9 +309,11 @@ window.__ModuleLoader__.load({
         const fmtMs = ms => (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`)
 
         function verdictOf(e) {
-          if (e.status === 'error') return { tone: 'err', text: t('logFailed') }
-          if (e.status === 'invalid') return { tone: 'err', text: t('logInvalid') }
-          return { tone: e.decision === 'allow' ? (e.risk === 'low' ? 'ok' : 'warn') : 'err', text: `${t(e.decision === 'allow' ? 'logAllow' : 'logDeny')} · ${t(`risk_${e.risk}`)}` }
+          const base = e.rule === 'applied' ? { tone: 'ok', text: `${t('logAllow')} · ${t('logRule')}` }
+            : e.status === 'error' ? { tone: 'err', text: t('logFailed') }
+            : e.status === 'invalid' ? { tone: 'err', text: t('logInvalid') }
+            : { tone: e.decision === 'allow' ? (e.risk === 'low' ? 'ok' : 'warn') : 'err', text: `${t(e.decision === 'allow' ? 'logAllow' : 'logDeny')} · ${t(`risk_${e.risk}`)}` }
+          return e.effective === undefined ? base : { tone: e.effective === 'allow' ? 'ok' : base.tone, text: `${base.text} → ${t(`effective_${e.effective}`)}` }
         }
 
         function reveal(el) {
@@ -326,6 +368,10 @@ window.__ModuleLoader__.load({
             else setMissing(true)
           }
           const jumpLabel = t(entry.mode === 'ptc-inner' ? 'logJumpPtc' : 'logJump')
+          const disagree = entry.rule === 'shadow' && !(entry.status === 'ok' && entry.decision === 'allow')
+          const route = entry.rule === 'applied'
+            ? t('logRuleMeta')
+            : `${entry.provider}/${entry.model}${entry.effort ? ` (${entry.effort})` : ''}${entry.routed ? '' : ` · ${t('logSessionModel')}`}`
           return h('li', { className: 'arm-log-row' },
             h('div', { className: 'arm-log-line' },
               h('button', { type: 'button', className: 'arm-log-head', onClick: () => setOpen(!open), 'aria-expanded': open },
@@ -342,13 +388,15 @@ window.__ModuleLoader__.load({
                   icon: h(IconRightUpOutlineRegular, { size: 13 }),
                 })) : null),
             missing ? h('div', { className: 'arm-log-reason warn' }, t('logJumpMissing')) : null,
+            disagree ? h('div', { className: 'arm-log-reason warn' }, t('logRuleDisagree')) : null,
             detail === undefined || open ? null : h('div', { className: 'arm-log-reason' }, detail),
             open ? h('div', { className: 'arm-log-detail' },
               detail === undefined ? null : h('div', { className: 'arm-log-reason full' }, detail),
               h('div', { className: 'arm-log-meta' },
-                `${entry.provider}/${entry.model}${entry.effort ? ` (${entry.effort})` : ''}`,
-                entry.routed ? '' : ` · ${t('logSessionModel')}`,
-                ` · ${fmtMs(entry.ms)}`),
+                route,
+                entry.rule === 'shadow' ? ` · ${t('logRuleShadow')}` : '',
+                entry.rule === 'applied' ? '' : ` · ${fmtMs(entry.ms)}`,
+                entry.usage ? ` · ${t('logTokens', { input: entry.usage.input, output: entry.usage.output })}` : ''),
               entry.args ? h(CodeBlock, { code: entry.args, lang: 'json', showHeader: false, className: 'arm-log-args' }) : null) : null)
         }
 
@@ -454,7 +502,7 @@ window.__ModuleLoader__.load({
           const anchor = React.useRef(null)
           const close = React.useCallback(() => setOpen(false), [])
           if (!auto || data.config === null) return null
-          const { provider, model, reasoningEffort, promptMode } = data.config
+          const { provider, model, reasoningEffort, promptMode, ruleMode } = data.config
           const group = data.groups.find(g => g.id === provider)
           const found = group?.models.find(m => m.id === model)
           const missing = provider !== '' && data.groups.length > 0 && group === undefined
@@ -462,6 +510,7 @@ window.__ModuleLoader__.load({
           const lines = [provider === '' ? t('chipTitleSession') : t('chipTitle', { model: `${group?.name ?? provider} / ${found?.name ?? model}${reasoningEffort ? ` (${reasoningEffort})` : ''}` })]
           if (missing) lines.push(t('chipMissing', { provider }))
           if (promptMode !== 'default') lines.push(t('chipPrompt', { mode: t(promptMode === 'append' ? 'modeAppend' : 'modeReplace') }))
+          if (ruleMode === 'enforce') lines.push(t('chipRule'))
           const total = log.entries.length
           const denied = log.entries.filter(e => e.status !== 'ok' || e.decision === 'deny').length
           const countLabel = total === 0 ? '' : denied > 0 ? t('chipCount', { denied, total }) : t('chipCountAll', { total })
@@ -560,11 +609,11 @@ window.__ModuleLoader__.load({
             return () => offs.forEach(off => { try { off() } catch {} })
           }, [loadCatalog])
 
-          const value = draft ?? { provider: '', model: '', reasoningEffort: '', promptMode: 'default', prompt: '' }
+          const value = draft ?? { provider: '', model: '', reasoningEffort: '', promptMode: 'default', prompt: '', ruleMode: 'shadow' }
           const key = value.provider === '' ? '' : `${value.provider}${SEP}${value.model}`
           const found = catalog.groups.find(g => g.id === value.provider)?.models.find(m => m.id === value.model)
           const efforts = found?.reasoning?.efforts ?? []
-          const dirty = saved !== null && ['provider', 'model', 'reasoningEffort', 'promptMode', 'prompt'].some(f => saved[f] !== value[f])
+          const dirty = saved !== null && ['provider', 'model', 'reasoningEffort', 'promptMode', 'prompt', 'ruleMode'].some(f => saved[f] !== value[f])
           const replaceEmpty = value.promptMode === 'replace' && value.prompt.trim() === ''
 
           const onModel = next => {
@@ -585,6 +634,10 @@ window.__ModuleLoader__.load({
             setDraft({ ...value, prompt: e.target.value })
             setStatus({ kind: 'idle' })
           }
+          const onRule = ruleMode => {
+            setDraft({ ...value, ruleMode })
+            setStatus({ kind: 'idle' })
+          }
           const loadDefault = () => {
             if (saved?.defaultPrompt) setDraft({ ...value, prompt: saved.defaultPrompt })
           }
@@ -597,6 +650,7 @@ window.__ModuleLoader__.load({
                 reasoningEffort: value.reasoningEffort,
                 promptMode: value.promptMode,
                 prompt: value.prompt,
+                ruleMode: value.ruleMode,
               }
               const s = normalize(await getJson('auto-review-model/set', { method: 'POST', body: JSON.stringify(body) }))
               setSaved(s)
@@ -630,6 +684,11 @@ window.__ModuleLoader__.load({
             { value: 'append', label: t('modeAppend') },
             { value: 'replace', label: t('modeReplace') },
           ]
+          const ruleOptions = [
+            { value: 'off', label: t('ruleOff') },
+            { value: 'shadow', label: t('ruleShadow') },
+            { value: 'enforce', label: t('ruleEnforce') },
+          ]
 
           const busy = status.kind === 'saving' || saved === null
           return h('div', { className: 'arm' },
@@ -646,6 +705,13 @@ window.__ModuleLoader__.load({
               h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadCatalog }, t('retry'))) : null,
             catalog.partial ? h('div', { className: 'arm-note warn' }, t('partial')) : null,
             value.provider === '' ? null : h('div', { className: 'arm-note warn' }, t('warning')),
+            h('div', { className: 'arm-section' },
+              h('h4', { className: 'arm-title' }, t('ruleTitle')),
+              h('div', { className: 'arm-hint' }, t('ruleHint')),
+              h('div', { className: 'arm-row' },
+                h('span', null, t('ruleMode')),
+                h(NativeSelect, { value: value.ruleMode, options: ruleOptions, onChange: onRule, disabled: busy, ariaLabel: t('ruleTitle') })),
+              h('div', { className: 'arm-hint' }, t(`ruleHint_${value.ruleMode}`))),
             h('div', { className: 'arm-section' },
               h('h4', { className: 'arm-title' }, t('promptTitle')),
               h('div', { className: 'arm-row' },

@@ -7,3 +7,4 @@
         reasoningEffort: ''
         promptMode: default
         prompt: ''
+        ruleMode: shadow
