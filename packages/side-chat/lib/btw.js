@@ -146,6 +146,7 @@ function publicTurn(turn) {
     usage: turn.usage,
     cache: formatCacheStats(turn.usage),
     toolBlocked: turn.toolBlocked,
+    truncated: turn.truncated === true,
     createdAt: turn.createdAt,
   }
 }
@@ -356,6 +357,10 @@ export class BtwRuntime {
       if (reason?.kind === 'aborted') {
         throw new Error('Request was cancelled')
       }
+      if (reason === undefined) {
+        throw new Error('The model stream ended before it finished')
+      }
+      const truncated = reason.kind === 'max-tokens'
 
       const orderedText = [...textByIndex.entries()]
         .toSorted((a, b) => a[0] - b[0])
@@ -381,7 +386,7 @@ export class BtwRuntime {
       const assistantSource = {
         provider: thread.header.config.provider,
         model: thread.header.config.model,
-        ...(!toolBlocked && finish?.replayState !== undefined ? { replayState: finish.replayState } : {}),
+        ...(!toolBlocked && !truncated && finish.replayState !== undefined ? { replayState: finish.replayState } : {}),
       }
       const turn = {
         id: randomUUID(),
@@ -398,6 +403,7 @@ export class BtwRuntime {
         reasoning: orderedReasoning,
         usage,
         toolBlocked,
+        truncated,
         createdAt: Date.now(),
       }
 
