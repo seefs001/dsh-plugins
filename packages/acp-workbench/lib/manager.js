@@ -2387,7 +2387,7 @@ export class Workbench {
       && Boolean(session.remoteId)
       && Boolean(session.capabilities?.sessionCapabilities?.resume)
       && runtime.yoloMode !== op.yoloMode
-    let method = null, params = null, fallbackConfigParams = null, contextTargetSize = null
+    let method = null, params = null, fallbackConfigParams = null
     let isModelConfigSwitch = false
     if (op.modeId !== undefined) {
       const directMode = session.modes?.availableModes?.some(m => m.id === op.modeId)
@@ -2428,7 +2428,6 @@ export class Workbench {
         }
         method = 'session/set_model'
         params = { modelId: activeModelId, _meta: { contextWindow: targetSize } }
-        contextTargetSize = targetSize
       } else {
         const choices = option?.options?.flatMap(o => o.options ?? [o]) ?? []
         const targetValue = option?.category === 'mode' && option.type === 'select' && typeof op.value === 'string'
@@ -2447,6 +2446,8 @@ export class Workbench {
       params = { modelId: op.modelId }
     }
     if (!method && !needsYoloSync) return this.detail(session)
+    const priorContext = session.lastContext
+    const priorModel = session.configOptions?.find(o => o.category === 'model')?.currentValue ?? session.models?.currentModelId
     session.state = 'starting'
     this.changed(session.id)
     let activeMethod = method
@@ -2477,12 +2478,11 @@ export class Workbench {
           } else if (op.modelId !== undefined) {
             session.models = { ...session.models, currentModelId: op.modelId }
           }
-          if (contextTargetSize && session.lastContext?.remoteId === session.remoteId && session.lastContext?.window) {
-            session.lastContext = {
-              ...session.lastContext,
-              window: { ...session.lastContext.window, size: contextTargetSize },
-            }
-          }
+        }
+        const nextModel = method === 'session/set_model' ? params.modelId : isModelConfigSwitch ? params.value : undefined
+        const windowChanged = op.configId === 'context' && parseContextSize(op.value) !== priorContext?.window?.size
+        if (session.lastContext === priorContext && (windowChanged || (nextModel !== undefined && nextModel !== priorModel))) {
+          delete session.lastContext
         }
         if (isModelConfigSwitch && session.models) {
           session.models = { ...session.models, currentModelId: params.value }

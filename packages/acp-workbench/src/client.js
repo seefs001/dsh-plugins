@@ -67,6 +67,7 @@ window.__ModuleLoader__.load({
       'notice.feed': 'CLI session notices', 'notice.recent': 'Latest 8 off-turn notices on this connection.', 'notice.info': 'Info', 'notice.warning': 'Warning', 'notice.error': 'Error', 'notice.level': 'CLI · {level}', 'notice.turn': 'Received during this prompt', 'notice.connect': 'Received while connecting', 'notice.session': 'Received between prompts', 'notice.fromTask': 'CLI task: {id}', 'notice.unavailable': 'Could not find this notice in the local record.',
       'compact.late': 'Updated by the CLI after this turn.', 'compact.title': 'CLI context compaction', 'compact.replay': 'Replayed CLI compaction', 'compact.summary': 'Reported summary', 'compact.noSummary': 'No summary in these reports.', 'compact.in_progress': 'Compacting', 'compact.unsettled': 'Last reported in progress', 'compact.completed': 'Compacted', 'compact.failed': 'Compaction failed', 'compact.cancelled': 'Compaction cancelled', 'compact.automatic': 'Automatic', 'compact.manual': 'Manual', 'compact.idle': 'While idle', 'compact.preTokens': 'Before: {n} tokens', 'compact.postTokens': 'After: {n} tokens', 'compact.durationMs': 'Duration: {n} ms', 'compact.attachment': 'Preview attachment · {type}', 'compact.noMedia': 'The recorded attachment is unavailable.',
       contextRecent: 'CLI context · last report', contextRecorded: 'Reported CLI context', contextReplay: 'Context in replayed history', ctxAt: 'Reported at {time}', ctxScope: 'Context window usage (not billing or quota).', ctxCost: 'Cumulative session cost: {amount} {unit}', ctxTotals: 'CLI token usage', ctxTotalsScope: 'Token usage reported by the CLI at the end of this turn.', ctxTotal: 'Total', ctxInput: 'Input', ctxOutput: 'Output', ctxCacheRead: 'Cache read', ctxCacheWrite: 'Cache write', ctxThought: 'Reasoning', ctxModel: 'Reported model: {model}',
+      ctxEstimate: 'Estimated context', ctxEstimatedUsage: 'Estimated context: {used} / {size} ({percent}%)', ctxReportedUsage: 'Last CLI report: {used} / {size} ({percent}%)',
       usageContext: 'Context {used} / {size} ({percent}%)', usageCost: 'Cost {amount} {currency}',
       unknownUsage: 'Not reported by this agent.',
       children: 'ACP subagents', childrenWaiting: '{n} waiting', childrenRunning: '{n} in progress', childrenReview: '{n} to review', childrenDone: '{n} completed', childrenIdle: '{n} idle', stop: 'Stop', pending: 'Needs you', expand: 'Show trace', collapse: 'Hide trace',
@@ -292,6 +293,7 @@ window.__ModuleLoader__.load({
       'notice.feed': 'CLI 会话提醒', 'notice.recent': '本次连接轮次外收到的最近 8 条提醒。', 'notice.info': '提示', 'notice.warning': '警告', 'notice.error': '错误', 'notice.level': 'CLI · {level}', 'notice.turn': '本轮收到', 'notice.connect': '连接时收到', 'notice.session': '轮次间收到', 'notice.fromTask': 'CLI 任务：{id}', 'notice.unavailable': '本地记录中找不到这条提醒。',
       'compact.late': 'CLI 在该轮结束后补充了回报。', 'compact.title': 'CLI 上下文压缩', 'compact.replay': '回放中的 CLI 压缩', 'compact.summary': 'CLI 报告的摘要', 'compact.noSummary': '这些回报没有提供摘要。', 'compact.in_progress': '压缩中', 'compact.unsettled': '最后报告为进行中', 'compact.completed': '压缩完成', 'compact.failed': '压缩失败', 'compact.cancelled': '压缩已取消', 'compact.automatic': '自动压缩', 'compact.manual': '手动压缩', 'compact.idle': '空闲时压缩', 'compact.preTokens': '压缩前：{n} token', 'compact.postTokens': '压缩后：{n} token', 'compact.durationMs': '耗时：{n} 毫秒', 'compact.attachment': '预览附件 · {type}', 'compact.noMedia': '找不到对应的历史附件。',
       contextRecent: 'CLI 上下文 · 最近报告', contextRecorded: 'CLI 报告的上下文', contextReplay: '回放中的上下文报告', ctxAt: '报告时间：{time}', ctxScope: '当前上下文窗口占用（非计费或额度）。', ctxCost: '会话累计费用：{amount} {unit}', ctxTotals: 'CLI token 用量', ctxTotalsScope: '本轮结束时 CLI 返回的 token 用量。', ctxTotal: '总计', ctxInput: '输入', ctxOutput: '输出', ctxCacheRead: '缓存读取', ctxCacheWrite: '缓存写入', ctxThought: '推理', ctxModel: '报告模型：{model}',
+      ctxEstimate: '上下文估算', ctxEstimatedUsage: '上下文估算：{used} / {size}（{percent}%）', ctxReportedUsage: 'CLI 最近上报的上下文：{used} / {size}（{percent}%）',
       usageContext: '上下文 {used} / {size}（{percent}%）', usageCost: '费用 {amount} {currency}',
       unknownUsage: '此 Agent 尚未上报。',
       children: 'ACP 子任务', childrenWaiting: '{n} 待回应', childrenRunning: '{n} 进行中', childrenReview: '{n} 需查看', childrenDone: '{n} 已完成', childrenIdle: '{n} 未运行', stop: '停止', pending: '待处理', expand: '展开轨迹', collapse: '收起轨迹',
@@ -5670,135 +5672,97 @@ window.__ModuleLoader__.load({
             }))
         }
 
-        const CTX_RING_R = 5.75
+        const CTX_RING_R = 5.5
         const CTX_RING_C = 2 * Math.PI * CTX_RING_R
 
         function NativeContextRing({ sessionId, useProjection }) {
-          const tt = useT()
-          const modelSelection = projectedModelOf(typeof useProjection === 'function' ? useProjection('modelSelection') : undefined)
-          const modelKey = modelSelection ? `${modelSelection.provider ?? ''}/${modelSelection.model ?? ''}` : undefined
-          const report = useNativeSelector(
-            sessionId,
-            snap => {
-              const data = snap.data
-              if (!data) return null
-              const sessions = data.sessions ?? EMPTY
-              const provider = data.providers.find(p => p.route === data.selected?.provider)
-              const binding = provider ? sessions.findLast(s => s.native.sessionId === sessionId && s.native.route === provider.route && !s.native.retired) : null
-              const rep = binding && !binding.archived && data.contextReport?.externalId === binding.id ? data.contextReport : null
-              const w = rep?.window
-              if (!w || !(w.size > 0)) return null
-              return {
-                externalId: rep.externalId,
-                at: rep.at ?? null,
-                used: w.used,
-                size: w.size,
-                model: w.model ?? null,
-                costAmount: w.cost?.amount ?? null,
-                costCurrency: w.cost?.currency ?? null,
-              }
-            },
-            shallowEqual,
-            modelKey,
-          )
-          const available = Boolean(report)
-          const [open, setOpen] = React.useState(false)
-          const btnRef = React.useRef(null)
-          const popRef = React.useRef(null)
-          const wasOpenRef = React.useRef(false)
-          const id = React.useId()
+          const selection = projectedModelOf(useProjection('modelSelection'))
+          if (selection?.provider && !selection.provider.startsWith('acp-')) return null
+          return h(AcpDockContext, { sessionId, selection, useProjection })
+        }
 
-          React.useEffect(() => {
-            if (!available && open) {
-              popRef.current?.hidePopover?.()
-              setOpen(false)
+        function AcpDockContext({ sessionId, selection, useProjection }) {
+          const modelKey = selection ? `${selection.provider}/${selection.model}` : undefined
+          const report = useNativeSelector(sessionId, ({ data }) => {
+            if (!data?.selected?.provider?.startsWith('acp-')) return null
+            const rep = data.contextReport
+            const w = rep?.window
+            return {
+              route: data.selected.provider, selectedModel: data.selected.model,
+              externalId: rep?.externalId, at: rep?.at,
+              used: w?.used, size: w?.size, model: w?.model,
+              costAmount: w?.cost?.amount, costCurrency: w?.cost?.currency,
             }
-          }, [available, open])
+          }, shallowEqual, modelKey)
+          if (!selection && !report) return null
+          if (!(report?.size > 0) || (selection && (report.route !== selection.provider || report.selectedModel !== selection.model))) {
+            return h(EstimatedDockContext, { useProjection })
+          }
+          return h(DockContextRing, { key: report.externalId, report })
+        }
 
-          if (!available) return null
+        function EstimatedDockContext({ useProjection }) {
+          const pressure = useProjection('contextPressure')
+          const used = pressure?.projectedTokens ?? pressure?.pressureTokens
+          const size = pressure?.contextWindow
+          if (!Number.isFinite(used) || !(size > 0)) return null
+          return h(DockContextRing, { report: { used, size }, estimated: true })
+        }
+
+        function DockContextRing({ report, estimated = false }) {
+          const tt = useT()
+          const [open, setOpen] = React.useState(false)
+          const id = React.useId()
 
           const ratio = Math.min(1, Math.max(0, report.used / report.size))
           const percent = Math.round(ratio * 100)
-          const dash = ratio > 0 ? Math.max(CTX_RING_C * 0.04, CTX_RING_C * ratio) : 0
+          const dash = CTX_RING_C * ratio
           const tone = percent >= 95 ? 'danger' : percent >= 80 ? 'warn' : undefined
-          const label = tt('usageContext', { used: number(report.used), size: number(report.size), percent: number(percent) })
-
-          const onPointerDown = () => {
-            wasOpenRef.current = Boolean(popRef.current?.matches?.(':popover-open'))
-          }
-
-          const toggle = () => {
-            const panel = popRef.current
-            const anchorEl = btnRef.current
-            if (!panel || !anchorEl || typeof panel.showPopover !== 'function') return
-            if (wasOpenRef.current) {
-              wasOpenRef.current = false
-              if (panel.matches(':popover-open')) panel.hidePopover()
-              return
-            }
-            if (panel.matches(':popover-open')) {
-              panel.hidePopover()
-              return
-            }
-            const rect = anchorEl.getBoundingClientRect()
-            const width = Math.min(280, window.innerWidth - 24)
-            const above = rect.top - 20
-            const below = window.innerHeight - rect.bottom - 20
-            const openAbove = above >= 140 || above >= below
-            panel.style.left = `${Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12))}px`
-            panel.style.top = openAbove ? 'auto' : `${rect.bottom + 8}px`
-            panel.style.bottom = openAbove ? `${window.innerHeight - rect.top + 8}px` : 'auto'
-            panel.style.maxHeight = `${Math.max(80, openAbove ? above : below)}px`
-            panel.showPopover()
-          }
+          const reading = `${estimated ? '≈' : ''}${number(percent)}%`
+          const title = tt(estimated ? 'ctxEstimate' : 'contextRecent')
+          const label = tt(estimated ? 'ctxEstimatedUsage' : 'ctxReportedUsage', { used: number(report.used), size: number(report.size), percent: number(percent) })
 
           const trigger = h('button', {
-            ref: btnRef,
+            popoverTarget: id,
             type: 'button',
-            className: 'aw-tb-btn aw-tb-icon aw-ctx-btn',
+            className: 'aw-ctx-btn',
             'data-tone': tone,
             'aria-label': label,
             'aria-haspopup': 'dialog',
             'aria-expanded': open,
             'aria-controls': id,
-            onPointerDown,
-            onClick: toggle,
           },
-          h('svg', { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': true },
-            h('circle', { className: 'aw-ctx-track', cx: 8, cy: 8, r: CTX_RING_R }),
+          h('svg', { viewBox: '0 0 14 14', width: 14, height: 14, 'aria-hidden': true },
+            h('circle', { className: 'aw-ctx-track', cx: 7, cy: 7, r: CTX_RING_R }),
             dash > 0 ? h('circle', {
-              className: 'aw-ctx-fill',
-              cx: 8,
-              cy: 8,
-              r: CTX_RING_R,
+              className: 'aw-ctx-fill', cx: 7, cy: 7, r: CTX_RING_R,
               strokeDasharray: `${dash} ${CTX_RING_C}`,
-              transform: 'rotate(-90 8 8)',
-            }) : null))
+              transform: 'rotate(-90 7 7)',
+            }) : null), h('span', null, reading))
 
           return h('span', { className: 'acpw aw-ctx-root' },
             Tooltip
               ? h(Tooltip, { label, side: 'top', delayMs: 200, disabled: open, portal: true }, trigger)
               : React.cloneElement(trigger, { title: label }),
             h('div', {
-              ref: popRef,
               id,
-              className: 'acpw aw-ctx-pop',
+              className: 'acpw aw-options aw-ctx-pop',
               'data-tone': tone,
               'data-composer-overlay': '',
               popover: 'auto',
               role: 'dialog',
-              'aria-label': tt('contextRecent'),
+              'aria-label': title,
               onToggle: e => { if (e.target === e.currentTarget) setOpen(e.newState === 'open') },
             },
             h('div', { className: 'aw-ctx-head' },
-              h('span', { className: 'aw-ctx-title' }, tt('contextRecent')),
-              h('span', { className: 'aw-ctx-pct' }, `${number(percent)}%`)),
+              h('span', { className: 'aw-ctx-title' }, title),
+              h('span', { className: 'aw-ctx-pct' }, reading)),
             h('div', { className: 'aw-ctx-nums' }, `${number(report.used)} / ${number(report.size)}`),
             h('div', { className: 'aw-ctx-bar', 'aria-hidden': true },
               h('i', { style: { width: `${Math.min(100, ratio * 100)}%` } })),
             h('div', { className: 'aw-ctx-meta' },
               report.model ? h('span', null, tt('ctxModel', { model: report.model })) : null,
-              report.costAmount !== null && report.costCurrency ? h('span', null, tt('ctxCost', { amount: costNumber(report.costAmount), unit: report.costCurrency })) : null,
+              report.costAmount != null && report.costCurrency ? h('span', null, tt('ctxCost', { amount: costNumber(report.costAmount), unit: report.costCurrency })) : null,
               report.at ? h('span', { className: 'aw-note' }, tt('ctxAt', { time: stamp(report.at) })) : null,
               h('small', { className: 'aw-note' }, tt('ctxScope')))))
         }
@@ -6139,7 +6103,7 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({ name: 'conversation.input.overlay', id: 'acp-settings', order: 40 }, CliSettingsOverlay))
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({ name: 'conversation.input.left', id: 'acp-permission-guard', order: -100 }, NativePermissionGuard))
         ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'acp-model-controls', order: 900 }, NativeModelControls))
-        ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'acp-context-ring', order: 2500 }, NativeContextRing))
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({ name: 'conversation.composer.dock', id: 'acp-context-ring', order: 2500 }, NativeContextRing))
         ctx.slots.inject('conversation.composer', () => ctx.slots.register({
           name: 'conversation.composer',
           priority: 0,
@@ -6708,17 +6672,19 @@ window.__ModuleLoader__.load({
 .aw-tb-btn[data-tone=plan] .aw-tb-chev{color:currentColor}
 .aw-tb-chev[data-open=true]{transform:rotate(180deg)}
 @container (max-width:460px){.aw-tb{gap:2px}.aw-tb-btn{max-width:120px;padding:0 5px;gap:3px}.aw-tb-btn[data-has-icon=true] .aw-tb-label{display:none}}
+/* The host meter is a dock sibling, not a slot entry. Leave an open native details panel anchored until it closes. */
+[data-composer-dock]:has(.aw-ctx-root)>span[style*="--dsh-context-"]:not(:has(button[aria-expanded=true])),
+[data-composer-dock]:has(>span[style*="--dsh-context-"] button[aria-expanded=true]) .aw-ctx-root{display:none}
 .aw-ctx-root{display:inline-flex;align-items:center;flex:none}
-.aw-ctx-btn{--aw-ctx-tint:var(--dsw-alias-label-secondary)}
-.aw-ctx-btn[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);--aw-ctx-tint:var(--dsw-alias-label-primary)}
-@media (hover:hover){.aw-ctx-btn:hover{--aw-ctx-tint:var(--dsw-alias-label-primary)}}
+.aw-ctx-btn{--aw-ctx-tint:var(--dsw-alias-label-tertiary);display:inline-flex;align-items:center;gap:6px;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--aw-ctx-tint);font:inherit;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);font-weight:400;font-variant-numeric:tabular-nums;line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));white-space:nowrap;cursor:pointer}
+.aw-ctx-btn[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);--aw-ctx-tint:var(--dsw-alias-label-secondary)}
+@media (hover:hover){.aw-ctx-btn:hover{background:var(--dsw-alias-interactive-bg-hover);--aw-ctx-tint:var(--dsw-alias-label-secondary)}}
 .aw-ctx-btn[data-tone=warn],.aw-ctx-btn[data-tone=warn]:hover,.aw-ctx-btn[data-tone=warn][aria-expanded=true]{--aw-ctx-tint:var(--dsw-alias-state-warn-primary)}
 .aw-ctx-btn[data-tone=danger],.aw-ctx-btn[data-tone=danger]:hover,.aw-ctx-btn[data-tone=danger][aria-expanded=true]{--aw-ctx-tint:var(--dsw-alias-state-error-primary)}
 .aw-ctx-track{fill:none;stroke:var(--dsw-alias-border-l3);stroke-width:2}
 .aw-ctx-fill{fill:none;stroke:var(--aw-ctx-tint);stroke-width:2;stroke-linecap:round;transition:stroke 120ms ease,stroke-dasharray 180ms ease}
-.aw-ctx-pop{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(280px,calc(100vw - 24px));padding:12px;border:0;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-overlay));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;overflow:auto;overscroll-behavior:contain;--aw-ctx-tint:var(--dsw-alias-label-secondary)}
-@media (max-width:768px),(pointer:coarse){.aw-options,.aw-ctx-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-base)));backdrop-filter:none;-webkit-backdrop-filter:none}}
-.aw-ctx-pop:not(:popover-open){display:none}
+.aw-ctx-pop{box-sizing:border-box;width:min(280px,calc(100vw - 24px));position-try-fallbacks:flip-inline,flip-block;padding:12px;border-radius:var(--dsw-radius-lg);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;--aw-ctx-tint:var(--dsw-alias-label-secondary)}
+@media (max-width:768px),(pointer:coarse){.aw-options{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-base)));backdrop-filter:none;-webkit-backdrop-filter:none}}
 .aw-ctx-pop[data-tone=warn]{--aw-ctx-tint:var(--dsw-alias-state-warn-primary)}
 .aw-ctx-pop[data-tone=danger]{--aw-ctx-tint:var(--dsw-alias-state-error-primary)}
 .aw-ctx-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
