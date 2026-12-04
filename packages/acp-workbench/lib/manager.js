@@ -278,6 +278,7 @@ const LOCAL_USAGE_CACHE_TTL_MS = 60_000
 const STREAM_NOTIFY_MS = 400
 const TRACE_DIRECT_TYPES = new Set(['turn-result', 'stderr', 'interaction', 'interaction-result', 'interaction-expired', 'turn-error', 'configuration-error'])
 const TERMINAL_UPDATE_STATUS = new Set(['completed', 'failed', 'cancelled', 'canceled'])
+const REPLAY_STATE_UPDATES = new Set(['notice', 'config_option_update', 'current_mode_update', 'available_commands_update'])
 
 function affectsTrace(type, data) {
   if (TRACE_DIRECT_TYPES.has(type)) return true
@@ -1563,6 +1564,7 @@ export class Workbench {
       const captureImport = session.native?.imported && !session.native.replayRange
       const localHistory = session.native && !captureImport && (session.historyLoaded || session.native.runs.some(run => run.state === 'completed'))
       const method = !session.remoteId ? 'session/new' : canResume && (localHistory || !canLoad) ? 'session/resume' : 'session/load'
+      runtime.suppressReplay = method === 'session/load' && Boolean(localHistory)
       const normalizedInitialConfig = resolveInitialConfigOptions(initialConfigOptions, {
         modes: provider.advertised?.modes ?? runtime.adapter?.defaultModes,
         adapter: runtime.adapter,
@@ -1637,10 +1639,12 @@ export class Workbench {
             extensionsAccepted = false
             try { return await connection.request(method, fallbackBase, 60_000) } catch (retryError) {
               if (method !== 'session/resume' || !canLoad || !(retryError instanceof RpcError) || retryError.code !== -32601 || !this.isCurrent(session, runtime)) throw retryError
+              runtime.suppressReplay = Boolean(localHistory)
               return connection.request('session/load', fallbackBase, 60_000)
             }
           }
           if (method !== 'session/resume' || !canLoad || !(error instanceof RpcError) || error.code !== -32601 || !this.isCurrent(session, runtime)) throw error
+          runtime.suppressReplay = Boolean(localHistory)
           return connection.request('session/load', targetParams, 60_000)
         }
       }
@@ -1702,6 +1706,7 @@ export class Workbench {
         }
       }
       runtime.replaying = false
+      runtime.suppressReplay = false
       this.record(session, 'session', result)
       const catalog = runtime.adapter.catalogMode === 'grok-build' ? await this.fetchGrokBuildCatalog(connection) : null
       if (!this.isCurrent(session, runtime)) throw new Error('Connection was canceled during startup')
@@ -1734,7 +1739,8 @@ export class Workbench {
     if (params.sessionId && session.remoteId && params.sessionId !== session.remoteId) return
     const owner = method === 'session/update' ? anchorCompaction(session, runtime, params, session.eventSeq + 1) : undefined
     const notifyMode = notificationNotifyMode(method, params, runtime.replaying)
-    const event = this.record(session, 'notification', { method, params, replay: runtime.replaying, turnId: runtime.turnId, ...(owner !== undefined && { compactionOwner: owner }),
+    const skipReplay = runtime.replaying && runtime.suppressReplay && method === 'session/update' && !REPLAY_STATE_UPDATES.has(params.update?.sessionUpdate)
+    const event = skipReplay ? null : this.record(session, 'notification', { method, params, replay: runtime.replaying, turnId: runtime.turnId, ...(owner !== undefined && { compactionOwner: owner }),
       ...(params.update?.sessionUpdate === 'notice' && session.state === 'starting' && { noticePhase: 'connect' }) }, { notify: notifyMode === 'none' ? false : notifyMode })
     if (method === '$/cancel_request') {
       const match = [...runtime.interactions].find(([, p]) => !p.responding && (p.public.kind === 'form' || p.public.kind === 'url') && p.wireId != null && p.wireId === params.requestId)
