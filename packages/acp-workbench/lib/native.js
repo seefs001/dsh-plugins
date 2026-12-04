@@ -1895,7 +1895,7 @@ class AcpTurn {
         ? reconcileFinalStepUsage(turnUsage, this.emittedUsage)
         : this.consumePendingStepUsage()
       await this.finalizeTurn()
-      if (emittedUsage) yield { type: 'usage', usage: emittedUsage }
+      if (emittedUsage) yield { type: 'usage', usage: turnUsage ? { ...emittedUsage, outputTokensScope: 'turn' } : emittedUsage }
       const reason = this.result.stopReason === 'cancelled'
         ? { kind: 'aborted', failure: { code: 'ABORTED', message: 'The external agent canceled this turn' } }
         : this.result.stopReason === 'refusal'
