@@ -131,7 +131,7 @@ window.__ModuleLoader__.load({
         && item.reviewStatus !== 'done'
         && item.lastDispatch
         && item.lastDispatch.mode === 'revise'
-        && item.lastDispatch.observedVersion >= item.currentVersion,
+        && item.lastDispatch.observedVersion >= (item.revisions?.at(-1)?.baseVersion ?? item.currentVersion),
       )
     }
 

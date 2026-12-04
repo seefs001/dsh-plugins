@@ -26,6 +26,7 @@ import {
   OpError,
   REVIEW_STATUSES,
   SECTION_TYPES,
+  applyNormalizedOp,
   applyOp,
   buildDispatchPrompt,
   extractMarkdownImagePaths,
@@ -274,7 +275,7 @@ export function apply(ctx) {
     return task
   }
 
-  const runOp = (op, opCtx = {}) => mutate(current => applyOp(current, op, opCtx))
+  const runOp = (op, opCtx = {}) => mutate(current => applyNormalizedOp(current, op, opCtx))
 
   ctx.effect(() => async () => {
     closed = true
@@ -459,7 +460,7 @@ export function apply(ctx) {
           }
         }
         const opCtx = { author: 'user' }
-        if (body.action === 'create_board' && typeof body.sessionId === 'string' && validSessionId(body.sessionId.trim())) {
+        if ((body.action === 'create_board' || body.action === 'create_document') && validSessionId(body.sessionId)) {
           const sid = body.sessionId.trim()
           const { cwd, sessionTitle } = await readMemorialSession(ctx, sid)
           Object.assign(opCtx, { cwd, sessionTitle })

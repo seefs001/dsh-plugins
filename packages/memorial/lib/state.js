@@ -82,6 +82,15 @@ function normalizeNewlines(value) {
   return value.includes('\r') ? value.replace(/\r\n?/g, '\n') : value
 }
 
+function readDocumentBody(value) {
+  if (typeof value !== 'string' || !value.trim()) throw new OpError('Document body cannot be empty')
+  const body = normalizeNewlines(value)
+  if (Buffer.byteLength(body, 'utf8') > MAX_BODY_BYTES) {
+    throw new OpError('Document body exceeds 64 KiB', 'body_too_large', 413)
+  }
+  return body
+}
+
 function clampText(value, maxChars) {
   if (typeof value !== 'string') return ''
   const cleaned = normalizeNewlines(value).trim()
@@ -484,13 +493,15 @@ function normalizeRevision(raw, fallbackVersion) {
     ? raw.addressedAnnotations.slice(0, MAX_ANNOTATIONS).filter(isRecord)
       .map(a => ({ id: clampText(a.id, 120), shortId: clampText(a.shortId, 16) })).filter(a => a.id && a.shortId)
     : []
-  const explicitBody = clampBytes(raw.body ?? raw.markdown ?? '', MAX_BODY_BYTES).trim()
-  const body = explicitBody || composeMarkdownFromStructured({ summary, sections, evidence })
+  const explicitBody = clampBytes(raw.body ?? raw.markdown ?? '', MAX_BODY_BYTES)
+  const body = explicitBody.trim() ? explicitBody : composeMarkdownFromStructured({ summary, sections, evidence })
   const finalSummary = summary.conclusion
     ? summary
     : { ...summary, conclusion: extractFirstLineSummary(body) }
   return {
     version,
+    ...(author === 'user' && Number.isInteger(raw.baseVersion) && raw.baseVersion > 0 && raw.baseVersion < version
+      ? { baseVersion: raw.baseVersion } : {}),
     capturedAt,
     author,
     body,
@@ -633,7 +644,7 @@ export function isAwaitingRevision(memorial) {
     && memorial.reviewStatus !== 'done'
     && memorial.lastDispatch
     && memorial.lastDispatch.mode === 'revise'
-    && memorial.lastDispatch.observedVersion >= memorial.currentVersion,
+    && memorial.lastDispatch.observedVersion >= (latestRevisionOf(memorial)?.baseVersion ?? memorial.currentVersion),
   )
 }
 
@@ -958,7 +969,10 @@ export function markAnnotationsSent(rawState, memorialId, ids, options = {}) {
 }
 
 export function applyOp(rawState, rawOp, opCtx = {}) {
-  const state = normalizeState(rawState)
+  return applyNormalizedOp(normalizeState(rawState), rawOp, opCtx)
+}
+
+export function applyNormalizedOp(state, rawOp, opCtx = {}) {
   if (!isRecord(rawOp) || typeof rawOp.action !== 'string') {
     throw new OpError('Operation must be an object with an action field')
   }
@@ -1034,13 +1048,22 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
     return { state: nextState, result: { memorial, created: true } }
   }
 
-  if (action === 'submit') {
+  if (action === 'submit' || action === 'create_document') {
+    const manualBody = action === 'create_document' ? readDocumentBody(rawOp.body) : null
+    if (manualBody !== null) {
+      const { title, sessionId } = rawOp
+      if (title !== undefined && (typeof title !== 'string' || title.trim().length > MAX_TITLE_CHARS)) {
+        throw new OpError(`Document title must be at most ${MAX_TITLE_CHARS} characters`)
+      }
+      if (sessionId && !validSessionId(sessionId)) throw new OpError('Invalid session ID')
+      rawOp = { createNew: true, author: 'user', title, sessionId }
+    }
     const sessionId = clampText(rawOp.sessionId ?? opCtx.sessionId ?? '', 200)
     const createNew = rawOp.createNew === true
     const explicitId = typeof rawOp.memorialId === 'string' ? rawOp.memorialId.trim() : ''
     const existing = !createNew && explicitId ? findMemorial(state, explicitId) : null
 
-    const bodyInput = clampBytes(rawOp.body ?? rawOp.markdown ?? '', MAX_BODY_BYTES).trim()
+    const bodyInput = manualBody ?? clampBytes(rawOp.body ?? rawOp.markdown ?? '', MAX_BODY_BYTES).trim()
     const summary = normalizeSummary(rawOp.summary ?? {
       conclusion: rawOp.conclusion,
       impact: rawOp.impact,
@@ -1072,10 +1095,11 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
 
     const resolvedTitle = clampText(rawOp.title, MAX_TITLE_CHARS)
       || extractHeadingTitle(bodyInput)
+      || (manualBody && clampText(extractFirstLineSummary(manualBody), 64))
       || existing?.title
       || clampText(summary.conclusion, 64)
       || 'Memorial'
-    const cleanBodyInput = bodyInput ? stripLeadingH1(bodyInput, resolvedTitle) : ''
+    const cleanBodyInput = manualBody ?? (bodyInput ? stripLeadingH1(bodyInput, resolvedTitle) : '')
 
     const requestedIds = new Set(Array.isArray(rawOp.addressedAnnotationIds) ? rawOp.addressedAnnotationIds : [])
     const addressedAnnotations = (existing?.annotations ?? []).filter(a => requestedIds.has(a.id))
@@ -1231,6 +1255,38 @@ export function applyOp(rawState, rawOp, opCtx = {}) {
   const replaceMemorial = updated => {
     const nextMemorials = state.memorials.map(m => (m.id === updated.id ? updated : m))
     return pruneState({ version: 1, rev: state.rev + 1, settings: state.settings, memorials: nextMemorials })
+  }
+
+  if (action === 'edit_document') {
+    if (target.kind !== 'doc') throw new OpError('Only a document can be edited')
+    if (!Number.isInteger(rawOp.expectedVersion) || rawOp.expectedVersion < 1) {
+      throw new OpError('A positive expectedVersion is required')
+    }
+    if (rawOp.expectedVersion !== target.currentVersion) {
+      throw new OpError('Document changed since this edit', 'document_conflict', 409, { currentVersion: target.currentVersion })
+    }
+    const body = readDocumentBody(rawOp.body)
+    const latest = latestRevisionOf(target)
+    if (body === latest.body) return { state, result: { memorial: target } }
+    const version = target.currentVersion + 1
+    const revision = normalizeRevision({
+      ...latest,
+      version,
+      baseVersion: latest.baseVersion ?? target.currentVersion,
+      capturedAt: now,
+      author: 'user',
+      body,
+      summary: latest.summary.conclusion === extractFirstLineSummary(latest.body)
+        ? { ...latest.summary, conclusion: '' } : latest.summary,
+      addressedAnnotations: [],
+    }, version)
+    const updated = {
+      ...target,
+      currentVersion: version,
+      revisions: [...target.revisions, revision].slice(-MAX_REVISIONS),
+      updatedAt: now,
+    }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
   }
 
   if (action === 'pin_memorial') {
