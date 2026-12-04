@@ -243,7 +243,6 @@ export function extractResult(output, citations) {
     }
   }
   cited.addAll(citations)
-  // external: some Responses gateways drop url_citation annotations, leaving markdown links in text
   if (cited.list.length === 0) {
     for (const [, title, url] of answer.join('\n').matchAll(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g)) cited.add(url, title)
   }

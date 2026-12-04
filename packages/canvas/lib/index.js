@@ -149,7 +149,6 @@ function isSessionId(v) {
   return typeof v === 'string' && v.length > 0 && v.length <= 200
 }
 
-// external: DSH plugin reload can start a new instance before the previous one closes storageDomain
 async function openDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
     try {

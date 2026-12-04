@@ -49,6 +49,9 @@ const textOf = content => (content ?? []).filter(block => block.type === 'text')
 export function agentSnapshot(ctx, sessionId, run, options = {}) {
   const agent = ctx.agents.get(sessionId)
   const session = agent?.session ?? ctx.get?.('sessions')?.get?.(sessionId)
+  const cwd = run?.worktree
+    ? (session && ctx.get?.('workingDirectory')?.get(session)) ?? run.worktree.path
+    : session?.header?.cwd ?? run?.cwd ?? ''
   const archived = ctx.workspaceRegistry?.archivedSessionIds?.includes(sessionId) === true
   const status = agent === undefined ? 'idle' : agent.status === 'running' ? 'running' : 'idle'
   const current = agent?.model?.current?.()
@@ -57,7 +60,7 @@ export function agentSnapshot(ctx, sessionId, run, options = {}) {
     id: sessionId,
     workspaceId: sessionId,
     provider: HUB_PROVIDER,
-    cwd: session?.header?.cwd ?? run?.cwd ?? '',
+    cwd,
     model: current ? `${current.provider}/${current.model}` : run?.model ?? null,
     thinkingOptionId: current?.reasoningEffort ?? run?.thinkingOptionId ?? null,
     modeId: run?.modeId ?? null,
@@ -349,15 +352,19 @@ export class HubBridge {
       if (name !== HUB_SERVER) throw new RpcError(`MCP server '${name}' is not supported; only Hub's own server is mounted`, 'unsupported_mcp_server')
     }
 
-    let cwd = config.cwd
-    let worktree
-    if (message.worktree !== undefined) ({ cwd, worktree } = await this.prepareWorktree(cwd, message.worktree))
+    const target = message.worktree
+    let worktrees
+    if (target !== undefined) {
+      worktrees = this.ctx.get?.('worktrees')
+      if (worktrees === undefined) throw new RpcError('Hub asked for a worktree, but this DSH profile has no worktree service (enable Change requests & worktrees)')
+      if (target.mode !== 'branch-off') throw new RpcError(`Worktree mode '${target.mode}' is not supported on DeepSeek Harness; use branch-off`)
+    }
 
     const sessionId = `session-${randomUUID()}`
-    const record = {
+    let record = {
       key: key ?? sessionId,
       sessionId,
-      cwd,
+      cwd: config.cwd,
       model: config.model ?? null,
       thinkingOptionId: config.thinkingOptionId ?? null,
       modeId,
@@ -367,7 +374,7 @@ export class HubBridge {
       hub: hub === undefined ? null : { url: hub.url, headers: hub.headers ?? {} },
       preapproved,
       env: sanitizeEnv(message.env),
-      worktree: worktree ?? null,
+      worktree: null,
       createdAt: new Date().toISOString(),
       archivedAt: null,
       outcome: 'created',
@@ -377,18 +384,25 @@ export class HubBridge {
       finishedAt: null,
     }
     await this.store.put(record)
+    let ownsSession = false
     try {
       const created = await this.ctx.sessionController.create({
-        cwd,
+        cwd: config.cwd,
         sessionId,
         ...this.config.agentPreset ? { agentPreset: this.config.agentPreset } : {},
       })
       if (created.sessionId !== sessionId) throw new Error(`DSH reused session ${created.sessionId} instead of creating ${sessionId}`)
+      ownsSession = true
       const agent = this.ctx.agents.get(sessionId)
       if (agent === undefined) throw new Error('the created DSH session has no live agent')
       const permissionPresets = this.ctx.get?.('permissionPresets')
       if (permissionPresets === undefined) throw new Error('permission presets are unavailable, so the Hub mode cannot be applied')
       permissionPresets.set(agent.session, preset)
+      if (worktrees !== undefined) {
+        const { branch, path } = await worktrees.create(agent, { name: target.newBranch, ...target.base ? { from: target.base } : {} })
+        record = { ...record, cwd: path, worktree: { branch, path } }
+        await this.store.put(record)
+      }
       const split = config.model === undefined ? undefined : splitHubModelId(config.model)
       if (split !== undefined || config.thinkingOptionId !== undefined) {
         const current = agent.model.current?.() ?? catalog.default
@@ -400,10 +414,17 @@ export class HubBridge {
         })
       }
       if (record.title) await this.ctx.sessionController.rename({ sessionId, title: record.title.slice(0, 200) }).catch(() => {})
-      await this.listWorkspace(cwd)
+      await this.listWorkspace(record.cwd)
       this.journal.add({ kind: 'run.created', message: `Run started: ${record.title ?? sessionId} (${modeId}${record.model ? `, ${record.model}` : ''})`, sessionId })
       return sessionId
     } catch (error) {
+      if (worktrees !== undefined && ownsSession) {
+        try {
+          await this.ctx.workspaceController.archiveSession({ sessionId, stopActivity: true })
+        } catch (failure) {
+          this.log('warn', `could not archive failed Hub session ${sessionId}: ${failure?.message ?? failure}`)
+        }
+      }
       await this.store.remove(record.key).catch(() => {})
       throw error
     }
@@ -424,21 +445,6 @@ export class HubBridge {
       return !('error' in found)
     } catch {
       return false
-    }
-  }
-
-  async prepareWorktree(cwd, target) {
-    const worktrees = this.ctx.get?.('worktrees')
-    if (worktrees === undefined) throw new RpcError('Hub asked for a worktree, but this DSH profile has no worktree service (enable Change requests & worktrees)')
-    if (target.mode !== 'branch-off') throw new RpcError(`Worktree mode '${target.mode}' is not supported on DeepSeek Harness; use branch-off`)
-    // external: DSH worktrees.create requires a live Agent to resolve the repo, so open and archive a temporary session
-    const helper = await this.ctx.sessionController.create({ cwd })
-    const agent = this.ctx.agents.get(helper.sessionId)
-    try {
-      const created = await worktrees.create(agent, { name: target.newBranch, ...target.base ? { from: target.base } : {} })
-      return { cwd: created.path, worktree: { branch: created.branch, path: created.path } }
-    } finally {
-      await this.ctx.workspaceController?.archiveSession?.({ sessionId: helper.sessionId, stopActivity: true }).catch(() => {})
     }
   }
 
@@ -631,7 +637,8 @@ export class HubBridge {
       const run = this.store.bySession(message.agentId)
       if (run === undefined) throw new Error('unknown Hub agent')
       const session = this.ctx.agents.get(message.agentId)?.session
-      const cwdRoot = await realpath(this.ctx.get?.('workingDirectory')?.get?.(session) ?? session?.header?.cwd ?? run.cwd)
+      const currentCwd = session && this.ctx.get?.('workingDirectory')?.get(session)
+      const cwdRoot = await realpath(currentCwd ?? run.worktree?.path ?? session?.header?.cwd ?? run.cwd)
       const target = await realpath(resolve(cwdRoot, String(message.path ?? '')))
       const inside = relative(cwdRoot, target)
       if (inside === '' || inside.startsWith('..') || isAbsolute(inside) || inside.split(sep)[0] === '..') throw new Error('path is outside the agent working directory')

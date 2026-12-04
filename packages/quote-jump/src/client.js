@@ -13,7 +13,6 @@ window.__ModuleLoader__.load({
     const HIGHLIGHT = 'dsh-quote-jump'
     const HIGHLIGHT_MS = 1800
     const PREFIX = 48
-    // external: mirrors dsh chat selection exclusions so quoted text aligns with rendered DOM
     const SKIP = '[data-quote-jump],script,style,textarea,[contenteditable="true"],[data-composer-seat],.katex-mathml,[data-text-interaction-exclude],.sr-only,[aria-hidden="true"]:not(.katex-html),button:not(code button)'
 
 
@@ -105,7 +104,7 @@ window.__ModuleLoader__.load({
       return rect.bottom > box.top + 8 && rect.top < box.bottom - 8
     }
 
-    // external: dsh chat tail-follow overrides smooth scroll, so scroll instantly
+    // external: Tail-follow can move the host scroll container as content grows.
     function scrollToRange(range, block) {
       const scroller = block.closest('[data-conversation-scroll]')
       const rect = range.getBoundingClientRect()
@@ -185,7 +184,6 @@ window.__ModuleLoader__.load({
       if (block === null || !block.isConnected) return false
       const scroller = scrollToRange(range, block)
       showReturn(scroller, origin)
-      // external: re-land once if dsh chat tail-follow resets scrollTop
       reland = setTimeout(() => { if (range.startContainer.isConnected && !inView(range, scroller)) scrollToRange(range, block) }, 150)
       if (globalThis.Highlight && globalThis.CSS?.highlights) CSS.highlights.set(HIGHLIGHT, new Highlight(range))
       flashed = block

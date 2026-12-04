@@ -1,6 +1,3 @@
-# Bundle patch layer: loads lib/index.js as the Host half (Bark webhook
-# notifications on user-questions/request and approval/request plus settings/test
-# routes); `dsh.client` loads lib/client.js into Settings (`settings.section`).
 # The Bark device key is stored in DSH credentials (`bark-notify/device`) or
 # `DSH_BARK_KEY`, never in this file.
 - insert:

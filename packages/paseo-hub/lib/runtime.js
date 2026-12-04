@@ -3,7 +3,6 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-// external: resolve DSH runtime packages from the running install so MCP client shares this process's registry
 const anchor = process.env.DSH_INSTALL_DIR
   ? join(process.env.DSH_INSTALL_DIR, 'package.json')
   : process.argv[1]

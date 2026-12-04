@@ -110,12 +110,11 @@ export async function apply(ctx) {
   })
   ctx.systemPrompt.context({
     name: section, order: 220, interpolate: false,
-    text: ({ scope, toolSet }) => {
+    text: ({ scope, toolStep }) => {
       const session = scope?.session
       if (!session) return ''
       const state = index.stateOf(session)
-      // external: DSH calls systemPrompt.context with toolSet during initial assembly before compaction/routing
-      if (toolSet) return state.lastText
+      if (toolStep) return state.lastText
       if ((session.surface?.replaceGeneration ?? 0) === 0 && !state.lastText) return ''
       const generation = session.surface.contentGeneration
       let hit = cache.get(session)

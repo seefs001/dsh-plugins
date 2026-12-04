@@ -75,15 +75,14 @@ export function createDefinitions(cwd, operations, names = Object.keys(factories
   }))
 }
 
-// external: TypeBox schemas carry non-JSON symbol metadata that breaks structured serialization
 export function jsonValue(value) {
   return JSON.parse(JSON.stringify(value))
 }
 
 export function schemaOf(tool) {
   return {
-    name: tool.name, description: tool.description, parameters: jsonValue(tool.parameters),
-    ...tool.constrainedSampling === undefined ? {} : { constrainedSampling: jsonValue(tool.constrainedSampling) },
+    name: tool.name, description: tool.description, parameters: structuredClone(tool.parameters),
+    ...tool.constrainedSampling === undefined ? {} : { constrainedSampling: structuredClone(tool.constrainedSampling) },
   }
 }
 

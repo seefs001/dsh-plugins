@@ -1251,7 +1251,6 @@ export class Workbench {
         return { command: [provider.command, ...provider.args], ...info, latencyMs, ...(meta ? { agentMeta: meta } : {}), authStatus: this.authByProvider.get(provider.id) ?? null }
       }
       if (mode === 'models') {
-        // external: ACP only advertises models inside a session/new response
         const result = await connection.request('session/new', { cwd, mcpServers: [] }, 60_000)
         try {
           let catalog = adapter.catalogMode === 'grok-build' ? await this.fetchGrokBuildCatalog(connection) : null

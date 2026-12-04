@@ -174,7 +174,7 @@ window.__ModuleLoader__.load({
       return { ...selection, reasoningEffort: effort }
     }
 
-    // external: DSH has no model-selection transform hook, so patch ModelDirectory.prototype.select
+    // external: Both host model pickers call ModelDirectory.select directly.
     function installEffortMemory(ModelDirectory) {
       const original = ModelDirectory.prototype.select
       async function select(selection) {
@@ -202,7 +202,6 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, 'zh', { title: '引用模型', aria: '模型', fast: '快速' }), 'model-reference: zh')
         const t = ctx.locale.bind(NS)
 
-        // external: DSH attaches reference codecs through inputTriggers.registerSource('@')
         ctx.effect(() => ctx.inputTriggers.registerSource({
           trigger: '@', name: SOURCE, showGroupTitle: false, order: 1000,
           candidates: async () => [],

@@ -94,7 +94,6 @@ async function readOp(req) {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { throw new InputError('Invalid JSON') }
 }
 
-// external: DSH reload can overlap storageDomain close and open
 async function openDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
     try {

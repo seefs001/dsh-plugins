@@ -267,7 +267,7 @@ export function systemOf(original, prompt) {
 
 export function reroute(options, route, prompt) {
   const next = { ...options }
-  // external: DSH auto-review pins temperature 0, which reasoning models reject
+  // external: The host auto-review request sets temperature to 0.
   delete next.temperature
   if (route !== undefined) {
     next.provider = route.provider
@@ -299,7 +299,6 @@ async function readBody(req) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-// external: DSH storageDomain.open throws already-open briefly while the previous plugin instance closes
 async function openLogDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
     try {

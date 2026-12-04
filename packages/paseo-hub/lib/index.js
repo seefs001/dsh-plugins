@@ -512,7 +512,6 @@ async function readBody(req, limit = MAX_BODY_BYTES) {
 
 function installShellEnv(ctx, store) {
   const shell = ctx.get('shell')
-  // external: unwrap Cordis service proxy to patch shell.resolve on the underlying instance
   const target = shell?.[Symbol.for('cordis.original')] ?? shell
   if (!target || typeof target.resolve !== 'function') return () => {}
   const original = target.resolve
@@ -576,7 +575,6 @@ export function unattendedAnswer(questions) {
   }
 }
 
-// external: DSH reload can overlap storageDomain close and open
 async function openDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
     try {

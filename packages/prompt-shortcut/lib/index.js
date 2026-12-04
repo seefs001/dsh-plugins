@@ -144,7 +144,6 @@ async function readJsonBody(req) {
   }
 }
 
-// external: DSH plugin reload can start a new instance before the previous one closes storageDomain
 async function openDomain(storageDomain) {
   for (let attempt = 0; ; attempt++) {
     try {

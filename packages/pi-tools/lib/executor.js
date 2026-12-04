@@ -328,7 +328,7 @@ export class PiExecutor {
     const definition = createToolSearchToolDefinition({ tools: {
       getAllTools: () => callable,
       getActiveTools: () => active,
-      // external: Pi tool_search calls setActiveTools eagerly; DSH commits activation on the outer tool/result
+      // external: Pi tool_search calls setActiveTools before returning its result.
       setActiveTools: () => {},
     } })
     const result = await invoke(definition, args, exec)

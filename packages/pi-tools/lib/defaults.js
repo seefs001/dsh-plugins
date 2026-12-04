@@ -20,7 +20,6 @@ export async function writeDefaults(agentPreset, changes) {
   else await table.put(agentPreset, changes)
 }
 
-// external: DSH reload can overlap storageDomain close and open
 async function openDefaultsDomain(storageDomain) {
   for (let attempt = 0; ; attempt++) {
     try {

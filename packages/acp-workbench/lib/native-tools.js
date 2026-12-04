@@ -1080,7 +1080,7 @@ function parseStructuredWebSearch(raw, text) {
   }
 }
 
-// external: Claude Code emits "Title (url)" lines; Antigravity/Grok Build emit Markdown "[Title](url)" source lines
+// external: Claude Code WebSearch formats hits as "Title (url)".
 function parseWebSearchSources(text) {
   if (!text) return null
   const sources = []

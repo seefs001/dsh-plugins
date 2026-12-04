@@ -92,7 +92,7 @@ func execute(ctx context.Context, prelude *js.Script, data startData, results <-
 		var syntax *js.SyntaxError
 		if errors.As(err, &syntax) {
 			message := syntax.Message
-			// external: Pi's syntax recovery matches QuickJS's "unexpected end of string" error message
+			// external: Pi exposes QuickJS's "unexpected end of string" diagnostic in codemode output.
 			if message == "Unterminated string constant" {
 				message = "unexpected end of string"
 			}

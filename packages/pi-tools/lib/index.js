@@ -242,8 +242,8 @@ export function createTools(ctx, config = normalizeConfig(), executor) {
 
 // external: DSH drops constrainedSampling from tool declarations before calling pi-ai
 export function codemodeSamplingTransform(codemode = createCodemodeToolDefinition({ models: false })) {
-  const parameters = JSON.stringify(jsonValue(codemode.parameters))
-  const constrainedSampling = jsonValue(codemode.constrainedSampling)
+  const parameters = JSON.stringify(codemode.parameters)
+  const constrainedSampling = structuredClone(codemode.constrainedSampling)
   return request => {
     const tools = request.context?.tools
     if (!Array.isArray(tools) || !tools.some(tool => tool?.name === 'codemode' && tool.constrainedSampling === undefined)) return request

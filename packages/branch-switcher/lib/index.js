@@ -173,7 +173,6 @@ export class BranchSwitcher {
     const operation = new AbortController()
     const signal = AbortSignal.any([this.signal, operation.signal, ...(callerSignal ? [callerSignal] : [])])
     const ctx = agent.ctx
-    // external: DSH agent.ctx does not pre-inject consumer services; resolve via ctx.get
     const workingDirectory = ctx.get('workingDirectory')
     const sandboxPolicy = ctx.get('sandboxPolicy')
     const subprocess = ctx.get('subprocess')

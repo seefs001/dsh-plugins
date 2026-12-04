@@ -343,7 +343,6 @@ window.__ModuleLoader__.load({
       }
 
       function insert(row) {
-        // external: close modal before native editor sets selection, or modal focus layer traps it
         setModalOpen(false)
         if (insertFrameRef.current) cancelAnimationFrame(insertFrameRef.current)
         insertFrameRef.current = requestAnimationFrame(() => {

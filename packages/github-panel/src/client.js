@@ -54,7 +54,6 @@ window.__ModuleLoader__.load({
     const PR_FOLD_LIMIT = 3
     const ISSUE_FOLD_LIMIT = 3
     const PROGRESS_SEP = '\u2002·\u2002'
-    // external: mirrors dsh chat selection exclusions so mention ranges align with rendered DOM
     const SKIP_TEXT_NODES = 'script,style,textarea,[contenteditable="true"],[data-composer-seat],.katex-mathml,[data-text-interaction-exclude],.sr-only,[aria-hidden="true"]:not(.katex-html)'
     const FLASH_BLOCKS = 'p,li,pre,td,th,blockquote,h1,h2,h3,h4,h5,h6,dd,dt,figcaption,[data-message-bubble]'
 
@@ -478,7 +477,7 @@ window.__ModuleLoader__.load({
       return rect.bottom > box.top + 8 && rect.top < box.bottom - 8
     }
 
-    // external: dsh chat tail-follow overrides smooth scroll, so scroll instantly
+    // external: Tail-follow can move the host scroll container as content grows.
     function scrollTargetIntoView(target, block) {
       const scroller = block.closest('[data-conversation-scroll]')
       const rect = target.getBoundingClientRect()
@@ -518,7 +517,6 @@ window.__ModuleLoader__.load({
         if (!block || !block.isConnected) return false
         const target = range ?? block
         const scroller = scrollTargetIntoView(target, block)
-        // external: re-land once if dsh chat tail-follow resets scrollTop
         relandTimer = setTimeout(() => {
           const connected = range ? range.startContainer.isConnected : block.isConnected
           if (connected && !inScrollerView(target, scroller)) scrollTargetIntoView(target, block)

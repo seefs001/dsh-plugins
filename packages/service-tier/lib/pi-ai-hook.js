@@ -4,7 +4,6 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-// external: DSH exposes no pi-ai request hook, so wrap pi-ai Models.prototype.streamSimple
 const KEY = Symbol.for('dsh-plugins.pi-ai-request-transforms')
 const VERSION = 1
 

@@ -327,7 +327,7 @@ window.__ModuleLoader__.load({
 
         const findCard = id => document.querySelector(`[data-chat-call-id="${CSS.escape(id)}"]`)
 
-        // external: DSH chat tail-follow overrides smooth scroll, so jump instantly and re-land once
+        // external: Tail-follow can move the host scroll container as content grows.
         function land(card) {
           const scroller = card.closest('[data-conversation-scroll]')
           if (scroller !== null) {

@@ -339,7 +339,6 @@ async function readBody(req) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-// external: DSH plugin reload can start a new instance before the previous one closes storageDomain
 async function openDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
     try {

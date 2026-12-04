@@ -412,7 +412,7 @@ export function advertisedModes(result, adapter = null, provider = null) {
   return null
 }
 
-// external: older ACP CLIs encode reasoning effort inside bracketed model IDs alongside other variant params
+// external: Older Cursor model IDs can encode effort alongside other bracketed variant parameters.
 function variant(id) {
   const { baseId, params } = parseParameterizedModelId(id)
   if (!baseId || baseId === id) return null

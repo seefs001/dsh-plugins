@@ -38,7 +38,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['inputTriggers', 'sessions'],
       apply(ctx) {
-        // external: DSH reference trigger registers asynchronously on inputTriggers.live.sources
+        // external: The host reference trigger can register after this plugin.
         let patched = null
         const tryPatch = () => {
           if (patched) return true

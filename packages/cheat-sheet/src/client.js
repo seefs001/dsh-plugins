@@ -267,7 +267,7 @@ window.__ModuleLoader__.load({
           }
         }, 'cheat-sheet: manual counts wake refresh')
 
-        // external: DSH skill trigger registers asynchronously on inputTriggers.live.sources
+        // external: The host skill trigger can register after this plugin.
         ctx.effect(() => {
           let patched = null
           const tryPatch = () => {

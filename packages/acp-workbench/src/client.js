@@ -619,7 +619,7 @@ window.__ModuleLoader__.load({
         row.patchFrame = { stage, rawKey }
       } else if (row.patchFrame?.rawKey && update[row.patchFrame.rawKey] != null) row.patchFrame = { stage: row.patchFrame.stage }
     }
-    // external: Codex appends terminal_output chunks while Claude Code replaces the full transcript under the same key
+    // external: Claude Code uses terminal_output for snapshots and terminal_output_delta for increments.
     function foldTerminal(row, u) {
       const id = u.toolCallId, m = u._meta, info = m?.terminal_info
       if (u.sessionUpdate === 'tool_call' && row.tool.toolCallId) row.terminal = null
@@ -1035,7 +1035,7 @@ window.__ModuleLoader__.load({
         offset: same && name === 'WebFetch' && Number.isSafeInteger(input.offset) && input.offset >= 0 ? input.offset : undefined,
         allowed: mode === 'search' ? textList(input.allowed_domains) : [], blocked: mode === 'search' ? textList(input.blocked_domains) : [] }
     }
-    // external: Claude Code WebSearch emits "Title (url)" lines; Antigravity/Grok Build also emit Markdown "[Title](url)" source lines
+    // external: Claude Code WebSearch formats hits as "Title (url)".
     function webSections(text, mixed) {
       if (!text) return []
       const sections = [], lines = text.split(/\r?\n/u), seenUrls = new Set()

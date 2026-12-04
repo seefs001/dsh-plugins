@@ -12,7 +12,6 @@ export function cliParentOf(update) {
   return typeof id === 'string' && id.trim() ? id : undefined
 }
 
-// external: Antigravity ACP prefixes subagent toolCallIds with "<conversationId>:<callId>" without parentToolUseId metadata
 export function agySubagentIdOf(update) {
   const id = update?.toolCallId
   if (typeof id !== 'string') return undefined
@@ -135,7 +134,7 @@ function updatePatchFrame(row, update) {
   } else if (row.patchFrame?.rawKey && update[row.patchFrame.rawKey] != null) row.patchFrame = { stage: row.patchFrame.stage }
 }
 
-// external: Codex appends terminal_output chunks while Claude Code replaces the full transcript under the same key
+// external: Claude Code uses terminal_output for snapshots and terminal_output_delta for increments.
 export function foldTerminal(row, u) {
   const id = u.toolCallId, m = u._meta, info = m?.terminal_info
   if (u.sessionUpdate === 'tool_call' && row.tool.toolCallId) row.terminal = null

@@ -35,7 +35,6 @@ window.__ModuleLoader__.load({
     const AFFIX_CHARS = 48
     const PREFIX_FALLBACK = 44
     const QUICK_INTENTS = ['note', 'fix', 'question']
-    // external: mirrors dsh chat selection exclusions so ranges align with rendered DOM
     const SKIP = '[data-quote-jump],[data-dann-ui],script,style,textarea,[contenteditable="true"],[data-composer-seat],.katex-mathml,[data-text-interaction-exclude],.sr-only,[aria-hidden="true"]:not(.katex-html),button:not(code button)'
     const BLOCKS = 'p,li,pre,td,th,blockquote,h1,h2,h3,h4,h5,h6,dd,dt,figcaption,[data-message-bubble]'
 

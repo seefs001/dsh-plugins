@@ -148,7 +148,6 @@ export function requestBody(b, args) {
   const prompt = promptOf(args)
   const tool = imageTool(b, args)
   if (b.kind === 'grok') {
-    // external: xAI image_generation takes no size field; aspect ratio must be passed in prompt
     const aspect = pick(args, 'aspect_ratio', GROK_ASPECTS)
     const text = aspect ? `${prompt}\n\nAspect ratio: ${aspect}.` : prompt
     return { model: b.model, input: [{ role: 'system', content: INSTRUCTIONS }, { role: 'user', content: text }], tools: [tool] }
@@ -188,7 +187,6 @@ export function parseSse(text) {
     if ((event.type === 'response.completed' || event.type === 'response.incomplete') && isRecord(event.response)) completed = event.response
   }
   if (completed === undefined && items.length === 0) throw new ImageError('stream ended without a response')
-  // external: some Responses servers omit base64 result in response.completed; prefer output_item.done
   const finalOutput = Array.isArray(completed?.output) ? completed.output : []
   const hasImage = list => list.some(i => i?.type === 'image_generation_call' && typeof i.result === 'string' && i.result !== '')
   const output = hasImage(finalOutput) || !hasImage(items) ? (finalOutput.length > 0 ? finalOutput : items) : items

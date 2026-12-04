@@ -506,7 +506,6 @@ window.__ModuleLoader__.load({
         const t = ctx.locale.bind(NS)
         const useLocale = () => React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
 
-        // external: DSH attaches reference codecs through inputTriggers.registerSource('@')
         ctx.effect(() => ctx.inputTriggers.registerSource({
           trigger: '@', name: ROLE_REF_SOURCE, showGroupTitle: false, order: 1001,
           candidates: async () => [],

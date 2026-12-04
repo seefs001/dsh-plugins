@@ -7,7 +7,6 @@
   --font-mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Consolas, 'Liberation Mono', monospace;
 }
 
-/* DeepSeek blue, matched to the DSH theme's brand tokens. */
 :root {
   --color-fd-primary: rgb(65 118 230);
   --color-fd-primary-foreground: rgb(255 255 255);
@@ -28,7 +27,6 @@
   border-radius: 4px;
 }
 
-/* Long commands and tables scroll inside their own box instead of the page. */
 .prose :where(pre) {
   overflow-x: auto;
 }
@@ -41,7 +39,6 @@
   font-size: 0.875rem;
 }
 
-/* Header logo */
 .dp-logo {
   display: inline-flex;
   width: 1.75rem;
@@ -55,7 +52,6 @@
   font-weight: 700;
 }
 
-/* Home */
 .dp-home {
   padding-bottom: 2rem;
 }
@@ -253,7 +249,6 @@
   color: var(--color-fd-primary);
 }
 
-/* Plugin directory, shared by the home page and docs pages */
 .dp-group {
   margin-top: 2rem;
 }
@@ -346,7 +341,6 @@
   white-space: normal;
 }
 
-/* Facts box at the top of each plugin page */
 .dp-facts {
   margin: 0 0 1.75rem;
   padding: 1rem 1.125rem;
@@ -389,7 +383,6 @@
   color: var(--color-fd-primary);
 }
 
-/* Requirements table */
 .dp-table-wrap {
   margin: 1.25rem 0;
   overflow-x: auto;

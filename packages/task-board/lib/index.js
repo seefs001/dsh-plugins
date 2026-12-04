@@ -162,7 +162,6 @@ function sendOpError(res, error, fallbackCode = 'internal_error') {
   })
 }
 
-// external: DSH reload can overlap storageDomain close and open
 async function openDomain(ctx) {
   for (let attempt = 0; ; attempt += 1) {
     try {

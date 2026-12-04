@@ -28,7 +28,6 @@ async function readBody(req) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-// external: DSH reload can overlap storageDomain close and open
 async function openDomain(ctx) {
   for (let attempt = 0; ; attempt++) {
     try {

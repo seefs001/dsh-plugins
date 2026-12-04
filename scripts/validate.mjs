@@ -240,9 +240,9 @@ for (const file of ['README.md', 'README.zh.md', 'apps/docs/content/docs/configu
   const legacy = LEGACY_TEXT.exec(content)
   if (legacy) fail(file, `remove legacy reference "${legacy[0]}"`)
   if (file === 'README.md' || file === 'README.zh.md') {
-    for (const slug of slugs) {
-      if (!content.includes(`(packages/${slug})`)) fail(file, `missing catalog link for packages/${slug}`)
-    }
+    const links = new Set(Array.from(content.matchAll(/\]\(packages\/([a-z0-9-]+)\)/g), match => match[1]))
+    for (const slug of slugs) if (!links.has(slug)) fail(file, `missing catalog link for packages/${slug}`)
+    for (const slug of links) if (!slugSet.has(slug)) fail(file, `remove catalog link to unknown package "${slug}"`)
   }
 }
 

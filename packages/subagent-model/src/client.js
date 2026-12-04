@@ -46,7 +46,6 @@ window.__ModuleLoader__.load({
             getSnapshot: () => directory.getSnapshot(),
           }), [directory])
           const catalog = React.useSyncExternalStore(source.subscribe, source.getSnapshot)
-          // external: DSH directory.current falls back to the parent default before a subagent's first request
           const selection = projection?.next ?? projection?.lastUsed
           const group = selection && catalog.groups.find(item => item.id === selection.provider)
           const model = group?.models.find(item => item.id === selection.model)

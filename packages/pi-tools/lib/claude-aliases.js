@@ -1,4 +1,3 @@
-// external: models trained on Claude Code emit its tool names and argument shapes
 const path = args => args.file_path ?? args.path ?? args.notebook_path
 
 function compact(value) {

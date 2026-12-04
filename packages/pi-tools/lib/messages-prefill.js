@@ -1,4 +1,3 @@
-// external: some anthropic-messages relays reject tool-result-only user turns as assistant prefill
 const ERROR = 'This model does not support assistant message prefill. The conversation must end with a user message.'
 
 function toolResultReplay(body, modelId) {

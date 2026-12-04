@@ -982,7 +982,7 @@ window.__ModuleLoader__.load({
           inject: sessionId => ({ directory: directoryFor(sessionId) }),
         }, FavoritesDetailPane))
 
-        // external: DSH commandUi registers /model popupSelect asynchronously without a transform hook
+        // external: The host can register /model after plugin activation.
         ctx.effect(() => {
           let patched = null
           const tryPatch = () => {
