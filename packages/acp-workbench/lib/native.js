@@ -706,77 +706,98 @@ function fitHistoryToBudget(entries, budget) {
       droppedAll: false,
     }
   }
-  const working = entries.map(entry => ({ ...entry, wasTruncated: false }))
-  let omittedMessages = 0
-  let truncatedMessages = 0
-  const noticeText = () => {
+  let remainChars = beforeChars
+  let remainCount = 0
+  for (const entry of entries) if (entry.text) remainCount++
+  const noticeFor = (omitted, truncated) => {
     const parts = []
-    if (omittedMessages > 0) parts.push(`omitted ${omittedMessages} earlier message${omittedMessages === 1 ? '' : 's'}`)
-    if (truncatedMessages > 0) parts.push(`trimmed ${truncatedMessages} oversized message${truncatedMessages === 1 ? '' : 's'}`)
+    if (omitted > 0) parts.push(`omitted ${omitted} earlier message${omitted === 1 ? '' : 's'}`)
+    if (truncated > 0) parts.push(`trimmed ${truncated} oversized message${truncated === 1 ? '' : 's'}`)
     return `[Earlier DSH conversation history was compacted to fit the ACP handoff budget (${parts.join(', ')}).]`
   }
+  let omittedMessages = 0
+  const survivors = []
+  for (let i = 0; i < entries.length - 1; i++) {
+    const entry = entries[i]
+    if (!entry.isCheckpoint && remainChars + noticeFor(omittedMessages, 0).length + 2 > budget) {
+      if (entry.text) {
+        if (remainCount > 1) remainChars -= 2
+        remainChars -= entry.text.length
+        remainCount--
+      }
+      omittedMessages++
+      continue
+    }
+    survivors.push({ ...entry, wasTruncated: false })
+  }
+  survivors.push({ ...entries[entries.length - 1], wasTruncated: false })
+  let truncatedMessages = 0
+  let start = 0
+  const noticeText = () => noticeFor(omittedMessages, truncatedMessages)
+  const activeLen = () => survivors.length - start
   const totalLen = () => {
-    if (!working.length) return 0
-    return joinedLengthOf(working.map(entry => entry.text)) + noticeText().length + 2
+    if (start >= survivors.length) return 0
+    let chars = 0
+    let count = 0
+    for (let i = start; i < survivors.length; i++) {
+      const text = survivors[i].text
+      if (!text) continue
+      if (count > 0) chars += 2
+      chars += text.length
+      count++
+    }
+    return chars + noticeText().length + 2
   }
-
-  while (totalLen() > budget && working.length > 1) {
-    const dropIdx = working.findIndex((entry, idx) => !entry.isCheckpoint && idx < working.length - 1)
-    if (dropIdx < 0) break
-    working.splice(dropIdx, 1)
-    omittedMessages++
-  }
-
-  while (totalLen() > budget && working.length > 0) {
-    let longestIdx = 0
-    for (let i = 1; i < working.length; i++) {
-      if (working[i].text.length > working[longestIdx].text.length) longestIdx = i
+  while (totalLen() > budget && activeLen() > 0) {
+    let longestIdx = start
+    for (let i = start + 1; i < survivors.length; i++) {
+      if (survivors[i].text.length > survivors[longestIdx].text.length) longestIdx = i
     }
     const overflow = totalLen() - budget
-    const currentLen = working[longestIdx].text.length
+    const currentLen = survivors[longestIdx].text.length
     const target = currentLen - overflow
     if (target < 64) {
-      if (working.length > 1) {
-        working.shift()
+      if (activeLen() > 1) {
+        start++
         omittedMessages++
         continue
       }
       const avail = budget - noticeText().length - 2
       if (avail <= 0) return { history: '', keptCount: 0, beforeChars, compacted: true, droppedAll: true }
-      const nextText = truncateHeadTail(working[0].text, avail, 0.3, 'omitted to fit ACP handoff budget')
+      const nextText = truncateHeadTail(survivors[start].text, avail, 0.3, 'omitted to fit ACP handoff budget')
       if (!nextText) return { history: '', keptCount: 0, beforeChars, compacted: true, droppedAll: true }
-      working[0].text = nextText
-      if (!working[0].wasTruncated) {
-        working[0].wasTruncated = true
+      survivors[start].text = nextText
+      if (!survivors[start].wasTruncated) {
+        survivors[start].wasTruncated = true
         truncatedMessages++
       }
       if (totalLen() > budget) {
         const finalAvail = budget - noticeText().length - 2
         if (finalAvail <= 0) return { history: '', keptCount: 0, beforeChars, compacted: true, droppedAll: true }
-        working[0].text = truncateHeadTail(working[0].text, finalAvail, 0.3, 'omitted to fit ACP handoff budget')
+        survivors[start].text = truncateHeadTail(survivors[start].text, finalAvail, 0.3, 'omitted to fit ACP handoff budget')
       }
       break
     }
-    const nextText = truncateHeadTail(working[longestIdx].text, target, 0.3, 'omitted to fit ACP handoff budget')
+    const nextText = truncateHeadTail(survivors[longestIdx].text, target, 0.3, 'omitted to fit ACP handoff budget')
     if (nextText.length >= currentLen) {
-      if (working.length > 1) {
-        working.shift()
+      if (activeLen() > 1) {
+        start++
         omittedMessages++
         continue
       }
       break
     }
-    working[longestIdx].text = nextText
-    if (!working[longestIdx].wasTruncated) {
-      working[longestIdx].wasTruncated = true
+    survivors[longestIdx].text = nextText
+    if (!survivors[longestIdx].wasTruncated) {
+      survivors[longestIdx].wasTruncated = true
       truncatedMessages++
     }
   }
-
-  const body = working.map(entry => entry.text).filter(Boolean).join('\n\n')
+  const kept = []
+  for (let i = start; i < survivors.length; i++) if (survivors[i].text) kept.push(survivors[i].text)
+  const body = kept.join('\n\n')
   if (!body) return { history: '', keptCount: 0, beforeChars, compacted: true, droppedAll: true }
-  const history = `${noticeText()}\n\n${body}`
-  return { history, keptCount: working.length, beforeChars, compacted: true, droppedAll: false }
+  return { history: `${noticeText()}\n\n${body}`, keptCount: activeLen(), beforeChars, compacted: true, droppedAll: false }
 }
 
 function trimInjectedCurrentEntries(textEntries, maxChars) {

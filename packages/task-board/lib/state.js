@@ -67,11 +67,9 @@ function makeId(prefix) {
 function clampBytes(text, maxBytes) {
   const s = typeof text === 'string' ? text : ''
   if (Buffer.byteLength(s, 'utf8') <= maxBytes) return s
-  let end = Math.min(s.length, maxBytes)
-  while (end > 0 && Buffer.byteLength(s.slice(0, end), 'utf8') > maxBytes) {
-    end -= Math.max(1, Math.floor((Buffer.byteLength(s.slice(0, end), 'utf8') - maxBytes) / 2))
-  }
-  return s.slice(0, Math.max(0, end))
+  const buf = Buffer.allocUnsafe(maxBytes)
+  const written = buf.write(s, 0, maxBytes, 'utf8')
+  return s.slice(0, buf.toString('utf8', 0, written).length)
 }
 
 function normalizeColor(value, fallback) {
@@ -190,12 +188,10 @@ export function taskIdentifier(state, task) {
 
 export function pruneState(state) {
   const stageById = new Map(state.stages.map(s => [s.id, s]))
-  const active = []
   const closed = []
   for (const task of state.tasks) {
     const stage = stageById.get(task.statusId)
     if (stage && isClosedCategory(stage.category)) closed.push(task)
-    else active.push(task)
   }
   let tasks = state.tasks
   if (closed.length > MAX_CLOSED_TASKS) {
@@ -601,6 +597,12 @@ function countActiveTasks(state) {
 
 function finalize(prevState, nextState, result) {
   if (nextState === prevState) return { state: prevState, result }
+  if ((nextState.tasks !== prevState.tasks || nextState.stages !== prevState.stages) && nextState.tasks.length > MAX_ACTIVE_TASKS) {
+    const nextActive = countActiveTasks(nextState)
+    if (nextActive > MAX_ACTIVE_TASKS && nextActive > countActiveTasks(prevState)) {
+      throw new OpError(`At most ${MAX_ACTIVE_TASKS} active tasks allowed`, 'max_active_tasks')
+    }
+  }
   const pruned = pruneState(nextState)
   return { state: { ...pruned, rev: prevState.rev + 1 }, result }
 }
@@ -628,9 +630,6 @@ function createSingleTask(state, op, ctx = {}) {
     ? resolveStage(working, project.id, op.statusId ?? op.stage)
     : defaultStageForProject(working, project.id)
   if (!stage) throw new OpError(`Stage "${op.statusId ?? op.stage}" not found in project scope`, 'stage_not_in_project')
-  if (!isClosedCategory(stage.category) && countActiveTasks(working) >= MAX_ACTIVE_TASKS) {
-    throw new OpError(`At most ${MAX_ACTIVE_TASKS} active tasks allowed`, 'max_active_tasks')
-  }
   const title = requireText(op.title, 'title', MAX_TITLE_LEN)
   const description = op.description === undefined ? '' : clampBytes(String(op.description), MAX_DESC_BYTES)
   const priority = op.priority === undefined ? 'none' : op.priority
@@ -1153,7 +1152,8 @@ export function applyOp(state, op, ctx = {}) {
       const sessionId = isId(op.sessionId) ? op.sessionId : (isId(ctx.sessionId) ? ctx.sessionId : null)
       if (!sessionId) throw new OpError('sessionId is required')
       const sessionIds = [sessionId, ...existing.sessionIds.filter(id => id !== sessionId)].slice(0, MAX_SESSIONS_PER_TASK)
-      const primarySessionId = op.makePrimary === false && existing.primarySessionId ? existing.primarySessionId : sessionId
+      let primarySessionId = op.makePrimary === false && existing.primarySessionId ? existing.primarySessionId : sessionId
+      if (!sessionIds.includes(primarySessionId)) primarySessionId = sessionIds[0] ?? null
       const updated = { ...existing, sessionIds, primarySessionId, version: existing.version + 1, updatedAt: now }
       const tasks = state.tasks.map(t => (t.id === existing.id ? updated : t))
       const sessionLinks = op.setActive === false
@@ -1228,11 +1228,17 @@ export function applyOp(state, op, ctx = {}) {
 
 export function queryTasks(state, filters = {}, runtimeMap = {}) {
   const stageById = new Map(state.stages.map(s => [s.id, s]))
-  const project = filters.project || filters.projectId ? resolveProject(state, filters.projectId ?? filters.project) : null
-  const stageFilter = filters.stage || filters.statusId ? resolveStage(state, project?.id ?? null, filters.statusId ?? filters.stage) : null
-  const labelFilter = filters.label || filters.labelId
-    ? state.labels.find(l => l.id === (filters.labelId ?? filters.label) || asciiLower(l.name) === asciiLower(filters.label ?? filters.labelId))
+  const projectRef = filters.projectId ?? filters.project
+  const project = projectRef ? resolveProject(state, projectRef) : null
+  if (projectRef && !project) return []
+  const stageRef = filters.statusId ?? filters.stage
+  const stageFilter = stageRef ? resolveStage(state, project?.id ?? null, stageRef) : null
+  if (stageRef && !stageFilter) return []
+  const labelRef = filters.labelId ?? filters.label
+  const labelFilter = labelRef
+    ? state.labels.find(l => l.id === labelRef || asciiLower(l.name) === asciiLower(filters.label ?? filters.labelId))
     : null
+  if (labelRef && !labelFilter) return []
   const query = typeof filters.query === 'string' ? filters.query.trim().toLowerCase() : ''
   const includeClosed = filters.includeClosed === true || Boolean(stageFilter && isClosedCategory(stageFilter.category)) || filters.category === 'completed' || filters.category === 'cancelled'
 

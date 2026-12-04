@@ -66,7 +66,6 @@ const MAX_DISPATCH_SNAPSHOTS = 3
 const MAX_SNAPSHOT_DECODED_BYTES = 2 * 1024 * 1024
 const SNAPSHOT_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const MEMORIAL_ASSETS_DIR_RE = /(?:^|[\\/])\.dsh[\\/]memorial-assets[\\/]/
-const PRUNE_INTERVAL_MS = 10 * 60_000
 const PROMPT_TIMEOUT_MS = 30_000
 
 function normalizeDispatchSnapshots(raw) {
@@ -277,19 +276,8 @@ export function apply(ctx) {
 
   const runOp = (op, opCtx = {}) => mutate(current => applyOp(current, op, opCtx))
 
-  const pruneTimer = setInterval(() => {
-    if (closed) return
-    void mutate(current => {
-      const pruned = pruneState(current)
-      const changed = pruned.memorials.length !== current.memorials.length
-      return { state: changed ? pruned : current, result: null }
-    }).catch(() => {})
-  }, PRUNE_INTERVAL_MS)
-  pruneTimer.unref?.()
-
   ctx.effect(() => async () => {
     closed = true
-    clearInterval(pruneTimer)
     pendingDispatches.clear()
     await tail
     const domain = await ready.catch(() => null)

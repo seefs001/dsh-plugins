@@ -356,82 +356,124 @@ export function createWorkspaceWatcher(cwd, onChange) {
   }
 }
 
+const LINE_DIFF_CELLS = 200_000
+const LINE_DIFF_SHOWN = 240
+
+function collapseLineDiff(raw, added, removed) {
+  const lines = []
+  let next = 0
+  for (let i = 0; i < raw.length && lines.length < LINE_DIFF_SHOWN; i++) {
+    if (raw[i].type === 'context') continue
+    const start = Math.max(0, i - 2)
+    if (next < start && lines.length) lines.push({ type: 'hunk', content: '...' })
+    next = Math.max(next, start)
+    const end = Math.min(raw.length, i + 3)
+    while (next < end && lines.length < LINE_DIFF_SHOWN) lines.push(raw[next++])
+  }
+  return { added, removed, lines }
+}
+
+function oneSidedLineDiff(a, start, hiA, b, hiB) {
+  const removed = hiA - start
+  const added = hiB - start
+  if (removed === 0 && added === 0) return { added: 0, removed: 0, lines: [] }
+  const lines = []
+  for (let edge = Math.max(0, start - 2); edge < start; edge++) {
+    lines.push({ type: 'context', oldLine: edge + 1, newLine: edge + 1, content: a[edge] })
+  }
+  const suffix = Math.min(2, a.length - hiA)
+  const fits = removed + added + lines.length + suffix <= LINE_DIFF_SHOWN
+  const room = LINE_DIFF_SHOWN - lines.length - (fits ? suffix : 0)
+  const showRemoved = Math.min(removed, room)
+  for (let i = 0; i < showRemoved; i++) {
+    lines.push({ type: 'removed', oldLine: start + i + 1, content: a[start + i] })
+  }
+  const showAdded = Math.min(added, room - showRemoved)
+  for (let i = 0; i < showAdded; i++) {
+    lines.push({ type: 'added', newLine: start + i + 1, content: b[start + i] })
+  }
+  if (fits) {
+    for (let i = 0; i < suffix; i++) {
+      lines.push({ type: 'context', oldLine: hiA + i + 1, newLine: hiB + i + 1, content: a[hiA + i] })
+    }
+  }
+  return { added, removed, lines }
+}
+
+function boundedLineDiff(a, start, hiA, b, hiB) {
+  const m = hiA - start
+  const n = hiB - start
+  const dp = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1))
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = a[start + i] === b[start + j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+    }
+  }
+  const raw = []
+  for (let edge = Math.max(0, start - 2); edge < start; edge++) {
+    raw.push({ type: 'context', oldLine: edge + 1, newLine: edge + 1, content: a[edge] })
+  }
+  let i = 0
+  let j = 0
+  let added = 0
+  let removed = 0
+  while (i < m && j < n) {
+    if (a[start + i] === b[start + j]) {
+      raw.push({ type: 'context', oldLine: start + i + 1, newLine: start + j + 1, content: a[start + i] })
+      i++
+      j++
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      raw.push({ type: 'removed', oldLine: start + i + 1, content: a[start + i] })
+      removed++
+      i++
+    } else {
+      raw.push({ type: 'added', newLine: start + j + 1, content: b[start + j] })
+      added++
+      j++
+    }
+  }
+  while (i < m) {
+    raw.push({ type: 'removed', oldLine: start + i + 1, content: a[start + i] })
+    removed++
+    i++
+  }
+  while (j < n) {
+    raw.push({ type: 'added', newLine: start + j + 1, content: b[start + j] })
+    added++
+    j++
+  }
+  const suffixEnd = Math.min(a.length, hiA + 2)
+  for (let edge = hiA; edge < suffixEnd; edge++) {
+    raw.push({ type: 'context', oldLine: edge + 1, newLine: hiB + (edge - hiA) + 1, content: a[edge] })
+  }
+  return collapseLineDiff(raw, added, removed)
+}
+
 export function computeLineDiff(beforeSource, afterSource) {
+  if (beforeSource === afterSource) return { added: 0, removed: 0, lines: [] }
   const a = beforeSource ? beforeSource.split('\n') : []
   const b = afterSource ? afterSource.split('\n') : []
-  const m = a.length
-  const n = b.length
-
-  if (m === 0 && n === 0) return { added: 0, removed: 0, lines: [] }
-  if (m * n > 200_000) {
+  let start = 0
+  const prefixLimit = Math.min(a.length, b.length)
+  while (start < prefixLimit && a[start] === b[start]) start++
+  let hiA = a.length
+  let hiB = b.length
+  if (a.length * b.length > LINE_DIFF_CELLS) {
+    while (hiA > start && hiB > start && a[hiA - 1] === b[hiB - 1]) {
+      hiA--
+      hiB--
+    }
+  }
+  if (hiA === start || hiB === start) return oneSidedLineDiff(a, start, hiA, b, hiB)
+  if ((hiA - start) * (hiB - start) > LINE_DIFF_CELLS) {
     return {
-      added: n,
-      removed: m,
+      added: b.length,
+      removed: a.length,
       lines: [
         ...a.slice(0, 60).map((content, idx) => ({ type: 'removed', oldLine: idx + 1, content })),
         ...b.slice(0, 60).map((content, idx) => ({ type: 'added', newLine: idx + 1, content })),
       ],
     }
   }
-
-  const dp = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1))
-  for (let i = m - 1; i >= 0; i--) {
-    for (let j = n - 1; j >= 0; j--) {
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
-    }
-  }
-
-  const raw = []
-  let i = 0
-  let j = 0
-  let added = 0
-  let removed = 0
-  while (i < m && j < n) {
-    if (a[i] === b[j]) {
-      raw.push({ type: 'context', oldLine: i + 1, newLine: j + 1, content: a[i] })
-      i++
-      j++
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      raw.push({ type: 'removed', oldLine: i + 1, content: a[i] })
-      removed++
-      i++
-    } else {
-      raw.push({ type: 'added', newLine: j + 1, content: b[j] })
-      added++
-      j++
-    }
-  }
-  while (i < m) {
-    raw.push({ type: 'removed', oldLine: i + 1, content: a[i] })
-    removed++
-    i++
-  }
-  while (j < n) {
-    raw.push({ type: 'added', newLine: j + 1, content: b[j] })
-    added++
-    j++
-  }
-
-  const keep = new Uint8Array(raw.length)
-  for (let idx = 0; idx < raw.length; idx++) {
-    if (raw[idx].type !== 'context') {
-      const start = Math.max(0, idx - 2)
-      const end = Math.min(raw.length - 1, idx + 2)
-      for (let k = start; k <= end; k++) keep[k] = 1
-    }
-  }
-
-  const lines = []
-  let skipped = false
-  for (let idx = 0; idx < raw.length; idx++) {
-    if (keep[idx]) {
-      if (skipped && lines.length > 0) lines.push({ type: 'hunk', content: '...' })
-      skipped = false
-      lines.push(raw[idx])
-    } else {
-      skipped = true
-    }
-  }
-
-  return { added, removed, lines: lines.slice(0, 240) }
+  return boundedLineDiff(a, start, hiA, b, hiB)
 }

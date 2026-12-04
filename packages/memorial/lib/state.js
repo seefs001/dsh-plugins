@@ -78,21 +78,23 @@ function makeId(prefix) {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 }
 
+function normalizeNewlines(value) {
+  return value.includes('\r') ? value.replace(/\r\n?/g, '\n') : value
+}
+
 function clampText(value, maxChars) {
   if (typeof value !== 'string') return ''
-  const cleaned = value.replace(/\r\n?/g, '\n').trim()
+  const cleaned = normalizeNewlines(value).trim()
   return cleaned.length <= maxChars ? cleaned : cleaned.slice(0, maxChars)
 }
 
 function clampBytes(value, maxBytes) {
   if (typeof value !== 'string') return ''
-  const normalized = value.replace(/\r\n?/g, '\n')
+  const normalized = normalizeNewlines(value)
   if (Buffer.byteLength(normalized, 'utf8') <= maxBytes) return normalized
-  let end = Math.min(normalized.length, maxBytes)
-  while (end > 0 && Buffer.byteLength(normalized.slice(0, end), 'utf8') > maxBytes) {
-    end -= Math.max(1, Math.floor((Buffer.byteLength(normalized.slice(0, end), 'utf8') - maxBytes) / 2))
-  }
-  return normalized.slice(0, Math.max(0, end))
+  const buf = Buffer.allocUnsafe(maxBytes)
+  const written = buf.write(normalized, 0, maxBytes, 'utf8')
+  return normalized.slice(0, buf.toString('utf8', 0, written).length)
 }
 
 function clampId(value, fallbackPrefix, maxLen = 120) {
@@ -105,7 +107,7 @@ export function validSessionId(value) {
 }
 
 function extractFirstLineSummary(markdown) {
-  const clean = String(markdown ?? '').replace(/\r\n?/g, '\n').trim()
+  const clean = normalizeNewlines(String(markdown ?? '')).trim()
   if (!clean) return ''
   let inFence = false
   for (const rawLine of clean.split('\n')) {
@@ -122,7 +124,7 @@ function extractFirstLineSummary(markdown) {
 }
 
 function extractHeadingTitle(markdown) {
-  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n')
+  const lines = normalizeNewlines(String(markdown ?? '')).split('\n')
   for (const rawLine of lines) {
     const match = /^#{1,2}\s+(.+)$/.exec(rawLine.trim())
     if (match) return clampText(match[1].replace(/\*\*/g, ''), MAX_TITLE_CHARS)
@@ -139,7 +141,7 @@ function normalizeHeadingText(text) {
 }
 
 export function stripLeadingH1(markdown, title = '') {
-  const src = String(markdown ?? '').replace(/\r\n?/g, '\n').trim()
+  const src = normalizeNewlines(String(markdown ?? '')).trim()
   const match = /^#\s+([^\n]+?)\s*(?:\n+|$)/.exec(src)
   if (!match) return src
   const rest = src.slice(match[0].length).trim()
@@ -306,7 +308,7 @@ const CANVAS_FILE_RE = /\.canvas\.(?:tsx|html|svg)$/i
 const REMOTE_URL_RE = /^(?:https?|data|blob|mailto|javascript):/i
 
 export function extractMarkdownImagePaths(markdown) {
-  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n')
+  const lines = normalizeNewlines(String(markdown ?? '')).split('\n')
   const out = []
   const seen = new Set()
   let fence = null

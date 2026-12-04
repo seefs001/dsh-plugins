@@ -69,6 +69,27 @@ function unwrapChain(node) {
   return node?.type === 'ChainExpression' ? node.expression : node
 }
 
+function bindingOf(source, id) {
+  for (let scope = source.getScope(id); scope; scope = scope.upper) {
+    const binding = scope.set.get(id.name)
+    if (binding) return binding
+  }
+}
+
+function definedValue(source, node) {
+  if (node?.type !== 'Identifier') return node
+  const defs = bindingOf(source, node)?.defs
+  if (defs?.length !== 1) return null
+  const declaration = defs[0].node
+  if (defs[0].type === 'FunctionName' && declaration.type === 'FunctionDeclaration') return declaration
+  return declaration.type === 'VariableDeclarator' && declaration.id.type === 'Identifier' ? declaration.init : null
+}
+
+function enclosingFunction(node) {
+  while (node.type !== 'Program' && !SKIP_NESTED_FUNCTIONS.has(node.type)) node = node.parent
+  return node
+}
+
 function propName(node) {
   if (!node) return null
   if (node.type === 'Identifier') return node.name
@@ -238,9 +259,11 @@ const noRemovedHostApis = {
   },
   create(context) {
     const rel = getRelPath(context)
+    const packageMode = isPackageFile(rel)
+    const clientMode = isClientFile(rel)
     return {
       Identifier(node) {
-        if (isPackageFile(rel) && node.name === 'browserPeer') {
+        if (packageMode && node.name === 'browserPeer') {
           context.report({
             node,
             message: 'Do not use browserPeer in DSH 0.2.3; do not rely on browserPeer identity checks.',
@@ -320,7 +343,7 @@ const noRemovedHostApis = {
           return
         }
 
-        if (isClientFile(rel) && prop === 'previousElementSibling') {
+        if (clientMode && prop === 'previousElementSibling') {
           const objText = context.sourceCode.getText(obj)
           if (/data-turn-tail/.test(objText)) {
             context.report({
@@ -333,7 +356,7 @@ const noRemovedHostApis = {
       },
       CallExpression(node) {
         const callee = unwrapChain(node.callee)
-        if (callee?.type === 'MemberExpression' && !callee.computed && propName(callee.property) === 'get' && isClientFile(rel)) {
+        if (clientMode && callee?.type === 'MemberExpression' && !callee.computed && propName(callee.property) === 'get') {
           const target = unwrapChain(callee.object)
           const isCtxSessions = target?.type === 'MemberExpression'
             && !target.computed
@@ -515,16 +538,15 @@ const localeDictParity = {
     const rel = getRelPath(context)
     if (!isClientFile(rel)) return {}
 
-    const objectVars = new Map()
-    const pairs = []
     const splitEn = []
     const splitZh = []
-    const iteratedContainers = []
 
     function resolveObj(node) {
       if (!node) return null
-      if (node.type === 'ObjectExpression') return node
-      if (node.type === 'Identifier') return objectVars.get(node.name) ?? null
+      if (node.type === 'ObjectExpression' || node.type === 'Identifier') {
+        const value = definedValue(context.sourceCode, node)
+        return value?.type === 'ObjectExpression' ? value : null
+      }
       if (node.type === 'MemberExpression' && !node.computed) {
         const parent = resolveObj(node.object)
         const key = propName(node.property)
@@ -552,23 +574,18 @@ const localeDictParity = {
       }
     }
 
-    function checkCombinedDict(reportNode, expr) {
-      const obj = resolveObj(expr)
+    function checkCombinedDict(node) {
+      const obj = resolveObj(node)
       if (!obj) return
-      const enProp = obj.properties.find(p => p.type === 'Property' && !p.computed && propName(p.key) === 'en')
-      const zhProp = obj.properties.find(p => p.type === 'Property' && !p.computed && propName(p.key) === 'zh')
+      const enProp = findObjectProperty(obj, 'en')
+      const zhProp = findObjectProperty(obj, 'zh')
       if (!enProp || !zhProp) return
       const enObj = resolveObj(enProp.value)
       const zhObj = resolveObj(zhProp.value)
-      if (enObj && zhObj) compareObjects(reportNode, enObj, zhObj)
+      if (enObj && zhObj) compareObjects(node, enObj, zhObj)
     }
 
     return {
-      VariableDeclarator(node) {
-        if (node.id?.type === 'Identifier' && node.init?.type === 'ObjectExpression') {
-          if (!objectVars.has(node.id.name)) objectVars.set(node.id.name, node.init)
-        }
-      },
       ForOfStatement(node) {
         const right = unwrapChain(node.right)
         if (
@@ -581,7 +598,7 @@ const localeDictParity = {
         ) {
           const text = context.sourceCode.getText(node.body)
           if (/locale\.register\s*\(/.test(text)) {
-            iteratedContainers.push({ node: right.arguments[0], expr: right.arguments[0] })
+            checkCombinedDict(right.arguments[0])
           }
         }
       },
@@ -591,15 +608,13 @@ const localeDictParity = {
         const target = unwrapChain(callee.object)
         if (target?.type !== 'MemberExpression' || target.computed || propName(target.property) !== 'locale') return
         if (node.arguments.length === 2) {
-          pairs.push({ node: node.arguments[1], expr: node.arguments[1] })
+          checkCombinedDict(node.arguments[1])
         } else if (node.arguments.length === 3 && node.arguments[1]?.type === 'Literal') {
           if (node.arguments[1].value === 'en') splitEn.push({ node: node.arguments[2], expr: node.arguments[2] })
           if (node.arguments[1].value === 'zh') splitZh.push({ node: node.arguments[2], expr: node.arguments[2] })
         }
       },
       'Program:exit'() {
-        for (const item of pairs) checkCombinedDict(item.node, item.expr)
-        for (const item of iteratedContainers) checkCombinedDict(item.node, item.expr)
         const count = Math.min(splitEn.length, splitZh.length)
         for (let i = 0; i < count; i += 1) {
           const enObj = resolveObj(splitEn[i].expr)
@@ -759,110 +774,62 @@ const safeIntervals = {
     const rel = getRelPath(context)
     if (!isPackageFile(rel) || isTestFile(rel)) return {}
 
-    const serverMode = isServerFile(rel)
     const clientMode = isClientFile(rel)
-    const fnBodies = new Map()
-    const clientCalls = []
-    const serverCalls = []
-    const scopeStack = []
+    const source = context.sourceCode
+    const timers = []
+    const unrefs = []
 
-    function pushScope(node) {
-      scopeStack.push(node)
-    }
-    function popScope() {
-      scopeStack.pop()
+    function timerPath(node) {
+      const path = []
+      while (node.type === 'MemberExpression') {
+        const prop = node.property
+        if (!node.computed) path.push(prop.type === 'PrivateIdentifier' ? { private: prop.name } : prop.name)
+        else if (prop.type === 'Literal') path.push(String(prop.value))
+        else if (prop.type === 'Identifier' || prop.type === 'MemberExpression') path.push(timerPath(prop))
+        else path.push({ scope: source.getScope(prop).block.range[0], text: source.getText(prop) })
+        node = unwrapChain(node.object)
+      }
+      if (node.type === 'Identifier') path.push('id', bindingOf(source, node)?.identifiers[0]?.range[0] ?? node.name)
+      else if (node.type === 'ThisExpression') {
+        let owner = enclosingFunction(node)
+        while (owner.type === 'ArrowFunctionExpression') owner = enclosingFunction(owner.parent)
+        path.push('this', owner.range[0])
+      } else path.push('expr', node.range[0])
+      return path
     }
 
-    function hasVisibilityOrSelfClear(text) {
-      return /\bdocument\.hidden\b|\bvisibilityState\b|\bclearInterval\s*\(/.test(text)
-    }
-
-    function escapesRegex(str) {
-      return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    }
+    const timerKey = node => JSON.stringify(timerPath(node))
 
     return {
-      Program: pushScope,
-      'Program:exit'() {
-        for (const call of clientCalls) {
-          const cb = call.arguments?.[0]
-          if (!cb) continue
-          let bodyText = context.sourceCode.getText(cb)
-          if (cb.type === 'Identifier' && fnBodies.has(cb.name)) {
-            bodyText = fnBodies.get(cb.name)
-          }
-          if (!hasVisibilityOrSelfClear(bodyText)) {
-            context.report({
-              node: call,
-              message: 'Client setInterval() must skip work when document.hidden (or document.visibilityState !== "visible") unless it is a bounded self-clearing retry.',
-            })
-          }
-        }
-
-        for (const { call, scope, targetText } of serverCalls) {
-          const cb = call.arguments?.[0]
-          if (cb) {
-            let bodyText = context.sourceCode.getText(cb)
-            if (cb.type === 'Identifier' && fnBodies.has(cb.name)) {
-              bodyText = fnBodies.get(cb.name)
-            }
-            if (/\.\s*write\s*\(/.test(bodyText) && !/\bdestroyed\b|\bwritableEnded\b/.test(bodyText)) {
-              context.report({
-                node: call,
-                message: 'Server setInterval() writing to a response stream must guard (res.destroyed || res.writableEnded) before calling .write().',
-              })
-            }
-          }
-          const parent = call.parent
-          if (
-            parent?.type === 'MemberExpression'
-            && !parent.computed
-            && propName(parent.property) === 'unref'
-          ) continue
-          if (targetText) {
-            const scopeText = context.sourceCode.getText(scope)
-            const re = new RegExp(`${escapesRegex(targetText)}\\s*(?:\\?\\.)?\\.unref(?:\\?\\.)?\\s*\\(`)
-            if (re.test(scopeText)) continue
-          }
-          context.report({
-            node: call,
-            message: 'Server setInterval() must call .unref?.() so background timers do not keep the Host process alive on shutdown.',
-          })
-        }
-        popScope()
-      },
-      BlockStatement: pushScope,
-      'BlockStatement:exit': popScope,
-      FunctionDeclaration(node) {
-        if (node.id?.name) fnBodies.set(node.id.name, context.sourceCode.getText(node))
-      },
-      VariableDeclarator(node) {
-        if (
-          node.id?.type === 'Identifier'
-          && (node.init?.type === 'ArrowFunctionExpression' || node.init?.type === 'FunctionExpression')
-        ) {
-          fnBodies.set(node.id.name, context.sourceCode.getText(node.init))
-        }
-      },
       CallExpression(node) {
         const callee = unwrapChain(node.callee)
-        const isSetInterval =
-          (callee?.type === 'Identifier' && callee.name === 'setInterval')
-          || (callee?.type === 'MemberExpression' && !callee.computed && propName(callee.property) === 'setInterval')
-        if (!isSetInterval) return
-        if (clientMode) {
-          clientCalls.push(node)
-          return
-        }
-        if (serverMode) {
-          const parent = node.parent
-          let targetText = null
-          if (parent?.type === 'VariableDeclarator' && parent.id?.type === 'Identifier') {
-            targetText = parent.id.name
-          } else if (parent?.type === 'AssignmentExpression' && parent.right === node) {
-            targetText = context.sourceCode.getText(parent.left)
+        const name = callee?.type === 'Identifier' ? callee.name
+          : callee?.type === 'MemberExpression' && !callee.computed ? propName(callee.property) : null
+        if (name === 'setInterval') timers.push(node)
+        if (!clientMode && name === 'unref' && callee.type === 'MemberExpression') unrefs.push(callee.object)
+      },
+      'Program:exit'() {
+        if (!timers.length) return
+        const unrefed = new Set(unrefs.map(timerKey))
+        for (const call of timers) {
+          const cb = call.arguments[0]
+          const definition = definedValue(source, cb)
+          const body = cb ? source.getText(SKIP_NESTED_FUNCTIONS.has(definition?.type) ? definition : cb) : ''
+          if (clientMode) {
+            if (cb && !/\bdocument\.hidden\b|\bvisibilityState\b|\bclearInterval\s*\(/.test(body)) {
+              context.report({ node: call, message: 'Client setInterval() must skip work when document.hidden (or document.visibilityState !== "visible") unless it is a bounded self-clearing retry.' })
+            }
+            continue
           }
-          serverCalls.push({ call: node, scope: scopeStack[scopeStack.length - 1], targetText })
+          if (/\.\s*write\s*\(/.test(body) && !/\bdestroyed\b|\bwritableEnded\b/.test(body)) {
+            context.report({ node: call, message: 'Server setInterval() writing to a response stream must guard (res.destroyed || res.writableEnded) before calling .write().' })
+          }
+          const parent = (call.parent.type === 'ChainExpression' ? call.parent : call).parent
+          const target = parent.type === 'VariableDeclarator' ? parent.id
+            : parent.type === 'AssignmentExpression' ? parent.left : call
+          if (!unrefed.has(timerKey(target))) {
+            context.report({ node: call, message: 'Server setInterval() must call .unref?.() so background timers do not keep the Host process alive on shutdown.' })
+          }
         }
       },
     }
@@ -967,9 +934,6 @@ const noWithdrawViewNode = {
     const rel = getRelPath(context)
     if (!isClientFile(rel)) return {}
 
-    const objectVars = new Map()
-    const fnVars = new Map()
-    const registered = []
 
     function isConversationEventsRegister(node) {
       const callee = unwrapChain(node.callee)
@@ -1013,8 +977,7 @@ const noWithdrawViewNode = {
       if (!defNode || defNode.type !== 'ObjectExpression') return
       const prop = defNode.properties.find(p => p.type === 'Property' && !p.computed && propName(p.key) === 'buildViewNode')
       if (!prop) return
-      let fn = prop.value
-      if (fn?.type === 'Identifier') fn = fnVars.get(fn.name)
+      const fn = definedValue(context.sourceCode, prop.value)
       if (!fn || !SKIP_NESTED_FUNCTIONS.has(fn.type)) return
 
       const out = { returnsNull: false, returnsNonNull: false, unguardedNulls: [] }
@@ -1041,24 +1004,8 @@ const noWithdrawViewNode = {
     }
 
     return {
-      VariableDeclarator(node) {
-        if (node.id?.type !== 'Identifier' || !node.init) return
-        if (node.init.type === 'ObjectExpression') objectVars.set(node.id.name, node.init)
-        else if (SKIP_NESTED_FUNCTIONS.has(node.init.type)) fnVars.set(node.id.name, node.init)
-      },
-      FunctionDeclaration(node) {
-        if (node.id?.name) fnVars.set(node.id.name, node)
-      },
       CallExpression(node) {
-        if (!isConversationEventsRegister(node)) return
-        const firstArg = node.arguments?.[0]
-        if (firstArg) registered.push(firstArg)
-      },
-      'Program:exit'() {
-        for (const arg of registered) {
-          const defObj = arg.type === 'Identifier' ? objectVars.get(arg.name) : arg
-          checkDefinition(defObj)
-        }
+        if (isConversationEventsRegister(node)) checkDefinition(definedValue(context.sourceCode, node.arguments[0]))
       },
     }
   },
@@ -1136,13 +1083,21 @@ const CHILDREN_OWNING_HOST_ENTRIES = {
   'conversation.chat.turnTail': { field: 'id', values: new Set(['deliverables']) },
 }
 
-function resolveStaticScalar(node, constValues) {
+function resolveStaticScalar(source, node) {
+  if (node?.type === 'Identifier') {
+    const seen = new Set()
+    while (node?.type === 'Identifier') {
+      if (seen.has(node)) return undefined
+      seen.add(node)
+      node = definedValue(source, node)
+      if (node?.parent?.parent?.kind !== 'const') return undefined
+    }
+  }
   if (!node) return undefined
   if (node.type === 'Literal') return node.value
   if (node.type === 'UnaryExpression' && node.operator === '-' && node.argument?.type === 'Literal' && typeof node.argument.value === 'number') {
     return -node.argument.value
   }
-  if (node.type === 'Identifier' && constValues.has(node.name)) return constValues.get(node.name)
   return undefined
 }
 
@@ -1174,9 +1129,6 @@ const safeSlotShadowing = {
     const rel = getRelPath(context)
     if (!isClientFile(rel)) return {}
 
-    const constValues = new Map()
-    const objectVars = new Map()
-    const fnVars = new Map()
     const registerCalls = []
     const componentDelegations = []
     const unguardedInjectCalls = []
@@ -1197,30 +1149,6 @@ const safeSlotShadowing = {
     }
 
     return {
-      VariableDeclarator(node) {
-        if (node.id?.type !== 'Identifier' || !node.init) return
-        const name = node.id.name
-        if (node.parent?.kind === 'const') {
-          const val = resolveStaticScalar(node.init, constValues)
-          if (val !== undefined) {
-            if (!constValues.has(name)) constValues.set(name, val)
-            else if (constValues.get(name) !== val) constValues.set(name, undefined)
-          }
-        }
-        if (node.init.type === 'ObjectExpression') {
-          if (!objectVars.has(name)) objectVars.set(name, node.init)
-          else objectVars.set(name, null)
-        } else if (SKIP_NESTED_FUNCTIONS.has(node.init.type)) {
-          if (!fnVars.has(name)) fnVars.set(name, node.init)
-          else fnVars.set(name, null)
-        }
-      },
-      FunctionDeclaration(node) {
-        if (node.id?.name) {
-          if (!fnVars.has(node.id.name)) fnVars.set(node.id.name, node)
-          else fnVars.set(node.id.name, null)
-        }
-      },
       CallExpression(node) {
         if (isSlotsCall(node, 'entries')) {
           readsSlotEntries = true
@@ -1261,15 +1189,14 @@ const safeSlotShadowing = {
       'Program:exit'() {
         for (const call of registerCalls) {
           const rawOpt = call.arguments?.[0]
-          const optObj = rawOpt?.type === 'ObjectExpression'
-            ? rawOpt
-            : (rawOpt?.type === 'Identifier' ? objectVars.get(rawOpt.name) : null)
-          if (!optObj) continue
+          const optObj = definedValue(context.sourceCode, rawOpt)
+          if (optObj?.type !== 'ObjectExpression') continue
 
-          const slotName = resolveStaticScalar(findObjectProperty(optObj, 'name')?.value, constValues)
-          const entryKey = resolveStaticScalar(findObjectProperty(optObj, 'key')?.value, constValues)
-          const entryId = resolveStaticScalar(findObjectProperty(optObj, 'id')?.value, constValues)
-          const priority = resolveStaticScalar(findObjectProperty(optObj, 'priority')?.value, constValues)
+          const scalar = key => resolveStaticScalar(context.sourceCode, findObjectProperty(optObj, key)?.value)
+          const slotName = scalar('name')
+          const entryKey = scalar('key')
+          const entryId = scalar('id')
+          const priority = scalar('priority')
           const hasChildren = Boolean(findObjectProperty(optObj, 'children'))
 
           if (typeof slotName === 'string' && SINGLE_CHILD_OWNER_SLOTS.has(slotName)) {
@@ -1303,8 +1230,7 @@ const safeSlotShadowing = {
 
           const injectProp = findObjectProperty(optObj, 'inject')
           if (injectProp) {
-            let injectFn = injectProp.value
-            if (injectFn?.type === 'Identifier') injectFn = fnVars.get(injectFn.name)
+            const injectFn = definedValue(context.sourceCode, injectProp.value)
             if (injectFn && SKIP_NESTED_FUNCTIONS.has(injectFn.type)) {
               const bindHit = containsLocaleBind(injectFn.body)
               if (bindHit) {
@@ -2006,25 +1932,13 @@ const safeNonHttpsApis = {
     const rel = getRelPath(context)
     if (!isClientFile(rel)) return {}
 
-    const fnStack = []
-    const enter = node => fnStack.push(node)
-    const exit = () => fnStack.pop()
-
     return {
-      Program: enter,
-      'Program:exit': exit,
-      FunctionDeclaration: enter,
-      'FunctionDeclaration:exit': exit,
-      FunctionExpression: enter,
-      'FunctionExpression:exit': exit,
-      ArrowFunctionExpression: enter,
-      'ArrowFunctionExpression:exit': exit,
       CallExpression(node) {
         const callee = unwrapChain(node.callee)
         if (callee?.type !== 'MemberExpression' || callee.computed) return
         const method = propName(callee.property)
-        const enclosing = fnStack[fnStack.length - 1]
-        const scopeText = enclosing ? context.sourceCode.getText(enclosing) : ''
+        if (method !== 'writeText' && method !== 'randomUUID') return
+        const scopeText = context.sourceCode.getText(enclosingFunction(node))
 
         if (method === 'writeText') {
           const obj = unwrapChain(callee.object)
@@ -2068,33 +1982,6 @@ const requireImeGuard = {
     const rel = getRelPath(context)
     if (!isClientFile(rel)) return {}
 
-    const scopeStack = [new Map()]
-    const currentScope = () => scopeStack[scopeStack.length - 1]
-    const lookupFn = name => {
-      for (let i = scopeStack.length - 1; i >= 0; i -= 1) {
-        if (scopeStack[i].has(name)) return scopeStack[i].get(name)
-      }
-      return null
-    }
-    const collectParamNames = (pat, out) => {
-      if (!pat) return
-      if (pat.type === 'Identifier') out.push(pat.name)
-      else if (pat.type === 'AssignmentPattern') collectParamNames(pat.left, out)
-      else if (pat.type === 'RestElement') collectParamNames(pat.argument, out)
-      else if (pat.type === 'ObjectPattern') {
-        for (const p of pat.properties) collectParamNames(p.type === 'Property' ? p.value : p.argument, out)
-      } else if (pat.type === 'ArrayPattern') {
-        for (const el of pat.elements) collectParamNames(el, out)
-      }
-    }
-    const enterFn = node => {
-      const map = new Map()
-      const names = []
-      for (const p of node.params ?? []) collectParamNames(p, names)
-      for (const name of names) map.set(name, null)
-      scopeStack.push(map)
-    }
-    const exitFn = () => scopeStack.pop()
 
     function isTextInputElement(node) {
       if (isCreateElementCall(node)) {
@@ -2129,28 +2016,12 @@ const requireImeGuard = {
     }
 
     return {
-      FunctionDeclaration(node) {
-        if (node.id?.name) currentScope().set(node.id.name, node)
-        enterFn(node)
-      },
-      'FunctionDeclaration:exit': exitFn,
-      FunctionExpression: enterFn,
-      'FunctionExpression:exit': exitFn,
-      ArrowFunctionExpression: enterFn,
-      'ArrowFunctionExpression:exit': exitFn,
-      VariableDeclarator(node) {
-        if (node.id?.type === 'Identifier') {
-          currentScope().set(node.id.name, SKIP_NESTED_FUNCTIONS.has(node.init?.type) ? node.init : null)
-        }
-      },
       CallExpression(node) {
         const propsArg = isTextInputElement(node)
         if (!propsArg || propsArg.type !== 'ObjectExpression') return
         const onKeyDown = findObjectProperty(propsArg, 'onKeyDown')
         if (!onKeyDown) return
-        let fnNode = onKeyDown.value
-        if (fnNode?.type === 'Identifier') fnNode = lookupFn(fnNode.name)
-        checkHandler(onKeyDown, fnNode)
+        checkHandler(onKeyDown, definedValue(context.sourceCode, onKeyDown.value))
       },
     }
   },

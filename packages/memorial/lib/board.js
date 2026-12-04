@@ -37,14 +37,15 @@ const clampNum = (v, min, max, fallback = 0) => {
   if (!Number.isFinite(n)) return fallback
   return round2(Math.min(max, Math.max(min, n)))
 }
+const normalizeNewlines = value => value.includes('\r') ? value.replace(/\r\n?/g, '\n') : value
 const clampText = (v, max) => {
   if (typeof v !== 'string') return ''
-  const s = v.replace(/\r\n?/g, '\n').trim()
+  const s = normalizeNewlines(v).trim()
   return s.length <= max ? s : s.slice(0, max)
 }
 const clampRawText = (v, max) => {
   if (typeof v !== 'string') return ''
-  const s = v.replace(/\r\n?/g, '\n')
+  const s = normalizeNewlines(v)
   return s.length <= max ? s : s.slice(0, max)
 }
 const makeNodeId = (prefix = 'n') => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
