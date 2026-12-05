@@ -574,6 +574,14 @@ export function apply(ctx) {
         if (mode !== 'brief' && mode !== 'blank') {
           throw new OpError('mode must be "brief" or "blank"')
         }
+        let modelSelection
+        if (body.modelSelection !== undefined) {
+          const { provider, model } = body.modelSelection ?? {}
+          if (typeof provider !== 'string' || !provider.trim() || typeof model !== 'string' || !model.trim()) {
+            throw new OpError('modelSelection must include a non-empty provider and model')
+          }
+          modelSelection = { provider: provider.trim(), model: model.trim() }
+        }
         const initialState = await readState()
         const taskRef = body.taskId ?? body.task
         const task = resolveTask(initialState, taskRef)
@@ -601,24 +609,25 @@ export function apply(ctx) {
         )
         const sessionId = created?.sessionId || requestedSessionId
 
-        const worktrees = ctx.get?.('worktrees')
-        if (body.useWorktree === true && worktrees && cwd) {
-          const titleSlug = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36)
-          const suffix = !body.branchName && task.sessionIds.length > 0 ? `-${Date.now().toString(36).slice(-4)}` : ''
-          const fallbackBranch = titleSlug ? `${identifier.toLowerCase()}-${titleSlug}${suffix}` : `${identifier.toLowerCase()}${suffix}`
-          const safeBranchName = sanitizeBranchName(body.branchName, fallbackBranch)
-          let targetAgent = ctx.get?.('agents')?.get?.(sessionId)
-          if (!targetAgent) {
-            const resolved = await ctx.sessionController.resolveAgent?.(sessionId).catch(() => null)
-            if (resolved && !('error' in resolved)) targetAgent = resolved.agent
-          }
-          try {
+        try {
+          if (modelSelection) await ctx.sessionController.selectModel({ sessionId, ...modelSelection })
+          const worktrees = ctx.get?.('worktrees')
+          if (body.useWorktree === true && worktrees && cwd) {
+            const titleSlug = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36)
+            const suffix = !body.branchName && task.sessionIds.length > 0 ? `-${Date.now().toString(36).slice(-4)}` : ''
+            const fallbackBranch = titleSlug ? `${identifier.toLowerCase()}-${titleSlug}${suffix}` : `${identifier.toLowerCase()}${suffix}`
+            const safeBranchName = sanitizeBranchName(body.branchName, fallbackBranch)
+            let targetAgent = ctx.get?.('agents')?.get?.(sessionId)
+            if (!targetAgent) {
+              const resolved = await ctx.sessionController.resolveAgent?.(sessionId).catch(() => null)
+              if (resolved && !('error' in resolved)) targetAgent = resolved.agent
+            }
             if (!targetAgent) throw new OpError('Unable to resolve agent for worktree creation', 'worktree_error', 500)
             await worktrees.create(targetAgent, { name: safeBranchName })
-          } catch (wtError) {
-            await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
-            throw wtError
           }
+        } catch (setupError) {
+          await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
+          throw setupError
         }
 
         const title = `[${identifier}] ${task.title}`.slice(0, 200)

@@ -576,7 +576,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'remote', 'remote.session'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'task-board: en')
         ctx.effect(() => ctx.locale.register(NS, 'zh', ZH), 'task-board: zh')

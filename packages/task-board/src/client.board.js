@@ -207,6 +207,11 @@ window.__ModuleLoader__.load({
       startModeBrief: 'With task brief',
       startModeBlank: 'Blank chat',
       startBriefLabel: 'Initial message (editable)',
+      startModelLabel: 'Model',
+      startModelDefault: 'Default: {name}',
+      startModelLoading: 'Default model (loading choices…)',
+      startModelUnavailable: 'Default model (choices unavailable)',
+      startModelHint: 'When you start this chat, DSH will save this model as your default for new chats.',
       startWorktreeLabel: 'Create isolated Git worktree',
       startBranchLabel: 'Branch name (optional)',
       startBranchPlaceholder: 'Auto-generated from task ID',
@@ -459,6 +464,11 @@ window.__ModuleLoader__.load({
       startModeBrief: '携带任务简报',
       startModeBlank: '空白对话',
       startBriefLabel: '首条消息（可编辑）',
+      startModelLabel: '模型',
+      startModelDefault: '默认：{name}',
+      startModelLoading: '默认模型（正在加载可选模型…）',
+      startModelUnavailable: '默认模型（无法加载可选模型）',
+      startModelHint: '发起对话后，DSH 会记住此选择，新对话将默认使用这个模型。',
       startWorktreeLabel: '新建独立 Git Worktree',
       startBranchLabel: '分支名（可选）',
       startBranchPlaceholder: '默认按任务编号自动生成',
@@ -1102,10 +1112,52 @@ window.__ModuleLoader__.load({
         dropMode === 'nest' ? h('span', { className: 'tbp-nest-chip' }, t('nestAsSubtask')) : null)
       })
 
+      const StartModelField = memo(function StartModelField({ selection, onChange, disabled }) {
+        useLocale()
+        const [choices, setChoices] = React.useState(null)
+        React.useEffect(() => {
+          let active = true
+          async function loadChoices() {
+            try {
+              const response = await ctx.remote.session.modelCatalog()
+              if (!active) return
+              if (!response.ok) throw new Error(response.error.message)
+              const { default: fallback, groups } = response.value
+              let defaultName = `${fallback.model} · ${fallback.provider}`
+              const options = groups.flatMap(group => group.models.map(model => {
+                const label = `${model.name} · ${group.name}`
+                if (group.id === fallback.provider && model.id === fallback.model) defaultName = label
+                return { value: JSON.stringify({ provider: group.id, model: model.id }), label }
+              }))
+              setChoices({ defaultName, options })
+            } catch {
+              if (active) setChoices({ options: [] })
+            }
+          }
+          void loadChoices()
+          return () => { active = false }
+        }, [])
+
+        const defaultLabel = choices?.defaultName
+          ? tf('startModelDefault', { name: choices.defaultName })
+          : t(choices ? 'startModelUnavailable' : 'startModelLoading')
+        return h('div', { className: 'tbp-field' },
+          h('label', { htmlFor: 'tbp-sc-model' }, t('startModelLabel')),
+          h(SelectField, {
+            id: 'tbp-sc-model',
+            disabled: disabled || !choices?.options.length,
+            options: [{ value: '', label: defaultLabel }, ...(choices?.options ?? [])],
+            value: selection ? JSON.stringify(selection) : '',
+            onChange: value => onChange(value ? JSON.parse(value) : null),
+          }),
+          selection ? h('span', { role: 'status', style: { fontSize: 11.5, color: 'var(--tbp-t3)' } }, t('startModelHint')) : null)
+      })
+
       function StartChatModal({ task, state, capabilities, stayOnBoard = false, onClose, onStarted, showToast }) {
         const proj = state.projects.find(p => p.id === task.projectId)
         const identifier = `${proj?.key ?? 'TASK'}-${task.number}`
         const [mode, setMode] = React.useState('brief')
+        const [modelSelection, setModelSelection] = React.useState(null)
         const [prompt, setPrompt] = React.useState(() => buildDefaultBrief(state, task))
         const [useWorktree, setUseWorktree] = React.useState(false)
         const [branchName, setBranchName] = React.useState('')
@@ -1122,6 +1174,7 @@ window.__ModuleLoader__.load({
               taskId: task.id,
               mode,
               lang: activeLang(),
+              ...(modelSelection ? { modelSelection } : {}),
               ...(mode === 'brief' && prompt.trim() ? { prompt: prompt.trim() } : {}),
               useWorktree: Boolean(capabilities?.worktrees && useWorktree),
               ...(useWorktree && branchName.trim() ? { branchName: branchName.trim() } : {}),
@@ -1163,6 +1216,7 @@ window.__ModuleLoader__.load({
             ],
             onChange: setMode,
           }) : null,
+          h(StartModelField, { selection: modelSelection, onChange: setModelSelection, disabled: busy }),
           mode === 'brief' ? h('div', { className: 'tbp-field' },
             h('label', { htmlFor: 'tbp-sc-prompt' }, t('startBriefLabel')),
             h('textarea', {
