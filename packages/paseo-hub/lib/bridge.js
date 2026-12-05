@@ -199,16 +199,16 @@ export class HubBridge {
     }
   }
 
-  async catalogs(cwd) {
+  async catalogs() {
     const [catalog, permissions] = await Promise.all([
-      cwd === undefined ? this.ctx.sessionController.modelCatalog() : this.ctx.sessionController.modelCatalog({ cwd }),
+      this.ctx.modelController.catalog(),
       Promise.resolve(this.ctx.get?.('permissionPresets')?.catalog?.()),
     ])
     return { catalog, modes: resolveModes(this.config, permissions) }
   }
 
   async providersSnapshot(message) {
-    const { catalog, modes } = await this.catalogs(message.cwd)
+    const { catalog, modes } = await this.catalogs()
     const now = new Date()
     this.reply('get_providers_snapshot_response', message.requestId, {
       ...message.cwd === undefined ? {} : { cwd: message.cwd },
@@ -230,7 +230,7 @@ export class HubBridge {
       return
     }
     try {
-      await this.catalogs(draft.cwd)
+      await this.catalogs()
       this.reply('provider.controls.list.response', message.requestId, {
         provider,
         controls: [],
@@ -252,7 +252,7 @@ export class HubBridge {
     let error = null
     try {
       const cwd = message.cwd
-      const catalogs = await this.catalogs(cwd)
+      const catalogs = await this.catalogs()
       issues = validateAgent({
         provider: message.provider,
         ...cwd === undefined ? {} : { cwd },
@@ -331,7 +331,7 @@ export class HubBridge {
       return existing.sessionId
     }
     if (typeof config.cwd !== 'string' || !isAbsolute(config.cwd)) throw new RpcError('Hub agent cwd must be an absolute path', 'invalid_cwd')
-    const { catalog, modes } = await this.catalogs(config.cwd)
+    const { catalog, modes } = await this.catalogs()
     const issues = validateAgent({
       provider: config.provider,
       cwd: config.cwd,

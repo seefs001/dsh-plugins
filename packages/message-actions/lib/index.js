@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 export const name = 'message-actions'
-export const inject = ['storageDomain', 'sessionQuery', 'llm', 'webServer', 'connection', 'tools', 'sessionController']
+export const inject = ['storageDomain', 'sessionQuery', 'llm', 'webServer', 'connection', 'tools', 'modelController']
 export const OP_PATH = '/message-actions/op'
 const MAX_RESULTS = 200
 
@@ -88,7 +88,7 @@ export class MessageActions {
   }
 
   async getSettings() {
-    const { groups, failures } = await this.ctx.sessionController.modelCatalog()
+    const { groups, failures } = await this.ctx.modelController.catalog()
     return { settings: this.settings, groups, failures }
   }
 
@@ -99,7 +99,7 @@ export class MessageActions {
     if (Boolean(provider) !== Boolean(model)) throw new Error('Select both a provider and a model')
     if (!provider && reasoningEffort) throw new Error('Original replies use their own reasoning effort')
     if (provider) {
-      const { groups } = await this.ctx.sessionController.modelCatalog()
+      const { groups } = await this.ctx.modelController.catalog()
       const selected = groups.find(g => g.id === provider)?.models.find(m => m.id === model)
       if (!selected) throw new Error('The selected model is unavailable; refresh the model list')
       if (reasoningEffort && !selected.reasoning?.efforts.some(e => e.id === reasoningEffort)) throw new Error('Unsupported reasoning effort for this model')

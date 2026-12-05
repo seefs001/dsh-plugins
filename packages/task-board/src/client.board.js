@@ -1119,7 +1119,7 @@ window.__ModuleLoader__.load({
           let active = true
           async function loadChoices() {
             try {
-              const response = await ctx.remote.session.modelCatalog()
+              const response = await ctx.remote.models.catalog()
               if (!active) return
               if (!response.ok) throw new Error(response.error.message)
               const { default: fallback, groups } = response.value

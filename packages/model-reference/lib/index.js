@@ -133,11 +133,8 @@ export function apply(ctx, config) {
     if (!hasCandidate) return decision
     let groups = []
     try {
-      const controller = ctx.get?.('sessionController')
-      if (typeof controller?.modelCatalog === 'function') {
-        const catalog = await controller.modelCatalog()
-        if (Array.isArray(catalog?.groups)) groups = catalog.groups
-      }
+      const catalog = await ctx.get('modelController')?.catalog()
+      if (Array.isArray(catalog?.groups)) groups = catalog.groups
     } catch {}
     if (signal?.aborted) return decision
     const nextMessages = []

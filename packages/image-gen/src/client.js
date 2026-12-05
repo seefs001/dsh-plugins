@@ -302,7 +302,7 @@ window.__ModuleLoader__.load({
     const notReadyKey = status => NOT_READY[status] ?? 'notReady'
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.session', 'uiConversation'],
+      inject: ['slots', 'locale', 'remote', 'remote.models', 'uiConversation'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'image-gen: dictionaries')
         const t = ctx.locale.bind(NS)
@@ -492,7 +492,7 @@ window.__ModuleLoader__.load({
             const id = ++catalogRead.current
             setCatalog(c => ({ ...c, status: 'loading' }))
             try {
-              const res = await ctx.remote.session.modelCatalog()
+              const res = await ctx.remote.models.catalog()
               if (id !== catalogRead.current) return
               if (!res.ok) throw res.error ?? new Error('catalog')
               setCatalog({ status: 'ready', groups: res.value.groups })

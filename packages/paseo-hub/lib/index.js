@@ -17,7 +17,7 @@ import { HubApi, ApiError, apiFailure, registerApiTools } from './api.js'
 import { getCachedHostMachineKind, primeHostMachineKind, resolveHostname, waitForHostMachineKind } from './machine.js'
 
 export const name = 'paseo-hub'
-export const inject = ['sessionController', 'agents', 'storageDomain', 'credentials', 'webServer', 'connection', 'tools', 'workspaceController', 'workspaceRegistry']
+export const inject = ['sessionController', 'modelController', 'agents', 'storageDomain', 'credentials', 'webServer', 'connection', 'tools', 'workspaceController', 'workspaceRegistry']
 
 export const STATE_PATH = '/paseo-hub/state'
 export const RUNS_PATH = '/paseo-hub/runs'

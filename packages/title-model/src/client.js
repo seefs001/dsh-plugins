@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.session'],
+      inject: ['slots', 'locale', 'remote', 'remote.models'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, DICTS))
         const t = ctx.locale.bind(NS)
@@ -169,7 +169,7 @@ window.__ModuleLoader__.load({
             const loadCatalog = async () => {
               const id = ++catalogRequest
               try {
-                const result = await ctx.remote.session.modelCatalog()
+                const result = await ctx.remote.models.catalog()
                 if (!result.ok) throw new Error(result.error?.message ?? 'Model catalog unavailable')
                 if (alive && id === catalogRequest) setCatalog({ groups: result.value.groups, partial: result.value.failures.length > 0, error: '' })
               } catch (error) {

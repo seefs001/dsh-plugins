@@ -208,7 +208,7 @@ window.__ModuleLoader__.load({
 
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.session'],
+      inject: ['slots', 'locale', 'remote', 'remote.models'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'auto-review-model: dictionaries')
         const t = ctx.locale.bind(NS)
@@ -228,7 +228,7 @@ window.__ModuleLoader__.load({
         const refreshCatalog = async () => {
           const id = ++catalogRead
           try {
-            const res = await ctx.remote.session.modelCatalog()
+            const res = await ctx.remote.models.catalog()
             if (res.ok && id === catalogRead) publish({ groups: res.value.groups })
           } catch {}
         }
@@ -589,7 +589,7 @@ window.__ModuleLoader__.load({
           const loadCatalog = React.useCallback(async () => {
             setCatalog(c => ({ ...c, status: 'loading' }))
             try {
-              const res = await ctx.remote.session.modelCatalog()
+              const res = await ctx.remote.models.catalog()
               if (!res.ok) throw res.error ?? new Error('catalog')
               setCatalog({ status: 'ready', groups: res.value.groups, partial: res.value.failures.length > 0 })
             } catch {

@@ -69,12 +69,13 @@ function makeHarness(overrides = {}) {
       },
       create: async () => {},
     },
-    sessionController: {
-      modelCatalog: async (...args) => {
+    modelController: {
+      catalog: async (...args) => {
         calls.modelCatalog.push(args)
-        if (overrides.modelCatalog) return overrides.modelCatalog(...args)
         return CATALOG
       },
+    },
+    sessionController: {
       resolveAgent: async sessionId => {
         calls.resolveAgent.push(sessionId)
         if (overrides.resolveAgent) return overrides.resolveAgent(sessionId, agents)
@@ -145,15 +146,8 @@ test('validateAgent accepts optional absolute cwd and rejects relative cwd', () 
   assert.deepEqual(issues[0].path, ['cwd'])
 })
 
-test('hub.execution.agent.validate.request passes optional cwd to catalog lookup and validation', async () => {
-  const workspaceCatalog = {
-    default: { provider: 'workspace', model: 'scoped-model' },
-    groups: [{ id: 'workspace', name: 'Workspace', models: [{ id: 'scoped-model', name: 'Scoped' }] }],
-    failures: [],
-  }
-  const { bridge, sent, calls } = makeHarness({
-    modelCatalog: arg => (arg?.cwd === '/workspace/app' ? workspaceCatalog : CATALOG),
-  })
+test('hub validates models against the host catalog and checks cwd independently', async () => {
+  const { bridge, sent, calls } = makeHarness()
 
   await bridge.receive({
     type: 'session',
@@ -162,7 +156,7 @@ test('hub.execution.agent.validate.request passes optional cwd to catalog lookup
       requestId: 'req-1',
       provider: 'dsh',
       cwd: '/workspace/app',
-      model: 'workspace/scoped-model',
+      model: 'messages/claude-sonnet-4',
     },
   })
   await bridge.receive({
@@ -184,7 +178,7 @@ test('hub.execution.agent.validate.request passes optional cwd to catalog lookup
     },
   })
 
-  assert.deepEqual(calls.modelCatalog, [[{ cwd: '/workspace/app' }], [], [{ cwd: 'relative/path' }]])
+  assert.deepEqual(calls.modelCatalog, [[], [], []])
   assert.equal(sent[0].message.type, 'hub.execution.agent.validate.response')
   assert.deepEqual(sent[0].message.payload, { requestId: 'req-1', valid: true, issues: [], error: null })
   assert.equal(sent[1].message.payload.valid, false)

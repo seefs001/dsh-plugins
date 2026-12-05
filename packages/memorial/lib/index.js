@@ -42,7 +42,7 @@ import {
 } from './state.js'
 
 export const name = 'memorial'
-export const inject = ['storageDomain', 'webServer', 'connection', 'sessionController']
+export const inject = ['storageDomain', 'webServer', 'connection', 'sessionController', 'modelController']
 
 export const STATE_PATH = '/memorial/state'
 export const OP_PATH = '/memorial/op'
@@ -711,7 +711,7 @@ export function apply(ctx) {
           const url = new URL(req.url ?? SETTINGS_PATH, 'http://localhost')
           const sessionId = (url.searchParams.get('sessionId') ?? '').trim()
           const state = await readState()
-          const catalog = await ctx.sessionController.modelCatalog?.().catch(() => ({ groups: [], failures: [] }))
+          const catalog = await ctx.modelController.catalog().catch(() => ({ groups: [], failures: [] }))
           const groups = (catalog?.groups ?? []).filter(g => typeof g?.id === 'string' && !g.id.startsWith('acp-'))
           const sessionRoute = validSessionId(sessionId) ? await resolveSessionRoute(ctx, sessionId) : null
           const bgRoute = resolveBackgroundRoute(ctx, catalog, { sessionRoute })
@@ -746,7 +746,7 @@ export function apply(ctx) {
           if (provider.startsWith('acp-')) {
             throw new OpError('ACP execution engines cannot be used as background Memorial generators; choose a standard LLM model')
           }
-          const catalog = await ctx.sessionController.modelCatalog?.()
+          const catalog = await ctx.modelController.catalog()
           const selected = catalog?.groups?.find(g => g.id === provider)?.models?.find(m => m.id === model)
           if (!selected) {
             throw new OpError('Selected model is unavailable; refresh the model list')

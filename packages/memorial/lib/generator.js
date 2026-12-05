@@ -392,7 +392,7 @@ export async function generateMemorialFromSession(ctx, { sessionId, existingMemo
   const focusNote = typeof override?.focus === 'string' ? override.focus.trim().slice(0, 600) : ''
   const instructions = customPrompt || DEFAULT_GENERATE_PROMPT
 
-  const catalog = await ctx.sessionController.modelCatalog?.().catch(() => ({ groups: [] }))
+  const catalog = await ctx.modelController.catalog().catch(() => ({ groups: [] }))
   const route = resolveBackgroundRoute(ctx, catalog, { sessionRoute, settings, override })
   if (!route) {
     throw new Error('No background LLM model available; configure a standard LLM provider or pick one in Settings -> Memorials')
