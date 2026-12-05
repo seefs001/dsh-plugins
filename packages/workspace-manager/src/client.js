@@ -568,16 +568,15 @@ window.__ModuleLoader__.load({
             }
             return fn
           }
-          function DirectoryFlowOutlet({ slotKey, owner }) {
+          function DirectoryFlowOutlet({ slotKey, owner, renderFactorySlot }) {
             React.useSyncExternalStore(subscribeFlow(slotKey), () => getVersionOf(slotKey))
             const entry = (typeof ctx.slots.entriesOfSlot === 'function' ? ctx.slots.entriesOfSlot(slotKey) : ctx.slots.entries(slotKey))[0]
             const { plain: flowPlain, hookProps: flowHooks } = resolveInject(entry)
             const flowT = useBoundT(typeof entry?.locale === 'string' ? entry.locale : null)
             if (!entry?.component) return null
             const FlowComp = entry.component
-            return h(FlowComp, { ...flowPlain, ...flowHooks, ...(flowT ? { t: flowT } : {}), ...owner })
+            return h(FlowComp, { ...flowPlain, ...flowHooks, ...(flowT ? { t: flowT } : {}), ...owner, renderFactorySlot })
           }
-          const renderHeroChildSlot = (slotKey, owner) => h(DirectoryFlowOutlet, { slotKey, owner })
           let base = null
           function SortedWorkspacePicker(props) {
             const current = base
@@ -594,7 +593,7 @@ window.__ModuleLoader__.load({
               ...baseHookProps,
               t: boundT ?? props.t,
               useWorkspaces: useSortedWorkspaces,
-              renderSlot: renderHeroChildSlot,
+              renderSlot: (slotKey, owner) => h(DirectoryFlowOutlet, { slotKey, owner, renderFactorySlot: props.renderFactorySlot }),
             })
           }
           ctx.slots.inject(HERO, () => {

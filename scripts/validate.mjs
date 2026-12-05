@@ -8,7 +8,7 @@ const PACKAGES = join(ROOT, 'packages')
 const DOCS_PLUGINS = join(ROOT, 'apps', 'docs', 'content', 'docs', 'plugins')
 const LOCALES = ['en', 'zh']
 const REQUIRED = ['name', 'version', 'description', 'keywords', 'license', 'repository', 'type', 'exports', 'files', 'engines', 'dsh']
-const EXPECTED_DSH_ENGINE = '0.2.3-alpha.4'
+const EXPECTED_DSH_ENGINE = '>=0.2.3-alpha.4'
 const FORBIDDEN_PACKAGE_DOCS = ['DESIGN.md', 'ARCHITECTURE.md', 'PASEO-PARITY.md']
 const LEGACY_TEXT = /\b(?:dsh[-_]inbox|llm-pi-ai\/model-defaults|dsh-tool-office|dsh-tool-executor-(?:native|ptc)|dsh-tool-cordis\/host)\b/
 const DEFAULT_CLIENT_MAX_BYTES = 64 * 1024

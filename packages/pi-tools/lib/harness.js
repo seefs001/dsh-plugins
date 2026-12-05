@@ -14,7 +14,7 @@ const pipeline = await load('@deepseek-ai/dsh-tools/pipeline')
 const schema = await load('@deepseek-ai/schemastery')
 const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools'))
 const { scopeOf, scopeChainOf, scopeTarget } = await import(pathToFileURL(toolsRequire.resolve('@deepseek-ai/dsh-scope')).href)
-const { appendPluginRecord, pluginRecordOf } = await import(pathToFileURL(toolsRequire.resolve('@deepseek-ai/dsh-session')).href)
+const { appendPluginRecord, pluginRecordOf } = await load('@deepseek-ai/dsh-session-store')
 const projectionRequire = createRequire(require.resolve('@deepseek-ai/dsh-session-projection'))
 const { z } = await import(pathToFileURL(projectionRequire.resolve('zod')).href)
 
