@@ -85,6 +85,7 @@ test('acp-workbench client registers background tasks panel slots, keeps en/zh k
   let active = 'en'
   const dicts = new Map()
   const slots = new Map()
+  const activities = new Map()
   const convEvents = []
   const locale = {
     register(ns, entries) {
@@ -107,6 +108,8 @@ test('acp-workbench client registers background tasks panel slots, keeps en/zh k
     effect: (fn, label) => (label === 'acp-workbench: styles' ? undefined : fn()),
     get: () => undefined,
     inputTriggers: { registerSource: () => () => {} },
+    inject: (_services, apply) => apply(ctx),
+    sessionActivities: { registerSource: source => { activities.set(source.id, source); return () => activities.delete(source.id) } },
     uiConversation: { events: { register: spec => { convEvents.push(spec); return () => {} } } },
     uiWorkspace: { openSession: () => {} },
     slots: {
@@ -146,13 +149,13 @@ test('acp-workbench client registers background tasks panel slots, keeps en/zh k
   assert.equal(hiddenSentinel?.props?.['data-acp-permission-hidden'], 'true')
   assert.equal(hiddenSentinel?.props?.hidden, true)
   assert.ok(progressEntry)
-  const indicatorEntry = slots.get('conversation.session.panel.indicator:acp-background-tasks.running')
-  assert.ok(indicatorEntry)
-  assert.equal(indicatorEntry.options.order, 25)
+  assert.ok(slots.get('conversation.session.panel.activity.icon:acp-background-tasks'))
+  const activity = activities.get('acp-background-tasks')
+  assert.equal(activity.title(), 'ACP 后台任务')
 
   assert.equal(sectionEntry.component({ sessionId: 'sess-empty' }), null)
   assert.equal(progressEntry.component({ sessionId: 'sess-empty' }), null)
-  assert.equal(indicatorEntry.component({ sessionId: 'sess-empty', panelShown: false }), null)
+  assert.equal(activity.observe('sess-empty').getSnapshot().length, 0)
 
   const waitSpec = convEvents.find(spec => spec.kind === 'acp-wait')
   assert.ok(waitSpec)
@@ -261,6 +264,7 @@ test('acp-workbench renders compact single-line engine status rows with icon bad
     effect: (fn, label) => (label === 'acp-workbench: styles' ? undefined : fn()),
     get: () => undefined,
     inputTriggers: { registerSource: () => () => {} },
+    inject: () => {},
     uiConversation: { events: { register: () => () => {} } },
     uiWorkspace: { openSession: () => {} },
     slots: {

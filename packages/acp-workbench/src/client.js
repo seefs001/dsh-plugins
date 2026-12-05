@@ -4096,25 +4096,6 @@ window.__ModuleLoader__.load({
             view.error ? h('p', { className: 'aw-error', role: 'alert' }, view.error) : null)
         }
 
-        function AcpAttentionIndicator({ sessionId, panelShown }) {
-          const tt = useT()
-          const archivedIds = useArchivedSessionIds()
-          const waiting = useNativeSelector(
-            sessionId,
-            snap => {
-              const sessions = snap.data?.sessions ?? EMPTY
-              let count = 0
-              for (const s of sessions) {
-                if (s.native.sessionId !== sessionId && !s.native.retired && !s.archived && !archivedIds.has(s.native.sessionId) && s.interactions.length > 0) count++
-              }
-              return count
-            },
-          )
-          if (panelShown || waiting === 0) return null
-          return h('span', { className: 'aw-panel-attention', 'data-acp-attention': '' },
-            h('span', { className: 'aw-sr-only' }, tt('attentionIndicator', { n: waiting })))
-        }
-
         const PANEL_FOLD_LIMIT = 5
 
         function worktreeSlugOf(cwd) {
@@ -4472,21 +4453,6 @@ window.__ModuleLoader__.load({
             ? useSessionStatus(statuses => selectStatusMapSlice(statuses, storeSlice.ids), equalStatusMapSlice)
             : null
           return { ...storeSlice, runningMap }
-        }
-
-        function UnifiedSubagentsRunningIndicator({ sessionId, panelShown, useSessions, useSessionStatus }) {
-          const tt = useT()
-          const archivedIds = useArchivedSessionIds()
-          const acpSessions = useNativeSelector(sessionId, snap => snap.data?.sessions ?? EMPTY)
-          const { rootProjection, summaries, runningMap } = useSubagentSlice(sessionId, { useSessions, useSessionStatus, acpSessions })
-          const { active } = React.useMemo(
-            () => collectSubagentRows(sessionId, { rootProjection, summaries, runningMap, acpSessions, archivedIds }),
-            [sessionId, rootProjection, summaries, runningMap, acpSessions, archivedIds],
-          )
-          const running = active.filter(item => !item.external && item.running).length
-          if (panelShown || running === 0) return null
-          return h('span', { className: 'aw-panel-running', 'data-subagents-running': '' },
-            h('span', { className: 'aw-sr-only' }, tt('subagentsRunningIndicator', { n: running })))
         }
 
         function UnifiedSubagentsPanelProgress({ sessionId, useSessions, useSessionStatus }) {
@@ -4856,17 +4822,6 @@ window.__ModuleLoader__.load({
           if (task.status === 'cancelled') return tt('call.cancelled')
           if (Number.isInteger(task.exitCode) && task.exitCode !== 0) return tt('exitCode', { n: task.exitCode })
           return tt('call.completed')
-        }
-
-        function AcpBackgroundTasksIndicator({ sessionId, panelShown }) {
-          const tt = useT()
-          const running = useNativeSelector(
-            sessionId,
-            snap => sessionBackgroundTasks(snap.data, sessionId).filter(item => item.status === 'running').length,
-          )
-          if (panelShown || running === 0) return null
-          return h('span', { className: 'aw-panel-running', 'data-acp-bg-running': '' },
-            h('span', { className: 'aw-sr-only' }, tt('bgTasksIndicator', { n: running })))
         }
 
         function AcpBackgroundTasksPanelProgress({ sessionId }) {
@@ -6164,11 +6119,30 @@ window.__ModuleLoader__.load({
           yield ctx.slots.register({ name: 'conversation.session.panel.section', id: 'acp-background-tasks', order: 305, label: () => t('bgTasks'), locale: NS }, AcpBackgroundTasksPanelSection)
           yield ctx.slots.register({ name: 'conversation.session.panel.section.actions', key: 'acp-background-tasks', locale: NS }, AcpBackgroundTasksPanelProgress)
         })
-        ctx.slots.inject('conversation.session.panel.indicator', function* () {
-          yield ctx.slots.register({ name: 'conversation.session.panel.indicator', id: 'subagents.running', priority: -10, order: 10, locale: NS }, UnifiedSubagentsRunningIndicator)
-          yield ctx.slots.register({ name: 'conversation.session.panel.indicator', id: 'acp-subagents.attention', order: 90, locale: NS }, AcpAttentionIndicator)
-          yield ctx.slots.register({ name: 'conversation.session.panel.indicator', id: 'acp-background-tasks.running', order: 25, locale: NS }, AcpBackgroundTasksIndicator)
-        })
+        ctx.inject(['sessionActivities'], scope => scope.effect(() => scope.sessionActivities.registerSource({
+          id: 'acp-background-tasks',
+          title: () => t('bgTasks'),
+          observe(sessionId) {
+            const source = nativeSource(sessionId)
+            let previous = EMPTY, activities = EMPTY
+            return {
+              subscribe: source.subscribe,
+              getSnapshot: () => {
+                const tasks = sessionBackgroundTasks(source.getSnapshot().data, sessionId)
+                if (tasks !== previous) {
+                  previous = tasks
+                  activities = tasks.map(task => ({
+                    id: task.id, status: task.status === 'running' || task.status === 'failed' ? task.status : 'done',
+                  }))
+                }
+                return activities
+              },
+            }
+          },
+        })))
+        ctx.slots.inject('conversation.session.panel.activity.icon', () => ctx.slots.register({
+          name: 'conversation.session.panel.activity.icon', key: 'acp-background-tasks',
+        }, () => h(IconClockOutlineRegular, { size: 16, 'aria-hidden': true })))
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({ name: 'conversation.chat.node', key: 'acp-run' }, NativeNode))
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({ name: 'conversation.chat.node', key: 'acp-wait' }, AcpWaitNode))
         ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({ name: 'conversation.chat.turnTail', id: 'acp-reply-collapse', order: 10, locale: NS, inject: sessionId => ({ sessionId }) }, AcpTurnReplyToggle))
@@ -6401,9 +6375,6 @@ window.__ModuleLoader__.load({
 .aw-plan-footer{display:flex;flex:none;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:8px 16px 12px}
 .aw-plan-footer .aw-reason{flex:1 1 180px;max-width:320px;margin-right:auto}
 
-.aw-panel-attention,.aw-panel-running{position:absolute;inset:0;border-radius:50%;corner-shape:round;box-shadow:0 0 0 1.5px var(--dsw-alias-bg-base)}
-.aw-panel-attention{background:var(--dsw-alias-state-warn-primary)}
-.aw-panel-running{background:var(--dsw-alias-state-business-primary)}
 .aw-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .aw-bg-head{display:flex;align-items:center;justify-content:space-between;min-height:24px;margin-top:4px;padding:0 6px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .aw-bg-head:first-child{margin-top:0;border-top:0}
