@@ -264,28 +264,49 @@ window.__ModuleLoader__.load({
       }
     }
 
-    // external: dsh child-slot declarations have a single owner, so mirror conversation.chat.user.before into a private slot
+    function mirrorComponent(Component, module, Tag, names) {
+      return function Mirror(props) {
+        const { renderSlot, renderSlotChain } = props
+        const slots = React.useMemo(() => names.size ? {
+          renderSlot: (key, ...args) => renderSlot(names.get(key), ...args),
+          ...(renderSlotChain && { renderSlotChain: (key, ...args) => renderSlotChain(names.get(key), ...args) }),
+        } : null, [renderSlot, renderSlotChain])
+        const body = h(Component, slots ? { ...props, ...slots } : props)
+        return module ? h(Tag, { style: { display: 'contents' }, 'data-plugin': module }, body) : body
+      }
+    }
+    // external: only the declaring user renderer may dispatch its child slots; relay registrations under private names.
     function mirrorSlot(ctx, source, target) {
-      ctx.slots.inject(target, () => {
-        let disposers = []
-        const sync = () => {
-          for (const dispose of disposers) dispose()
-          disposers = []
-          for (const entry of ctx.slots.entries(source)) {
-            disposers.push(ctx.slots.register({
-              ...entry,
-              ...entry.options,
-              name: target,
-            }, entry.component))
+      const active = new Map()
+      const sync = () => {
+        const entries = ctx.slots.entriesOfSlot(source)
+        for (const [entry, dispose] of active) {
+          if (!entries.includes(entry)) {
+            dispose()
+            active.delete(entry)
           }
         }
-        const off = ctx.on('slots/changed', name => { if (name === source) sync() })
-        sync()
-        return () => {
-          off()
-          for (const dispose of disposers) dispose()
+        for (const entry of entries) {
+          if (active.has(entry)) continue
+          const names = new Map(Object.keys(entry.children ?? {}).map(key => [key, `message-edit.mirror.${key}`]))
+          const children = entry.children && Object.fromEntries([...names].map(([key, alias]) => [alias, entry.children[key]]))
+          const Tag = ctx.slots.spec(source)?.inline ? 'span' : 'div'
+          const { component, options, ...declaration } = entry
+          const dispose = ctx.slots.register({ ...declaration, ...options, name: target, children }, mirrorComponent(component, entry.module, Tag, names))
+          const nested = [...names].map(([key, alias]) => mirrorSlot(ctx, key, alias))
+          active.set(entry, () => {
+            for (const stop of nested) stop()
+            dispose()
+          })
         }
-      })
+      }
+      sync()
+      const off = ctx.slots.subscribe(source, sync)
+      return () => {
+        off()
+        for (const dispose of active.values()) dispose()
+        active.clear()
+      }
     }
 
     const SUBMIT_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '') ? '⌘↵' : 'Ctrl+↵'
@@ -330,7 +351,7 @@ window.__ModuleLoader__.load({
         }, 'message-edit: edit cache')
         const useLocale = () => React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
 
-        function Dialog({ sessionId, rpcId, onClose, onDone }) {
+        function Dialog({ sessionId, messageId, onClose, onDone }) {
           useLocale()
           const alive = React.useRef(true)
           const [info, setInfo] = React.useState(null)
@@ -342,7 +363,7 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             alive.current = true
             const controller = new AbortController()
-            op({ action: 'inspect', sessionId, rpcId }, controller.signal).then(v => {
+            op({ action: 'inspect', sessionId, messageId }, controller.signal).then(v => {
               if (controller.signal.aborted) return
               setInfo(v); setText(v.text)
               if (v.forkAt !== null && v.forkAt !== undefined) setMode('clear')
@@ -369,11 +390,11 @@ window.__ModuleLoader__.load({
             setBusy(true); setError('')
             try {
               if (mode === 'keep') {
-                const result = await op({ action: 'rewrite', sessionId, rpcId, text, clearLater, autoContinue: clearLater })
+                const result = await op({ action: 'rewrite', sessionId, messageId, text, clearLater, autoContinue: clearLater })
                 if (alive.current) onDone(text, result)
               } else {
                 const childId = await ctx.sessions.fork({ sessionId, atSeq: info.forkAt, increaseTitle: true })
-                await op({ action: 'send', sessionId: childId, sourceSessionId: sessionId, rpcId, text })
+                await op({ action: 'send', sessionId: childId, sourceSessionId: sessionId, messageId, text })
                 if (!alive.current) return
                 ctx.uiWorkspace.openSession(childId)
                 onClose()
@@ -446,11 +467,36 @@ window.__ModuleLoader__.load({
             h('div', null, footer))
         }
 
-        function UserMessage({ node, sessionId, loadImage, renderFactorySlot, renderSlotChain }) {
+        function EditAction({ sessionId, messageId }) {
+          useLocale()
+          const [open, setOpen] = React.useState(false)
+          return h(React.Fragment, null,
+            h(Tip, { label: t('editHint'), side: 'top' },
+              renderBtn({ variant: 'ghost', size: 'sm', className: 'dme-action', 'aria-label': t('editHint'), 'aria-haspopup': 'dialog', onClick: () => setOpen(true) }, h(EditIcon))),
+            open ? h(Dialog, { key: JSON.stringify([sessionId, messageId]), sessionId, messageId, onClose: () => setOpen(false), onDone: (text, result) => {
+              const store = lists.get(sessionId)
+              setOpen(false)
+              if (!store) return
+              if (typeof result?.continuationRpcId === 'string') store.hiddenRetryRpcIds.add(result.continuationRpcId)
+              const hiddenRanges = result?.cleared && typeof result.originalSeq === 'number' && typeof result.seq === 'number'
+                ? [...store.value.hiddenRanges, [result.originalSeq, result.seq]]
+                : store.value.hiddenRanges
+              store.value = {
+                ...store.value,
+                edited: { ...store.value.edited, [messageId]: { text, inContext: true } },
+                hiddenRanges,
+              }
+              syncAllFlows(ctx, sessionId, store, true)
+              for (const notify of store.listeners) notify()
+              void store.refresh()
+            } }) : null)
+        }
+
+        function UserMessage({ node, sessionId, loadImage, renderFactorySlot, renderSlotChain, renderSlot }) {
           useLocale()
           const rowRef = React.useRef(null)
           const data = node.data
-          const rpcId = data.source?.kind === 'user' ? data.source.rpcId : undefined
+          const messageId = data.messageId
           const subscribe = React.useCallback(fn => {
             const store = editsStore(ctx, sessionId)
             store.listeners.add(fn)
@@ -459,7 +505,7 @@ window.__ModuleLoader__.load({
               maybeDisposeStore(sessionId, store)
             }
           }, [sessionId])
-          const edited = React.useSyncExternalStore(subscribe, () => lists.get(sessionId)?.value.edited[rpcId])
+          const edited = React.useSyncExternalStore(subscribe, () => lists.get(sessionId)?.value.edited[messageId])
           const laterHidden = React.useSyncExternalStore(subscribe, () => typeof node.anchorSeq === 'number'
             && Boolean(lists.get(sessionId)?.value.hiddenRanges.some(([after, before]) => after === node.anchorSeq || before === node.anchorSeq)))
           React.useLayoutEffect(() => {
@@ -468,7 +514,6 @@ window.__ModuleLoader__.load({
             if (!flowEl) return
             return attachFlow(ctx, sessionId, flowEl)
           }, [sessionId])
-          const [open, setOpen] = React.useState(false)
           const [copied, setCopied] = React.useState(false)
           const [copyError, setCopyError] = React.useState(false)
           const content = React.useMemo(() => {
@@ -519,35 +564,22 @@ window.__ModuleLoader__.load({
               h(Tip, { label: t(copied ? 'copied' : 'copy'), side: 'top' },
                 renderBtn({ variant: 'ghost', size: 'sm', className: 'dme-action', onClick: copy, 'aria-label': t(copied ? 'copied' : 'copy') },
                   copied ? h(CheckIcon) : h(CopyIcon))),
-              typeof rpcId === 'string'
-                ? h(Tip, { label: t('editHint'), side: 'top' },
-                  renderBtn({ variant: 'ghost', size: 'sm', className: 'dme-action', 'aria-label': t('editHint'), 'aria-haspopup': 'dialog', onClick: () => setOpen(true) }, h(EditIcon)))
-                : null),
-            copyError ? h('p', { className: 'dme-error', role: 'alert' }, t('copyFailed')) : null,
-            open ? h(Dialog, { key: JSON.stringify([sessionId, rpcId]), sessionId, rpcId, onClose: () => setOpen(false), onDone: (text, result) => {
-              const store = lists.get(sessionId)
-              if (!store) return
-              if (typeof result?.continuationRpcId === 'string') store.hiddenRetryRpcIds.add(result.continuationRpcId)
-              const hiddenRanges = result?.cleared && typeof result.originalSeq === 'number' && typeof result.seq === 'number'
-                ? [...store.value.hiddenRanges, [result.originalSeq, result.seq]]
-                : store.value.hiddenRanges
-              store.value = {
-                ...store.value,
-                edited: { ...store.value.edited, [rpcId]: { text, inContext: true } },
-                hiddenRanges,
-              }
-              syncAllFlows(ctx, sessionId, store, true)
-              for (const notify of store.listeners) notify()
-              setOpen(false)
-              void store.refresh()
-            } }) : null)
+              messageId !== undefined ? renderSlot('message-edit.user-actions', { messageId }) : null),
+            copyError ? h('p', { className: 'dme-error', role: 'alert' }, t('copyFailed')) : null)
         }
 
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
           name: 'conversation.chat.node', key: 'user', priority: -10,
-          children: { 'message-edit.user.before': { kind: 'chain', scope: 'session' } },
+          children: {
+            'message-edit.user.before': { kind: 'chain', scope: 'session' },
+            'message-edit.user-actions': { kind: 'list', scope: 'session' },
+          },
         }, UserMessage))
-        mirrorSlot(ctx, 'conversation.chat.user.before', 'message-edit.user.before')
+        ctx.slots.inject('conversation.chat.user-actions', () => ctx.slots.register({
+          name: 'conversation.chat.user-actions', id: 'message-edit', order: 10,
+        }, EditAction))
+        ctx.slots.inject('message-edit.user-actions', () => mirrorSlot(ctx, 'conversation.chat.user-actions', 'message-edit.user-actions'))
+        ctx.slots.inject('message-edit.user.before', () => mirrorSlot(ctx, 'conversation.chat.user.before', 'message-edit.user.before'))
       },
     }
   },

@@ -387,7 +387,7 @@ export function apply(ctx) {
       try {
         const record = await sessionQuery.readSession(sessionId)
         const events = Array.isArray(record?.events) ? record.events : null
-        const cwd = record?.header?.cwd ?? ''
+        const cwd = events?.findLast(event => event.type === 'workspace-root/change')?.data.cwd ?? record?.session?.cwd ?? ''
         return { cwd, session: null, events }
       } catch {}
     }

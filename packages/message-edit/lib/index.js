@@ -34,13 +34,13 @@ export function editedContent(content, text) {
   return out
 }
 
-const sameMessage = (event, rpcId) => event.type === 'user/message'
-  && event.data.source?.kind === 'user' && event.data.source.rpcId === rpcId
+const sameMessage = (event, messageId) => event.type === 'user/message'
+  && event.data.source?.kind === 'user' && event.data.id === messageId
 const isEmptyRetryMessage = message => message?.source?.kind === 'retry' && (message.content?.length ?? 0) === 0
 const isEmptyRetryEvent = event => event.type === 'user/message' && isEmptyRetryMessage(event.data)
 
-export function locate(events, rpcId) {
-  const index = events.findIndex(e => sameMessage(e, rpcId) && e.surfaceOp === 'append')
+export function locate(events, messageId) {
+  const index = events.findIndex(e => sameMessage(e, messageId) && e.surfaceOp === 'append')
   if (index < 0) throw new Error('The message no longer exists in this session')
   const original = events[index]
   let current = original
@@ -50,7 +50,7 @@ export function locate(events, rpcId) {
     const e = events[i]
     if (!isReplace(e) || !e.sourceEventSeqs?.includes(current.seq)) continue
     const op = e.surfaceOp
-    if (sameMessage(e, rpcId) && op.startSeq === current.seq) {
+    if (sameMessage(e, messageId) && op.startSeq === current.seq) {
       current = e
       edits++
     } else {
@@ -87,9 +87,9 @@ export class MessageEdit {
     return result.agent
   }
 
-  async inspect({ sessionId, rpcId }) {
+  async inspect({ sessionId, messageId }) {
     const events = await this.events(sessionId)
-    const found = locate(events, rpcId)
+    const found = locate(events, messageId)
     return {
       text: textOf(found.current.data.content),
       originalText: textOf(found.original.data.content),
@@ -120,7 +120,7 @@ export class MessageEdit {
       if (e.surfaceOp === 'append') {
         surface.push(e.seq)
         if (e.type === 'user/message' && e.data.source?.kind === 'user') {
-          surfaceToMeta.set(e.seq, { rpcId: e.data.source.rpcId, originalSeq: e.seq })
+          surfaceToMeta.set(e.seq, { messageId: e.data.id, originalSeq: e.seq })
           awaitingEditRetry = false
           pendingTailEdit = null
         } else if (isEmptyRetryEvent(e) && (awaitingEditRetry || pendingTailEdit)) {
@@ -147,11 +147,11 @@ export class MessageEdit {
           const meta = surfaceToMeta.get(seq)
           if (meta === undefined) continue
           surfaceToMeta.delete(seq)
-          if (seq === e.surfaceOp.startSeq && sameMessage(e, meta.rpcId)) {
+          if (seq === e.surfaceOp.startSeq && sameMessage(e, meta.messageId)) {
             surfaceToMeta.set(e.seq, meta)
-            edited[meta.rpcId] = { text: textOf(e.data.content), inContext: true, time: e.time }
+            edited[meta.messageId] = { text: textOf(e.data.content), inContext: true, time: e.time }
             editMeta = meta
-          } else if (edited[meta.rpcId]) edited[meta.rpcId].inContext = false
+          } else if (edited[meta.messageId]) edited[meta.messageId].inContext = false
         }
         if (editMeta) {
           if (shadowed.length > 1) {
@@ -168,7 +168,7 @@ export class MessageEdit {
     return { edited, hiddenRanges, hiddenSeqs }
   }
 
-  async rewrite({ sessionId, rpcId, text, clearLater = true, autoContinue = clearLater }) {
+  async rewrite({ sessionId, messageId, text, clearLater = true, autoContinue = clearLater }) {
     checkText(text)
     if (typeof clearLater !== 'boolean') throw new Error('clearLater must be a boolean')
     if (typeof autoContinue !== 'boolean') throw new Error('autoContinue must be a boolean')
@@ -180,7 +180,7 @@ export class MessageEdit {
     try {
       task = agent.runMaintenance(async () => {
         const events = await this.events(sessionId)
-        const found = locate(events, rpcId)
+        const found = locate(events, messageId)
         if (!found.inContext) throw new Error('This message was compacted or cleared and is no longer in the model context')
         const nodes = session.surface.nodes
         const index = nodes.indexOf(found.current.seq)
@@ -221,14 +221,14 @@ export class MessageEdit {
     return await task
   }
 
-  async send({ sessionId, sourceSessionId, rpcId, text }) {
+  async send({ sessionId, sourceSessionId, messageId, text }) {
     checkText(text)
-    const found = locate(await this.events(sourceSessionId), rpcId)
+    const found = locate(await this.events(sourceSessionId), messageId)
     const agent = await this.agent(sessionId)
     const original = found.original.data
     // external: dsh session fork copies queued inbox items from the parent turn
     for (const item of [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]) {
-      if (item.id === original.id || item.source?.rpcId === rpcId) agent.inbox.remove(item.id)
+      if (item.id === original.id || (typeof original.source.rpcId === 'string' && item.source?.rpcId === original.source.rpcId)) agent.inbox.remove(item.id)
     }
     const { clientTimeZone } = original.source
     const message = deepFreeze(structuredClone({
