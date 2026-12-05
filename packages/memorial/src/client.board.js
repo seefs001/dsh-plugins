@@ -138,6 +138,11 @@ window.__ModuleLoader__.load({
       remoteConflict: 'The board changed elsewhere. Conflicting edits were not applied.',
       done: 'Done',
       addLabel: 'Label',
+      connect: 'Connect these two cards',
+      connectTip: 'Drag a box (or Shift-click) to select exactly two cards, then link them with an arrow that follows when either card moves.',
+      nextStep: 'Add next step',
+      nextStepTip: 'With one card selected, add a connected Markdown step beside it. Repeat to extend the flow; one undo removes each step.',
+      nextStepTitle: 'Next step',
     }
 
     const ZH = {
@@ -214,6 +219,11 @@ window.__ModuleLoader__.load({
       remoteConflict: '画布已在其他位置修改。有冲突的更改未应用。',
       done: '完成',
       addLabel: '文字',
+      connect: '连接这两张卡',
+      connectTip: '拖框（或按住 Shift 点选）恰好选中两张卡后，用箭头把它们连起来，移动任意一张卡箭头都会跟随。',
+      nextStep: '添加下一步',
+      nextStepTip: '选中一张卡时，在旁边新建一张已连接的 Markdown 步骤卡；可连续添加，每一步都能一次撤销。',
+      nextStepTitle: '下一步',
     }
 
     const tf = (tr, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), tr(key))
@@ -259,6 +269,54 @@ window.__ModuleLoader__.load({
 
     function isBindable(node) {
       return node && ['image', 'markdown', 'sticky', 'text', 'frame', 'canvas', 'rect', 'ellipse'].includes(node.type)
+    }
+
+    function isStepCard(node) {
+      return Boolean(node) && isBindable(node) && node.type !== 'frame'
+    }
+
+    function findLink(nodes, aId, bId) {
+      return nodes.some(n => (n.type === 'arrow' || n.type === 'line')
+        && ((n.fromBinding?.nodeId === aId && n.toBinding?.nodeId === bId) || (n.fromBinding?.nodeId === bId && n.toBinding?.nodeId === aId)))
+    }
+
+    function boundArrow(from, to, props) {
+      const conn = { ...props, type: 'arrow', fromBinding: { nodeId: from.id, anchor: 'auto' }, toBinding: { nodeId: to.id, anchor: 'auto' } }
+      const pts = connectorEndpoints({ ...conn, points: [[from.x, from.y], [to.x, to.y]] }, from, to).map(p => [round2(p[0]), round2(p[1])])
+      return {
+        ...conn,
+        points: pts,
+        x: Math.min(pts[0][0], pts[1][0]),
+        y: Math.min(pts[0][1], pts[1][1]),
+        w: Math.max(8, round2(Math.abs(pts[1][0] - pts[0][0]))),
+        h: Math.max(8, round2(Math.abs(pts[1][1] - pts[0][1]))),
+      }
+    }
+
+    function findOpenSlot(source, size, nodes) {
+      const gap = 96
+      const pad = 24
+      const blockers = nodes.filter(n => n.id !== source.id && n.type !== 'line' && n.type !== 'arrow'
+        && !(n.type === 'frame' && isContainedInFrame(source, n)))
+      const free = (x, y) => !blockers.some(n => rectsIntersect({ x: x - pad, y: y - pad, w: size.w + pad * 2, h: size.h + pad * 2 }, n))
+      const rightX = source.x + source.w + gap
+      const midY = source.y + (source.h - size.h) / 2
+      const stepY = size.h + pad * 2
+      for (let i = 0; i < 6; i += 1) {
+        for (const y of i === 0 ? [midY] : [midY + i * stepY, midY - i * stepY]) {
+          if (free(rightX, y)) return { x: round2(rightX), y: round2(y) }
+        }
+      }
+      const belowY = source.y + source.h + gap
+      const midX = source.x + (source.w - size.w) / 2
+      if (free(midX, belowY)) return { x: round2(midX), y: round2(belowY) }
+      const farX = blockers.reduce((acc, n) => Math.max(acc, n.x + n.w), rightX - gap) + gap
+      return { x: round2(farX), y: round2(midY) }
+    }
+
+    function nextStepTitle(source, fallback) {
+      const m = source.type === 'markdown' ? /^(.*?)(\d+)$/u.exec(String(source.title || '').trim()) : null
+      return m ? `${m[1]}${Number(m[2]) + 1}` : fallback
     }
 
     function resolveAnchorPoint(node, anchor, otherPt) {
@@ -458,6 +516,8 @@ window.__ModuleLoader__.load({
       if (kind === 'align-left') return h('svg', p, h('path', { d: 'M4 4v16M8 7h10v3H8zM8 14h6v3H8z' }))
       if (kind === 'align-top') return h('svg', p, h('path', { d: 'M4 4h16M7 8v10h3V8zM14 8v6h3V8z' }))
       if (kind === 'dist-h') return h('svg', p, h('path', { d: 'M4 5v14M20 5v14M10 7h4v10h-4z' }))
+      if (kind === 'connect') return h('svg', p, h('rect', { x: 2.5, y: 8, width: 6, height: 8, rx: 1.5 }), h('rect', { x: 15.5, y: 8, width: 6, height: 8, rx: 1.5 }), h('path', { d: 'M8.5 12h7m-2.5-2.5L15.5 12 13 14.5' }))
+      if (kind === 'next-step') return h('svg', p, h('rect', { x: 2.5, y: 7, width: 8, height: 10, rx: 1.5 }), h('path', { d: 'M10.5 12H15m4-3v6m-3-3h6' }))
       if (kind === 'undo') return h('svg', p, h('path', { d: 'M9 14L4 9l5-5' }), h('path', { d: 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11' }))
       if (kind === 'redo') return h('svg', p, h('path', { d: 'M15 14l5-5-5-5' }), h('path', { d: 'M20 9H9.5a5.5 5.5 0 0 0 0 11H13' }))
       return null
@@ -1707,6 +1767,81 @@ window.__ModuleLoader__.load({
           nodes.toSorted((a, b) => (a.type === 'frame' ? -1 : 0) - (b.type === 'frame' ? -1 : 0) || (a.zIndex - b.zIndex))
         ), [nodes])
 
+        const connectPair = React.useMemo(() => {
+          if (preview || selectedNodes.length !== 2) return null
+          const [a, b] = selectedNodes
+          if (!isStepCard(a) || !isStepCard(b) || !nodeById.has(a.id) || !nodeById.has(b.id) || findLink(nodes, a.id, b.id)) return null
+          const dx = (b.x + b.w / 2) - (a.x + a.w / 2)
+          const dy = (b.y + b.h / 2) - (a.y + a.h / 2)
+          return (Math.abs(dx) >= Math.abs(dy) ? dx >= 0 : dy >= 0) ? [a, b] : [b, a]
+        }, [preview, selectedNodes, nodeById, nodes])
+        const stepSource = !preview && selectedNodes.length === 1 && isStepCard(selectedNodes[0]) && nodeById.has(selectedNodes[0].id) ? selectedNodes[0] : null
+
+        const revealNode = node => {
+          const rect = stageRef.current?.getBoundingClientRect()
+          if (!rect) return
+          const vp = viewportRef.current
+          const left = node.x * vp.zoom + vp.x
+          const top = node.y * vp.zoom + vp.y
+          if (left >= 16 && top >= 16 && left + node.w * vp.zoom <= rect.width - 16 && top + node.h * vp.zoom <= rect.height - 16) return
+          setViewport({
+            ...vp,
+            x: round2(rect.width / 2 - (node.x + node.w / 2) * vp.zoom),
+            y: round2(rect.height / 2 - (node.y + node.h / 2) * vp.zoom),
+          })
+        }
+
+        const connectSelected = () => {
+          if (!connectPair) return
+          const [from, to] = connectPair
+          let link = null
+          const ok = commitNodes(prev => {
+            const a = prev.find(n => n.id === from.id)
+            const b = prev.find(n => n.id === to.id)
+            if (!a || !b || findLink(prev, a.id, b.id)) return prev
+            const maxZ = prev.reduce((acc, n) => Math.max(acc, n.zIndex || 0), 0)
+            link = boundArrow(a, b, { id: makeId('arr'), color, strokeWidth, zIndex: maxZ + 1 })
+            return [...prev, link]
+          })
+          if (ok && link) {
+            setSelectedIds(new Set([link.id]))
+            stageRef.current?.focus({ preventScroll: true })
+          }
+        }
+
+        const addNextStep = () => {
+          if (!stepSource) return
+          finishEditing()
+          let step = null
+          const ok = commitNodes(prev => {
+            const source = prev.find(n => n.id === stepSource.id)
+            if (!source) return prev
+            const size = { w: 320, h: 200 }
+            const slot = findOpenSlot(source, size, prev)
+            const maxZ = prev.reduce((acc, n) => Math.max(acc, n.zIndex || 0), 0)
+            step = {
+              id: makeId('md'),
+              type: 'markdown',
+              x: slot.x,
+              y: slot.y,
+              w: size.w,
+              h: size.h,
+              zIndex: maxZ + 1,
+              color: 'slate',
+              title: nextStepTitle(source, t('nextStepTitle')),
+              text: '',
+            }
+            const link = boundArrow(source, step, { id: makeId('arr'), color, strokeWidth, zIndex: maxZ + 2 })
+            return [...prev, step, link]
+          })
+          if (ok && step) {
+            setSelectedIds(new Set([step.id]))
+            setTool('select')
+            revealNode(step)
+            stageRef.current?.focus({ preventScroll: true })
+          }
+        }
+
         const startPan = e => {
           e.preventDefault()
           const sx = e.clientX
@@ -2367,6 +2502,9 @@ window.__ModuleLoader__.load({
           onClick: e => e.stopPropagation(),
         },
         wrapTip(t('focusSelTip'), h(Button, { size: 'sm', variant: 'ghost', 'aria-keyshortcuts': 'Shift+2', onClick: () => fitNodes(selectedNodes) }, t('focusSel')), 'bottom'),
+        connectPair || stepSource ? h('div', { className: 'mmb-insp-group' },
+          connectPair ? wrapTip(t('connectTip'), h(Button, { size: 'sm', variant: 'ghost', icon: h(IconBoard, { kind: 'connect', size: 13 }), onClick: connectSelected }, t('connect')), 'bottom') : null,
+          stepSource ? wrapTip(t('nextStepTip'), h(Button, { size: 'sm', variant: 'ghost', icon: h(IconBoard, { kind: 'next-step', size: 13 }), onClick: addNextStep }, t('nextStep')), 'bottom') : null) : null,
         h('div', { className: 'mmb-insp-group' },
           COLORS.map(c => h('button', {
             key: c,
@@ -2588,7 +2726,7 @@ window.__ModuleLoader__.load({
               h('h3', null, t('boardTools')),
               guideList([...tools.map(item => item.label), t('toolImage')]),
               h('h3', null, t('editing')),
-              guideList([t('undo'), t('redo'), t('duplicate'), t('selectAll'), t('clearSelection'), t('deleteSel') + ' (Delete / Backspace)']))))
+              guideList([t('connectTip'), t('nextStepTip'), t('undo'), t('redo'), t('duplicate'), t('selectAll'), t('clearSelection'), t('deleteSel') + ' (Delete / Backspace)']))))
       }
 
       return {

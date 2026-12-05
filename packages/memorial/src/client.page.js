@@ -24,7 +24,15 @@ window.__ModuleLoader__.load({
       openAsBoard: 'Open as free canvas',
       backToDoc: 'Back to document',
       newBoardItem: 'New blank canvas',
+      newCompareBoardItem: 'New comparison review canvas',
+      newFlowBoardItem: 'New flow canvas',
+      boardTemplateBtn: 'From template',
+      tplOriginal: 'Original',
+      tplRevised: 'Revised',
+      tplReview: 'Differences & conclusion',
+      tplStep: 'Step {n}',
       boardCreatedToast: 'Blank canvas created',
+      templateBoardCreatedToast: 'Canvas created from template',
       boardLoading: 'Loading canvas…',
       boardTag: 'Canvas',
       refresh: 'Refresh',
@@ -323,7 +331,15 @@ window.__ModuleLoader__.load({
       openAsBoard: '在自由画布中展开',
       backToDoc: '回到文档',
       newBoardItem: '新建空白画布',
+      newCompareBoardItem: '新建对比评审画布',
+      newFlowBoardItem: '新建流程画布',
+      boardTemplateBtn: '从模板新建',
+      tplOriginal: '原版',
+      tplRevised: '新版',
+      tplReview: '差异与结论',
+      tplStep: '步骤 {n}',
       boardCreatedToast: '已新建空白画布',
+      templateBoardCreatedToast: '已按模板新建画布',
       boardLoading: '正在加载画布…',
       boardTag: '画布',
       refresh: '刷新',
@@ -770,6 +786,30 @@ window.__ModuleLoader__.load({
     ]
 
     const tf = (t, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), t(key))
+    const boardTemplateNodes = (kind, t) => {
+      const card = (id, x, y, w, hh, title) => ({ id, type: 'markdown', x, y, w, h: hh, zIndex: 1, color: 'slate', title, text: '' })
+      if (kind === 'compare') {
+        return [
+          { id: 'tpl_original', type: 'frame', x: 40, y: 40, w: 440, h: 320, zIndex: 0, color: 'slate', title: t('tplOriginal') },
+          { id: 'tpl_revised', type: 'frame', x: 520, y: 40, w: 440, h: 320, zIndex: 0, color: 'blue', title: t('tplRevised') },
+          card('tpl_review', 40, 400, 920, 240, t('tplReview')),
+        ]
+      }
+      if (kind === 'flow') {
+        return [
+          card('tpl_step1', 40, 40, 320, 200, tf(t, 'tplStep', { n: 1 })),
+          card('tpl_step2', 456, 40, 320, 200, tf(t, 'tplStep', { n: 2 })),
+          {
+            id: 'tpl_link', type: 'arrow', x: 360, y: 140, w: 96, h: 8, zIndex: 2, color: 'slate', strokeWidth: 2.5,
+            points: [[360, 140], [456, 140]],
+            fromBinding: { nodeId: 'tpl_step1', anchor: 'auto' },
+            toBinding: { nodeId: 'tpl_step2', anchor: 'auto' },
+          },
+        ]
+      }
+      return null
+    }
+    const BOARD_TEMPLATES = [{ id: 'compare', key: 'newCompareBoardItem' }, { id: 'flow', key: 'newFlowBoardItem' }]
     const isImeComposing = e => Boolean(e?.isComposing || e?.nativeEvent?.isComposing || e?.keyCode === 229)
 
     function isAwaitingRevision(item) {
@@ -3864,13 +3904,14 @@ window.__ModuleLoader__.load({
           void store.operate({ action: 'set_memorial_kind', memorialId: memorial.id, kind })
             .catch(err => showToast(err?.message || String(err)))
         }
-        const createBlankBoard = () => {
+        const createBlankBoard = template => {
           if (!memorial.sessionId) return
-          void store.operate({ action: 'create_board', sessionId: memorial.sessionId })
+          const nodes = template ? boardTemplateNodes(template, t) : null
+          void store.operate({ action: 'create_board', sessionId: memorial.sessionId, ...(nodes ? { nodes } : {}) })
             .then(res => {
               const createdId = res?.result?.memorial?.id
               if (createdId) onSelectSessionMemorial?.(createdId)
-              showToast(t('boardCreatedToast'), 'success')
+              showToast(t(nodes ? 'templateBoardCreatedToast' : 'boardCreatedToast'), 'success')
             }, err => showToast(err?.message || String(err)))
         }
 
@@ -3889,6 +3930,7 @@ window.__ModuleLoader__.load({
             ...(memorial.sessionId ? [
               { id: isCreatingNew ? 'cancel-new' : 'new', label: isCreatingNew ? `${t('generating')} (${t('cancelGen')})` : t(isBoard ? 'newMemorialBtn' : 'generateBtn') },
               { id: 'new-board', label: t('newBoardItem') },
+              ...BOARD_TEMPLATES.map(tpl => ({ id: `new-board:${tpl.id}`, label: t(tpl.key) })),
             ] : []),
           ] }] : []),
           ...(compact && !isBoard && memorial.sessionId ? [{ id: 'update', label: isGenerating ? t('cancelGen') : t('updateBtn') }] : []),
@@ -3937,6 +3979,8 @@ window.__ModuleLoader__.load({
             store.openSession(memorial.sessionId, 'chat')
           } else if (id === 'new-board') {
             createBlankBoard()
+          } else if (id.startsWith('new-board:')) {
+            createBlankBoard(id.slice(10))
           } else if (id === 'copy') {
             void copyToClipboard(`# ${memorial.title}\n\n${docMarkdown}`).then(ok => showToast(ok ? t('copied') : t('copyFailed'), ok ? 'success' : undefined))
           } else if (id === 'upload') {
@@ -5738,7 +5782,17 @@ window.__ModuleLoader__.load({
         const [collecting, setCollecting] = React.useState(false)
         const [customOpen, setCustomOpen] = React.useState(false)
         const [openDocumentEditor, documentEditor] = useDocumentEditor(t)
+        const [templateMenuOpen, setTemplateMenuOpen] = React.useState(false)
         const [err, setErr] = React.useState('')
+        const createBoard = template => {
+          if (!sessionId) return
+          const nodes = template ? boardTemplateNodes(template, t) : null
+          void store.operate({ action: 'create_board', sessionId, ...(nodes ? { nodes } : {}) })
+            .then(res => {
+              const createdId = res?.result?.memorial?.id
+              if (createdId) store.selectSessionMemorial(sessionId, createdId)
+            }, error => setErr(error?.message || String(error)))
+        }
 
         React.useEffect(() => {
           if (sessionId) void store.refresh({ sessionId })
@@ -5818,12 +5872,24 @@ window.__ModuleLoader__.load({
                 }, collecting ? t('collecting') : t('collectBtn')),
                 h(Button, {
                   size: 'sm', variant: 'outline', disabled: collecting || !sessionId,
-                  onClick: () => void store.operate({ action: 'create_board', sessionId })
-                    .then(res => {
-                      const createdId = res?.result?.memorial?.id
-                      if (createdId) store.selectSessionMemorial(sessionId, createdId)
-                    }, error => setErr(error?.message || String(error))),
-                }, t('newBoardItem'))) : null),
+                  onClick: () => createBoard(),
+                }, t('newBoardItem')),
+                h(Menu, {
+                  open: templateMenuOpen,
+                  onClose: () => setTemplateMenuOpen(false),
+                  portal: true,
+                  dense: true,
+                  anchor: h(Button, {
+                    size: 'sm', variant: 'ghost', disabled: collecting || !sessionId,
+                    'aria-haspopup': 'menu', 'aria-expanded': templateMenuOpen,
+                    onClick: () => setTemplateMenuOpen(v => !v),
+                  }, t('boardTemplateBtn'), h(IconChevronDownOutlineRegular, { size: 12 })),
+                  items: BOARD_TEMPLATES.map(tpl => ({ id: tpl.id, label: t(tpl.key) })),
+                  onSelect: id => {
+                    setTemplateMenuOpen(false)
+                    createBoard(id)
+                  },
+                })) : null),
             (err || snap.newGeneratingInfo?.error)
               ? h('p', { className: 'mmp-err', role: 'alert' }, err || snap.newGeneratingInfo.error)
               : null,
