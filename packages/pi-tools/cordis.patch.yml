@@ -131,13 +131,21 @@
                 - plugin_manager
                 - plugin_market
                 - cordis_inspect
-              globalTools: [grok_search, openai_search, openai_image, grok_image, subagent_antigravity, subagent_cursor, subagent_acp_claude_code, timeline_tree, timeline_tasks, timeline_pull, timeline_read, timeline_reply, session_search, session_event_search, session_trace, session_event_trace, session_event_read, enter_worktree, exit_worktree, terminal_open, terminal_send, terminal_read, terminal_signal, terminal_close, terminal_list]
+              # Host built-in file/search/shell tools replaced by Pi; all other global & plugin tools are auto-discovered.
+              excludedGlobalTools:
+                - read
+                - read_image
+                - write
+                - edit
+                - apply_patch
+                - str_replace_editor
+                - grep
+                - glob
+                - bash
+                - pwsh
               # Mounted and listed in the picker, but off until the session selects them.
               optInTools:
                 - present
-                - document_render
-                - document_convert
-                - document_recalculate
                 - plugin_manager
                 - plugin_market
                 - cordis_inspect
@@ -165,6 +173,8 @@
                 - terminal_signal
                 - terminal_close
                 - terminal_list
+                - user_terminal_list
+                - user_terminal_read
           - id: pi-project-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:

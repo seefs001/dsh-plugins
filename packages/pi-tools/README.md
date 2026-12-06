@@ -43,9 +43,9 @@ dsh plugin --profile web add "link:$PWD/packages/pi-tools"
 - **计划与时间线**：独立 `planMode`（`exit_plan_mode`）；同时启用官方 `@deepseek-ai/dsh-timeline` 时透传 `timeline_*` 工具（默认关闭，按需勾选）。
 - **子代理、技能与工作流**：`subagent`、`list_subagent_models`、`send_message`、`list_agents`、`wait_agent`、`ask_user_question`、`skill`，以及默认关闭、按需勾选的 `workflow`（DSH PTC）和 ACP 子代理工具。
 - **后台任务、定时与目标**：`job_*`、`/goal`，以及默认关闭、按需勾选的 `create_goal` / `get_goal` / `update_goal`、`schedule_*`。
-- **联网、展示与扩展**：`web_fetch`、`web_search`，以及默认关闭、按需勾选的 `present`、`office_*`、`plugin_manager`、`plugin_market`、`cordis_inspect`。
-- **全局工具透传**：默认开启 `grok_search`、`openai_search`，以及启用对应官方可选包后的 `session_*`、`enter_worktree` / `exit_worktree`；按需勾选 `openai_image`、`grok_image`、`subagent_antigravity`、`subagent_cursor`、`subagent_acp_claude_code`、`timeline_*`、`terminal_*`。
-- **上下文裁剪与压缩**：内置 `tool-result-pruner` 与 `compaction-basic`（可通过 `DSH_PI_SUMMARY_PROVIDER` / `DSH_PI_SUMMARY_MODEL` 指定摘要模型）。
+- **联网、展示与扩展**：`web_fetch`、`web_search`、由 `office` Skill 按需激活的 `document_*`，以及默认关闭、按需勾选的 `present`、`plugin_manager`、`plugin_market`、`cordis_inspect`。
+- **全局与第三方插件工具自动发现**：除 `excludedGlobalTools` 屏蔽的宿主同类文件/搜索/终端工具（`read`、`read_image`、`write`、`edit`、`apply_patch`、`str_replace_editor`、`grep`、`glob`、`bash`、`pwsh`）外，自动发现并挂载注册在根 `ctx.tools` 上的全部官方可选工具和第三方插件工具（如 `board_read` / `board_write`、`memorial_*`、`canvas_*`、`list_providers` / `spawn_agent`、`grok_search` / `openai_search`、`session_*`、`enter_worktree` / `exit_worktree` 等）；`optInTools` 中的工具默认关闭、按需勾选（`openai_image`、`grok_image`、`subagent_antigravity`、`subagent_cursor`、`subagent_acp_claude_code`、`timeline_*`、`terminal_*`、`user_terminal_*` 等）。
+- **上下文压缩**：内置 `compaction-basic`（可通过 `DSH_PI_SUMMARY_PROVIDER` / `DSH_PI_SUMMARY_MODEL` 指定摘要模型）。
 
 ### 3. 会话工具选择器与 MCP
 
@@ -57,6 +57,6 @@ dsh plugin --profile web add "link:$PWD/packages/pi-tools"
 
 ## 配置项
 
-`cordis.patch.yml` 中 `dsh-pi-tools` 支持：`tools`、`codemode`、`toolSearch`、`scopedTools`、`globalTools`、`optInTools`、`mcpServers`、`mcpExposure`、`maxParallel`（默认 `10`）、`rgCommand`、`fdCommand`；前端展示与 `/pi-tools/options` 路由通过 `presentationOnly: true` 挂载。
+`cordis.patch.yml` 中 `dsh-pi-tools` 支持：`tools`、`codemode`、`toolSearch`、`scopedTools`、`excludedGlobalTools`、`globalTools`（向后兼容显式白名单）、`optInTools`、`mcpServers`、`mcpExposure`、`maxParallel`（默认 `10`）、`rgCommand`、`fdCommand`；前端展示与 `/pi-tools/options` 路由通过 `presentationOnly: true` 挂载。
 
 更多说明见[在线文档](https://seefs001.github.io/dsh-plugins/docs/plugins/pi-tools)。

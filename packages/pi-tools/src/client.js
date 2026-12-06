@@ -432,17 +432,29 @@ window.__ModuleLoader__.load({
     }
 
     const DSH_SECTIONS = [
-      ['agents', ['subagent', 'subagent_fork', 'list_subagent_models', 'send_message', 'list_agents', 'wait_agent', 'workflow']],
-      ['planning', ['timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply', 'create_goal', 'get_goal', 'update_goal', 'exit_plan_mode']],
+      ['agents', ['subagent', 'subagent_fork', 'list_subagent_models', 'send_message', 'list_agents', 'wait_agent', 'interrupt_agent', 'workflow', 'list_providers', 'spawn_agent', 'read_agent_result']],
+      ['planning', ['timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply', 'create_goal', 'get_goal', 'update_goal', 'exit_plan_mode', 'todo_write']],
       ['jobs', ['job_list', 'job_output', 'job_kill', 'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']],
       ['web', ['web_fetch', 'web_search', 'grok_search', 'openai_search', 'openai_image', 'grok_image']],
       ['files', ['present', 'document_render', 'document_convert', 'document_recalculate', 'office_render', 'office_convert', 'office_recalculate']],
       ['interaction', ['skill', 'ask_user_question']],
       ['plugins', ['plugin_manager', 'plugin_market', 'cordis_inspect']],
+      ['other', ['session_search', 'session_event_search', 'session_trace', 'session_event_trace', 'session_event_read', 'session_send_message', 'list_workspace', 'list_session', 'enter_worktree', 'exit_worktree', 'lsp', 'load_workspace_dependencies', 'ralph']],
     ]
     const DSH_SECTION_OF = new Map(DSH_SECTIONS.flatMap(([id, names]) => names.map(name => [name, id])))
-    const DSH_PREFIXES = [['job_', 'jobs'], ['schedule_', 'jobs'], ['document_', 'files'], ['office_', 'files'], ['subagent', 'agents'], ['timeline_', 'planning']]
-    const DSH_ORDER = [...DSH_SECTIONS.map(([id]) => id), 'other']
+    const DSH_PREFIXES = [
+      ['job_', 'jobs'],
+      ['schedule_', 'jobs'],
+      ['document_', 'files'],
+      ['office_', 'files'],
+      ['subagent', 'agents'],
+      ['timeline_', 'planning'],
+      ['team_task_', 'planning'],
+      ['terminal_', 'other'],
+      ['user_terminal_', 'other'],
+      ['im_', 'other'],
+    ]
+    const DSH_ORDER = DSH_SECTIONS.map(([id]) => id)
     const LARGE_CATALOG = 16
 
     function sectionOf(tool) {
@@ -454,7 +466,7 @@ window.__ModuleLoader__.load({
           : { id: 'mcp:resources', family: 'familyMcp', key: 'sectionMcpResources', rank: 200, sort: '' }
       }
       const known = DSH_SECTION_OF.get(tool.name)
-        ?? DSH_PREFIXES.find(([prefix]) => tool.name.startsWith(prefix))?.[1] ?? 'other'
+        ?? DSH_PREFIXES.find(([prefix]) => tool.name.startsWith(prefix))?.[1] ?? 'plugins'
       return { id: `dsh:${known}`, family: 'familyDsh', key: `section${known[0].toUpperCase()}${known.slice(1)}`,
         rank: 10 + DSH_ORDER.indexOf(known), sort: '' }
     }

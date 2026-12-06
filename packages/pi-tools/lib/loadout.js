@@ -1,6 +1,6 @@
 import { emptyState } from './state.js'
 import { prepareArguments, toToolExposure } from './pi.js'
-import { scopeOf, scopeChainOf } from './harness.js'
+import { DEFAULT_EXCLUDED_GLOBAL_TOOLS, scopeOf, scopeChainOf } from './harness.js'
 import { appendSelection, isSelectionEvent, liveLoadouts } from './selection.js'
 import { savedDefaultsOf } from './defaults.js'
 import { INTERNAL_PREFIX } from './reconcile.js'
@@ -28,16 +28,19 @@ export class PiLoadout {
     this.ctx = ctx
     this.config = config
     this.scope = scopeOf(ctx)
-    this.scopedNames = new Set(config.scopedTools)
-    this.globalNames = new Set(config.globalTools)
-    this.optInNames = new Set(config.optInTools)
-    for (const name of this.optInNames) {
-      if (!this.scopedNames.has(name) && !this.globalNames.has(name)) throw new Error(`Pi opt-in tools must also be listed in scopedTools or globalTools: ${name}`)
-    }
+    this.scopedNames = new Set(config.scopedTools ?? [])
+    this.globalNames = new Set(config.globalTools ?? [])
+    this.excludedGlobalNames = new Set(config.excludedGlobalTools ?? DEFAULT_EXCLUDED_GLOBAL_TOOLS)
+    this.optInNames = new Set(config.optInTools ?? [])
     if ((this.scopedNames.size || this.globalNames.size) && this.scope === undefined) throw new Error('Pi scoped tools require a preset scope')
     for (const name of [...this.scopedNames, ...this.globalNames]) {
       if (PI_NAMES.has(name) || name.startsWith(INTERNAL_PREFIX) || this.isMcp(name)) {
         throw new Error(`Pi native tool lists must name native DSH tools, not Pi or MCP tools: ${name}`)
+      }
+    }
+    for (const name of this.optInNames) {
+      if (name.startsWith(INTERNAL_PREFIX)) {
+        throw new Error(`Pi opt-in tools must not name internal tools: ${name}`)
       }
     }
     this.sources = new Set()
@@ -138,8 +141,7 @@ export class PiLoadout {
   }
 
   agentScoped(name) {
-    return !this.ownNames.has(name) && !this.scopedNames.has(name) && !this.globalNames.has(name)
-      && !name.startsWith(INTERNAL_PREFIX) && !RESOURCE_TOOLS.has(name) && this.isMcp(name) && this.acceptsMcp(name)
+    return !this.ownNames.has(name) && !RESOURCE_TOOLS.has(name) && this.isAllowedTool(name)
   }
 
   enabled(name, agent) {
@@ -147,7 +149,7 @@ export class PiLoadout {
     const selected = state?.tools ?? null
     if (selected !== null) {
       if (selected.includes(name)) return true
-      return this.agentScoped(name) && !this.knownCatalogNames(agent).has(name)
+      return this.agentScoped(name) && !this.knownCatalogNames().has(name) && this.defaultEnabled(name, state?.agentPreset)
     }
     return this.defaultEnabled(name, state?.agentPreset)
   }
@@ -198,8 +200,7 @@ export class PiLoadout {
 
   configuredDefault(name) {
     if (this.optInNames.has(name)) return false
-    return this.ownNames.has(name) || this.scopedNames.has(name) || this.globalNames.has(name)
-      || (this.isMcp(name) && this.acceptsMcp(name))
+    return this.isAllowedTool(name)
   }
 
   sourceDefinitions(scope) {
@@ -233,9 +234,11 @@ export class PiLoadout {
   }
 
   isAllowedTool(name) {
-    if (name.startsWith(INTERNAL_PREFIX)) return false
+    if (name === RESERVED_ROOT_NAME || name.startsWith(INTERNAL_PREFIX)) return false
     if (this.ownNames.has(name) || this.scopedNames.has(name) || this.globalNames.has(name)) return true
-    return this.isMcp(name) && this.acceptsMcp(name)
+    if (this.isMcp(name)) return this.acceptsMcp(name)
+    if (this.excludedGlobalNames.has(name)) return false
+    return this.scope !== undefined
   }
 
   rawDefinitions(scope) {
@@ -263,22 +266,20 @@ export class PiLoadout {
   knownCatalogTools(scope) {
     const byName = new Map()
     for (const tool of this.sourceDefinitions(undefined)) {
-      if (!this.ownNames.has(tool.name) && (this.globalNames.has(tool.name) || (this.isMcp(tool.name) && this.acceptsMcp(tool.name)))) {
+      if (!this.ownNames.has(tool.name) && this.isAllowedTool(tool.name)) {
         byName.set(tool.name, tool)
       }
     }
     if (this.scope !== undefined) {
       for (const tool of this.sourceDefinitions(this.scope)) {
-        if (!this.ownNames.has(tool.name) && (this.scopedNames.has(tool.name) || this.globalNames.has(tool.name)
-          || (this.isMcp(tool.name) && this.acceptsMcp(tool.name)))) {
+        if (!this.ownNames.has(tool.name) && this.isAllowedTool(tool.name)) {
           byName.set(tool.name, tool)
         }
       }
     }
     if (scope !== undefined && scope !== this.scope) {
       for (const tool of this.sourceDefinitions(scope)) {
-        if (!this.ownNames.has(tool.name) && (this.scopedNames.has(tool.name) || this.globalNames.has(tool.name)
-          || (this.isMcp(tool.name) && this.acceptsMcp(tool.name)))) {
+        if (!this.ownNames.has(tool.name) && this.isAllowedTool(tool.name)) {
           byName.set(tool.name, tool)
         }
       }
@@ -357,9 +358,10 @@ export class PiLoadout {
   }
 
   accepts(name) {
-    if (PI_NAMES.has(name) || name.startsWith(INTERNAL_PREFIX)) return false
-    if (!this.isMcp(name)) return this.scopedNames.has(name) || this.globalNames.has(name)
-    return this.acceptsMcp(name)
+    if (PI_NAMES.has(name) || name === RESERVED_ROOT_NAME || name.startsWith(INTERNAL_PREFIX)) return false
+    if (this.isMcp(name)) return this.acceptsMcp(name)
+    if (this.scopedNames.has(name) || this.globalNames.has(name)) return true
+    return this.scope !== undefined && !this.excludedGlobalNames.has(name)
   }
 
   sync() {
@@ -388,9 +390,15 @@ export class PiLoadout {
     }
     if (this.scope !== undefined) {
       const globals = this.sourceDefinitions(undefined)
-      const deny = globals
-        .filter(tool => tool.name !== RESERVED_ROOT_NAME && !this.isAllowedTool(tool.name))
-        .map(tool => tool.name).toSorted()
+      const denySet = new Set(
+        globals
+          .filter(tool => tool.name !== RESERVED_ROOT_NAME && !this.isAllowedTool(tool.name))
+          .map(tool => tool.name),
+      )
+      for (const name of this.excludedGlobalNames) {
+        if (name !== RESERVED_ROOT_NAME && !this.isAllowedTool(name)) denySet.add(name)
+      }
+      const deny = [...denySet].toSorted()
       const key = JSON.stringify(deny)
       if (key !== this.maskKey) {
         let next
@@ -431,6 +439,7 @@ export class PiLoadout {
     const candidates = new Set([
       ...this.scopedNames,
       ...this.globalNames,
+      ...this.optInNames,
       ...this.knownCatalogTools(agent).map(tool => tool.name),
     ])
     const deny = [...candidates]

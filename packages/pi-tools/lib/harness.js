@@ -23,6 +23,19 @@ export const { ToolNotFoundError } = tools
 export const Schema = schema.default
 export { z, scopeOf, scopeChainOf, scopeTarget, appendPluginRecord, pluginRecordOf }
 
+export const DEFAULT_EXCLUDED_GLOBAL_TOOLS = [
+  'read',
+  'read_image',
+  'write',
+  'edit',
+  'apply_patch',
+  'str_replace_editor',
+  'grep',
+  'glob',
+  'bash',
+  'pwsh',
+]
+
 export const Config = Schema.object({
   presentationOnly: Schema.boolean().default(false).description('Mount only the Web presentation companion; do not register tools, prompts, or state.'),
   tools: Schema.array(Schema.union(['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls']))
@@ -32,9 +45,11 @@ export const Config = Schema.object({
   scopedTools: Schema.array(Schema.string().min(1)).default([])
     .description('Native DSH tool names mounted in this preset, enabled by default unless the session has an explicit selection.'),
   globalTools: Schema.array(Schema.string().min(1)).default([])
-    .description('Native global tools enabled by default, retaining their original registration and activation conditions.'),
+    .description('Global tool names explicitly admitted even when listed in excludedGlobalTools; other non-excluded global tools are auto-discovered.'),
+  excludedGlobalTools: Schema.array(Schema.string().min(1)).default([...DEFAULT_EXCLUDED_GLOBAL_TOOLS])
+    .description('Global tool names excluded from this preset, such as host file or shell tools replaced by Pi.'),
   optInTools: Schema.array(Schema.string().min(1)).default([])
-    .description('Names from scopedTools or globalTools that stay in the picker but are off until the session selects them.'),
+    .description('Allowed tool names that stay in the picker but are off until the session selects them.'),
   mcpServers: Schema.array(Schema.string()).default([]),
   mcpExposure: Schema.union(['direct', 'codemode', 'deferred', 'hidden']).default('codemode'),
   maxParallel: Schema.natural().min(1).default(10),
@@ -48,6 +63,9 @@ export function normalizeConfig(raw = {}) {
   if (new Set(config.scopedTools).size !== config.scopedTools.length) throw new Error('Pi scoped tool names must be unique')
   const nativeNames = [...config.scopedTools, ...config.globalTools]
   if (new Set(nativeNames).size !== nativeNames.length) throw new Error('Pi native tool names must be unique across scopedTools and globalTools')
+  if (new Set(config.excludedGlobalTools).size !== config.excludedGlobalTools.length) {
+    throw new Error('Pi excluded global tool names must be unique')
+  }
   for (const server of config.mcpServers) {
     if (server !== '*' && !/^[A-Za-z0-9_-]{1,32}$/.test(server)) throw new Error(`Invalid MCP server name: ${server}`)
   }
