@@ -261,7 +261,10 @@ window.__ModuleLoader__.load({
       labelScope: 'Scope',
       labelColor: 'Color',
       addLabelSubmit: 'Create label',
+      deleteLabel: 'Delete label',
+      deleteLabelAria: 'Delete label “{name}”',
       deleteLabelConfirm: 'Delete label “{name}”?',
+      deleteLabelUsedConfirm: 'Label “{name}” is used by {n} other task(s). Delete it?',
       noLabelsYet: 'No labels yet. Create one below.',
       autoMoveToReviewLabel: 'Auto-move In Progress task to Review on turn end',
       autoMoveToReviewHint: 'When a linked chat finishes a turn without errors, moves open tasks in the first In Progress stage to Review.',
@@ -518,7 +521,10 @@ window.__ModuleLoader__.load({
       labelScope: '作用域',
       labelColor: '颜色',
       addLabelSubmit: '创建标签',
+      deleteLabel: '删除标签',
+      deleteLabelAria: '删除标签“{name}”',
       deleteLabelConfirm: '删除标签“{name}”？',
+      deleteLabelUsedConfirm: '标签“{name}”还用于其他 {n} 个任务，确认删除？',
       noLabelsYet: '暂无标签，可在下方创建。',
       autoMoveToReviewLabel: 'Agent 回合结束时自动移入 Review',
       autoMoveToReviewHint: '关联对话正常结束且无错误时，自动将处于首个进行中（In Progress）阶段的开放任务移入 Review。',
@@ -2644,6 +2650,7 @@ window.__ModuleLoader__.load({
         const [cascadeDelete, setCascadeDelete] = React.useState(false)
         const [pendingProjectId, setPendingProjectId] = React.useState(null)
         const [newLabelText, setNewLabelText] = React.useState('')
+        const [confirmDelLabelId, setConfirmDelLabelId] = React.useState(null)
         const [newSubtaskText, setNewSubtaskText] = React.useState('')
         const [noteText, setNoteText] = React.useState('')
         const [editNoteId, setEditNoteId] = React.useState(null)
@@ -2676,6 +2683,7 @@ window.__ModuleLoader__.load({
             setCascadeDelete(false)
             setPendingProjectId(null)
             setNewLabelText('')
+            setConfirmDelLabelId(null)
             setNewSubtaskText('')
             setNoteText('')
             setEditNoteId(null)
@@ -2781,6 +2789,37 @@ window.__ModuleLoader__.load({
           })
           if (ok) setNewLabelText('')
         }
+
+        const countOtherTasksWithLabel = labelId => {
+          let count = 0
+          for (const tk of state.tasks) {
+            if (tk.id !== task.id && tk.labelIds.includes(labelId)) count += 1
+          }
+          return count
+        }
+
+        const deleteLabelNow = async labelId => {
+          if (busy) return
+          const ok = await mutate({ action: 'delete_label', labelId }, t('labelDeleted'))
+          if (ok) setConfirmDelLabelId(prev => (prev === labelId ? null : prev))
+        }
+
+        const requestDeleteLabel = async lbl => {
+          if (busy) return
+          if (confirmDelLabelId === lbl.id) {
+            setConfirmDelLabelId(null)
+            return
+          }
+          if (countOtherTasksWithLabel(lbl.id) > 0) {
+            setConfirmDelLabelId(lbl.id)
+            return
+          }
+          setConfirmDelLabelId(null)
+          await deleteLabelNow(lbl.id)
+        }
+
+        const confirmDelLabel = confirmDelLabelId ? availLabels.find(l => l.id === confirmDelLabelId) ?? null : null
+        const confirmDelLabelOtherCount = confirmDelLabel ? countOtherTasksWithLabel(confirmDelLabel.id) : 0
 
         const addSubtask = async () => {
           const text = newSubtaskText.trim()
@@ -2962,15 +3001,43 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'tbp-prop-label' }, t('propLabels')),
                 h('div', { className: 'tbp-labels-editor' },
                   availLabels.length > 0 ? h('div', { className: 'tbp-labels-grid' },
-                    availLabels.map(lbl => h('button', {
-                      key: lbl.id,
-                      type: 'button',
-                      className: 'tbp-label-toggle',
-                      style: { '--lbl-c': lbl.color },
-                      disabled: busy,
-                      'aria-pressed': task.labelIds.includes(lbl.id),
-                      onClick: () => void toggleLabel(lbl.id),
-                    }, h('span', { className: 'tbp-label-dot' }), lbl.name))) : null,
+                    availLabels.map(lbl => {
+                      const selected = task.labelIds.includes(lbl.id)
+                      const confirming = confirmDelLabel?.id === lbl.id
+                      return h('span', {
+                        key: lbl.id,
+                        className: 'tbp-label-chip',
+                        style: { '--lbl-c': lbl.color },
+                        'data-selected': selected ? 'true' : undefined,
+                        'data-confirming': confirming ? 'true' : undefined,
+                      },
+                        h('button', {
+                          type: 'button',
+                          className: 'tbp-label-chip-btn',
+                          disabled: busy,
+                          'aria-pressed': selected,
+                          onClick: () => void toggleLabel(lbl.id),
+                        },
+                          h('span', { className: 'tbp-label-dot' }),
+                          h('span', { className: 'tbp-label-chip-name' }, lbl.name)),
+                        wrapTip(t('deleteLabel'), h('button', {
+                          type: 'button',
+                          className: 'tbp-label-chip-del',
+                          disabled: busy,
+                          'aria-label': tf('deleteLabelAria', { name: lbl.name }),
+                          onClick: () => void requestDeleteLabel(lbl),
+                        }, h(IconCloseOutlineRegular, { size: 10 })), 'top'))
+                    })) : null,
+                  confirmDelLabel ? h('div', { className: 'tbp-confirm-bar' },
+                    h('span', null, confirmDelLabelOtherCount > 0
+                      ? tf('deleteLabelUsedConfirm', { name: confirmDelLabel.name, n: confirmDelLabelOtherCount })
+                      : tf('deleteLabelConfirm', { name: confirmDelLabel.name })),
+                    h('div', { style: { display: 'flex', gap: 6 } },
+                      h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelLabelId(null) }, t('cancel')),
+                      h(Button, {
+                        size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy,
+                        onClick: () => void deleteLabelNow(confirmDelLabel.id),
+                      }, t('delete')))) : null,
                   h('div', { className: 'tbp-inline-add' },
                     h(Input, {
                       className: 'tbp-input',
@@ -5161,7 +5228,7 @@ window.__ModuleLoader__.load({
 .tbp-modal.tbp-modal-xl{width:min(600px,100%)}
 .tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{box-sizing:border-box}
-.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-label-chip-btn:focus-visible,.tbp-label-chip-del:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .tbp-input.tbp-input{display:flex;width:100%;min-width:0}
@@ -5353,6 +5420,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-labels-grid{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .tbp-label-toggle{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:999px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-label-toggle[aria-pressed=true]{border-color:color-mix(in srgb,var(--lbl-c) 55%,transparent);background:color-mix(in srgb,var(--lbl-c) 16%,transparent);color:var(--tbp-t1);font-weight:500}
+.tbp-label-chip{display:inline-flex;align-items:center;height:24px;max-width:100%;border:.5px solid var(--tbp-b2);border-radius:999px;background:transparent;color:var(--tbp-t2);transition:background-color .12s,border-color .12s,color .12s}
+.tbp-label-chip[data-selected=true]{border-color:color-mix(in srgb,var(--lbl-c) 55%,transparent);background:color-mix(in srgb,var(--lbl-c) 16%,transparent);color:var(--tbp-t1);font-weight:500}
+.tbp-label-chip[data-confirming=true]{border-color:color-mix(in srgb,var(--tbp-er) 45%,transparent)}
+.tbp-label-chip-btn{display:inline-flex;align-items:center;gap:5px;height:100%;min-width:0;padding:0 4px 0 8px;border:0;border-radius:999px 0 0 999px;background:transparent;color:inherit;font:inherit;font-size:11.5px;cursor:pointer}
+.tbp-label-chip-name{min-width:0;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-label-chip-del{display:inline-flex;align-items:center;justify-content:center;flex:none;width:18px;height:18px;margin-right:3px;padding:0;border:0;border-radius:999px;background:transparent;color:var(--tbp-t3);cursor:pointer;transition:background-color .12s,color .12s}
+.tbp-label-chip[data-confirming=true] .tbp-label-chip-del{background:var(--tbp-er-bg);color:var(--tbp-er)}
+.tbp-label-chip-btn:disabled,.tbp-label-chip-del:disabled{opacity:.45;cursor:default}
 .tbp-section{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:.5px solid var(--tbp-b1)}
 .tbp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .tbp-sec-title{margin:0;font-size:12px;font-weight:600;color:var(--tbp-t2);display:inline-flex;align-items:center;gap:6px}
@@ -5405,9 +5480,9 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--tbp-t3)}
 .tbp-empty-state p{margin:0}
 .tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,black);--dsw-alias-label-primary-foreground:#fff;color:#fff}
-@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover{background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv)}.tbp-card:hover,.tbp-focus-item:hover{border-color:var(--tbp-b3)}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat{opacity:1}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover{border-color:var(--tbp-b1)}}
+@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover{background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv)}.tbp-card:hover,.tbp-focus-item:hover{border-color:var(--tbp-b3)}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat{opacity:1}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover{border-color:var(--tbp-b1)}.tbp-label-chip:not([data-selected=true]):hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-label-chip-del:hover:not(:disabled){background:var(--tbp-er-bg);color:var(--tbp-er)}}
 @media (max-width:768px){.tbp-focus-rail{width:100%;flex:1 1 auto;border-right:0}.tbp-focus.is-mobile-work .tbp-focus-rail{display:none}.tbp-focus.is-mobile-queue .tbp-focus-work{display:none}.tbp-focus-back{display:inline-flex}.tbp-focus-bar{flex-wrap:wrap;gap:6px}}
-@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input{min-height:36px;font-size:16px}}
+@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input{min-height:36px;font-size:16px}.tbp-label-chip{height:30px}.tbp-label-chip-btn{padding:0 5px 0 10px;font-size:12.5px}.tbp-label-chip-del{width:24px;height:24px;margin-right:3px}}
 @media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:600px){.tbp-top{padding:8px 10px}.tbp-search-wrap{max-width:none;flex:1 1 100%}.tbp-controls{margin-left:0;width:100%}.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:fixed;inset:0;width:100%;border-left:0;z-index:65}.tbp-drawer-head{padding-top:calc(10px + var(--dsh-frame-top-clearance,0px))}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
 @container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-kbd{display:none}}
