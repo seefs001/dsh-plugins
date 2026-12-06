@@ -1266,8 +1266,20 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
       throw new OpError('Document changed since this edit', 'document_conflict', 409, { currentVersion: target.currentVersion })
     }
     const body = readDocumentBody(rawOp.body)
+    const nextTitle = rawOp.title !== undefined ? clampText(rawOp.title, MAX_TITLE_CHARS) : target.title
+    if (rawOp.title !== undefined && !nextTitle) throw new OpError('Title cannot be empty')
     const latest = latestRevisionOf(target)
-    if (body === latest.body) return { state, result: { memorial: target } }
+    const bodyChanged = body !== latest.body
+    const titleChanged = nextTitle !== target.title
+    if (!bodyChanged && !titleChanged) return { state, result: { memorial: target } }
+    if (!bodyChanged && titleChanged) {
+      const updated = {
+        ...target,
+        title: nextTitle,
+        updatedAt: now,
+      }
+      return { state: replaceMemorial(updated), result: { memorial: updated } }
+    }
     const version = target.currentVersion + 1
     const revision = normalizeRevision({
       ...latest,
@@ -1282,6 +1294,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     }, version)
     const updated = {
       ...target,
+      title: nextTitle,
       currentVersion: version,
       revisions: [...target.revisions, revision].slice(-MAX_REVISIONS),
       updatedAt: now,

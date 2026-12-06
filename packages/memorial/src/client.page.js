@@ -64,6 +64,27 @@ window.__ModuleLoader__.load({
       writeDocument: 'Write a document',
       editDocument: 'Edit text',
       editingDocument: 'Edit {title} · v{v}',
+      editorLoading: 'Loading editor…',
+      savedDocToast: 'Document saved',
+      shareExport: 'Share & Export',
+      shareExportShort: 'Export',
+      exportIncludeAnn: 'Include annotations',
+      exportIncludeDec: 'Include decisions',
+      exportCopyMd: 'Copy Markdown',
+      exportCopyMdDesc: 'Copy standalone Markdown text',
+      exportDownloadMd: 'Export Markdown (.md)',
+      exportDownloadMdDesc: 'Download clean Markdown file',
+      exportDownloadHtml: 'Export Standalone HTML',
+      exportDownloadHtmlDesc: 'Single offline file with theme switch',
+      exportPdf: 'Export PDF / Print',
+      exportPdfDesc: 'Print-formatted pages via browser print',
+      exportPng: 'Export Long PNG',
+      exportPngDesc: 'High-DPI image of the full memorial',
+      exportingStatus: 'Exporting…',
+      exportedMdToast: 'Exported Markdown (.md)',
+      exportedHtmlToast: 'Exported standalone HTML',
+      exportedPngToast: 'Exported PNG image',
+      exportFailedToast: 'Export failed: {msg}',
       markdownBody: 'Markdown text',
       editorWrite: 'Edit',
       editorPreview: 'Preview',
@@ -371,6 +392,27 @@ window.__ModuleLoader__.load({
       writeDocument: '手写新文档',
       editDocument: '编辑正文',
       editingDocument: '编辑《{title}》· v{v}',
+      editorLoading: '正在加载编辑器…',
+      savedDocToast: '文档已保存',
+      shareExport: '分享与导出',
+      shareExportShort: '导出',
+      exportIncludeAnn: '包含批注（朱批）',
+      exportIncludeDec: '包含待拍板决策',
+      exportCopyMd: '复制 Markdown',
+      exportCopyMdDesc: '复制独立 Markdown 文本',
+      exportDownloadMd: '导出 Markdown (.md)',
+      exportDownloadMdDesc: '下载完整 Markdown 文件',
+      exportDownloadHtml: '导出独立 HTML',
+      exportDownloadHtmlDesc: '离线单文件，自带明暗切换',
+      exportPdf: '导出 PDF / 打印',
+      exportPdfDesc: '调用打印排版生成 PDF',
+      exportPng: '导出长图 PNG',
+      exportPngDesc: '高清长图（适配当前主题）',
+      exportingStatus: '导出中…',
+      exportedMdToast: '已导出 Markdown (.md)',
+      exportedHtmlToast: '已导出独立 HTML',
+      exportedPngToast: '已导出高清 PNG',
+      exportFailedToast: '导出失败：{msg}',
       markdownBody: 'Markdown 正文',
       editorWrite: '编辑',
       editorPreview: '预览',
@@ -977,7 +1019,37 @@ window.__ModuleLoader__.load({
       return ids
     }
 
+    function findNextUnreadMemorial(list, memorialId) {
+      if (!Array.isArray(list) || list.length === 0) return null
+      const isUnread = m => Boolean(m && m.id !== memorialId && m.reviewStatus !== 'done')
+      const idx = list.findIndex(m => m?.id === memorialId)
+      if (idx >= 0) {
+        for (let i = idx + 1; i < list.length; i += 1) {
+          if (isUnread(list[i])) return list[i]
+        }
+        for (let i = idx - 1; i >= 0; i -= 1) {
+          if (isUnread(list[i])) return list[i]
+        }
+        return null
+      }
+      return list.find(isUnread) ?? null
+    }
+
     function memorialMarkdownText(memorial) {
+      if (memorial?.kind === 'board') {
+        const nodes = Array.isArray(memorial?.board?.nodes) ? memorial.board.nodes : []
+        const parts = [`# ${memorial?.title || 'Board'}`]
+        for (const n of nodes) {
+          if (n.type === 'markdown' && (n.title || n.text)) {
+            parts.push([n.title ? `## ${n.title}` : '', n.text || ''].filter(Boolean).join('\n\n'))
+          } else if (n.type === 'sticky' && n.text) {
+            parts.push(String(n.text).split('\n').map(l => `> ${l}`).join('\n'))
+          } else if (n.type === 'text' && n.text) {
+            parts.push(String(n.text))
+          }
+        }
+        return parts.filter(Boolean).join('\n\n')
+      }
       const rev = memorial?.revisions?.[memorial.revisions.length - 1]
       const body = stripLeadingH1(rev?.body || rev?.summary?.conclusion || '', memorial?.title || '')
       return `# ${memorial?.title || 'Memorial'}\n\n${body}`
@@ -1988,6 +2060,10 @@ window.__ModuleLoader__.load({
       if (kind === 'image') return h('svg', common, h('rect', { x: 2.2, y: 2.8, width: 11.6, height: 10.4, rx: 1.8 }), h('circle', { cx: 5.8, cy: 6.2, r: 1.1 }), h('path', { d: 'M2.6 11.4l3.2-3.1 2.4 2.2 2-1.8 3.2 2.7' }))
       if (kind === 'upload') return h('svg', common, h('path', { d: 'M8 10.5V3M5 5.8L8 2.8l3 3M2.8 11.2v1.3a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.3' }))
       if (kind === 'copy') return h('svg', common, h('rect', { x: 5.4, y: 5.4, width: 8, height: 8, rx: 1.5 }), h('path', { d: 'M3.6 10.6H3.2a1.2 1.2 0 0 1-1.2-1.2V3.2A1.2 1.2 0 0 1 3.2 2h6.2a1.2 1.2 0 0 1 1.2 1.2v.4' }))
+      if (kind === 'share') return h('svg', common, h('path', { d: 'M8 10V2.6M5.2 5.2L8 2.4l2.8 2.8M3 9.8v2.4A1.3 1.3 0 0 0 4.3 13.5h7.4A1.3 1.3 0 0 0 13 12.2V9.8' }))
+      if (kind === 'download') return h('svg', common, h('path', { d: 'M8 2.6v7.6M5.2 7.6L8 10.4l2.8-2.8M3 12.8h10' }))
+      if (kind === 'html') return h('svg', common, h('path', { d: 'M5.5 4.8L2.5 8l3 3.2M10.5 4.8L13.5 8l-3 3.2M8.8 3.6l-1.6 8.8' }))
+      if (kind === 'printer') return h('svg', common, h('path', { d: 'M4.5 6V2.8h7V6M4.5 11.2H3.2A1.2 1.2 0 0 1 2 10V7.2A1.2 1.2 0 0 1 3.2 6h9.6A1.2 1.2 0 0 1 14 7.2V10a1.2 1.2 0 0 1-1.2 1.2h-1.3' }), h('rect', { x: 4.5, y: 9.2, width: 7, height: 4.2, rx: 0.8 }))
       if (kind === 'group') return h('svg', common, h('rect', { x: 2.2, y: 2.5, width: 11.6, height: 4.5, rx: 1.2 }), h('rect', { x: 2.2, y: 9, width: 11.6, height: 4.5, rx: 1.2 }), h('path', { d: 'M5 4.75h6M5 11.25h4' }))
       return h(IconPinOutlineRegular, { size })
     }
@@ -2034,6 +2110,41 @@ window.__ModuleLoader__.load({
           boardPromise = require.async('./client.board.js').then(initBoard, err => { boardPromise = null; throw err })
         }
         return boardPromise
+      }
+
+      let editorViews = null
+      let editorPromise = null
+      const initEditor = mod => {
+        if (!editorViews) {
+          const factory = mod?.createEditorViews ?? mod?.default?.createEditorViews
+          if (typeof factory === 'function') editorViews = factory({ ctx, copyToClipboard, resolveMemorialAssetUrl })
+        }
+        return editorViews
+      }
+      const loadEditor = () => {
+        if (editorViews) return Promise.resolve(editorViews)
+        if (!editorPromise) {
+          editorPromise = require.async('./client.editor.js').then(initEditor, err => { editorPromise = null; throw err })
+        }
+        return editorPromise
+      }
+
+      let exportTools = null
+      let exportPromise = null
+      const initExporter = mod => {
+        if (!exportTools) {
+          const factory = mod?.createExportTools ?? mod?.default?.createExportTools
+          if (typeof factory === 'function') exportTools = factory()
+          else if (mod && typeof mod.buildExportHtml === 'function') exportTools = mod
+        }
+        return exportTools
+      }
+      const loadExporter = () => {
+        if (exportTools) return Promise.resolve(exportTools)
+        if (!exportPromise) {
+          exportPromise = require.async('./client.export.js').then(initExporter, err => { exportPromise = null; throw err })
+        }
+        return exportPromise
       }
 
       function BoardHost({ memorial, onToast, t }) {
@@ -2465,40 +2576,42 @@ window.__ModuleLoader__.load({
             selected.length > 0 ? h('p', { className: 'mmp-err', role: 'alert' }, tf(t, 'deleteFilesWarn', { n: selected.length })) : null) : null))
       }
 
-      function DocumentEditor({ target, onClose, onSaved, t }) {
-        const [body, setBody] = React.useState(target.body ?? '')
-        const [view, setView] = React.useState('edit')
-        const tabId = React.useId()
+      function InlineEditorHost({ target, paperMaxWidth, onClose, onSaved, onDirtyChange, t }) {
+        const [, setReady] = React.useState(0)
+        const [loadErr, setLoadErr] = React.useState('')
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
-        const [copyStatus, setCopyStatus] = React.useState('')
-        const [confirmDiscard, setConfirmDiscard] = React.useState(false)
         const pending = React.useRef(false)
-        const dirty = body !== (target.body ?? '')
-        const conflict = error?.code === 'document_conflict'
-        const canSave = dirty && !busy && !conflict && Boolean(body.trim())
+        const synced = !editorViews && typeof require.syncChunk === 'function' ? initEditor(require.syncChunk('./client.editor.js')) : editorViews
 
         React.useEffect(() => {
-          if (!dirty) return undefined
-          const warn = event => { event.preventDefault(); event.returnValue = '' }
-          window.addEventListener('beforeunload', warn)
-          return () => window.removeEventListener('beforeunload', warn)
-        }, [dirty])
+          if (synced) return undefined
+          let alive = true
+          loadEditor().then(() => { if (alive) setReady(n => n + 1) }, e => { if (alive) setLoadErr(e?.message || String(e)) })
+          return () => { alive = false }
+        }, [synced])
 
-        const close = () => {
-          if (pending.current) return
-          if (dirty) setConfirmDiscard(true)
-          else onClose()
-        }
-        const save = async () => {
-          if (pending.current || !canSave) return
+        const handleSave = async ({ title, body }) => {
+          if (pending.current || !body?.trim()) return
           pending.current = true
           setBusy(true)
           setError(null)
           try {
+            const cleanTitle = String(title ?? '').trim()
             const op = target.memorialId
-              ? { action: 'edit_document', memorialId: target.memorialId, expectedVersion: target.expectedVersion, body }
-              : { action: 'create_document', sessionId: target.sessionId, body }
+              ? {
+                  action: 'edit_document',
+                  memorialId: target.memorialId,
+                  expectedVersion: target.expectedVersion,
+                  body,
+                  ...(cleanTitle ? { title: cleanTitle } : {}),
+                }
+              : {
+                  action: 'create_document',
+                  sessionId: target.sessionId,
+                  body,
+                  ...(cleanTitle ? { title: cleanTitle } : {}),
+                }
             const { result } = await store.operate(op)
             onSaved(result.memorial)
           } catch (err) {
@@ -2510,68 +2623,115 @@ window.__ModuleLoader__.load({
           }
         }
 
-        return h(React.Fragment, null,
-          h(Modal, {
-            open: true,
-            title: target.memorialId ? tf(t, 'editingDocument', { title: target.title, v: target.expectedVersion }) : t('writeDocument'),
-            closeLabel: t('close'), onClose: close,
-            className: 'mmp-modal mmp-document-editor', contentClassName: 'mmp-modal-body',
-            onKeyDownCapture: e => {
-              if (isImeComposing(e) || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 's') return
-              e.preventDefault()
-              e.stopPropagation()
-              if (!e.repeat && !confirmDiscard) void save()
-            },
-            footer: h(React.Fragment, null,
-              h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: close }, t('cancel')),
-              h(Button, { size: 'sm', variant: 'primary', disabled: !canSave, onClick: () => void save() },
-                t(busy ? 'settingsSaving' : target.memorialId ? 'saveVersion' : 'save'))),
-          },
-          h(SegmentedTabs, {
-            className: 'mmp-editor-tabs', size: 'sm', label: t('markdownBody'), value: view, onChange: setView,
-            items: [
-              { value: 'edit', label: t('editorWrite'), id: `${tabId}-edit`, panelId: `${tabId}-source` },
-              { value: 'preview', label: t('editorPreview'), id: `${tabId}-preview`, panelId: `${tabId}-rendered` },
-            ],
-          }),
-          h('div', { id: `${tabId}-source`, role: 'tabpanel', 'aria-labelledby': `${tabId}-edit`, hidden: view !== 'edit' },
-            h('textarea', {
-              className: 'mmp-textarea mmp-document-source', 'aria-label': t('markdownBody'), 'data-modal-autofocus': true,
-              value: body, readOnly: busy, placeholder: t('documentPlaceholder'),
-              onChange: e => {
-                setBody(e.target.value)
-                if (error && !conflict) setError(null)
-                if (copyStatus) setCopyStatus('')
-              },
-            })),
-          h('div', { id: `${tabId}-rendered`, role: 'tabpanel', 'aria-labelledby': `${tabId}-preview`, hidden: view !== 'preview', tabIndex: 0, className: 'mmp-editor-preview' },
-            view === 'preview' ? (body.trim()
-              ? h(RichMarkdown, { text: body, memorialId: target.memorialId, workspacePath: target.workspacePath, t })
-              : h('p', { className: 'mmp-caption' }, t('previewEmpty'))) : null),
-          error ? h('p', { className: 'mmp-err', role: 'alert' }, conflict ? t('documentConflict')
-            : error.code === 'body_too_large' ? t('documentTooLarge') : error.message || String(error)) : null,
-          conflict ? h('div', { className: 'mmp-row' },
-            h(Button, { size: 'sm', variant: 'outline', onClick: async () => setCopyStatus(await copyToClipboard(body) ? 'copied' : 'copyFailed') }, t('copyDraft')),
-            copyStatus ? h('span', { className: 'mmp-caption', role: 'status' }, t(copyStatus)) : null) : null),
-          confirmDiscard ? h(Modal, {
-            open: true, tone: 'warning', title: t('discardChanges'), closeLabel: t('keepEditing'), onClose: () => setConfirmDiscard(false),
-            footer: h(React.Fragment, null,
-              h(Button, { size: 'sm', variant: 'ghost', 'data-modal-autofocus': true, onClick: () => setConfirmDiscard(false) }, t('keepEditing')),
-              h(Button, { size: 'sm', variant: 'primary', onClick: onClose }, t('discardDraft'))),
-          }) : null)
+        const EditorComp = synced?.InlineDocumentEditor
+        if (!EditorComp) {
+          return h('div', { className: 'mmp-editor-host' },
+            h('div', { className: 'mmp-editor-loading' },
+              h('span', null, loadErr || t('editorLoading')),
+              h(Button, { size: 'sm', variant: 'ghost', onClick: onClose }, t('cancel'))))
+        }
+        return h('div', { className: 'mmp-editor-host' },
+          h(EditorComp, {
+            key: `${target.memorialId || 'new'}:${target.expectedVersion || 0}:${target.openSeq || 0}`,
+            memorialId: target.memorialId || '',
+            expectedVersion: target.expectedVersion || 1,
+            initialTitle: target.title || '',
+            initialBody: target.body || '',
+            workspacePath: target.workspacePath || '',
+            paperMaxWidth,
+            isNew: !target.memorialId,
+            busy,
+            error,
+            onSave: handleSave,
+            onCancel: onClose,
+            onDirtyChange,
+          }))
       }
 
-      function useDocumentEditor(t, afterSave) {
+      function useInlineDocumentEditor(t, afterSave) {
         const [target, setTarget] = React.useState(null)
-        return [setTarget, target ? h(DocumentEditor, {
-          key: 'document-editor', target, t,
-          onClose: () => setTarget(null),
-          onSaved: saved => {
-            store.setFocusTarget({ memorialId: saved.id, version: saved.currentVersion })
-            afterSave?.(saved)
+        const [pendingAction, setPendingAction] = React.useState(null)
+        const dirtyRef = React.useRef(false)
+        const seqRef = React.useRef(0)
+
+        const onDirtyChange = React.useCallback(nextDirty => {
+          dirtyRef.current = Boolean(nextDirty)
+        }, [])
+
+        const open = React.useCallback(next => {
+          const openNow = () => {
+            seqRef.current += 1
+            dirtyRef.current = false
+            setTarget({ ...next, openSeq: seqRef.current })
+          }
+          if (dirtyRef.current) {
+            setPendingAction(() => openNow)
+            return
+          }
+          openNow()
+        }, [])
+
+        const guardAction = React.useCallback(fn => {
+          if (!dirtyRef.current) {
             setTarget(null)
-          },
-        }) : null]
+            fn()
+            return
+          }
+          setPendingAction(() => () => {
+            dirtyRef.current = false
+            setTarget(null)
+            fn()
+          })
+        }, [])
+
+        const close = React.useCallback(() => {
+          dirtyRef.current = false
+          setTarget(null)
+        }, [])
+
+        const handleSaved = React.useCallback(saved => {
+          dirtyRef.current = false
+          store.setFocusTarget({ memorialId: saved.id, version: saved.currentVersion })
+          setTarget(null)
+          afterSave?.(saved)
+        }, [afterSave])
+
+        const discardModal = pendingAction ? h(Modal, {
+          open: true,
+          tone: 'warning',
+          title: t('discardChanges'),
+          closeLabel: t('keepEditing'),
+          onClose: () => setPendingAction(null),
+          footer: h(React.Fragment, null,
+            h(Button, { size: 'sm', variant: 'ghost', 'data-modal-autofocus': true, onClick: () => setPendingAction(null) }, t('keepEditing')),
+            h(Button, {
+              size: 'sm',
+              variant: 'primary',
+              onClick: () => {
+                const run = pendingAction
+                setPendingAction(null)
+                run()
+              },
+            }, t('discardDraft'))),
+        }) : null
+
+        const renderHost = (paperMaxWidth = readStoredPaperWidth()) => (target ? h(InlineEditorHost, {
+          target,
+          paperMaxWidth,
+          onClose: close,
+          onSaved: handleSaved,
+          onDirtyChange,
+          t,
+        }) : null)
+
+        return {
+          isEditing: Boolean(target),
+          open,
+          close,
+          guardAction,
+          discardModal,
+          renderHost,
+        }
       }
 
       function RenameModal({ memorial, onClose, onSave, t }) {
@@ -2823,6 +2983,11 @@ window.__ModuleLoader__.load({
         const [viewedVersionById, setViewedVersionById] = React.useState({})
         const [versionMenuOpen, setVersionMenuOpen] = React.useState(false)
         const [moreMenuOpen, setMoreMenuOpen] = React.useState(false)
+        const [exportOpen, setExportOpen] = React.useState(false)
+        const [exportBusy, setExportBusy] = React.useState(false)
+        const [exportIncludeAnn, setExportIncludeAnn] = React.useState(true)
+        const [exportIncludeDec, setExportIncludeDec] = React.useState(true)
+        const exportWrapRef = React.useRef(null)
         const [confirmClear, setConfirmClear] = React.useState(false)
         const [clearingDrafts, setClearingDrafts] = React.useState(false)
         const [sessionJumpMenuOpen, setSessionJumpMenuOpen] = React.useState(false)
@@ -3060,6 +3225,7 @@ window.__ModuleLoader__.load({
           setLightbox(null)
           setEditingTitle(false)
           setReaderCtx(null)
+          setExportOpen(false)
           setTabDragId(null)
           setTabDropTarget(null)
           setConfirmClear(false)
@@ -4001,6 +4167,63 @@ window.__ModuleLoader__.load({
           }
         }
 
+        React.useEffect(() => {
+          if (!exportOpen || typeof window === 'undefined') return undefined
+          const onPointerDown = e => {
+            if (exportWrapRef.current?.contains?.(e.target)) return
+            setExportOpen(false)
+          }
+          const onKey = e => {
+            if (e.key === 'Escape') setExportOpen(false)
+          }
+          window.addEventListener('pointerdown', onPointerDown, true)
+          window.addEventListener('keydown', onKey)
+          return () => {
+            window.removeEventListener('pointerdown', onPointerDown, true)
+            window.removeEventListener('keydown', onKey)
+          }
+        }, [exportOpen])
+
+        const runExportAction = async kind => {
+          if (exportBusy) return
+          setExportBusy(true)
+          try {
+            const tools = await loadExporter()
+            const locale = ctx.locale?.getSnapshot?.()?.active === 'zh' ? 'zh' : 'en'
+            const sourceEl = isBoard ? shellRef.current?.querySelector('.mmb-stage') : paperRef.current
+            const exportOpts = {
+              version: viewedVersion,
+              includeAnnotations: exportIncludeAnn,
+              includeDecisions: exportIncludeDec,
+              locale,
+              sourceEl,
+            }
+            if (kind === 'copy-md') {
+              const md = tools.buildExportMarkdown(memorial, exportOpts)
+              const ok = await copyToClipboard(md)
+              showToast(ok ? t('copied') : t('copyFailed'), ok ? 'success' : undefined)
+            } else if (kind === 'dl-md') {
+              tools.downloadMarkdown(memorial, exportOpts)
+              showToast(t('exportedMdToast'), 'success')
+            } else if (kind === 'dl-html') {
+              tools.downloadHtml(memorial, exportOpts)
+              showToast(t('exportedHtmlToast'), 'success')
+            } else if (kind === 'pdf') {
+              const ok = tools.printToPdf(memorial, exportOpts)
+              if (!ok) showToast(tf(t, 'exportFailedToast', { msg: 'print' }))
+            } else if (kind === 'png') {
+              const res = await tools.exportLongPng(memorial, exportOpts)
+              if (res?.ok) showToast(t('exportedPngToast'), 'success')
+              else showToast(tf(t, 'exportFailedToast', { msg: res?.reason || 'png' }))
+            }
+            setExportOpen(false)
+          } catch (err) {
+            showToast(tf(t, 'exportFailedToast', { msg: err?.message || String(err) }))
+          } finally {
+            setExportBusy(false)
+          }
+        }
+
         const readerCtxModel = React.useMemo(() => {
           if (!readerCtx) return null
           const items = []
@@ -4018,7 +4241,13 @@ window.__ModuleLoader__.load({
               items.push({ id: 'status-done', label: t('markReviewed'), icon: h(IconCheckCircleOutlineRegular, { size: 13 }) })
               handlers.set('status-done', () => {
                 void store.operate({ action: 'set_review_status', memorialId: target.id, reviewStatus: 'done' })
-                  .then(() => showToast(t('approvedToast'), 'success'), err => showToast(err?.message || String(err)))
+                  .then(() => {
+                    if (target.id === memorial.id && typeof onAfterMarkReviewed === 'function') {
+                      onAfterMarkReviewed(target.id, 'done', false, showToast)
+                    } else {
+                      showToast(t('approvedToast'), 'success')
+                    }
+                  }, err => showToast(err?.message || String(err)))
               })
             }
             if (target.reviewStatus !== 'unread' || targetAwaiting) {
@@ -4361,11 +4590,93 @@ window.__ModuleLoader__.load({
                     const next = memorial.reviewStatus === 'done' ? 'unread' : 'done'
                     void store.operate({ action: 'set_review_status', memorialId: memorial.id, reviewStatus: next })
                       .then(() => {
-                        if (typeof onAfterMarkReviewed === 'function') onAfterMarkReviewed(memorial.id, next)
+                        if (typeof onAfterMarkReviewed === 'function') onAfterMarkReviewed(memorial.id, next, false, showToast)
                         else showToast(next === 'done' ? t('approvedToast') : t('reopenedToast'), 'success')
                       }, err => showToast(err?.message || String(err)))
                   },
                 }, memorial.reviewStatus === 'done' ? t('reopenReview') : t('markReviewed')),
+                h('div', { ref: exportWrapRef, className: 'mmp-export-wrap' },
+                  wrapTip(t('shareExport'), h(Button, {
+                    size: 'sm',
+                    variant: exportOpen ? 'outline' : 'ghost',
+                    'aria-label': t('shareExport'),
+                    'aria-haspopup': 'dialog',
+                    'aria-expanded': exportOpen,
+                    icon: h(IconTool, { kind: 'share', size: 14 }),
+                    onClick: () => setExportOpen(v => !v),
+                  }, h('span', { className: 'mmp-hide-sm' }, t('shareExportShort'))), 'bottom'),
+                  exportOpen ? h('div', {
+                    className: 'mmp-export-pop',
+                    role: 'dialog',
+                    'aria-label': t('shareExport'),
+                  },
+                  h('div', { className: 'mmp-export-head' },
+                    h('span', { className: 'mmp-export-title' }, t('shareExport')),
+                    exportBusy ? h('span', { className: 'mmp-caption' }, t('exportingStatus')) : null),
+                  !isBoard && (visibleAnns.length > 0 || decisionSections.length > 0) ? h('div', { className: 'mmp-export-opts' },
+                    visibleAnns.length > 0 ? h(Checkbox, {
+                      checked: exportIncludeAnn,
+                      disabled: exportBusy,
+                      label: `${t('exportIncludeAnn')} (${visibleAnns.length})`,
+                      onChange: checked => setExportIncludeAnn(Boolean(checked)),
+                    }) : null,
+                    decisionSections.length > 0 ? h(Checkbox, {
+                      checked: exportIncludeDec,
+                      disabled: exportBusy,
+                      label: `${t('exportIncludeDec')} (${decisionSections.length})`,
+                      onChange: checked => setExportIncludeDec(Boolean(checked)),
+                    }) : null) : null,
+                  h('div', { className: 'mmp-export-list' },
+                    h('button', {
+                      type: 'button',
+                      className: 'mmp-export-item',
+                      disabled: exportBusy,
+                      onClick: () => void runExportAction('copy-md'),
+                    },
+                    h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'copy', size: 14 })),
+                    h('span', { className: 'mmp-export-meta' },
+                      h('span', { className: 'mmp-export-lbl' }, t('exportCopyMd')),
+                      h('span', { className: 'mmp-export-desc' }, t('exportCopyMdDesc')))),
+                    h('button', {
+                      type: 'button',
+                      className: 'mmp-export-item',
+                      disabled: exportBusy,
+                      onClick: () => void runExportAction('dl-md'),
+                    },
+                    h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'download', size: 14 })),
+                    h('span', { className: 'mmp-export-meta' },
+                      h('span', { className: 'mmp-export-lbl' }, t('exportDownloadMd')),
+                      h('span', { className: 'mmp-export-desc' }, t('exportDownloadMdDesc')))),
+                    h('button', {
+                      type: 'button',
+                      className: 'mmp-export-item',
+                      disabled: exportBusy,
+                      onClick: () => void runExportAction('dl-html'),
+                    },
+                    h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'html', size: 14 })),
+                    h('span', { className: 'mmp-export-meta' },
+                      h('span', { className: 'mmp-export-lbl' }, t('exportDownloadHtml')),
+                      h('span', { className: 'mmp-export-desc' }, t('exportDownloadHtmlDesc')))),
+                    h('button', {
+                      type: 'button',
+                      className: 'mmp-export-item',
+                      disabled: exportBusy,
+                      onClick: () => void runExportAction('pdf'),
+                    },
+                    h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'printer', size: 14 })),
+                    h('span', { className: 'mmp-export-meta' },
+                      h('span', { className: 'mmp-export-lbl' }, t('exportPdf')),
+                      h('span', { className: 'mmp-export-desc' }, t('exportPdfDesc')))),
+                    h('button', {
+                      type: 'button',
+                      className: 'mmp-export-item',
+                      disabled: exportBusy,
+                      onClick: () => void runExportAction('png'),
+                    },
+                    h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'image', size: 14 })),
+                    h('span', { className: 'mmp-export-meta' },
+                      h('span', { className: 'mmp-export-lbl' }, t('exportPng')),
+                      h('span', { className: 'mmp-export-desc' }, t('exportPngDesc')))))) : null),
                 h(Menu, {
                   open: moreMenuOpen,
                   onClose: () => setMoreMenuOpen(false),
@@ -5245,10 +5556,13 @@ window.__ModuleLoader__.load({
           }
         }, [filter, query, sessionFilter?.id])
         const filtered = React.useMemo(() => snap.memorials.filter(matchesFilter), [snap.memorials, matchesFilter])
-        const [openDocumentEditor, documentEditor] = useDocumentEditor(t, saved => {
+        const editorCtrl = useInlineDocumentEditor(t, saved => {
           if (!matchesFilter(saved)) { setFilter('all'); setQuery(''); setSessionFilter(null) }
+          store.selectMemorial(saved.id)
           setMobileView('detail')
+          showInboxToast(t('savedDocToast'), 'success')
         })
+        const openDocumentEditor = editorCtrl.open
 
         const groupedSections = React.useMemo(() => {
           if (!groupBySession) return null
@@ -5284,24 +5598,25 @@ window.__ModuleLoader__.load({
           [active?.sessionId, snap.memorials],
         )
 
-        const onAfterMarkReviewed = React.useCallback((memorialId, nextStatus, focusNext = false) => {
+        const onAfterMarkReviewed = React.useCallback((memorialId, nextStatus, focusNext = false, _notify = null, isCurrent = true) => {
           if (nextStatus !== 'done') {
             showInboxToast(t('reopenedToast'), 'success')
             return
           }
-          const idx = displayList.findIndex(m => m.id === memorialId)
-          const nextItem = idx >= 0 ? (displayList[idx + 1] ?? displayList[idx - 1] ?? null) : null
-          if (nextItem && nextItem.id !== memorialId) {
+          const nextItem = findNextUnreadMemorial(displayList, memorialId)
+          if (isCurrent && nextItem) {
             store.selectMemorial(nextItem.id)
             if (focusNext) document.getElementById(`mmp-card-${nextItem.id}`)?.focus()
             showInboxToast(t('approvedNextToast'), 'success')
+          } else if (!nextItem) {
+            showInboxToast(t('approvedAllDoneToast'), 'success')
           } else {
-            showInboxToast(filter !== 'all' ? t('approvedAllDoneToast') : t('approvedToast'), 'success')
+            showInboxToast(t('approvedToast'), 'success')
           }
-        }, [displayList, filter, showInboxToast, t])
+        }, [displayList, showInboxToast, t])
 
         React.useEffect(() => {
-          if (typeof window === 'undefined') return undefined
+          if (typeof window === 'undefined' || editorCtrl.isEditing) return undefined
           const onKeyDown = e => {
             if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
             const k = e.key.toLowerCase()
@@ -5325,12 +5640,12 @@ window.__ModuleLoader__.load({
             } else {
               const next = current.reviewStatus === 'done' ? 'unread' : 'done'
               void store.operate({ action: 'set_review_status', memorialId: current.id, reviewStatus: next })
-                .then(() => onAfterMarkReviewed(current.id, next, focusedIdx >= 0), err => showInboxToast(err?.message || String(err)))
+                .then(() => onAfterMarkReviewed(current.id, next, focusedIdx >= 0, null, current.id === active?.id || focusedIdx >= 0), err => showInboxToast(err?.message || String(err)))
             }
           }
           window.addEventListener('keydown', onKeyDown)
           return () => window.removeEventListener('keydown', onKeyDown)
-        }, [displayList, active, onAfterMarkReviewed, showInboxToast])
+        }, [displayList, active, editorCtrl.isEditing, onAfterMarkReviewed, showInboxToast])
 
         const filterItems = [
           { id: 'mmp-f-all', panelId: 'mmp-inbox-list', value: 'all', label: t('fAll') },
@@ -5362,7 +5677,7 @@ window.__ModuleLoader__.load({
               items.push({ id: 'status-done', label: t('markReviewed'), icon: h(IconCheckCircleOutlineRegular, { size: 13 }) })
               handlers.set('status-done', () => {
                 void store.operate({ action: 'set_review_status', memorialId: m.id, reviewStatus: 'done' })
-                  .then(() => onAfterMarkReviewed(m.id, 'done'), err => showInboxToast(err?.message || String(err)))
+                  .then(() => onAfterMarkReviewed(m.id, 'done', false, null, m.id === active?.id), err => showInboxToast(err?.message || String(err)))
               })
             }
             if (m.reviewStatus !== 'unread' || awaiting) {
@@ -5425,7 +5740,7 @@ window.__ModuleLoader__.load({
             })
           }
           return items.length > 0 ? { items, handlers } : null
-        }, [ctxMenu, snap.memorials, onAfterMarkReviewed, runInboxGenerate, showInboxToast, t])
+        }, [ctxMenu, snap.memorials, active?.id, onAfterMarkReviewed, runInboxGenerate, showInboxToast, t])
 
         const onSearchKeyDown = e => {
           if (isImeComposing(e)) return
@@ -5466,7 +5781,7 @@ window.__ModuleLoader__.load({
             draggable: true,
             className: `mmp-list-item${isSelected ? ' is-active' : ''}${isActionable ? ' is-unread' : ''}${isDragging ? ' is-dragging' : ''}${dropCls}${isFileDrop ? ' is-file-drop' : ''}`,
             'aria-current': isSelected ? 'true' : undefined,
-            onClick: () => { store.selectMemorial(item.id); setMobileView('detail') },
+            onClick: () => editorCtrl.guardAction(() => { store.selectMemorial(item.id); setMobileView('detail') }),
             onDragStart: e => {
               setDragId(item.id)
               setDropTarget(null)
@@ -5551,9 +5866,9 @@ window.__ModuleLoader__.load({
         if (!snap.loaded) return h(MemorialLoadNotice, { error: snap.error, onRetry: retryLoad, t })
         return h('div', { className: 'mmp-inbox-frame' },
           snap.error ? h(MemorialLoadNotice, { error: snap.error, onRetry: retryLoad, t }) : null,
-          documentEditor,
+          editorCtrl.discardModal,
           h('section', {
-          className: `mmp-inbox${mobileView === 'detail' && active ? ' is-detail' : ''}${sidebarCollapsed ? ' is-collapsed' : ''}${resizingSide ? ' is-resizing-side' : ''}`,
+          className: `mmp-inbox${mobileView === 'detail' && (active || editorCtrl.isEditing) ? ' is-detail' : ''}${sidebarCollapsed ? ' is-collapsed' : ''}${resizingSide ? ' is-resizing-side' : ''}`,
           style: sidebarCollapsed ? undefined : { '--mmp-side-w': `${sidebarWidth}px` },
           'aria-label': t('inboxTitle'),
         },
@@ -5574,7 +5889,7 @@ window.__ModuleLoader__.load({
               wrapTip(t('writeDocument'), h(Button, {
                 size: 'sm', variant: 'ghost', 'aria-label': t('writeDocument'),
                 icon: h(IconNewChatOutlineRegular, { size: 14 }),
-                onClick: () => openDocumentEditor({ sessionId: sessionFilter?.id || '' }),
+                onClick: () => { setMobileView('detail'); openDocumentEditor({ sessionId: sessionFilter?.id || '' }) },
               }), 'bottom'),
               wrapTip(groupBySession ? t('inboxFlatView') : t('inboxGroupView'), h(Button, {
                 size: 'sm',
@@ -5639,7 +5954,7 @@ window.__ModuleLoader__.load({
             filtered.length === 0
               ? h('div', { className: 'mmp-empty-list' },
                 h('p', { className: 'mmp-caption' }, snap.memorials.length === 0 ? t('emptyInboxTitle') : t('emptyFilter')),
-                snap.memorials.length === 0 ? h(Button, { size: 'sm', variant: 'outline', onClick: () => openDocumentEditor({ sessionId: '' }) }, t('writeDocument')) : null)
+                snap.memorials.length === 0 ? h(Button, { size: 'sm', variant: 'outline', onClick: () => { setMobileView('detail'); openDocumentEditor({ sessionId: '' }) } }, t('writeDocument')) : null)
               : (groupedSections
                 ? groupedSections.map(grp => {
                   const grpRt = grp.sessionId ? snap.runtime[grp.sessionId] : null
@@ -5669,32 +5984,34 @@ window.__ModuleLoader__.load({
           })),
 
         h('main', { className: 'mmp-detail' },
-          active
-            ? h(MemorialReader, {
-              memorial: active, openDocumentEditor,
-              sessionMemorials: activeSessionMemorials,
-              onSelectSessionMemorial: id => store.selectMemorial(id),
-              onAfterMarkReviewed,
-              rt: snap.runtime[active.sessionId],
-              onBack: () => setMobileView('list'),
-              showInboxLink: false,
-              onExpandSidebar: sidebarCollapsed ? toggleSidebar : null,
-              focusTarget: snap.focusTarget,
-              generatingInfo: snap.generating[active.id] ?? null,
-              newGeneratingInfo: active.sessionId ? (snap.generating[`new:${active.sessionId}`] ?? null) : null,
-              t,
-            })
-            : (snap.memorials.length > 0
-              ? h('div', { className: 'mmp-empty-state' },
-                sidebarCollapsed ? h(Button, { size: 'sm', variant: 'outline', icon: h(IconTool, { kind: 'sidebar', size: 14 }), onClick: toggleSidebar }, t('sidebarExpand')) : null,
-                h(IconMemorial, { size: 28, className: 'mmp-empty-ico' }),
-                h('h3', { className: 'mmp-empty-title' }, t('emptyFilter')),
-                h(Button, { size: 'sm', variant: 'outline', onClick: () => { setFilter('all'); setQuery(''); setSessionFilter(null) } }, t('resetFilter')))
-              : h('div', { className: 'mmp-empty-state' },
-                sidebarCollapsed ? h(Button, { size: 'sm', variant: 'outline', icon: h(IconTool, { kind: 'sidebar', size: 14 }), onClick: toggleSidebar }, t('sidebarExpand')) : null,
-                h(IconMemorial, { size: 28, className: 'mmp-empty-ico' }),
-                h('h3', { className: 'mmp-empty-title' }, t('emptyInboxTitle')),
-                h('p', { className: 'mmp-empty-desc' }, t('emptyInboxDesc'))))),
+          editorCtrl.isEditing
+            ? editorCtrl.renderHost(readStoredPaperWidth())
+            : (active
+              ? h(MemorialReader, {
+                memorial: active, openDocumentEditor,
+                sessionMemorials: activeSessionMemorials,
+                onSelectSessionMemorial: id => store.selectMemorial(id),
+                onAfterMarkReviewed,
+                rt: snap.runtime[active.sessionId],
+                onBack: () => setMobileView('list'),
+                showInboxLink: false,
+                onExpandSidebar: sidebarCollapsed ? toggleSidebar : null,
+                focusTarget: snap.focusTarget,
+                generatingInfo: snap.generating[active.id] ?? null,
+                newGeneratingInfo: active.sessionId ? (snap.generating[`new:${active.sessionId}`] ?? null) : null,
+                t,
+              })
+              : (snap.memorials.length > 0
+                ? h('div', { className: 'mmp-empty-state' },
+                  sidebarCollapsed ? h(Button, { size: 'sm', variant: 'outline', icon: h(IconTool, { kind: 'sidebar', size: 14 }), onClick: toggleSidebar }, t('sidebarExpand')) : null,
+                  h(IconMemorial, { size: 28, className: 'mmp-empty-ico' }),
+                  h('h3', { className: 'mmp-empty-title' }, t('emptyFilter')),
+                  h(Button, { size: 'sm', variant: 'outline', onClick: () => { setFilter('all'); setQuery(''); setSessionFilter(null) } }, t('resetFilter')))
+                : h('div', { className: 'mmp-empty-state' },
+                  sidebarCollapsed ? h(Button, { size: 'sm', variant: 'outline', icon: h(IconTool, { kind: 'sidebar', size: 14 }), onClick: toggleSidebar }, t('sidebarExpand')) : null,
+                  h(IconMemorial, { size: 28, className: 'mmp-empty-ico' }),
+                  h('h3', { className: 'mmp-empty-title' }, t('emptyInboxTitle')),
+                  h('p', { className: 'mmp-empty-desc' }, t('emptyInboxDesc')))))),
         ctxMenu && inboxCtxModel ? h(Menu, {
           key: `ictx-${ctxMenu.id}`,
           open: true,
@@ -5781,9 +6098,26 @@ window.__ModuleLoader__.load({
         }, convSnapEq)
         const [collecting, setCollecting] = React.useState(false)
         const [customOpen, setCustomOpen] = React.useState(false)
-        const [openDocumentEditor, documentEditor] = useDocumentEditor(t)
+        const editorCtrl = useInlineDocumentEditor(t, saved => {
+          if (sessionId) store.selectSessionMemorial(sessionId, saved.id)
+        })
+        const openDocumentEditor = editorCtrl.open
         const [templateMenuOpen, setTemplateMenuOpen] = React.useState(false)
         const [err, setErr] = React.useState('')
+
+        const onSessionMarkReviewed = React.useCallback((memorialId, nextStatus, _focusNext = false, notify = null) => {
+          if (nextStatus !== 'done') {
+            notify?.(t('reopenedToast'), 'success')
+            return
+          }
+          const nextItem = findNextUnreadMemorial(snap.sessionMemorials, memorialId)
+          if (nextItem) {
+            store.selectSessionMemorial(sessionId, nextItem.id)
+            notify?.(t('approvedNextToast'), 'success')
+          } else {
+            notify?.(snap.sessionMemorials.length > 1 ? t('approvedAllDoneToast') : t('approvedToast'), 'success')
+          }
+        }, [snap.sessionMemorials, sessionId, t])
         const createBoard = template => {
           if (!sessionId) return
           const nodes = template ? boardTemplateNodes(template, t) : null
@@ -5817,13 +6151,20 @@ window.__ModuleLoader__.load({
         const retryLoad = () => void store.refresh({ force: true, sessionId })
         if (!snap.loaded) return h(MemorialLoadNotice, { error: snap.error, onRetry: retryLoad, t })
         const loadError = snap.error ? h(MemorialLoadNotice, { error: snap.error, onRetry: retryLoad, t }) : null
+        if (editorCtrl.isEditing) {
+          return h('section', { className: 'mmp-conv-root', 'aria-label': t('inboxTitle') },
+            loadError,
+            editorCtrl.renderHost(readStoredPaperWidth()),
+            editorCtrl.discardModal)
+        }
         if (snap.memorial) {
           return h('section', { className: 'mmp-conv-root', 'aria-label': t('inboxTitle') },
-            loadError, documentEditor,
+            loadError, editorCtrl.discardModal,
             h(MemorialReader, {
               memorial: snap.memorial, openDocumentEditor,
               sessionMemorials: snap.sessionMemorials,
               onSelectSessionMemorial: id => store.setFocusTarget({ sessionId, memorialId: id }),
+              onAfterMarkReviewed: onSessionMarkReviewed,
               rt: snap.rt,
               onBack: null,
               showInboxLink: true,
@@ -5836,7 +6177,7 @@ window.__ModuleLoader__.load({
 
         const isGen = Boolean(snap.newGeneratingInfo && snap.newGeneratingInfo.startedAt > 0)
         return h('section', { className: 'mmp-conv-root mmp-create-wrap', 'aria-label': t('inboxTitle') },
-          loadError, documentEditor,
+          loadError, editorCtrl.discardModal,
           h('div', { className: 'mmp-create-card' },
             h('div', { className: 'mmp-create-head' },
               h('div', { className: 'mmp-create-badge', 'aria-hidden': true }, h(IconMemorial, { size: 20 })),
@@ -6027,11 +6368,13 @@ window.__ModuleLoader__.load({
         dispose() {
           disposeEn?.()
           disposeZh?.()
+          boardViews?.dispose?.()
+          editorViews?.dispose?.()
         },
       }
     }
 
-    return { createMemorialViews }
+    return { createMemorialViews, _internal: { findNextUnreadMemorial } }
   },
   meta: () => ({
     stylesheets: {
@@ -6345,12 +6688,20 @@ window.__ModuleLoader__.load({
 
 [role="dialog"].mmp-modal{box-sizing:border-box;width:min(500px,100%);max-height:calc(100dvh - 48px)}
 [role="dialog"].mmp-modal.mmp-modal-sm{width:min(420px,100%)}
-[role="dialog"].mmp-modal.mmp-document-editor{width:min(800px,100%);max-height:100%}
-.mmp-editor-tabs{align-self:flex-start;margin-bottom:8px}
-.mmp-document-editor .mmp-document-source,.mmp-editor-preview{height:min(50dvh,460px)}
-.mmp-document-editor .mmp-document-source{font-family:ui-monospace,monospace;tab-size:4}
-.mmp-editor-preview{box-sizing:border-box;overflow:auto;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
-.mmp-editor-preview .mmp-md-seg img{cursor:default}
+.mmp-editor-host{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column}
+.mmp-editor-loading{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:12px;padding:32px;font-size:13px;color:var(--dsw-alias-label-secondary)}
+.mmp-export-wrap{position:relative;display:inline-flex}
+.mmp-export-pop{position:absolute;top:calc(100% + 6px);right:0;z-index:60;width:min(296px,calc(100vw - 24px));border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-2);box-shadow:0 14px 36px rgba(0,0,0,.2),0 2px 8px rgba(0,0,0,.08);overflow:hidden}
+.mmp-export-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.mmp-export-title{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
+.mmp-export-opts{display:flex;flex-direction:column;gap:6px;padding:8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
+.mmp-export-list{display:flex;flex-direction:column;gap:2px;padding:5px}
+.mmp-export-item{display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
+.mmp-export-item:disabled{opacity:.55;cursor:default}
+.mmp-export-ico{flex:none;width:28px;height:28px;border:.5px solid var(--dsw-alias-border-l2);border-radius:7px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);display:inline-flex;align-items:center;justify-content:center}
+.mmp-export-meta{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.mmp-export-lbl{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
+.mmp-export-desc{font-size:11.5px;color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mmp-modal-body{min-height:0;overflow-y:auto}
 .mmp-foot-left{margin-right:auto}
 .mmp-adv-box{border-top:.5px solid var(--dsw-alias-border-l1);padding-top:10px}
@@ -6372,7 +6723,7 @@ window.__ModuleLoader__.load({
 .mmp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 
 @media (hover:hover){
-  .mmp-group-head:hover,.mmp-list-item:hover,.mmp-tray-jump:hover,.mmp-tool-grip:hover,.mmp-toc-btn:hover,.mmp-toc-mini:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover{background:var(--dsw-alias-interactive-bg-hover)}
+  .mmp-group-head:hover,.mmp-list-item:hover,.mmp-tray-jump:hover,.mmp-tool-grip:hover,.mmp-toc-btn:hover,.mmp-toc-mini:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover,.mmp-export-item:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)}
   .mmp-margin-card:not(.is-editing):hover{border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
   .mmp-margin-card:hover .mmp-margin-acts{opacity:1}
   .mmp-toc-btn:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover{color:var(--dsw-alias-label-primary)}
