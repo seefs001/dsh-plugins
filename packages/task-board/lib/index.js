@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto'
+import { open, readdir, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, extname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 import { createRuntimeTracker } from './runtime.js'
 import {
   DOMAIN_SPEC,
+  LINK_KINDS,
   MAX_BULK_ITEMS,
   MAX_CONTEXT_REFS,
+  MEMORIAL_SUBTYPES,
   OpError,
   PRIORITIES,
   STAGE_CATEGORIES,
@@ -31,6 +36,8 @@ export const OP_PATH = '/task-board/op'
 export const START_SESSION_PATH = '/task-board/start-session'
 export const ACK_RUNTIME_PATH = '/task-board/ack'
 export const MESSAGE_PATH = '/task-board/message'
+export const RESOURCES_PATH = '/task-board/resources'
+export const FILE_PREVIEW_PATH = '/task-board/file-preview'
 export const READ_TOOL = 'board_read'
 export const WRITE_TOOL = 'board_write'
 export const SOURCE_KIND = 'task-board'
@@ -49,6 +56,8 @@ const WRITE_ACTIONS = [
   'delete_note',
   'link_session',
   'unlink_session',
+  'link_resource',
+  'unlink_resource',
   'create_stage',
   'update_stage',
   'reorder_stages',
@@ -67,22 +76,54 @@ const MAX_INJECTED_ENTRIES = 300
 const MAX_MENTION_CACHE_ENTRIES = 64
 const PRUNE_INTERVAL_MS = 10 * 60_000
 const PROMPT_TIMEOUT_MS = 30_000
+const MAX_CANVAS_RESULTS = 50
+const MAX_DOC_RESULTS = 200
+const MAX_SCAN_VISITS = 1600
+const MAX_SCAN_DEPTH = 4
+const MAX_PREVIEW_BYTES = 64 * 1024
+const CANVAS_EXTENSIONS = ['.canvas.tsx', '.canvas.html', '.canvas.svg']
+const DOC_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.rst', '.adoc', '.org', '.pdf', '.html', '.htm', '.svg'])
+const SKIP_SCAN_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  'out',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.cache',
+  'coverage',
+  '.pnpm-store',
+  '.venv',
+  'venv',
+  '__pycache__',
+  'target',
+  '.idea',
+  '.vscode',
+  '.dsh',
+])
+const BINARY_PREVIEW_EXTS = new Set([
+  '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico',
+  '.zip', '.gz', '.tar', '.tgz', '.wasm', '.exe', '.dll', '.so', '.dylib',
+  '.mp3', '.mp4', '.mov', '.woff', '.woff2', '.ttf', '.otf', '.sqlite', '.db',
+])
 
 const NULLABLE_STRING = { oneOf: [{ type: 'string' }, { type: 'null' }] }
 
 const READ_TOOL_DESCRIPTION = [
-  'Inspect the local DSH Task Board (projects, custom stages, labels, tasks, subtasks, notes, and live session runtime status).',
+  'Inspect the local DSH Task Board (projects, custom stages, labels, tasks, subtasks, linked docs/canvases/memorials, notes, and live session runtime status).',
   'Actions: schema (projects, stages, labels, settings);',
   'current (bound activeTask, linkedTasks, and open projectTasks for the current session/workspace);',
   'list (filter tasks by project, stage, category, priority, label, query, sessionId, parentTaskId, runtime, includeClosed);',
-  'get (full detail for one task by id or identifier such as PROJ-12, including subtasks and runtime).',
+  'get (full detail for one task by id or identifier such as PROJ-12, including subtasks, linked resources, and runtime).',
 ].join(' ')
 
 const WRITE_TOOL_DESCRIPTION = [
   'Mutate the local DSH Task Board.',
   'Tasks can be addressed by id or project identifier (e.g. PROJ-12). Pass expectedVersion for optimistic concurrency checks.',
   'Actions: create, bulk_create, update, move, bulk_update, delete, add_subtask, add_note, update_note, delete_note,',
-  'link_session, unlink_session, create_stage, update_stage, reorder_stages, delete_stage, reset_project_stages,',
+  'link_session, unlink_session, link_resource, unlink_resource, create_stage, update_stage, reorder_stages, delete_stage, reset_project_stages,',
   'create_label, update_label, delete_label, create_project, update_project, delete_project.',
 ].join(' ')
 
@@ -286,6 +327,267 @@ function normalizeWriteOp(args) {
     op.items = op.items.map(item => withAutoCreateLabels(item, args?.autoCreateLabels))
   }
   return op
+}
+
+function isCanvasFileName(fileName) {
+  return typeof fileName === 'string' && CANVAS_EXTENSIONS.some(ext => fileName.endsWith(ext))
+}
+
+function stripCanvasExt(fileName) {
+  for (const ext of CANVAS_EXTENSIONS) {
+    if (fileName.endsWith(ext)) return fileName.slice(0, -ext.length)
+  }
+  return fileName
+}
+
+function isDocFileName(fileName) {
+  if (typeof fileName !== 'string' || !fileName) return false
+  if (isCanvasFileName(fileName)) return true
+  return DOC_EXTENSIONS.has(extname(fileName).toLowerCase())
+}
+
+function toPosixRelative(rootDir, fullPath) {
+  return relative(rootDir, fullPath).split(sep).join('/')
+}
+
+function isWithinOrEqualDir(rootDir, targetPath) {
+  const rel = relative(rootDir, targetPath)
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+async function readHeadText(filePath, maxBytes = 4096) {
+  let fh = null
+  try {
+    fh = await open(filePath, 'r')
+    const buf = Buffer.allocUnsafe(maxBytes)
+    const { bytesRead } = await fh.read(buf, 0, maxBytes, 0)
+    return buf.subarray(0, bytesRead).toString('utf8')
+  } catch {
+    return ''
+  } finally {
+    await fh?.close().catch(() => {})
+  }
+}
+
+async function deriveCanvasTitle(filePath) {
+  const head = await readHeadText(filePath, 4096)
+  const atTitle = /@title\s+([^\r\n*]+)/i.exec(head)
+  if (atTitle?.[1]?.trim()) return atTitle[1].trim().slice(0, 120)
+  const titleTag = /<title[^>]*>([^<]+)<\/title>/i.exec(head)
+  if (titleTag?.[1]?.trim()) return titleTag[1].trim().slice(0, 120)
+  const h1Tag = /<h1[^>]*>([^<{]+)<\/h1>/i.exec(head)
+  if (h1Tag?.[1]?.trim()) return h1Tag[1].trim().slice(0, 120)
+  const stem = stripCanvasExt(basename(filePath))
+  return stem
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map(part => (part === part.toUpperCase() ? part : part[0].toUpperCase() + part.slice(1)))
+    .join(' ') || stem
+}
+
+function docPriorityRank(relPath) {
+  if (!relPath.includes('/')) return 0
+  if (relPath.startsWith('docs/') || relPath.startsWith('doc/')) return 1
+  return 2 + (relPath.split('/').length - 1)
+}
+
+async function discoverWorkspaceResources(cwd, query = '') {
+  if (!cwd) return { cwd: null, canvases: [], files: [] }
+  let root
+  try {
+    root = await realpath(resolvePath(cwd))
+    const rootInfo = await stat(root)
+    if (!rootInfo.isDirectory()) return { cwd, canvases: [], files: [] }
+  } catch {
+    return { cwd, canvases: [], files: [] }
+  }
+
+  const q = typeof query === 'string' ? query.trim().toLowerCase() : ''
+  const canvases = []
+  const seenCanvases = new Set()
+  const files = []
+  const seenFiles = new Set()
+
+  const addCanvas = async fullPath => {
+    if (seenCanvases.has(fullPath) || canvases.length >= MAX_CANVAS_RESULTS) return
+    seenCanvases.add(fullPath)
+    const relPath = toPosixRelative(root, fullPath)
+    const title = await deriveCanvasTitle(fullPath)
+    if (q && !relPath.toLowerCase().includes(q) && !title.toLowerCase().includes(q)) return
+    let mtimeMs = 0
+    try { mtimeMs = (await stat(fullPath)).mtimeMs } catch {}
+    const ext = CANVAS_EXTENSIONS.find(e => fullPath.endsWith(e)) ?? extname(fullPath).toLowerCase()
+    canvases.push({
+      kind: 'canvas',
+      ref: relPath,
+      path: fullPath,
+      title,
+      ext,
+      cwd,
+      mtimeMs,
+    })
+  }
+
+  const defaultCanvasDir = join(root, '.dsh', 'canvases')
+  try {
+    const entries = await readdir(defaultCanvasDir, { withFileTypes: true })
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (canvases.length >= MAX_CANVAS_RESULTS) break
+      if (!entry.isFile() || !isCanvasFileName(entry.name)) continue
+      await addCanvas(join(defaultCanvasDir, entry.name))
+    }
+  } catch {}
+
+  let visited = 0
+  const queue = [{ dir: root, depth: 0 }]
+  while (queue.length > 0 && visited < MAX_SCAN_VISITS && files.length < MAX_DOC_RESULTS) {
+    const current = queue.shift()
+    let entries
+    try {
+      entries = await readdir(current.dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (visited >= MAX_SCAN_VISITS) break
+      visited += 1
+      const fullPath = join(current.dir, entry.name)
+      if (entry.isDirectory()) {
+        if (current.depth >= MAX_SCAN_DEPTH) continue
+        if (SKIP_SCAN_DIRS.has(entry.name) || entry.name.startsWith('.')) continue
+        queue.push({ dir: fullPath, depth: current.depth + 1 })
+        continue
+      }
+      if (!entry.isFile()) continue
+      if (isCanvasFileName(entry.name)) {
+        await addCanvas(fullPath)
+      }
+      if (files.length >= MAX_DOC_RESULTS || !isDocFileName(entry.name)) continue
+      const relPath = toPosixRelative(root, fullPath)
+      if (seenFiles.has(relPath)) continue
+      const title = basename(relPath)
+      if (q && !relPath.toLowerCase().includes(q) && !title.toLowerCase().includes(q)) continue
+      seenFiles.add(relPath)
+      files.push({
+        kind: 'file',
+        ref: relPath,
+        path: fullPath,
+        title,
+        ext: extname(entry.name).toLowerCase(),
+        cwd,
+      })
+    }
+  }
+
+  canvases.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.ref.localeCompare(b.ref))
+  files.sort((a, b) => (docPriorityRank(a.ref) - docPriorityRank(b.ref)) || a.ref.localeCompare(b.ref))
+  return { cwd, canvases, files }
+}
+
+async function readFilePreview(rawPath, rawCwd) {
+  if (typeof rawPath !== 'string' || !rawPath.trim() || rawPath.length > 1024 || rawPath.includes('\0')) {
+    throw new OpError('Valid file path is required', 'invalid_path', 400)
+  }
+  let expanded = rawPath.trim()
+  if (expanded === '~') expanded = homedir()
+  else if (expanded.startsWith('~/')) expanded = `${homedir()}${expanded.slice(1)}`
+
+  let realTarget
+  if (isAbsolute(expanded)) {
+    const resolvedAbs = resolvePath(expanded)
+    if (resolvedAbs === '/dev' || resolvedAbs.startsWith('/dev/') || resolvedAbs === '/proc' || resolvedAbs.startsWith('/proc/')) {
+      throw new OpError('Path is not previewable', 'forbidden_path', 403)
+    }
+    try {
+      realTarget = await realpath(resolvedAbs)
+    } catch (error) {
+      if (error?.code === 'ENOENT') throw new OpError('File not found', 'not_found', 404)
+      throw new OpError(`Cannot access file: ${error?.message ?? error}`, 'invalid_path', 400)
+    }
+  } else {
+    const cwd = normalizeCwd(rawCwd)
+    if (!cwd) throw new OpError('Workspace directory (cwd) is required for relative file paths', 'invalid_path', 400)
+    let realRoot
+    try {
+      realRoot = await realpath(resolvePath(cwd))
+    } catch {
+      throw new OpError('Workspace directory not found', 'not_found', 404)
+    }
+    const candidate = resolvePath(realRoot, expanded)
+    if (!isWithinOrEqualDir(realRoot, candidate)) {
+      throw new OpError('File path escapes workspace directory', 'forbidden_path', 403)
+    }
+    try {
+      realTarget = await realpath(candidate)
+    } catch (error) {
+      if (error?.code === 'ENOENT') throw new OpError('File not found', 'not_found', 404)
+      throw new OpError(`Cannot access file: ${error?.message ?? error}`, 'invalid_path', 400)
+    }
+    if (!isWithinOrEqualDir(realRoot, realTarget)) {
+      throw new OpError('File path escapes workspace directory', 'forbidden_path', 403)
+    }
+  }
+
+  const info = await stat(realTarget)
+  if (!info.isFile()) {
+    throw new OpError('Target path is not a regular file', 'invalid_path', 400)
+  }
+  const fileName = basename(realTarget)
+  const ext = extname(realTarget).toLowerCase()
+  if (BINARY_PREVIEW_EXTS.has(ext)) {
+    return {
+      path: realTarget,
+      name: fileName,
+      ext,
+      isMarkdown: false,
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+      binary: true,
+      truncated: false,
+      content: '',
+    }
+  }
+
+  let fh = null
+  try {
+    fh = await open(realTarget, 'r')
+    const buf = Buffer.allocUnsafe(MAX_PREVIEW_BYTES + 1)
+    const { bytesRead } = await fh.read(buf, 0, MAX_PREVIEW_BYTES + 1, 0)
+    const checkLen = Math.min(bytesRead, 8192)
+    for (let i = 0; i < checkLen; i += 1) {
+      if (buf[i] === 0) {
+        return {
+          path: realTarget,
+          name: fileName,
+          ext,
+          isMarkdown: false,
+          size: info.size,
+          mtimeMs: info.mtimeMs,
+          binary: true,
+          truncated: false,
+          content: '',
+        }
+      }
+    }
+    const truncated = bytesRead > MAX_PREVIEW_BYTES || info.size > MAX_PREVIEW_BYTES
+    let content = buf.subarray(0, Math.min(bytesRead, MAX_PREVIEW_BYTES)).toString('utf8')
+    if (truncated && content.endsWith('\uFFFD')) content = content.slice(0, -1)
+    return {
+      path: realTarget,
+      name: fileName,
+      ext,
+      isMarkdown: ext === '.md' || ext === '.mdx',
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+      binary: false,
+      truncated,
+      content,
+    }
+  } finally {
+    await fh?.close().catch(() => {})
+  }
 }
 
 export function apply(ctx) {
@@ -522,6 +824,53 @@ export function apply(ctx) {
       return sendJson(res, 200, { ok: true, text })
     },
   }), `task-board: GET ${MESSAGE_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: RESOURCES_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'GET only' }, { allow: 'GET' })
+      }
+      try {
+        const params = parseQuery(req)
+        const query = (params.get('q') ?? '').trim()
+        let cwd = normalizeCwd(params.get('cwd') ?? '')
+        const projectId = (params.get('projectId') ?? '').trim()
+        if (!cwd && projectId) {
+          const state = await readState().catch(() => null)
+          const proj = state ? resolveProject(state, projectId) : null
+          if (proj?.cwd) cwd = proj.cwd
+        }
+        if (!cwd) cwd = normalizeCwd(ctx.workingDirectory?.defaultDirectory || process.cwd())
+        const discovered = await discoverWorkspaceResources(cwd, query)
+        return sendJson(res, 200, { ok: true, ...discovered })
+      } catch (error) {
+        return sendOpError(res, error, 'resources_failed')
+      }
+    },
+  }), `task-board: GET ${RESOURCES_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: FILE_PREVIEW_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'GET only' }, { allow: 'GET' })
+      }
+      try {
+        const params = parseQuery(req)
+        const filePath = (params.get('path') ?? '').trim()
+        const cwd = (params.get('cwd') ?? '').trim()
+        const preview = await readFilePreview(filePath, cwd)
+        return sendJson(res, 200, { ok: true, preview })
+      } catch (error) {
+        return sendOpError(res, error, 'file_preview_failed')
+      }
+    },
+  }), `task-board: GET ${FILE_PREVIEW_PATH}`)
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -841,6 +1190,7 @@ export function apply(ctx) {
                   project: state.projects.find(p => p.id === rawActive.projectId) ?? null,
                   labels: rawActive.labelIds.map(id => state.labels.find(l => l.id === id)).filter(Boolean),
                   subtasks: summarizeSubtasks(state, rawActive.id),
+                  links: rawActive.links ?? [],
                   notes: rawActive.notes,
                   runtime: runtimeForTask(rawActive, runtimeSnap),
                 }
@@ -878,6 +1228,7 @@ export function apply(ctx) {
               project: state.projects.find(p => p.id === task.projectId) ?? null,
               labels: task.labelIds.map(id => state.labels.find(l => l.id === id)).filter(Boolean),
               subtasks: summarizeSubtasks(state, task.id),
+              links: task.links ?? [],
               runtime: runtimeForTask(task, runtimeSnap),
             }
           }
@@ -922,6 +1273,10 @@ export function apply(ctx) {
           setActive: { type: 'boolean', description: 'link_session: mark linked task as active for the session.' },
           setActiveSession: { type: 'boolean', description: 'create: whether to mark linked session active.' },
           makePrimary: { type: 'boolean', description: 'link_session: set session as primarySessionId.' },
+          kind: { type: 'string', enum: LINK_KINDS, description: 'link_resource / unlink_resource: resource type (memorial, canvas, or file).' },
+          ref: { type: 'string', description: 'link_resource / unlink_resource: memorial id, canvas path, or workspace file path.' },
+          subtype: { type: 'string', enum: MEMORIAL_SUBTYPES, description: 'link_resource: memorial subtype (doc or board).' },
+          linkId: { type: 'string', description: 'unlink_resource: linked resource id.' },
           expectedVersion: { type: 'integer', description: 'Optimistic concurrency version check.' },
           expected_version: { type: 'integer', description: 'Alias for expectedVersion.' },
           cascade: { type: 'boolean', description: 'delete: also delete descendant subtasks.' },

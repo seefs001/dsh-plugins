@@ -4,6 +4,8 @@ import { basename } from 'node:path'
 export const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
 export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
 export const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
+export const LINK_KINDS = ['memorial', 'canvas', 'file']
+export const MEMORIAL_SUBTYPES = ['doc', 'board']
 export const STAGE_COLORS = ['#6b7280', '#4f46e5', '#0891b2', '#16a34a', '#d97706', '#ea580c', '#dc2626', '#7c3aed', '#db2777']
 export const LABEL_COLORS = ['#7c3aed', '#4f46e5', '#0284c7', '#059669', '#ca8a04', '#ea580c', '#dc2626', '#db2777', '#475569']
 
@@ -18,6 +20,9 @@ export const MAX_DESC_BYTES = 16 * 1024
 export const MAX_NOTES_PER_TASK = 20
 export const MAX_NOTE_BYTES = 4 * 1024
 export const MAX_SESSIONS_PER_TASK = 24
+export const MAX_LINKS_PER_TASK = 24
+export const MAX_LINK_REF_LEN = 512
+export const MAX_LINK_TITLE_LEN = 180
 export const MAX_SESSION_LINKS = 400
 export const MAX_BULK_ITEMS = 50
 export const MAX_CONTEXT_REFS = 5
@@ -93,6 +98,60 @@ function normalizeDueAt(value) {
   const trimmed = value.trim()
   if (!ISO_DATE_RE.test(trimmed)) throw new OpError('dueAt must use YYYY-MM-DD format', 'invalid_due_date')
   return trimmed
+}
+
+function normalizeLinkRef(kind, raw) {
+  if (typeof raw !== 'string') return ''
+  let trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (kind !== 'memorial') {
+    trimmed = trimmed.replace(/\\/g, '/')
+    if (trimmed.startsWith('./')) trimmed = trimmed.slice(2)
+  }
+  return trimmed.slice(0, MAX_LINK_REF_LEN)
+}
+
+function deriveLinkTitle(ref, rawTitle) {
+  if (typeof rawTitle === 'string' && rawTitle.trim()) return rawTitle.trim().slice(0, MAX_LINK_TITLE_LEN)
+  const base = basename(ref)
+  return (base || ref).slice(0, MAX_LINK_TITLE_LEN)
+}
+
+function normalizeLinkItem(raw, fallbackNow) {
+  if (!isRecord(raw) || !LINK_KINDS.includes(raw.kind)) return null
+  const kind = raw.kind
+  const ref = normalizeLinkRef(kind, raw.ref)
+  if (!ref) return null
+  const id = isId(raw.id) ? raw.id : makeId('lnk')
+  const title = deriveLinkTitle(ref, raw.title)
+  const subtype = kind === 'memorial' ? (raw.subtype === 'board' ? 'board' : 'doc') : undefined
+  const cwd = normalizeCwd(raw.cwd)
+  const addedAt = Number.isFinite(raw.addedAt) ? raw.addedAt : fallbackNow
+  return {
+    id,
+    kind,
+    ref,
+    title,
+    ...(subtype ? { subtype } : {}),
+    ...(cwd ? { cwd } : {}),
+    addedAt,
+  }
+}
+
+function normalizeLinksList(rawLinks, fallbackNow) {
+  if (!Array.isArray(rawLinks) || rawLinks.length === 0) return []
+  const out = []
+  const seen = new Set()
+  for (const raw of rawLinks) {
+    const item = normalizeLinkItem(raw, fallbackNow)
+    if (!item) continue
+    const key = `${item.kind}:${item.ref}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(item)
+    if (out.length >= MAX_LINKS_PER_TASK) break
+  }
+  return out
 }
 
 function deriveProjectKey(name, existingKeys) {
@@ -347,6 +406,7 @@ export function normalizeState(raw) {
     const updatedAt = Number.isFinite(item.updatedAt) ? item.updatedAt : createdAt
     const completedAt = Number.isFinite(item.completedAt) ? item.completedAt : null
     const dueAt = typeof item.dueAt === 'string' && ISO_DATE_RE.test(item.dueAt) ? item.dueAt : null
+    const links = normalizeLinksList(item.links, createdAt)
     seenTaskIds.add(item.id)
     tasks.push({
       id: item.id,
@@ -362,6 +422,7 @@ export function normalizeState(raw) {
       dueAt,
       primarySessionId,
       sessionIds,
+      links,
       notes,
       version: Number.isInteger(item.version) && item.version >= 1 ? item.version : 1,
       createdAt,
@@ -639,6 +700,7 @@ function createSingleTask(state, op, ctx = {}) {
   working = labeledState
   const sessionId = isId(op.sessionId) ? op.sessionId : (op.linkCurrentSession === true && isId(ctx.sessionId) ? ctx.sessionId : null)
   const sessionIds = sessionId ? [sessionId] : []
+  const links = normalizeLinksList(op.links, now)
   const number = project.nextNumber
   const task = {
     id: makeId('tsk'),
@@ -654,6 +716,7 @@ function createSingleTask(state, op, ctx = {}) {
     dueAt,
     primarySessionId: sessionId,
     sessionIds,
+    links,
     notes: [],
     version: 1,
     createdAt: now,
@@ -1161,6 +1224,86 @@ export function applyOp(state, op, ctx = {}) {
         : { ...state.sessionLinks, [sessionId]: { activeTaskId: existing.id, updatedAt: now } }
       return finalize(state, { ...state, tasks, sessionLinks }, { task: updated, identifier: taskIdentifier(state, updated) })
     }
+    case 'link_resource': {
+      const ref = op.taskId ?? op.id ?? op.task
+      const existing = resolveTask(state, ref)
+      if (!existing) throw new OpError(`Task "${ref}" not found`, 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      if (!LINK_KINDS.includes(op.kind)) {
+        throw new OpError(`kind must be one of ${LINK_KINDS.join(', ')}`, 'invalid_link_kind')
+      }
+      const kind = op.kind
+      const resourceRef = normalizeLinkRef(kind, op.ref)
+      if (!resourceRef) throw new OpError('ref must be a non-empty string', 'invalid_link_ref')
+      const project = state.projects.find(p => p.id === existing.projectId) ?? null
+      const cwd = normalizeCwd(op.cwd ?? (kind !== 'memorial' ? (ctx.cwd ?? project?.cwd) : null))
+      const subtype = kind === 'memorial' ? (op.subtype === 'board' ? 'board' : 'doc') : undefined
+      const prevLinks = Array.isArray(existing.links) ? existing.links : []
+      const matchIdx = prevLinks.findIndex(item => item.kind === kind && item.ref === resourceRef)
+      let nextLinks
+      let link
+      if (matchIdx >= 0) {
+        const prev = prevLinks[matchIdx]
+        const nextTitle = typeof op.title === 'string' && op.title.trim()
+          ? op.title.trim().slice(0, MAX_LINK_TITLE_LEN)
+          : prev.title
+        const nextSubtype = kind === 'memorial'
+          ? (op.subtype !== undefined ? (op.subtype === 'board' ? 'board' : 'doc') : (prev.subtype === 'board' ? 'board' : 'doc'))
+          : undefined
+        const nextCwd = cwd ?? prev.cwd ?? null
+        link = {
+          id: prev.id,
+          kind,
+          ref: resourceRef,
+          title: nextTitle,
+          ...(nextSubtype ? { subtype: nextSubtype } : {}),
+          ...(nextCwd ? { cwd: nextCwd } : {}),
+          addedAt: prev.addedAt,
+        }
+        nextLinks = prevLinks.map((item, idx) => (idx === matchIdx ? link : item))
+      } else {
+        if (prevLinks.length >= MAX_LINKS_PER_TASK) {
+          throw new OpError(`At most ${MAX_LINKS_PER_TASK} linked resources allowed per task`, 'max_links')
+        }
+        link = {
+          id: makeId('lnk'),
+          kind,
+          ref: resourceRef,
+          title: deriveLinkTitle(resourceRef, op.title),
+          ...(subtype ? { subtype } : {}),
+          ...(cwd ? { cwd } : {}),
+          addedAt: now,
+        }
+        nextLinks = [...prevLinks, link]
+      }
+      const updated = { ...existing, links: nextLinks, version: existing.version + 1, updatedAt: now }
+      const tasks = state.tasks.map(t => (t.id === existing.id ? updated : t))
+      return finalize(state, { ...state, tasks }, { task: updated, link, identifier: taskIdentifier(state, updated) })
+    }
+    case 'unlink_resource': {
+      const ref = op.taskId ?? op.id ?? op.task
+      const existing = resolveTask(state, ref)
+      if (!existing) throw new OpError(`Task "${ref}" not found`, 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      const prevLinks = Array.isArray(existing.links) ? existing.links : []
+      const linkId = isId(op.linkId) ? op.linkId : null
+      const kind = LINK_KINDS.includes(op.kind) ? op.kind : null
+      const resourceRef = kind ? normalizeLinkRef(kind, op.ref) : ''
+      if (!linkId && (!kind || !resourceRef)) {
+        throw new OpError('linkId or (kind and ref) is required', 'invalid_op')
+      }
+      const nextLinks = prevLinks.filter(item => {
+        if (linkId && item.id === linkId) return false
+        if (kind && resourceRef && item.kind === kind && item.ref === resourceRef) return false
+        return true
+      })
+      if (nextLinks.length === prevLinks.length) {
+        return { state, result: { task: existing, removed: false, identifier: taskIdentifier(state, existing) } }
+      }
+      const updated = { ...existing, links: nextLinks, version: existing.version + 1, updatedAt: now }
+      const tasks = state.tasks.map(t => (t.id === existing.id ? updated : t))
+      return finalize(state, { ...state, tasks }, { task: updated, removed: true, identifier: taskIdentifier(state, updated) })
+    }
     case 'unlink_session': {
       const sessionId = isId(op.sessionId) ? op.sessionId : (isId(ctx.sessionId) ? ctx.sessionId : null)
       if (!sessionId) throw new OpError('sessionId is required')
@@ -1315,6 +1458,16 @@ export function formatTaskSnapshot(state, task, { heading } = {}) {
     })
     lines.push(`Subtasks (${subtasks.filter(s => stageById.get(s.statusId)?.category === 'completed').length}/${subtasks.length}):\n${items.join('\n')}`)
   }
+  const links = Array.isArray(task.links) ? task.links : []
+  if (links.length > 0) {
+    const items = links.slice(0, 12).map(link => {
+      const tag = link.kind === 'memorial' ? `memorial/${link.subtype ?? 'doc'}` : link.kind
+      const label = clampBytes(link.title, 100)
+      const refText = clampBytes(link.ref, 180)
+      return `  - [${tag}] ${label} (${refText})`
+    })
+    lines.push(`Linked resources (${links.length}):\n${items.join('\n')}`)
+  }
   if (task.notes.length > 0) {
     const recent = task.notes.slice(-3).map(n => `  - (${n.author}) ${clampBytes(n.body, 300)}`)
     lines.push(`Recent notes:\n${recent.join('\n')}`)
@@ -1369,6 +1522,7 @@ export function taskContextFingerprint(state, task) {
 export function buildKickoffPrompt(state, task, { lang = 'en' } = {}) {
   const ident = taskIdentifier(state, task)
   const subtasks = state.tasks.filter(t => t.parentTaskId === task.id)
+  const links = Array.isArray(task.links) ? task.links : []
   const stageById = new Map(state.stages.map(s => [s.id, s]))
   if (lang === 'zh') {
     const parts = [
@@ -1377,6 +1531,9 @@ export function buildKickoffPrompt(state, task, { lang = 'en' } = {}) {
     ]
     if (subtasks.length > 0) {
       parts.push('\n子任务：\n' + subtasks.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${taskIdentifier(state, s)} ${s.title}`).join('\n'))
+    }
+    if (links.length > 0) {
+      parts.push('\n关联文档与画布：\n' + links.slice(0, 12).map(l => `- [${l.kind === 'memorial' ? `memorial/${l.subtype ?? 'doc'}` : l.kind}] ${l.title} (${l.ref})`).join('\n'))
     }
     parts.push('\n阶段推进、子任务完成或遇到阻塞时，请通过 board_write 同步更新看板状态。')
     return parts.filter(Boolean).join('\n')
@@ -1387,6 +1544,9 @@ export function buildKickoffPrompt(state, task, { lang = 'en' } = {}) {
   ]
   if (subtasks.length > 0) {
     parts.push('\nSubtasks:\n' + subtasks.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${taskIdentifier(state, s)} ${s.title}`).join('\n'))
+  }
+  if (links.length > 0) {
+    parts.push('\nLinked resources:\n' + links.slice(0, 12).map(l => `- [${l.kind === 'memorial' ? `memorial/${l.subtype ?? 'doc'}` : l.kind}] ${l.title} (${l.ref})`).join('\n'))
   }
   parts.push('\nKeep progress updated via board_write when milestones complete or blockers appear.')
   return parts.filter(Boolean).join('\n')

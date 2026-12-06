@@ -120,6 +120,10 @@ window.__ModuleLoader__.load({
       err_project_has_tasks: 'Select a target project to migrate existing tasks first.',
       err_not_found: 'Target item no longer exists.',
       err_worktree_error: 'Could not create Git worktree.',
+      err_max_links: 'Linked resource limit reached.',
+      err_invalid_link_kind: 'Unsupported resource type.',
+      err_invalid_link_ref: 'Resource path or ID is required.',
+      err_forbidden_path: 'File path is outside the allowed workspace.',
     }
 
     const ZH = {
@@ -226,6 +230,10 @@ window.__ModuleLoader__.load({
       err_project_has_tasks: '请先选择迁移目标项目再删除。',
       err_not_found: '目标项已不存在。',
       err_worktree_error: '创建 Git Worktree 失败。',
+      err_max_links: '关联文档/画布数量已达上限。',
+      err_invalid_link_kind: '不支持的资源类型。',
+      err_invalid_link_ref: '请输入有效的资源路径或 ID。',
+      err_forbidden_path: '文件路径超出工作区允许范围。',
     }
 
 
@@ -528,7 +536,13 @@ window.__ModuleLoader__.load({
         reqSeq += 1
         applyJson(json, json?.sessionId ?? '')
         broadcast(snap.rev)
-        if (json?.sessionId && !stayOnBoard) openSession(json.sessionId)
+        if (json?.sessionId) {
+          const sessions = ctx.get('sessions')
+          void Promise.resolve(sessions?.refresh?.())
+            .then(() => sessions?.refreshProjections?.(json.sessionId))
+            .catch(() => {})
+          if (!stayOnBoard) openSession(json.sessionId)
+        }
         return json
       }
 

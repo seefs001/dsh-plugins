@@ -333,6 +333,45 @@ window.__ModuleLoader__.load({
       drawerViewLabel: 'Task view',
       openDetails: 'Open details',
       menuBack: 'Back',
+      sectionLinks: 'Linked Docs & Canvases',
+      linkResourceBtn: 'Link doc / canvas',
+      linkResourceModalTitle: 'Link Docs & Canvases',
+      linkTabMemorial: 'Memorials & Boards',
+      linkTabCanvas: 'Canvases',
+      linkTabFile: 'Workspace Files',
+      linkSearchPlaceholder: 'Filter by title or path…',
+      linkLoading: 'Loading resources…',
+      linkMemorialUnavailable: 'Memorial plugin is not installed or unavailable.',
+      linkNoMemorials: 'No memorials or spatial boards yet.',
+      linkNoCanvases: 'No canvases found in this workspace.',
+      linkNoFiles: 'No matching workspace documents found.',
+      linkManualCanvasPh: 'Canvas path (e.g. .dsh/canvases/demo.canvas.tsx)…',
+      linkManualFilePh: 'Relative or absolute file path…',
+      linkAddManual: 'Link path',
+      linkAdded: 'Resource linked',
+      linkRemoved: 'Resource unlinked',
+      linkAlreadyLinked: 'Linked',
+      linkTypeDoc: 'Brief',
+      linkTypeBoard: 'Board',
+      linkTypeCanvas: 'Canvas',
+      linkTypeFile: 'File',
+      linkCountTip: '{n} linked resources',
+      linkCountOneTip: '1 linked resource',
+      linkCopyPath: 'Copy path / ID',
+      linkCopiedPath: 'Copied path',
+      linkPreview: 'Preview',
+      linkOpen: 'Open',
+      linkMemorialMissing: 'Memorial plugin is not installed; ID copied.',
+      previewTitle: 'Document Preview',
+      previewLoading: 'Loading preview…',
+      previewFailed: 'Could not preview file',
+      previewBinary: 'Binary file cannot be rendered as text. Copy the path to open it externally.',
+      previewTruncated: 'Showing first 64 KiB of {size}.',
+      previewRendered: 'Rendered',
+      previewRaw: 'Source',
+      previewCopyPath: 'Copy path',
+      linkDone: 'Done',
+      linkRefresh: 'Refresh',
     }
 
     const ZH = {
@@ -593,6 +632,45 @@ window.__ModuleLoader__.load({
       drawerViewLabel: '任务视图',
       openDetails: '打开详情',
       menuBack: '返回',
+      sectionLinks: '关联文档与画布',
+      linkResourceBtn: '关联文档/画布',
+      linkResourceModalTitle: '关联文档与画布',
+      linkTabMemorial: '奏折与画板',
+      linkTabCanvas: '交互画布',
+      linkTabFile: '工作区文件',
+      linkSearchPlaceholder: '按标题或路径筛选…',
+      linkLoading: '正在加载资源…',
+      linkMemorialUnavailable: '未安装或未启用奏折插件（dsh-memorial）。',
+      linkNoMemorials: '暂无奏折或空间画板。',
+      linkNoCanvases: '当前工作区下未发现交互画布。',
+      linkNoFiles: '当前工作区下未找到匹配文档。',
+      linkManualCanvasPh: '输入画布路径（如 .dsh/canvases/demo.canvas.tsx）…',
+      linkManualFilePh: '输入工作区相对路径或绝对路径…',
+      linkAddManual: '关联路径',
+      linkAdded: '已关联资源',
+      linkRemoved: '已取消关联',
+      linkAlreadyLinked: '已关联',
+      linkTypeDoc: '奏折',
+      linkTypeBoard: '画板',
+      linkTypeCanvas: '画布',
+      linkTypeFile: '文件',
+      linkCountTip: '已关联 {n} 项文档/画布',
+      linkCountOneTip: '已关联 1 项文档/画布',
+      linkCopyPath: '复制路径 / ID',
+      linkCopiedPath: '已复制路径',
+      linkPreview: '预览',
+      linkOpen: '打开',
+      linkMemorialMissing: '未安装奏折插件，已复制奏折 ID。',
+      previewTitle: '文档预览',
+      previewLoading: '正在加载预览…',
+      previewFailed: '无法预览该文件',
+      previewBinary: '该文件为二进制格式，暂不支持文本预览，可复制路径在外部打开。',
+      previewTruncated: '文件较大，仅展示前 64 KiB（共 {size}）。',
+      previewRendered: '渲染',
+      previewRaw: '源码',
+      previewCopyPath: '复制路径',
+      linkDone: '完成',
+      linkRefresh: '刷新',
     }
 
 
@@ -776,6 +854,37 @@ window.__ModuleLoader__.load({
         h('rect', { x: 10.9, y: 3.5, width: 2.6, height: 10, rx: 0.8, fill: 'currentColor', opacity: bars >= 3 ? 1 : 0.22 }))
     }
 
+    function ResourceIcon({ kind, subtype, size = 14 }) {
+      if (kind === 'memorial' && subtype === 'board') {
+        return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
+          h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 1.8 }),
+          h('rect', { x: 4, y: 4.5, width: 3.5, height: 3, rx: 0.5 }),
+          h('rect', { x: 8.8, y: 4.5, width: 3.2, height: 4.5, rx: 0.5 }),
+          h('path', { d: 'M4 10h3.5' }))
+      }
+      if (kind === 'memorial') {
+        return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
+          h('rect', { x: 2.5, y: 2, width: 11, height: 12, rx: 1.5 }),
+          h('path', { d: 'M5.5 2v12M7.8 5.8h3.4M7.8 8.4h3.4M7.8 11h2' }))
+      }
+      if (kind === 'canvas') {
+        return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
+          h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2 }),
+          h('path', { d: 'M5 10.5 7.4 7.5 9.6 9.5 11.4 6.2' }),
+          h('circle', { cx: 5.2, cy: 5.5, r: 0.9, fill: 'currentColor', stroke: 'none' }))
+      }
+      return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
+        h('path', { d: 'M4 2.2h5.2L12.5 5.5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z' }),
+        h('path', { d: 'M9 2.3v3.4h3.4M5.4 8.2h5.2M5.4 10.8h3.6' }))
+    }
+
+    function formatBytes(n) {
+      if (!Number.isFinite(n) || n < 0) return ''
+      if (n < 1024) return `${n} B`
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
+      return `${(n / (1024 * 1024)).toFixed(1)} MiB`
+    }
+
     function createBoardPage(api) {
       const {
         ctx, store, openSession, IconBoard, sessionTitleOf: hostSessionTitle, listRecentSessions, formatOpError,
@@ -820,6 +929,7 @@ window.__ModuleLoader__.load({
         const proj = state.projects.find(p => p.id === task.projectId)
         const ident = `${proj?.key ?? 'TASK'}-${task.number}`
         const subs = state.tasks.filter(tk => tk.parentTaskId === task.id)
+        const links = Array.isArray(task.links) ? task.links : []
         const stageById = new Map(state.stages.map(s => [s.id, s]))
         if (activeLang() === 'zh') {
           const parts = [
@@ -828,6 +938,9 @@ window.__ModuleLoader__.load({
           ]
           if (subs.length > 0) {
             parts.push('\n子任务：\n' + subs.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${proj?.key ?? 'TASK'}-${s.number} ${s.title}`).join('\n'))
+          }
+          if (links.length > 0) {
+            parts.push('\n关联文档与画布：\n' + links.slice(0, 12).map(l => `- [${l.kind === 'memorial' ? `memorial/${l.subtype ?? 'doc'}` : l.kind}] ${l.title} (${l.ref})`).join('\n'))
           }
           parts.push('\n阶段推进、子任务完成或遇到阻塞时，请通过 board_write 同步更新看板状态。')
           return parts.filter(Boolean).join('\n')
@@ -839,8 +952,114 @@ window.__ModuleLoader__.load({
         if (subs.length > 0) {
           parts.push('\nSubtasks:\n' + subs.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${proj?.key ?? 'TASK'}-${s.number} ${s.title}`).join('\n'))
         }
+        if (links.length > 0) {
+          parts.push('\nLinked resources:\n' + links.slice(0, 12).map(l => `- [${l.kind === 'memorial' ? `memorial/${l.subtype ?? 'doc'}` : l.kind}] ${l.title} (${l.ref})`).join('\n'))
+        }
         parts.push('\nKeep progress updated via board_write when milestones complete or blockers appear.')
         return parts.filter(Boolean).join('\n')
+      }
+
+      const getFetch = () => (typeof fetch === 'function' ? fetch : (ctx.get?.('fetch') ?? globalThis.fetch))
+
+      async function fetchMemorialList() {
+        const fn = getFetch()
+        if (typeof fn !== 'function') return { available: false, items: [] }
+        try {
+          const res = await fn('/memorial/state', { cache: 'no-store' })
+          if (!res.ok) return { available: false, items: [] }
+          const json = await res.json().catch(() => null)
+          if (!json || json.ok === false || !Array.isArray(json.state?.memorials)) {
+            return { available: false, items: [] }
+          }
+          const items = json.state.memorials.map(m => ({
+            id: m.id,
+            subtype: m.kind === 'board' ? 'board' : 'doc',
+            title: (typeof m.title === 'string' && m.title.trim()) ? m.title.trim() : m.id,
+            sessionId: typeof m.sessionId === 'string' ? m.sessionId : '',
+            workspacePath: typeof m.workspacePath === 'string' ? m.workspacePath : '',
+            updatedAt: Number.isFinite(m.updatedAt) ? m.updatedAt : 0,
+          }))
+          return { available: true, items }
+        } catch {
+          return { available: false, items: [] }
+        }
+      }
+
+      async function fetchWorkspaceResources({ projectId, cwd, q }) {
+        const fn = getFetch()
+        if (typeof fn !== 'function') return { cwd: cwd || '', canvases: [], files: [] }
+        const p = new URLSearchParams()
+        if (projectId) p.set('projectId', projectId)
+        if (cwd) p.set('cwd', cwd)
+        if (q) p.set('q', q)
+        const qs = p.toString()
+        const res = await fn(qs ? `task-board/resources?${qs}` : 'task-board/resources', { cache: 'no-store' })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json || json.ok === false) {
+          throw new Error(json?.message || `HTTP ${res.status}`)
+        }
+        return {
+          cwd: json.cwd || cwd || '',
+          canvases: Array.isArray(json.canvases) ? json.canvases : [],
+          files: Array.isArray(json.files) ? json.files : [],
+        }
+      }
+
+      async function fetchFilePreview({ path, cwd }) {
+        const fn = getFetch()
+        if (typeof fn !== 'function') throw new Error('fetch unavailable')
+        const p = new URLSearchParams({ path })
+        if (cwd) p.set('cwd', cwd)
+        const res = await fn(`task-board/file-preview?${p.toString()}`, { cache: 'no-store' })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json || json.ok === false || !json.preview) {
+          const err = new Error(json?.message || `HTTP ${res.status}`)
+          err.code = json?.code
+          throw err
+        }
+        return json.preview
+      }
+
+      function resolveResourceAbsPath(ref, cwd) {
+        if (!ref) return ''
+        if (ref.startsWith('/') || ref.startsWith('~') || /^[A-Za-z]:[\\/]/.test(ref)) return ref
+        const base = typeof cwd === 'string' ? cwd.trim().replace(/\/+$/, '') : ''
+        if (!base) return ref
+        return `${base}/${ref.replace(/^\.?\//, '')}`
+      }
+
+      function isMemorialPluginInstalled() {
+        try {
+          return Boolean(
+            ctx.slots?.entries?.('main')?.some(e => e?.options?.key === 'memorial')
+            || ctx.slots?.entries?.('sidebar.panellist')?.some(e => e?.options?.id === 'memorial'),
+          )
+        } catch {
+          return false
+        }
+      }
+
+      function isCanvasPluginInstalled() {
+        try {
+          return Boolean(ctx.slots?.entries?.('sidebar.right.pane.tab')?.some(e => e?.options?.key === 'dsh-canvas'))
+        } catch {
+          return false
+        }
+      }
+
+      function focusMemorialCardInDom(memorialId) {
+        if (typeof document === 'undefined' || !memorialId) return
+        let attempts = 0
+        const trySelect = () => {
+          const el = document.getElementById(`mmp-card-${memorialId}`)
+          if (el && typeof el.click === 'function') {
+            el.click()
+            return
+          }
+          attempts += 1
+          if (attempts < 12) setTimeout(trySelect, 120)
+        }
+        setTimeout(trySelect, 60)
       }
 
       async function execOp(op) {
@@ -998,7 +1217,8 @@ window.__ModuleLoader__.load({
         const closed = stage ? isClosedCategory(stage.category) : false
         const dTone = dueTone(task.dueAt, closed)
         const hasSessions = task.sessionIds.length > 0
-        const hasMeta = subCounts.total > 0 || showProjectBadge || Boolean(task.dueAt) || hasSessions
+        const linksCount = Array.isArray(task.links) ? task.links.length : 0
+        const hasMeta = subCounts.total > 0 || showProjectBadge || Boolean(task.dueAt) || hasSessions || linksCount > 0
         const stageItems = projectStages.map(st => ({
           key: st.id,
           label: st.name,
@@ -1033,7 +1253,7 @@ window.__ModuleLoader__.load({
           onContextMenu: onContextMenu ? e => onContextMenu(e, task, { canMoveUp, canMoveDown }) : undefined,
           onDragStart: e => onDragStart(e, task),
           onDragOver: e => onDragOver(e, task),
-          onDragLeave: e => onDragLeave(e, task),
+          onDragLeave: onDragLeave ? e => onDragLeave(e, task) : undefined,
           onDrop: e => onDrop(e, task),
           onDragEnd,
         },
@@ -1106,6 +1326,9 @@ window.__ModuleLoader__.load({
             className: 'tbp-meta-item',
             'data-tone': dTone ?? undefined,
           }, h(IconClockOutlineRegular, { size: 11 }), task.dueAt) : null,
+          linksCount > 0 ? wrapTip(linksCount === 1 ? t('linkCountOneTip') : tf('linkCountTip', { n: linksCount }), h('span', {
+            className: 'tbp-meta-item',
+          }, h(IconLinkOutlineRegular, { size: 11 }), linksCount), 'top') : null,
           hasSessions ? wrapTip(t('openChat'), h('button', {
             type: 'button',
             className: 'tbp-meta-btn',
@@ -2607,6 +2830,266 @@ window.__ModuleLoader__.load({
                   : h('div', { className: 'tbp-embed-status' }, h('span', null, t('loadingChat')))))
       }
 
+      function FilePreviewModal({ target, onClose, showToast }) {
+        const [loading, setLoading] = React.useState(true)
+        const [error, setError] = React.useState('')
+        const [preview, setPreview] = React.useState(null)
+        const [rawMode, setRawMode] = React.useState(false)
+
+        React.useEffect(() => {
+          let active = true
+          setLoading(true)
+          setError('')
+          setPreview(null)
+          setRawMode(false)
+          void fetchFilePreview({ path: target.path, cwd: target.cwd || '' }).then(
+            data => {
+              if (!active) return
+              setPreview(data)
+              setLoading(false)
+            },
+            err => {
+              if (!active) return
+              setError(formatOpError ? formatOpError(err) : String(err?.message ?? err))
+              setLoading(false)
+            },
+          )
+          return () => { active = false }
+        }, [target.path, target.cwd])
+
+        const copyPath = async () => {
+          const toCopy = preview?.path || resolveResourceAbsPath(target.path, target.cwd) || target.path
+          if (await copyToClipboard(toCopy)) showToast(t('linkCopiedPath'))
+          else showToast(t('opFailed'), 'error')
+        }
+
+        const displayPath = preview?.path || target.path
+        const canRenderMd = Boolean(preview && !preview.binary && preview.isMarkdown && MarkdownText)
+
+        return h(Modal, {
+          open: true,
+          onClose,
+          title: target.title || preview?.name || t('previewTitle'),
+          closeLabel: t('close'),
+          className: 'tbp-modal tbp-modal-xl',
+          contentClassName: 'tbp-modal-content',
+          footer: h(React.Fragment, null,
+            h(Button, { size: 'sm', variant: 'outline', icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => void copyPath() }, t('previewCopyPath')),
+            h(Button, { size: 'sm', variant: 'primary', onClick: onClose }, t('close'))),
+        }, h('div', { className: 'tbp-preview-wrap' },
+          h('div', { className: 'tbp-preview-meta' },
+            h('span', { className: 'tbp-preview-path', title: displayPath }, displayPath),
+            preview?.size !== undefined ? h('span', { className: 'tbp-count-pill' }, formatBytes(preview.size)) : null,
+            canRenderMd && SegmentedTabs ? h(SegmentedTabs, {
+              size: 'sm',
+              label: t('previewTitle'),
+              value: rawMode ? 'raw' : 'rendered',
+              items: [
+                { id: 'tbp-pv-md', panelId: 'tbp-pv-body', value: 'rendered', label: t('previewRendered') },
+                { id: 'tbp-pv-raw', panelId: 'tbp-pv-body', value: 'raw', label: t('previewRaw') },
+              ],
+              onChange: v => setRawMode(v === 'raw'),
+            }) : null),
+          loading ? h('div', { className: 'tbp-preview-empty', role: 'status' }, t('previewLoading')) : null,
+          !loading && error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, `${t('previewFailed')}: ${error}`) : null,
+          !loading && !error && preview?.truncated ? h('div', { className: 'tbp-banner', 'data-tone': 'warn' },
+            tf('previewTruncated', { size: formatBytes(preview.size) })) : null,
+          !loading && !error && preview?.binary ? h('div', { className: 'tbp-preview-empty' }, t('previewBinary')) : null,
+          !loading && !error && preview && !preview.binary ? h('div', { id: 'tbp-pv-body', className: 'tbp-preview-body' },
+            canRenderMd && !rawMode
+              ? h('div', { className: 'tbp-preview-md' }, h(MarkdownText, { text: preview.content, variant: 'compact', labels: markdownLabels(t) }))
+              : h('pre', { className: 'tbp-preview-pre' }, preview.content)) : null))
+      }
+
+      function ResourcePickerModal({ task, project, onLink, onClose, showToast }) {
+        const [tab, setTab] = React.useState('memorial')
+        const [query, setQuery] = React.useState('')
+        const [manualPath, setManualPath] = React.useState('')
+        const [memState, setMemState] = React.useState({ loading: true, available: true, items: [] })
+        const [wsState, setWsState] = React.useState({ loading: true, error: '', cwd: project?.cwd || '', canvases: [], files: [] })
+        const [linkingKey, setLinkingKey] = React.useState('')
+
+        const linkedKeys = React.useMemo(() => {
+          const set = new Set()
+          for (const item of Array.isArray(task.links) ? task.links : []) {
+            set.add(`${item.kind}:${item.ref}`)
+          }
+          return set
+        }, [task.links])
+
+        const loadAll = React.useCallback(() => {
+          setMemState(prev => ({ ...prev, loading: true }))
+          setWsState(prev => ({ ...prev, loading: true, error: '' }))
+          void fetchMemorialList().then(res => {
+            setMemState({ loading: false, available: res.available, items: res.items })
+          })
+          void fetchWorkspaceResources({ projectId: task.projectId, cwd: project?.cwd || '' }).then(
+            res => setWsState({ loading: false, error: '', cwd: res.cwd || project?.cwd || '', canvases: res.canvases, files: res.files }),
+            err => setWsState(prev => ({ ...prev, loading: false, error: String(err?.message ?? err) })),
+          )
+        }, [task.projectId, project?.cwd])
+
+        React.useEffect(() => {
+          loadAll()
+        }, [loadAll])
+
+        const q = query.trim().toLowerCase()
+        const filteredMemorials = React.useMemo(() => memState.items.filter(m => !q
+          || m.title.toLowerCase().includes(q)
+          || m.id.toLowerCase().includes(q)
+          || m.subtype.includes(q)), [memState.items, q])
+        const filteredCanvases = React.useMemo(() => wsState.canvases.filter(c => !q
+          || c.title.toLowerCase().includes(q)
+          || c.ref.toLowerCase().includes(q)), [wsState.canvases, q])
+        const filteredFiles = React.useMemo(() => wsState.files.filter(f => !q
+          || f.title.toLowerCase().includes(q)
+          || f.ref.toLowerCase().includes(q)), [wsState.files, q])
+
+        const submitLink = async payload => {
+          const key = `${payload.kind}:${payload.ref}`
+          if (linkingKey) return
+          setLinkingKey(key)
+          try {
+            const ok = await onLink(payload)
+            if (ok) showToast(t('linkAdded'))
+          } finally {
+            setLinkingKey('')
+          }
+        }
+
+        const submitManual = async e => {
+          e?.preventDefault?.()
+          const raw = manualPath.trim()
+          if (!raw || linkingKey) return
+          const kind = tab === 'canvas' ? 'canvas' : 'file'
+          const ok = await onLink({
+            kind,
+            ref: raw,
+            cwd: wsState.cwd || project?.cwd || undefined,
+          })
+          if (ok) {
+            setManualPath('')
+            showToast(t('linkAdded'))
+          }
+        }
+
+        const renderRow = ({ key, kind, subtype, title, subtitle, payload }) => {
+          const linked = linkedKeys.has(`${kind}:${payload.ref}`)
+          const isBusy = linkingKey === `${kind}:${payload.ref}`
+          return h('button', {
+            key,
+            type: 'button',
+            className: `tbp-res-item${linked ? ' is-linked' : ''}`,
+            disabled: Boolean(linkingKey),
+            onClick: () => void submitLink(payload),
+          },
+          h('span', { className: 'tbp-res-ico' }, h(ResourceIcon, { kind, subtype, size: 15 })),
+          h('span', { className: 'tbp-res-copy' },
+            h('span', { className: 'tbp-res-title' }, title),
+            subtitle ? h('span', { className: 'tbp-res-sub' }, subtitle) : null),
+          h('span', { className: 'tbp-res-tail' },
+            kind === 'memorial' ? h(Tag, { tone: subtype === 'board' ? 'info' : 'neutral' }, t(subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')) : null,
+            linked ? h(Tag, { tone: 'success' }, t('linkAlreadyLinked')) : null,
+            isBusy ? h('span', { className: 'tbp-count-pill' }, '…') : null))
+        }
+
+        return h(Modal, {
+          open: true,
+          onClose,
+          title: t('linkResourceModalTitle'),
+          closeLabel: t('close'),
+          className: 'tbp-modal tbp-modal-lg',
+          contentClassName: 'tbp-modal-content',
+          footer: h(React.Fragment, null,
+            h(Button, { size: 'sm', variant: 'ghost', icon: h(IconRefreshOutlineRegular, { size: 13 }), onClick: loadAll }, t('linkRefresh')),
+            h(Button, { size: 'sm', variant: 'primary', onClick: onClose }, t('linkDone'))),
+        }, h('div', { className: 'tbp-picker' },
+          SegmentedTabs ? h(SegmentedTabs, {
+            size: 'sm',
+            label: t('linkResourceModalTitle'),
+            value: tab,
+            items: [
+              { id: 'tbp-lk-mem', panelId: 'tbp-lk-panel', value: 'memorial', label: t('linkTabMemorial') },
+              { id: 'tbp-lk-cv', panelId: 'tbp-lk-panel', value: 'canvas', label: t('linkTabCanvas') },
+              { id: 'tbp-lk-file', panelId: 'tbp-lk-panel', value: 'file', label: t('linkTabFile') },
+            ],
+            onChange: next => { setTab(next); setManualPath('') },
+          }) : null,
+          h('div', { className: 'tbp-picker-search' },
+            h(Input, {
+              className: 'tbp-input',
+              value: query,
+              placeholder: t('linkSearchPlaceholder'),
+              'aria-label': t('linkSearchPlaceholder'),
+              prefix: h(IconSearchOutlineRegular, { size: 13 }),
+              onChange: e => setQuery(e.target.value),
+            })),
+          h('div', { id: 'tbp-lk-panel', className: 'tbp-picker-list' },
+            tab === 'memorial' ? (
+              memState.loading
+                ? h('div', { className: 'tbp-picker-empty', role: 'status' }, t('linkLoading'))
+                : !memState.available
+                  ? h('div', { className: 'tbp-picker-empty' }, t('linkMemorialUnavailable'))
+                  : filteredMemorials.length === 0
+                    ? h('div', { className: 'tbp-picker-empty' }, t('linkNoMemorials'))
+                    : filteredMemorials.map(m => renderRow({
+                      key: `mem:${m.id}`,
+                      kind: 'memorial',
+                      subtype: m.subtype,
+                      title: m.title,
+                      subtitle: m.id,
+                      payload: {
+                        kind: 'memorial',
+                        ref: m.id,
+                        title: m.title,
+                        subtype: m.subtype,
+                        ...(m.workspacePath ? { cwd: m.workspacePath } : {}),
+                      },
+                    }))
+            ) : null,
+            tab === 'canvas' ? (
+              wsState.loading
+                ? h('div', { className: 'tbp-picker-empty', role: 'status' }, t('linkLoading'))
+                : wsState.error
+                  ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, wsState.error)
+                  : filteredCanvases.length === 0
+                    ? h('div', { className: 'tbp-picker-empty' }, t('linkNoCanvases'))
+                    : filteredCanvases.map(c => renderRow({
+                      key: `cv:${c.ref}`,
+                      kind: 'canvas',
+                      title: c.title,
+                      subtitle: c.ref,
+                      payload: { kind: 'canvas', ref: c.ref, title: c.title, cwd: c.cwd || wsState.cwd || undefined },
+                    }))
+            ) : null,
+            tab === 'file' ? (
+              wsState.loading
+                ? h('div', { className: 'tbp-picker-empty', role: 'status' }, t('linkLoading'))
+                : wsState.error
+                  ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, wsState.error)
+                  : filteredFiles.length === 0
+                    ? h('div', { className: 'tbp-picker-empty' }, t('linkNoFiles'))
+                    : filteredFiles.map(f => renderRow({
+                      key: `file:${f.ref}`,
+                      kind: 'file',
+                      title: f.title,
+                      subtitle: f.ref,
+                      payload: { kind: 'file', ref: f.ref, title: f.title, cwd: f.cwd || wsState.cwd || undefined },
+                    }))
+            ) : null),
+          tab !== 'memorial' ? h('form', { className: 'tbp-inline-add', onSubmit: submitManual },
+            h(Input, {
+              className: 'tbp-input',
+              value: manualPath,
+              disabled: Boolean(linkingKey),
+              placeholder: tab === 'canvas' ? t('linkManualCanvasPh') : t('linkManualFilePh'),
+              'aria-label': tab === 'canvas' ? t('linkManualCanvasPh') : t('linkManualFilePh'),
+              onChange: e => setManualPath(e.target.value),
+              onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void submitManual() } },
+            }),
+            h(Button, { size: 'sm', variant: 'outline', disabled: Boolean(linkingKey) || !manualPath.trim(), onClick: () => void submitManual() }, t('linkAddManual'))) : null))
+      }
+
       function TaskDetailsBody({
         task,
         state,
@@ -2657,6 +3140,8 @@ window.__ModuleLoader__.load({
         const [editNoteText, setEditNoteText] = React.useState('')
         const [confirmDelNoteId, setConfirmDelNoteId] = React.useState(null)
         const [linkChatOpen, setLinkChatOpen] = React.useState(false)
+        const [linkPickerOpen, setLinkPickerOpen] = React.useState(false)
+        const [previewTarget, setPreviewTarget] = React.useState(null)
         const [busy, setBusy] = React.useState(false)
 
         const lastTaskIdRef = React.useRef(task.id)
@@ -2688,6 +3173,8 @@ window.__ModuleLoader__.load({
             setNoteText('')
             setEditNoteId(null)
             setConfirmDelNoteId(null)
+            setLinkPickerOpen(false)
+            setPreviewTarget(null)
           } else if (lastVersionRef.current !== task.version) {
             const titleWasDirty = titleRef.current !== baseTitleRef.current
             const descWasDirty = descRef.current !== baseDescRef.current
@@ -2852,6 +3339,59 @@ window.__ModuleLoader__.load({
           if (!body || busy) return
           const ok = await mutate({ action: 'update_note', taskId: task.id, noteId, body }, t('noteUpdated'))
           if (ok) { setEditNoteId(null); setEditNoteText('') }
+        }
+
+        const taskLinks = Array.isArray(task.links) ? task.links : []
+
+        const handleLinkResource = async payload => {
+          const res = await execOp({
+            action: 'link_resource',
+            taskId: task.id,
+            ...payload,
+          })
+          if (!res.ok) {
+            showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            return false
+          }
+          return true
+        }
+
+        const handleUnlinkResource = async link => {
+          if (busy) return
+          await mutate({ action: 'unlink_resource', taskId: task.id, linkId: link.id }, t('linkRemoved'))
+        }
+
+        const handleCopyLinkRef = async link => {
+          const val = link.kind === 'memorial' ? link.ref : resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '')
+          if (await copyToClipboard(val || link.ref)) showToast(t('linkCopiedPath'))
+          else showToast(t('opFailed'), 'error')
+        }
+
+        const handleOpenLink = link => {
+          if (link.kind === 'memorial') {
+            const layoutSvc = ctx.get?.('layout')
+            if (isMemorialPluginInstalled() && typeof layoutSvc?.selectPanel === 'function') {
+              layoutSvc.selectPanel('memorial')
+              focusMemorialCardInDom(link.ref)
+              return
+            }
+            void copyToClipboard(link.ref).then(() => showToast(t('linkMemorialMissing')))
+            return
+          }
+          const baseCwd = link.cwd || project?.cwd || ''
+          if (link.kind === 'canvas') {
+            const sidebarRight = ctx.get?.('sidebarRight')
+            const targetSid = activeSessionId || task.primarySessionId || task.sessionIds[0] || null
+            if (targetSid && isCanvasPluginInstalled() && typeof sidebarRight?.openTab === 'function') {
+              const absPath = resolveResourceAbsPath(link.ref, baseCwd)
+              onOpenSession?.(targetSid)
+              sidebarRight.openTab('dsh-canvas', { params: { path: absPath } })
+              return
+            }
+            setPreviewTarget({ path: link.ref, cwd: baseCwd, title: link.title })
+            return
+          }
+          setPreviewTarget({ path: link.ref, cwd: baseCwd, title: link.title })
         }
 
         const recentSessions = linkChatOpen && typeof listRecentSessions === 'function'
@@ -3125,6 +3665,46 @@ window.__ModuleLoader__.load({
                   }))),
             h('section', { className: 'tbp-section' },
               h('div', { className: 'tbp-sec-head' },
+                h('h3', { className: 'tbp-sec-title' }, h(IconLinkOutlineRegular, { size: 14 }), t('sectionLinks'),
+                  taskLinks.length > 0 ? h(Tag, { tone: 'neutral' }, taskLinks.length) : null),
+                h(Button, {
+                  size: 'sm', variant: 'ghost', disabled: busy,
+                  icon: h(IconPlusOutlineRegular, { size: 12 }),
+                  onClick: () => setLinkPickerOpen(true),
+                }, t('linkResourceBtn'))),
+              taskLinks.length > 0 ? h('div', { className: 'tbp-links-list' },
+                taskLinks.map(link => {
+                  const typeLabel = link.kind === 'memorial'
+                    ? t(link.subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')
+                    : t(link.kind === 'canvas' ? 'linkTypeCanvas' : 'linkTypeFile')
+                  const typeTone = link.kind === 'canvas' ? 'info' : (link.kind === 'memorial' && link.subtype === 'board' ? 'warning' : 'neutral')
+                  return h('div', { key: link.id, className: 'tbp-link-row' },
+                    h('button', {
+                      type: 'button',
+                      className: 'tbp-link-main',
+                      title: `${link.title} (${link.ref})`,
+                      onClick: () => handleOpenLink(link),
+                    },
+                    h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: link.kind, subtype: link.subtype, size: 14 })),
+                    h('span', { className: 'tbp-link-copy' },
+                      h('span', { className: 'tbp-link-title' }, link.title),
+                      h('span', { className: 'tbp-link-ref' }, link.ref))),
+                    h(Tag, { tone: typeTone }, typeLabel),
+                    link.kind !== 'memorial' ? wrapTip(t('linkPreview'), h('button', {
+                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkPreview'),
+                      onClick: () => setPreviewTarget({ path: link.ref, cwd: link.cwd || project?.cwd || '', title: link.title }),
+                    }, h(IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
+                    wrapTip(t('linkCopyPath'), h('button', {
+                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkCopyPath'),
+                      onClick: () => void handleCopyLinkRef(link),
+                    }, h(IconCopyOutlineRegular, { size: 12 })), 'top'),
+                    wrapTip(t('unlink'), h('button', {
+                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('unlink'),
+                      onClick: () => void handleUnlinkResource(link),
+                    }, h(IconCloseOutlineRegular, { size: 12 })), 'top'))
+                })) : null),
+            h('section', { className: 'tbp-section' },
+              h('div', { className: 'tbp-sec-head' },
                 h('h3', { className: 'tbp-sec-title' }, h(IconChecklistOutlineRegular, { size: 14 }), t('sectionSubtasks'),
                   subtasks.length > 0 ? h(Tag, { tone: subtasksDone === subtasks.length ? 'success' : 'neutral' }, `${subtasksDone}/${subtasks.length}`) : null)),
               subtasks.length > 0 ? h('div', { className: 'tbp-progress' },
@@ -3226,7 +3806,19 @@ window.__ModuleLoader__.load({
                   onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void addNote() } },
                 }),
                 h('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
-                  h(Button, { size: 'sm', variant: 'outline', disabled: busy || !noteText.trim(), onClick: () => void addNote() }, t('addNote'))))))
+                  h(Button, { size: 'sm', variant: 'outline', disabled: busy || !noteText.trim(), onClick: () => void addNote() }, t('addNote'))))),
+            linkPickerOpen ? h(ResourcePickerModal, {
+              task,
+              project,
+              onLink: handleLinkResource,
+              onClose: () => setLinkPickerOpen(false),
+              showToast,
+            }) : null,
+            previewTarget ? h(FilePreviewModal, {
+              target: previewTarget,
+              onClose: () => setPreviewTarget(null),
+              showToast,
+            }) : null)
       }
 
       function TaskDetailDrawer({
@@ -3460,7 +4052,8 @@ window.__ModuleLoader__.load({
                 const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
                 const selected = selectedTask?.id === tk.id
                 const focused = focusedTaskId === tk.id
-                const hasMeta = projectFilter === 'all' || subCounts.total > 0 || tk.sessionIds.length > 0 || Boolean(tk.dueAt)
+                const linksCount = Array.isArray(tk.links) ? tk.links.length : 0
+                const hasMeta = projectFilter === 'all' || subCounts.total > 0 || tk.sessionIds.length > 0 || linksCount > 0 || Boolean(tk.dueAt)
                 return h('button', {
                   key: tk.id,
                   type: 'button',
@@ -3490,6 +4083,8 @@ window.__ModuleLoader__.load({
                   }, h(IconChecklistOutlineRegular, { size: 11 }), `${subCounts.done}/${subCounts.total}`) : null,
                   tk.sessionIds.length > 0 ? h('span', { className: 'tbp-meta-item' },
                     h(IconNewChatOutlineRegular, { size: 11 }), tk.sessionIds.length) : null,
+                  linksCount > 0 ? h('span', { className: 'tbp-meta-item' },
+                    h(IconLinkOutlineRegular, { size: 11 }), linksCount) : null,
                   tk.dueAt ? h('span', {
                     className: 'tbp-meta-item',
                     'data-tone': dTone ?? undefined,
@@ -4209,8 +4804,8 @@ window.__ModuleLoader__.load({
           })
         }
 
-        const handleCardDragStart = React.useCallback((e, task, sourceColKey) => {
-          dragMetaRef.current = { taskId: task.id, sourceColKey }
+        const handleCardDragStart = React.useCallback((e, task, sourceColKey, sourceLaneKey = null) => {
+          dragMetaRef.current = { taskId: task.id, sourceColKey, sourceLaneKey }
           setDraggingId(task.id)
           try {
             e.dataTransfer.effectAllowed = 'move'
@@ -4224,11 +4819,44 @@ window.__ModuleLoader__.load({
           setDropTarget(null)
         }, [])
 
+        React.useEffect(() => {
+          if (!draggingId || typeof window === 'undefined') return undefined
+          const cleanup = () => handleCardDragEnd()
+          window.addEventListener('dragend', cleanup)
+          window.addEventListener('drop', cleanup)
+          return () => {
+            window.removeEventListener('dragend', cleanup)
+            window.removeEventListener('drop', cleanup)
+          }
+        }, [draggingId, handleCardDragEnd])
+
+        const zoneDropState = (colKey, laneKey) => {
+          if (!draggingId || !dropTarget) return null
+          if (dropTarget.colKey !== colKey || dropTarget.laneKey !== laneKey) return null
+          const src = dragMetaRef.current
+          if (src && src.sourceColKey === colKey && src.sourceLaneKey === laneKey) return 'same'
+          return 'target'
+        }
+
+        const handleZoneDragLeave = React.useCallback((e, colKey, laneKey) => {
+          const rel = e.relatedTarget
+          if (rel && e.currentTarget.contains(rel)) return
+          if (rel && typeof rel.closest === 'function' && rel.closest('[data-drop-zone]')) return
+          const rect = e.currentTarget.getBoundingClientRect()
+          if (e.clientX > rect.left && e.clientX < rect.right && e.clientY > rect.top && e.clientY < rect.bottom) return
+          setDropTarget(prev => (prev && prev.colKey === colKey && prev.laneKey === laneKey ? null : prev))
+        }, [])
+
         const handleCardDragOver = React.useCallback((e, targetTask, colKey, laneKey) => {
           e.preventDefault()
           e.stopPropagation()
+          try { if (e.dataTransfer) e.dataTransfer.dropEffect = 'move' } catch {}
           const dragId = dragMetaRef.current?.taskId
-          if (!dragId || dragId === targetTask.id) return
+          if (!dragId) return
+          if (dragId === targetTask.id) {
+            setDropIfChanged(null)
+            return
+          }
           const dragTask = tasksById.get(dragId)
           const rect = e.currentTarget.getBoundingClientRect()
           const ratio = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5
@@ -4243,6 +4871,7 @@ window.__ModuleLoader__.load({
 
         const handleCellDragOver = React.useCallback((e, colKey, laneKey) => {
           e.preventDefault()
+          try { if (e.dataTransfer) e.dataTransfer.dropEffect = 'move' } catch {}
           if (!dragMetaRef.current?.taskId) return
           setDropIfChanged({ mode: 'append', targetTaskId: null, colKey, laneKey })
         }, [])
@@ -4568,11 +5197,8 @@ window.__ModuleLoader__.load({
             onMoveOrder: handleMoveOrder,
             onQuickChat: handleQuickChat,
             onContextMenu: openTaskContextMenu,
-            onDragStart: (e, tObj) => handleCardDragStart(e, tObj, col.key),
+            onDragStart: (e, tObj) => handleCardDragStart(e, tObj, col.key, laneKey),
             onDragOver: (e, tObj) => handleCardDragOver(e, tObj, col.key, laneKey),
-            onDragLeave: e => {
-              if (!e.currentTarget.contains(e.relatedTarget) && dropTarget?.targetTaskId === tk.id) setDropTarget(null)
-            },
             onDrop: (e, tObj) => {
               e.preventDefault()
               e.stopPropagation()
@@ -4800,12 +5426,16 @@ window.__ModuleLoader__.load({
                 columns.map(col => {
                   const collapsed = isColCollapsed(col)
                   const mobileHidden = col.key !== effectiveMobileColKey
+                  const colDropActive = zoneDropState(col.key, null)
                   if (collapsed && mobileHidden) {
                     return h('section', {
                       key: col.key,
                       className: 'tbp-col is-collapsed is-mobile-hidden',
+                      'data-drop-zone': 'col',
+                      'data-drop-active': colDropActive ?? undefined,
                       onClick: () => toggleColCollapse(col),
                       onDragOver: e => handleCellDragOver(e, col.key, null),
+                      onDragLeave: e => handleZoneDragLeave(e, col.key, null),
                       onDrop: e => { e.preventDefault(); void executeDrop(col, null, 'append', null) },
                     },
                     renderColIcon(col),
@@ -4818,8 +5448,11 @@ window.__ModuleLoader__.load({
                       return h('section', {
                         key: col.key,
                         className: 'tbp-col is-collapsed',
+                        'data-drop-zone': 'col',
+                        'data-drop-active': colDropActive ?? undefined,
                         onClick: () => toggleColCollapse(col),
                         onDragOver: e => handleCellDragOver(e, col.key, null),
+                        onDragLeave: e => handleZoneDragLeave(e, col.key, null),
                         onDrop: e => { e.preventDefault(); void executeDrop(col, null, 'append', null) },
                       },
                       renderColIcon(col),
@@ -4832,6 +5465,14 @@ window.__ModuleLoader__.load({
                     key: col.key,
                     className: `tbp-col${mobileHidden ? ' is-mobile-hidden' : ''}`,
                     'aria-label': col.title,
+                    'data-drop-zone': 'col',
+                    'data-drop-active': colDropActive ?? undefined,
+                    onDragOver: e => handleCellDragOver(e, col.key, null),
+                    onDragLeave: e => handleZoneDragLeave(e, col.key, null),
+                    onDrop: e => {
+                      e.preventDefault()
+                      void executeDrop(col, null, 'append', null)
+                    },
                   },
                   h('div', { className: 'tbp-col-head' },
                     renderColIcon(col),
@@ -4849,14 +5490,6 @@ window.__ModuleLoader__.load({
                   h('div', {
                     className: 'tbp-col-body',
                     'data-drop': isAppendTarget ? 'append' : undefined,
-                    onDragOver: e => handleCellDragOver(e, col.key, null),
-                    onDragLeave: e => {
-                      if (!e.currentTarget.contains(e.relatedTarget) && isAppendTarget) setDropTarget(null)
-                    },
-                    onDrop: e => {
-                      e.preventDefault()
-                      void executeDrop(col, null, 'append', null)
-                    },
                   },
                   col.tasks.length === 0
                     ? h('div', { className: 'tbp-col-empty' }, t('emptyColumn'))
@@ -4873,9 +5506,11 @@ window.__ModuleLoader__.load({
                   columns.map(col => {
                     const collapsed = isColCollapsed(col)
                     const mobileHidden = col.key !== effectiveMobileColKey
+                    const swimHeadActive = Boolean(draggingId && dropTarget && dropTarget.colKey === col.key && dragMetaRef.current?.sourceColKey !== col.key)
                     return h('div', {
                       key: col.key,
                       className: `tbp-swim-col-h${collapsed ? ' is-collapsed' : ''}${mobileHidden ? ' is-mobile-hidden' : ''}`,
+                      'data-drop-active': swimHeadActive ? 'target' : undefined,
                       onClick: collapsed ? () => toggleColCollapse(col) : undefined,
                     },
                     renderColIcon(col),
@@ -4920,14 +5555,15 @@ window.__ModuleLoader__.load({
                         const mobileHidden = col.key !== effectiveMobileColKey
                         const cellTasks = col.tasks.filter(lane.match)
                         const isAppendTarget = dropTarget?.mode === 'append' && dropTarget.colKey === col.key && dropTarget.laneKey === lane.key
+                        const cellDropActive = zoneDropState(col.key, lane.key)
                         return h('div', {
                           key: `${lane.key}:${col.key}`,
                           className: `tbp-lane-cell${colCollapsed ? ' is-collapsed' : ''}${mobileHidden ? ' is-mobile-hidden' : ''}`,
+                          'data-drop-zone': 'cell',
+                          'data-drop-active': cellDropActive ?? undefined,
                           'data-drop': isAppendTarget ? 'append' : undefined,
                           onDragOver: e => handleCellDragOver(e, col.key, lane.key),
-                          onDragLeave: e => {
-                            if (!e.currentTarget.contains(e.relatedTarget) && isAppendTarget) setDropTarget(null)
-                          },
+                          onDragLeave: e => handleZoneDragLeave(e, col.key, lane.key),
                           onDrop: e => {
                             e.preventDefault()
                             void executeDrop(col, lane, 'append', null)
@@ -4949,7 +5585,19 @@ window.__ModuleLoader__.load({
                   : columns.map(col => {
                     const collapsed = isListGroupCollapsed(col)
                     const allowOrder = sortBy === 'manual' && groupBy === 'stage'
-                    return h('section', { key: col.key, className: `tbp-list-group${collapsed ? ' is-collapsed' : ''}` },
+                    const listDropActive = zoneDropState(col.key, null)
+                    return h('section', {
+                      key: col.key,
+                      className: `tbp-list-group${collapsed ? ' is-collapsed' : ''}`,
+                      'data-drop-zone': 'list-group',
+                      'data-drop-active': listDropActive ?? undefined,
+                      onDragOver: e => handleCellDragOver(e, col.key, null),
+                      onDragLeave: e => handleZoneDragLeave(e, col.key, null),
+                      onDrop: e => {
+                        e.preventDefault()
+                        void executeDrop(col, null, 'append', null)
+                      },
+                    },
                       h('div', { className: 'tbp-list-ghead' },
                         h('button', {
                           type: 'button',
@@ -4974,18 +5622,33 @@ window.__ModuleLoader__.load({
                             const parent = tk.parentTaskId ? tasksById.get(tk.parentTaskId) ?? null : null
                             const lbls = tk.labelIds.map(id => labelById.get(id)).filter(Boolean)
                             const subCounts = subtasksCount.get(tk.id) ?? { total: 0, done: 0 }
+                            const linksCount = Array.isArray(tk.links) ? tk.links.length : 0
                             const rt = getTaskRuntime(tk, runtime)
                             const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
                             const pStages = projectStagesCache.get(tk.projectId) ?? []
                             const hasSessions = tk.sessionIds.length > 0
                             const canMoveUp = allowOrder && idx > 0
                             const canMoveDown = allowOrder && idx < col.tasks.length - 1
+                            const rowDropMode = dropTarget && dropTarget.targetTaskId === tk.id && dropTarget.colKey === col.key && dropTarget.laneKey === null
+                              ? dropTarget.mode
+                              : null
                             return h('div', {
                               key: `${col.key}:${tk.id}`,
                               'data-task-id': tk.id,
-                              className: `tbp-list-row${selectedTaskId === tk.id ? ' is-selected' : ''}${focusedTaskId === tk.id ? ' is-focused' : ''}`,
+                              'data-drop': rowDropMode ?? undefined,
+                              draggable: true,
+                              className: `tbp-list-row${draggingId === tk.id ? ' is-dragging' : ''}${selectedTaskId === tk.id ? ' is-selected' : ''}${focusedTaskId === tk.id ? ' is-focused' : ''}`,
                               onClick: () => handleSelectTask(tk.id),
                               onContextMenu: e => openTaskContextMenu(e, tk, { canMoveUp, canMoveDown }),
+                              onDragStart: e => handleCardDragStart(e, tk, col.key, null),
+                              onDragOver: e => handleCardDragOver(e, tk, col.key, null),
+                              onDrop: e => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                const mode = dropTarget?.targetTaskId === tk.id ? dropTarget.mode : 'after'
+                                void executeDrop(col, null, mode, tk)
+                              },
+                              onDragEnd: handleCardDragEnd,
                             },
                             h(PortalMenu, {
                               selectedId: tk.statusId,
@@ -5021,6 +5684,9 @@ window.__ModuleLoader__.load({
                                 className: 'tbp-label-pill',
                                 style: { '--lbl-c': lbl.color },
                               }, h('span', { className: 'tbp-label-dot' }), lbl.name)),
+                              linksCount > 0 ? wrapTip(linksCount === 1 ? t('linkCountOneTip') : tf('linkCountTip', { n: linksCount }), h('span', {
+                                className: 'tbp-meta-item',
+                              }, h(IconLinkOutlineRegular, { size: 11 }), linksCount), 'top') : null,
                               subCounts.total > 0 ? h('span', {
                                 className: 'tbp-meta-item',
                                 'data-tone': subCounts.done === subCounts.total ? 'ok' : undefined,
@@ -5051,7 +5717,8 @@ window.__ModuleLoader__.load({
                                 className: 'tbp-inline-trigger tbp-quick-chat',
                                 'aria-label': hasSessions ? t('openChat') : t('startChat'),
                                 onClick: e => { e.stopPropagation(); handleQuickChat(tk, e) },
-                              }, h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 })), 'top')))
+                              }, h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 })), 'top')),
+                            rowDropMode === 'nest' ? h('span', { className: 'tbp-nest-chip' }, t('nestAsSubtask')) : null)
                           }),
                         renderQuickAdd(col)) : null)
                   })) : null,
@@ -5228,7 +5895,7 @@ window.__ModuleLoader__.load({
 .tbp-modal.tbp-modal-xl{width:min(600px,100%)}
 .tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{box-sizing:border-box}
-.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-label-chip-btn:focus-visible,.tbp-label-chip-del:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-label-chip-btn:focus-visible,.tbp-label-chip-del:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .tbp-input.tbp-input{display:flex;width:100%;min-width:0}
@@ -5280,36 +5947,44 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-body{flex:1;min-height:0;display:flex;overflow:hidden;position:relative}
 .tbp-main{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;position:relative}
 .tbp-board{display:flex;align-items:stretch;gap:10px;padding:12px 16px 24px;min-height:100%;width:max-content;min-width:100%}
-.tbp-col{display:flex;flex-direction:column;width:292px;flex:0 0 292px;min-height:240px;border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1)}
+.tbp-col{display:flex;flex-direction:column;width:292px;flex:0 0 292px;min-height:240px;border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);transition:border-color .14s,background-color .14s,box-shadow .14s}
+.tbp-col[data-drop-active=target]{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 10%,var(--tbp-col-bg));box-shadow:inset 0 0 0 1.5px var(--tbp-ac),0 0 0 2px color-mix(in srgb,var(--tbp-ac) 16%,transparent)}
+.tbp-col[data-drop-active=target] .tbp-col-head{background:color-mix(in srgb,var(--tbp-ac) 12%,transparent);border-bottom-color:color-mix(in srgb,var(--tbp-ac) 35%,transparent)}
+.tbp-col[data-drop-active=same]{border-color:color-mix(in srgb,var(--tbp-ac) 55%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tbp-ac) 40%,transparent)}
 .tbp-col.is-collapsed{width:42px;flex:0 0 42px;align-items:center;cursor:pointer;padding:10px 0;gap:10px}
+.tbp-col.is-collapsed[data-drop-active=target]{color:var(--tbp-ac)}
+.tbp-col.is-collapsed[data-drop-active=target] .tbp-col-vert{color:var(--tbp-ac);font-weight:600}
 .tbp-col-vert{writing-mode:vertical-rl;text-orientation:mixed;font-size:12px;font-weight:500;color:var(--tbp-t2);white-space:nowrap;max-height:180px;overflow:hidden;text-overflow:ellipsis}
-.tbp-col-head{display:flex;align-items:center;gap:6px;height:38px;padding:0 8px 0 11px;border-bottom:.5px solid var(--tbp-b1);flex:none;min-width:0}
+.tbp-col-head{display:flex;align-items:center;gap:6px;height:38px;padding:0 8px 0 11px;border-bottom:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px) var(--dsw-radius-md,12px) 0 0;flex:none;min-width:0;transition:background-color .14s,border-color .14s}
 .tbp-col-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:600;color:var(--tbp-t1)}
 .tbp-col-count{flex:none;font-size:11px;color:var(--tbp-t3);font-variant-numeric:tabular-nums;padding:0 4px}
 .tbp-col-acts{display:flex;align-items:center;gap:2px;flex:none}
 .tbp-col-body{flex:1;display:flex;flex-direction:column;gap:6px;padding:8px;min-height:100px;border-radius:0 0 var(--dsw-radius-md,12px) var(--dsw-radius-md,12px);transition:background-color .12s,box-shadow .12s}
-.tbp-col-body[data-drop=append]{background:var(--tbp-ac-bg);box-shadow:inset 0 0 0 1.5px var(--tbp-ac)}
+.tbp-col-body[data-drop=append]{background:color-mix(in srgb,var(--tbp-ac) 7%,transparent)}
 .tbp-col-empty{padding:16px 8px;text-align:center;font-size:11.5px;color:var(--tbp-t3)}
 .tbp-col-quick{display:flex;align-items:center;gap:5px;padding:0 8px 8px}
 .tbp-col-quick-btn{display:flex;align-items:center;gap:5px;width:100%;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12px;cursor:pointer;text-align:left;transition:background-color .12s,color .12s}
 .tbp-add-stage-col{flex:0 0 180px;height:40px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:.5px dashed var(--tbp-b2);border-radius:var(--dsw-radius-md,12px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12.5px;cursor:pointer;transition:background-color .12s,color .12s,border-color .12s}
 .tbp-swim-wrap{display:flex;flex-direction:column;min-width:max-content;padding:12px 16px 24px;gap:10px}
 .tbp-swim-cols-head{display:flex;gap:10px;position:sticky;top:0;z-index:5;background:var(--dsw-alias-bg-base);padding:4px 0 8px;border-bottom:.5px solid var(--tbp-b1)}
-.tbp-swim-col-h{width:280px;flex:0 0 280px;display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);min-width:0}
+.tbp-swim-col-h{width:280px;flex:0 0 280px;display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);min-width:0;transition:border-color .14s,background-color .14s}
+.tbp-swim-col-h[data-drop-active=target]{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 12%,var(--tbp-col-bg))}
 .tbp-swim-col-h.is-collapsed{width:42px;flex:0 0 42px;justify-content:center;padding:0}
 .tbp-lane{display:flex;flex-direction:column;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg)}
 .tbp-lane-head{display:flex;align-items:center;gap:7px;height:36px;padding:0 12px;border:0;background:transparent;color:var(--tbp-t1);font:inherit;font-size:12.5px;font-weight:600;text-align:left;cursor:pointer;border-bottom:.5px solid var(--tbp-b1)}
 .tbp-lane.is-collapsed .tbp-lane-head{border-bottom:0}
 .tbp-lane-row{display:flex;gap:10px;padding:8px}
-.tbp-lane-cell{width:280px;flex:0 0 280px;min-height:86px;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);transition:background-color .12s,box-shadow .12s}
+.tbp-lane-cell{width:280px;flex:0 0 280px;min-height:86px;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);transition:border-color .14s,background-color .14s,box-shadow .14s}
 .tbp-lane-cell.is-collapsed{width:42px;flex:0 0 42px;align-items:center;justify-content:center;color:var(--tbp-t3);font-size:11px}
-.tbp-lane-cell[data-drop=append]{background:var(--tbp-ac-bg);box-shadow:inset 0 0 0 1.5px var(--tbp-ac)}
+.tbp-lane-cell[data-drop-active=target]{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 11%,var(--dsw-alias-bg-base));box-shadow:inset 0 0 0 1.5px var(--tbp-ac),0 0 0 2px color-mix(in srgb,var(--tbp-ac) 15%,transparent)}
+.tbp-lane-cell[data-drop-active=same]{border-color:color-mix(in srgb,var(--tbp-ac) 55%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tbp-ac) 40%,transparent)}
+.tbp-lane-cell[data-drop=append]{background:color-mix(in srgb,var(--tbp-ac) 12%,var(--dsw-alias-bg-base))}
 .tbp-card{position:relative;display:flex;flex-direction:column;gap:5px;padding:10px 11px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-card);box-shadow:0 1px 2px color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);cursor:pointer;user-select:none;transition:border-color .12s,background-color .12s,box-shadow .12s,opacity .12s}
 .tbp-card.is-dragging{opacity:.42}
 .tbp-card.is-selected{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 6%,var(--tbp-card))}
 .tbp-card.is-focused{box-shadow:0 0 0 1.5px var(--tbp-ac)}
 .tbp-card[data-drop=nest]{box-shadow:inset 0 0 0 1.5px var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 10%,var(--tbp-card))}
-.tbp-card[data-drop=before]::before,.tbp-card[data-drop=after]::after{content:'';position:absolute;left:2px;right:2px;height:2px;border-radius:2px;background:var(--tbp-ac);pointer-events:none;z-index:4}
+.tbp-card[data-drop=before]::before,.tbp-card[data-drop=after]::after{content:'';position:absolute;left:2px;right:2px;height:2.5px;border-radius:2px;background:var(--tbp-ac);box-shadow:0 0 0 1px color-mix(in srgb,var(--tbp-ac) 24%,transparent);pointer-events:none;z-index:4}
 .tbp-card[data-drop=before]::before{top:-4px}
 .tbp-card[data-drop=after]::after{bottom:-4px}
 .tbp-nest-chip{position:absolute;right:6px;bottom:6px;z-index:5;padding:1px 8px;border-radius:999px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-size:10.5px;font-weight:600;line-height:16px;pointer-events:none;white-space:nowrap}
@@ -5336,13 +6011,21 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-meta-item[data-tone=ok]{color:var(--tbp-ok)}
 .tbp-meta-btn{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border:.5px solid var(--tbp-b1);border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:10.5px;cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s}
 .tbp-list{display:flex;flex-direction:column;padding:12px 16px 32px;gap:12px;max-width:1180px;margin:0 auto;width:100%}
-.tbp-list-group{border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-card)}
-.tbp-list-ghead{display:flex;align-items:center;gap:7px;height:36px;padding:0 10px;background:var(--tbp-col-bg);border-bottom:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px) var(--dsw-radius-md,12px) 0 0}
+.tbp-list-group{border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-card);transition:border-color .14s,background-color .14s,box-shadow .14s}
+.tbp-list-group[data-drop-active=target]{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 7%,var(--tbp-card));box-shadow:inset 0 0 0 1.5px var(--tbp-ac),0 0 0 2px color-mix(in srgb,var(--tbp-ac) 16%,transparent)}
+.tbp-list-group[data-drop-active=target] .tbp-list-ghead{background:color-mix(in srgb,var(--tbp-ac) 14%,var(--tbp-col-bg));border-bottom-color:color-mix(in srgb,var(--tbp-ac) 35%,transparent)}
+.tbp-list-group[data-drop-active=same]{border-color:color-mix(in srgb,var(--tbp-ac) 55%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tbp-ac) 40%,transparent)}
+.tbp-list-ghead{display:flex;align-items:center;gap:7px;height:36px;padding:0 10px;background:var(--tbp-col-bg);border-bottom:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px) var(--dsw-radius-md,12px) 0 0;transition:background-color .14s,border-color .14s}
 .tbp-list-group.is-collapsed .tbp-list-ghead{border-bottom:0;border-radius:var(--dsw-radius-md,12px)}
 .tbp-list-gtoggle{display:inline-flex;align-items:center;gap:7px;flex:1;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:12.5px;font-weight:600;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap}
 .tbp-list-rows{display:flex;flex-direction:column}
-.tbp-list-row{display:flex;align-items:center;gap:8px;min-height:38px;padding:5px 10px;border-top:.5px solid var(--tbp-b1);cursor:pointer;transition:background-color .1s}
+.tbp-list-row{position:relative;display:flex;align-items:center;gap:8px;min-height:38px;padding:5px 10px;border-top:.5px solid var(--tbp-b1);cursor:pointer;user-select:none;transition:background-color .1s,opacity .12s}
 .tbp-list-row:first-child{border-top:0}
+.tbp-list-row.is-dragging{opacity:.42}
+.tbp-list-row[data-drop=nest]{box-shadow:inset 0 0 0 1.5px var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 10%,var(--tbp-card))}
+.tbp-list-row[data-drop=before]::before,.tbp-list-row[data-drop=after]::after{content:'';position:absolute;left:8px;right:8px;height:2.5px;border-radius:2px;background:var(--tbp-ac);box-shadow:0 0 0 1px color-mix(in srgb,var(--tbp-ac) 24%,transparent);pointer-events:none;z-index:4}
+.tbp-list-row[data-drop=before]::before{top:-1px}
+.tbp-list-row[data-drop=after]::after{bottom:-1px}
 .tbp-list-row.is-selected{background:color-mix(in srgb,var(--tbp-ac) 8%,transparent)}
 .tbp-list-row.is-focused{box-shadow:inset 2px 0 0 var(--tbp-ac)}
 .tbp-list-main{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow:hidden}
@@ -5436,6 +6119,32 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-sess-row{display:flex;align-items:center;gap:7px;padding:7px 9px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-card);min-width:0}
 .tbp-sess-id{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--tbp-t1)}
 .tbp-sess-id[data-mono=true]{font-family:var(--tbp-mono);font-size:11.5px;color:var(--tbp-t2)}
+.tbp-links-list{display:flex;flex-direction:column;gap:5px}
+.tbp-link-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-card);min-width:0;transition:border-color .12s,background-color .12s}
+.tbp-link-main{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:8px;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;text-align:left;cursor:pointer;overflow:hidden}
+.tbp-link-ico{flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--tbp-t2)}
+.tbp-link-copy{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
+.tbp-link-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:500;color:var(--tbp-t1)}
+.tbp-link-ref{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--tbp-mono);font-size:11px;color:var(--tbp-t3)}
+.tbp-picker{display:flex;flex-direction:column;gap:10px;min-width:0}
+.tbp-picker-search{display:flex;min-width:0}
+.tbp-picker-list{display:flex;flex-direction:column;gap:4px;max-height:280px;overflow-y:auto;overscroll-behavior:contain;padding:2px}
+.tbp-picker-empty{padding:28px 12px;text-align:center;font-size:12.5px;color:var(--tbp-t3)}
+.tbp-res-item{display:flex;align-items:center;gap:9px;width:100%;padding:7px 9px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;text-align:left;cursor:pointer;min-width:0;transition:border-color .12s,background-color .12s}
+.tbp-res-item:disabled{opacity:.55;cursor:default}
+.tbp-res-item.is-linked{border-color:color-mix(in srgb,var(--tbp-ok) 45%,transparent);background:color-mix(in srgb,var(--tbp-ok) 6%,var(--dsw-alias-bg-layer-1))}
+.tbp-res-ico{flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--tbp-t2)}
+.tbp-res-copy{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
+.tbp-res-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:500;color:var(--tbp-t1)}
+.tbp-res-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--tbp-mono);font-size:11px;color:var(--tbp-t3)}
+.tbp-res-tail{display:inline-flex;align-items:center;gap:5px;flex:none}
+.tbp-preview-wrap{display:flex;flex-direction:column;gap:10px;min-width:0}
+.tbp-preview-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.tbp-preview-path{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--tbp-mono);font-size:11.5px;color:var(--tbp-t3)}
+.tbp-preview-body{max-height:min(60vh,520px);overflow:auto;overscroll-behavior:contain;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg)}
+.tbp-preview-md{padding:14px 16px;font-size:13px;line-height:20px}
+.tbp-preview-pre{margin:0;padding:12px 14px;font-family:var(--tbp-mono);font-size:12px;line-height:18px;color:var(--tbp-t1);white-space:pre-wrap;overflow-wrap:anywhere}
+.tbp-preview-empty{padding:28px 12px;text-align:center;font-size:12.5px;color:var(--tbp-t3)}
 .tbp-progress{height:4px;width:100%;border-radius:999px;background:var(--tbp-b1);overflow:hidden}
 .tbp-progress-fill{height:100%;border-radius:999px;background:var(--tbp-ok);transition:width .18s}
 .tbp-sub-list{display:flex;flex-direction:column;gap:4px}
@@ -5480,7 +6189,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--tbp-t3)}
 .tbp-empty-state p{margin:0}
 .tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,black);--dsw-alias-label-primary-foreground:#fff;color:#fff}
-@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover{background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv)}.tbp-card:hover,.tbp-focus-item:hover{border-color:var(--tbp-b3)}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat{opacity:1}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover{border-color:var(--tbp-b1)}.tbp-label-chip:not([data-selected=true]):hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-label-chip-del:hover:not(:disabled){background:var(--tbp-er-bg);color:var(--tbp-er)}}
+@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover,.tbp-res-item:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv)}.tbp-card:hover,.tbp-focus-item:hover,.tbp-link-row:hover,.tbp-res-item:hover:not(:disabled){border-color:var(--tbp-b3)}.tbp-link-main:hover .tbp-link-title{text-decoration:underline}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat{opacity:1}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover{border-color:var(--tbp-b1)}.tbp-label-chip:not([data-selected=true]):hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-label-chip-del:hover:not(:disabled){background:var(--tbp-er-bg);color:var(--tbp-er)}}
 @media (max-width:768px){.tbp-focus-rail{width:100%;flex:1 1 auto;border-right:0}.tbp-focus.is-mobile-work .tbp-focus-rail{display:none}.tbp-focus.is-mobile-queue .tbp-focus-work{display:none}.tbp-focus-back{display:inline-flex}.tbp-focus-bar{flex-wrap:wrap;gap:6px}}
 @media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input{min-height:36px;font-size:16px}.tbp-label-chip{height:30px}.tbp-label-chip-btn{padding:0 5px 0 10px;font-size:12.5px}.tbp-label-chip-del{width:24px;height:24px;margin-right:3px}}
 @media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row{grid-template-columns:minmax(0,1fr)}}
