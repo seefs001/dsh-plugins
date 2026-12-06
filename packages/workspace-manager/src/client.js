@@ -3,7 +3,10 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Modal, Toast, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
+      Button, Input, Modal, Toast, Tooltip,
+      IconCheckOutlineRegular, IconCloseOutlineRegular, IconFolderOpenOutlineRegular,
+      IconPlusOutlineRegular, IconProjectAddOutlineRegular, IconSearchOutlineRegular,
+      IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'workspace-manager'
@@ -80,6 +83,25 @@ window.__ModuleLoader__.load({
       cleanupJobOwner: 'Session: {title}',
       cleanupWorktreeBranch: 'Branch: {branch}',
       close: 'Close',
+      mpTitle: 'Multi-project',
+      mpAttachTip: 'Attach additional projects',
+      mpActiveTip: '{n} additional projects mounted',
+      mpPrimary: 'Primary',
+      mpEmptyHint: 'Mount extra directories to share project context and cross-repo write access.',
+      mpSearch: 'Filter saved workspaces…',
+      mpWorkspaces: 'Saved workspaces',
+      mpNoWorkspaces: 'No matching workspaces.',
+      mpBrowse: 'Browse folder…',
+      mpCustomPath: 'Enter absolute directory path…',
+      mpCustomToggle: 'Custom path',
+      mpAdd: 'Attach',
+      mpClear: 'Clear',
+      mpRemove: 'Detach {name}',
+      mpMissing: 'Missing on disk',
+      mpLimit: '{n}/{max}',
+      mpLoading: 'Loading…',
+      mpFailed: 'Failed to update projects',
+      mpCountChip: '+{n}',
     }
     const ZH = {
       panel: '工作区管理',
@@ -153,10 +175,46 @@ window.__ModuleLoader__.load({
       cleanupJobOwner: '所属会话：{title}',
       cleanupWorktreeBranch: '分支：{branch}',
       close: '关闭',
+      mpTitle: '多项目对话',
+      mpAttachTip: '挂载附加项目目录',
+      mpActiveTip: '已挂载 {n} 个附加项目',
+      mpPrimary: '主项目',
+      mpEmptyHint: '挂载附加目录以注入多仓上下文并支持跨仓读写。',
+      mpSearch: '搜索已保存工作区…',
+      mpWorkspaces: '已保存工作区',
+      mpNoWorkspaces: '没有匹配的工作区。',
+      mpBrowse: '选择目录…',
+      mpCustomPath: '输入绝对目录路径…',
+      mpCustomToggle: '自定义路径',
+      mpAdd: '挂载',
+      mpClear: '清空',
+      mpRemove: '移除 {name}',
+      mpMissing: '目录不存在',
+      mpLimit: '{n}/{max}',
+      mpLoading: '加载中…',
+      mpFailed: '更新项目列表失败',
+      mpCountChip: '+{n}',
     }
 
     const useSource = source => React.useSyncExternalStore(
       fn => source.subscribe(fn), () => source.getSnapshot())
+
+    const normDirPath = value => {
+      if (typeof value !== 'string') return ''
+      const trimmed = value.trim()
+      return trimmed.length > 1 ? trimmed.replace(/[\\/]+$/, '') : trimmed
+    }
+
+    const dirNameOf = value => {
+      const cleaned = normDirPath(value)
+      if (!cleaned) return ''
+      const parts = cleaned.split(/[\\/]/)
+      return parts[parts.length - 1] || cleaned
+    }
+
+    const isImeComposing = event => Boolean(
+      event?.isComposing || event?.nativeEvent?.isComposing || event?.keyCode === 229,
+    )
 
     function IconFolder({ size = 16 }) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
@@ -516,6 +574,513 @@ window.__ModuleLoader__.load({
         }
         const useSortedWorkspaces = selector => selector(React.useSyncExternalStore(subscribeSortedWorkspaces, getSortedWorkspaces))
 
+        const EMPTY_PROJECTS = Object.freeze({
+          loaded: false,
+          loading: false,
+          saving: false,
+          error: null,
+          primaryCwd: '',
+          maxProjects: 16,
+          projects: [],
+        })
+        const MAX_SESSION_CACHE = 64
+        const mpEntries = new Map()
+        const mpListeners = new Map()
+        const mpInflight = new Map()
+        let mpChannel = null
+        if (typeof BroadcastChannel === 'function') {
+          try {
+            mpChannel = new BroadcastChannel('dsh-workspace-manager-projects')
+          } catch {}
+        }
+        const notifyMp = sessionId => {
+          const set = mpListeners.get(sessionId)
+          if (!set) return
+          for (const fn of set) fn()
+        }
+        const setMpEntry = (sessionId, patch) => {
+          if (closed || !sessionId) return
+          const prev = mpEntries.get(sessionId) ?? EMPTY_PROJECTS
+          const next = { ...prev, ...patch }
+          mpEntries.delete(sessionId)
+          mpEntries.set(sessionId, next)
+          while (mpEntries.size > MAX_SESSION_CACHE) {
+            const oldest = mpEntries.keys().next().value
+            if (oldest === undefined || oldest === sessionId) break
+            mpEntries.delete(oldest)
+          }
+          notifyMp(sessionId)
+        }
+        const onMpChannelMessage = event => {
+          if (closed) return
+          const data = event?.data
+          if (!data || data.type !== 'sync' || typeof data.sessionId !== 'string') return
+          if (!mpEntries.has(data.sessionId) && !mpListeners.has(data.sessionId)) return
+          setMpEntry(data.sessionId, {
+            loaded: true,
+            loading: false,
+            saving: false,
+            error: null,
+            primaryCwd: typeof data.primaryCwd === 'string' ? data.primaryCwd : '',
+            maxProjects: Number.isFinite(data.maxProjects) ? data.maxProjects : 16,
+            projects: Array.isArray(data.projects) ? data.projects : [],
+          })
+        }
+        if (mpChannel) {
+          mpChannel.addEventListener('message', onMpChannelMessage)
+        }
+        cleanups.push(() => {
+          mpChannel?.removeEventListener?.('message', onMpChannelMessage)
+          mpChannel?.close?.()
+          mpChannel = null
+          mpEntries.clear()
+          mpListeners.clear()
+          mpInflight.clear()
+        })
+        const subscribeMp = (sessionId, fn) => {
+          if (!sessionId) return () => {}
+          let set = mpListeners.get(sessionId)
+          if (!set) {
+            set = new Set()
+            mpListeners.set(sessionId, set)
+          }
+          set.add(fn)
+          return () => {
+            set.delete(fn)
+            if (set.size === 0) mpListeners.delete(sessionId)
+          }
+        }
+        const getMpSnapshot = sessionId => (sessionId ? (mpEntries.get(sessionId) ?? EMPTY_PROJECTS) : EMPTY_PROJECTS)
+        const loadSessionProjects = (sessionId, force = false) => {
+          if (closed || !sessionId) return Promise.resolve()
+          const current = mpEntries.get(sessionId)
+          if (!force && current?.loaded) return Promise.resolve()
+          const existing = mpInflight.get(sessionId)
+          if (existing && !force) return existing
+          if (!current?.loaded) setMpEntry(sessionId, { loading: true, error: null })
+          const req = fetch(`workspace-manager/session-projects?sessionId=${encodeURIComponent(sessionId)}`, {
+            headers: { accept: 'application/json' },
+            cache: 'no-store',
+            signal: controller.signal,
+          }).then(async res => {
+            const body = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(body?.message || `HTTP ${res.status}`)
+            setMpEntry(sessionId, {
+              loaded: true,
+              loading: false,
+              error: null,
+              primaryCwd: typeof body?.primaryCwd === 'string' ? body.primaryCwd : '',
+              maxProjects: Number.isFinite(body?.maxProjects) ? body.maxProjects : 16,
+              projects: Array.isArray(body?.projects) ? body.projects : [],
+            })
+          }).catch(error => {
+            if (closed || error?.name === 'AbortError') return
+            setMpEntry(sessionId, { loading: false, error: error?.message || t('mpFailed') })
+          }).finally(() => {
+            if (mpInflight.get(sessionId) === req) mpInflight.delete(sessionId)
+          })
+          mpInflight.set(sessionId, req)
+          return req
+        }
+        const mutateSessionProjects = async (sessionId, payload) => {
+          if (closed || !sessionId) return false
+          setMpEntry(sessionId, { saving: true, error: null })
+          try {
+            const res = await fetch('workspace-manager/session-projects', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ ...payload, sessionId }),
+              signal: controller.signal,
+            })
+            const body = await res.json().catch(() => ({}))
+            if (!res.ok) throw new Error(body?.message || `HTTP ${res.status}`)
+            const nextPatch = {
+              loaded: true,
+              loading: false,
+              saving: false,
+              error: null,
+              primaryCwd: typeof body?.primaryCwd === 'string' ? body.primaryCwd : '',
+              maxProjects: Number.isFinite(body?.maxProjects) ? body.maxProjects : 16,
+              projects: Array.isArray(body?.projects) ? body.projects : [],
+            }
+            setMpEntry(sessionId, nextPatch)
+            try {
+              mpChannel?.postMessage?.({
+                type: 'sync',
+                sessionId,
+                primaryCwd: nextPatch.primaryCwd,
+                maxProjects: nextPatch.maxProjects,
+                projects: nextPatch.projects,
+              })
+            } catch {}
+            return true
+          } catch (error) {
+            if (!closed && error?.name !== 'AbortError') {
+              setMpEntry(sessionId, { saving: false, error: error?.message || t('mpFailed') })
+            }
+            return false
+          }
+        }
+
+        const useLayout = React.useLayoutEffect || React.useEffect
+
+        function MultiProjectsPopover({ sessionId, anchor, placement, onClose, Portal, state }) {
+          const panelRef = React.useRef(null)
+          const customInputRef = React.useRef(null)
+          const [pos, setPos] = React.useState(null)
+          const [query, setQuery] = React.useState('')
+          const [customPath, setCustomPath] = React.useState('')
+          const [showCustom, setShowCustom] = React.useState(false)
+          const [picking, setPicking] = React.useState(false)
+          const workspacesSnap = useSortedWorkspaces(s => s)
+          const wsItems = Array.isArray(workspacesSnap?.items) ? workspacesSnap.items : []
+          const uiWs = ctx.get?.('uiWorkspace')
+          const canPickDir = typeof uiWs?.pickDirectory === 'function'
+          const customVisible = !canPickDir || showCustom
+
+          useLayout(() => {
+            const place = () => {
+              const rect = anchor.current?.getBoundingClientRect?.()
+              if (!rect) return
+              const width = Math.min(372, Math.max(260, window.innerWidth - 16))
+              const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+              const above = rect.top - 16
+              const below = window.innerHeight - rect.bottom - 16
+              const openBelow = placement === 'hero'
+                ? (below >= 220 || below >= above)
+                : (above < 220 && below > above)
+              setPos(openBelow
+                ? { left, top: rect.bottom + 6, bottom: undefined, width, maxHeight: Math.min(460, Math.max(200, below)) }
+                : { left, top: undefined, bottom: window.innerHeight - rect.top + 6, width, maxHeight: Math.min(460, Math.max(200, above)) })
+            }
+            place()
+            window.addEventListener('resize', place)
+            return () => window.removeEventListener('resize', place)
+          }, [anchor, placement])
+
+          React.useEffect(() => {
+            void loadSessionProjects(sessionId, true)
+          }, [sessionId])
+
+          React.useEffect(() => {
+            if (showCustom) customInputRef.current?.focus?.()
+          }, [showCustom])
+
+          React.useEffect(() => {
+            const onDown = event => {
+              if (panelRef.current?.contains(event.target) || anchor.current?.contains(event.target)) return
+              onClose(false)
+            }
+            const onKey = event => {
+              if (isImeComposing(event)) return
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                onClose(true)
+              }
+            }
+            document.addEventListener('pointerdown', onDown, true)
+            document.addEventListener('keydown', onKey)
+            return () => {
+              document.removeEventListener('pointerdown', onDown, true)
+              document.removeEventListener('keydown', onKey)
+            }
+          }, [anchor, onClose])
+
+          const fallbackPrimaryWs = wsItems.find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
+          const primaryCwd = state.primaryCwd || fallbackPrimaryWs?.path || ''
+          const primaryNorm = normDirPath(primaryCwd)
+          const primaryTitle = fallbackPrimaryWs?.title || dirNameOf(primaryCwd)
+          const attached = Array.isArray(state.projects) ? state.projects : []
+          const attachedByNorm = new Map(attached.map(item => [normDirPath(item.path), item]))
+          const busy = state.saving || picking
+          const limitReached = attached.length >= (state.maxProjects || 16)
+
+          const needle = query.trim().toLowerCase()
+          const filteredWorkspaces = wsItems.filter(item => {
+            if (!item?.path) return false
+            const norm = normDirPath(item.path)
+            if (primaryNorm && norm === primaryNorm) return false
+            if (!needle) return true
+            return `${item.title || ''} ${item.path}`.toLowerCase().includes(needle)
+          })
+
+          const handleToggleWorkspace = async ws => {
+            if (busy || !ws?.path) return
+            const norm = normDirPath(ws.path)
+            const matched = attachedByNorm.get(norm)
+            if (matched) {
+              await mutateSessionProjects(sessionId, { action: 'remove', path: matched.path })
+            } else {
+              await mutateSessionProjects(sessionId, { action: 'add', path: ws.path, label: ws.title || undefined })
+            }
+          }
+
+          const handleBrowse = async () => {
+            if (busy || !canPickDir || limitReached) return
+            setPicking(true)
+            try {
+              const picked = await uiWs.pickDirectory()
+              if (typeof picked === 'string' && picked.trim()) {
+                await mutateSessionProjects(sessionId, { action: 'add', path: picked })
+              }
+            } catch (error) {
+              setMpEntry(sessionId, { error: error?.message || t('mpFailed') })
+            } finally {
+              setPicking(false)
+            }
+          }
+
+          const handleCustomAdd = async () => {
+            const raw = customPath.trim()
+            if (busy || !raw || limitReached) return
+            const ok = await mutateSessionProjects(sessionId, { action: 'add', path: raw })
+            if (ok) setCustomPath('')
+          }
+
+          if (pos === null) return null
+
+          const FolderGlyph = IconFolderOpenOutlineRegular || IconFolder
+          const panel = h('div', {
+            ref: panelRef,
+            className: 'wm-mp-pop',
+            role: 'dialog',
+            'aria-label': t('mpTitle'),
+            style: { left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.width, maxHeight: pos.maxHeight },
+          },
+          h('div', { className: 'wm-mp-head' },
+            h('div', { className: 'wm-mp-title-wrap' },
+              h('span', { className: 'wm-mp-title' }, t('mpTitle')),
+              attached.length > 0
+                ? h('span', { className: 'wm-mp-limit' }, tf('mpLimit', { n: attached.length, max: state.maxProjects || 16 }))
+                : null),
+            attached.length > 0
+              ? h('button', {
+                type: 'button',
+                className: 'wm-mp-clear',
+                disabled: busy,
+                onClick: () => void mutateSessionProjects(sessionId, { action: 'clear' }),
+              }, t('mpClear'))
+              : null),
+          state.error ? h('div', { className: 'wm-mp-err', role: 'alert' }, state.error) : null,
+          h('div', { className: 'wm-mp-body' },
+            primaryCwd ? h('div', { className: 'wm-mp-primary' },
+              h('span', { className: 'wm-mp-ico' }, h(FolderGlyph, { size: 14 })),
+              h('div', { className: 'wm-mp-meta' },
+                h('span', { className: 'wm-mp-name' }, primaryTitle),
+                h('span', { className: 'wm-mp-path', title: primaryCwd }, primaryCwd)),
+              h('span', { className: 'wm-mp-tag' }, t('mpPrimary'))) : null,
+            attached.length > 0
+              ? h('ul', { className: 'wm-mp-mounted' }, attached.map(item => {
+                const missing = item.status && item.status !== 'directory'
+                return h('li', { key: item.path, className: missing ? 'wm-mp-pill is-warn' : 'wm-mp-pill' },
+                  h('span', { className: 'wm-mp-ico' }, h(FolderGlyph, { size: 14 })),
+                  h('div', { className: 'wm-mp-meta' },
+                    h('span', { className: 'wm-mp-name' }, item.label || dirNameOf(item.path)),
+                    h('span', { className: 'wm-mp-path', title: item.path }, missing ? `${t('mpMissing')} · ${item.path}` : item.path)),
+                  h('button', {
+                    type: 'button',
+                    className: 'wm-mp-rm',
+                    disabled: busy,
+                    'aria-label': tf('mpRemove', { name: item.label || dirNameOf(item.path) }),
+                    title: tf('mpRemove', { name: item.label || dirNameOf(item.path) }),
+                    onClick: () => void mutateSessionProjects(sessionId, { action: 'remove', path: item.path }),
+                  }, IconCloseOutlineRegular ? h(IconCloseOutlineRegular, { size: 12 }) : '×'))
+              }))
+              : h('p', { className: 'wm-mp-empty' }, state.loading ? t('mpLoading') : t('mpEmptyHint')),
+            wsItems.length > 0 ? h('div', { className: 'wm-mp-section' },
+              h('div', { className: 'wm-mp-section-label' }, t('mpWorkspaces')),
+              h('div', { className: 'wm-mp-search' },
+                IconSearchOutlineRegular ? h(IconSearchOutlineRegular, { size: 13 }) : null,
+                h('input', {
+                  type: 'text',
+                  className: 'wm-mp-search-input',
+                  value: query,
+                  placeholder: t('mpSearch'),
+                  'aria-label': t('mpSearch'),
+                  onChange: event => setQuery(event.target.value),
+                  onKeyDown: event => {
+                    if (isImeComposing(event)) return
+                    if (event.key === 'Escape' && query) {
+                      event.stopPropagation()
+                      setQuery('')
+                    }
+                  },
+                })),
+              filteredWorkspaces.length === 0
+                ? h('p', { className: 'wm-mp-none' }, t('mpNoWorkspaces'))
+                : h('ul', { className: 'wm-mp-ws-list' }, filteredWorkspaces.map(ws => {
+                  const norm = normDirPath(ws.path)
+                  const active = attachedByNorm.has(norm)
+                  const disabled = busy || (!active && limitReached)
+                  return h('li', { key: ws.workspaceId || ws.path },
+                    h('button', {
+                      type: 'button',
+                      className: active ? 'wm-mp-ws-row is-active' : 'wm-mp-ws-row',
+                      disabled,
+                      'aria-pressed': active,
+                      onClick: () => void handleToggleWorkspace(ws),
+                    },
+                    h('div', { className: 'wm-mp-meta' },
+                      h('span', { className: 'wm-mp-name' }, ws.title || dirNameOf(ws.path)),
+                      h('span', { className: 'wm-mp-path', title: ws.path }, ws.path)),
+                    h('span', { className: 'wm-mp-check', 'aria-hidden': true },
+                      active
+                        ? (IconCheckOutlineRegular ? h(IconCheckOutlineRegular, { size: 14 }) : '✓')
+                        : (IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 14 }) : '+'))))
+                }))) : null),
+          h('div', { className: 'wm-mp-foot' },
+            canPickDir ? h('div', { className: 'wm-mp-foot-actions' },
+              h(Button, {
+                variant: 'outline',
+                size: 'sm',
+                className: 'wm-mp-foot-btn',
+                disabled: busy || limitReached,
+                onClick: () => void handleBrowse(),
+              }, t('mpBrowse')),
+              h(Button, {
+                variant: 'ghost',
+                size: 'sm',
+                className: 'wm-mp-foot-btn',
+                disabled: busy,
+                onClick: () => setShowCustom(v => !v),
+              }, t('mpCustomToggle'))) : null,
+            customVisible ? h('div', { className: 'wm-mp-custom' },
+              Input
+                ? h(Input, {
+                  ref: customInputRef,
+                  className: 'wm-mp-custom-in',
+                  value: customPath,
+                  disabled: busy || limitReached,
+                  placeholder: t('mpCustomPath'),
+                  'aria-label': t('mpCustomPath'),
+                  onChange: event => setCustomPath(event.target.value),
+                  onKeyDown: event => {
+                    if (isImeComposing(event)) return
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      void handleCustomAdd()
+                    } else if (event.key === 'Escape' && customPath) {
+                      event.stopPropagation()
+                      setCustomPath('')
+                    }
+                  },
+                })
+                : h('input', {
+                  ref: customInputRef,
+                  type: 'text',
+                  className: 'wm-mp-custom-in',
+                  value: customPath,
+                  disabled: busy || limitReached,
+                  placeholder: t('mpCustomPath'),
+                  'aria-label': t('mpCustomPath'),
+                  onChange: event => setCustomPath(event.target.value),
+                  onKeyDown: event => {
+                    if (isImeComposing(event)) return
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      void handleCustomAdd()
+                    } else if (event.key === 'Escape' && customPath) {
+                      event.stopPropagation()
+                      setCustomPath('')
+                    }
+                  },
+                }),
+              h(Button, {
+                variant: 'primary',
+                size: 'sm',
+                className: 'wm-mp-add-btn',
+                disabled: busy || limitReached || !customPath.trim(),
+                onClick: () => void handleCustomAdd(),
+              }, t('mpAdd'))) : null))
+
+          return Portal ? h(Portal, null, panel) : panel
+        }
+
+        function MultiProjectsControl({ sessionId, useDocumentPortal, placement }) {
+          useSource(ctx.locale)
+          const Portal = useDocumentPortal?.()
+          const state = React.useSyncExternalStore(
+            React.useCallback(fn => subscribeMp(sessionId, fn), [sessionId]),
+            React.useCallback(() => getMpSnapshot(sessionId), [sessionId]),
+          )
+          const [open, setOpen] = React.useState(false)
+          const anchorRef = React.useRef(null)
+          React.useEffect(() => {
+            if (sessionId) void loadSessionProjects(sessionId, false)
+          }, [sessionId])
+          React.useEffect(() => {
+            setOpen(false)
+          }, [sessionId])
+          const close = React.useCallback(refocus => {
+            setOpen(false)
+            if (refocus) anchorRef.current?.focus?.({ preventScroll: true })
+          }, [])
+          if (!sessionId) return null
+          const projects = Array.isArray(state.projects) ? state.projects : []
+          const count = projects.length
+          const hasWarn = projects.some(item => item.status && item.status !== 'directory')
+          const tipLines = count === 0
+            ? [t('mpAttachTip')]
+            : [
+              tf('mpActiveTip', { n: count }),
+              ...projects.slice(0, 6).map(item => `${item.label || dirNameOf(item.path)}: ${item.path}`),
+            ]
+          const tipLabel = tipLines.join('\n')
+          const IconComp = IconProjectAddOutlineRegular || IconFolder
+          const cls = [
+            'wm-mp-trigger',
+            placement === 'hero' ? 'wm-mp-hero' : 'wm-mp-composer',
+            count > 0 ? 'is-active' : 'is-empty',
+            hasWarn ? 'is-warn' : '',
+          ].filter(Boolean).join(' ')
+          const button = h('button', {
+            ref: anchorRef,
+            type: 'button',
+            className: cls,
+            'aria-haspopup': 'dialog',
+            'aria-expanded': open,
+            'aria-label': count === 0 ? t('mpAttachTip') : tf('mpActiveTip', { n: count }),
+            title: Tooltip ? undefined : tipLabel,
+            onMouseDown: event => event.preventDefault(),
+            onClick: () => setOpen(v => !v),
+          },
+          h('span', { className: 'wm-mp-trigger-ico', 'aria-hidden': true }, h(IconComp, { size: 15 })),
+          count === 1
+            ? h(React.Fragment, null,
+              h('span', { className: 'wm-mp-chip-name' }, projects[0].label || dirNameOf(projects[0].path)),
+              h('span', { className: 'wm-mp-chip-short' }, tf('mpCountChip', { n: 1 })))
+            : count > 1
+              ? h('span', { className: 'wm-mp-chip-count' }, tf('mpCountChip', { n: count }))
+              : null,
+          hasWarn ? h('span', { className: 'wm-mp-warn-dot', 'aria-hidden': true }) : null)
+
+          return h(React.Fragment, null,
+            Tooltip
+              ? h(Tooltip, {
+                label: tipLabel,
+                side: placement === 'hero' ? 'bottom' : 'top',
+                delayMs: 350,
+                disabled: open,
+                portal: true,
+              }, button)
+              : button,
+            open ? h(MultiProjectsPopover, { sessionId, anchor: anchorRef, placement, onClose: close, Portal, state }) : null)
+        }
+
+        ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+          name: 'conversation.input.left',
+          id: `${NS}-projects`,
+          order: 75,
+          locale: NS,
+        }, props => h(MultiProjectsControl, { ...props, placement: 'composer', key: props.sessionId || 'composer' })))
+
+        ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({
+          name: 'conversation.hero.options',
+          id: `${NS}-projects-hero`,
+          order: 20,
+          locale: NS,
+        }, props => h(MultiProjectsControl, { ...props, placement: 'hero', key: props.sessionId || 'hero' })))
+
         if (typeof ctx.slots.entries === 'function' && typeof ctx.slots.subscribe === 'function') {
           const HERO = 'conversation.hero.workspace'
           const HERO_FLOW = `${HERO}.directoryFlow`
@@ -655,6 +1220,65 @@ window.__ModuleLoader__.load({
 .wm-cu-confirm-paths li+li{margin-top:4px;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .wm-cu-err{margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary)}
 .wm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
+[data-content-phase=hero] .wm-mp-composer{display:none}
+.wm-mp-trigger{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;height:28px;min-width:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;font-weight:500;line-height:20px;white-space:nowrap;cursor:pointer;transition:background-color .15s,color .15s}
+.wm-mp-trigger.is-active{padding:0 8px;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-module-platform);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}
+.wm-mp-trigger.is-warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.wm-mp-trigger[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.wm-mp-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+@media (hover:hover){.wm-mp-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+.wm-mp-trigger-ico{display:inline-flex;align-items:center;justify-content:center;flex:none}
+.wm-mp-chip-name{max-width:132px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wm-mp-chip-short{display:none;font-variant-numeric:tabular-nums;font-size:12px}
+.wm-mp-chip-count{font-variant-numeric:tabular-nums;font-size:12px}
+.wm-mp-warn-dot{width:6px;height:6px;border-radius:999px;background:var(--dsw-alias-state-warn-primary);flex:none}
+@media (max-width:600px){.wm-mp-chip-name{display:none}.wm-mp-chip-short{display:inline}}
+@container (max-width:460px){.wm-mp-chip-name{display:none}.wm-mp-chip-short{display:inline}}
+.wm-mp-pop{position:fixed;z-index:210;display:flex;flex-direction:column;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow:hidden}
+@media (max-width:768px),(pointer:coarse){.wm-mp-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
+.wm-mp-pop :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.wm-mp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);flex:none}
+.wm-mp-title-wrap{display:flex;align-items:center;gap:6px;min-width:0}
+.wm-mp-title{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wm-mp-limit{font-size:11px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);padding:1px 6px;border-radius:999px;background:var(--dsw-alias-bg-module-platform);flex:none}
+.wm-mp-clear{border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;padding:2px 6px;cursor:pointer;flex:none}
+.wm-mp-clear:disabled{opacity:.5;cursor:default}
+@media (hover:hover){.wm-mp-clear:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-error-primary)}}
+.wm-mp-err{padding:7px 12px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:17px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);flex:none;overflow-wrap:anywhere}
+.wm-mp-body{display:flex;flex-direction:column;gap:8px;padding:10px 12px;overflow-y:auto;overscroll-behavior:contain;min-height:0;flex:1}
+.wm-mp-primary,.wm-mp-pill{display:flex;align-items:center;gap:8px;padding:7px 9px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-module-platform);min-width:0}
+.wm-mp-pill{background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-base));border-color:var(--dsw-alias-border-l2)}
+.wm-mp-pill.is-warn{border-color:var(--dsw-alias-state-warn-primary)}
+.wm-mp-ico{display:inline-flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-secondary);flex:none}
+.wm-mp-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.wm-mp-name{font-size:12.5px;font-weight:500;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wm-mp-path{font-size:11px;color:var(--dsw-alias-label-tertiary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wm-mp-pill.is-warn .wm-mp-path{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.wm-mp-tag{flex:none;padding:1px 6px;border-radius:999px;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}
+.wm-mp-mounted{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.wm-mp-rm{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-xs,6px);background:transparent;color:var(--dsw-alias-label-tertiary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.wm-mp-rm:disabled{opacity:.4;cursor:default}
+@media (hover:hover){.wm-mp-rm:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-error-primary)}}
+.wm-mp-empty{margin:0;padding:2px 2px 4px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary)}
+.wm-mp-section{display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
+.wm-mp-section-label{font-size:11px;font-weight:500;color:var(--dsw-alias-label-tertiary)}
+.wm-mp-search{display:flex;align-items:center;gap:6px;height:30px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-tertiary)}
+.wm-mp-search-input{flex:1;min-width:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;outline:none}
+.wm-mp-none{margin:0;padding:8px 4px;font-size:12px;color:var(--dsw-alias-label-tertiary);text-align:center}
+.wm-mp-ws-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;max-height:168px;overflow-y:auto;overscroll-behavior:contain}
+.wm-mp-ws-row{width:100%;display:flex;align-items:center;gap:8px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer;min-width:0}
+.wm-mp-ws-row:disabled{opacity:.45;cursor:default}
+.wm-mp-ws-row.is-active{background:var(--dsw-alias-bg-module-platform)}
+@media (hover:hover){.wm-mp-ws-row:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
+.wm-mp-check{flex:none;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary)}
+.wm-mp-ws-row.is-active .wm-mp-check{color:var(--dsw-alias-state-business-primary)}
+.wm-mp-foot{display:flex;flex-direction:column;gap:8px;padding:8px 12px 10px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);flex:none}
+.wm-mp-foot-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.wm-mp-foot-btn.wm-mp-foot-btn{height:28px;font-size:12px}
+.wm-mp-custom{display:flex;align-items:center;gap:6px;min-width:0}
+.wm-mp-custom-in{flex:1;min-width:0;height:30px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}
+.wm-mp-add-btn.wm-mp-add-btn{flex:none;height:30px;padding:0 10px;font-size:12px}
+@media (pointer:coarse){.wm-mp-search-input,.wm-mp-custom-in{font-size:16px}.wm-mp-ws-row{min-height:40px}.wm-mp-rm{width:32px;height:32px}}
 @container (max-width:560px){.wm-row{align-items:flex-start;flex-wrap:wrap}.wm-row-actions{width:100%;justify-content:flex-end;padding-top:4px}}
 ` },
     },

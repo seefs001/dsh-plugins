@@ -2,11 +2,12 @@ import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { registerMultiProjectFeature } from './projects.js'
 
 const execFileAsync = promisify(execFile)
 
 export const name = 'workspace-manager'
-export const inject = ['workspaceRegistry', 'webServer', 'connection']
+export const inject = ['workspaceRegistry', 'webServer', 'connection', 'storageDomain']
 
 const GIT_TIMEOUT_MS = 4000
 const GIT_CACHE_TTL_MS = 60_000
@@ -317,4 +318,6 @@ export function apply(ctx) {
       return sendJson(res, 400, { message: 'Unsupported cleanup action' })
     },
   }), 'workspace-manager: cleanup action')
+
+  registerMultiProjectFeature(ctx, { rejected, readBody, sendJson, mapPool })
 }

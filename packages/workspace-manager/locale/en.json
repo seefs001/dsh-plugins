@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Workspace manager",
-    "description": "Inspect saved workspace paths on the Host and remove missing or unwanted entries while keeping files and sessions intact."
+    "description": "Inspect saved workspaces, clean up idle resources, and attach multiple project directories per conversation with cross-repo context and write access."
   }
 }

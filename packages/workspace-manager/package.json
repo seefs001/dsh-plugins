@@ -1,7 +1,7 @@
 {
   "name": "dsh-workspace-manager",
   "version": "1.0.0",
-  "description": "Remove saved DSH workspace entries and clean up missing directories without deleting files or sessions.",
+  "description": "Manage saved DSH workspaces, clean up idle resources, and mount multiple project directories per conversation with cross-repo write access.",
   "keywords": [
     "dsh-plugin",
     "dsh",
@@ -54,6 +54,8 @@
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-api-workspace-controller"
       ]
     }
