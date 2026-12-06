@@ -38,6 +38,141 @@ const sameMessage = (event, messageId) => event.type === 'user/message'
   && event.data.source?.kind === 'user' && event.data.id === messageId
 const isEmptyRetryMessage = message => message?.source?.kind === 'retry' && (message.content?.length ?? 0) === 0
 const isEmptyRetryEvent = event => event.type === 'user/message' && isEmptyRetryMessage(event.data)
+const isSeqInRanges = (seq, ranges) => typeof seq === 'number' && ranges.some(([after, before]) => seq > after && seq < before)
+
+function scanSession(events) {
+  const edited = Object.create(null)
+  const hiddenRanges = []
+  const hiddenSeqs = []
+  const surface = []
+  const surfaceToMeta = new Map()
+  let awaitingEditRetry = false
+  let pendingTailEdit = null
+  let currentTurnStartSeq = -1
+  let currentTurnHasUserOrRetry = false
+  let lastCompletedTurnSeq = -1
+  let latestTurnError = null
+  for (const e of events) {
+    if (e.type === 'turn/start') {
+      currentTurnStartSeq = e.seq
+      currentTurnHasUserOrRetry = false
+      latestTurnError = null
+      continue
+    }
+    if (e.type === 'turn/end') {
+      const reason = e.data?.reason
+      if (reason?.kind === 'error') {
+        latestTurnError = {
+          errorSeq: e.seq,
+          turnStartSeq: currentTurnStartSeq,
+          hadUserOrRetry: currentTurnHasUserOrRetry,
+          code: typeof reason.error?.code === 'string' ? reason.error.code : 'UNKNOWN',
+          message: typeof reason.error?.message === 'string' ? reason.error.message : '',
+        }
+      } else {
+        latestTurnError = null
+        if (reason?.kind === 'completed' || reason?.kind === 'max-tokens') lastCompletedTurnSeq = e.seq
+      }
+      continue
+    }
+    if (e.type === 'agent/inbox/spliced') {
+      if (pendingTailEdit && (e.data.inserted ?? []).some(isEmptyRetryMessage)) {
+        hiddenRanges.push([pendingTailEdit.originalSeq, pendingTailEdit.replaceSeq])
+        pendingTailEdit = null
+        awaitingEditRetry = true
+      }
+      continue
+    }
+    if (e.surfaceOp === 'append') {
+      surface.push(e.seq)
+      if (e.type === 'user/message' && e.data.source?.kind === 'user') {
+        const text = textOf(e.data.content)
+        surfaceToMeta.set(e.seq, { messageId: e.data.id, originalSeq: e.seq, currentSeq: e.seq, originalText: text, text })
+        currentTurnHasUserOrRetry = true
+        latestTurnError = null
+        awaitingEditRetry = false
+        pendingTailEdit = null
+      } else if (isEmptyRetryEvent(e)) {
+        currentTurnHasUserOrRetry = true
+        if (awaitingEditRetry || pendingTailEdit) {
+          if (pendingTailEdit) {
+            hiddenRanges.push([pendingTailEdit.originalSeq, pendingTailEdit.replaceSeq])
+            pendingTailEdit = null
+          }
+          hiddenSeqs.push(e.seq)
+          awaitingEditRetry = false
+        }
+      } else if (e.type === 'assistant/message') {
+        awaitingEditRetry = false
+        pendingTailEdit = null
+      }
+    } else if (isReplace(e)) {
+      const startIdx = surface.indexOf(e.surfaceOp.startSeq)
+      const endIdx = surface.indexOf(e.surfaceOp.endSeq)
+      const shadowed = startIdx >= 0 && endIdx >= startIdx
+        ? surface.slice(startIdx, endIdx + 1)
+        : (e.sourceEventSeqs ?? [])
+      const clearedTail = startIdx >= 0 && endIdx === surface.length - 1
+      if (startIdx >= 0 && endIdx >= startIdx) surface.splice(startIdx, endIdx - startIdx + 1, e.seq)
+      let editMeta = null
+      for (const seq of shadowed) {
+        const meta = surfaceToMeta.get(seq)
+        if (meta === undefined) continue
+        surfaceToMeta.delete(seq)
+        if (seq === e.surfaceOp.startSeq && sameMessage(e, meta.messageId)) {
+          const nextText = textOf(e.data.content)
+          const updatedMeta = { ...meta, currentSeq: e.seq, text: nextText }
+          surfaceToMeta.set(e.seq, updatedMeta)
+          if (nextText !== meta.originalText || edited[meta.messageId] !== undefined) {
+            edited[meta.messageId] = { text: nextText, inContext: true, time: e.time }
+          }
+          editMeta = updatedMeta
+        } else if (edited[meta.messageId]) edited[meta.messageId].inContext = false
+      }
+      if (editMeta) {
+        if (shadowed.length > 1) {
+          hiddenRanges.push([editMeta.originalSeq, e.seq])
+          awaitingEditRetry = true
+          pendingTailEdit = null
+        } else if (clearedTail) {
+          pendingTailEdit = { originalSeq: editMeta.originalSeq, replaceSeq: e.seq }
+          awaitingEditRetry = false
+        }
+      }
+    }
+  }
+  const inContextUsers = []
+  for (const seq of surface) {
+    const meta = surfaceToMeta.get(seq)
+    if (meta !== undefined) inContextUsers.push(meta)
+  }
+  const inContextUserIds = inContextUsers.map(meta => meta.messageId)
+  const lastUser = inContextUsers.at(-1) ?? null
+  let latestFailure = null
+  if (latestTurnError !== null && !isSeqInRanges(latestTurnError.errorSeq, hiddenRanges)) {
+    const canRetry = lastUser !== null
+      && lastUser.originalSeq < latestTurnError.errorSeq
+      && (latestTurnError.hadUserOrRetry || lastUser.currentSeq > lastCompletedTurnSeq)
+    if (canRetry) {
+      latestFailure = {
+        errorSeq: latestTurnError.errorSeq,
+        code: latestTurnError.code,
+        message: latestTurnError.message,
+        lastUserMessageId: lastUser.messageId,
+        messageText: lastUser.text,
+        canRetry: true,
+      }
+    }
+  }
+  return {
+    edited,
+    hiddenRanges,
+    hiddenSeqs,
+    inContextUserIds,
+    lastUserMessageId: lastUser?.messageId ?? null,
+    latestFailure,
+  }
+}
 
 export function locate(events, messageId) {
   const index = events.findIndex(e => sameMessage(e, messageId) && e.surfaceOp === 'append')
@@ -90,86 +225,24 @@ export class MessageEdit {
   async inspect({ sessionId, messageId }) {
     const events = await this.events(sessionId)
     const found = locate(events, messageId)
+    const state = scanSession(events)
+    const idx = state.inContextUserIds.indexOf(messageId)
     return {
       text: textOf(found.current.data.content),
       originalText: textOf(found.original.data.content),
       edits: found.edits,
       inContext: found.inContext,
       forkAt: forkBoundary(events, found.index),
+      laterUserCount: idx >= 0 ? state.inContextUserIds.length - 1 - idx : 0,
     }
   }
 
   async list({ sessionId }) {
-    const events = await this.events(sessionId)
-    const edited = Object.create(null)
-    const hiddenRanges = []
-    const hiddenSeqs = []
-    const surface = []
-    const surfaceToMeta = new Map()
-    let awaitingEditRetry = false
-    let pendingTailEdit = null
-    for (const e of events) {
-      if (e.type === 'agent/inbox/spliced') {
-        if (pendingTailEdit && (e.data.inserted ?? []).some(isEmptyRetryMessage)) {
-          hiddenRanges.push([pendingTailEdit.originalSeq, pendingTailEdit.replaceSeq])
-          pendingTailEdit = null
-          awaitingEditRetry = true
-        }
-        continue
-      }
-      if (e.surfaceOp === 'append') {
-        surface.push(e.seq)
-        if (e.type === 'user/message' && e.data.source?.kind === 'user') {
-          surfaceToMeta.set(e.seq, { messageId: e.data.id, originalSeq: e.seq })
-          awaitingEditRetry = false
-          pendingTailEdit = null
-        } else if (isEmptyRetryEvent(e) && (awaitingEditRetry || pendingTailEdit)) {
-          if (pendingTailEdit) {
-            hiddenRanges.push([pendingTailEdit.originalSeq, pendingTailEdit.replaceSeq])
-            pendingTailEdit = null
-          }
-          hiddenSeqs.push(e.seq)
-          awaitingEditRetry = false
-        } else if (e.type === 'assistant/message') {
-          awaitingEditRetry = false
-          pendingTailEdit = null
-        }
-      } else if (isReplace(e)) {
-        const startIdx = surface.indexOf(e.surfaceOp.startSeq)
-        const endIdx = surface.indexOf(e.surfaceOp.endSeq)
-        const shadowed = startIdx >= 0 && endIdx >= startIdx
-          ? surface.slice(startIdx, endIdx + 1)
-          : (e.sourceEventSeqs ?? [])
-        const clearedTail = startIdx >= 0 && endIdx === surface.length - 1
-        if (startIdx >= 0 && endIdx >= startIdx) surface.splice(startIdx, endIdx - startIdx + 1, e.seq)
-        let editMeta = null
-        for (const seq of shadowed) {
-          const meta = surfaceToMeta.get(seq)
-          if (meta === undefined) continue
-          surfaceToMeta.delete(seq)
-          if (seq === e.surfaceOp.startSeq && sameMessage(e, meta.messageId)) {
-            surfaceToMeta.set(e.seq, meta)
-            edited[meta.messageId] = { text: textOf(e.data.content), inContext: true, time: e.time }
-            editMeta = meta
-          } else if (edited[meta.messageId]) edited[meta.messageId].inContext = false
-        }
-        if (editMeta) {
-          if (shadowed.length > 1) {
-            hiddenRanges.push([editMeta.originalSeq, e.seq])
-            awaitingEditRetry = true
-            pendingTailEdit = null
-          } else if (clearedTail) {
-            pendingTailEdit = { originalSeq: editMeta.originalSeq, replaceSeq: e.seq }
-            awaitingEditRetry = false
-          }
-        }
-      }
-    }
-    return { edited, hiddenRanges, hiddenSeqs }
+    return scanSession(await this.events(sessionId))
   }
 
-  async rewrite({ sessionId, messageId, text, clearLater = true, autoContinue = clearLater }) {
-    checkText(text)
+  async applyRewrite({ sessionId, messageId, text, clearLater = true, autoContinue = clearLater, keepText = false }) {
+    if (!keepText) checkText(text)
     if (typeof clearLater !== 'boolean') throw new Error('clearLater must be a boolean')
     if (typeof autoContinue !== 'boolean') throw new Error('autoContinue must be a boolean')
     if (autoContinue && !clearLater) throw new Error('autoContinue requires clearLater')
@@ -180,16 +253,24 @@ export class MessageEdit {
     try {
       task = agent.runMaintenance(async () => {
         const events = await this.events(sessionId)
-        const found = locate(events, messageId)
+        let targetId = messageId
+        if (!targetId) {
+          const state = scanSession(events)
+          targetId = state.lastUserMessageId
+          if (!targetId) throw new Error('There is no user message in context to retry')
+        }
+        const found = locate(events, targetId)
         if (!found.inContext) throw new Error('This message was compacted or cleared and is no longer in the model context')
         const nodes = session.surface.nodes
         const index = nodes.indexOf(found.current.seq)
         if (index < 0) throw new Error('This message is no longer in the model context')
+        const nextText = keepText ? textOf(found.current.data.content) : text
         const replaced = clearLater ? nodes.slice(index) : [found.current.seq]
-        if (textOf(found.current.data.content) === text && replaced.length === 1 && !autoContinue) {
-          return { seq: found.current.seq, originalSeq: found.original.seq, unchanged: true, cleared: false, continued: false }
+        if (!keepText && textOf(found.current.data.content) === nextText && replaced.length === 1 && !autoContinue) {
+          return { messageId: targetId, seq: found.current.seq, originalSeq: found.original.seq, unchanged: true, cleared: false, continued: false }
         }
-        const data = deepFreeze(structuredClone({ ...found.current.data, content: editedContent(found.current.data.content, text) }))
+        const nextContent = keepText ? found.current.data.content : editedContent(found.current.data.content, nextText)
+        const data = deepFreeze(structuredClone({ ...found.current.data, content: nextContent }))
         const event = session.append('user/message', data, {
           surfaceOp: { op: 'replace', startSeq: found.current.seq, endSeq: replaced.at(-1) },
           sourceEventSeqs: replaced,
@@ -208,6 +289,7 @@ export class MessageEdit {
           agent.followup(continuation)
         }
         return {
+          messageId: targetId,
           seq: event.seq,
           originalSeq: found.original.seq,
           cleared: clearLater,
@@ -219,6 +301,14 @@ export class MessageEdit {
       throw new Error(`The agent is busy; stop it or wait until it finishes (${error.message})`, { cause: error })
     }
     return await task
+  }
+
+  rewrite({ sessionId, messageId, text, clearLater = true, autoContinue = clearLater }) {
+    return this.applyRewrite({ sessionId, messageId, text, clearLater, autoContinue, keepText: false })
+  }
+
+  retry({ sessionId, messageId }) {
+    return this.applyRewrite({ sessionId, messageId, clearLater: true, autoContinue: true, keepText: true })
   }
 
   async send({ sessionId, sourceSessionId, messageId, text }) {
@@ -246,6 +336,8 @@ export class MessageEdit {
       case 'inspect': return this.inspect(op)
       case 'list': return this.list(op)
       case 'rewrite': return this.rewrite(op)
+      case 'retry':
+      case 'retry_last': return this.retry(op)
       case 'send': return this.send(op)
       default: throw new Error('Unknown message-edit action')
     }

@@ -5,17 +5,18 @@ window.__ModuleLoader__.load({
     let prim = {}
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const {
-      Modal,
       Button,
-      Checkbox,
       Tooltip,
       writeClipboard,
       IconEditOutlineRegular,
       IconCloseOutlineRegular,
       IconCopyOutlineRegular,
       IconCheckOutlineRegular,
+      IconRefreshOutlineRegular,
+      IconWarningOutlineRegular,
     } = prim
     const h = React.createElement
+
     async function copyToClipboard(text) {
       if (typeof writeClipboard === 'function') {
         try { return (await writeClipboard(text)) !== false } catch {}
@@ -44,36 +45,99 @@ window.__ModuleLoader__.load({
         if (typeof HTMLElement !== 'undefined' && active instanceof HTMLElement) active.focus({ preventScroll: true })
       }
     }
+
     const NS = 'messageEdit'
     const EN = {
-      edit: 'Edit', editHint: 'Edit this message', title: 'Edit message', cancel: 'Cancel', close: 'Close',
-      copy: 'Copy', copied: 'Copied', copyFailed: 'Could not copy the message.',
-      loading: 'Loading…', working: 'Working…',
-      clear: 'Fork and resend', clearHint: 'Creates a new session from just before this message and resends the edited text. The current session stays untouched.',
-      keep: 'Edit in this session', keepHint: 'Updates this message in the current session without switching sessions.',
-      clearLater: 'Clear later messages and resend', clearLaterHint: 'Checked by default: clears later messages and model context, then immediately generates a new reply (uncheck to only rewrite text and keep later history). Completed actions are not undone.',
-      keepUnavailable: 'This message has already been compacted or cleared from context, so it can no longer be edited in place.',
+      edit: 'Edit',
+      editHint: 'Edit this message',
+      editing: 'Editing',
+      editingTitle: 'Editing message',
+      editPlaceholder: 'Edit your message…',
+      scrollToMessage: 'Scroll to original message',
+      cancel: 'Cancel',
+      close: 'Close',
+      copy: 'Copy',
+      copied: 'Copied',
+      copyFailed: 'Could not copy the message.',
+      loading: 'Loading…',
+      working: 'Working…',
+      retrying: 'Retrying…',
+      keep: 'Edit in session',
+      keepHint: 'Update this message in the current session without switching sessions.',
+      clear: 'Fork and resend',
+      clearHint: 'Create a new session from just before this message and resend the edited text.',
+      clearLater: 'Clear later & resend',
+      clearLaterHint: 'Hide later messages, clear later model context, and generate a new reply immediately.',
+      textOnly: 'Replace text only',
+      textOnlyHint: 'Only replace this message text while keeping later messages and history.',
+      keepUnavailable: 'This message is no longer in model context and cannot be edited in place.',
       forkUnavailable: 'There is no earlier history to branch from.',
-      submitClear: 'Branch and send', submitKeep: 'Save to context', submitTrim: 'Save and resend',
-      edited: 'Edited', compacted: '(no longer in context)',
-      empty: 'The message cannot be empty.', unchanged: 'Nothing changed.',
-      discardPrompt: 'Discard unsaved edits?', discard: 'Discard',
-      laterHidden: 'Later messages hidden', laterHiddenHint: 'Messages after this one were hidden when it was rewritten and are no longer in the model context.',
+      submitClear: 'Fork & send',
+      submitKeep: 'Save text',
+      submitTrim: 'Save & resend',
+      edited: 'Edited',
+      compacted: '(no longer in context)',
+      empty: 'The message cannot be empty.',
+      unchanged: 'Nothing changed.',
+      agentBusy: 'The agent is busy. Stop it or wait until it finishes before editing in place.',
+      laterHidden: 'Later messages hidden',
+      laterHiddenHint: 'Messages after this one were hidden when it was rewritten and are no longer in the model context.',
+      retry: 'Retry',
+      retryHint: 'Retry from this message',
+      retryUnavailable: 'This message is no longer in model context.',
+      retryBusyHint: 'Wait for the current response to finish.',
+      retryConfirm: 'Clear {n} later turns & retry?',
+      retryConfirmOne: 'Clear 1 later turn & retry?',
+      retryConfirmBtn: 'Confirm retry',
+      failureBanner: 'Response failed · Retry from last message',
+      retryLast: 'Retry last',
+      editAndRetry: 'Edit & retry',
     }
     const ZH = {
-      edit: '编辑', editHint: '编辑这条消息', title: '编辑消息', cancel: '取消', close: '关闭',
-      copy: '复制', copied: '已复制', copyFailed: '无法复制消息。',
-      loading: '正在加载…', working: '正在处理…',
-      clear: '分叉并重发', clearHint: '另开一个新会话，从这条消息之前重新发送修改后的内容，原会话保持不变。',
-      keep: '在当前会话修改', keepHint: '在当前会话直接改写这条消息，不切换会话。',
-      clearLater: '清空后续消息并重新回答', clearLaterHint: '默认勾选：隐藏后续消息、清空后续模型上下文并立即重新生成回复（取消勾选则仅改写正文并保留后续内容）。已经做过的操作不会撤回。',
-      keepUnavailable: '这条消息已被压缩或从上下文中清空，无法在原处改写。',
+      edit: '编辑',
+      editHint: '编辑这条消息',
+      editing: '编辑中',
+      editingTitle: '正在编辑消息',
+      editPlaceholder: '输入修改后的消息内容…',
+      scrollToMessage: '定位到原消息',
+      cancel: '取消',
+      close: '关闭',
+      copy: '复制',
+      copied: '已复制',
+      copyFailed: '无法复制消息。',
+      loading: '正在加载…',
+      working: '正在提交…',
+      retrying: '正在重试…',
+      keep: '当前会话修改',
+      keepHint: '在当前会话直接改写这条消息，不切换会话。',
+      clear: '分叉并重发',
+      clearHint: '另开一个新会话，从这条消息之前重新发送修改后的内容，原会话保持不变。',
+      clearLater: '清空后续并重新回答',
+      clearLaterHint: '隐藏后续消息、清空后续模型上下文并立即重新生成回复。',
+      textOnly: '仅替换文本',
+      textOnlyHint: '仅改写这条消息正文，保留后续界面消息与对话历史。',
+      keepUnavailable: '这条消息已被压缩或移出上下文，无法在当前会话原处改写。',
       forkUnavailable: '这条消息之前没有可分支的历史。',
-      submitClear: '分支并发送', submitKeep: '保存到上下文', submitTrim: '保存并重新回答',
-      edited: '已编辑', compacted: '（已不在上下文中）',
-      empty: '消息不能为空。', unchanged: '内容没有变化。',
-      discardPrompt: '放弃未保存的修改？', discard: '放弃',
-      laterHidden: '后续消息已隐藏', laterHiddenHint: '改写这条消息时已隐藏其后的消息，它们不再属于模型上下文。',
+      submitClear: '分叉并发送',
+      submitKeep: '保存文本',
+      submitTrim: '提交修改',
+      edited: '已编辑',
+      compacted: '（已不在上下文中）',
+      empty: '消息不能为空。',
+      unchanged: '内容没有变化。',
+      agentBusy: '当前正在回复中，请先停止或等待完成后再就地修改。',
+      laterHidden: '后续消息已隐藏',
+      laterHiddenHint: '改写这条消息时已隐藏其后的消息，它们不再属于模型上下文。',
+      retry: '重试',
+      retryHint: '从这条消息重新生成回复',
+      retryUnavailable: '这条消息已不在模型上下文中，无法直接重试。',
+      retryBusyHint: '请等待当前回复结束后重试。',
+      retryConfirm: '清空后续 {n} 轮并重试？',
+      retryConfirmOne: '清空后续 1 轮并重试？',
+      retryConfirmBtn: '确认重试',
+      failureBanner: '模型响应失败 · 从上一条消息重试',
+      retryLast: '重试上一条',
+      editAndRetry: '编辑后重试',
     }
 
     async function op(body, signal) {
@@ -86,7 +150,24 @@ window.__ModuleLoader__.load({
       return data.value
     }
 
-    const EMPTY_STATE = { edited: {}, hiddenRanges: [], hiddenSeqs: [] }
+    const EMPTY_STATE = {
+      edited: {},
+      hiddenRanges: [],
+      hiddenSeqs: [],
+      inContextUserIds: [],
+      lastUserMessageId: null,
+      latestFailure: null,
+      loaded: false,
+    }
+    const textOfBlocks = content => (content ?? [])
+      .filter(block => block?.type === 'text' && typeof block.text === 'string')
+      .map(block => block.text)
+      .join('\n\n')
+    function compactSnippet(text) {
+      if (typeof text !== 'string') return ''
+      const normalized = text.replace(/\s+/g, ' ').trim()
+      return normalized.length > 96 ? `${normalized.slice(0, 96)}…` : normalized
+    }
     function isSeqInRanges(seq, ranges) {
       if (typeof seq !== 'number') return false
       for (const [afterSeq, beforeSeq] of ranges) {
@@ -105,6 +186,55 @@ window.__ModuleLoader__.load({
     }
 
     const lists = new Map()
+    const editSessions = new Map()
+
+    function notifyStore(entry) {
+      for (const fn of entry.listeners) fn()
+    }
+
+    function editEntryOf(sessionId) {
+      let entry = editSessions.get(sessionId)
+      if (!entry) {
+        entry = { value: null, listeners: new Set(), inspectController: null }
+        editSessions.set(sessionId, entry)
+      }
+      return entry
+    }
+
+    function setEditValue(sessionId, nextValue) {
+      const entry = editEntryOf(sessionId)
+      entry.value = nextValue
+      for (const fn of entry.listeners) fn()
+      if (entry.value === null && entry.listeners.size === 0) editSessions.delete(sessionId)
+    }
+
+    function maybeDisposeEditEntry(sessionId, entry) {
+      if (entry.value !== null || entry.listeners.size > 0) return
+      entry.inspectController?.abort()
+      entry.inspectController = null
+      if (editSessions.get(sessionId) === entry) editSessions.delete(sessionId)
+    }
+
+    function getSessionInput(ctx, sessionId) {
+      const actx = ctx.sessions.scope?.(sessionId)
+      if (!actx) return null
+      try {
+        return ctx.conversation?.input?.for(actx) ?? null
+      } catch {
+        return null
+      }
+    }
+
+    function focusComposer(sessionInput) {
+      if (!sessionInput || typeof sessionInput.focus !== 'function') return
+      try { sessionInput.focus() } catch {}
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          try { sessionInput.focus() } catch {}
+        })
+      }
+    }
+
     function syncFlow(ctx, flowEl, rec, sessionId, entry, force) {
       const binding = ctx.sessions.binding?.(sessionId)
       const conversation = binding && ctx.uiConversation?.binding?.(binding)
@@ -165,9 +295,11 @@ window.__ModuleLoader__.load({
       }
       rec.hadHidden = anyHidden
     }
+
     function syncAllFlows(ctx, sessionId, entry, force) {
       for (const [flowEl, rec] of entry.flows) syncFlow(ctx, flowEl, rec, sessionId, entry, force)
     }
+
     function ensureBinding(ctx, sessionId, entry) {
       if (entry.bindingCleanup) return
       const binding = ctx.sessions.binding?.(sessionId)
@@ -184,14 +316,79 @@ window.__ModuleLoader__.load({
       if (typeof binding.eventSource?.subscribe === 'function') {
         unsubs.push(binding.eventSource.subscribe(() => {
           const change = binding.eventSource.getSnapshot?.()?.change
-          if (change?.kind !== 'append') return
-          if (change.entries?.some(({ event }) => event?.type === 'user/message' && event.surfaceOp !== undefined && event.surfaceOp !== 'append')) {
+          if (!change) return
+          if (change.kind === 'replace') {
             void entry.refresh()
+            return
           }
+          if (change.kind !== 'append' || !Array.isArray(change.entries)) return
+          let needsRefresh = false
+          let stateChanged = false
+          let nextValue = entry.value
+          for (const item of change.entries) {
+            const event = item?.event
+            if (!event) continue
+            if (event.type === 'user/message') {
+              if (event.surfaceOp !== undefined && event.surfaceOp !== 'append') {
+                needsRefresh = true
+              } else if (event.surfaceOp === 'append' && event.data?.source?.kind === 'user') {
+                const messageId = event.data.id
+                const msgText = textOfBlocks(event.data.content)
+                if (typeof messageId === 'string') {
+                  entry.messageTexts.set(messageId, msgText)
+                  const ids = nextValue.inContextUserIds.includes(messageId)
+                    ? nextValue.inContextUserIds
+                    : [...nextValue.inContextUserIds, messageId]
+                  nextValue = {
+                    ...nextValue,
+                    inContextUserIds: ids,
+                    lastUserMessageId: messageId,
+                    latestFailure: null,
+                  }
+                  stateChanged = true
+                }
+              }
+            } else if (event.type === 'turn/start') {
+              if (nextValue.latestFailure !== null) {
+                nextValue = { ...nextValue, latestFailure: null }
+                stateChanged = true
+              }
+            } else if (event.type === 'turn/end') {
+              const reason = event.data?.reason
+              if (reason?.kind === 'error') {
+                needsRefresh = true
+                if (nextValue.lastUserMessageId) {
+                  const lastId = nextValue.lastUserMessageId
+                  const msgText = nextValue.edited[lastId]?.text ?? entry.messageTexts.get(lastId) ?? ''
+                  nextValue = {
+                    ...nextValue,
+                    latestFailure: {
+                      errorSeq: event.seq,
+                      code: typeof reason.error?.code === 'string' ? reason.error.code : 'UNKNOWN',
+                      message: typeof reason.error?.message === 'string' ? reason.error.message : '',
+                      lastUserMessageId: lastId,
+                      messageText: msgText,
+                      canRetry: true,
+                    },
+                  }
+                  stateChanged = true
+                }
+              } else if (nextValue.latestFailure !== null) {
+                nextValue = { ...nextValue, latestFailure: null }
+                stateChanged = true
+              }
+            }
+          }
+          if (stateChanged) {
+            entry.value = nextValue
+            notifyStore(entry)
+          }
+          if (needsRefresh) void entry.refresh()
         }))
       }
       entry.bindingCleanup = () => { for (const unsub of unsubs) unsub() }
     }
+
     function disposeStore(entry, restoreDom) {
       for (const [flowEl, rec] of entry.flows) {
         if (rec.frame) cancelAnimationFrame(rec.frame)
@@ -207,33 +404,96 @@ window.__ModuleLoader__.load({
       entry.bindingCleanup?.()
       entry.bindingCleanup = null
     }
+
     function maybeDisposeStore(sessionId, entry) {
       if (entry.listeners.size || entry.flows.size) return
       disposeStore(entry, false)
       if (lists.get(sessionId) === entry) lists.delete(sessionId)
     }
+
     function editsStore(ctx, sessionId) {
       let entry = lists.get(sessionId)
       if (!entry) {
-        entry = { value: EMPTY_STATE, hiddenRetryRpcIds: new Set(), listeners: new Set(), flows: new Map(), generation: 0, bindingCleanup: null }
+        entry = {
+          value: EMPTY_STATE,
+          hiddenRetryRpcIds: new Set(),
+          messageTexts: new Map(),
+          listeners: new Set(),
+          flows: new Map(),
+          generation: 0,
+          bindingCleanup: null,
+        }
         entry.refresh = () => {
           const generation = ++entry.generation
           return op({ action: 'list', sessionId }).then(v => {
             if (generation !== entry.generation) return
+            const edited = v.edited ?? {}
+            const hiddenRanges = Array.isArray(v.hiddenRanges) ? v.hiddenRanges : []
+            const hiddenSeqs = Array.isArray(v.hiddenSeqs) ? v.hiddenSeqs : []
+            const inContextUserIds = Array.isArray(v.inContextUserIds) ? v.inContextUserIds : []
+            const lastUserMessageId = typeof v.lastUserMessageId === 'string' ? v.lastUserMessageId : null
+            const latestFailure = v.latestFailure && v.latestFailure.canRetry ? v.latestFailure : null
+            if (latestFailure?.lastUserMessageId && typeof latestFailure.messageText === 'string') {
+              entry.messageTexts.set(latestFailure.lastUserMessageId, latestFailure.messageText)
+            }
+            for (const [id, item] of Object.entries(edited)) {
+              if (typeof item?.text === 'string') entry.messageTexts.set(id, item.text)
+            }
             entry.value = {
-              edited: v.edited ?? {},
-              hiddenRanges: Array.isArray(v.hiddenRanges) ? v.hiddenRanges : [],
-              hiddenSeqs: Array.isArray(v.hiddenSeqs) ? v.hiddenSeqs : [],
+              edited,
+              hiddenRanges,
+              hiddenSeqs,
+              inContextUserIds,
+              lastUserMessageId,
+              latestFailure,
+              loaded: true,
             }
             syncAllFlows(ctx, sessionId, entry, true)
-            for (const fn of entry.listeners) fn()
+            notifyStore(entry)
           }).catch(() => {})
         }
         lists.set(sessionId, entry)
+        ensureBinding(ctx, sessionId, entry)
         void entry.refresh()
+      } else {
+        ensureBinding(ctx, sessionId, entry)
       }
       return entry
     }
+
+    function applyMutationResult(ctx, sessionId, messageId, text, originalText, result) {
+      const store = lists.get(sessionId)
+      if (!store) return
+      if (typeof result?.continuationRpcId === 'string') store.hiddenRetryRpcIds.add(result.continuationRpcId)
+      const hiddenRanges = result?.cleared && typeof result.originalSeq === 'number' && typeof result.seq === 'number'
+        ? [...store.value.hiddenRanges, [result.originalSeq, result.seq]]
+        : store.value.hiddenRanges
+      let edited = store.value.edited
+      const targetId = result?.messageId ?? messageId
+      if (typeof targetId === 'string' && typeof text === 'string') {
+        store.messageTexts.set(targetId, text)
+        if (text !== originalText || edited[targetId] !== undefined) {
+          edited = { ...edited, [targetId]: { text, inContext: true } }
+        }
+      }
+      let inContextUserIds = store.value.inContextUserIds
+      if (result?.cleared && typeof targetId === 'string') {
+        const idx = inContextUserIds.indexOf(targetId)
+        if (idx >= 0) inContextUserIds = inContextUserIds.slice(0, idx + 1)
+      }
+      store.value = {
+        ...store.value,
+        edited,
+        hiddenRanges,
+        inContextUserIds,
+        lastUserMessageId: inContextUserIds.at(-1) ?? store.value.lastUserMessageId,
+        latestFailure: result?.cleared || result?.continued ? null : store.value.latestFailure,
+      }
+      syncAllFlows(ctx, sessionId, store, true)
+      notifyStore(store)
+      void store.refresh()
+    }
+
     function attachFlow(ctx, sessionId, flowEl) {
       const entry = editsStore(ctx, sessionId)
       ensureBinding(ctx, sessionId, entry)
@@ -309,7 +569,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    const SUBMIT_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '') ? '⌘↵' : 'Ctrl+↵'
     function Tip({ label, side = 'top', disabled = false, children }) {
       if (Tooltip) return h(Tooltip, { label, side, portal: true, disabled }, children)
       return children
@@ -318,14 +577,14 @@ window.__ModuleLoader__.load({
       if (Button) return h(Button, { variant, size, icon, ...rest }, ...children)
       return h('button', { type: 'button', ...rest }, icon, ...children)
     }
-    function EditIcon() {
-      if (IconEditOutlineRegular) return h(IconEditOutlineRegular, { size: 15 })
-      return h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+    function EditIcon({ size = 15 } = {}) {
+      if (IconEditOutlineRegular) return h(IconEditOutlineRegular, { size })
+      return h('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('path', { d: 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4' }))
     }
-    function CloseIcon() {
-      if (IconCloseOutlineRegular) return h(IconCloseOutlineRegular, { size: 14 })
-      return h('svg', { viewBox: '0 0 14 14', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', 'aria-hidden': true },
+    function CloseIcon({ size = 14 } = {}) {
+      if (IconCloseOutlineRegular) return h(IconCloseOutlineRegular, { size })
+      return h('svg', { viewBox: '0 0 14 14', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', 'aria-hidden': true },
         h('path', { d: 'M3.5 3.5 10.5 10.5M10.5 3.5 3.5 10.5' }))
     }
     function CopyIcon() {
@@ -338,165 +597,40 @@ window.__ModuleLoader__.load({
       return h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, 'aria-hidden': true },
         h('path', { d: 'm5 12 4 4L19 6' }))
     }
+    function RefreshIcon({ size = 15 } = {}) {
+      if (IconRefreshOutlineRegular) return h(IconRefreshOutlineRegular, { size })
+      return h('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+        h('path', { d: 'M21 12a9 9 0 1 1-2.64-6.36L21 8' }), h('path', { d: 'M21 3v5h-5' }))
+    }
+    function WarningIcon({ size = 14 } = {}) {
+      if (IconWarningOutlineRegular) return h(IconWarningOutlineRegular, { size })
+      return h('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+        h('circle', { cx: 12, cy: 12, r: 9 }), h('path', { d: 'M12 8v4m0 4h.01' }))
+    }
 
     return {
-      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'uiConversation'],
+      inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'uiConversation', 'conversation'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'message-edit: en')
         ctx.effect(() => ctx.locale.register(NS, 'zh', ZH), 'message-edit: zh')
         const t = ctx.locale.bind(NS)
         ctx.effect(() => () => {
+          for (const entry of editSessions.values()) {
+            entry.inspectController?.abort()
+            entry.inspectController = null
+            entry.value = null
+            for (const fn of entry.listeners) fn()
+          }
+          editSessions.clear()
           for (const entry of lists.values()) disposeStore(entry, true)
           lists.clear()
+          if (typeof document !== 'undefined') {
+            for (const el of document.querySelectorAll('[data-dme-editing]')) el.removeAttribute('data-dme-editing')
+          }
         }, 'message-edit: edit cache')
         const useLocale = () => React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
 
-        function Dialog({ sessionId, messageId, onClose, onDone }) {
-          useLocale()
-          const alive = React.useRef(true)
-          const [info, setInfo] = React.useState(null)
-          const [text, setText] = React.useState('')
-          const [mode, setMode] = React.useState('keep')
-          const [clearLater, setClearLater] = React.useState(true)
-          const [busy, setBusy] = React.useState(false)
-          const [error, setError] = React.useState('')
-          React.useEffect(() => {
-            alive.current = true
-            const controller = new AbortController()
-            op({ action: 'inspect', sessionId, messageId }, controller.signal).then(v => {
-              if (controller.signal.aborted) return
-              setInfo(v); setText(v.text)
-              if (v.forkAt !== null && v.forkAt !== undefined) setMode('clear')
-            }).catch(e => { if (!controller.signal.aborted) setError(e.message) })
-            return () => {
-              alive.current = false
-              controller.abort()
-            }
-          }, [])
-          const canClear = info?.forkAt !== null && info?.forkAt !== undefined
-          const canKeep = Boolean(info?.inContext)
-          const [confirmDiscard, setConfirmDiscard] = React.useState(false)
-          const dirty = Boolean(info) && text !== info.text
-          const handleClose = () => {
-            if (busy) return
-            if (confirmDiscard) { setConfirmDiscard(false); return }
-            if (dirty) { setConfirmDiscard(true); return }
-            onClose()
-          }
-          const submit = async () => {
-            if (!text.trim()) { setError(t('empty')); return }
-            if (!info || busy || (mode === 'keep' ? !canKeep : !canClear)) return
-            if (mode === 'keep' && !clearLater && text === info.text) { setError(t('unchanged')); return }
-            setBusy(true); setError('')
-            try {
-              if (mode === 'keep') {
-                const result = await op({ action: 'rewrite', sessionId, messageId, text, clearLater, autoContinue: clearLater })
-                if (alive.current) onDone(text, result)
-              } else {
-                const childId = await ctx.sessions.fork({ sessionId, atSeq: info.forkAt, increaseTitle: true })
-                await op({ action: 'send', sessionId: childId, sourceSessionId: sessionId, messageId, text })
-                if (!alive.current) return
-                ctx.uiWorkspace.openSession(childId)
-                onClose()
-              }
-            } catch (e) {
-              if (alive.current) { setError(e.message); setBusy(false) }
-            }
-          }
-          const mode_ = (value, label, hint, disabled, note) => h('label', { className: 'dme-mode' },
-            h('input', { type: 'radio', name: 'dme-mode', value, checked: mode === value, disabled: disabled || busy, onChange: () => setMode(value) }),
-            h('div', null, h('b', null, label), h('span', null, disabled && info ? note : hint)))
-          const body = h('div', { className: 'dme-body' },
-            info ? h('textarea', {
-              className: 'dme-text', 'aria-label': t('title'), value: text, autoFocus: true, 'data-modal-autofocus': '',
-              disabled: busy, onChange: e => { setText(e.target.value); setError(''); setConfirmDiscard(false) },
-            })
-              : !error && h('p', { className: 'dme-note', role: 'status' }, t('loading')),
-            info ? h('fieldset', { className: 'dme-modes' },
-              mode_('keep', t('keep'), t('keepHint'), !canKeep, t('keepUnavailable')),
-              mode_('clear', t('clear'), t('clearHint'), !canClear, t('forkUnavailable'))) : null,
-            info && mode === 'keep'
-              ? (Checkbox
-                ? h(Checkbox, {
-                  checked: clearLater,
-                  disabled: busy || !canKeep,
-                  className: 'dme-check-card',
-                  onChange: checked => { setClearLater(Boolean(checked)); setError('') },
-                  label: h('span', { className: 'dme-check-copy' }, h('b', null, t('clearLater')), h('span', null, t('clearLaterHint'))),
-                })
-                : h('label', { className: 'dme-mode' },
-                  h('input', { type: 'checkbox', checked: clearLater, disabled: busy || !canKeep, onChange: e => { setClearLater(e.target.checked); setError('') } }),
-                  h('div', null, h('b', null, t('clearLater')), h('span', null, t('clearLaterHint')))))
-              : null,
-            error ? h('p', { className: 'dme-error', role: 'alert' }, error) : null)
-          const footer = confirmDiscard
-            ? h(React.Fragment, null,
-              h('span', { className: 'dme-confirm', role: 'alert' }, t('discardPrompt')),
-              renderBtn({ variant: 'outline', size: 'sm', autoFocus: true, onClick: () => setConfirmDiscard(false) }, t('cancel')),
-              renderBtn({ variant: 'primary', size: 'sm', className: 'dme-danger', onClick: onClose }, t('discard')))
-            : h(React.Fragment, null,
-              info ? h('kbd', { className: 'dme-kbd', 'aria-hidden': true }, SUBMIT_KEYS) : null,
-              renderBtn({ variant: 'outline', size: 'sm', onClick: onClose, disabled: busy }, t('cancel')),
-              h(Tip, { label: SUBMIT_KEYS, side: 'top' },
-                renderBtn({
-                  variant: 'primary', size: 'sm', 'aria-keyshortcuts': 'Meta+Enter Control+Enter',
-                  onClick: () => void submit(), disabled: busy || !info || (mode === 'clear' ? !canClear : !canKeep),
-                }, busy && info ? t('working') : t(mode === 'clear' ? 'submitClear' : clearLater ? 'submitTrim' : 'submitKeep'))))
-          const onKeyDownCapture = e => {
-            if (!e.nativeEvent.isComposing && e.keyCode !== 229 && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !busy && info) {
-              e.preventDefault()
-              e.stopPropagation()
-              void submit()
-            }
-          }
-          if (Modal) {
-            return h(Modal, {
-              open: true,
-              onClose: handleClose,
-              title: t('title'),
-              closeLabel: t('close'),
-              className: 'dme-modal',
-              contentClassName: 'dme-modal-content',
-              onKeyDownCapture,
-              footer,
-            }, body)
-          }
-          return h('div', { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('title'), className: 'dme-modal', onKeyDownCapture },
-            h('div', null, h('h2', null, t('title')), renderBtn({ variant: 'ghost', size: 'sm', onClick: onClose, disabled: busy, 'aria-label': t('close') }, h(CloseIcon))),
-            body,
-            h('div', null, footer))
-        }
-
-        function EditAction({ sessionId, messageId }) {
-          useLocale()
-          const [open, setOpen] = React.useState(false)
-          return h(React.Fragment, null,
-            h(Tip, { label: t('editHint'), side: 'top' },
-              renderBtn({ variant: 'ghost', size: 'sm', className: 'dme-action', 'aria-label': t('editHint'), 'aria-haspopup': 'dialog', onClick: () => setOpen(true) }, h(EditIcon))),
-            open ? h(Dialog, { key: JSON.stringify([sessionId, messageId]), sessionId, messageId, onClose: () => setOpen(false), onDone: (text, result) => {
-              const store = lists.get(sessionId)
-              setOpen(false)
-              if (!store) return
-              if (typeof result?.continuationRpcId === 'string') store.hiddenRetryRpcIds.add(result.continuationRpcId)
-              const hiddenRanges = result?.cleared && typeof result.originalSeq === 'number' && typeof result.seq === 'number'
-                ? [...store.value.hiddenRanges, [result.originalSeq, result.seq]]
-                : store.value.hiddenRanges
-              store.value = {
-                ...store.value,
-                edited: { ...store.value.edited, [messageId]: { text, inContext: true } },
-                hiddenRanges,
-              }
-              syncAllFlows(ctx, sessionId, store, true)
-              for (const notify of store.listeners) notify()
-              void store.refresh()
-            } }) : null)
-        }
-
-        function UserMessage({ node, sessionId, loadImage, renderFactorySlot, renderSlotChain, renderSlot }) {
-          useLocale()
-          const rowRef = React.useRef(null)
-          const data = node.data
-          const messageId = data.messageId
+        function useEditsSelector(sessionId, selector) {
           const subscribe = React.useCallback(fn => {
             const store = editsStore(ctx, sessionId)
             store.listeners.add(fn)
@@ -505,9 +639,598 @@ window.__ModuleLoader__.load({
               maybeDisposeStore(sessionId, store)
             }
           }, [sessionId])
-          const edited = React.useSyncExternalStore(subscribe, () => lists.get(sessionId)?.value.edited[messageId])
-          const laterHidden = React.useSyncExternalStore(subscribe, () => typeof node.anchorSeq === 'number'
-            && Boolean(lists.get(sessionId)?.value.hiddenRanges.some(([after, before]) => after === node.anchorSeq || before === node.anchorSeq)))
+          return React.useSyncExternalStore(subscribe, () => selector(lists.get(sessionId)?.value ?? EMPTY_STATE))
+        }
+
+        function useEditState(sessionId) {
+          const subscribe = React.useCallback(fn => {
+            const entry = editEntryOf(sessionId)
+            entry.listeners.add(fn)
+            return () => {
+              entry.listeners.delete(fn)
+              maybeDisposeEditEntry(sessionId, entry)
+            }
+          }, [sessionId])
+          return React.useSyncExternalStore(subscribe, () => editSessions.get(sessionId)?.value ?? null)
+        }
+
+        function startEdit(sessionId, messageId, fallbackText) {
+          const entry = editEntryOf(sessionId)
+          if (entry.value?.busy) return
+          const sessionInput = getSessionInput(ctx, sessionId)
+          const savedDraft = entry.value !== null
+            ? entry.value.savedDraft
+            : (sessionInput?.state?.getSnapshot?.()?.draft ?? '')
+          entry.inspectController?.abort()
+          const controller = new AbortController()
+          entry.inspectController = controller
+          const store = editsStore(ctx, sessionId)
+          const knownText = typeof fallbackText === 'string'
+            ? fallbackText
+            : (store.value.edited[messageId]?.text ?? store.messageTexts.get(messageId) ?? '')
+          setEditValue(sessionId, {
+            sessionId,
+            messageId,
+            snippet: compactSnippet(knownText),
+            savedDraft,
+            loading: true,
+            info: null,
+            mode: 'keep',
+            clearLater: true,
+            busy: false,
+            error: '',
+          })
+          if (sessionInput) {
+            sessionInput.setDraft(knownText)
+            focusComposer(sessionInput)
+          }
+          op({ action: 'inspect', sessionId, messageId }, controller.signal).then(info => {
+            if (controller.signal.aborted) return
+            const cur = editSessions.get(sessionId)?.value
+            if (!cur || cur.messageId !== messageId) return
+            const canKeep = Boolean(info.inContext)
+            const canClear = info.forkAt !== null && info.forkAt !== undefined
+            const nextMode = canKeep ? 'keep' : (canClear ? 'clear' : 'keep')
+            const liveInput = getSessionInput(ctx, sessionId)
+            if (liveInput && liveInput.state?.getSnapshot?.()?.draft === knownText && info.text !== knownText) {
+              liveInput.setDraft(info.text)
+              focusComposer(liveInput)
+            }
+            setEditValue(sessionId, {
+              ...cur,
+              loading: false,
+              info,
+              snippet: compactSnippet(info.text),
+              mode: nextMode,
+              clearLater: true,
+              error: '',
+            })
+          }).catch(error => {
+            if (controller.signal.aborted) return
+            const cur = editSessions.get(sessionId)?.value
+            if (!cur || cur.messageId !== messageId) return
+            setEditValue(sessionId, { ...cur, loading: false, error: error.message })
+          })
+        }
+
+        function cancelEdit(sessionId, { refocus = true } = {}) {
+          const entry = editSessions.get(sessionId)
+          const cur = entry?.value
+          if (!cur || cur.busy) return
+          entry.inspectController?.abort()
+          entry.inspectController = null
+          const sessionInput = getSessionInput(ctx, sessionId)
+          setEditValue(sessionId, null)
+          if (sessionInput) {
+            sessionInput.setDraft(cur.savedDraft)
+            if (refocus) focusComposer(sessionInput)
+          }
+        }
+
+        function patchEdit(sessionId, patch) {
+          const cur = editSessions.get(sessionId)?.value
+          if (!cur || cur.busy) return
+          setEditValue(sessionId, { ...cur, ...patch })
+        }
+
+        async function submitEdit(sessionId, running) {
+          const cur = editSessions.get(sessionId)?.value
+          if (!cur || cur.busy || cur.loading || !cur.info) return
+          const sessionInput = getSessionInput(ctx, sessionId)
+          const draft = sessionInput?.state?.getSnapshot?.()?.draft ?? ''
+          if (!draft.trim()) {
+            setEditValue(sessionId, { ...cur, error: t('empty') })
+            focusComposer(sessionInput)
+            return
+          }
+          const canKeep = Boolean(cur.info.inContext)
+          const canClear = cur.info.forkAt !== null && cur.info.forkAt !== undefined
+          if (cur.mode === 'keep' && !canKeep) {
+            setEditValue(sessionId, { ...cur, error: t('keepUnavailable') })
+            return
+          }
+          if (cur.mode === 'clear' && !canClear) {
+            setEditValue(sessionId, { ...cur, error: t('forkUnavailable') })
+            return
+          }
+          if (cur.mode === 'keep' && !cur.clearLater && draft === cur.info.text) {
+            setEditValue(sessionId, { ...cur, error: t('unchanged') })
+            return
+          }
+          if (cur.mode === 'keep' && running) {
+            setEditValue(sessionId, { ...cur, error: t('agentBusy') })
+            return
+          }
+          setEditValue(sessionId, { ...cur, busy: true, error: '' })
+          try {
+            if (cur.mode === 'keep') {
+              const result = await op({
+                action: 'rewrite',
+                sessionId,
+                messageId: cur.messageId,
+                text: draft,
+                clearLater: cur.clearLater,
+                autoContinue: cur.clearLater,
+              })
+              applyMutationResult(ctx, sessionId, cur.messageId, draft, cur.info.originalText, result)
+              const entry = editSessions.get(sessionId)
+              if (entry?.value?.messageId === cur.messageId) {
+                entry.inspectController?.abort()
+                entry.inspectController = null
+                setEditValue(sessionId, null)
+                const liveInput = getSessionInput(ctx, sessionId)
+                if (liveInput) liveInput.setDraft(cur.savedDraft)
+              }
+            } else {
+              const childId = await ctx.sessions.fork({ sessionId, atSeq: cur.info.forkAt, increaseTitle: true })
+              await op({ action: 'send', sessionId: childId, sourceSessionId: sessionId, messageId: cur.messageId, text: draft })
+              const entry = editSessions.get(sessionId)
+              if (entry?.value?.messageId === cur.messageId) {
+                entry.inspectController?.abort()
+                entry.inspectController = null
+                setEditValue(sessionId, null)
+                const liveInput = getSessionInput(ctx, sessionId)
+                if (liveInput) liveInput.setDraft(cur.savedDraft)
+              }
+              ctx.uiWorkspace.openSession(childId)
+            }
+          } catch (error) {
+            const latest = editSessions.get(sessionId)?.value
+            if (latest && latest.messageId === cur.messageId) {
+              setEditValue(sessionId, { ...latest, busy: false, error: error.message })
+            }
+          }
+        }
+
+        async function executeRetry(sessionId, messageId) {
+          const editing = editSessions.get(sessionId)?.value
+          if (editing && !editing.busy) cancelEdit(sessionId, { refocus: false })
+          const result = await op({
+            action: 'retry',
+            sessionId,
+            ...(typeof messageId === 'string' && messageId ? { messageId } : {}),
+          })
+          applyMutationResult(ctx, sessionId, result.messageId ?? messageId, null, null, result)
+          return result
+        }
+
+        function EditPlaceholder({ sessionId }) {
+          useLocale()
+          const editing = Boolean(useEditState(sessionId))
+          return editing ? t('editPlaceholder') : null
+        }
+
+        function ComposerDock({ sessionId, useSession, useInput }) {
+          useLocale()
+          const dockRef = React.useRef(null)
+          const editState = useEditState(sessionId)
+          const latestFailure = useEditsSelector(sessionId, state => state.latestFailure)
+          const running = useSession(s => s.running) ?? false
+          const removed = useSession(s => s.removed) ?? false
+          const submissionPending = useSession(s => s.pendingSubmissions.length > 0) ?? false
+          const draft = useInput(s => s.draft) ?? ''
+          const [dismissedSeq, setDismissedSeq] = React.useState(null)
+          const [retryBusy, setRetryBusy] = React.useState(false)
+          const [retryError, setRetryError] = React.useState('')
+
+          React.useEffect(() => {
+            setDismissedSeq(null)
+            setRetryBusy(false)
+            setRetryError('')
+          }, [sessionId])
+
+          React.useEffect(() => {
+            setRetryError('')
+          }, [latestFailure?.errorSeq])
+
+          const prevDraftRef = React.useRef({ sessionId, draft })
+          React.useEffect(() => {
+            const prev = prevDraftRef.current
+            prevDraftRef.current = { sessionId, draft }
+            if (prev.sessionId !== sessionId || prev.draft === draft) return
+            if (!editState?.error) return
+            patchEdit(sessionId, { error: '' })
+          }, [sessionId, draft])
+
+          const submitRef = React.useRef(() => {})
+          const cancelRef = React.useRef(() => {})
+          submitRef.current = () => submitEdit(sessionId, running)
+          cancelRef.current = () => cancelEdit(sessionId)
+
+          const editing = editState !== null
+          React.useEffect(() => {
+            if (!editing) return
+            const seat = dockRef.current?.closest('[data-composer-seat]')
+            const card = seat?.querySelector('[data-composer-card]')
+            if (!card) return
+            card.setAttribute('data-dme-editing', '')
+            let composing = false
+            let composingUntil = 0
+            const onCompStart = () => { composing = true }
+            const onCompEnd = () => { composing = false; composingUntil = Date.now() + 10 }
+            const isIme = e => Boolean(
+              e.isComposing
+              || e.keyCode === 229
+              || composing
+              || Date.now() < composingUntil
+              || card.querySelector('[data-composer-input]')?.hasAttribute('data-composer-composing'),
+            )
+            const onKeyDown = e => {
+              if (isIme(e)) return
+              const target = e.target
+              const inInput = target instanceof Element && Boolean(target.closest('[data-composer-input]'))
+              if (e.key === 'Enter' && inInput) {
+                if (e.altKey || e.getModifierState?.('AltGraph')) return
+                if (e.shiftKey && !e.ctrlKey && !e.metaKey) return
+                if (e.shiftKey && (e.ctrlKey || e.metaKey)) return
+                if (e.ctrlKey && e.metaKey) return
+                e.preventDefault()
+                e.stopPropagation()
+                e.stopImmediatePropagation()
+                if (!e.repeat) void submitRef.current()
+                return
+              }
+              if (e.key === 'Escape') {
+                if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return
+                e.preventDefault()
+                e.stopPropagation()
+                e.stopImmediatePropagation()
+                cancelRef.current()
+              }
+            }
+            const onClick = e => {
+              const target = e.target
+              if (!(target instanceof Element)) return
+              const btn = target.closest('button[aria-busy]')
+              if (!btn || !card.contains(btn) || btn.disabled) return
+              const isStopBtn = Boolean(btn.querySelector('rect')) && !btn.querySelector('path')
+              if (isStopBtn) return
+              e.preventDefault()
+              e.stopPropagation()
+              e.stopImmediatePropagation()
+              void submitRef.current()
+            }
+            card.addEventListener('compositionstart', onCompStart, true)
+            card.addEventListener('compositionend', onCompEnd, true)
+            card.addEventListener('keydown', onKeyDown, true)
+            card.addEventListener('click', onClick, true)
+            return () => {
+              card.removeAttribute('data-dme-editing')
+              card.removeEventListener('compositionstart', onCompStart, true)
+              card.removeEventListener('compositionend', onCompEnd, true)
+              card.removeEventListener('keydown', onKeyDown, true)
+              card.removeEventListener('click', onClick, true)
+            }
+          }, [sessionId, editing])
+
+          const keepFocus = e => { e.preventDefault() }
+
+          const scrollToMessage = () => {
+            if (!editState?.messageId) return
+            const scope = dockRef.current?.closest('[data-conversation-content]') ?? document
+            for (const el of scope.querySelectorAll('[data-dme-message-id]')) {
+              if (el.getAttribute('data-dme-message-id') !== editState.messageId) continue
+              el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              el.setAttribute('data-dme-flash', '')
+              setTimeout(() => el.removeAttribute('data-dme-flash'), 900)
+              break
+            }
+          }
+
+          if (editState !== null) {
+            const info = editState.info
+            const canKeep = Boolean(info?.inContext)
+            const canClear = info?.forkAt !== null && info?.forkAt !== undefined
+            const canSubmit = !editState.busy && !editState.loading && Boolean(info)
+              && Boolean(draft.trim())
+              && (editState.mode === 'clear' ? canClear : canKeep)
+            const submitLabel = editState.busy
+              ? t('working')
+              : t(editState.mode === 'clear' ? 'submitClear' : editState.clearLater ? 'submitTrim' : 'submitKeep')
+
+            const onDockKeyDown = e => {
+              if (e.nativeEvent?.isComposing || e.keyCode === 229) return
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                e.stopPropagation()
+                cancelEdit(sessionId)
+              }
+            }
+
+            return h('div', { ref: dockRef, className: 'dme-dock', 'data-dme-edit-bar': '', onKeyDown: onDockKeyDown },
+              h('div', { className: 'dme-panel dme-panel-edit', role: 'region', 'aria-label': t('editingTitle') },
+                h('div', { className: 'dme-bar-head' },
+                  h(Tip, { label: t('scrollToMessage'), side: 'top' },
+                    h('button', {
+                      type: 'button',
+                      className: 'dme-head-jump',
+                      onMouseDown: keepFocus,
+                      onClick: scrollToMessage,
+                    },
+                    h('span', { className: 'dme-head-icon', 'aria-hidden': true }, h(EditIcon, { size: 14 })),
+                    h('span', { className: 'dme-head-title' }, t('editingTitle')),
+                    editState.snippet
+                      ? h('span', { className: 'dme-head-snippet' }, editState.snippet)
+                      : null)),
+                  h('div', { className: 'dme-bar-actions' },
+                    renderBtn({
+                      variant: 'primary',
+                      size: 'sm',
+                      className: 'dme-submit-btn',
+                      disabled: !canSubmit,
+                      onMouseDown: keepFocus,
+                      onClick: () => void submitEdit(sessionId, running),
+                    }, submitLabel),
+                    renderBtn({
+                      variant: 'ghost',
+                      size: 'sm',
+                      className: 'dme-cancel-btn',
+                      disabled: editState.busy,
+                      'aria-label': t('cancel'),
+                      onClick: () => cancelEdit(sessionId),
+                    },
+                    h('span', null, t('cancel')),
+                    h('kbd', { className: 'dme-kbd', 'aria-hidden': true }, 'Esc')))),
+                h('div', { className: 'dme-bar-controls' },
+                  editState.loading
+                    ? h('span', { className: 'dme-status-note', role: 'status' }, t('loading'))
+                    : info
+                      ? h(React.Fragment, null,
+                        h('div', { className: 'dme-seg', role: 'radiogroup', 'aria-label': t('editingTitle') },
+                          h(Tip, { label: canKeep ? t('keepHint') : t('keepUnavailable'), side: 'top' },
+                            h('button', {
+                              type: 'button',
+                              role: 'radio',
+                              'aria-checked': editState.mode === 'keep',
+                              className: editState.mode === 'keep' ? 'dme-seg-btn is-active' : 'dme-seg-btn',
+                              disabled: editState.busy || !canKeep,
+                              onMouseDown: keepFocus,
+                              onClick: () => patchEdit(sessionId, { mode: 'keep', error: '' }),
+                            }, t('keep'))),
+                          h(Tip, { label: canClear ? t('clearHint') : t('forkUnavailable'), side: 'top' },
+                            h('button', {
+                              type: 'button',
+                              role: 'radio',
+                              'aria-checked': editState.mode === 'clear',
+                              className: editState.mode === 'clear' ? 'dme-seg-btn is-active' : 'dme-seg-btn',
+                              disabled: editState.busy || !canClear,
+                              onMouseDown: keepFocus,
+                              onClick: () => patchEdit(sessionId, { mode: 'clear', error: '' }),
+                            }, t('clear')))),
+                        editState.mode === 'keep' && canKeep
+                          ? h('div', { className: 'dme-seg dme-seg-sub', role: 'radiogroup', 'aria-label': t('clearLater') },
+                            h(Tip, { label: t('clearLaterHint'), side: 'top' },
+                              h('button', {
+                                type: 'button',
+                                role: 'radio',
+                                'aria-checked': editState.clearLater,
+                                className: editState.clearLater ? 'dme-seg-btn is-active' : 'dme-seg-btn',
+                                disabled: editState.busy,
+                                onMouseDown: keepFocus,
+                                onClick: () => patchEdit(sessionId, { clearLater: true, error: '' }),
+                              }, t('clearLater'))),
+                            h(Tip, { label: t('textOnlyHint'), side: 'top' },
+                              h('button', {
+                                type: 'button',
+                                role: 'radio',
+                                'aria-checked': !editState.clearLater,
+                                className: !editState.clearLater ? 'dme-seg-btn is-active' : 'dme-seg-btn',
+                                disabled: editState.busy,
+                                onMouseDown: keepFocus,
+                                onClick: () => patchEdit(sessionId, { clearLater: false, error: '' }),
+                              }, t('textOnly'))))
+                          : !canKeep
+                            ? h('span', { className: 'dme-status-note' }, t('keepUnavailable'))
+                            : null)
+                      : null),
+                editState.error
+                  ? h('p', { className: 'dme-error dme-dock-error', role: 'alert' }, editState.error)
+                  : null))
+          }
+
+          const showFailure = Boolean(latestFailure?.canRetry)
+            && !running
+            && !removed
+            && !submissionPending
+            && dismissedSeq !== latestFailure.errorSeq
+
+          if (!showFailure) return null
+
+          const onRetryLast = async () => {
+            if (retryBusy) return
+            setRetryBusy(true)
+            setRetryError('')
+            try {
+              await executeRetry(sessionId, latestFailure.lastUserMessageId)
+            } catch (error) {
+              setRetryError(error.message)
+            } finally {
+              setRetryBusy(false)
+            }
+          }
+
+          return h('div', { ref: dockRef, className: 'dme-dock', 'data-dme-recovery-bar': '' },
+            h('div', { className: 'dme-panel dme-panel-failure', role: 'region', 'aria-label': t('failureBanner') },
+              h('div', { className: 'dme-bar-head' },
+                h('div', { className: 'dme-failure-lead' },
+                  h('span', { className: 'dme-failure-icon', 'aria-hidden': true }, h(WarningIcon, { size: 14 })),
+                  h('span', { className: 'dme-failure-text' }, t('failureBanner')),
+                  latestFailure.code && latestFailure.code !== 'UNKNOWN'
+                    ? h('code', { className: 'dme-failure-code' }, latestFailure.code)
+                    : null),
+                h('div', { className: 'dme-bar-actions' },
+                  renderBtn({
+                    variant: 'primary',
+                    size: 'sm',
+                    className: 'dme-retry-primary',
+                    disabled: retryBusy,
+                    icon: h(RefreshIcon, { size: 13 }),
+                    onClick: () => void onRetryLast(),
+                  }, retryBusy ? t('retrying') : t('retryLast')),
+                  renderBtn({
+                    variant: 'outline',
+                    size: 'sm',
+                    className: 'dme-retry-edit',
+                    disabled: retryBusy,
+                    icon: h(EditIcon, { size: 13 }),
+                    onClick: () => startEdit(sessionId, latestFailure.lastUserMessageId, latestFailure.messageText),
+                  }, t('editAndRetry')),
+                  h(Tip, { label: t('close'), side: 'top' },
+                    renderBtn({
+                      variant: 'ghost',
+                      size: 'sm',
+                      className: 'dme-dismiss-btn',
+                      disabled: retryBusy,
+                      'aria-label': t('close'),
+                      onClick: () => setDismissedSeq(latestFailure.errorSeq),
+                    }, h(CloseIcon, { size: 13 }))))),
+              retryError
+                ? h('p', { className: 'dme-error dme-dock-error', role: 'alert' }, retryError)
+                : null))
+        }
+
+        function EditAction({ sessionId, messageId }) {
+          useLocale()
+          const editState = useEditState(sessionId)
+          const active = editState?.messageId === messageId
+          return h(Tip, { label: active ? t('editing') : t('editHint'), side: 'top' },
+            renderBtn({
+              variant: 'ghost',
+              size: 'sm',
+              className: active ? 'dme-action is-active' : 'dme-action',
+              'aria-label': t('editHint'),
+              'aria-pressed': active,
+              onClick: () => {
+                if (active) cancelEdit(sessionId)
+                else startEdit(sessionId, messageId)
+              },
+            }, h(EditIcon)))
+        }
+
+        function RetryAction({ sessionId, messageId, useSession }) {
+          useLocale()
+          const running = useSession(s => s.running) ?? false
+          const loaded = useEditsSelector(sessionId, state => state.loaded)
+          const idx = useEditsSelector(sessionId, state => state.inContextUserIds.indexOf(messageId))
+          const count = useEditsSelector(sessionId, state => state.inContextUserIds.length)
+          const inContext = !loaded || idx >= 0
+          const laterCount = idx >= 0 ? Math.max(0, count - 1 - idx) : 0
+          const [confirming, setConfirming] = React.useState(false)
+          const [busy, setBusy] = React.useState(false)
+          const wrapRef = React.useRef(null)
+
+          React.useEffect(() => {
+            setConfirming(false)
+            setBusy(false)
+          }, [sessionId, messageId])
+
+          React.useEffect(() => {
+            if (running && confirming) setConfirming(false)
+          }, [running, confirming])
+
+          React.useEffect(() => {
+            if (!confirming) return
+            const onPointerDown = e => {
+              if (wrapRef.current && !wrapRef.current.contains(e.target)) setConfirming(false)
+            }
+            const onKeyDown = e => {
+              if (e.isComposing || e.keyCode === 229) return
+              if (e.key === 'Escape') setConfirming(false)
+            }
+            document.addEventListener('pointerdown', onPointerDown, true)
+            document.addEventListener('keydown', onKeyDown, true)
+            return () => {
+              document.removeEventListener('pointerdown', onPointerDown, true)
+              document.removeEventListener('keydown', onKeyDown, true)
+            }
+          }, [confirming])
+
+          const runRetry = async () => {
+            if (busy || running || !inContext) return
+            setBusy(true)
+            setConfirming(false)
+            try {
+              await executeRetry(sessionId, messageId)
+            } catch (error) {
+              const sessionInput = getSessionInput(ctx, sessionId)
+              sessionInput?.notify?.('error', error.message)
+            } finally {
+              setBusy(false)
+            }
+          }
+
+          if (confirming) {
+            const promptText = laterCount === 1
+              ? t('retryConfirmOne')
+              : t('retryConfirm', { n: laterCount })
+            return h('span', { ref: wrapRef, className: 'dme-retry-confirm', role: 'group', 'aria-label': promptText },
+              h('span', { className: 'dme-retry-confirm-text' }, promptText),
+              renderBtn({
+                variant: 'primary',
+                size: 'sm',
+                className: 'dme-danger dme-retry-confirm-btn',
+                disabled: busy || running,
+                onClick: () => void runRetry(),
+              }, busy ? t('retrying') : t('retryConfirmBtn')),
+              renderBtn({
+                variant: 'ghost',
+                size: 'sm',
+                className: 'dme-retry-cancel-btn',
+                disabled: busy,
+                onClick: () => setConfirming(false),
+              }, t('cancel')))
+          }
+
+          const disabled = busy || running || !inContext
+          const tipLabel = !inContext
+            ? t('retryUnavailable')
+            : running
+              ? t('retryBusyHint')
+              : t('retryHint')
+
+          return h(Tip, { label: tipLabel, side: 'top' },
+            renderBtn({
+              variant: 'ghost',
+              size: 'sm',
+              className: 'dme-action',
+              'aria-label': t('retryHint'),
+              disabled,
+              onClick: () => {
+                if (laterCount > 0) setConfirming(true)
+                else void runRetry()
+              },
+            }, h(RefreshIcon)))
+        }
+
+        function UserMessage({ node, sessionId, loadImage, renderFactorySlot, renderSlotChain, renderSlot }) {
+          useLocale()
+          const rowRef = React.useRef(null)
+          const data = node.data
+          const messageId = data.messageId
+          const edited = useEditsSelector(sessionId, state => state.edited[messageId])
+          const laterHidden = useEditsSelector(sessionId, state => typeof node.anchorSeq === 'number'
+            && state.hiddenRanges.some(([after, before]) => after === node.anchorSeq || before === node.anchorSeq))
+          const isEditingThis = useEditState(sessionId)?.messageId === messageId
           React.useLayoutEffect(() => {
             const seat = rowRef.current?.closest('[data-chat-node-key]')
             const flowEl = rowRef.current?.closest('[data-slot="conversation.chat.flow"]') ?? seat?.parentElement
@@ -526,6 +1249,11 @@ window.__ModuleLoader__.load({
             }
             return { text: edited?.text ?? texts.join(''), attachments, extraBlocks, referenceLabels: data.referenceLabels }
           }, [data.content, data.referenceLabels, edited?.text])
+          React.useEffect(() => {
+            if (typeof messageId !== 'string') return
+            const store = lists.get(sessionId)
+            if (store) store.messageTexts.set(messageId, content.text)
+          }, [sessionId, messageId, content.text])
           const facts = React.useMemo(() => ({
             ...(data.referenceLabels === undefined ? {} : { sessionLabels: data.referenceLabels }),
             ...(data.skillNames === undefined ? {} : { skillNames: data.skillNames }),
@@ -554,18 +1282,24 @@ window.__ModuleLoader__.load({
           const clock = date.toDateString() === new Date().toDateString()
             ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
             : date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-          return h('div', { ref: rowRef, className: 'dme-row' },
-            renderSlotChain('message-edit.user.before', { source: data.source, kind: node.kind }, { fallback: null }),
-            renderFactorySlot('conversation.chat.user.content', { content, facts, interactive: true, loadImage }),
-            h('div', { className: 'dme-actions' },
-              edited ? h('span', { className: 'dme-badge' }, t('edited'), edited.inContext ? '' : ` ${t('compacted')}`) : null,
-              laterHidden ? h(Tip, { label: t('laterHiddenHint'), side: 'top' }, h('span', { className: 'dme-badge dme-badge-tip' }, t('laterHidden'))) : null,
-              h(Tip, { label: date.toLocaleString(), side: 'top' }, h('time', { className: 'dme-time', dateTime: date.toISOString() }, clock)),
-              h(Tip, { label: t(copied ? 'copied' : 'copy'), side: 'top' },
-                renderBtn({ variant: 'ghost', size: 'sm', className: 'dme-action', onClick: copy, 'aria-label': t(copied ? 'copied' : 'copy') },
-                  copied ? h(CheckIcon) : h(CopyIcon))),
-              messageId !== undefined ? renderSlot('message-edit.user-actions', { messageId }) : null),
-            copyError ? h('p', { className: 'dme-error', role: 'alert' }, t('copyFailed')) : null)
+          return h('div', {
+            ref: rowRef,
+            className: 'dme-row',
+            'data-dme-message-id': messageId,
+            'data-dme-editing-msg': isEditingThis ? '' : undefined,
+          },
+          renderSlotChain('message-edit.user.before', { source: data.source, kind: node.kind }, { fallback: null }),
+          renderFactorySlot('conversation.chat.user.content', { content, facts, interactive: true, loadImage }),
+          h('div', { className: 'dme-actions' },
+            isEditingThis ? h('span', { className: 'dme-badge dme-badge-editing' }, t('editing')) : null,
+            edited ? h('span', { className: 'dme-badge' }, t('edited'), edited.inContext ? '' : ` ${t('compacted')}`) : null,
+            laterHidden ? h(Tip, { label: t('laterHiddenHint'), side: 'top' }, h('span', { className: 'dme-badge dme-badge-tip' }, t('laterHidden'))) : null,
+            h(Tip, { label: date.toLocaleString(), side: 'top' }, h('time', { className: 'dme-time', dateTime: date.toISOString() }, clock)),
+            h(Tip, { label: t(copied ? 'copied' : 'copy'), side: 'top' },
+              renderBtn({ variant: 'ghost', size: 'sm', className: 'dme-action', onClick: copy, 'aria-label': t(copied ? 'copied' : 'copy') },
+                copied ? h(CheckIcon) : h(CopyIcon))),
+            messageId !== undefined ? renderSlot('message-edit.user-actions', { messageId }) : null),
+          copyError ? h('p', { className: 'dme-error', role: 'alert' }, t('copyFailed')) : null)
         }
 
         ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
@@ -578,6 +1312,17 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('conversation.chat.user-actions', () => ctx.slots.register({
           name: 'conversation.chat.user-actions', id: 'message-edit', order: 10,
         }, EditAction))
+        ctx.slots.inject('conversation.chat.user-actions', () => ctx.slots.register({
+          name: 'conversation.chat.user-actions', id: 'message-retry', order: 15,
+        }, RetryAction))
+        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+          name: 'conversation.input.dock', id: 'message-edit', order: 30,
+        }, ComposerDock))
+        ctx.slots.inject('conversation.input.placeholder', () => ctx.slots.register({
+          name: 'conversation.input.placeholder',
+          priority: -10,
+          select: ({ sessionId }) => (editSessions.get(sessionId)?.value ? true : null),
+        }, EditPlaceholder))
         ctx.slots.inject('message-edit.user-actions', () => mirrorSlot(ctx, 'conversation.chat.user-actions', 'message-edit.user-actions'))
         ctx.slots.inject('message-edit.user.before', () => mirrorSlot(ctx, 'conversation.chat.user.before', 'message-edit.user.before'))
       },
@@ -586,42 +1331,67 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.dme-row{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
-.dme-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;min-height:calc(28px + var(--dsh-content-font-delta,0px));color:var(--dsw-alias-label-tertiary)}
+.dme-row{display:flex;flex-direction:column;align-items:flex-end;gap:6px;border-radius:var(--dsw-radius-md,12px);transition:background 180ms ease}
+.dme-row[data-dme-editing-msg]{outline:1px solid var(--dsw-alias-state-business-primary);outline-offset:4px}
+.dme-row[data-dme-flash]{animation:dme-flash 900ms ease}
+@keyframes dme-flash{0%{background:var(--dsw-alias-interactive-bg-active)}100%{background:transparent}}
+.dme-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;min-height:calc(28px + var(--dsh-content-font-delta,0px));color:var(--dsw-alias-label-tertiary)}
 .dme-time,.dme-badge{font-size:var(--dsh-content-font-size-secondary,13px);line-height:24px;white-space:nowrap}
-.dme-time{padding-right:12px}
+.dme-badge-editing{padding:0 7px;border-radius:var(--dsw-radius-pill,999px);background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary);font-size:12px;font-weight:500;line-height:20px}
+.dme-time{padding-right:8px}
 .dme-action.dme-action{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));padding:6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;cursor:pointer}
+.dme-action.is-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary)}
 .dme-action svg{flex:none;width:calc(15px + var(--dsh-content-font-delta,0px));height:calc(15px + var(--dsh-content-font-delta,0px))}
+.dme-row[data-dme-editing-msg] .dme-actions,.dme-actions:has(.dme-retry-confirm){opacity:1}
 @media(hover:hover){.dme-action.dme-action:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
 [data-actions-reveal='hover'] .dme-actions,[data-dme-not-last] .dme-actions{opacity:0;transition:opacity 80ms ease}
-[data-actions-reveal='hover']:is(:hover,:focus-within) .dme-actions,[data-dme-not-last]:is(:hover,:focus-within) .dme-actions{opacity:1}}
+[data-actions-reveal='hover']:is(:hover,:focus-within) .dme-actions,[data-dme-not-last]:is(:hover,:focus-within) .dme-actions,.dme-row[data-dme-editing-msg] .dme-actions,.dme-actions:has(.dme-retry-confirm){opacity:1}}
 [data-dme-hidden]{display:none!important}
-.dme-modal.dme-modal{width:min(680px,100%);max-height:calc(100dvh - 48px)}
-.dme-modal-content{flex:1 1 auto;min-height:0;overflow-y:auto}
-.dme-body{display:flex;flex-direction:column;gap:14px}
-.dme-text{box-sizing:border-box;width:100%;min-height:160px;max-height:50dvh;resize:vertical;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:1.6}
-.dme-modes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0;padding:0;border:0}
-.dme-mode{display:flex;gap:8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);cursor:pointer}
-.dme-mode:has(input:checked){border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-interactive-bg-active)}
-.dme-mode:has(input:disabled){opacity:.5;cursor:not-allowed}
-.dme-mode input{margin:3px 0 0;accent-color:var(--dsw-alias-state-business-primary)}
-.dme-mode b,.dme-check-copy b{display:block;font-size:13px;font-weight:500}
-.dme-mode span,.dme-check-copy span{display:block;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}
-.dme-check-card.dme-check-card{display:flex;align-items:flex-start;box-sizing:border-box;width:100%;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px)}
-.dme-check-card:has(input:checked){border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-interactive-bg-active)}
-.dme-check-card>span:first-child{margin-top:2px}
-.dme-check-copy{display:block}
-.dme-error{margin:0;padding:8px 12px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);font-size:12px;overflow-wrap:anywhere}
-.dme-note{margin:0;font-size:12px;color:var(--dsw-alias-label-secondary)}
-.dme-kbd,.dme-confirm{margin-right:auto;font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
-.dme-confirm{color:var(--dsw-alias-label-primary);white-space:normal}
+[data-composer-card][data-dme-editing]{--dsw-elevation-stroke-color:var(--dsw-alias-state-business-primary)}
+.dme-dock{box-sizing:border-box;flex:none;width:calc(100% - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-dock-inset,12px) - var(--dsh-composer-dock-inset,12px));max-width:calc(var(--dsh-composer-card-max-width,820px) - var(--dsh-composer-dock-inset,12px) - var(--dsh-composer-dock-inset,12px));margin:0 auto calc(0px - var(--dsh-composer-stack-gap,8px) - 3px);padding:0 var(--dsh-composer-dock-inset,12px)}
+.dme-panel{position:relative;isolation:isolate;overflow:hidden;box-sizing:border-box;width:100%;padding:8px 10px 9px;border-radius:var(--dsw-radius-lg,14px) var(--dsw-radius-lg,14px) 0 0;display:flex;flex-direction:column;gap:7px;color:var(--dsw-alias-label-primary)}
+.dme-panel::before{position:absolute;z-index:-1;inset:0;border-radius:inherit;background:var(--dsw-specific-menu,var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base)));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);content:'';pointer-events:none}
+.dme-panel::after{position:absolute;inset:0;border:.5px solid var(--dsw-alias-border-l2);border-bottom:none;border-radius:inherit;content:'';pointer-events:none}
+.dme-panel-edit::after{border-color:var(--dsw-alias-state-business-primary);opacity:.55}
+.dme-panel-failure::after{border-color:var(--dsw-alias-state-error-primary);opacity:.4}
+.dme-bar-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.dme-head-jump{display:inline-flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;padding:2px 4px;margin:-2px 0 -2px -4px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.dme-head-icon{display:inline-flex;flex:none;color:var(--dsw-alias-state-business-primary)}
+.dme-head-title{flex:none;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary)}
+.dme-head-snippet{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:20px;color:var(--dsw-alias-label-tertiary)}
+.dme-bar-actions{display:flex;align-items:center;flex:none;gap:6px}
+.dme-submit-btn.dme-submit-btn,.dme-retry-primary.dme-retry-primary,.dme-retry-edit.dme-retry-edit{height:26px;padding:0 10px;font-size:12px}
+.dme-cancel-btn.dme-cancel-btn{height:26px;padding:0 8px;gap:5px;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.dme-dismiss-btn.dme-dismiss-btn{width:26px;height:26px;padding:0;color:var(--dsw-alias-label-tertiary)}
+.dme-kbd{display:inline-flex;align-items:center;padding:0 4px;border:.5px solid var(--dsw-alias-border-l2);border-radius:4px;font-family:inherit;font-size:10px;line-height:15px;color:var(--dsw-alias-label-tertiary)}
+.dme-bar-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}
+.dme-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover);max-width:100%;flex-wrap:wrap}
+.dme-seg-btn{display:inline-flex;align-items:center;height:22px;padding:0 8px;border:.5px solid transparent;border-radius:calc(var(--dsw-radius-sm,8px) - 2px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;line-height:20px;cursor:pointer;transition:background 100ms ease,color 100ms ease}
+.dme-seg-btn.is-active{background:var(--dsw-alias-bg-base);border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}
+.dme-seg-btn:disabled{opacity:.45;cursor:not-allowed}
+.dme-status-note{font-size:12px;line-height:20px;color:var(--dsw-alias-label-secondary)}
+.dme-failure-lead{display:flex;align-items:center;gap:7px;flex:1 1 auto;min-width:0}
+.dme-failure-icon{display:inline-flex;flex:none;color:var(--dsw-alias-state-error-primary)}
+.dme-failure-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary)}
+.dme-failure-code{flex:none;padding:0 5px;border-radius:4px;background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:18px}
+.dme-error{margin:0;padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.dme-dock-error{margin-top:0}
+.dme-retry-confirm{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;padding:2px 6px 2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base))}
+.dme-retry-confirm-text{font-size:12px;line-height:20px;color:var(--dsw-alias-label-primary)}
+.dme-retry-confirm-btn.dme-retry-confirm-btn,.dme-retry-cancel-btn.dme-retry-cancel-btn{height:22px;padding:0 8px;font-size:12px}
 .dme-danger.dme-danger{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color,#fff)}
 .dme-badge-tip{cursor:help}
-.dme-action:focus-visible,.dme-text:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media(hover:hover){.dme-danger.dme-danger:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}
+.dme-action:focus-visible,.dme-head-jump:focus-visible,.dme-seg-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+@media(hover:hover){.dme-head-jump:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dme-seg-btn:hover:not(:disabled):not(.is-active){color:var(--dsw-alias-label-primary)}
+.dme-danger.dme-danger:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}
 @media(hover:none){.dme-kbd{display:none}}
-@media(pointer:coarse){.dme-text{font-size:16px}}
-@media(max-width:600px){.dme-modes{grid-template-columns:1fr}}
+@media(max-width:768px),(pointer:coarse){.dme-panel::before{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base))}}
+@media(max-width:600px){.dme-dock{width:calc(100% - var(--dsh-composer-side-clearance,12px) - var(--dsh-composer-side-clearance,12px));padding:0}
+.dme-bar-head{flex-wrap:wrap;gap:6px}
+.dme-bar-actions{margin-left:auto}
+.dme-failure-text{white-space:normal}
+.dme-seg-btn{height:26px;padding:0 9px}}
 ` },
     },
   }),
