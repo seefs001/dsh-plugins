@@ -628,14 +628,6 @@ function ensureWorkspaceProject(state, cwd, nameOverride) {
   return { state: { ...state, projects: [...state.projects, project] }, project }
 }
 
-function nextPositionInStage(tasks, statusId) {
-  let maxPos = -1
-  for (const t of tasks) {
-    if (t.statusId === statusId && t.position > maxPos) maxPos = t.position
-  }
-  return maxPos + 1
-}
-
 function reindexStageTasks(tasks, statusId, movedId, targetIndex) {
   const inStage = tasks.filter(t => t.statusId === statusId && t.id !== movedId).toSorted((a, b) => a.position - b.position || a.createdAt - b.createdAt)
   const moved = tasks.find(t => t.id === movedId)
@@ -710,7 +702,7 @@ function createSingleTask(state, op, ctx = {}) {
     description,
     statusId: stage.id,
     priority,
-    position: nextPositionInStage(working.tasks, stage.id),
+    position: 0,
     labelIds,
     parentTaskId: parent ? parent.id : null,
     dueAt,
@@ -728,7 +720,9 @@ function createSingleTask(state, op, ctx = {}) {
   if (sessionId && op.setActiveSession !== false) {
     sessionLinks = { ...sessionLinks, [sessionId]: { activeTaskId: task.id, updatedAt: now } }
   }
-  const next = { ...working, projects, tasks: [...working.tasks, task], sessionLinks }
+  const tasks = working.tasks.map(t => t.statusId === stage.id ? { ...t, position: t.position + 1 } : t)
+  tasks.push(task)
+  const next = { ...working, projects, tasks, sessionLinks }
   return { state: next, task, identifier: `${project.key}-${number}` }
 }
 
