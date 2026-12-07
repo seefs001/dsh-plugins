@@ -38,6 +38,7 @@ export const ACK_RUNTIME_PATH = '/task-board/ack'
 export const MESSAGE_PATH = '/task-board/message'
 export const RESOURCES_PATH = '/task-board/resources'
 export const FILE_PREVIEW_PATH = '/task-board/file-preview'
+export const SKILLS_PATH = '/task-board/skills'
 export const READ_TOOL = 'board_read'
 export const WRITE_TOOL = 'board_write'
 export const SOURCE_KIND = 'task-board'
@@ -871,6 +872,43 @@ export function apply(ctx) {
       }
     },
   }), `task-board: GET ${FILE_PREVIEW_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: SKILLS_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'GET only' }, { allow: 'GET' })
+      }
+      try {
+        const skillsSvc = ctx.get?.('skills')
+        if (!skillsSvc || typeof skillsSvc.list !== 'function') {
+          return sendJson(res, 200, { ok: true, skills: [] })
+        }
+        const params = parseQuery(req)
+        let cwd = normalizeCwd(params.get('cwd'))
+        const projectId = (params.get('projectId') ?? '').trim()
+        if (!cwd && projectId) {
+          const proj = resolveProject(currentState(), projectId)
+          if (proj?.cwd) cwd = proj.cwd
+        }
+        if (!cwd) cwd = normalizeCwd(ctx.workingDirectory?.defaultDirectory || process.cwd())
+        const raw = await skillsSvc.list(cwd ? { cwd } : {})
+        const skills = (Array.isArray(raw) ? raw : [])
+          .filter(s => s && typeof s.name === 'string' && s.userInvocable !== false)
+          .map(s => ({
+            name: s.name,
+            description: typeof s.description === 'string' ? s.description : '',
+            whenToUse: typeof s.whenToUse === 'string' ? s.whenToUse : '',
+            modelInvocable: s.modelInvocable !== false,
+          }))
+        return sendJson(res, 200, { ok: true, skills })
+      } catch (error) {
+        return sendOpError(res, error, 'skills_failed')
+      }
+    },
+  }), `task-board: GET ${SKILLS_PATH}`)
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

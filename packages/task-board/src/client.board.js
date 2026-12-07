@@ -176,8 +176,13 @@ window.__ModuleLoader__.load({
       conflictBanner: 'This task was modified elsewhere (version conflict). Reload to see the latest version.',
       draftNotice: 'Updated elsewhere while you were editing. Save to overwrite or reload.',
       titlePlaceholder: 'Task title',
+      titleOptionalPh: 'Task title (optional, auto-filled from first line)',
       descLabel: 'Description',
       descPlaceholder: 'Add markdown description, acceptance criteria, or links… (Cmd+Enter to save)',
+      composerPlaceholder: 'Describe the task, type / to invoke skills… (Cmd+Enter to create)',
+      skillsHint: 'Type / for skills',
+      skillsEmpty: 'No matching skills',
+      editTitle: 'Edit title',
       descEmpty: 'Click to add description…',
       preview: 'Preview',
       unsavedChanges: 'Unsaved',
@@ -478,8 +483,13 @@ window.__ModuleLoader__.load({
       conflictBanner: '该任务已在别处更新（版本冲突），请重新加载获取最新内容。',
       draftNotice: '编辑期间该任务在别处有更新，可保存覆盖或重新加载。',
       titlePlaceholder: '任务标题',
+      titleOptionalPh: '任务标题（可选，留空自动取首行）',
       descLabel: '描述',
       descPlaceholder: '输入 Markdown 描述、验收标准或链接…（Cmd+Enter 保存）',
+      composerPlaceholder: '描述任务内容，输入 / 调用 Skills…（Cmd+Enter 创建）',
+      skillsHint: '输入 / 提示 Skills',
+      skillsEmpty: '没有匹配的 Skill',
+      editTitle: '编辑标题',
       descEmpty: '点击添加 Markdown 描述…',
       preview: '预览',
       unsavedChanges: '未保存',
@@ -1008,6 +1018,29 @@ window.__ModuleLoader__.load({
           cwd: json.cwd || cwd || '',
           canvases: Array.isArray(json.canvases) ? json.canvases : [],
           files: Array.isArray(json.files) ? json.files : [],
+        }
+      }
+
+      const skillsCache = new Map()
+
+      async function fetchAvailableSkills({ projectId, cwd }) {
+        const key = `${projectId || ''}|${cwd || ''}`
+        if (skillsCache.has(key)) return skillsCache.get(key)
+        const fn = getFetch()
+        if (typeof fn !== 'function') return []
+        try {
+          const p = new URLSearchParams()
+          if (projectId) p.set('projectId', projectId)
+          if (cwd) p.set('cwd', cwd)
+          const qs = p.toString()
+          const res = await fn(qs ? `task-board/skills?${qs}` : 'task-board/skills', { cache: 'no-store' })
+          const json = await res.json().catch(() => null)
+          const list = (res.ok && json && json.ok !== false && Array.isArray(json.skills)) ? json.skills : []
+          if (skillsCache.size >= 20) skillsCache.delete(skillsCache.keys().next().value)
+          skillsCache.set(key, list)
+          return list
+        } catch {
+          return []
         }
       }
 
@@ -1542,6 +1575,156 @@ window.__ModuleLoader__.load({
               })) : null) : null))
       }
 
+      function SkillComposerTextarea({
+        id,
+        value,
+        onChange,
+        onSubmit,
+        placeholder,
+        disabled = false,
+        autoFocus = false,
+        skills = [],
+        textareaRef: externalRef,
+      }) {
+        const innerRef = React.useRef(null)
+        const ref = externalRef || innerRef
+        const [slashState, setSlashState] = React.useState(null)
+        const [activeIdx, setActiveIdx] = React.useState(0)
+
+        const syncHeight = React.useCallback(() => {
+          const el = ref.current
+          if (!el) return
+          el.style.height = 'auto'
+          el.style.height = `${Math.min(280, Math.max(112, el.scrollHeight))}px`
+        }, [ref])
+
+        React.useEffect(() => { syncHeight() }, [value, syncHeight])
+
+        const detectSlash = React.useCallback((text, caret) => {
+          const pos = typeof caret === 'number' ? caret : text.length
+          const before = text.slice(0, pos)
+          const m = before.match(/(?:^|[\s\n])\/([a-zA-Z0-9_-]*)$/)
+          if (!m) {
+            setSlashState(null)
+            return
+          }
+          const query = m[1]
+          const start = pos - query.length - 1
+          setSlashState({ start, end: pos, query })
+          setActiveIdx(0)
+        }, [])
+
+        const matches = React.useMemo(() => {
+          if (!slashState) return []
+          const q = slashState.query.toLowerCase()
+          const scored = []
+          for (const sk of skills) {
+            const name = String(sk.name || '')
+            const nl = name.toLowerCase()
+            const desc = String(sk.description || '')
+            const dl = desc.toLowerCase()
+            const wl = String(sk.whenToUse || '').toLowerCase()
+            if (!q) {
+              scored.push({ sk, rank: 0 })
+            } else if (nl.startsWith(q)) {
+              scored.push({ sk, rank: 1 })
+            } else if (nl.includes(q)) {
+              scored.push({ sk, rank: 2 })
+            } else if (dl.includes(q) || wl.includes(q)) {
+              scored.push({ sk, rank: 3 })
+            }
+          }
+          scored.sort((a, b) => (a.rank - b.rank) || a.sk.name.localeCompare(b.sk.name))
+          return scored.slice(0, 12).map(x => x.sk)
+        }, [slashState, skills])
+
+        const insertSkill = React.useCallback(skill => {
+          if (!slashState) return
+          const inserted = `/${skill.name} `
+          const next = value.slice(0, slashState.start) + inserted + value.slice(slashState.end)
+          const nextPos = slashState.start + inserted.length
+          setSlashState(null)
+          onChange(next)
+          requestAnimationFrame(() => {
+            const el = ref.current
+            if (el) {
+              el.focus()
+              el.setSelectionRange(nextPos, nextPos)
+            }
+          })
+        }, [slashState, value, onChange, ref])
+
+        const menuOpen = Boolean(slashState && skills.length > 0)
+
+        return h('div', { className: 'tbp-composer-area' },
+          h('textarea', {
+            ref,
+            id,
+            className: 'tbp-composer-input',
+            value,
+            disabled,
+            autoFocus,
+            placeholder,
+            onChange: e => {
+              const next = e.target.value
+              onChange(next)
+              detectSlash(next, e.target.selectionStart)
+            },
+            onClick: e => detectSlash(e.currentTarget.value, e.currentTarget.selectionStart),
+            onKeyUp: e => {
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+                detectSlash(e.currentTarget.value, e.currentTarget.selectionStart)
+              }
+            },
+            onKeyDown: e => {
+              if (menuOpen && matches.length > 0 && !isComposingEvent(e)) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setActiveIdx(i => (i + 1) % matches.length)
+                  return
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setActiveIdx(i => (i - 1 + matches.length) % matches.length)
+                  return
+                }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                  e.preventDefault()
+                  insertSkill(matches[Math.min(activeIdx, matches.length - 1)])
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setSlashState(null)
+                  return
+                }
+              }
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) {
+                e.preventDefault()
+                onSubmit?.()
+              }
+            },
+            onBlur: () => {
+              setTimeout(() => setSlashState(null), 150)
+            },
+          }),
+          menuOpen ? h('div', { className: 'tbp-skill-menu', role: 'listbox', 'aria-label': 'Skills' },
+            matches.length === 0
+              ? h('div', { className: 'tbp-skill-empty' }, t('skillsEmpty'))
+              : matches.map((sk, idx) => h('button', {
+                key: sk.name,
+                type: 'button',
+                role: 'option',
+                'aria-selected': idx === activeIdx,
+                className: `tbp-skill-item${idx === activeIdx ? ' is-active' : ''}`,
+                onMouseDown: e => { e.preventDefault(); insertSkill(sk) },
+                onMouseEnter: () => setActiveIdx(idx),
+              },
+              h('span', { className: 'tbp-skill-name' }, `/${sk.name}`),
+              sk.description ? h('span', { className: 'tbp-skill-desc' }, sk.description) : null))) : null)
+      }
+
       function NewTaskModal({ state, initial, onClose, onCreated, showToast }) {
         const projects = state.projects
         const initProjectId = initial?.projectId ?? projects[0]?.id ?? ''
@@ -1555,13 +1738,24 @@ window.__ModuleLoader__.load({
         const [title, setTitle] = React.useState('')
         const [description, setDescription] = React.useState('')
         const manualTitle = React.useRef(false)
+        const composerRef = React.useRef(null)
         const [priority, setPriority] = React.useState(initial?.priority ?? 'none')
         const [dueAt, setDueAt] = React.useState('')
         const [labelIds, setLabelIds] = React.useState(initial?.labelIds ?? [])
+        const [skills, setSkills] = React.useState([])
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
 
+        const selectedProject = React.useMemo(() => projects.find(p => p.id === projectId) ?? null, [projects, projectId])
         const availLabels = React.useMemo(() => labelsForProject(state, projectId), [state, projectId])
+
+        React.useEffect(() => {
+          let alive = true
+          void fetchAvailableSkills({ projectId, cwd: selectedProject?.cwd || '' }).then(list => {
+            if (alive) setSkills(list)
+          })
+          return () => { alive = false }
+        }, [projectId, selectedProject?.cwd])
 
         React.useEffect(() => {
           if (!availStages.some(s => s.id === statusId)) {
@@ -1576,14 +1770,35 @@ window.__ModuleLoader__.load({
 
         const toggleLabel = id => setLabelIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
 
+        const deriveTitleFromDesc = text => text.trimStart().split(/[\r\n]/, 1)[0].trimEnd().slice(0, 200)
+        const effectiveTitle = title.trim() || deriveTitleFromDesc(description)
+
+        const triggerSlashButton = () => {
+          const el = composerRef.current
+          if (!el || busy) return
+          const start = el.selectionStart ?? description.length
+          const end = el.selectionEnd ?? description.length
+          const needSpace = start > 0 && !/[\s\n]/.test(description[start - 1])
+          const ins = needSpace ? ' /' : '/'
+          const next = description.slice(0, start) + ins + description.slice(end)
+          const nextPos = start + ins.length
+          setDescription(next)
+          if (!manualTitle.current) setTitle(deriveTitleFromDesc(next))
+          requestAnimationFrame(() => {
+            el.focus()
+            el.setSelectionRange(nextPos, nextPos)
+            el.dispatchEvent(new Event('click', { bubbles: true }))
+          })
+        }
+
         const submit = async e => {
           e?.preventDefault?.()
-          if (!title.trim() || busy) return
+          if (!effectiveTitle || busy) return
           setBusy(true)
           setError(null)
           const res = await execOp({
             action: 'create_task',
-            title: title.trim(),
+            title: effectiveTitle,
             description,
             projectId,
             statusId,
@@ -1611,38 +1826,53 @@ window.__ModuleLoader__.load({
           contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
-            h(Button, { variant: 'primary', disabled: busy || !title.trim(), onClick: submit }, t('create'))),
+            h(Button, { variant: 'primary', disabled: busy || !effectiveTitle, onClick: submit }, t('create'))),
         }, h('form', { className: 'tbp-form', onSubmit: submit },
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
-          h('div', { className: 'tbp-field' },
-            h('label', { htmlFor: 'tbp-nt-title' }, t('titlePlaceholder')),
-            h(Input, {
+          h('div', { className: 'tbp-composer-box' },
+            h('input', {
               id: 'tbp-nt-title',
-              className: 'tbp-input',
+              type: 'text',
+              className: 'tbp-composer-title',
               value: title,
-              placeholder: t('titlePlaceholder'),
-              autoFocus: true,
+              disabled: busy,
+              placeholder: t('titleOptionalPh'),
+              'aria-label': t('titlePlaceholder'),
               onChange: e => {
                 const value = e.target.value
                 manualTitle.current = Boolean(value.trim())
                 setTitle(value)
               },
-              onKeyDown: e => { if (e.key === 'Enter' && isComposingEvent(e)) e.preventDefault() },
-            })),
-          h('div', { className: 'tbp-field' },
-            h('label', { htmlFor: 'tbp-nt-desc' }, t('descLabel')),
-            h('textarea', {
-              id: 'tbp-nt-desc',
-              className: 'tbp-desc',
-              value: description,
-              placeholder: t('descPlaceholder'),
-              onChange: e => {
-                const value = e.target.value
-                setDescription(value)
-                if (!manualTitle.current) setTitle(value.trimStart().split(/[\r\n]/, 1)[0].trimEnd().slice(0, 200))
+              onKeyDown: e => {
+                if (e.key === 'Enter' && !isComposingEvent(e)) {
+                  e.preventDefault()
+                  composerRef.current?.focus()
+                }
               },
-              onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void submit() } },
-            })),
+            }),
+            h(SkillComposerTextarea, {
+              id: 'tbp-nt-desc',
+              textareaRef: composerRef,
+              value: description,
+              disabled: busy,
+              autoFocus: true,
+              placeholder: t('composerPlaceholder'),
+              skills,
+              onChange: value => {
+                setDescription(value)
+                if (!manualTitle.current) setTitle(deriveTitleFromDesc(value))
+              },
+              onSubmit: () => void submit(),
+            }),
+            h('div', { className: 'tbp-composer-bar' },
+              skills.length > 0 ? h('button', {
+                type: 'button',
+                className: 'tbp-composer-slash-btn',
+                disabled: busy,
+                onMouseDown: e => e.preventDefault(),
+                onClick: triggerSlashButton,
+              }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : h('span', { className: 'tbp-composer-hint' }, '⌘↵'),
+              skills.length > 0 ? h('span', { className: 'tbp-composer-hint' }, '⌘↵') : null)),
           h('div', { className: 'tbp-form-grid' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-nt-proj' }, t('propProject')),
@@ -3282,12 +3512,33 @@ window.__ModuleLoader__.load({
           return true
         }
 
+        const savingTitleRef = React.useRef(false)
+        const titleInputRef = React.useRef(null)
+        const titleDirty = title.trim() !== task.title
+
+        React.useEffect(() => {
+          const el = titleInputRef.current
+          if (!el) return
+          el.style.height = 'auto'
+          el.style.height = `${el.scrollHeight}px`
+        }, [title, task.id])
+
         const saveTitle = async () => {
+          if (savingTitleRef.current) return
           const trimmed = title.trim()
           if (!trimmed) { setTitle(task.title); return }
           if (trimmed === task.title) return
-          const ok = await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, title: trimmed })
-          if (ok) baseTitleRef.current = trimmed
+          savingTitleRef.current = true
+          try {
+            const ok = await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, title: trimmed }, t('saved'))
+            if (ok) {
+              baseTitleRef.current = trimmed
+              setTitle(trimmed)
+              setExternalNotice(false)
+            }
+          } finally {
+            savingTitleRef.current = false
+          }
         }
 
         const saveDesc = async (closeEditor = false) => {
@@ -3504,17 +3755,38 @@ window.__ModuleLoader__.load({
                 },
               }, t('confirmMoveProject'))) : null,
             h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-              h('input', {
-                type: 'text',
+              h('textarea', {
+                ref: titleInputRef,
+                rows: 1,
                 className: 'tbp-title-input',
                 value: title,
                 disabled: busy,
                 placeholder: t('titlePlaceholder'),
                 'aria-label': t('titlePlaceholder'),
-                onChange: e => setTitle(e.target.value),
+                onChange: e => setTitle(e.target.value.replace(/[\r\n]+/g, ' ')),
                 onBlur: () => void saveTitle(),
-                onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); e.currentTarget.blur() } },
+                onKeyDown: e => {
+                  if (e.key === 'Enter' && !isComposingEvent(e)) {
+                    e.preventDefault()
+                    void saveTitle().then(() => titleInputRef.current?.blur())
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setTitle(task.title)
+                    e.currentTarget.blur()
+                  }
+                },
               }),
+              titleDirty ? h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 } },
+                h(Button, {
+                  size: 'sm', variant: 'ghost', disabled: busy,
+                  onMouseDown: e => e.preventDefault(),
+                  onClick: () => setTitle(task.title),
+                }, t('cancel')),
+                h(Button, {
+                  size: 'sm', variant: 'primary', disabled: busy || !title.trim(),
+                  onMouseDown: e => e.preventDefault(),
+                  onClick: () => void saveTitle(),
+                }, t('save'))) : null,
               editingDesc ? h(React.Fragment, null,
                 h('textarea', {
                   className: 'tbp-desc',
@@ -6161,8 +6433,26 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-banner{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b2);background:var(--tbp-col-bg);font-size:12px;color:var(--tbp-t2)}
 .tbp-banner[data-tone=warn]{border-color:color-mix(in srgb,var(--tbp-wn) 40%,transparent);background:var(--tbp-wn-bg);color:var(--tbp-wn)}
 .tbp-banner[data-tone=error]{border-color:color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg);color:var(--tbp-er)}
-.tbp-title-input{width:100%;padding:5px 7px;margin:-5px -7px;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:16px;line-height:23px;font-weight:600}
+.tbp-title-input{width:100%;padding:5px 7px;margin:-5px -7px;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:16px;line-height:23px;font-weight:600;resize:none;overflow:hidden;min-height:33px;cursor:text;transition:background-color .12s,border-color .12s}
 .tbp-title-input:focus{border-color:var(--tbp-ac);background:var(--tbp-col-bg);outline:none}
+@media (hover:hover){.tbp-title-input:hover:not(:focus):not(:disabled){background:var(--tbp-hv);border-color:var(--tbp-b2)}}
+.tbp-composer-box{position:relative;display:flex;flex-direction:column;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);transition:border-color .14s,box-shadow .14s}
+.tbp-composer-box:focus-within{border-color:var(--tbp-ac);box-shadow:0 0 0 2px color-mix(in srgb,var(--tbp-ac) 14%,transparent)}
+.tbp-composer-title{width:100%;padding:10px 12px 6px;border:0;border-bottom:.5px solid var(--tbp-b1);background:transparent;color:var(--tbp-t1);font:inherit;font-size:14px;font-weight:600;line-height:20px;outline:none}
+.tbp-composer-title::placeholder{color:var(--tbp-t3);font-weight:400}
+.tbp-composer-area{position:relative;display:flex;flex-direction:column}
+.tbp-composer-input{width:100%;min-height:112px;max-height:280px;padding:10px 12px;border:0;background:transparent;color:var(--tbp-t1);font:inherit;font-size:13.5px;line-height:21px;resize:none;outline:none}
+.tbp-composer-input::placeholder{color:var(--tbp-t3)}
+.tbp-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-top:.5px solid var(--tbp-b1)}
+.tbp-composer-slash-btn{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,color .12s}
+.tbp-composer-slash-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}
+.tbp-composer-hint{font-size:11px;color:var(--tbp-t3);font-family:var(--tbp-mono)}
+.tbp-skill-menu{position:absolute;left:8px;right:8px;bottom:calc(100% + 4px);max-height:220px;overflow-y:auto;padding:4px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));box-shadow:0 8px 24px rgba(0,0,0,.18);z-index:40;display:flex;flex-direction:column;gap:2px}
+.tbp-skill-item{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 9px;border:0;border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
+.tbp-skill-item.is-active,.tbp-skill-item:hover{background:var(--tbp-hv)}
+.tbp-skill-name{font-family:var(--tbp-mono);font-weight:600;color:var(--tbp-ac);flex:none}
+.tbp-skill-desc{color:var(--tbp-t2);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tbp-skill-empty{padding:8px 10px;font-size:12px;color:var(--tbp-t3)}
 .tbp-desc{width:100%;min-height:96px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;font-size:13px;line-height:20px;resize:vertical}
 .tbp-desc::placeholder{color:var(--tbp-t3)}
 .tbp-desc:focus{border-color:var(--tbp-ac);outline:none}
