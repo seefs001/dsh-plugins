@@ -925,11 +925,19 @@ export function apply(ctx) {
         }
         let modelSelection
         if (body.modelSelection !== undefined) {
-          const { provider, model } = body.modelSelection ?? {}
+          const { provider, model, reasoningEffort } = body.modelSelection ?? {}
           if (typeof provider !== 'string' || !provider.trim() || typeof model !== 'string' || !model.trim()) {
             throw new OpError('modelSelection must include a non-empty provider and model')
           }
-          modelSelection = { provider: provider.trim(), model: model.trim() }
+          if (reasoningEffort !== undefined && reasoningEffort !== null && typeof reasoningEffort !== 'string') {
+            throw new OpError('modelSelection.reasoningEffort must be a string')
+          }
+          const effort = typeof reasoningEffort === 'string' ? reasoningEffort.trim() : ''
+          modelSelection = {
+            provider: provider.trim(),
+            model: model.trim(),
+            ...(effort ? { reasoningEffort: effort } : {}),
+          }
         }
         const initialState = await readState()
         const taskRef = body.taskId ?? body.task

@@ -211,6 +211,9 @@ window.__ModuleLoader__.load({
       startModelDefault: 'Default: {name}',
       startModelLoading: 'Default model (loading choices…)',
       startModelUnavailable: 'Default model (choices unavailable)',
+      startEffortLabel: 'Reasoning effort',
+      startEffortDefault: 'Default',
+      startEffortDefaultNamed: 'Default: {name}',
       startModelHint: 'When you start this chat, DSH will save this model as your default for new chats.',
       startWorktreeLabel: 'Create isolated Git worktree',
       startBranchLabel: 'Branch name (optional)',
@@ -510,6 +513,9 @@ window.__ModuleLoader__.load({
       startModelDefault: '默认：{name}',
       startModelLoading: '默认模型（正在加载可选模型…）',
       startModelUnavailable: '默认模型（无法加载可选模型）',
+      startEffortLabel: '思考强度',
+      startEffortDefault: '默认',
+      startEffortDefaultNamed: '默认：{name}',
       startModelHint: '发起对话后，DSH 会记住此选择，新对话将默认使用这个模型。',
       startWorktreeLabel: '新建独立 Git Worktree',
       startBranchLabel: '分支名（可选）',
@@ -1353,14 +1359,17 @@ window.__ModuleLoader__.load({
               if (!response.ok) throw new Error(response.error.message)
               const { default: fallback, groups } = response.value
               let defaultName = `${fallback.model} · ${fallback.provider}`
+              const modelMap = new Map()
               const options = groups.flatMap(group => group.models.map(model => {
                 const label = `${model.name} · ${group.name}`
+                const key = JSON.stringify({ provider: group.id, model: model.id })
                 if (group.id === fallback.provider && model.id === fallback.model) defaultName = label
-                return { value: JSON.stringify({ provider: group.id, model: model.id }), label }
+                modelMap.set(key, model)
+                return { value: key, label }
               }))
-              setChoices({ defaultName, options })
+              setChoices({ defaultName, fallback, modelMap, options })
             } catch {
-              if (active) setChoices({ options: [] })
+              if (active) setChoices({ options: [], modelMap: new Map() })
             }
           }
           void loadChoices()
@@ -1370,16 +1379,74 @@ window.__ModuleLoader__.load({
         const defaultLabel = choices?.defaultName
           ? tf('startModelDefault', { name: choices.defaultName })
           : t(choices ? 'startModelUnavailable' : 'startModelLoading')
-        return h('div', { className: 'tbp-field' },
-          h('label', { htmlFor: 'tbp-sc-model' }, t('startModelLabel')),
-          h(SelectField, {
-            id: 'tbp-sc-model',
-            disabled: disabled || !choices?.options.length,
-            options: [{ value: '', label: defaultLabel }, ...(choices?.options ?? [])],
-            value: selection ? JSON.stringify(selection) : '',
-            onChange: value => onChange(value ? JSON.parse(value) : null),
-          }),
-          selection ? h('span', { role: 'status', style: { fontSize: 11.5, color: 'var(--tbp-t3)' } }, t('startModelHint')) : null)
+
+        const fallback = choices?.fallback ?? null
+        const isDefaultRoute = !selection || (fallback && selection.provider === fallback.provider && selection.model === fallback.model)
+        const modelValue = selection && !isDefaultRoute
+          ? JSON.stringify({ provider: selection.provider, model: selection.model })
+          : ''
+        const activeKey = selection
+          ? JSON.stringify({ provider: selection.provider, model: selection.model })
+          : (fallback ? JSON.stringify({ provider: fallback.provider, model: fallback.model }) : '')
+        const activeModel = activeKey ? choices?.modelMap?.get(activeKey) ?? null : null
+        const efforts = Array.isArray(activeModel?.reasoning?.efforts) ? activeModel.reasoning.efforts : []
+        const defaultEffortId = (isDefaultRoute ? fallback?.reasoningEffort : undefined) ?? activeModel?.reasoning?.defaultEffort
+        const defaultEffortName = defaultEffortId
+          ? (efforts.find(e => e.id === defaultEffortId)?.name ?? defaultEffortId)
+          : ''
+        const defaultEffortLabel = defaultEffortName
+          ? tf('startEffortDefaultNamed', { name: defaultEffortName })
+          : t('startEffortDefault')
+        const effortValue = selection?.reasoningEffort ?? ''
+
+        const handleModelChange = value => {
+          if (!value) {
+            onChange(null)
+            return
+          }
+          const next = JSON.parse(value)
+          const nextModel = choices?.modelMap?.get(value)
+          const nextEfforts = Array.isArray(nextModel?.reasoning?.efforts) ? nextModel.reasoning.efforts : []
+          const keepEffort = effortValue && nextEfforts.some(e => e.id === effortValue)
+          onChange(keepEffort ? { ...next, reasoningEffort: effortValue } : next)
+        }
+
+        const handleEffortChange = value => {
+          if (!value) {
+            if (!selection || isDefaultRoute) {
+              onChange(null)
+            } else {
+              onChange({ provider: selection.provider, model: selection.model })
+            }
+            return
+          }
+          if (selection) {
+            onChange({ provider: selection.provider, model: selection.model, reasoningEffort: value })
+          } else if (fallback) {
+            onChange({ provider: fallback.provider, model: fallback.model, reasoningEffort: value })
+          }
+        }
+
+        return h(React.Fragment, null,
+          h('div', { className: 'tbp-field' },
+            h('label', { htmlFor: 'tbp-sc-model' }, t('startModelLabel')),
+            h(SelectField, {
+              id: 'tbp-sc-model',
+              disabled: disabled || !choices?.options.length,
+              options: [{ value: '', label: defaultLabel }, ...(choices?.options ?? [])],
+              value: modelValue,
+              onChange: handleModelChange,
+            }),
+            selection ? h('span', { role: 'status', style: { fontSize: 11.5, color: 'var(--tbp-t3)' } }, t('startModelHint')) : null),
+          efforts.length > 0 ? h('div', { className: 'tbp-field' },
+            h('label', { htmlFor: 'tbp-sc-effort' }, t('startEffortLabel')),
+            h(SelectField, {
+              id: 'tbp-sc-effort',
+              disabled,
+              options: [{ value: '', label: defaultEffortLabel }, ...efforts.map(e => ({ value: e.id, label: e.name || e.id }))],
+              value: effortValue,
+              onChange: handleEffortChange,
+            })) : null)
       })
 
       function StartChatModal({ task, state, capabilities, stayOnBoard = false, onClose, onStarted, showToast }) {
