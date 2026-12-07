@@ -406,12 +406,13 @@ export class HubBridge {
       const split = config.model === undefined ? undefined : splitHubModelId(config.model)
       if (split !== undefined || config.thinkingOptionId !== undefined) {
         const current = agent.model.current?.() ?? catalog.default
-        await this.ctx.sessionController.selectModel({
-          sessionId,
+        const selected = {
           provider: split?.provider ?? current.provider,
           model: split?.model ?? current.model,
           ...config.thinkingOptionId === undefined ? {} : { reasoningEffort: config.thinkingOptionId },
-        })
+        }
+        await this.ctx.get?.('llm')?.resolveCallConfig?.(selected)
+        agent.model.select(selected)
       }
       if (record.title) await this.ctx.sessionController.rename({ sessionId, title: record.title.slice(0, 200) }).catch(() => {})
       await this.listWorkspace(record.cwd)

@@ -23,7 +23,6 @@ const entries: Entry[] = [
   { slug: 'model-favorites', category: 'models', surface: 'Host + Web', summary: '在模型列表中加星收藏常用模型，顶部置顶收藏分组并支持模型菜单一键切换与排序。', requires: ['@deepseek-ai/dsh-storage-domain'] },
   { slug: 'model-reference', category: 'models', surface: 'Host + Web', summary: '输入 # 插入模型标签，携带该模型上次的推理强度和快速模式。' },
   { slug: 'service-tier', category: 'models', surface: 'Host + Web', summary: '为 OpenAI Responses 请求切换快速（priority）或超快（ultrafast）档位。', requires: ['openai-responses provider'] },
-  { slug: 'remember-model', category: 'models', surface: 'Host', summary: '记住顶层会话刚选好的模型和推理强度，新建会话自动沿用。' },
   { slug: 'title-model', category: 'models', surface: 'Host + Web', summary: '为会话标题单独指定模型，与主对话模型分开配置。', requires: ['已启用的原生标题生成器'] },
   { slug: 'subagent-model', category: 'models', surface: 'Web', summary: '在子代理输入框右下角显示其使用的模型和推理强度。' },
   { slug: 'auto-review-model', category: 'models', surface: 'Host + Web', summary: '为 Auto review 单独指定模型和提示词，并查看当前会话的审查日志。', requires: ['@deepseek-ai/dsh-experimental-auto-review', '@deepseek-ai/dsh-storage-domain'] },

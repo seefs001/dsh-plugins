@@ -187,7 +187,6 @@ importers:
 
   packages/recent-sessions: {}
 
-  packages/remember-model: {}
 
   packages/roles: {}
 

@@ -967,7 +967,18 @@ export function apply(ctx) {
         const sessionId = created?.sessionId || requestedSessionId
 
         try {
-          if (modelSelection) await ctx.sessionController.selectModel({ sessionId, ...modelSelection })
+          if (modelSelection) {
+            let modelAgent = ctx.get?.('agents')?.get?.(sessionId)
+            if (!modelAgent) {
+              const resolved = await ctx.sessionController.resolveAgent?.(sessionId).catch(() => null)
+              if (resolved && !('error' in resolved)) modelAgent = resolved.agent
+            }
+            if (!modelAgent?.model?.select) {
+              throw new OpError('Unable to resolve agent for model selection', 'model_error', 500)
+            }
+            await ctx.get?.('llm')?.resolveCallConfig?.(modelSelection)
+            modelAgent.model.select(modelSelection)
+          }
           const worktrees = ctx.get?.('worktrees')
           if (body.useWorktree === true && worktrees && cwd) {
             const titleSlug = task.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36)
