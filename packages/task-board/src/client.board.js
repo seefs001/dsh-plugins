@@ -1487,6 +1487,7 @@ window.__ModuleLoader__.load({
         const [statusId, setStatusId] = React.useState(defaultStageId)
         const [title, setTitle] = React.useState('')
         const [description, setDescription] = React.useState('')
+        const manualTitle = React.useRef(false)
         const [priority, setPriority] = React.useState(initial?.priority ?? 'none')
         const [dueAt, setDueAt] = React.useState('')
         const [labelIds, setLabelIds] = React.useState(initial?.labelIds ?? [])
@@ -1554,7 +1555,11 @@ window.__ModuleLoader__.load({
               value: title,
               placeholder: t('titlePlaceholder'),
               autoFocus: true,
-              onChange: e => setTitle(e.target.value),
+              onChange: e => {
+                const value = e.target.value
+                manualTitle.current = Boolean(value.trim())
+                setTitle(value)
+              },
               onKeyDown: e => { if (e.key === 'Enter' && isComposingEvent(e)) e.preventDefault() },
             })),
           h('div', { className: 'tbp-field' },
@@ -1564,7 +1569,11 @@ window.__ModuleLoader__.load({
               className: 'tbp-desc',
               value: description,
               placeholder: t('descPlaceholder'),
-              onChange: e => setDescription(e.target.value),
+              onChange: e => {
+                const value = e.target.value
+                setDescription(value)
+                if (!manualTitle.current) setTitle(value.trimStart().split(/[\r\n]/, 1)[0].trimEnd().slice(0, 200))
+              },
               onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void submit() } },
             })),
           h('div', { className: 'tbp-form-grid' },
