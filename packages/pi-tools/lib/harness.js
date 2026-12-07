@@ -45,11 +45,15 @@ export const Config = Schema.object({
   scopedTools: Schema.array(Schema.string().min(1)).default([])
     .description('Native DSH tool names mounted in this preset, enabled by default unless the session has an explicit selection.'),
   globalTools: Schema.array(Schema.string().min(1)).default([])
-    .description('Global tool names explicitly admitted even when listed in excludedGlobalTools; other non-excluded global tools are auto-discovered.'),
+    .description('Global tool names explicitly admitted as direct top-level tools even when globalExposure is codemode or listed in excludedGlobalTools.'),
+  globalExposure: Schema.union(['direct', 'codemode']).default('direct')
+    .description('Default exposure for auto-discovered global plugin tools not listed in globalTools, scopedTools, optInTools, or codemodeTools.'),
   excludedGlobalTools: Schema.array(Schema.string().min(1)).default([...DEFAULT_EXCLUDED_GLOBAL_TOOLS])
     .description('Global tool names excluded from this preset, such as host file or shell tools replaced by Pi.'),
   optInTools: Schema.array(Schema.string().min(1)).default([])
     .description('Allowed tool names that stay in the picker but are off until the session selects them.'),
+  codemodeTools: Schema.array(Schema.string().min(1)).default([])
+    .description('Allowed non-MCP tool names omitted from top-level tool declarations when codemode is active; callable inside codemode and discoverable via tool_search.'),
   mcpServers: Schema.array(Schema.string()).default([]),
   mcpExposure: Schema.union(['direct', 'codemode', 'deferred', 'hidden']).default('codemode'),
   maxParallel: Schema.natural().min(1).default(10),
@@ -65,6 +69,9 @@ export function normalizeConfig(raw = {}) {
   if (new Set(nativeNames).size !== nativeNames.length) throw new Error('Pi native tool names must be unique across scopedTools and globalTools')
   if (new Set(config.excludedGlobalTools).size !== config.excludedGlobalTools.length) {
     throw new Error('Pi excluded global tool names must be unique')
+  }
+  if (new Set(config.codemodeTools).size !== config.codemodeTools.length) {
+    throw new Error('Pi codemode tool names must be unique')
   }
   for (const server of config.mcpServers) {
     if (server !== '*' && !/^[A-Za-z0-9_-]{1,32}$/.test(server)) throw new Error(`Invalid MCP server name: ${server}`)

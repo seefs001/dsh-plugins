@@ -29,10 +29,12 @@ dsh plugin --profile web add "link:$PWD/packages/pi-tools"
 ### 1. Pi 编程工具与 MoeJS codemode
 
 - **文件与命令**：`read`、`bash`、`edit`、`write`、`ls`、`find`、`grep`，保持 Pi 的工具名称、描述与参数格式，底层通过 DSH 的 `ctx.fs`、`ctx.subprocess` 与 `ctx.sandbox` 执行。
+- **命令失败**：`bash` 非零退出且原回包超过 4,000 字符时，显示捕获到的错误片段、退出码与临时日志路径；无法识别错误时显示末尾片段。临时日志不可用时保留原回包。成功、短错误及 `codemode` 的结构化返回不变。日志只包含子进程实际写入管道的数据。
 - **`codemode`**：常驻 Go 子进程，每次脚本新建独立的 MoeJS runtime，支持 `Promise.allSettled`、`store` / `load`、`ALL_TOOLS`、`searchTools`、`describeTool`、`describeNamespace`。脚本无 Node、文件系统或网络直连权限，所有工具调用走当前步的 DSH 权限与沙箱管线。并发上限沿用 `PI_CODEMODE_MAX_WORKERS`（默认 `2`），与单脚本内的 `maxParallel` 独立。
-- **回传预算**：默认整批文本保留约 8,000 字符；超出时保留首尾并将完整输出写入文件供 `read` 分段查看，图片照常返回。可在脚本首行写 `// @options: {"max_output_tokens": 4000}` 调整单次预算。
+- **回传预算**：默认整批文本保留约 8,000 字符；单项超出时保留首尾，多项超出时按项分配预算（短项完整保留、长项各保首尾，不丢中间项），完整输出写入文件供 `read` 分段查看，图片照常返回。可在脚本首行写 `// @options: {"max_output_tokens": 4000}` 调整单次预算。
+- **重复读取提醒**：会话内按内容哈希追踪未改动文件的重复 `read` 与已注入的 `agent-instructions`，不缓存或替换原文，仅在结果末尾提示复用已有内容或 `store()` / `load()`，并在 `edit` / `write` 后失效。
 - **编辑差异与实时轨迹**：成功的 `edit` 在直接调用和 `codemode` 子步骤中均可展开「编辑差异」查看增删行；`codemode` 子步骤默认折叠，折叠时显示执行进度和失败步数。
-- **`tool_search`**：BM25 延迟工具发现，命中后从下一轮请求起成为直接可调用工具。
+- **`tool_search` 与延迟插件工具**：预设默认启用 `globalExposure: codemode`，除 `globalTools` 中的高频全局工具外，其余自动发现的插件工具与 `codemodeTools`（如 `plugin_manager` / `plugin_market`）默认不放入顶层工具声明，而是在运行时按各工具 `description` 自动生成一行发现索引，通过 `tool_search` / `describeTool` 按需查参数并在 `codemode` 内调用，不改写顶层工具声明以保持前缀缓存稳定。
 - **Skill 正文提醒**：请求前自动追踪哪些 Skill 的完整指令仍保留在上下文中，避免重复加载。
 - **请求适配**：在兼容路由上为 `codemode` 恢复 `constrainedSampling`；在孤立 `SyntaxError` / `ReferenceError` 中附带 `String.raw` 等转义指引；遇到 `anthropic-messages` 中继将纯工具结果轮次误报为 `assistant message prefill`（HTTP 400）时，自动改写该次请求的文本块并重试一次，不重跑工具。
 
@@ -57,6 +59,6 @@ dsh plugin --profile web add "link:$PWD/packages/pi-tools"
 
 ## 配置项
 
-`cordis.patch.yml` 中 `dsh-pi-tools` 支持：`tools`、`codemode`、`toolSearch`、`scopedTools`、`excludedGlobalTools`、`globalTools`（向后兼容显式白名单）、`optInTools`、`mcpServers`、`mcpExposure`、`maxParallel`（默认 `10`）、`rgCommand`、`fdCommand`；前端展示与 `/pi-tools/options` 路由通过 `presentationOnly: true` 挂载。
+`cordis.patch.yml` 中 `dsh-pi-tools` 支持：`tools`、`codemode`、`toolSearch`、`scopedTools`、`excludedGlobalTools`、`globalTools`（保留为顶层直调的全局工具）、`globalExposure`（自动发现全局工具默认暴露方式，`direct` 或 `codemode`）、`codemodeTools`、`optInTools`、`mcpServers`、`mcpExposure`、`maxParallel`（默认 `10`）、`rgCommand`、`fdCommand`；前端展示与 `/pi-tools/options` 路由通过 `presentationOnly: true` 挂载。
 
 更多说明见[在线文档](https://seefs001.github.io/dsh-plugins/docs/plugins/pi-tools)。

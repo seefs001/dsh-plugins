@@ -1,0 +1,139 @@
+import { createHash } from 'node:crypto'
+
+const MAX_TRACKED_READS = 256
+const MAX_DISPLAY_REPEATS = 5
+
+const sha256 = text => createHash('sha256').update(text).digest('hex')
+const sha1 = text => createHash('sha1').update(text).digest('hex')
+
+function instructionDigestsOf(session, state) {
+  if (!session || typeof session.deriveMessages !== 'function') return new Map()
+  const generation = session.surface?.contentGeneration ?? -1
+  if (state.instructionGeneration === generation) return state.instructionDigests
+  const digests = new Map()
+  for (const message of session.deriveMessages()) {
+    if (message.role !== 'user' || message.source?.kind !== 'agent-instructions') continue
+    for (const change of message.source.changes ?? []) {
+      if (change?.action === 'set' && typeof change.digest === 'string') {
+        digests.set(change.digest, change.path || 'agent-instructions')
+      } else if (change?.action === 'clear' && typeof change.digest === 'string') {
+        digests.delete(change.digest)
+      }
+    }
+  }
+  state.instructionGeneration = generation
+  state.instructionDigests = digests
+  return digests
+}
+
+function formatSliceLabel(path, offset, limit) {
+  if (offset === 1 && limit === undefined) return path
+  if (limit === undefined) return `${path}:${offset}+`
+  return `${path}:${offset}-${offset + limit - 1}`
+}
+
+export class ReadTracker {
+  constructor() {
+    this.sessions = new WeakMap()
+    this.batches = new Map()
+  }
+
+  stateOf(session) {
+    let state = this.sessions.get(session)
+    if (!state) {
+      state = {
+        reads: new Map(),
+        instructionGeneration: undefined,
+        instructionDigests: new Map(),
+      }
+      this.sessions.set(session, state)
+    }
+    return state
+  }
+
+  beginBatch(rootCallId) {
+    if (!rootCallId) return
+    this.batches.set(rootCallId, [])
+  }
+
+  takeBatch(rootCallId) {
+    if (!rootCallId) return []
+    const items = this.batches.get(rootCallId) ?? []
+    this.batches.delete(rootCallId)
+    return items
+  }
+
+  invalidate(session, resolvedPath) {
+    if (!session || !resolvedPath) return
+    const state = this.sessions.get(session)
+    if (!state) return
+    const prefix = `${resolvedPath}\0`
+    for (const key of state.reads.keys()) {
+      if (key.startsWith(prefix)) state.reads.delete(key)
+    }
+  }
+
+  observeRead(session, { path, displayPath, offset, limit, text, truncated, rootCallId }) {
+    if (!session || !path || typeof text !== 'string' || text.length === 0) return null
+    const state = this.stateOf(session)
+    const label = displayPath || path
+    const normalizedOffset = Number.isInteger(offset) && offset >= 1 ? offset : 1
+    const normalizedLimit = Number.isInteger(limit) && limit >= 1 ? limit : undefined
+
+    if (normalizedOffset === 1 && !truncated) {
+      const instructionDigests = instructionDigestsOf(session, state)
+      if (instructionDigests.size > 0) {
+        const instDigest = sha1(text.trim())
+        if (instructionDigests.has(instDigest)) {
+          const hit = { label, offset: normalizedOffset, limit: normalizedLimit, reason: 'agent-instructions', count: 1 }
+          if (rootCallId) this.batches.get(rootCallId)?.push(hit)
+          return hit
+        }
+      }
+    }
+
+    const key = `${path}\0${normalizedOffset}\0${normalizedLimit ?? ''}`
+    const digest = sha256(text)
+    const prev = state.reads.get(key)
+    if (prev && prev.digest === digest) {
+      prev.count += 1
+      state.reads.delete(key)
+      state.reads.set(key, prev)
+      const hit = { label, offset: normalizedOffset, limit: normalizedLimit, reason: 'session', count: prev.count }
+      if (rootCallId) this.batches.get(rootCallId)?.push(hit)
+      return hit
+    }
+
+    if (prev) state.reads.delete(key)
+    else if (state.reads.size >= MAX_TRACKED_READS) {
+      const oldest = state.reads.keys().next().value
+      if (oldest !== undefined) state.reads.delete(oldest)
+    }
+    state.reads.set(key, { digest, count: 1 })
+    return null
+  }
+}
+
+export function formatDirectRepeatNote(hit) {
+  if (!hit) return ''
+  if (hit.reason === 'agent-instructions') {
+    return '[Note: identical to content already injected in agent instructions; reuse without re-reading.]'
+  }
+  return `[Note: unchanged since an earlier read in this session (${hit.count}x); reuse prior output or store()/load() in codemode.]`
+}
+
+export function formatBatchRepeatNote(hits, storeKeys = []) {
+  if (!Array.isArray(hits) || hits.length === 0) return ''
+  const dedup = new Map()
+  for (const hit of hits) {
+    const id = formatSliceLabel(hit.label, hit.offset, hit.limit)
+    const existing = dedup.get(id)
+    if (!existing || hit.count > existing.count) dedup.set(id, hit)
+  }
+  const items = [...dedup.entries()].slice(0, MAX_DISPLAY_REPEATS).map(([id, hit]) =>
+    hit.reason === 'agent-instructions' ? `${id} (already in agent-instructions)` : `${id} (${hit.count}x)`,
+  )
+  const extra = dedup.size > MAX_DISPLAY_REPEATS ? ` +${dedup.size - MAX_DISPLAY_REPEATS} more` : ''
+  const storeHint = storeKeys.length > 0 ? ` Active store keys: ${storeKeys.slice(0, 12).join(', ')}.` : ''
+  return `Note: repeated unchanged read(s): ${items.join(', ')}${extra}. Reuse prior output or store()/load() across codemode calls.${storeHint}`
+}

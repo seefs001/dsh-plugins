@@ -102,6 +102,7 @@
             config:
               mcpServers: ['*']
               mcpExposure: codemode
+              globalExposure: codemode
               scopedTools:
                 - subagent
                 - list_subagent_models
@@ -143,6 +144,26 @@
                 - glob
                 - bash
                 - pwsh
+              # High-frequency global tools kept in top-level declarations; all other auto-discovered
+              # global plugin tools inherit globalExposure: codemode with live one-line summaries.
+              globalTools:
+                - grok_search
+                - openai_search
+                - list_providers
+                - spawn_agent
+                - read_agent_result
+                - interrupt_agent
+                - session_search
+                - session_event_search
+                - session_event_read
+                - session_event_trace
+                - session_trace
+                - enter_worktree
+                - exit_worktree
+              # Scoped or opt-in tools deferred into codemode even when enabled.
+              codemodeTools:
+                - plugin_manager
+                - plugin_market
               # Mounted and listed in the picker, but off until the session selects them.
               optInTools:
                 - present

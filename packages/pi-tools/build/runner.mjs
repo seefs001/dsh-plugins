@@ -29,6 +29,10 @@ replace('import { getCodemodeWorkerSpecifier, getQuickJSWasmPath } from "../../c
 replace('new CodemodeSandbox({', 'new CodemodeSandboxBase({')
 replace('            wasm: loadQuickJSWasm(getQuickJSWasmPath()),\n            workerUrl: getCodemodeWorkerSpecifier(),\n            acquireWorker: () => {', '        }, (data, events) => options.runnerPool.launch(data, events, () => {')
 replace('                return releaseCodemodeWorker;\n            },\n        });', '                return releaseCodemodeWorker;\n            }));')
+replace(
+  'const truncated = await truncateOutput(joinAdjacentText(items), sourceOptions.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS);',
+  'const truncated = options.truncateOutput ? await options.truncateOutput(items, sourceOptions.maxOutputTokens, truncateOutput, joinAdjacentText) : await truncateOutput(joinAdjacentText(items), sourceOptions.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS);',
+)
 body = body.replace(/^import \{ (.+?) \} from "(.+?)";$/gm, (_, names, spec) =>
   `const { ${names} } = await import(${spec.startsWith('.') ? `new URL(${JSON.stringify(spec)}, upstream)` : 'codemode'});`)
 body = body.replace('//# sourceMappingURL=execute.js.map', '')
@@ -36,6 +40,7 @@ const header = `// Generated from Pi ${version} (MIT), see bin/NOTICE. Do not ed
 await mkdir(new URL('lib/generated/',root),{recursive:true})
 await writeFile(new URL('lib/generated/moe-execute.js',root),header+body)
 await writeFile(new URL('runner/prelude.js',root),PRELUDE_SOURCE)
+if (process.argv.includes('--adapter-only')) process.exit(0)
 const cwd = fileURLToPath(new URL('runner/',root))
 function go(args, env = {}) {
   const r = spawnSync('go',args,{cwd, env:{...process.env,CGO_ENABLED:'0',GOWORK:'off',...env},encoding:'utf8'})

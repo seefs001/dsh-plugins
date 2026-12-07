@@ -24,9 +24,11 @@ description: 独立的 pi 预设：Pi 编程工具、MoeJS codemode，以及按�
 
 - **文件与命令行**：`read`、`bash`、`edit`、`write`、`ls`、`find`、`grep`，保持 Pi 的工具名、描述与参数格式，底层受 DSH 的 `ctx.fs`、`ctx.subprocess` 和 `ctx.sandbox` 约束。`find` 中含 `/` 的模式（如 `src/*.ts`、`./src/*.ts`）锚定在搜索根目录，匹配任意层级使用 `**/src/*.ts`；不含 `/` 的模式（如 `*.ts`）匹配所有层级。
 - **`codemode`**：常驻 Go 子进程运行 MoeJS 沙箱，每次脚本独享一个 runtime，支持 `Promise.allSettled`、`store` / `load`、`ALL_TOOLS`、`searchTools`、`describeTool` 与 `describeNamespace`。脚本无 Node、文件系统或直连网络 API，所有外调均经由当前步的 DSH 工具管线。
-- **回传预算**：默认整批文本保留约 8,000 字符；超出时保留首尾并将完整文本写入返回路径，可用 `read` 分段查看。图片照常返回；可在脚本首行设置 `// @options: {"max_output_tokens": 4000}` 调整单次预算。
+- **命令失败摘要**：`bash` 非零退出且原回包超过 4,000 字符时，显示捕获到的错误片段、退出码与临时日志路径；无法识别错误时显示末尾片段，保留成功输出、短错误与 `codemode` 结构化返回。
+- **回传预算**：默认整批文本保留约 8,000 字符；单项超出时保留首尾，多项超出时按项分配预算（短项完整保留、长项各保首尾，不丢中间项），完整文本写入返回路径供 `read` 分段查看。图片照常返回；可在脚本首行设置 `// @options: {"max_output_tokens": 4000}` 调整单次预算。
+- **重复读取提醒**：会话内按内容哈希追踪未改动文件的重复 `read` 与已注入的 `agent-instructions`，不缓存或替换原文，仅在结果末尾提示复用已有内容或 `store()` / `load()`，`edit` / `write` 后自动失效。
 - **编辑差异与实时轨迹**：成功的 `edit` 在直接调用和 `codemode` 子步骤中均可通过「编辑差异」查看增删行；`codemode` 子步骤默认折叠，折叠时仍显示执行进度和失败步数。
-- **`tool_search`**：BM25 工具检索，命中后从下一轮请求起成为直接可调用工具。
+- **`tool_search` 与延迟插件工具**：默认开启 `globalExposure: codemode`，高频全局工具留在 `globalTools`，其余自动发现的插件工具与 `codemodeTools` 按工具 `description` 自动生成一行发现索引，通过 `tool_search` / `describeTool` 按需查参数并在 `codemode` 内调用，不改写顶层工具声明以保持前缀缓存稳定。
 - **Skill 正文提醒**：请求前追踪哪些 Skill 的完整指令仍留在上下文中，正文被裁剪或压缩移除后自动更新名单。
 - **请求适配**：在兼容路由上恢复 `constrainedSampling`；孤立的 `SyntaxError` / `ReferenceError` 会附带 `String.raw` 等转义指引；`anthropic-messages` 中继将纯工具结果误报为 `assistant message prefill`（HTTP 400）时自动重试一次该请求，不重跑工具。
 
@@ -58,6 +60,6 @@ description: 独立的 pi 预设：Pi 编程工具、MoeJS codemode，以及按�
 
 ## 配置与边界
 
-- 默认配置 `mcpServers: ['*']`、`mcpExposure: codemode`、`maxParallel: 10`，将全局 DSH MCP 工具收入 `codemode` / `tool_search` 延迟发现目录。
+- 默认配置 `mcpServers: ['*']`、`mcpExposure: codemode`、`globalExposure: codemode`、`maxParallel: 10`，高频全局工具留在 `globalTools`，其余自动发现的插件工具与全局 DSH MCP 工具自动收入 `codemode` / `tool_search` 延迟发现目录并实时同步摘要。
 - 所有工具（包括 `codemode` 内嵌套调用）均遵守 DSH 原生权限、沙箱与当前步条件（如 `planMode` 限制）。
 - 会话工具选择写入会话日志的 `plugin:dsh-pi-tools/selection`；更新插件后新建 `pi` 会话即可应用新配置。

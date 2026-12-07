@@ -1,6 +1,8 @@
 import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { createDefinitions, createToolSearchToolDefinition, jsonValue, mcpServersContext, PI_VERSION, prepareArguments, resolveToCwd, schemaOf, toolPrompt } from './pi.js'
 import { createOperations } from './operations.js'
+import { compactBashFailure } from './bash-diagnostic.js'
+import { formatDirectRepeatNote } from './read-tracker.js'
 import { Config, normalizeConfig } from './harness.js'
 import { STATE_META, stateDefinition } from './state.js'
 import { PiLoadout } from './loadout.js'
@@ -37,15 +39,54 @@ export function piDefinitions(cwd, config) {
       getAllTools: () => [], getActiveTools: () => [], setActiveTools: () => {},
     } })
     : null
-  if (searchTool && config.codemode && config.mcpExposure === 'codemode') {
-    searchTool.description = '# Tool discovery\n\nSearches over unlisted tool metadata (such as MCP server tools) with BM25 and returns matching tool names, descriptions, and parameters for use inside `codemode` (`await tools.<name>(args)`). Does not mutate top-level tool declarations.'
-    searchTool.promptSnippet = 'Search unlisted MCP tools and inspect parameters for codemode calls'
+  if (searchTool && config.codemode && (config.mcpExposure === 'codemode' || config.globalExposure === 'codemode' || config.codemodeTools.length > 0)) {
+    searchTool.description = '# Tool discovery\n\nSearches over unlisted tool metadata (such as MCP server tools and deferred plugin tools) with BM25 and returns matching tool names, descriptions, and parameters for use inside `codemode` (`await tools.<name>(args)`). Does not mutate top-level tool declarations.'
+    searchTool.promptSnippet = 'Search unlisted tools and inspect parameters for codemode calls'
   }
   return [
     ...createDefinitions(cwd, undefined, config.tools),
     ...config.codemode ? [createCodemodeToolDefinition({ models: false })] : [],
     ...searchTool ? [searchTool] : [],
   ]
+}
+
+const MAX_TOOL_SUMMARY_CHARS = 180
+const SHORT_SENTENCE_CHARS = 60
+
+export function summarizeToolDescription(description) {
+  if (typeof description !== 'string') return ''
+  const withoutCodemode = description.replace(/\n\s*Codemode:[\s\S]*$/u, '').trim()
+  const firstParagraph = withoutCodemode
+    .split(/\r?\n\s*\r?\n/u)
+    .map(part => part.replace(/^#+\s+/u, '').replace(/\s+/gu, ' ').trim())
+    .find(Boolean) ?? ''
+  if (!firstParagraph) return ''
+  const sentences = firstParagraph.split(/(?<=[.!?。！？])\s+/u).filter(Boolean)
+  let summary = sentences[0] ?? firstParagraph
+  if (summary.length < SHORT_SENTENCE_CHARS && sentences.length > 1) {
+    for (let i = 1; i < sentences.length; i++) {
+      const next = `${summary} ${sentences[i]}`
+      if (next.length > MAX_TOOL_SUMMARY_CHARS) break
+      summary = next
+    }
+  }
+  if (summary.length <= MAX_TOOL_SUMMARY_CHARS) return summary
+  const cut = summary.slice(0, MAX_TOOL_SUMMARY_CHARS - 1)
+  const space = cut.lastIndexOf(' ')
+  const trimmed = (space >= MAX_TOOL_SUMMARY_CHARS * 0.6 ? cut.slice(0, space) : cut).trimEnd().replace(/[,;:：(（-]+$/u, '')
+  return `${trimmed}…`
+}
+
+export function formatCodemodeToolsContext(tools) {
+  if (!Array.isArray(tools) || tools.length === 0) return ''
+  const lines = tools.map(tool => {
+    const summary = summarizeToolDescription(tool.description)
+    return summary ? `- ${tool.name}: ${summary}` : `- ${tool.name}`
+  })
+  return [
+    'Enabled tools callable inside codemode (omitted from top-level tool declarations to keep context small). To use one, inspect its parameters with tool_search or await describeTool("<name>"), then call await tools.<name>(args) inside codemode:',
+    ...lines,
+  ].join('\n')
 }
 
 const MAX_META_READ_LINES = 5000
@@ -184,6 +225,7 @@ export function createTools(ctx, config = normalizeConfig(), executor) {
             : await tool.execute(exec.callId, input, exec.signal)
           if (definition.name === 'edit') {
             const target = resolveToCwd(input.path, cwd)
+            if (!result.isError) executor?.readTracker?.invalidate(exec.agent?.session, target)
             file = { path: target, line: result.details?.firstChangedLine ?? 1 }
             const diff = compactDiffEntry(target, capturedBefore, capturedAfter)
             meta = {
@@ -192,6 +234,7 @@ export function createTools(ctx, config = normalizeConfig(), executor) {
             }
           } else if (definition.name === 'write' && typeof input.path === 'string') {
             const target = resolveToCwd(input.path, cwd)
+            if (!result.isError) executor?.readTracker?.invalidate(exec.agent?.session, target)
             file = { path: target, line: 1 }
             const diff = compactDiffEntry(target, capturedBefore, input.content)
             meta = {
@@ -204,6 +247,27 @@ export function createTools(ctx, config = normalizeConfig(), executor) {
             file = { path: target, line: offset }
             const text = result.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
             meta = readLinesMeta(target, text, offset, result.details) ?? { path: target }
+            if (!result.isError) {
+              const repeatHit = executor?.readTracker?.observeRead(exec.agent?.session, {
+                path: target,
+                displayPath: input.path,
+                offset,
+                limit: input.limit,
+                text,
+                truncated: Boolean(result.details?.truncation?.truncated),
+                rootCallId: exec.parent ? (exec.rootCallId ?? exec.callId) : undefined,
+              })
+              if (!exec.parent && repeatHit) {
+                const note = formatDirectRepeatNote(repeatHit)
+                if (note) {
+                  if (result.content.length === 1 && result.content[0].type === 'text') {
+                    result = { ...result, content: [{ type: 'text', text: `${result.content[0].text}\n\n${note}` }] }
+                  } else {
+                    result = { ...result, content: [...result.content, { type: 'text', text: note }] }
+                  }
+                }
+              }
+            }
           } else if (definition.name === 'grep' && result.meta) {
             meta = result.meta
           } else if ((definition.name === 'find' || definition.name === 'ls') && Array.isArray(capturedPaths)) {
@@ -214,6 +278,7 @@ export function createTools(ctx, config = normalizeConfig(), executor) {
               truncated: Boolean(result.details?.resultLimitReached || result.details?.entryLimitReached || result.details?.truncation?.truncated),
             }
           } else if (definition.name === 'bash') {
+            await compactBashFailure(result)
             meta = { cwd }
           }
         } finally {
@@ -349,6 +414,17 @@ export async function apply(ctx, rawConfig = {}) {
         .map(tool => loadout.serverOf(tool.name))
         .filter(server => server !== undefined))].toSorted()
       return mcpServersContext(servers, config.mcpExposure)
+    },
+  })
+  ctx.systemPrompt.context({
+    name: 'pi-tools:codemode-tools',
+    order: 216,
+    interpolate: false,
+    text: ({ scope }) => {
+      const deferred = loadout.callableDefinitions(scope)
+        .filter(tool => !loadout.isMcp(tool.name) && loadout.isCodemodeOnly(tool.name, scope))
+        .toSorted((a, b) => a.name.localeCompare(b.name))
+      return formatCodemodeToolsContext(deferred)
     },
   })
 }

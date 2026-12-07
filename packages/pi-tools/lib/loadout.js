@@ -32,6 +32,7 @@ export class PiLoadout {
     this.globalNames = new Set(config.globalTools ?? [])
     this.excludedGlobalNames = new Set(config.excludedGlobalTools ?? DEFAULT_EXCLUDED_GLOBAL_TOOLS)
     this.optInNames = new Set(config.optInTools ?? [])
+    this.codemodeToolNames = new Set(config.codemodeTools ?? [])
     if ((this.scopedNames.size || this.globalNames.size) && this.scope === undefined) throw new Error('Pi scoped tools require a preset scope')
     for (const name of [...this.scopedNames, ...this.globalNames]) {
       if (PI_NAMES.has(name) || name.startsWith(INTERNAL_PREFIX) || this.isMcp(name)) {
@@ -41,6 +42,11 @@ export class PiLoadout {
     for (const name of this.optInNames) {
       if (name.startsWith(INTERNAL_PREFIX)) {
         throw new Error(`Pi opt-in tools must not name internal tools: ${name}`)
+      }
+    }
+    for (const name of this.codemodeToolNames) {
+      if (PI_NAMES.has(name) || name.startsWith(INTERNAL_PREFIX) || this.isMcp(name)) {
+        throw new Error(`Pi codemode tools must name non-MCP, non-Pi tools: ${name}`)
       }
     }
     this.sources = new Set()
@@ -100,8 +106,8 @@ export class PiLoadout {
     ctx.tools.guard(exec => {
       if (this.isAcpExecution(exec.agent)) return undefined
       if (this.enabled(exec.name, exec.agent)) {
-        if (this.config.mcpExposure === 'codemode' && this.isMcp(exec.name) && !exec.parent) {
-          return `MCP tool "${exec.name}" is exposed via codemode (call tools.${exec.name}(args) inside codemode), not as a direct top-level tool.`
+        if (this.isCodemodeOnly(exec.name, exec.agent) && !exec.parent) {
+          return `Tool "${exec.name}" is exposed via codemode (call tools.${exec.name}(args) inside codemode; inspect parameters with tool_search or describeTool("${exec.name}")), not as a direct top-level tool.`
         }
         return undefined
       }
@@ -247,11 +253,19 @@ export class PiLoadout {
       .map(tool => this.wrapResourceTool(tool))
   }
 
+  isCodemodeOnly(name, scope) {
+    if (this.isMcp(name)) return this.config.mcpExposure === 'codemode'
+    if (!this.config.codemode || !this.enabled('codemode', scope)) return false
+    if (this.codemodeToolNames.has(name)) return true
+    if (this.config.globalExposure !== 'codemode') return false
+    return !this.ownNames.has(name) && !this.scopedNames.has(name) && !this.globalNames.has(name) && !this.optInNames.has(name)
+  }
+
   directDefinitions(scope) {
     return this.rawDefinitions(scope).filter(tool => {
       if (!this.enabled(tool.name, scope)) return false
+      if (this.isCodemodeOnly(tool.name, scope)) return false
       if (!this.isMcp(tool.name)) return true
-      if (this.config.mcpExposure === 'codemode') return false
       if (this.isMcpLoader(tool.name)) return true
       return this.config.mcpExposure === 'direct' || this.stateOf(scope).loaded.includes(tool.name)
     })
@@ -498,8 +512,9 @@ export class PiLoadout {
     }
   }
 
-  exposure(name) {
-    if (this.isMcpLoader(name)) return this.config.mcpExposure === 'codemode' ? 'deferred' : 'direct'
+  exposure(name, scope) {
+    if (this.isCodemodeOnly(name, scope)) return 'deferred'
+    if (this.isMcpLoader(name)) return 'direct'
     return this.isMcp(name) ? toToolExposure(this.config.mcpExposure) : 'direct'
   }
 
@@ -515,7 +530,7 @@ export class PiLoadout {
         parameters: definition.parameters,
         ...(structured ? { outputSchema: structured } : {}),
         namespace: this.namespace(definition.name, scope),
-        exposure: this.exposure(definition.name),
+        exposure: this.exposure(definition.name, scope),
       })
     }
     return [...result.values()]

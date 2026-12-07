@@ -5,6 +5,30 @@ import { createCodemodeToolDefinition } from './codemode-budget.js'
 import { MAX_PERSISTED_VALUE_BYTES, jsonByteLength } from './state.js'
 import { rememberNestedSkill, nestedSkillProofs } from './skill-context.js'
 import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
+import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
+
+function formatCodemodeSearchResults(callable, names) {
+  const byName = new Map(callable.map(tool => [tool.name, tool]))
+  const lines = names.map(name => {
+    const tool = byName.get(name)
+    const summary = typeof tool?.description === 'string'
+      ? tool.description.trim().split(/\r?\n/u)[0]
+      : ''
+    const schema = tool?.parameters ? JSON.stringify(tool.parameters) : ''
+    const compactSchema = schema.length > 600 ? `${schema.slice(0, 597)}...` : schema
+    return `- ${name}: ${summary}\n  codemode: await tools.${name}(args)${compactSchema ? `\n  parameters: ${compactSchema}` : ''}`
+  })
+  return `Found ${names.length} tool${names.length === 1 ? '' : 's'} (callable inside codemode without changing top-level tool declarations; use await describeTool("<name>") inside codemode for full schemas):\n${lines.join('\n')}`
+}
+
+function appendTextNote(content, note) {
+  if (!note) return content
+  const last = content.at(-1)
+  if (last?.type === 'text') {
+    return [...content.slice(0, -1), { ...last, text: `${last.text}\n\n${note}` }]
+  }
+  return [...content, { type: 'text', text: note }]
+}
 
 class NestedCalls {
   constructor(executor, parent) {
@@ -26,7 +50,7 @@ class NestedCalls {
     const input = {
       name, arguments: args,
       callId: `${this.parent.callId}/${++this.nextId}`,
-      rootCallId: this.parent.rootCallId,
+      rootCallId: this.parent.rootCallId ?? this.parent.callId,
       parent: { token: this.parent.token, environment: this.parent.environment },
       agent: this.parent.agent,
       toolStep: this.parent.toolStep,
@@ -114,6 +138,7 @@ export class PiExecutor {
     this.describedCache = new WeakMap()
     this.nestedWrapped = new WeakMap()
     this.stepBindings = new WeakMap()
+    this.readTracker = new ReadTracker()
     this.disposed = false
     this.nestedPipeline = new ToolExecutionPipeline(ctx, {
       get: (name, scope, toolStep) => this.nestedDefinition(name, scope, toolStep),
@@ -169,9 +194,7 @@ export class PiExecutor {
     const prepared = createCodemodeToolDefinition({ models: false }).prepareLoadout({
       callable,
       declared: visible.map(tool => scriptTools.get(tool.name) ?? tool),
-      getExposure: name => (this.config.mcpExposure === 'codemode' && this.loadout.isMcp(name)
-        ? 'deferred'
-        : this.loadout.exposure(name)),
+      getExposure: name => this.loadout.exposure(name, scope),
       getNamespace: name => this.loadout.namespace(name, scope),
       getPromptGuidelines: name => this.loadout.guidelines.get(name) ?? [],
     })
@@ -259,8 +282,10 @@ export class PiExecutor {
       mode: this.ctx.sandboxPolicy.resolve({ session: exec.agent?.session }).mode,
     }
     this.active.add(call)
-    const current = { ...exec, signal: AbortSignal.any([exec.signal, controller.signal]) }
+    const batchId = exec.rootCallId ?? exec.callId
+    const current = { ...exec, rootCallId: batchId, signal: AbortSignal.any([exec.signal, controller.signal]) }
     const nested = new NestedCalls(this, current)
+    this.readTracker.beginBatch(batchId)
     let writes
     const definition = createCodemodeToolDefinition({
       runnerPool: (this.runnerPool ??= borrowRunnerPool()),
@@ -280,9 +305,9 @@ export class PiExecutor {
     }
     try {
       const native = await invoke(definition, args, current, context)
-      const result = withCodemodeSyntaxGuidance(native, nested.nextId, current.signal)
-      const proofs = !result.isError && nested.skills.size ? nestedSkillProofs(nested.skills, result.content) : []
+      let result = withCodemodeSyntaxGuidance(native, nested.nextId, current.signal)
       let persistedWrites
+      const activeKeys = new Set(Object.keys(store))
       if (writes && !result.isError) {
         const deleted = Array.isArray(writes.delete) ? writes.delete : []
         const setEntries = writes.set && typeof writes.set === 'object' ? Object.entries(writes.set) : []
@@ -292,7 +317,9 @@ export class PiExecutor {
         if (session) {
           for (const key of deleted) sessionEphemeral?.delete(key)
         }
+        for (const key of deleted) activeKeys.delete(key)
         for (const [key, value] of setEntries) {
+          activeKeys.add(key)
           if (jsonByteLength(value) <= MAX_PERSISTED_VALUE_BYTES) {
             keptSet[key] = value
             sessionEphemeral?.delete(key)
@@ -312,9 +339,16 @@ export class PiExecutor {
           persistedWrites = { set: keptSet, delete: [...deletedSet] }
         }
       }
+      const repeatedReads = this.readTracker.takeBatch(batchId)
+      if (!result.isError && repeatedReads.length > 0) {
+        const note = formatBatchRepeatNote(repeatedReads, [...activeKeys].toSorted())
+        result = { ...result, content: appendTextNote(result.content, note) }
+      }
+      const proofs = !result.isError && nested.skills.size ? nestedSkillProofs(nested.skills, result.content) : []
       return { ...result, ...proofs.length ? { details: { ...result.details, visibleSkillProofs: proofs } } : {},
         ...persistedWrites ? { state: { version: 1, kind: 'store', writes: persistedWrites } } : {} }
     } finally {
+      this.readTracker.takeBatch(batchId)
       controller.abort(new Error('Script completed'))
       await nested.drain()
       this.active.delete(call)
@@ -333,21 +367,26 @@ export class PiExecutor {
     } })
     const result = await invoke(definition, args, exec)
     const matchedNames = Array.isArray(result.details?.loaded) ? result.details.loaded : []
-    if (this.config.mcpExposure === 'codemode') {
-      if (matchedNames.length === 0) return result
-      const byName = new Map(callable.map(tool => [tool.name, tool]))
-      const lines = matchedNames.map(name => {
-        const tool = byName.get(name)
-        const summary = typeof tool?.description === 'string'
-          ? tool.description.trim().split(/\r?\n/u)[0]
-          : ''
-        const schema = tool?.parameters ? JSON.stringify(tool.parameters) : ''
-        const compactSchema = schema.length > 600 ? `${schema.slice(0, 597)}...` : schema
-        return `- ${name}: ${summary}\n  codemode: await tools.${name}(args)${compactSchema ? `\n  parameters: ${compactSchema}` : ''}`
-      })
-      const text = `Found ${matchedNames.length} tool${matchedNames.length === 1 ? '' : 's'} (callable inside codemode without changing top-level tool declarations; use await describeTool("<name>") inside codemode for full schemas):\n${lines.join('\n')}`
-      return { ...result, content: [{ type: 'text', text }] }
+    if (matchedNames.length === 0) {
+      return this.config.mcpExposure === 'codemode'
+        ? result
+        : { ...result, state: { version: 1, kind: 'loaded', names: [] } }
     }
-    return { ...result, state: { version: 1, kind: 'loaded', names: matchedNames } }
+    const codemodeMatched = matchedNames.filter(name => this.loadout.isCodemodeOnly(name, exec.agent))
+    const directMatched = matchedNames.filter(name => !this.loadout.isCodemodeOnly(name, exec.agent))
+    if (codemodeMatched.length > 0 && directMatched.length === 0) {
+      return { ...result, content: [{ type: 'text', text: formatCodemodeSearchResults(callable, codemodeMatched) }] }
+    }
+    if (codemodeMatched.length > 0) {
+      const existing = result.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
+      const note = formatCodemodeSearchResults(callable, codemodeMatched)
+      return {
+        ...result,
+        content: [{ type: 'text', text: existing ? `${existing}\n\n${note}` : note }],
+        state: { version: 1, kind: 'loaded', names: directMatched },
+      }
+    }
+    if (this.config.mcpExposure === 'codemode') return result
+    return { ...result, state: { version: 1, kind: 'loaded', names: directMatched } }
   }
 }

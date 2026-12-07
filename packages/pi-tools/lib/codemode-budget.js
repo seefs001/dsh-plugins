@@ -4,53 +4,125 @@ import { borrowRunnerPool } from './moe-runner.js'
 const DEFAULT_TOKENS = 2000
 // external: Pi output estimator counts 4 UTF-16 code units per token
 const TEXT_BUDGET = DEFAULT_TOKENS * 4
+const MIN_ITEM_BUDGET = 48
+const ITEM_HEAD_RATIO = 0.65
+const ITEM_HEADER = /^(?:==> text \d+\/\d+ <==|<console_output>|Script error:)\n/
 
 function describe(description) {
   return description
     .replace('QuickJS sandbox', 'MoeJS sandbox')
     .replace('"max_output_tokens": 10000', `"max_output_tokens": ${DEFAULT_TOKENS}`)
-    .replace('- Optional first line:', `- Batch text defaults to ~${TEXT_BUDGET} characters; oversized results link to the full output. Override on the first line:`)
+    .replace(
+      '- Optional first line:',
+      `- Batch text defaults to ~${TEXT_BUDGET} characters; multi-item batches split budget across every item so middle outputs stay visible, and oversized results link to the full output. Override on the first line:`,
+    )
+    .replace(
+      '- `store(key, value)` and `load(key)` keep JSON values across codemode calls.',
+      '- `store(key, value)` and `load(key)` keep JSON values across codemode calls; reuse them instead of re-reading unchanged files.',
+    )
 }
 
-function hasExplicitBudget(source) {
-  const firstLine = source.split('\n', 1)[0].trimStart()
-  const prefix = '// @options:'
-  return firstLine.startsWith(prefix) && Object.hasOwn(JSON.parse(firstLine.slice(prefix.length)), 'max_output_tokens')
-}
-
-async function budgetResult(result, source) {
-  const [header, ...items] = result.content
-  const chars = items.reduce((n, item) => n + (item.type === 'text' ? item.text.length : 0), 0)
-  if (chars <= TEXT_BUDGET || hasExplicitBudget(source)) return result
-
-  const parts = []
-  const media = []
-  for (const [i, item] of items.entries()) {
-    if (item.type !== 'text') media.push(item)
-    else if (items[i + 1]?.type === 'image') {
-      // external: Pi codemode appends each image's file label as the last line of the preceding text block
-      const label = item.text.lastIndexOf('\n') + 1
-      if (label) parts.push(item.text.slice(0, label - 1))
-      media.push({ type: 'text', text: item.text.slice(label) })
-    } else parts.push(item.text)
+function joinTextParts(parts) {
+  const out = []
+  let last = ''
+  for (const part of parts) {
+    if (last !== '' && !last.endsWith('\n')) {
+      out.push('\n')
+      last = '\n'
+    }
+    out.push(part)
+    if (part !== '') last = part
   }
-  let body = parts.join('\n')
-  if (body.length <= TEXT_BUDGET) return result
-  let path = result.details.fullOutputPath
-  if (path) {
-    const footer = `\n\n[Full output: ${path} (read with offset/limit)]`
-    if (body.endsWith(footer)) body = body.slice(0, -footer.length)
-  } else {
-    if (body.startsWith('Warning: truncated output') && body.includes('\n\n[Could not save the full output:')) return result
-    try {
-      const original = items.filter(item => item.type === 'text').map(item => item.text).join('\n')
-      path = await writeOutputFile('pi-codemode', '.txt', original)
-    } catch (error) {
-      return { ...result, content: [...result.content, { type: 'text', text: `Could not save the full output; kept the original result: ${error.message}` }] }
+  return out.join('')
+}
+
+function allocateItemBudgets(lengths, totalBudget) {
+  const order = lengths.map((_, index) => index).toSorted((a, b) => lengths[a] - lengths[b])
+  const limits = Array.from({ length: lengths.length })
+  let remaining = totalBudget
+  let left = lengths.length
+  for (let i = 0; i < order.length; i++) {
+    const index = order[i]
+    const share = Math.floor(remaining / left)
+    if (lengths[index] <= share) {
+      limits[index] = lengths[index]
+      remaining -= lengths[index]
+      left--
+    } else {
+      const base = Math.floor(remaining / left)
+      let extra = remaining - base * left
+      for (let j = i; j < order.length; j++) {
+        limits[order[j]] = base + (extra > 0 ? 1 : 0)
+        if (extra > 0) extra--
+      }
+      break
     }
   }
-  const preview = `${sliceHead(body, TEXT_BUDGET / 2)}\n… output omitted …\n${sliceTail(body, TEXT_BUDGET / 2)}\n\n[Full output: ${path} (read with offset/limit)]`
-  return { ...result, details: { ...result.details, fullOutputPath: path }, content: [header, { type: 'text', text: preview }, ...media] }
+  return limits
+}
+
+function truncateItem(text, limit) {
+  if (text.length <= limit) return text
+  const headerMatch = ITEM_HEADER.exec(text)
+  const header = headerMatch ? headerMatch[0] : ''
+  const body = text.slice(header.length)
+  const bodyBudget = limit - header.length
+  if (bodyBudget <= 0) return sliceHead(text, limit)
+  const maxMarkerLen = `\n… (${body.length} chars omitted) …\n`.length
+  if (bodyBudget >= maxMarkerLen + 80) {
+    const avail = bodyBudget - maxMarkerLen
+    const headLen = Math.ceil(avail * ITEM_HEAD_RATIO)
+    const tailLen = avail - headLen
+    const head = sliceHead(body, headLen)
+    const tail = sliceTail(body, tailLen)
+    const omitted = body.length - head.length - tail.length
+    return `${header}${head}\n… (${omitted} chars omitted) …\n${tail}`
+  }
+  if (bodyBudget > 1) return `${header}${sliceHead(body, bodyBudget - 1)}…`
+  return sliceHead(text, limit)
+}
+
+export function formatBudgetedText(textItems, budget = TEXT_BUDGET) {
+  if (textItems.length <= 1) {
+    const combined = textItems[0] ?? ''
+    if (combined.length <= budget) return combined
+    const half = Math.floor(budget / 2)
+    return `${sliceHead(combined, half)}\n… output omitted …\n${sliceTail(combined, budget - half)}`
+  }
+  const available = budget - (textItems.length - 1)
+  if (available < textItems.length * MIN_ITEM_BUDGET) {
+    const combined = joinTextParts(textItems)
+    const half = Math.floor(budget / 2)
+    return `${sliceHead(combined, half)}\n… output omitted …\n${sliceTail(combined, budget - half)}`
+  }
+  const limits = allocateItemBudgets(textItems.map(item => item.length), available)
+  return textItems.map((item, index) => truncateItem(item, limits[index])).join('\n')
+}
+
+export async function budgetCodemodeItems(items, explicitMaxTokens, fallbackTruncate, joinAdjacentText) {
+  if (explicitMaxTokens !== undefined) {
+    return fallbackTruncate(joinAdjacentText(items), explicitMaxTokens)
+  }
+  const textItems = items.filter(item => item.type === 'text').map(item => item.text)
+  if (textItems.length === 0) return { items }
+  const combined = joinTextParts(textItems)
+  if (combined.length <= TEXT_BUDGET) return { items: joinAdjacentText(items) }
+
+  let path
+  let footer
+  try {
+    path = await writeOutputFile('pi-codemode', '.txt', combined)
+    footer = `\n\n[Full output: ${path} (read with offset/limit)]`
+  } catch (error) {
+    footer = `\n\n[Could not save the full output: ${error instanceof Error ? error.message : String(error)}]`
+  }
+
+  const preview = `${formatBudgetedText(textItems, TEXT_BUDGET)}${footer}`
+  const images = items.filter(item => item.type === 'image')
+  return {
+    items: [{ type: 'text', text: preview }, ...images],
+    ...(path ? { fullOutputPath: path } : {}),
+  }
 }
 
 export function createCodemodeToolDefinition(options = {}) {
@@ -67,7 +139,11 @@ export function createCodemodeToolDefinition(options = {}) {
       const { executeCodemode } = await import('./generated/moe-execute.js')
       const runnerPool = options.runnerPool ?? borrowRunnerPool()
       try {
-        return await budgetResult(await executeCodemode(id, args, signal, onUpdate, ctx, { ...options, runnerPool }), args.code)
+        return await executeCodemode(id, args, signal, onUpdate, ctx, {
+          ...options,
+          runnerPool,
+          truncateOutput: budgetCodemodeItems,
+        })
       } finally {
         if (!options.runnerPool) await runnerPool.close()
       }

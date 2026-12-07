@@ -590,7 +590,7 @@ export async function executeCodemode(toolCallId, input, signal, onUpdate, ctx, 
             text: `Note: models.generateImages() returned ${generatedImages} image${generatedImages === 1 ? "" : "s"} that the script did not show. Show each image block of result.output with image(block).`,
         });
     }
-    const truncated = await truncateOutput(joinAdjacentText(items), sourceOptions.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS);
+    const truncated = options.truncateOutput ? await options.truncateOutput(items, sourceOptions.maxOutputTokens, truncateOutput, joinAdjacentText) : await truncateOutput(joinAdjacentText(items), sourceOptions.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS);
     // After truncation, which joins the text items and moves images after them, so each path stays
     // next to its image and is never cut.
     const output = joinAdjacentText(await saveImages(truncated.items));

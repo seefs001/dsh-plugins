@@ -6,6 +6,7 @@
 - 只读接口用 `sessionQuery.readSession()`。`sessionController.resolveAgent()` 会唤醒冷会话。按目录创建会话时，把 `workspaceController.create({ path })` 返回的 `workspaceId` 交给 `sessionController.create()`。工作树由实际使用它的会话创建；创建会切换该会话的 `cwd`，归档临时创建者可能回收工作树。
 - 处理会话流时核对 `facets`。日志只追加，`surfaceOp: 'replace'` 不会隐藏旧节点，也不会触发续写。主题从 `getTheme().active.colorScheme` 读取并监听 `theme/change`；切主面板用 `ctx.layout.selectPanel(id)`。
 - 跨插件共享总线要在只安装任一参与插件时仍可用。设置接入 `settings.section` 和 `settings.section.icon`。
+- 插件注册到 `ctx.tools` 的工具在 `pi` 预设默认走 `globalExposure: codemode`，由 `pi-tools` 运行时从各工具 `description` 自动提取首句生成发现目录。新增或修改工具时，把触发场景和核心能力写在 `description` 首句；仅高频全局工具才加入 `packages/pi-tools/cordis.patch.yml` 的 `globalTools`。
 
 ## 性能
 
