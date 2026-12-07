@@ -887,6 +887,9 @@ window.__ModuleLoader__.load({
                 e.preventDefault()
                 e.stopPropagation()
                 e.stopImmediatePropagation()
+                const actx = ctx.sessions.scope(sessionId)
+                const triggers = actx && ctx.get('inputTriggers')?.sessionOf(actx)
+                if (triggers && triggers.arbitrate('enter', false) !== 'pass') return
                 if (!e.repeat) void submitRef.current()
                 return
               }
