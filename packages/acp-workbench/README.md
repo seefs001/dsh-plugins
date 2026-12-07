@@ -97,7 +97,7 @@ dsh plugin --profile web add "link:$PWD/packages/acp-workbench"
 | `lib/manager.js` | 外部会话生命周期、能力探测、模型发现与交互仲裁 |
 | `lib/native.js` | `acp-*` LLM 适配器、`SubagentProvider` 注册、上下文交接、逐模型属性下发与流式事件转换 |
 | `lib/native-tools.js` | ACP 工具调用/结果/任务计划到 DSH 原生工具与 PTC 事件的映射 |
-| `lib/delegation.js` / `continuations.js` / `mcp-stdio.js` | 跨引擎双向委派工具、`dsh_agents` Session-scoped MCP 桥接（HTTP / stdio）与 2 秒静默批合并回流 |
+| `lib/delegation.js` / `continuations.js` / `mcp-bridge.js` / `mcp-stdio.js` | 跨引擎双向委派工具、`dsh_agents` 与 `dsh_mcp` 代理桥接（转发 DSH MCP 服务、`memorial` 及自动发现的宿主插件工具 `dsh_tools`，并在桥接提示中附带实时首句摘要） |
 | `lib/models.js` / `adapters.js` / `templates.js` | 参数化模型协议、Grok Build 模型目录解析、CLI 协议适配与内置提供方预设模板 |
 | `lib/trace.js` / `forms.js` / `notices.js` / `usage.js` / `subscription.js` / `activity.js` | 轨迹折叠、表单校验、提醒与用量投影、订阅配额探针与本地统计、活动状态汇总 |
 | `lib/client.js` | 浏览器端界面组件（提供方与模型工作台、右侧会话面板子智能体分栏、顶栏子智能体切换器、输入框快捷属性栏、CLI 设置与审批交互） |

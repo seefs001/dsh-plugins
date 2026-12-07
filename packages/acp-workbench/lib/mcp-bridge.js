@@ -3,6 +3,7 @@ import { RpcError } from './transport.js'
 
 const MCP_TOOL_PREFIX = 'mcp__'
 export const MCP_PROXY_SERVER_NAME = 'dsh_mcp'
+export const HOST_TOOLS_SERVER_NAME = 'dsh_tools'
 export const MCP_MODERN_PROTOCOL_VERSION = '2026-07-28'
 export const MCP_LEGACY_PROTOCOL_VERSION = '2025-03-26'
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
@@ -30,13 +31,83 @@ const JSONRPC_INVALID_PARAMS_CODE = -32602
 const SERVER_NAME_RE = /^[A-Za-z0-9_-]{1,32}$/u
 const ACTIVE_MANAGER_STATES = new Set(['connected', 'connecting', 'reconnecting'])
 const BLOCKED_MANAGER_STATES = new Set(['disabled', 'closed', 'failed', 'waiting-credentials', 'waiting-authorization'])
-const MAX_SUMMARY_DESC_CHARS = 160
+const MAX_SUMMARY_DESC_CHARS = 180
+const SHORT_SENTENCE_CHARS = 60
 const DEFAULT_LIST_LIMIT = 50
 const MAX_LIST_LIMIT = 200
 const MAX_DESC_SERVERS = 12
 const HOST_VIRTUAL_MCP_SERVERS = new Map([
   ['memorial', new Set(['memorial_submit', 'memorial_read', 'memorial_board'])],
 ])
+const EXCLUDED_HOST_TOOL_PREFIXES = [
+  MCP_TOOL_PREFIX,
+  '__pi_internal__',
+  'subagent_',
+  'terminal_',
+  'user_terminal_',
+  'timeline_',
+  'schedule_',
+  'document_',
+]
+const EXCLUDED_HOST_TOOLS = new Set([
+  'read',
+  'read_image',
+  'write',
+  'edit',
+  'apply_patch',
+  'str_replace_editor',
+  'grep',
+  'glob',
+  'find',
+  'ls',
+  'bash',
+  'pwsh',
+  'codemode',
+  'tool_search',
+  'run_code',
+  'list_providers',
+  'spawn_agent',
+  'read_agent_result',
+  'interrupt_agent',
+  'subagent',
+  'list_subagent_models',
+  'send_message',
+  'list_agents',
+  'wait_agent',
+  'ask_user_question',
+  'skill',
+  'exit_plan_mode',
+  'todo_write',
+  'workflow',
+  'present',
+  'job_list',
+  'job_output',
+  'job_kill',
+  'create_goal',
+  'get_goal',
+  'update_goal',
+  'web_fetch',
+  'web_search',
+  'enter_worktree',
+  'exit_worktree',
+  'list_mcp_resources',
+  'list_mcp_resource_templates',
+  'read_mcp_resource',
+])
+
+function virtualServerForTool(toolName) {
+  if (typeof toolName !== 'string' || !toolName) return null
+  for (const [virtualServer, toolSet] of HOST_VIRTUAL_MCP_SERVERS) {
+    if (toolSet.has(toolName)) return virtualServer
+  }
+  if (EXCLUDED_HOST_TOOLS.has(toolName)) return null
+  if (EXCLUDED_HOST_TOOL_PREFIXES.some(prefix => toolName.startsWith(prefix))) return null
+  return HOST_TOOLS_SERVER_NAME
+}
+
+function isVirtualHostServer(serverName) {
+  return serverName === HOST_TOOLS_SERVER_NAME || HOST_VIRTUAL_MCP_SERVERS.has(serverName)
+}
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -280,12 +351,10 @@ export function discoverDshMcpServers(ctx, caller, excludedNames = new Set()) {
 
   for (const definition of visibleDefinitions(ctx, caller)) {
     const defName = definition?.name
-    if (typeof defName === 'string') {
-      for (const [virtualServer, toolSet] of HOST_VIRTUAL_MCP_SERVERS) {
-        if (!excludedNames.has(virtualServer) && toolSet.has(defName)) {
-          servers.add(virtualServer)
-        }
-      }
+    const virtualServer = virtualServerForTool(defName)
+    if (virtualServer) {
+      if (!excludedNames.has(virtualServer)) servers.add(virtualServer)
+      continue
     }
     const parsed = parseMcpToolName(defName, knownServers)
     if (!parsed || excludedNames.has(parsed.server)) continue
@@ -309,11 +378,10 @@ export function listForwardedMcpTools(ctx, serverName, caller) {
   const info = states.get(serverName)
   if (info && (!info.configured || BLOCKED_MANAGER_STATES.has(info.state))) return []
 
-  const virtualTools = HOST_VIRTUAL_MCP_SERVERS.get(serverName)
-  if (virtualTools) {
+  if (isVirtualHostServer(serverName)) {
     const listed = []
     for (const definition of visibleDefinitions(ctx, caller)) {
-      if (typeof definition?.name !== 'string' || !virtualTools.has(definition.name)) continue
+      if (virtualServerForTool(definition?.name) !== serverName) continue
       listed.push({
         name: definition.name,
         description: typeof definition.description === 'string' ? definition.description : '',
@@ -339,9 +407,8 @@ export function listForwardedMcpTools(ctx, serverName, caller) {
 
 function findForwardedDefinition(ctx, serverName, toolName, caller) {
   const tools = ctx?.get?.('tools')
-  const virtualTools = HOST_VIRTUAL_MCP_SERVERS.get(serverName)
-  if (virtualTools) {
-    if (!virtualTools.has(toolName)) return null
+  if (isVirtualHostServer(serverName)) {
+    if (virtualServerForTool(toolName) !== serverName) return null
     if (typeof tools?.get === 'function') {
       try {
         const direct = tools.get(toolName, caller)
@@ -458,11 +525,28 @@ export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, 
   }
 }
 
-function compactDescription(raw, max = MAX_SUMMARY_DESC_CHARS) {
+export function summarizeToolDescription(raw, max = MAX_SUMMARY_DESC_CHARS) {
   if (typeof raw !== 'string') return ''
-  const singleLine = raw.replace(/\s+/gu, ' ').trim()
-  if (singleLine.length <= max) return singleLine
-  return `${singleLine.slice(0, max - 1)}…`
+  const withoutCodemode = raw.replace(/\n\s*Codemode:[\s\S]*$/u, '').trim()
+  const firstParagraph = withoutCodemode
+    .split(/\r?\n\s*\r?\n/u)
+    .map(part => part.replace(/^#+\s+/u, '').replace(/\s+/gu, ' ').trim())
+    .find(Boolean) ?? ''
+  if (!firstParagraph) return ''
+  const sentences = firstParagraph.split(/(?<=[.!?。！？])\s+/u).filter(Boolean)
+  let summary = sentences[0] ?? firstParagraph
+  if (summary.length < SHORT_SENTENCE_CHARS && sentences.length > 1) {
+    for (let i = 1; i < sentences.length; i++) {
+      const next = `${summary} ${sentences[i]}`
+      if (next.length > max) break
+      summary = next
+    }
+  }
+  if (summary.length <= max) return summary
+  const cut = summary.slice(0, max - 1)
+  const space = cut.lastIndexOf(' ')
+  const trimmed = (space >= max * 0.6 ? cut.slice(0, space) : cut).trimEnd().replace(/[,;:：(（-]+$/u, '')
+  return `${trimmed}…`
 }
 
 function jsonToolResult(value) {
@@ -566,6 +650,16 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
     const knownServers = sortedNames(new Set([...states.keys(), ...availableServers]))
     const toolsByServer = new Map(availableServers.map(name => [name, []]))
     for (const definition of visibleDefinitions(ctx, caller)) {
+      const virtualServer = virtualServerForTool(definition?.name)
+      if (virtualServer) {
+        if (toolsByServer.has(virtualServer)) {
+          toolsByServer.get(virtualServer).push({
+            name: definition.name,
+            description: typeof definition.description === 'string' ? definition.description : '',
+          })
+        }
+        continue
+      }
       const parsed = parseMcpToolName(definition?.name, knownServers)
       if (!parsed || !toolsByServer.has(parsed.server)) continue
       toolsByServer.get(parsed.server).push({
@@ -607,7 +701,7 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
         matched.push({
           server: srv,
           name: item.name,
-          description: compactDescription(item.description),
+          description: summarizeToolDescription(item.description),
         })
       }
     }

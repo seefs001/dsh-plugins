@@ -45,7 +45,7 @@ description: 在 DSH 会话中直接运行 Grok Build、Antigravity、Claude Cod
 
 <InstallCommand slug="acp-workbench" />
 
-插件会自动注册 `acp-*` 模型路由、聚合跨引擎委派工具（`spawn_agent`、`list_providers`、`read_agent_result`），并在连接外部 ACP CLI 时自动注入本机 Session-scoped MCP 桥接（`http` 优先，不支持时自动回退 `stdio`）。
+插件会自动注册 `acp-*` 模型路由、聚合跨引擎委派工具（`spawn_agent`、`list_providers`、`read_agent_result`），并在连接外部 ACP CLI 时自动注入本机 Session-scoped MCP 桥接（`dsh_agents` 与 `dsh_mcp`，`http` 优先，不支持时自动回退 `stdio`）。其中 `dsh_mcp` 自动转发外部 DSH MCP 服务、`memorial` 以及宿主插件工具（`dsh_tools`），通过 `list_tools` / `get_tool_schema` / `call_tool` 按需发现并在桥接提示中实时同步首句摘要。
 
 </Step>
 <Step>

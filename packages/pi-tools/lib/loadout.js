@@ -254,6 +254,7 @@ export class PiLoadout {
   }
 
   isCodemodeOnly(name, scope) {
+    if (this.isAcpExecution(scope)) return false
     if (this.isMcp(name)) return this.config.mcpExposure === 'codemode'
     if (!this.config.codemode || !this.enabled('codemode', scope)) return false
     if (this.codemodeToolNames.has(name)) return true
@@ -264,6 +265,7 @@ export class PiLoadout {
   directDefinitions(scope) {
     return this.rawDefinitions(scope).filter(tool => {
       if (!this.enabled(tool.name, scope)) return false
+      if (this.isAcpExecution(scope)) return true
       if (this.isCodemodeOnly(tool.name, scope)) return false
       if (!this.isMcp(tool.name)) return true
       if (this.isMcpLoader(tool.name)) return true

@@ -10,6 +10,7 @@ import { isBypassModeId, visibleModels, withBypassMode } from './models.js'
 import { resolveAdapter } from './adapters.js'
 import { formatErrorMessage } from './activity.js'
 import {
+  HOST_TOOLS_SERVER_NAME,
   MCP_META_KEYS,
   MCP_MODERN_PROTOCOL_VERSION,
   MCP_PROXY_SERVER_NAME,
@@ -18,8 +19,10 @@ import {
   discoverDshMcpServers,
   handleMcpBridgeRequest,
   isModernMcpProtocolVersion,
+  listForwardedMcpTools,
   negotiateMcpProtocolVersion,
   parseMcpRequestContext,
+  summarizeToolDescription,
 } from './mcp-bridge.js'
 
 const execFileAsync = promisify(execFile)
@@ -413,6 +416,18 @@ export class DelegationHub {
         lines.push(resolvedAdapter?.compactMcpBridge
           ? '- Memorial briefs: when delivering a memorial or handling `<memorial-feedback>`, call `dsh_mcp` `call_tool` with `server: "memorial"`, `tool: "memorial_submit"`, `"memorial_read"`, or `"memorial_board"` (spatial canvas boards, including `<memorial-feedback surface="board">`).'
           : '- Memorial briefs: when delivering a memorial or handling `<memorial-feedback>`, call `memorial_submit`, `memorial_read`, or `memorial_board` (spatial canvas boards, including `<memorial-feedback surface="board">`) on the `memorial` MCP server.')
+      }
+      if (forwarded.includes(HOST_TOOLS_SERVER_NAME)) {
+        const hostTools = listForwardedMcpTools(this.ctx, HOST_TOOLS_SERVER_NAME, caller)
+        if (hostTools.length) {
+          lines.push(resolvedAdapter?.compactMcpBridge
+            ? `- DSH host plugin tools (\`server: "${HOST_TOOLS_SERVER_NAME}"\` via \`dsh_mcp\`; inspect parameters with \`get_tool_schema\`, then call \`call_tool\`):`
+            : `- DSH host plugin tools mounted on the \`${HOST_TOOLS_SERVER_NAME}\` MCP server:`)
+          for (const tool of hostTools) {
+            const summary = summarizeToolDescription(tool.description)
+            lines.push(summary ? `  - ${tool.name}: ${summary}` : `  - ${tool.name}`)
+          }
+        }
       }
     }
     return lines.join('\n')
