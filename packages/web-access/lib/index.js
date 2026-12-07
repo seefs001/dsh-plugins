@@ -179,10 +179,11 @@ export function openaiTools(args) {
 export function requestBody(b, args) {
   const q = queryOf(args)
   if (b.kind === 'grok') {
-    return { model: b.model, input: [{ role: 'system', content: INSTRUCTIONS }, { role: 'user', content: q }], tools: grokTools(args, b.tools) }
+    return { model: b.model, stream: true, input: [{ role: 'system', content: INSTRUCTIONS }, { role: 'user', content: q }], tools: grokTools(args, b.tools) }
   }
   return {
     model: b.model,
+    stream: true,
     instructions: INSTRUCTIONS,
     input: [{ role: 'user', content: [{ type: 'input_text', text: q }] }],
     tools: openaiTools(args),
