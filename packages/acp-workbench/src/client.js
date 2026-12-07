@@ -5135,11 +5135,13 @@ window.__ModuleLoader__.load({
             return { ...state, phase: 'active', lastSeq: Math.max(state.lastSeq, event.seq), lastActivityAt: event.time }
           }
           if (event.type === 'assistant/message') {
+            const provider = event.data?.message?.source?.provider
+            const nonAcp = typeof provider === 'string' && provider !== '' ? !provider.startsWith('acp-') : state.nonAcp
             const blocks = event.data?.message?.content ?? EMPTY
             if (blocks.some(block => block?.type === 'tool-call')) {
-              return { ...state, phase: 'active', lastSeq: Math.max(state.lastSeq, event.seq), lastActivityAt: event.time }
+              return { ...state, nonAcp, phase: 'active', lastSeq: Math.max(state.lastSeq, event.seq), lastActivityAt: event.time }
             }
-            return state
+            return nonAcp !== state.nonAcp ? { ...state, nonAcp } : state
           }
           return state
         }
@@ -5160,6 +5162,7 @@ window.__ModuleLoader__.load({
             lastSeq: match.event.seq,
             lastActivityAt: match.event.time,
             closed: false,
+            nonAcp: false,
           }),
           update: (context, match) => waitUpdate(context.state, match.event),
           publication: match => match.event.type === 'assistant/live-chunk' ? 'animation-frame' : 'immediate',
@@ -5167,17 +5170,28 @@ window.__ModuleLoader__.load({
             const current = context.current?.get('chat') ?? null
             const state = context.state
             const location = context.start?.location ?? context.matches[0]?.location
-            const hidden = !state
-              || state.closed
-              || state.phase === 'idle'
-              || ((location?.kind === 'turn' || location?.kind === 'step') && location.turn.status === 'closed')
-            if (hidden) {
+            const turnClosed = (location?.kind === 'turn' || location?.kind === 'step') && location.turn.status === 'closed'
+            if (!state || state.closed || state.phase === 'idle' || turnClosed) {
               return current == null ? null : current.visibility === 'hidden' ? current : { ...current, visibility: 'hidden' }
             }
             const anchorSeq = Math.floor(state.lastSeq) + 0.9999
             const resolvedLocation = location ?? { kind: 'unresolved' }
+            if (state.phase !== 'text' || state.nonAcp) {
+              if (current && current.visibility === 'hidden' && current.groupTree === undefined) return current
+              return {
+                key: context.key,
+                id: context.id,
+                kind: 'acp-wait',
+                target: 'chat',
+                anchorSeq,
+                location: resolvedLocation,
+                visibility: 'hidden',
+                data: state,
+              }
+            }
             if (current
               && current.visibility === 'visible'
+              && current.groupTree === 'turn'
               && current.anchorSeq === anchorSeq
               && current.location === resolvedLocation
               && current.data === state) {
