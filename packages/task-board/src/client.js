@@ -3,10 +3,10 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, Menu, Modal, TextShimmer, Tooltip,
+      Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, Menu, Modal, TextShimmer, Toast, Tooltip,
       IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular,
       IconEllipsisOutlineRegular, IconInspectOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular,
-      IconRightUpOutlineRegular,
+      IconRightUpOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'task-board'
@@ -69,19 +69,16 @@ window.__ModuleLoader__.load({
       cancel: 'Cancel',
       reload: 'Reload',
       linkEx: 'Link existing task',
+      fullCreate: 'Full editor',
       moreActs: 'Task actions',
       cnt: '{n} tasks',
       cnt1: '1 task',
       toBoard: 'To Board',
       toBoardTip: 'Create task or save note on Task Board',
       modalTitle: 'Send to Task Board',
-      quickTitle: 'New Task',
       loadingMsg: 'Loading message…',
       mCreate: 'Create Task',
       mNote: 'Save as Note',
-      fTitle: 'Title',
-      fDesc: 'Description',
-      fPrj: 'Project',
       fPrjAuto: 'Current workspace (auto)',
       fTask: 'Target task',
       fNote: 'Note',
@@ -89,7 +86,7 @@ window.__ModuleLoader__.load({
       bindReplaceHint: 'Currently bound to {id}; binding replaces it.',
       noTasks: 'No tasks yet.',
       saveNote: 'Save note',
-      reqTitle: 'Title is required.',
+      noteSaved: 'Note saved',
       reqNote: 'Note is required.',
       reqTask: 'Select a task.',
       cmdBoard: 'Open Task Board',
@@ -185,19 +182,16 @@ window.__ModuleLoader__.load({
       cancel: '取消',
       reload: '刷新',
       linkEx: '关联已有任务',
+      fullCreate: '详细新建',
       moreActs: '任务操作',
       cnt: '{n} 个任务',
       cnt1: '1 个任务',
       toBoard: '转到看板',
       toBoardTip: '创建任务或保存为任务笔记',
       modalTitle: '发送到任务看板',
-      quickTitle: '新建任务',
       loadingMsg: '正在读取消息正文…',
       mCreate: '创建任务',
       mNote: '存为笔记',
-      fTitle: '标题',
-      fDesc: '描述',
-      fPrj: '项目',
       fPrjAuto: '当前工作区（自动）',
       fTask: '目标任务',
       fNote: '笔记',
@@ -205,7 +199,7 @@ window.__ModuleLoader__.load({
       bindReplaceHint: '当前已绑定 {id}，勾选将替换为新任务。',
       noTasks: '暂无任务。',
       saveNote: '保存笔记',
-      reqTitle: '请输入标题。',
+      noteSaved: '已保存笔记',
       reqNote: '请输入笔记。',
       reqTask: '请选择任务。',
       cmdBoard: '打开任务看板',
@@ -828,8 +822,18 @@ window.__ModuleLoader__.load({
         const subModal = fn => { modalSubs.add(fn); return () => { modalSubs.delete(fn) } }
         const setModal = next => { modalState = next; for (const fn of modalSubs) fn() }
 
+        let toastState = null
+        let toastSeq = 0
+        const toastSubs = new Set()
+        const subToast = fn => { toastSubs.add(fn); return () => { toastSubs.delete(fn) } }
+        const showOverlayToast = (text, tone = 'success') => {
+          toastState = text ? { id: ++toastSeq, text, tone } : null
+          for (const fn of toastSubs) fn()
+        }
+
         ctx.effect(() => () => {
           modalSubs.clear()
+          toastSubs.clear()
           syncedCalls.clear()
           while (cleanups.length) cleanups.pop()?.()
         }, 'task-board: cleanup')
@@ -1263,19 +1267,30 @@ window.__ModuleLoader__.load({
                       onKeyDown: e => { if (e.key === 'Enter' && isComposingEvent(e)) e.preventDefault() },
                     }),
                     h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy || !draft.trim() }, tr('create'))),
-                  openTasks.length > 0 ? h(Menu, {
-                    open: linkMenuOpen, onClose: () => setLinkMenuOpen(false), portal: true, dense: true, align: 'start',
-                    anchor: h(Button, {
+                  h('div', { className: 'tbc-quick-acts' },
+                    openTasks.length > 0 ? h(Menu, {
+                      open: linkMenuOpen, onClose: () => setLinkMenuOpen(false), portal: true, dense: true, align: 'start',
+                      anchor: h(Button, {
+                        size: 'sm', variant: 'outline', disabled: busy,
+                        icon: h(IconLinkOutlineRegular, { size: 13 }),
+                        onClick: () => setLinkMenuOpen(v => !v),
+                      }, tr('linkEx')),
+                      items: openTasks.slice(0, 24).map(tk => ({ id: tk.id, label: `${taskIdent(state, tk)} · ${tk.title}`, icon: dot(stageById.get(tk.statusId)?.color) })),
+                      onSelect: id => {
+                        setLinkMenuOpen(false)
+                        void runOp({ action: 'set_session_active_task', sessionId, taskId: id }, () => setQuickOpen(false))
+                      },
+                    }) : null,
+                    h(Button, {
                       size: 'sm', variant: 'outline', disabled: busy,
-                      icon: h(IconLinkOutlineRegular, { size: 13 }),
-                      onClick: () => setLinkMenuOpen(v => !v),
-                    }, tr('linkEx')),
-                    items: openTasks.slice(0, 24).map(tk => ({ id: tk.id, label: `${taskIdent(state, tk)} · ${tk.title}`, icon: dot(stageById.get(tk.statusId)?.color) })),
-                    onSelect: id => {
-                      setLinkMenuOpen(false)
-                      void runOp({ action: 'set_session_active_task', sessionId, taskId: id }, () => setQuickOpen(false))
-                    },
-                  }) : null) : null),
+                      icon: h(IconEditOutlineRegular, { size: 13 }),
+                      onClick: () => {
+                        const seedTitle = draft.trim()
+                        setDraft('')
+                        setQuickOpen(false)
+                        setModal({ sessionId, initialTitle: seedTitle })
+                      },
+                    }, tr('fullCreate')))) : null),
             mentionedTasks.length > 0 ? h('div', { className: 'tbc-gr' },
               h('div', { className: 'tbc-sh' }, h('span', { className: 'tbc-e' }, tr('mentioned')), h('span', { className: 'tbc-scn' }, String(mentionedTasks.length))),
               h('ul', { className: 'tbc-ls' },
@@ -1411,14 +1426,25 @@ window.__ModuleLoader__.load({
           }, h(IconBoard, { size: 16 }), h('span', { className: 'tbc-sr' }, tr('toBoard')))
           return h(React.Fragment, null,
             wrapTip(tr('toBoardTip'), btn, 'bottom'),
-            open ? h(LazyTaskActionModal, { sessionId, messageId: messageId ?? '', initialTitle: seed.title, initialBody: seed.body, allowNote: true, onClose: () => setOpen(false), t: tr }) : null)
+            open ? h(LazyTaskActionModal, { sessionId, messageId: messageId ?? '', initialTitle: seed.title, initialBody: seed.body, allowNote: true, onNotice: showOverlayToast, onClose: () => setOpen(false), t: tr }) : null)
         }
 
         function QuickCreateOverlay({ t: stT }) {
           const active = React.useSyncExternalStore(subModal, () => modalState)
-          if (!active) return null
-          if (active.kind === 'unlink') return h(UnlinkConfirmModal, { ...active, onClose: () => setModal(null), t: stT ?? t })
-          return h(LazyTaskActionModal, { sessionId: active.sessionId ?? '', allowNote: false, onClose: () => setModal(null), t: stT ?? t })
+          const toast = React.useSyncExternalStore(subToast, () => toastState)
+          const modalNode = !active ? null
+            : active.kind === 'unlink'
+              ? h(UnlinkConfirmModal, { ...active, onClose: () => setModal(null), t: stT ?? t })
+              : h(LazyTaskActionModal, { sessionId: active.sessionId ?? '', initialTitle: active.initialTitle ?? '', allowNote: false, onNotice: showOverlayToast, onClose: () => setModal(null), t: stT ?? t })
+          const toastNode = toast && Toast ? h(Toast, {
+            key: `tbc-toast-${toast.id}`,
+            text: toast.text,
+            tone: toast.tone === 'error' ? undefined : 'success',
+            icon: toast.tone === 'error' ? h(IconWarningTriangleOutlineRegular, { size: 16 }) : undefined,
+            onDone: () => showOverlayToast(null),
+          }) : null
+          if (!modalNode && !toastNode) return null
+          return h(React.Fragment, null, modalNode, toastNode)
         }
 
         function HashMenuBody({ sessionId, useInput, inputActions, bus: activeBus, busRev }) {
@@ -1748,6 +1774,7 @@ window.__ModuleLoader__.load({
               searchLabels: () => ({ placeholder: t('cmdPh'), empty: t('cmdEmpty'), noResults: t('cmdNone') }),
               async options(session) {
                 const sid = session?.sessionId ?? ''
+                void loadViews()?.catch?.(() => {})
                 try { await store.refresh({ sessionId: sid }) } catch {}
                 const state = store.getSnapshot().state
                 const aid = sid ? (state?.sessionLinks?.[sid]?.activeTaskId ?? null) : null
@@ -1821,8 +1848,8 @@ window.__ModuleLoader__.load({
       'client.css': { text: () => `.tbc-c,.tbc-bd,.tbc-pg,.tbc-dk,.tbc-ac,.tbc-set,.tbc-hm-menu,.tbc-modal{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--dsw-alias-interactive-bg-hover);--er:var(--dsw-alias-state-error-primary)}
 .tbc-c,.tbc-gr,.tbc-ls,.tbc-tv-body,.tbc-quick,.tbc-set,.tbc-set-head,.tbc-set-copy{display:flex;flex-direction:column;min-width:0}
 .tbc-r{display:flex;align-items:center;gap:6px;min-width:0}
-.tbc-e,.tbc-sel-text,.tbc-hm-name,.tbc-hm-desc{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.tbc-tv-pill,.tbc-ins,.tbc-bd,.tbc-pill-sel,.tbc-ckw,.tbc-ra,.tbc-bb,.tbc-sel-val,.tbc-dk,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-meta{display:inline-flex;align-items:center}
+.tbc-e,.tbc-hm-name,.tbc-hm-desc{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tbc-tv-pill,.tbc-ins,.tbc-bd,.tbc-pill-sel,.tbc-ckw,.tbc-ra,.tbc-bb,.tbc-dk,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-meta{display:inline-flex;align-items:center}
 .tbc-bd,.tbc-ckw,.tbc-bb,.tbc-dx,.tbc-ac{justify-content:center}
 .tbc-sr,.tbc-ck>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .tbc-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:50%;background:var(--dsw-alias-label-caption)}
@@ -1842,7 +1869,7 @@ window.__ModuleLoader__.load({
 .tbc-bd{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-weight:600;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
 .tbc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}
 .tbc-sc{gap:0;color:var(--c1)}.tbc-pg{font:var(--dsw-font-xxs-12);color:var(--c3);font-variant-numeric:tabular-nums}
-.tbc-dt{width:7px;height:7px;flex:none;border-radius:50%}.tbc-dt-row{width:8px;height:8px}.tbc-dt.is-auto{border:1.5px solid var(--c3);background:transparent}
+.tbc-dt{width:7px;height:7px;flex:none;border-radius:50%}.tbc-dt-row{width:8px;height:8px}
 [data-task-board-section] .tbc-tr{color:var(--c2)}[data-task-board-section] .tbc-tr [data-row-part=icon]{color:var(--c3)}[data-tbc-row] [data-row-part=detail]{font-variant-numeric:tabular-nums}[data-task-board-section] .tbc-dn{color:var(--c3);text-decoration:line-through}
 .tbc-pill-sel{gap:5px;height:22px;padding:0 7px;border:.5px solid var(--b2);border-radius:var(--dsw-radius-xs);background:var(--bg1);color:var(--c1);font:var(--dsw-font-xxs-12);line-height:1;cursor:pointer;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
 .tbc-pill-sel.is-muted{color:var(--c3)}.tbc-props{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0 6px 4px 30px}
@@ -1851,23 +1878,19 @@ window.__ModuleLoader__.load({
 .tbc-ckw{position:relative;z-index:1;flex:none;width:16px;height:16px}.tbc-ck{gap:0;line-height:0}.tbc-ra{gap:4px}
 .tbc-bb{height:22px;padding:0 8px;border:.5px solid var(--b2);border-radius:var(--dsw-radius-xs);background:var(--bg1);color:var(--c2);font:var(--dsw-font-xxs-12);font-weight:500;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color 120ms,border-color 120ms,color 120ms}.tbc-bb:disabled{opacity:.45;cursor:default}
 .tbc-quick{gap:6px;margin:2px 0 4px;padding:6px;border:.5px solid var(--b1);border-radius:var(--dsw-radius-md);background:var(--bg1)}
+.tbc-quick-acts{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 [role="presentation"]:has(>.tbc-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 [role="dialog"].tbc-modal{box-sizing:border-box;width:min(500px,100%);max-height:100%}
 [role="dialog"].tbc-modal.tbc-modal-sm{width:min(420px,100%)}
 .tbc-danger-fill{--dsw-alias-button-primary-fill:var(--er);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--er) 86%,var(--c1));color:var(--dsw-alias-label-primary-foreground)}
 .tbc-modal *,.tbc-modal *::before,.tbc-modal *::after{box-sizing:border-box}.tbc-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
-.tbc-fl>span,.tbc-g2>span{width:100%;min-width:0}.tbc-input.tbc-input{display:flex;width:100%;min-width:0}.tbc-quick .tbc-input{flex:1 1 0;width:auto}
-.tbc-in,.tbc-sel-trigger{box-sizing:border-box;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--bg1);color:var(--c1);font:inherit;font-size:13px}
-.tbc-in:focus,.tbc-sel-trigger[aria-expanded=true]{border-color:var(--dsw-alias-state-business-primary);outline:none}textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;line-height:20px}
-span.tbc-sel-menu{display:flex;width:100%;min-width:0}.tbc-sel-trigger{display:flex;align-items:center;justify-content:space-between;gap:6px;text-align:left;cursor:pointer;transition:border-color .12s,background-color .12s}.tbc-sel-trigger:disabled{opacity:.5;cursor:default}
-.tbc-sel-val{gap:6px;flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap}
-.tbc-sel-chev{flex:none;color:var(--c3);transition:transform .14s}.tbc-sel-trigger[aria-expanded=true] .tbc-sel-chev{transform:rotate(180deg)}.tbc-g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tbc-input.tbc-input{display:flex;width:100%;min-width:0}.tbc-quick .tbc-input{flex:1 1 0;width:auto}
 .tbc-dk{flex:0 1 auto;min-width:84px;max-width:280px;overflow:hidden;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(22px + var(--dsh-content-font-delta-secondary,0px))}
 .tbc-dp{gap:5px;min-width:0;max-width:100%;overflow:hidden;padding:0 7px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--c3);font:inherit;line-height:inherit;white-space:nowrap;cursor:pointer}
 .tbc-di{flex:none;white-space:nowrap;font-weight:500;color:var(--c2)}.tbc-sp{flex:none;color:var(--b2)}.tbc-ds{flex:none}
 .tbc-dx,.tbc-ac{padding:0;border:0;background:transparent;color:var(--c3);cursor:pointer}
 .tbc-dx{flex:none;width:20px;height:20px;border-radius:var(--dsw-radius-xs)}.tbc-ac{width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));border-radius:var(--dsw-radius-sm)}
-.tbc-md{gap:12px;padding-bottom:4px}.tbc-fl{gap:5px;font-size:12px;color:var(--c2)}.tbc-fl-lbl{font-size:12px;font-weight:500;color:var(--c2)}.tbc-er,.tbc-mt{margin:0;font-size:12px}.tbc-mt{color:var(--c3)}
+.tbc-er,.tbc-mt{margin:0;font-size:12px}.tbc-mt{color:var(--c3)}
 .tbc-set{gap:14px;max-width:560px}.tbc-set-head{gap:4px}.tbc-set-head h3{margin:0;font-size:18px;font-weight:700;color:var(--c1)}.tbc-set-head p{margin:0;font-size:13px;color:var(--c2)}
 .tbc-set-card{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4));border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
 .tbc-set-copy{gap:3px}.tbc-set-copy strong{font-size:13px;font-weight:500;color:var(--c1)}.tbc-set-copy span{font-size:12px;color:var(--c3);line-height:1.45}
@@ -1876,14 +1899,13 @@ span.tbc-sel-menu{display:flex;width:100%;min-width:0}.tbc-sel-trigger{display:f
 .tbc-hm-item{display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--c1);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}.tbc-hm-item[aria-selected=true]{background:var(--hv)}
 .tbc-hm-hash{flex:none;width:18px;text-align:center;color:var(--dsw-alias-menu-icon,var(--c3))}.tbc-hm-name{flex:none;max-width:55%}
 .tbc-hm-meta{flex:none;gap:4px;font-size:12px;color:var(--c3)}.tbc-hm-desc{flex:1;text-align:right;font-size:12px;color:var(--c3)}
-@media (hover:hover){[data-inspect-scope]:hover .tbc-ins{opacity:1}[data-task-board-section] .tbc-tr:hover{color:var(--c1)}[data-task-board-section] .tbc-tr:hover [data-row-part=icon]{color:var(--c2)}[data-tbc-row=mentioned] .tbc-ra{display:none}[data-tbc-row=mentioned]:hover .tbc-ra,[data-tbc-row=mentioned]:focus-within .tbc-ra{display:inline-flex}.tbc-bb:hover:not(:disabled),.tbc-sel-trigger:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--hv);color:var(--c1)}.tbc-tv-pill:hover,.tbc-ins:hover,.tbc-pill-sel:hover,.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--hv);color:var(--c1)}}
+@media (hover:hover){[data-inspect-scope]:hover .tbc-ins{opacity:1}[data-task-board-section] .tbc-tr:hover{color:var(--c1)}[data-task-board-section] .tbc-tr:hover [data-row-part=icon]{color:var(--c2)}[data-tbc-row=mentioned] .tbc-ra{display:none}[data-tbc-row=mentioned]:hover .tbc-ra,[data-tbc-row=mentioned]:focus-within .tbc-ra{display:inline-flex}.tbc-bb:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--hv);color:var(--c1)}.tbc-tv-pill:hover,.tbc-ins:hover,.tbc-pill-sel:hover,.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--hv);color:var(--c1)}}
 @media (pointer:coarse){.tbc-bb{height:26px;padding:0 10px}}
-@media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-input{min-height:36px}.tbc-input input,.tbc-in,.tbc-sel-trigger{font-size:16px}.tbc-in,.tbc-sel-trigger{min-height:36px}}
+@media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-input{min-height:36px}.tbc-input input{font-size:16px}}
 @media (max-width:768px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}
-@media (max-width:600px){.tbc-g2{gap:8px}}
 @container (max-width:460px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}
-@media (prefers-reduced-motion:reduce){.tbc-ins,.tbc-bb,.tbc-sel-chev,.tbc-sel-trigger{transition:none}}
-.tbc-ins:focus-visible,.tbc-bb:focus-visible,.tbc-pill-sel:focus-visible,.tbc-dp:focus-visible,.tbc-dx:focus-visible,.tbc-ac:focus-visible,.tbc-sel-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}` },
+@media (prefers-reduced-motion:reduce){.tbc-ins,.tbc-bb{transition:none}}
+.tbc-ins:focus-visible,.tbc-bb:focus-visible,.tbc-pill-sel:focus-visible,.tbc-dp:focus-visible,.tbc-dx:focus-visible,.tbc-ac:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}` },
     },
   }),
 })

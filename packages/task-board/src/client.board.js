@@ -2716,24 +2716,71 @@ window.__ModuleLoader__.load({
               }, compact ? t('kickoffTplSaveApply') : t('kickoffTplSave')))))
       }
 
-      function NewTaskModal({ state, capabilities, initial, onClose, onCreated, onPreviewImage, showToast }) {
-        const projects = state.projects
-        const initProjectId = initial?.projectId ?? projects[0]?.id ?? ''
-        const [projectId, setProjectId] = React.useState(initProjectId)
+      function TaskComposerModal({
+        state,
+        capabilities,
+        initial,
+        sessionId = '',
+        cwd = '',
+        activeTask = null,
+        allowNote = false,
+        messageId = '',
+        onClose,
+        onCreated,
+        onPreviewImage,
+        showToast,
+        tr: externalT,
+      }) {
+        const tr = externalT ?? api.t
+        const projects = state?.projects ?? []
+        const matchedProject = React.useMemo(() => {
+          if (!cwd) return null
+          return projects.find(p => p.cwd === cwd)
+            ?? projects.find(p => p.cwd && cwd.startsWith(`${p.cwd}/`))
+            ?? null
+        }, [projects, cwd])
+        const hasAutoWorkspace = Boolean(cwd && !matchedProject)
+        const defaultProjectId = initial?.projectId ?? (matchedProject ? matchedProject.id : (cwd ? '' : (projects[0]?.id ?? '')))
+        const openTasks = React.useMemo(() => (allowNote ? api.openTasksOf(state) : []), [allowNote, state])
+        const noteChoices = React.useMemo(() => {
+          if (!allowNote) return []
+          return activeTask && !openTasks.some(tk => tk.id === activeTask.id) ? [activeTask, ...openTasks] : openTasks
+        }, [allowNote, activeTask, openTasks])
+        const stageById = React.useMemo(() => new Map((state?.stages ?? []).map(s => [s.id, s])), [state])
+
+        const deriveTitleFromDesc = text => {
+          for (const rawLine of String(text ?? '').split(/[\r\n]+/)) {
+            const line = rawLine.trim()
+            if (!line || /^!\[[^\]]*\]\([^)]+\)$/.test(line)) continue
+            return line.replace(/^[#>*\-\d.\s]+/, '').slice(0, 200)
+          }
+          return ''
+        }
+
+        const initTitle = typeof initial?.title === 'string' ? initial.title : ''
+        const initDesc = typeof initial?.description === 'string' ? initial.description : ''
+        const [mode, setMode] = React.useState(() => (allowNote && activeTask ? 'note' : 'create'))
+        const [projectId, setProjectId] = React.useState(defaultProjectId)
+        const projectTouched = React.useRef(false)
         const availStages = React.useMemo(() => stagesForProject(state, projectId), [state, projectId])
         const defaultStageId = React.useMemo(() => {
           if (initial?.statusId && availStages.some(s => s.id === initial.statusId)) return initial.statusId
           return availStages.find(s => s.category === 'unstarted')?.id ?? availStages[0]?.id ?? ''
         }, [availStages, initial])
         const [statusId, setStatusId] = React.useState(defaultStageId)
-        const [title, setTitle] = React.useState('')
-        const [description, setDescription] = React.useState('')
-        const manualTitle = React.useRef(false)
+        const [title, setTitle] = React.useState(() => initTitle || deriveTitleFromDesc(initDesc))
+        const [description, setDescription] = React.useState(initDesc)
+        const manualTitle = React.useRef(Boolean(initTitle.trim() && initTitle.trim() !== deriveTitleFromDesc(initDesc)))
         const composerRef = React.useRef(null)
         const imageInputRef = React.useRef(null)
         const [priority, setPriority] = React.useState(initial?.priority ?? 'none')
         const [dueAt, setDueAt] = React.useState('')
         const [labelIds, setLabelIds] = React.useState(initial?.labelIds ?? [])
+        const [bind, setBind] = React.useState(() => Boolean(sessionId) && !activeTask)
+        const bindTouched = React.useRef(false)
+        const [targetId, setTargetId] = React.useState(() => activeTask?.id ?? noteChoices[0]?.id ?? '')
+        const [note, setNote] = React.useState(initDesc)
+        const [loadingMsg, setLoadingMsg] = React.useState(Boolean(allowNote && !initDesc && sessionId && messageId))
         const [skills, setSkills] = React.useState([])
         const [uploadingImg, setUploadingImg] = React.useState(false)
         const [busy, setBusy] = React.useState(false)
@@ -2741,16 +2788,53 @@ window.__ModuleLoader__.load({
         const canUploadImage = Boolean(capabilities?.attachments)
 
         const selectedProject = React.useMemo(() => projects.find(p => p.id === projectId) ?? null, [projects, projectId])
-        const availLabels = React.useMemo(() => labelsForProject(state, projectId), [state, projectId])
+        const availLabels = React.useMemo(() => {
+          if (!state) return []
+          if (!projectId) return state.labels.filter(l => l.projectId === null)
+          return labelsForProject(state, projectId)
+        }, [state, projectId])
         const attachedImages = React.useMemo(() => extractTaskAssetUrls(description), [description])
 
         React.useEffect(() => {
+          if (!projectTouched.current && defaultProjectId && !projectId) setProjectId(defaultProjectId)
+        }, [defaultProjectId, projectId])
+
+        React.useEffect(() => {
+          if (!bindTouched.current && sessionId) setBind(!activeTask)
+        }, [sessionId, activeTask])
+
+        React.useEffect(() => {
+          if (allowNote && !targetId && noteChoices[0]?.id) setTargetId(noteChoices[0].id)
+        }, [allowNote, targetId, noteChoices])
+
+        React.useEffect(() => {
+          if (!allowNote || initDesc || !sessionId || !messageId) return undefined
+          let cancelled = false
+          setLoadingMsg(true)
+          void store.fetchMessageText(sessionId, messageId).then(bodyText => {
+            if (cancelled) return
+            setLoadingMsg(false)
+            if (!bodyText) return
+            const trimmed = bodyText.slice(0, 1600)
+            const derived = deriveTitleFromDesc(trimmed)
+            setDescription(prev => prev || trimmed)
+            setTitle(prev => prev || derived)
+            setNote(prev => prev || trimmed)
+          })
+          return () => { cancelled = true }
+        }, [allowNote, initDesc, sessionId, messageId])
+
+        React.useEffect(() => {
           let alive = true
-          void fetchAvailableSkills({ projectId, cwd: selectedProject?.cwd || '' }).then(list => {
+          void fetchAvailableSkills({
+            projectId,
+            cwd: selectedProject?.cwd || cwd || '',
+            sessionId: sessionId || '',
+          }).then(list => {
             if (alive) setSkills(list)
           })
           return () => { alive = false }
-        }, [projectId, selectedProject?.cwd])
+        }, [projectId, selectedProject?.cwd, cwd, sessionId])
 
         React.useEffect(() => {
           if (!availStages.some(s => s.id === statusId)) {
@@ -2765,14 +2849,6 @@ window.__ModuleLoader__.load({
 
         const toggleLabel = id => setLabelIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
 
-        const deriveTitleFromDesc = text => {
-          for (const rawLine of text.split(/[\r\n]+/)) {
-            const line = rawLine.trim()
-            if (!line || /^!\[[^\]]*\]\([^)]+\)$/.test(line)) continue
-            return line.replace(/^#{1,6}\s+/, '').slice(0, 200)
-          }
-          return ''
-        }
         const effectiveTitle = title.trim() || deriveTitleFromDesc(description)
 
         const uploadComposerImages = async files => {
@@ -2786,7 +2862,9 @@ window.__ModuleLoader__.load({
                 const alt = String(asset.alt || asset.name || '').replace(/[[\]]/g, '')
                 snippets.push(`![${alt}](${asset.url})`)
               } catch (err) {
-                showToast(`${t('composerImageFailed')}: ${err?.message || String(err)}`, 'error')
+                const msg = `${t('composerImageFailed')}: ${err?.message || String(err)}`
+                if (showToast) showToast(msg, 'error')
+                else setError(msg)
               }
             }
             if (snippets.length > 0) {
@@ -2832,205 +2910,297 @@ window.__ModuleLoader__.load({
 
         const submit = async e => {
           e?.preventDefault?.()
-          if (!effectiveTitle || busy) return
+          if (busy || loadingMsg) return
+          if (mode === 'create') {
+            if (!effectiveTitle) return
+            setBusy(true)
+            setError(null)
+            const res = await execOp({
+              action: 'create_task',
+              title: effectiveTitle,
+              description,
+              ...(projectId ? { projectId } : (cwd ? { cwd } : {})),
+              ...(statusId ? { statusId } : {}),
+              priority,
+              dueAt: dueAt || null,
+              labelIds,
+              ...(bind && sessionId ? { sessionId, linkCurrentSession: true } : {}),
+            })
+            setBusy(false)
+            if (!res.ok) {
+              setError(res.message)
+              return
+            }
+            const idText = res.data?.result?.identifier ?? res.data?.identifier ?? ''
+            showToast?.(idText ? tf('taskCreated', { id: idText }) : t('saved'))
+            onCreated?.(res.data?.result?.task?.id ?? res.data?.task?.id ?? null)
+            onClose()
+            return
+          }
+          const body = note.trim()
+          if (!targetId) { setError(tr('reqTask')); return }
+          if (!body) { setError(tr('reqNote')); return }
           setBusy(true)
           setError(null)
           const res = await execOp({
-            action: 'create_task',
-            title: effectiveTitle,
-            description,
-            projectId,
-            statusId,
-            priority,
-            dueAt: dueAt || null,
-            labelIds,
+            action: 'add_note',
+            taskId: targetId,
+            body,
+            author: 'user',
+            ...(sessionId ? { sessionId } : {}),
           })
           setBusy(false)
           if (!res.ok) {
             setError(res.message)
             return
           }
-          const idText = res.data?.result?.identifier ?? res.data?.identifier ?? ''
-          showToast(idText ? tf('taskCreated', { id: idText }) : t('saved'))
-          onCreated?.(res.data?.result?.task?.id ?? res.data?.task?.id ?? null)
+          showToast?.(tr('noteSaved'))
           onClose()
         }
+
+        const projectOptions = [
+          ...(hasAutoWorkspace ? [{ value: '', label: tr('fPrjAuto'), icon: h('span', { className: 'tbp-dot is-global' }) }] : []),
+          ...projects.map(p => ({
+            value: p.id,
+            label: `${p.name} (${p.key})`,
+            icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+          })),
+        ]
+        const canSubmit = mode === 'create'
+          ? Boolean(effectiveTitle)
+          : Boolean(targetId && note.trim())
 
         return h(Modal, {
           open: true,
           onClose: () => { if (!busy) onClose() },
-          title: t('createTaskTitle'),
+          title: allowNote ? tr('modalTitle') : t('createTaskTitle'),
           closeLabel: t('cancel'),
           className: 'tbp-modal tbp-modal-lg',
           contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
-            h(Button, { variant: 'primary', disabled: busy || !effectiveTitle, onClick: submit }, t('create'))),
-        }, h('form', { className: 'tbp-form', onSubmit: submit },
+            h(Button, { variant: 'primary', disabled: busy || loadingMsg || !canSubmit, onClick: submit }, busy ? tr('saving') : (mode === 'create' ? t('create') : tr('saveNote')))),
+        }, h('form', { id: 'tbp-action-panel', className: 'tbp-form', onSubmit: submit },
+          allowNote && SegmentedTabs ? h(SegmentedTabs, {
+            size: 'sm',
+            label: tr('modalTitle'),
+            value: mode,
+            items: [
+              { id: 'tbp-mode-create', panelId: 'tbp-action-panel', value: 'create', label: tr('mCreate') },
+              { id: 'tbp-mode-note', panelId: 'tbp-action-panel', value: 'note', label: tr('mNote') },
+            ],
+            onChange: next => { setMode(next); setError(null) },
+          }) : null,
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
-          h('div', {
-            className: 'tbp-composer-box',
-            onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
-            onDrop: e => {
-              if (!canUploadImage) return
-              const imgs = extractClipboardImageFiles(e.dataTransfer)
-              if (imgs.length > 0) {
-                e.preventDefault()
-                void uploadComposerImages(imgs)
-              }
-            },
-          },
-            h('input', {
-              ref: imageInputRef,
-              type: 'file',
-              accept: 'image/png,image/jpeg,image/webp,image/gif',
-              multiple: true,
-              style: { display: 'none' },
-              onChange: e => {
-                const files = Array.from(e.target.files ?? [])
-                e.target.value = ''
-                if (files.length > 0) void uploadComposerImages(files)
-              },
-            }),
-            h('input', {
-              id: 'tbp-nt-title',
-              type: 'text',
-              className: 'tbp-composer-title',
-              value: title,
-              disabled: busy,
-              placeholder: t('titleOptionalPh'),
-              'aria-label': t('titlePlaceholder'),
-              onChange: e => {
-                const value = e.target.value
-                manualTitle.current = Boolean(value.trim())
-                setTitle(value)
-              },
-              onKeyDown: e => {
-                if (e.key === 'Enter' && !isComposingEvent(e)) {
-                  e.preventDefault()
-                  composerRef.current?.focus()
-                }
-              },
-            }),
-            h(SkillComposerTextarea, {
-              id: 'tbp-nt-desc',
-              textareaRef: composerRef,
-              value: description,
-              disabled: busy,
-              modalAutoFocus: true,
-              placeholder: t('composerPlaceholder'),
-              skills,
-              onChange: value => {
-                setDescription(value)
-                if (!manualTitle.current) setTitle(deriveTitleFromDesc(value))
-              },
-              onPaste: e => {
+          loadingMsg ? h('p', { className: 'tbp-composer-loading' }, tr('loadingMsg')) : null,
+          mode === 'create' ? h(React.Fragment, null,
+            h('div', {
+              className: 'tbp-composer-box',
+              onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
+              onDrop: e => {
                 if (!canUploadImage) return
-                const imgs = extractClipboardImageFiles(e.clipboardData)
+                const imgs = extractClipboardImageFiles(e.dataTransfer)
                 if (imgs.length > 0) {
                   e.preventDefault()
                   void uploadComposerImages(imgs)
                 }
               },
-              onSubmit: () => void submit(),
-            }),
-            attachedImages.length > 0 ? h('div', { className: 'tbp-composer-imgs' },
-              attachedImages.map(url => h('div', { key: url, className: 'tbp-composer-thumb' },
-                h('button', {
-                  type: 'button',
-                  className: 'tbp-composer-thumb-img',
-                  onClick: () => onPreviewImage?.({ src: url, alt: '' }),
-                }, h('img', { src: url, alt: '' })),
-                h('button', {
-                  type: 'button',
-                  className: 'tbp-composer-thumb-del',
-                  'aria-label': t('composerRemoveImage'),
-                  onClick: () => removeAttachedImage(url),
-                }, h(IconCloseOutlineRegular, { size: 10 }))))) : null,
-            h('div', { className: 'tbp-composer-bar' },
-              h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
-                skills.length > 0 ? h('button', {
-                  type: 'button',
-                  className: 'tbp-composer-slash-btn',
+            },
+              h('input', {
+                ref: imageInputRef,
+                type: 'file',
+                accept: 'image/png,image/jpeg,image/webp,image/gif',
+                multiple: true,
+                style: { display: 'none' },
+                onChange: e => {
+                  const files = Array.from(e.target.files ?? [])
+                  e.target.value = ''
+                  if (files.length > 0) void uploadComposerImages(files)
+                },
+              }),
+              h('input', {
+                id: 'tbp-nt-title',
+                type: 'text',
+                className: 'tbp-composer-title',
+                value: title,
+                disabled: busy,
+                placeholder: t('titleOptionalPh'),
+                'aria-label': t('titlePlaceholder'),
+                onChange: e => {
+                  const value = e.target.value
+                  manualTitle.current = Boolean(value.trim())
+                  setTitle(value)
+                },
+                onKeyDown: e => {
+                  if (e.key === 'Enter' && !isComposingEvent(e)) {
+                    e.preventDefault()
+                    if (e.metaKey || e.ctrlKey) void submit()
+                    else composerRef.current?.focus()
+                  }
+                },
+              }),
+              h(SkillComposerTextarea, {
+                id: 'tbp-nt-desc',
+                textareaRef: composerRef,
+                value: description,
+                disabled: busy,
+                modalAutoFocus: mode === 'create',
+                placeholder: t('composerPlaceholder'),
+                skills,
+                onChange: value => {
+                  setDescription(value)
+                  if (!manualTitle.current) setTitle(deriveTitleFromDesc(value))
+                },
+                onPaste: e => {
+                  if (!canUploadImage) return
+                  const imgs = extractClipboardImageFiles(e.clipboardData)
+                  if (imgs.length > 0) {
+                    e.preventDefault()
+                    void uploadComposerImages(imgs)
+                  }
+                },
+                onSubmit: () => void submit(),
+              }),
+              attachedImages.length > 0 ? h('div', { className: 'tbp-composer-imgs' },
+                attachedImages.map(url => h('div', { key: url, className: 'tbp-composer-thumb' },
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-composer-thumb-img',
+                    onClick: () => onPreviewImage?.({ src: url, alt: '' }),
+                  }, h('img', { src: url, alt: '' })),
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-composer-thumb-del',
+                    'aria-label': t('composerRemoveImage'),
+                    onClick: () => removeAttachedImage(url),
+                  }, h(IconCloseOutlineRegular, { size: 10 }))))) : null,
+              h('div', { className: 'tbp-composer-bar' },
+                h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                  skills.length > 0 ? h('button', {
+                    type: 'button',
+                    className: 'tbp-composer-slash-btn',
+                    disabled: busy,
+                    onMouseDown: e => e.preventDefault(),
+                    onClick: triggerSlashButton,
+                  }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null,
+                  canUploadImage ? h('button', {
+                    type: 'button',
+                    className: 'tbp-composer-slash-btn',
+                    disabled: busy || uploadingImg,
+                    onMouseDown: e => e.preventDefault(),
+                    onClick: () => imageInputRef.current?.click(),
+                  }, h(IconImageGlyph, { size: 13 }), uploadingImg ? t('composerUploadingImage') : t('composerAttachImage')) : null),
+                h('span', { className: 'tbp-composer-hint' }, '⌘↵'))),
+            h('div', { className: 'tbp-form-grid tbp-create-fields' },
+              projectOptions.length > 0 ? h('div', { className: 'tbp-field' },
+                h('label', { htmlFor: 'tbp-nt-proj' }, t('propProject')),
+                h(SelectField, {
+                  id: 'tbp-nt-proj',
+                  value: projectId,
                   disabled: busy,
-                  onMouseDown: e => e.preventDefault(),
-                  onClick: triggerSlashButton,
-                }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null,
-                canUploadImage ? h('button', {
-                  type: 'button',
-                  className: 'tbp-composer-slash-btn',
-                  disabled: busy || uploadingImg,
-                  onMouseDown: e => e.preventDefault(),
-                  onClick: () => imageInputRef.current?.click(),
-                }, h(IconImageGlyph, { size: 13 }), uploadingImg ? t('composerUploadingImage') : t('composerAttachImage')) : null),
-              h('span', { className: 'tbp-composer-hint' }, '⌘↵'))),
-          h('div', { className: 'tbp-form-grid tbp-create-fields' },
-            h('div', { className: 'tbp-field' },
-              h('label', { htmlFor: 'tbp-nt-proj' }, t('propProject')),
-              h(SelectField, {
-                id: 'tbp-nt-proj',
-                value: projectId,
-                disabled: busy,
-                options: projects.map(p => ({
-                  value: p.id,
-                  label: `${p.name} (${p.key})`,
-                  icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
-                })),
-                onChange: setProjectId,
-              })),
-            h('div', { className: 'tbp-field' },
-              h('label', { htmlFor: 'tbp-nt-stage' }, t('propStage')),
-              h(SelectField, {
-                id: 'tbp-nt-stage',
-                value: statusId,
-                disabled: busy,
-                options: availStages.map(s => ({
-                  value: s.id,
-                  label: s.name,
-                  icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
-                })),
-                onChange: setStatusId,
-              })),
-            h('div', { className: 'tbp-field' },
-              h('label', { htmlFor: 'tbp-nt-prio' }, t('propPriority')),
-              h(SelectField, {
-                id: 'tbp-nt-prio',
-                value: priority,
-                disabled: busy,
-                options: PRIORITY_ORDER.map(p => ({
-                  value: p,
-                  label: t(`prio_${p}`),
-                  icon: h(PriorityIcon, { priority: p, size: 12 }),
-                })),
-                onChange: setPriority,
-              })),
-            h('div', { className: 'tbp-field' },
-              h('label', { htmlFor: 'tbp-nt-due' }, t('propDue')),
-              h('div', { className: 'tbp-due-row' },
-                h('input', {
-                  id: 'tbp-nt-due',
-                  type: 'date',
-                  className: 'tbp-date-input',
-                  value: dueAt,
+                  options: projectOptions,
+                  onChange: val => { projectTouched.current = true; setProjectId(val) },
+                })) : null,
+              availStages.length > 0 ? h('div', { className: 'tbp-field' },
+                h('label', { htmlFor: 'tbp-nt-stage' }, t('propStage')),
+                h(SelectField, {
+                  id: 'tbp-nt-stage',
+                  value: statusId,
                   disabled: busy,
-                  onChange: e => setDueAt(e.target.value),
-                }),
-                dueAt ? wrapTip(t('clearDue'), h('button', {
-                  type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('clearDue'),
-                  onClick: () => setDueAt(''),
-                }, h(IconCloseOutlineRegular, { size: 12 }))) : null))),
-          availLabels.length > 0 ? h('div', { className: 'tbp-field' },
-            h('span', { className: 'tbp-field-label' }, t('propLabels')),
-            h('div', { className: 'tbp-labels-grid' },
-              availLabels.map(lbl => h('button', {
-                key: lbl.id,
-                type: 'button',
-                className: 'tbp-label-toggle',
-                style: { '--lbl-c': lbl.color },
-                'aria-pressed': labelIds.includes(lbl.id),
-                disabled: busy,
-                onClick: () => toggleLabel(lbl.id),
-              }, h('span', { className: 'tbp-label-dot' }), lbl.name)))) : null))
+                  options: availStages.map(s => ({
+                    value: s.id,
+                    label: s.name,
+                    icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
+                  })),
+                  onChange: setStatusId,
+                })) : null,
+              h('div', { className: 'tbp-field' },
+                h('label', { htmlFor: 'tbp-nt-prio' }, t('propPriority')),
+                h(SelectField, {
+                  id: 'tbp-nt-prio',
+                  value: priority,
+                  disabled: busy,
+                  options: PRIORITY_ORDER.map(p => ({
+                    value: p,
+                    label: t(`prio_${p}`),
+                    icon: h(PriorityIcon, { priority: p, size: 12 }),
+                  })),
+                  onChange: setPriority,
+                })),
+              h('div', { className: 'tbp-field' },
+                h('label', { htmlFor: 'tbp-nt-due' }, t('propDue')),
+                h('div', { className: 'tbp-due-row' },
+                  h('input', {
+                    id: 'tbp-nt-due',
+                    type: 'date',
+                    className: 'tbp-date-input',
+                    value: dueAt,
+                    disabled: busy,
+                    onChange: e => setDueAt(e.target.value),
+                  }),
+                  dueAt ? wrapTip(t('clearDue'), h('button', {
+                    type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('clearDue'),
+                    onClick: () => setDueAt(''),
+                  }, h(IconCloseOutlineRegular, { size: 12 }))) : null))),
+            availLabels.length > 0 ? h('div', { className: 'tbp-field' },
+              h('span', { className: 'tbp-field-label' }, t('propLabels')),
+              h('div', { className: 'tbp-labels-grid' },
+                availLabels.map(lbl => h('button', {
+                  key: lbl.id,
+                  type: 'button',
+                  className: 'tbp-label-toggle',
+                  style: { '--lbl-c': lbl.color },
+                  'aria-pressed': labelIds.includes(lbl.id),
+                  disabled: busy,
+                  onClick: () => toggleLabel(lbl.id),
+                }, h('span', { className: 'tbp-label-dot' }), lbl.name)))) : null,
+            sessionId ? h('div', { className: 'tbp-bind-row' },
+              Checkbox
+                ? h(Checkbox, { checked: bind, disabled: busy, label: tr('bindThis'), onChange: v => { bindTouched.current = true; setBind(v) } })
+                : h('label', { className: 'tbp-bind-fallback' }, h('input', { type: 'checkbox', checked: bind, disabled: busy, onChange: e => { bindTouched.current = true; setBind(e.target.checked) } }), tr('bindThis')),
+              activeTask && bind ? h('p', { className: 'tbp-bind-hint' }, api.tf(tr, 'bindReplaceHint', { id: api.taskIdent(state, activeTask) })) : null) : null)
+            : h(React.Fragment, null,
+              noteChoices.length === 0 ? h('p', { className: 'tbp-composer-loading' }, tr('noTasks'))
+                : h('div', { className: 'tbp-field' },
+                  h('label', { htmlFor: 'tbp-ta-task' }, tr('fTask')),
+                  h(SelectField, {
+                    id: 'tbp-ta-task',
+                    value: targetId,
+                    disabled: busy,
+                    options: noteChoices.map(tk => {
+                      const st = stageById.get(tk.statusId)
+                      return {
+                        value: tk.id,
+                        label: `${api.taskIdent(state, tk)} · ${tk.title}`,
+                        icon: st ? h(StageIcon, { category: st.category, color: st.color, size: 13 }) : undefined,
+                      }
+                    }),
+                    onChange: setTargetId,
+                  })),
+              h('div', { className: 'tbp-field' },
+                h('label', { htmlFor: 'tbp-ta-note' }, tr('fNote')),
+                h('div', { className: 'tbp-composer-box' },
+                  h('textarea', {
+                    id: 'tbp-ta-note',
+                    className: 'tbp-composer-input',
+                    value: note,
+                    disabled: busy,
+                    'data-modal-autofocus': mode === 'note' ? true : undefined,
+                    onChange: e => setNote(e.target.value),
+                    onKeyDown: e => {
+                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !isComposingEvent(e)) {
+                        e.preventDefault()
+                        void submit()
+                      }
+                    },
+                  }),
+                  h('div', { className: 'tbp-composer-bar' },
+                    h('span', null),
+                    h('span', { className: 'tbp-composer-hint' }, '⌘↵')))))))
+      }
+
+      function NewTaskModal(props) {
+        return h(TaskComposerModal, props)
       }
 
       function NewProjectModal({ onClose, onCreated, showToast }) {
@@ -9029,136 +9199,42 @@ window.__ModuleLoader__.load({
           }) : null)
       }
 
-      function TaskActionModal({ sessionId, messageId = '', initialTitle = '', initialBody = '', allowNote = true, onClose, t: stT }) {
+      function TaskActionModal({ sessionId = '', messageId = '', initialTitle = '', initialBody = '', allowNote = true, onClose, onNotice, t: stT }) {
+        useLocale()
         const tr = stT ?? api.t
         const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
-        const state = snap.state
         const { activeTask } = api.resolveSession(snap, sessionId)
-        const openTasks = api.openTasksOf(state)
-        const projects = state?.projects ?? []
-        const cwd = api.cwdOf(sessionId)
-        const matchedProject = cwd ? (projects.find(p => p.cwd === cwd) ?? projects.find(p => p.cwd && cwd.startsWith(`${p.cwd}/`)) ?? null) : null
-        const defaultPrjId = matchedProject ? matchedProject.id : (cwd ? '' : (projects[0]?.id ?? ''))
-        const choices = activeTask && !openTasks.some(tk => tk.id === activeTask.id) ? [activeTask, ...openTasks] : openTasks
-        const defaultMode = allowNote && activeTask ? 'note' : 'create'
-        const [mode, setMode] = React.useState(defaultMode)
-        const [form, setForm] = React.useState(() => ({
-          title: initialTitle, desc: initialBody, projectId: defaultPrjId, priority: 'none',
-          bind: Boolean(sessionId) && !activeTask, targetId: activeTask?.id ?? openTasks[0]?.id ?? '', note: initialBody,
-        }))
-        const [loadingMsg, setLoadingMsg] = React.useState(Boolean(!initialBody && sessionId && messageId))
-        const [busy, setBusy] = React.useState(false)
-        const [err, setErr] = React.useState('')
-        const patch = p => setForm(f => ({ ...f, ...p }))
-        const field = (lbl, child, id) => h('div', { className: 'tbc-c tbc-fl' },
-          id ? h('label', { className: 'tbc-fl-lbl', htmlFor: id }, lbl) : h('span', { className: 'tbc-fl-lbl' }, lbl),
-          child)
+        const cwd = api.cwdOf(sessionId) ?? ''
+        const [lightbox, setLightbox] = React.useState(null)
 
         React.useEffect(() => { if (!snap.loaded) void store.refresh({ sessionId }) }, [snap.loaded, sessionId])
-        React.useEffect(() => {
-          if (!form.projectId && defaultPrjId) patch({ projectId: defaultPrjId })
-        }, [form.projectId, defaultPrjId])
-        React.useEffect(() => { if (!form.targetId && choices[0]?.id) patch({ targetId: choices[0].id }) }, [form.targetId, choices])
-        React.useEffect(() => {
-          if (initialBody || !sessionId || !messageId) return undefined
-          let cancelled = false
-          setLoadingMsg(true)
-          void store.fetchMessageText(sessionId, messageId).then(bodyText => {
-            if (cancelled) return
-            setLoadingMsg(false)
-            if (!bodyText) return
-            const trimmed = bodyText.slice(0, 1600)
-            const derivedTitle = trimmed.split('\n').map(s => s.replace(/^[#>*\-\d.\s]+/, '').trim()).find(Boolean)?.slice(0, 80) ?? ''
-            setForm(f => ({
-              ...f,
-              title: f.title || derivedTitle,
-              desc: f.desc || trimmed,
-              note: f.note || trimmed,
-            }))
-          })
-          return () => { cancelled = true }
-        }, [initialBody, sessionId, messageId])
 
-        const submit = async () => {
-          setErr('')
-          let op
-          if (mode === 'create') {
-            const title = form.title.trim()
-            if (!title) { setErr(tr('reqTitle')); return }
-            op = {
-              action: 'create_task', title, description: form.desc.trim(), priority: form.priority,
-              ...(form.projectId ? { projectId: form.projectId } : {}),
-              ...(form.bind && sessionId ? { sessionId, linkCurrentSession: true } : {}),
-              ...(cwd ? { cwd } : {}),
-            }
-          } else {
-            const body = form.note.trim()
-            if (!form.targetId) { setErr(tr('reqTask')); return }
-            if (!body) { setErr(tr('reqNote')); return }
-            op = { action: 'add_note', taskId: form.targetId, body, author: 'user', ...(sessionId ? { sessionId } : {}) }
-          }
-          setBusy(true)
-          try { await store.operate(op); onClose() } catch (e) { setErr(api.formatOpError(e, tr)); setBusy(false) }
-        }
+        const initial = React.useMemo(
+          () => ({ title: initialTitle, description: initialBody }),
+          [initialTitle, initialBody],
+        )
 
-        const prioList = ['none', 'low', 'medium', 'high', 'urgent']
-        return h(Modal, {
-          open: true, onClose: () => { if (!busy) onClose() },
-          title: tr(allowNote ? 'modalTitle' : 'quickTitle'), closeLabel: tr('cancel'),
-          className: 'tbc-modal', contentClassName: 'tbc-modal-content',
-          footer: h(React.Fragment, null,
-            h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, tr('cancel')),
-            h(Button, { variant: 'primary', disabled: busy || loadingMsg || (mode === 'note' && !form.targetId), onClick: () => void submit() }, busy ? tr('saving') : tr(mode === 'create' ? 'create' : 'saveNote'))),
-        },
-        h('div', { className: 'tbc-c tbc-md', id: 'tbc-action-panel' },
-          allowNote && SegmentedTabs ? h(SegmentedTabs, {
-            size: 'sm',
-            label: tr('modalTitle'),
-            value: mode,
-            items: [
-              { id: 'tbc-mode-create', panelId: 'tbc-action-panel', value: 'create', label: tr('mCreate') },
-              { id: 'tbc-mode-note', panelId: 'tbc-action-panel', value: 'note', label: tr('mNote') },
-            ],
-            onChange: next => { setMode(next); setErr('') },
-          }) : null,
-          loadingMsg ? h('p', { className: 'tbc-mt' }, tr('loadingMsg')) : null,
-          mode === 'create' ? h(React.Fragment, null,
-            field(tr('fTitle'), h(Input, { id: 'tbc-ta-title', className: 'tbc-input', value: form.title, disabled: busy, placeholder: tr('newPh'), onChange: e => patch({ title: e.target.value }) }), 'tbc-ta-title'),
-            field(tr('fDesc'), h('textarea', { id: 'tbc-ta-desc', className: 'tbc-in', value: form.desc, disabled: busy, onChange: e => patch({ desc: e.target.value }) }), 'tbc-ta-desc'),
-            h('div', { className: 'tbc-g2' },
-              projects.length ? field(tr('fPrj'), h(SelectField, {
-                id: 'tbc-ta-prj',
-                value: form.projectId,
-                disabled: busy,
-                options: [
-                  ...(cwd && !matchedProject ? [{ value: '', label: tr('fPrjAuto'), icon: h('span', { className: 'tbc-dt is-auto' }) }] : []),
-                  ...projects.map(p => ({ value: p.id, label: `${p.key} · ${p.name}`, icon: h('span', { className: 'tbc-dt', style: { background: p.color } }) })),
-                ],
-                onChange: val => patch({ projectId: val }),
-              }), 'tbc-ta-prj') : null,
-              field(tr('priority'), h(SelectField, {
-                id: 'tbc-ta-prio',
-                value: form.priority,
-                disabled: busy,
-                options: prioList.map(p => ({ value: p, label: tr(`p_${p}`) })),
-                onChange: val => patch({ priority: val }),
-              }), 'tbc-ta-prio')),
-            sessionId ? h('div', { className: 'tbc-c', style: { gap: 4 } },
-              Checkbox
-                ? h(Checkbox, { checked: form.bind, disabled: busy, label: tr('bindThis'), onChange: v => patch({ bind: v }) })
-                : h('label', { className: 'tbc-r tbc-fl' }, h('input', { type: 'checkbox', checked: form.bind, disabled: busy, onChange: e => patch({ bind: e.target.checked }) }), tr('bindThis')),
-              activeTask && form.bind ? h('p', { className: 'tbc-mt' }, api.tf(tr, 'bindReplaceHint', { id: api.taskIdent(state, activeTask) })) : null) : null)
-            : h(React.Fragment, null,
-              choices.length === 0 ? h('p', { className: 'tbc-mt' }, tr('noTasks'))
-                : field(tr('fTask'), h(SelectField, {
-                  id: 'tbc-ta-task',
-                  value: form.targetId,
-                  disabled: busy,
-                  options: choices.map(tk => ({ value: tk.id, label: `${api.taskIdent(state, tk)} · ${tk.title}` })),
-                  onChange: val => patch({ targetId: val }),
-                }), 'tbc-ta-task'),
-              field(tr('fNote'), h('textarea', { id: 'tbc-ta-note', className: 'tbc-in', value: form.note, disabled: busy, onChange: e => patch({ note: e.target.value }) }), 'tbc-ta-note')),
-          err ? h('p', { className: 'tbc-er', role: 'alert' }, err) : null))
+        return h(React.Fragment, null,
+          h(TaskComposerModal, {
+            state: snap.state,
+            capabilities: snap.capabilities,
+            initial,
+            sessionId,
+            cwd,
+            activeTask,
+            allowNote,
+            messageId,
+            onClose,
+            onPreviewImage: setLightbox,
+            showToast: onNotice,
+            tr,
+          }),
+          lightbox && ImageLightbox ? h(ImageLightbox, {
+            src: lightbox.src,
+            alt: lightbox.alt || '',
+            labels: { dialog: t('specLightboxDialog'), close: t('specLightboxClose') },
+            onClose: () => setLightbox(null),
+          }) : null)
       }
 
       function SettingsSection({ close, t: stT }) {
@@ -9549,6 +9625,10 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-composer-input{width:100%;min-height:112px;max-height:280px;padding:10px 12px;border:0;background:transparent;color:var(--tbp-t1);font:inherit;font-size:13.5px;line-height:21px;resize:none;outline:none}
 .tbp-composer-input::placeholder{color:var(--tbp-t3)}
 .tbp-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-top:.5px solid var(--tbp-b1)}
+.tbp-composer-loading{margin:0;font-size:12px;color:var(--tbp-t3)}
+.tbp-bind-row{display:flex;flex-direction:column;gap:4px;padding-top:2px}
+.tbp-bind-fallback{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--tbp-t2);cursor:pointer}
+.tbp-bind-hint{margin:0;font-size:11.5px;color:var(--tbp-t3);padding-left:22px}
 .tbp-composer-slash-btn{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,color .12s}
 @media (hover: hover){.tbp-composer-slash-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}}
 .tbp-composer-hint{font-size:11px;color:var(--tbp-t3);font-family:var(--tbp-mono)}
