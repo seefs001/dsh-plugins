@@ -268,6 +268,50 @@ window.__ModuleLoader__.load({
 
 
 
+    function getPanelNavBus() {
+      const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+      if (!root) return null
+      const key = Symbol.for('dsh-plugins.panel-nav.v1')
+      if (!root[key]) {
+        let seq = 0
+        const latest = new Map()
+        const listeners = new Map()
+        root[key] = {
+          version: 1,
+          navigate(panelId, target = null) {
+            if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+            seq += 1
+            const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+            latest.set(panelId, entry)
+            let handled = false
+            const set = listeners.get(panelId)
+            if (set) {
+              for (const fn of Array.from(set)) {
+                try {
+                  if (fn(entry) === true) handled = true
+                } catch {}
+              }
+            }
+            return { seq, handled }
+          },
+          peek(panelId) {
+            return latest.get(panelId) ?? null
+          },
+          subscribe(panelId, fn) {
+            if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+            let set = listeners.get(panelId)
+            if (!set) { set = new Set(); listeners.set(panelId, set) }
+            set.add(fn)
+            return () => {
+              set.delete(fn)
+              if (set.size === 0) listeners.delete(panelId)
+            }
+          },
+        }
+      }
+      return root[key]
+    }
+
     return {
       inject: ['slots', 'locale', 'sessions', 'uiWorkspace', 'contextMenus', 'layout', 'uiSession', 'uiSession.sessionStatus'],
       apply(ctx) {
@@ -315,18 +359,42 @@ window.__ModuleLoader__.load({
         ctx.effect(() => {
           const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('dsh-session-groups-sync') : null
           groupsChannel = channel
-          const onWake = () => {
-            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-            fetchGroups(false)
-          }
+          const onWake = () => { if (!document.hidden) fetchGroups(false) }
           const onMessage = event => {
             if (Array.isArray(event?.data?.groups)) applyGroups(event.data.groups, false)
           }
           window.addEventListener('focus', onWake)
           document.addEventListener('visibilitychange', onWake)
           channel?.addEventListener('message', onMessage)
+          let unsubFs = null
+          let unsubNav = null
+          let alive = true
+          const bindFs = () => {
+            if (alive && !unsubFs) unsubFs = window[Symbol.for('dsh-plugins.dsh-fs.client-events.v1')]?.subscribe?.('prefs-session-groups', () => { if (!document.hidden) fetchGroups(true) }) ?? null
+          }
+          bindFs()
+          if (!unsubFs) queueMicrotask(bindFs)
+          const applyNav = (entry, switchPanel) => {
+            const target = entry?.target ?? {}
+            const cur = store.getSnapshot().groups
+            let sel = typeof target.groupId === 'string' && target.groupId ? target.groupId : null
+            if (!sel && typeof target.sessionId === 'string' && target.sessionId) sel = groupOf(cur, target.sessionId)?.id ?? null
+            if (!sel && target.ungrouped === true) sel = UNGROUPED_KEY
+            if (sel) store.setView({ selected: sel })
+            if (switchPanel) ctx.layout?.selectPanel?.(PANEL_ID)
+            return true
+          }
+          const navBus = getPanelNavBus()
+          if (navBus) {
+            unsubNav = navBus.subscribe(PANEL_ID, entry => applyNav(entry, true))
+            const pendingNav = navBus.peek(PANEL_ID)
+            if (pendingNav && Date.now() - pendingNav.ts < 15000) applyNav(pendingNav, false)
+          }
           fetchGroups(true)
           return () => {
+            alive = false
+            unsubFs?.()
+            unsubNav?.()
             window.removeEventListener('focus', onWake)
             document.removeEventListener('visibilitychange', onWake)
             channel?.removeEventListener('message', onMessage)
@@ -796,7 +864,61 @@ window.__ModuleLoader__.load({
           })
         }
 
-        function MemberRow({ id, summary, status, group, groups, pinned, locale }) {
+        const readTaskBySession = () => {
+          const bridge = window[Symbol.for('dsh-plugins.task-board-bridge.v1')]
+          const snap = bridge?.getSnapshot?.()
+          const st = snap?.state
+          const out = new Map()
+          if (!st || !Array.isArray(st.tasks)) return out
+          const projById = new Map((st.projects ?? []).map(p => [p.id, p]))
+          const stgById = new Map((st.stages ?? []).map(s => [s.id, s]))
+          const tkById = new Map(st.tasks.map(tk => [tk.id, tk]))
+          const mk = tk => {
+            const stg = stgById.get(tk.statusId)
+            return {
+              id: tk.id,
+              ident: `${projById.get(tk.projectId)?.key ?? 'TASK'}-${tk.number}`,
+              title: tk.title || '',
+              stageName: stg?.name || '',
+              stageColor: stg?.color || 'var(--sg-ac)',
+            }
+          }
+          for (const [sid, link] of Object.entries(st.sessionLinks ?? {})) {
+            const tk = link?.activeTaskId ? tkById.get(link.activeTaskId) : null
+            if (tk) out.set(sid, mk(tk))
+          }
+          return out
+        }
+
+        function useTaskBySession() {
+          const [tick, setTick] = React.useState(0)
+          React.useEffect(() => {
+            let unsub = null
+            let alive = true
+            const attach = () => {
+              if (!alive || unsub) return
+              const bridge = window[Symbol.for('dsh-plugins.task-board-bridge.v1')]
+              if (!bridge?.subscribe) return
+              if (!bridge.getSnapshot?.()?.loaded && !document.hidden) void bridge.refresh?.().catch(() => {})
+              unsub = bridge.subscribe(() => setTick(n => n + 1))
+              setTick(n => n + 1)
+            }
+            attach()
+            if (!unsub) queueMicrotask(attach)
+            return () => { alive = false; unsub?.() }
+          }, [])
+          return React.useMemo(() => {
+            void tick
+            return readTaskBySession()
+          }, [tick])
+        }
+
+        const openLinkedTask = taskId => {
+          if (!taskId) return
+          getPanelNavBus()?.navigate('task-board', { taskId })
+        }
+
+        function MemberRow({ id, summary, status, group, groups, pinned, locale, task }) {
           const title = summary?.displayTitle || summary?.title
           const open = () => { if (summary) ctx.uiWorkspace.openSession(id) }
           const stop = fn => e => { e.stopPropagation(); fn() }
@@ -823,6 +945,12 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sg-row-body' },
             h('div', { className: 'sg-row-top' },
               h('span', { className: `sg-rtitle${summary ? '' : ' sg-missing'}` }, title ?? `${t('unknownSession')} · ${id.slice(0, 8)}`),
+              task ? h('button', {
+                type: 'button', className: 'sg-task-pill',
+                title: `${task.ident} · ${task.title}${task.stageName ? ` (${task.stageName})` : ''}`,
+                'aria-label': `${task.ident} · ${task.title}`,
+                onClick: stop(() => openLinkedTask(task.id)),
+              }, h('span', { className: 'sg-task-dot', style: { background: task.stageColor }, 'aria-hidden': true }), task.ident) : null,
               pendingKind ? h(Tag, { tone: 'warning' }, pendingLabelOf(pendingKind)) : null,
               dir ? h(Tag, { tone: 'quiet' }, dir) : null),
             summary?.updatedAt ? h('div', { className: 'sg-row-sub' }, relativeTime(summary.updatedAt, locale)) : null),
@@ -860,6 +988,7 @@ window.__ModuleLoader__.load({
           const pinnedSet = React.useMemo(() => new Set(group.pinned), [group.pinned])
           const waitingCount = members.filter(id => Boolean(pendingKindOf(statuses.get(id)))).length
           const runningCount = members.filter(id => Boolean(statuses.get(id)?.running ?? list.byId[id]?.running)).length
+          const taskBySession = useTaskBySession()
 
           const q = query.trim().toLowerCase()
           const filtered = React.useMemo(() => members.filter(id => {
@@ -956,7 +1085,7 @@ window.__ModuleLoader__.load({
                   hasFilters ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setQuery(''); setFilter('all') } }, t('resetFilters')) : null)
                 : h('div', { className: 'sg-list' },
                   filtered.map(id => h(MemberRow, {
-                    key: id, id, summary: list.byId[id], status: statuses.get(id), group, groups, pinned: pinnedSet.has(id), locale,
+                    key: id, id, summary: list.byId[id], status: statuses.get(id), group, groups, pinned: pinnedSet.has(id), locale, task: taskBySession.get(id) ?? null,
                   }))))
         }
 
@@ -1289,7 +1418,7 @@ window.__ModuleLoader__.load({
           return found
         }
 
-        const SidebarMember = React.memo(function SidebarMember({ id, summary, group, pinned, current, bulkSelected, hasBulkSelection, onBulkToggle, locale }) {
+        const SidebarMember = React.memo(function SidebarMember({ id, summary, group, pinned, current, bulkSelected, hasBulkSelection, onBulkToggle, locale, task }) {
           const title = summary.displayTitle || summary.title || id
           const stop = fn => e => { e.preventDefault(); e.stopPropagation(); fn() }
           const open = () => ctx.uiWorkspace.openSession(id)
@@ -1322,6 +1451,14 @@ window.__ModuleLoader__.load({
               : summary.running ? h('span', { className: 'sgs-running', 'aria-hidden': true }) : null),
           h('span', { className: 'sgs-title' }, title),
           h('span', { className: 'sgs-rest' },
+            task ? h('button', {
+              type: 'button', className: 'sgs-task-dot',
+              style: { background: task.stageColor },
+              tabIndex: -1,
+              title: `${task.ident} · ${task.title}${task.stageName ? ` (${task.stageName})` : ''}`,
+              'aria-label': `${task.ident} · ${task.title}`,
+              onClick: stop(() => openLinkedTask(task.id)),
+            }) : null,
             summary.pendingKind
               ? h('span', { className: 'sgs-time sgs-pending' }, pendingLabelOf(summary.pendingKind))
               : h('span', { className: 'sgs-time' }, relativeTime(summary.updatedAt, locale)),
@@ -1339,7 +1476,7 @@ window.__ModuleLoader__.load({
             }, h(IconUngroup, { size: 13 }))))
         })
 
-        const SidebarFolder = React.memo(function SidebarFolder({ group, index, groups, byId, view, currentId, bulkSet, hasBulkSelection, onBulkToggle, locale }) {
+        const SidebarFolder = React.memo(function SidebarFolder({ group, index, groups, byId, view, currentId, bulkSet, hasBulkSelection, onBulkToggle, locale, taskBySession }) {
           const collapsed = view.collapsed.has(group.id)
           const editing = view.editing === `sidebar:${group.id}`
           const [over, setOver] = React.useState(false)
@@ -1421,7 +1558,7 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'sgs-hint' }, t('dropInto'))
               : members.map(id => h(SidebarMember, {
                 key: id, id, summary: byId[id], group, pinned: pinned.has(id), current: id === currentId,
-                bulkSelected: bulkSet.has(id), hasBulkSelection, onBulkToggle, locale,
+                bulkSelected: bulkSet.has(id), hasBulkSelection, onBulkToggle, locale, task: taskBySession?.get(id) ?? null,
               })))
         })
 
@@ -1431,6 +1568,7 @@ window.__ModuleLoader__.load({
           const { groups } = useGroups()
           const showCurrent = useConversationActive()
           const { byId, currentId } = useSidebarSessions(groups, showCurrent)
+          const taskBySession = useTaskBySession()
           const view = store.view()
           const dragging = useDocumentDragging()
           const [bulkBusy, setBulkBusy] = React.useState(false)
@@ -1547,7 +1685,7 @@ window.__ModuleLoader__.load({
                   h('button', { type: 'button', className: 'sgs-btn', disabled: bulkBusy, title: t('clearSelection'), 'aria-label': t('clearSelection'), onClick: () => onBulkToggle(null, false) }, h(IconCloseOutlineRegular, { size: 13 })))) : null,
               groups.map((group, index) => h(SidebarFolder, {
                 key: group.id, group, index, groups, byId, view, currentId,
-                bulkSet: activeBulkSet, hasBulkSelection: activeBulkIds.length > 0, onBulkToggle, locale: loc.active,
+                bulkSet: activeBulkSet, hasBulkSelection: activeBulkIds.length > 0, onBulkToggle, locale: loc.active, taskBySession,
               })),
               showDropNew ? h('div', { className: `sgs-row sgs-dropnew${newDrop.over ? ' sgs-dropping' : ''}`, ...newDrop.props },
                 h('span', { className: 'sgs-slot' }, h(IconPlusOutlineRegular, { size: 14 })),
@@ -1748,41 +1886,7 @@ window.__ModuleLoader__.load({
 .sgs-rest{flex:none;display:inline-flex;align-items:center;gap:4px}
 .sgs-time,.sgs-count{font-size:10px;line-height:16px;color:var(--sg-t3)}
 .sgs-pending{color:var(--sg-wn);font-weight:500}
-.sgs-count{font-size:12px;line-height:20px}
-.sgs-pinmark{display:inline-flex;color:var(--dsw-alias-label-caption)}
-.sgs-actions{flex:none;display:none;align-items:center;gap:2px;margin-right:-4px}
-.sgs-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--sg-rs);background:0 0;color:var(--sg-t3);cursor:pointer}
-.sgs-btn:disabled{opacity:.4;cursor:default}
-.sgs-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--sg-ring);outline-offset:1px}
-.sgs-btn[aria-pressed=true]{color:var(--sg-t1)}
-.sgs-running{width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--sg-ac);animation:sgs-pulse 1.4s ease-in-out infinite}
-@keyframes sgs-pulse{50%{opacity:.35}}
-.sgs-rename{flex:1;min-width:0;height:24px;margin:0 0 0 var(--dsh-sidebar-label-gap,6px);padding:0 6px;border:.5px solid var(--sg-ring);border-radius:var(--sg-rs);background:var(--dsw-alias-bg-base);color:var(--sg-t1);font:inherit;font-size:14px;line-height:20px;outline:none}
-.sgs-hint{height:28px;padding-inline-start:calc(var(--dsh-sidebar-row-padding,12px) + 16px + var(--dsh-sidebar-label-gap,6px));font-size:12px;line-height:28px;color:var(--sg-t3)}
-.sgs-dropnew{border:.5px dashed var(--dsw-alias-border-l4);color:var(--sg-t3)}
-.sgs-dropnew .sgs-title{color:inherit;font-size:13px}
-.sgs-dropnew.sgs-dropping{border-color:var(--sg-ac);color:var(--sg-t1);background:var(--sg-hv)}
-[data-sidebar-list-area] [data-row-key^="session:"]::after{flex:0 1 auto;max-width:40%;margin-inline:6px 2px;padding:0 6px;border-radius:999px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
-.sg-tv,.sg-tv-body{display:flex;flex-direction:column}
-.sg-tv-row,.sg-tv-body{min-width:0}
-.sg-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
-.sg-tv-summary{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
-.sg-tv-summary.is-err{color:var(--sg-er)}
-.sg-tv-summary.is-stop{color:var(--sg-wn)}
-.sg-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--sg-b1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
-.sg-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}
-.sg-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--sg-rs)}
-.sg-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}
-.sg-tv-io-div{grid-column:1/-1;height:.5px;background:var(--sg-b2)}
-.sg-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
-.sg-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--sg-t2)}
-.sg-tv-io-text[data-error]{color:var(--sg-er)}
-@media (hover:hover){.sg-rail-item:hover,.sg-row:hover,.sgs-row:hover{background:var(--sg-hv)}.sg-chip:hover{background:var(--sg-hv);color:var(--sg-t1)}.sg-remove.sg-remove:hover{color:var(--sg-t1)}.sgs-head:hover .sgs-chev{display:inline-flex}.sgs-head:hover .sgs-glyph{display:none}.sgs-row:hover .sgs-actions,.sgs-row:focus-within .sgs-actions{display:inline-flex}.sgs-row:hover .sgs-rest,.sgs-row:focus-within .sgs-rest{display:none}.sgs-btn:hover{color:var(--sg-t1);background:var(--sg-hv)}.sgs-btn.sgs-danger:hover{color:var(--sg-er)}}
-@media (hover:none){.sg-hint{display:none}.sgs-member .sgs-actions{display:inline-flex}.sgs-member .sgs-rest{display:none}}
-@media (max-width:768px){.sg-inner,[data-platform=darwin] .sg-inner{padding:8px 16px calc(36px + env(safe-area-inset-bottom));gap:14px}.sg-hub{grid-template-columns:minmax(0,1fr);gap:12px}.sg-rail{position:static;flex-direction:row;align-items:center;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px}.sg-rail::-webkit-scrollbar{display:none}.sg-rail-label,.sg-rail-sep,.sg-rail-meta{display:none}.sg-rail-item{flex:none;width:auto;max-width:80%;min-height:36px;justify-content:center;padding:5px 12px;border-color:var(--sg-b2);border-radius:999px}.sg-rail-item[aria-current=true]{border-color:var(--sg-ac)}.sg-rail-top{max-width:100%}.sg-lead:empty{display:none}}
-@media (pointer:coarse),(max-width:768px){.sgs-head.sgs-row .sgs-actions{display:none}.sgs-head.sgs-row .sgs-rest{display:inline-flex}}
-@media (pointer:coarse){.sg-rename,.sg-page input,.sg-page textarea,.sg-page select,.sgs-rename{font-size:16px}.sg-rename{height:36px;min-height:36px}.sg-sb.sg-sb,.sg-page button{min-height:36px}.sgs-row{min-height:38px;height:auto;padding-block:4px}.sgs-btn{width:30px;height:30px}}
-@media (prefers-reduced-motion:reduce){.sg-sp,.sgs-running{animation:none}.sgs-folder{transition:none}.sg-page *{transition:none!important}}` },
+.sgs-count{font-size:12px;line-height:20px}.sgs-pinmark{display:inline-flex;color:var(--dsw-alias-label-caption)}.sgs-task-dot{flex:none;width:7px;height:7px;padding:0;border:0;border-radius:50%;cursor:pointer}.sgs-task-dot:focus-visible,.sg-task-pill:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--sg-ring);outline-offset:1px}.sg-task-pill{display:inline-flex;align-items:center;gap:4px;flex:none;height:18px;padding:0 6px;border:.5px solid var(--sg-b2);border-radius:999px;background:0 0;color:var(--sg-t2);font:inherit;font-size:11px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer}.sg-task-dot{width:6px;height:6px;border-radius:50%;flex:none}.sgs-actions{flex:none;display:none;align-items:center;gap:2px;margin-right:-4px}.sgs-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--sg-rs);background:0 0;color:var(--sg-t3);cursor:pointer}.sgs-btn:disabled{opacity:.4;cursor:default}.sgs-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--sg-ring);outline-offset:1px}.sgs-btn[aria-pressed=true]{color:var(--sg-t1)}.sgs-running{width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--sg-ac);animation:sgs-pulse 1.4s ease-in-out infinite}@keyframes sgs-pulse{50%{opacity:.35}}.sgs-rename{flex:1;min-width:0;height:24px;margin:0 0 0 var(--dsh-sidebar-label-gap,6px);padding:0 6px;border:.5px solid var(--sg-ring);border-radius:var(--sg-rs);background:var(--dsw-alias-bg-base);color:var(--sg-t1);font:inherit;font-size:14px;line-height:20px;outline:none}.sgs-hint{height:28px;padding-inline-start:calc(var(--dsh-sidebar-row-padding,12px) + 16px + var(--dsh-sidebar-label-gap,6px));font-size:12px;line-height:28px;color:var(--sg-t3)}.sgs-dropnew{border:.5px dashed var(--dsw-alias-border-l4);color:var(--sg-t3)}.sgs-dropnew .sgs-title{color:inherit;font-size:13px}.sgs-dropnew.sgs-dropping{border-color:var(--sg-ac);color:var(--sg-t1);background:var(--sg-hv)}[data-sidebar-list-area] [data-row-key^="session:"]::after{flex:0 1 auto;max-width:40%;margin-inline:6px 2px;padding:0 6px;border-radius:999px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}.sg-tv,.sg-tv-body{display:flex;flex-direction:column}.sg-tv-row,.sg-tv-body{min-width:0}.sg-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.sg-tv-summary{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}.sg-tv-summary.is-err{color:var(--sg-er)}.sg-tv-summary.is-stop{color:var(--sg-wn)}.sg-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--sg-b1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}.sg-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}.sg-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--sg-rs)}.sg-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}.sg-tv-io-div{grid-column:1/-1;height:.5px;background:var(--sg-b2)}.sg-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.sg-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--sg-t2)}.sg-tv-io-text[data-error]{color:var(--sg-er)}@media (hover:hover){.sg-rail-item:hover,.sg-row:hover,.sgs-row:hover{background:var(--sg-hv)}.sg-chip:hover,.sg-task-pill:hover{background:var(--sg-hv);color:var(--sg-t1)}.sg-remove.sg-remove:hover{color:var(--sg-t1)}.sgs-head:hover .sgs-chev{display:inline-flex}.sgs-head:hover .sgs-glyph{display:none}.sgs-row:hover .sgs-actions,.sgs-row:focus-within .sgs-actions{display:inline-flex}.sgs-row:hover .sgs-rest,.sgs-row:focus-within .sgs-rest{display:none}.sgs-btn:hover{color:var(--sg-t1);background:var(--sg-hv)}.sgs-btn.sgs-danger:hover{color:var(--sg-er)}}@media (hover:none){.sg-hint{display:none}.sgs-member .sgs-actions{display:inline-flex}.sgs-member .sgs-rest{display:none}}@media (max-width:768px){.sg-inner,[data-platform=darwin] .sg-inner{padding:8px 16px calc(36px + env(safe-area-inset-bottom));gap:14px}.sg-hub{grid-template-columns:minmax(0,1fr);gap:12px}.sg-rail{position:static;flex-direction:row;align-items:center;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px}.sg-rail::-webkit-scrollbar{display:none}.sg-rail-label,.sg-rail-sep,.sg-rail-meta{display:none}.sg-rail-item{flex:none;width:auto;max-width:80%;min-height:36px;justify-content:center;padding:5px 12px;border-color:var(--sg-b2);border-radius:999px}.sg-rail-item[aria-current=true]{border-color:var(--sg-ac)}.sg-rail-top{max-width:100%}.sg-lead:empty{display:none}}@media (pointer:coarse),(max-width:768px){.sgs-head.sgs-row .sgs-actions{display:none}.sgs-head.sgs-row .sgs-rest{display:inline-flex}}@media (pointer:coarse){.sg-rename,.sg-page input,.sg-page textarea,.sg-page select,.sgs-rename{font-size:16px}.sg-rename{height:36px;min-height:36px}.sg-sb.sg-sb,.sg-page button{min-height:36px}.sgs-row{min-height:38px;height:auto;padding-block:4px}.sgs-btn{width:30px;height:30px}}@media (prefers-reduced-motion:reduce){.sg-sp,.sgs-running{animation:none}.sgs-folder{transition:none}.sg-page *{transition:none!important}}` },
     },
   }),
 })

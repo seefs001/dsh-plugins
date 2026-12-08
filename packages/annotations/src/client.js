@@ -88,6 +88,7 @@ window.__ModuleLoader__.load({
         undoFailed: 'Could not restore annotations',
         back: '↩ Return',
         backHint: 'Return to where you were (Esc)',
+        sideBtw: '/btw',
       },
       zh: {
         quoteAdd: '引用文本',
@@ -138,6 +139,7 @@ window.__ModuleLoader__.load({
         undoFailed: '无法恢复标注',
         back: '↩ 回到刚才',
         backHint: '回到跳转前的位置（Esc）',
+        sideBtw: '/btw',
       },
     }
 
@@ -1125,10 +1127,19 @@ window.__ModuleLoader__.load({
 
           const sideChat = typeof window !== 'undefined' && sessionId ? window.__DSH_SIDE_CHAT__ : null
           const canAsk = Boolean(sideChat?.canAsk?.(sessionId))
+          const canBtw = Boolean(canAsk && typeof sideChat?.btw === 'function')
           const onAsk = () => {
             const text = readText()
             if (text) {
               sideChat.ask(text)
+              clearSelection()
+            }
+            dismiss()
+          }
+          const onBtw = () => {
+            const text = readText()
+            if (text) {
+              sideChat.btw(sessionId, text)
               clearSelection()
             }
             dismiss()
@@ -1164,7 +1175,16 @@ window.__ModuleLoader__.load({
               'aria-label': sideChat.label(),
               onPointerDown: event => { event.preventDefault() },
               onClick: onAsk,
-            }, sideChat.label()) : null)
+            }, sideChat.label()) : null,
+            canBtw ? h('span', { className: 'dann-seldiv', 'aria-hidden': true }) : null,
+            canBtw ? renderBtn({
+              variant: 'ghost',
+              size: 'sm',
+              className: 'dann-selbtn',
+              'aria-label': t('sideBtw'),
+              onPointerDown: event => { event.preventDefault() },
+              onClick: onBtw,
+            }, t('sideBtw')) : null)
         }
 
         function InputDock({ sessionId, session, inputState, inputActions, useSession, useDocumentPortal }) {

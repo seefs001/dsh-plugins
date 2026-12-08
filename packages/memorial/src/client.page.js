@@ -155,6 +155,9 @@ window.__ModuleLoader__.load({
       statusUnread: 'Unread',
       statusAwaiting: 'Awaiting revision',
       statusDone: 'Reviewed',
+      linkedTaskTip: 'Open {id} in Task Board: {title}',
+      linkedTasksMore: '{n} linked tasks',
+      linkedTasksTitle: 'Linked tasks',
       rtRunning: 'Running',
       rtAttention: 'Needs attention',
       rtIdle: 'Idle',
@@ -597,6 +600,9 @@ window.__ModuleLoader__.load({
       markReviewed: '阅毕',
       reopenReview: '重新待阅',
       approvedToast: '已标为阅毕',
+      linkedTaskTip: '在任务看板中打开 {id}：{title}',
+      linkedTasksMore: '共关联 {n} 个任务',
+      linkedTasksTitle: '关联任务',
       approvedNextToast: '已标为阅毕，已切至下一份',
       approvedAllDoneToast: '当前列表已全部阅毕',
       reopenedToast: '已重新标为待阅',
@@ -1173,16 +1179,30 @@ window.__ModuleLoader__.load({
       return `# ${memorial?.title || 'Memorial'}\n\n${body}`
     }
 
-    function fileAddress(sessionId, path) {
+    function encodeFileSegment(segment) {
+      return encodeURIComponent(String(segment)).replace(/%3A/gi, ':')
+    }
+
+    function resolveWorkspaceFilePath(path, workspacePath) {
+      const normalized = String(path ?? '').trim().replace(/\\/g, '/')
+      if (!normalized) return ''
+      if (normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized)) return normalized
+      const base = typeof workspacePath === 'string' ? workspacePath.trim().replace(/\\/g, '/').replace(/\/+$/, '') : ''
+      const cleanRel = normalized.replace(/^(?:\.\/)+/, '')
+      return base ? `${base}/${cleanRel}` : cleanRel
+    }
+
+    function fileAddress(sessionId, path, workspacePath = '') {
       if (!sessionId || !path) return ''
-      const normalized = String(path).replace(/\\/g, '/')
-      const clean = normalized.startsWith('/') ? normalized : `/${normalized}`
-      return `dsh-resource://file/session/${encodeURIComponent(sessionId)}${clean.split('/').map(encodeURIComponent).join('/')}`
+      const resolved = resolveWorkspaceFilePath(path, workspacePath)
+      if (!resolved) return ''
+      return `dsh-resource://file/session/${encodeFileSegment(sessionId)}/${resolved.split('/').map(encodeFileSegment).join('/')}`
     }
 
     function diffAddress(sessionId, att) {
-      if (!sessionId) return ''
-      return `dsh-resource://changes-review/session/${encodeURIComponent(sessionId)}/${att.seq ?? 0}/${att.turn ?? 0}`
+      if (!sessionId || !Number.isInteger(att?.turn) || att.turn < 1) return ''
+      const seq = Number.isInteger(att?.seq) && att.seq >= 0 ? att.seq : 0
+      return `dsh-resource://changes-review/session/${encodeFileSegment(sessionId)}/${seq}/${att.turn}`
     }
 
     function splitMarkdownSegments(markdown) {
@@ -2808,7 +2828,7 @@ window.__ModuleLoader__.load({
         return diffPromise
       }
 
-      function BoardHost({ memorial, onToast, t }) {
+      function BoardHost({ memorial, onToast, onOpenCanvas, t }) {
         const [, setReady] = React.useState(0)
         const [err, setErr] = React.useState('')
         const synced = !boardViews && typeof require.syncChunk === 'function' ? initBoard(require.syncChunk('./client.board.js')) : boardViews
@@ -2821,7 +2841,7 @@ window.__ModuleLoader__.load({
         const Workspace = synced?.BoardWorkspace
         return h('div', { className: 'mmp-board-host' },
           Workspace
-            ? h(Workspace, { key: memorial.id, memorial, onToast })
+            ? h(Workspace, { key: memorial.id, memorial, onToast, onOpenCanvas })
             : h('div', { className: 'mmp-board-loading' }, err || t('boardLoading')))
       }
 
@@ -2863,29 +2883,172 @@ window.__ModuleLoader__.load({
         return false
       }
 
-      const openFileInSidebar = (memorial, path) => {
-        if (!memorial?.sessionId || !path) return
-        ctx.sidebarRight?.openResource?.(fileAddress(memorial.sessionId, path))
+      const hasCanvasTab = () => {
+        const tabs = ctx.get?.('sidebarRightTabs')
+        return Boolean(
+          (tabs && (tabs.has?.('dsh-canvas') || tabs.get?.('dsh-canvas') || tabs.list?.().some(i => i?.key === 'dsh-canvas' || i?.id === 'dsh-canvas')))
+          || ctx.slots?.entries?.('sidebar.right.pane.tab')?.some(e => e?.options?.key === 'dsh-canvas'),
+        )
       }
 
-      const openAttachmentInSidebar = (memorial, att) => {
-        if (!memorial?.sessionId || !att) return
+      const runInSessionSidebar = (sessionId, run) => {
+        const sr = ctx.get?.('sidebarRight') ?? ctx.sidebarRight
+        if (!sr || !sessionId || typeof run !== 'function') return false
+        const mountedSid = sr.mounted?.getSnapshot?.() || ''
+        if (mountedSid === sessionId) {
+          try { run(sr); return true } catch {}
+        }
+        if (typeof store?.openSession === 'function') store.openSession(sessionId, 'chat')
+        const tryRun = () => {
+          try {
+            if (sr.mounted?.getSnapshot?.() === sessionId) { run(sr); return true }
+          } catch {}
+          return false
+        }
+        if (tryRun()) return true
+        if (typeof sr.mounted?.subscribe === 'function') {
+          let done = false
+          let timer = null
+          const unsub = sr.mounted.subscribe(() => {
+            if (done || sr.mounted.getSnapshot?.() !== sessionId) return
+            done = true
+            if (timer) clearTimeout(timer)
+            unsub()
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { tryRun() })
+            else tryRun()
+          })
+          timer = setTimeout(() => { if (!done) { done = true; unsub(); tryRun() } }, 1500)
+          return true
+        }
+        setTimeout(() => { tryRun() }, 80)
+        return true
+      }
+
+      const openFileInSidebar = (memorial, path) => {
+        const addr = fileAddress(memorial?.sessionId, path, memorial?.workspacePath)
+        if (!addr) return false
+        return runInSessionSidebar(memorial.sessionId, sr => {
+          if (typeof sr.openResource === 'function') sr.openResource(addr)
+        })
+      }
+
+      const openSideChat = memorial => {
+        const sid = memorial?.sessionId
+        if (!sid) return false
+        const sr = ctx.get?.('sidebarRight') ?? ctx.sidebarRight
+        const sideChat = typeof window !== 'undefined' ? window.__DSH_SIDE_CHAT__ : null
+        if (sr?.mounted?.getSnapshot?.() === sid && sideChat?.canAsk?.(sid) && typeof sideChat.ask === 'function') {
+          const picked = typeof window !== 'undefined' ? window.getSelection?.()?.toString().trim() ?? '' : ''
+          try { sideChat.ask(picked || ''); return true } catch {}
+        }
+        return runInSessionSidebar(sid, targetSr => {
+          if (typeof targetSr.openTab === 'function') targetSr.openTab('side-chat')
+        })
+      }
+
+      const openAttachmentInSidebar = (memorial, att, opts = {}) => {
+        if (!att) return false
         if (att.kind === 'diff') {
-          ctx.sidebarRight?.openResource?.(diffAddress(memorial.sessionId, att))
-          return
+          const addr = diffAddress(memorial?.sessionId, att)
+          if (!addr) return false
+          return runInSessionSidebar(memorial.sessionId, sr => {
+            if (typeof sr.openResource === 'function') sr.openResource(addr)
+          })
         }
         if (att.kind === 'canvas' && att.path) {
-          const tabs = ctx.get?.('sidebarRightTabs')
-          const hasCanvas = Boolean(
-            (tabs && (tabs.has?.('dsh-canvas') || tabs.get?.('dsh-canvas') || tabs.list?.().some(i => i?.key === 'dsh-canvas' || i?.id === 'dsh-canvas')))
-            || ctx.slots?.entries?.('sidebar.right.pane.tab')?.some(e => e?.options?.key === 'dsh-canvas'),
-          )
-          if (hasCanvas && typeof ctx.sidebarRight?.openTab === 'function') {
-            ctx.sidebarRight.openTab('dsh-canvas', { params: { path: att.path } })
-            return
+          const absPath = resolveWorkspaceFilePath(att.path, memorial?.workspacePath)
+          const bridge = typeof window !== 'undefined' ? window.__DSH_CANVAS_PREVIEW__ : null
+          if (!opts.preferSidebar && typeof opts.onPreviewCanvas === 'function' && bridge?.Sandbox && typeof bridge.fetchDetail === 'function') {
+            opts.onPreviewCanvas({
+              path: absPath || att.path,
+              cwd: memorial?.workspacePath || '',
+              title: att.label || att.path,
+              sessionId: memorial?.sessionId || '',
+            })
+            return true
+          }
+          if (memorial?.sessionId && hasCanvasTab()) {
+            return runInSessionSidebar(memorial.sessionId, sr => {
+              if (typeof sr.openTab === 'function') sr.openTab('dsh-canvas', { params: { path: absPath || att.path } })
+            })
           }
         }
-        if (att.path) openFileInSidebar(memorial, att.path)
+        if (att.path && memorial?.sessionId) return openFileInSidebar(memorial, att.path)
+        return false
+      }
+
+      function CanvasPreviewModal({ target, onOpenSidebar, onClose, t }) {
+        const bridge = typeof window !== 'undefined' ? window.__DSH_CANVAS_PREVIEW__ : null
+        const hasBridge = Boolean(bridge?.Sandbox && typeof bridge.fetchDetail === 'function')
+        const [loading, setLoading] = React.useState(true)
+        const [error, setError] = React.useState('')
+        const [detail, setDetail] = React.useState(null)
+        const [runtimeErr, setRuntimeErr] = React.useState('')
+        const [scheme, setScheme] = React.useState(() => ctx.get?.('theme')?.getTheme?.()?.active ?? 'light')
+        React.useEffect(() => {
+          if (!hasBridge) return undefined
+          const syncTheme = () => setScheme(ctx.get?.('theme')?.getTheme?.()?.active ?? 'light')
+          syncTheme()
+          return ctx.on?.('theme/change', syncTheme)
+        }, [hasBridge])
+        const effectiveCwd = (() => {
+          if (target.cwd) return target.cwd
+          if (target.path && target.path.startsWith('/')) {
+            const idx = target.path.indexOf('/.dsh/canvases/')
+            if (idx > 0) return target.path.slice(0, idx)
+            const slash = target.path.lastIndexOf('/')
+            if (slash > 0) return target.path.slice(0, slash)
+          }
+          return ''
+        })()
+        React.useEffect(() => {
+          if (!hasBridge) return undefined
+          let alive = true
+          setLoading(true)
+          setError('')
+          setRuntimeErr('')
+          void bridge.fetchDetail({
+            ...(effectiveCwd ? { cwd: effectiveCwd } : (target.sessionId ? { sessionId: target.sessionId } : {})),
+            path: target.path,
+          }).then(
+            rec => { if (alive) { setDetail(rec); setLoading(false) } },
+            err => { if (alive) { setDetail(null); setError(String(err?.message ?? err ?? t('artifactError'))); setLoading(false) } },
+          )
+          return () => { alive = false }
+        }, [hasBridge, bridge, target.path, effectiveCwd, target.sessionId])
+        if (!hasBridge) return null
+        return h(Modal, {
+          open: true,
+          onClose,
+          title: target.title || detail?.title || detail?.name || t('assetKindCanvas'),
+          closeLabel: t('close'),
+          className: 'mmp-modal mmp-modal-lg',
+          contentClassName: 'mmp-modal-body',
+          footer: h(React.Fragment, null,
+            typeof onOpenSidebar === 'function' ? h(Button, {
+              size: 'sm',
+              variant: 'outline',
+              icon: h(IconRightUpOutlineRegular, { size: 13 }),
+              onClick: () => { onClose?.(); onOpenSidebar(detail?.path || target.path) },
+            }, t('openCanvasInSidebar')) : null,
+            h(Button, { size: 'sm', variant: 'primary', onClick: onClose }, t('close'))),
+        },
+        loading ? h('div', { className: 'mmp-caption', role: 'status' }, t('artifactLoading')) : null,
+        !loading && error ? h('div', { className: 'mmp-err', role: 'alert' }, error) : null,
+        !loading && !error && runtimeErr ? h('div', { className: 'mmp-err', role: 'alert' }, runtimeErr) : null,
+        !loading && !error && detail ? h('div', { style: { width: '100%', minHeight: 420, height: '62dvh', display: 'flex', flexDirection: 'column' } },
+          h(bridge.Sandbox, {
+            canvas: detail,
+            scheme,
+            visible: true,
+            queryData: subs => bridge.queryData({
+              ...(effectiveCwd ? { cwd: effectiveCwd } : (target.sessionId ? { sessionId: target.sessionId } : {})),
+              path: detail.path,
+              subscriptions: subs,
+            }),
+            onRuntimeError: msg => setRuntimeErr(msg || ''),
+            onEscape: onClose,
+          })) : null)
       }
 
       const routeKey = (provider, model) => (!provider ? '' : JSON.stringify([provider, model]))
@@ -3716,6 +3879,7 @@ window.__ModuleLoader__.load({
         const [tabDropTarget, setTabDropTarget] = React.useState(null)
         const [readerCtx, setReaderCtx] = React.useState(null)
         const [lightbox, setLightbox] = React.useState(null)
+        const [canvasPreview, setCanvasPreview] = React.useState(null)
         const [uploading, setUploading] = React.useState(false)
         const [dragOver, setDragOver] = React.useState(false)
         const [tool, setTool] = React.useState('read')
@@ -3987,6 +4151,7 @@ window.__ModuleLoader__.load({
           setPreviewShapes({})
           setSelectionPill(null)
           setLightbox(null)
+          setCanvasPreview(null)
           setEditingTitle(false)
           setReaderCtx(null)
           setExportOpen(false)
@@ -4674,6 +4839,79 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const getTaskBoardBridge = () => {
+          const host = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+          const b = host?.[Symbol.for('dsh-plugins.task-board-bridge.v1')]
+          return b && b.version === 1 && typeof b.getSnapshot === 'function' ? b : null
+        }
+
+        const [taskBridgeTick, setTaskBridgeTick] = React.useState(0)
+        React.useEffect(() => {
+          let unsub = null
+          let cancelled = false
+          const attach = () => {
+            if (cancelled) return
+            const b = getTaskBoardBridge()
+            if (!b) return
+            if (!b.getSnapshot?.()?.loaded && !(typeof document !== 'undefined' && document.hidden)) {
+              void b.refresh?.().catch(() => {})
+            }
+            unsub = b.subscribe?.(() => setTaskBridgeTick(n => n + 1)) ?? null
+            setTaskBridgeTick(n => n + 1)
+          }
+          attach()
+          if (!unsub && typeof queueMicrotask === 'function') queueMicrotask(() => { if (!unsub) attach() })
+          return () => { cancelled = true; unsub?.() }
+        }, [])
+
+        const [taskMenuOpen, setTaskMenuOpen] = React.useState(false)
+        const linkedTasks = React.useMemo(() => {
+          void taskBridgeTick
+          const b = getTaskBoardBridge()
+          const st = b?.getSnapshot?.()?.state
+          if (!st || !Array.isArray(st.tasks)) return []
+          const projById = new Map((st.projects ?? []).map(p => [p.id, p]))
+          const stageById = new Map((st.stages ?? []).map(s => [s.id, s]))
+          const activeTaskId = memorial.sessionId ? (st.sessionLinks?.[memorial.sessionId]?.activeTaskId ?? null) : null
+          const direct = []
+          const sessionBound = []
+          const seen = new Set()
+          const toEntry = tk => {
+            const proj = projById.get(tk.projectId)
+            const stg = stageById.get(tk.statusId)
+            return {
+              id: tk.id,
+              ident: `${proj?.key ?? 'TASK'}-${tk.number}`,
+              title: tk.title || '',
+              stageName: stg?.name || '',
+              stageColor: stg?.color || 'var(--dsw-alias-state-business-primary)',
+            }
+          }
+          for (const tk of st.tasks) {
+            if (!tk || seen.has(tk.id)) continue
+            const hasDirect = Array.isArray(tk.links) && tk.links.some(l => l && l.kind === 'memorial' && l.ref === memorial.id)
+            if (hasDirect) {
+              seen.add(tk.id)
+              direct.push(toEntry(tk))
+            } else if (activeTaskId && tk.id === activeTaskId) {
+              seen.add(tk.id)
+              sessionBound.push(toEntry(tk))
+            }
+          }
+          return [...direct, ...sessionBound]
+        }, [taskBridgeTick, memorial.id, memorial.sessionId])
+
+        const openLinkedTask = React.useCallback(taskId => {
+          if (!taskId) return
+          const host = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+          const nav = host?.[Symbol.for('dsh-plugins.panel-nav.v1')]
+          if (typeof nav?.navigate === 'function') {
+            nav.navigate('task-board', { taskId })
+            return
+          }
+          getTaskBoardBridge()?.openBoard?.(taskId, true)
+        }, [])
+
         const isGenerating = Boolean(generatingInfo && generatingInfo.startedAt > 0)
         const isCreatingNew = Boolean(newGeneratingInfo && newGeneratingInfo.startedAt > 0)
         const isConvView = Boolean(showInboxLink)
@@ -5000,7 +5238,7 @@ window.__ModuleLoader__.load({
             setMermaidAlignPreference(id.slice(14))
           } else if (id.startsWith('att:')) {
             const hit = attachments.find(a => `att:${a.id}` === id)
-            if (hit) openAttachmentInSidebar(memorial, hit)
+            if (hit) openAttachmentInSidebar(memorial, hit, { onPreviewCanvas: setCanvasPreview })
           } else if (id === 'delete') {
             setDeleteTarget(memorial)
           }
@@ -5150,7 +5388,7 @@ window.__ModuleLoader__.load({
             }
             if (memorial.sessionId) {
               items.push({ id: 'sidebar', label: t('assetOpenSidebar'), icon: h(IconRightUpOutlineRegular, { size: 13 }) })
-              handlers.set('sidebar', () => openAttachmentInSidebar(memorial, att))
+              handlers.set('sidebar', () => openAttachmentInSidebar(memorial, att, { preferSidebar: true }))
             }
             if (items.length > 0) items.push({ type: 'separator', id: 'sep-asset-del' })
             items.push({ id: 'remove', label: t('removeAttachment'), icon: h(IconTrashOutlineRegular, { size: 13 }), danger: true })
@@ -5448,6 +5686,42 @@ window.__ModuleLoader__.load({
                 isRunning ? h('span', { className: 'mmp-rt-pill' },
                   h(StateDot, { state: rtDot, size: rtDot === 'running' ? 9 : 6 }),
                   h('span', { className: 'mmp-hide-sm' }, rt?.state === 'running' ? t('rtRunning') : t('rtAttention'))) : null,
+                linkedTasks.length > 0 ? h('span', { className: 'mmp-task-group' },
+                  wrapTip(
+                    tf(t, 'linkedTaskTip', { id: linkedTasks[0].ident, title: linkedTasks[0].title }),
+                    h('button', {
+                      type: 'button',
+                      className: 'mmp-task-chip',
+                      'aria-label': tf(t, 'linkedTaskTip', { id: linkedTasks[0].ident, title: linkedTasks[0].title }),
+                      onClick: () => openLinkedTask(linkedTasks[0].id),
+                    },
+                    h('span', { className: 'mmp-task-dot', style: { background: linkedTasks[0].stageColor }, 'aria-hidden': true }),
+                    h('span', { className: 'mmp-task-id' }, linkedTasks[0].ident)),
+                    'bottom',
+                  ),
+                  linkedTasks.length > 1 ? h(Menu, {
+                    open: taskMenuOpen,
+                    onClose: () => setTaskMenuOpen(false),
+                    portal: true,
+                    align: 'start',
+                    side: 'bottom',
+                    anchor: h('button', {
+                      type: 'button',
+                      className: 'mmp-task-more',
+                      'aria-label': tf(t, 'linkedTasksMore', { n: linkedTasks.length }),
+                      'aria-expanded': taskMenuOpen,
+                      onClick: () => setTaskMenuOpen(v => !v),
+                    }, `+${linkedTasks.length - 1}`),
+                    items: linkedTasks.map(tk => ({
+                      id: tk.id,
+                      label: `${tk.ident} · ${tk.title}`,
+                      detail: tk.stageName || undefined,
+                    })),
+                    onSelect: id => {
+                      setTaskMenuOpen(false)
+                      openLinkedTask(id)
+                    },
+                  }) : null) : null,
                 revision?.capturedAt ? h('span', { className: 'mmp-caption mmp-hide-sm' }, formatRelTime(revision.capturedAt, t)) : null),
 
               h('div', { className: 'mmp-doc-acts' },
@@ -5594,10 +5868,10 @@ window.__ModuleLoader__.load({
                   !isFrozen && pickedCount > 0 ? h(Tag, { tone: 'neutral', className: 'mmp-picked-tag' }, tf(t, 'pickedCountTag', { n: pickedCount })) : null,
                   !isFrozen ? h('span', { className: 'mmp-caption mmp-hide-sm mmp-ellip' }, t('convComposerHint')) : null),
                 h('div', { className: 'mmp-row' },
-                  hasSideChatTab() ? wrapTip(t('sendSideChat'), h(Button, {
+                  hasSideChatTab() && memorial.sessionId ? wrapTip(t('sendSideChat'), h(Button, {
                     size: 'sm', variant: 'ghost', 'aria-label': t('sendSideChat'),
                     icon: h(IconNewChatOutlineRegular, { size: 14 }),
-                    onClick: () => ctx.sidebarRight?.openTab?.('side-chat'),
+                    onClick: () => openSideChat(memorial),
                   }), 'bottom') : null,
                   h(Button, {
                     size: 'sm', variant: isFrozen ? 'primary' : 'outline', disabled: sending || !memorial.sessionId || !canAsk,
@@ -5747,7 +6021,12 @@ window.__ModuleLoader__.load({
                 className: `mmp-toc-tick is-l${item.level}${activeHeadingIdx === item.index ? ' is-active' : ''}`,
               }))), 'right') : null) : null),
 
-          isBoard ? h(BoardHost, { memorial, onToast: showToast, t }) : (isDiffOpen ? h(DiffHost, {
+          isBoard ? h(BoardHost, {
+            memorial,
+            onToast: showToast,
+            onOpenCanvas: node => openAttachmentInSidebar(memorial, { kind: 'canvas', path: node?.path, label: node?.title || node?.path }, { onPreviewCanvas: setCanvasPreview }),
+            t,
+          }) : (isDiffOpen ? h(DiffHost, {
             memorial,
             fromVersion: activeDiff.fromVersion,
             toVersion: activeDiff.toVersion,
@@ -5857,7 +6136,7 @@ window.__ModuleLoader__.load({
                           : h('button', {
                             type: 'button',
                             className: 'mmp-asset-doc',
-                            onClick: () => openAttachmentInSidebar(memorial, att),
+                            onClick: () => openAttachmentInSidebar(memorial, att, { onPreviewCanvas: setCanvasPreview }),
                           },
                           h(IconTool, { kind: visualKind === 'image' ? 'image' : 'sidebar', size: 15 }),
                           h('span', null, visualKind === 'canvas' ? t('assetKindCanvas') : (visualKind === 'pdf' ? t('assetKindPdf') : t('assetKindVideo')))),
@@ -5874,7 +6153,7 @@ window.__ModuleLoader__.load({
                             type: 'button',
                             className: 'mmp-asset-btn',
                             'aria-label': t('assetOpenSidebar'),
-                            onClick: () => openAttachmentInSidebar(memorial, att),
+                            onClick: () => openAttachmentInSidebar(memorial, att, { preferSidebar: true }),
                           }, h(IconRightUpOutlineRegular, { size: 13 })), 'top') : null,
                           wrapTip(t('assetRemove'), h('button', {
                             type: 'button',
@@ -6200,10 +6479,10 @@ window.__ModuleLoader__.load({
                   onKeyDown: onReplyKeyDown,
                 })),
               h('div', { className: 'mmp-row' },
-                hasSideChatTab() ? wrapTip(t('sendSideChat'), h(Button, {
+                hasSideChatTab() && memorial.sessionId ? wrapTip(t('sendSideChat'), h(Button, {
                   size: 'sm', variant: 'ghost', 'aria-label': t('sendSideChat'),
                   icon: h(IconNewChatOutlineRegular, { size: 14 }),
-                  onClick: () => ctx.sidebarRight?.openTab?.('side-chat'),
+                  onClick: () => openSideChat(memorial),
                 })) : null,
                 h(Button, {
                   size: 'sm', variant: isFrozen ? 'primary' : 'outline', disabled: sending || !memorial.sessionId || !canAsk,
@@ -6219,6 +6498,15 @@ window.__ModuleLoader__.load({
 
           toast?.action ? h('div', { className: 'mmp-toast-jump' },
             h(Button, { size: 'sm', variant: 'outline', icon: h(IconRightUpOutlineRegular, { size: 12 }), onClick: () => { toast.action.onClick(); setToast(null) } }, toast.action.label)) : null,
+
+          canvasPreview ? h(CanvasPreviewModal, {
+            target: canvasPreview,
+            onOpenSidebar: memorial.sessionId && hasCanvasTab()
+              ? path => openAttachmentInSidebar(memorial, { kind: 'canvas', path }, { preferSidebar: true })
+              : null,
+            onClose: () => setCanvasPreview(null),
+            t,
+          }) : null,
 
           lightbox ? (ImageLightbox
             ? h(ImageLightbox, {
@@ -7900,7 +8188,14 @@ window.__ModuleLoader__.load({
   .mmp-align-btn:not(.is-active):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
   .mmp-pin-badge:hover{transform:scale(1.12)}
   .mmp-width-rail:hover::after,.mmp-side-resizer:hover::after{background:var(--dsw-alias-border-l2)}
+  .mmp-task-chip:hover,.mmp-task-more:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary)}
 }
+.mmp-task-group{display:inline-flex;align-items:center;gap:3px;min-width:0}
+.mmp-task-chip,.mmp-task-more{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 7px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;line-height:1;white-space:nowrap;cursor:pointer;min-width:0;overflow:hidden}
+.mmp-task-more{padding:0 6px;color:var(--dsw-alias-label-tertiary)}
+.mmp-task-dot{width:6px;height:6px;border-radius:50%;flex:none}
+.mmp-task-id{font-weight:500;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
+.mmp-task-chip:focus-visible,.mmp-task-more:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @container mmp-settings (max-width:460px){
   .mmp-set-head{align-items:flex-start;gap:8px}
   .mmp-set-grid{grid-template-columns:minmax(0,1fr)}

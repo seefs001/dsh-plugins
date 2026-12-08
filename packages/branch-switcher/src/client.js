@@ -177,6 +177,13 @@ window.__ModuleLoader__.load({
                 const refreshed = await ctx.remote.forgePanel.refresh(props.sessionId)
                 if (!refreshed.ok) throw new Error(refreshed.error.message)
               } catch (failure) { throw new Error(`${t('refreshFailed')} ${failure.message}`, { cause: failure }) }
+              if (typeof BroadcastChannel === 'function' && props.sessionId) {
+                try {
+                  const ch = new BroadcastChannel('dsh-github-panel')
+                  BroadcastChannel.prototype.postMessage.call(ch, { type: 'refresh', sessionId: props.sessionId })
+                  ch.close()
+                } catch {}
+              }
               if (mounted.current) { setMessage(tf('changed', result.current)); setConfirmTarget(null); close() }
             } catch (failure) {
               if (mounted.current) {

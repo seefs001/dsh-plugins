@@ -336,6 +336,13 @@ window.__ModuleLoader__.load({
               const notice = template.replace('{commit}', data.commit || '').replace('{message}', data.message || '')
               ctx.get('contextMenus')?.notify?.(notice, true)
               refreshPanel(sessionId)
+              if (typeof BroadcastChannel === 'function' && sessionId) {
+                try {
+                  const ch = new BroadcastChannel('dsh-github-panel')
+                  BroadcastChannel.prototype.postMessage.call(ch, { type: 'refresh', sessionId })
+                  ch.close()
+                } catch {}
+              }
             } catch (error) {
               ctx.get('contextMenus')?.notify?.(`${t('commitFailed')} ${error?.message ?? error}`, false)
             } finally {

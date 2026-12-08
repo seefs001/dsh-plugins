@@ -447,6 +447,7 @@ window.__ModuleLoader__.load({
       linkTabCanvas: 'Canvases',
       linkTabFile: 'Workspace Files',
       linkTabImage: 'Images',
+      linkTabGithub: 'GitHub PR / Issue',
       linkSearchPlaceholder: 'Filter by title or path…',
       linkLoading: 'Loading resources…',
       linkMemorialUnavailable: 'Memorial plugin is not installed or unavailable.',
@@ -457,7 +458,12 @@ window.__ModuleLoader__.load({
       linkManualCanvasPh: 'Canvas path (e.g. .dsh/canvases/demo.canvas.tsx)…',
       linkManualFilePh: 'Relative or absolute file path…',
       linkManualImagePh: 'Image path (e.g. docs/screenshot.png)…',
+      linkManualGithubPh: 'GitHub PR/Issue URL or owner/repo#123…',
+      linkGithubTitlePh: 'Optional custom title…',
+      linkGithubHint: 'Paste a GitHub PR or Issue URL (or owner/repo#123) to link it to this task.',
+      linkGithubInvalid: 'Enter a valid http(s) GitHub URL or owner/repo#123.',
       linkAddManual: 'Link path',
+      linkAddGithub: 'Link GitHub',
       linkAdded: 'Resource linked',
       linkRemoved: 'Resource unlinked',
       linkAlreadyLinked: 'Linked',
@@ -467,6 +473,11 @@ window.__ModuleLoader__.load({
       linkTypeFile: 'File',
       linkTypeImage: 'Image',
       linkTypeUrl: 'Link',
+      linkTypeGithub: 'GitHub',
+      linkTypeGithubPr: 'PR',
+      linkTypeGithubIssue: 'Issue',
+      startRoleLabel: 'Role (optional)',
+      startRoleNone: 'No role (default)',
       linkCountTip: '{n} linked resources',
       linkCountOneTip: '1 linked resource',
       linkCopyPath: 'Copy path / ID',
@@ -1219,6 +1230,7 @@ window.__ModuleLoader__.load({
       linkTabCanvas: '交互画布',
       linkTabFile: '工作区文件',
       linkTabImage: '工作区图片',
+      linkTabGithub: 'GitHub PR / Issue',
       linkSearchPlaceholder: '按标题或路径筛选…',
       linkLoading: '正在加载资源…',
       linkMemorialUnavailable: '未安装或未启用奏折插件（dsh-memorial）。',
@@ -1229,7 +1241,12 @@ window.__ModuleLoader__.load({
       linkManualCanvasPh: '输入画布路径（如 .dsh/canvases/demo.canvas.tsx）…',
       linkManualFilePh: '输入工作区相对路径或绝对路径…',
       linkManualImagePh: '输入图片路径（如 docs/screenshot.png）…',
+      linkManualGithubPh: '输入 GitHub PR/Issue 链接或 owner/repo#123…',
+      linkGithubTitlePh: '可选自定义标题…',
+      linkGithubHint: '粘贴 GitHub PR 或 Issue 链接（或 owner/repo#123）即可关联到当前任务。',
+      linkGithubInvalid: '请输入有效的 http(s) GitHub 链接或 owner/repo#123。',
       linkAddManual: '关联路径',
+      linkAddGithub: '关联 GitHub',
       linkAdded: '已关联资源',
       linkRemoved: '已取消关联',
       linkAlreadyLinked: '已关联',
@@ -1239,6 +1256,11 @@ window.__ModuleLoader__.load({
       linkTypeFile: '文件',
       linkTypeImage: '图片',
       linkTypeUrl: '链接',
+      linkTypeGithub: 'GitHub',
+      linkTypeGithubPr: 'PR',
+      linkTypeGithubIssue: 'Issue',
+      startRoleLabel: '角色（可选）',
+      startRoleNone: '不指定角色（默认）',
       linkCountTip: '已关联 {n} 项文档/画布',
       linkCountOneTip: '已关联 1 项文档/画布',
       linkCopyPath: '复制路径 / ID',
@@ -2278,6 +2300,18 @@ window.__ModuleLoader__.load({
           h('circle', { cx: 5.6, cy: 6.2, r: 1.1 }),
           h('path', { d: 'M2.5 11.4l3.1-3 2.4 2.2 2.2-2.2 3.3 3' }))
       }
+      if (kind === 'github') {
+        if (subtype === 'pr') {
+          return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
+            h('circle', { cx: 4.5, cy: 4, r: 1.5 }),
+            h('circle', { cx: 4.5, cy: 12, r: 1.5 }),
+            h('circle', { cx: 11.5, cy: 12, r: 1.5 }),
+            h('path', { d: 'M4.5 5.5v5M11.5 10.5V6.5a2 2 0 0 0-2-2H8m1-1.5L7.5 4.5 9 6' }))
+        }
+        return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
+          h('circle', { cx: 8, cy: 8, r: 5.5 }),
+          h('circle', { cx: 8, cy: 8, r: 1.2, fill: 'currentColor', stroke: 'none' }))
+      }
       if (kind === 'url') {
         return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
           h('path', { d: 'M6.8 9.2l2.4-2.4M5.3 7.3L3.9 8.7a2.4 2.4 0 1 0 3.4 3.4l1.4-1.4M10.7 8.7l1.4-1.4a2.4 2.4 0 1 0-3.4-3.4L7.3 5.3' }))
@@ -2332,7 +2366,8 @@ window.__ModuleLoader__.load({
         const mountedSid = sr.mounted?.getSnapshot?.() || ''
         const sid = opts.sessionId || mountedSid || ctx.get?.('sessions')?.activeSessionId?.getSnapshot?.() || listRecentSessions()[0]?.id || ''
         if (!sid) return false
-        const addr = `dsh-resource://file/session/${encodeURIComponent(sid)}/${norm.split('/').map(encodeURIComponent).join('/')}`
+        const encSeg = seg => encodeURIComponent(seg).replace(/%3A/gi, ':')
+        const addr = `dsh-resource://file/session/${encSeg(sid)}/${norm.split('/').map(encSeg).join('/')}`
         const openOpts = {}
         if (opts.destination === 'sidebar' || opts.destination === 'float') openOpts.destination = opts.destination
         if (Number.isInteger(opts.line)) {
@@ -2432,7 +2467,7 @@ window.__ModuleLoader__.load({
           '{{links}}',
           '{{/links}}',
           '',
-          '阶段推进、子任务完成或遇到阻塞时，请通过 board_write 同步更新看板状态。',
+          '阶段推进、子任务完成或遇到阻塞时，请更新 `~/.dsh/fs/board/tasks/{{id}}.md` 同步看板状态。',
         ].join('\n'),
         en: [
           'Work on board task [{{id}}] {{title}}.',
@@ -2450,7 +2485,7 @@ window.__ModuleLoader__.load({
           '{{links}}',
           '{{/links}}',
           '',
-          'Keep progress updated via board_write when milestones complete or blockers appear.',
+          'Keep progress updated in `~/.dsh/fs/board/tasks/{{id}}.md` when milestones complete or blockers appear.',
         ].join('\n'),
       }
 
@@ -2588,6 +2623,27 @@ window.__ModuleLoader__.load({
       }
 
       const getFetch = () => (typeof fetch === 'function' ? fetch : (ctx.get?.('fetch') ?? globalThis.fetch))
+
+      async function fetchRolesList() {
+        const fn = getFetch()
+        if (typeof fn !== 'function') return { available: false, items: [] }
+        try {
+          const res = await fn('/roles/state', { cache: 'no-store' })
+          if (!res.ok) return { available: false, items: [] }
+          const json = await res.json().catch(() => null)
+          if (!json || !Array.isArray(json.roles)) return { available: false, items: [] }
+          const items = json.roles
+            .filter(r => r && typeof r.id === 'string' && r.id && typeof r.name === 'string' && r.name)
+            .map(r => ({
+              id: r.id,
+              name: r.name.trim(),
+              description: typeof r.description === 'string' ? r.description.trim() : '',
+            }))
+          return { available: true, items }
+        } catch {
+          return { available: false, items: [] }
+        }
+      }
 
       async function fetchMemorialList() {
         const fn = getFetch()
@@ -3575,11 +3631,37 @@ window.__ModuleLoader__.load({
             })) : null)
       })
 
+      function StartRoleField({ value, onChange, disabled = false, idPrefix = 'tbp-sc' }) {
+        const [roles, setRoles] = React.useState([])
+        React.useEffect(() => {
+          let alive = true
+          void fetchRolesList().then(res => {
+            if (alive && res.available) setRoles(res.items)
+          })
+          return () => { alive = false }
+        }, [])
+        if (roles.length === 0) return null
+        const options = [
+          { value: '', label: t('startRoleNone') },
+          ...roles.map(r => ({ value: r.id, label: r.description ? `${r.name} · ${r.description.slice(0, 40)}` : r.name })),
+        ]
+        return h('div', { className: 'tbp-field' },
+          h('label', { htmlFor: `${idPrefix}-role` }, t('startRoleLabel')),
+          h(SelectField, {
+            id: `${idPrefix}-role`,
+            disabled,
+            options,
+            value: value || '',
+            onChange: next => onChange?.(next || ''),
+          }))
+      }
+
       function StartChatModal({ task, state, capabilities, stayOnBoard = false, onClose, onStarted, showToast }) {
         const proj = state.projects.find(p => p.id === task.projectId)
         const identifier = `${proj?.key ?? 'TASK'}-${task.number}`
         const [mode, setMode] = React.useState('brief')
         const [modelSelection, setModelSelection] = React.useState(null)
+        const [roleId, setRoleId] = React.useState('')
         const [prompt, setPrompt] = React.useState(() => buildDefaultBrief(state, task))
         const [skills, setSkills] = React.useState([])
         const [editingTpl, setEditingTpl] = React.useState(false)
@@ -3634,6 +3716,7 @@ window.__ModuleLoader__.load({
               mode,
               lang: activeLang(),
               ...(modelSelection ? { modelSelection } : {}),
+              ...(roleId ? { roleId } : {}),
               ...(mode === 'brief' && prompt.trim() ? { prompt: prompt.trim() } : {}),
               useWorktree: Boolean(capabilities?.worktrees && useWorktree),
               ...(useWorktree && branchName.trim() ? { branchName: branchName.trim() } : {}),
@@ -3676,6 +3759,7 @@ window.__ModuleLoader__.load({
             onChange: setMode,
           }) : null,
           h(StartModelField, { selection: modelSelection, onChange: setModelSelection, disabled: busy }),
+          h(StartRoleField, { value: roleId, onChange: setRoleId, disabled: busy, idPrefix: 'tbp-sc' }),
           mode === 'brief' ? h('div', { className: 'tbp-field' },
             h('div', { className: 'tbp-field-head' },
               h('label', { htmlFor: 'tbp-sc-prompt' }, t('startBriefLabel')),
@@ -6514,6 +6598,7 @@ window.__ModuleLoader__.load({
         const [tab, setTab] = React.useState(normalizedInitTab)
         const [query, setQuery] = React.useState('')
         const [manualPath, setManualPath] = React.useState('')
+        const [manualTitle, setManualTitle] = React.useState('')
         const [memState, setMemState] = React.useState({ loading: true, available: true, items: [] })
         const [wsState, setWsState] = React.useState({ loading: true, error: '', cwd: project?.cwd || '', canvases: [], files: [], images: [] })
         const [linkingKey, setLinkingKey] = React.useState('')
@@ -6582,6 +6667,28 @@ window.__ModuleLoader__.load({
           e?.preventDefault?.()
           const raw = manualPath.trim()
           if (!raw || linkingKey) return
+          if (tab === 'github') {
+            const shortMatch = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/.exec(raw)
+            const ref = shortMatch ? `https://github.com/${shortMatch[1]}/issues/${shortMatch[2]}` : raw
+            if (!/^https?:\/\/\S/i.test(ref)) {
+              showToast(t('linkGithubInvalid'), 'error')
+              return
+            }
+            const subtype = /\/pull\/\d+/i.test(ref) ? 'pr' : (/\/issues\/\d+/i.test(ref) ? 'issue' : undefined)
+            const cleanTitle = manualTitle.trim()
+            const ok = await onLink?.({
+              kind: 'github',
+              ref,
+              ...(subtype ? { subtype } : {}),
+              ...(cleanTitle ? { title: cleanTitle } : {}),
+            })
+            if (ok) {
+              setManualPath('')
+              setManualTitle('')
+              showToast(t('linkAdded'))
+            }
+            return
+          }
           const resolvedCwd = wsState.cwd || project?.cwd || undefined
           if (isPickMode) {
             const kind = tab === 'canvas' ? 'canvas' : (tab === 'image' ? 'image' : 'file')
@@ -6636,6 +6743,7 @@ window.__ModuleLoader__.load({
           { id: 'tbp-lk-cv', panelId: 'tbp-lk-panel', value: 'canvas', label: t('linkTabCanvas') },
           { id: 'tbp-lk-file', panelId: 'tbp-lk-panel', value: 'file', label: t('linkTabFile') },
           ...(allowImages ? [{ id: 'tbp-lk-img', panelId: 'tbp-lk-panel', value: 'image', label: t('linkTabImage') }] : []),
+          ...(!isPickMode ? [{ id: 'tbp-lk-gh', panelId: 'tbp-lk-panel', value: 'github', label: t('linkTabGithub') }] : []),
         ]
 
         return h(Modal, {
@@ -6654,9 +6762,9 @@ window.__ModuleLoader__.load({
             label: t(isPickMode ? 'pickResourceModalTitle' : 'linkResourceModalTitle'),
             value: tab,
             items: tabItems,
-            onChange: next => { setTab(next); setManualPath('') },
+            onChange: next => { setTab(next); setManualPath(''); setManualTitle('') },
           }) : null,
-          h('div', { className: 'tbp-picker-search' },
+          tab !== 'github' ? h('div', { className: 'tbp-picker-search' },
             h(Input, {
               className: 'tbp-input',
               value: query,
@@ -6664,7 +6772,7 @@ window.__ModuleLoader__.load({
               'aria-label': t('linkSearchPlaceholder'),
               icon: h(IconSearchOutlineRegular, { size: 13 }),
               onChange: e => setQuery(e.target.value),
-            })),
+            })) : null,
           h('div', { id: 'tbp-lk-panel', className: 'tbp-picker-list' },
             tab === 'memorial' ? (
               memState.loading
@@ -6739,8 +6847,30 @@ window.__ModuleLoader__.load({
                         rawUrl: img.rawUrl,
                       },
                     }))
-            ) : null),
-          tab !== 'memorial' ? h('form', { className: 'tbp-inline-add', onSubmit: submitManual },
+            ) : null,
+            tab === 'github' && !isPickMode ? h('div', { className: 'tbp-picker-empty' }, t('linkGithubHint')) : null),
+          tab === 'github' && !isPickMode ? h('form', { className: 'tbp-form', onSubmit: submitManual },
+            h(Input, {
+              className: 'tbp-input',
+              value: manualPath,
+              disabled: Boolean(linkingKey),
+              placeholder: t('linkManualGithubPh'),
+              'aria-label': t('linkManualGithubPh'),
+              onChange: e => setManualPath(e.target.value),
+              onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void submitManual() } },
+            }),
+            h('div', { className: 'tbp-inline-add' },
+              h(Input, {
+                className: 'tbp-input',
+                value: manualTitle,
+                disabled: Boolean(linkingKey),
+                placeholder: t('linkGithubTitlePh'),
+                'aria-label': t('linkGithubTitlePh'),
+                onChange: e => setManualTitle(e.target.value),
+                onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void submitManual() } },
+              }),
+              h(Button, { size: 'sm', variant: 'primary', disabled: Boolean(linkingKey) || !manualPath.trim(), onClick: () => void submitManual() }, t('linkAddGithub')))) : null,
+          tab !== 'memorial' && tab !== 'github' ? h('form', { className: 'tbp-inline-add', onSubmit: submitManual },
             h(Input, {
               className: 'tbp-input',
               value: manualPath,
@@ -7977,27 +8107,52 @@ window.__ModuleLoader__.load({
         }
 
         const handleCopyLinkRef = async link => {
-          const val = link.kind === 'memorial' ? link.ref : resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '')
+          const val = (link.kind === 'memorial' || link.kind === 'github') ? link.ref : resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '')
           if (await copyToClipboard(val || link.ref)) showToast(t('linkCopiedPath'))
           else showToast(t('opFailed'), 'error')
         }
 
         const openCanvasInSidebar = React.useCallback((ref, cwd) => {
-          const sidebarRight = ctx.get?.('sidebarRight')
-          const targetSid = activeSessionId || task.primarySessionId || task.sessionIds[0] || null
+          const sr = ctx.get?.('sidebarRight')
+          const mountedSid = sr?.mounted?.getSnapshot?.() || ''
+          const targetSid = activeSessionId || task.primarySessionId || task.sessionIds[0] || mountedSid || ''
           const absPath = resolveResourceAbsPath(ref, cwd || project?.cwd || '')
-          if (isCanvasPluginInstalled() && typeof sidebarRight?.openTab === 'function') {
-            if (targetSid) onOpenSession?.(targetSid)
-            sidebarRight.openTab('dsh-canvas', { params: { path: absPath } })
+          if (!isCanvasPluginInstalled() || !sr || !targetSid || typeof sr.openTab !== 'function') return false
+          const callOpts = { params: { path: absPath } }
+          if (mountedSid === targetSid) {
+            try { sr.openTab('dsh-canvas', callOpts); return true } catch {}
+          }
+          onOpenSession?.(targetSid)
+          const tryOpen = () => {
+            try {
+              if (sr.mounted?.getSnapshot?.() === targetSid) { sr.openTab('dsh-canvas', callOpts); return true }
+              if (typeof sr.openTabIn === 'function') { sr.openTabIn(targetSid, 'dsh-canvas', callOpts); return true }
+            } catch {}
+            return false
+          }
+          if (tryOpen()) return true
+          if (typeof sr.mounted?.subscribe === 'function') {
+            let done = false
+            let timer = null
+            const unsub = sr.mounted.subscribe(() => {
+              if (done || sr.mounted.getSnapshot?.() !== targetSid) return
+              done = true
+              if (timer) clearTimeout(timer)
+              unsub()
+              if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { tryOpen() })
+              else tryOpen()
+            })
+            timer = setTimeout(() => { if (!done) { done = true; unsub(); tryOpen() } }, 1500)
             return true
           }
-          return false
+          setTimeout(() => { tryOpen() }, 80)
+          return true
         }, [activeSessionId, task.primarySessionId, task.sessionIds, project?.cwd, onOpenSession])
 
         const openRichResource = React.useCallback(item => {
           if (!item || !item.ref) return
           const baseCwd = item.cwd || project?.cwd || ''
-          if (item.kind === 'url') {
+          if (item.kind === 'url' || item.kind === 'github') {
             if (isHttpUrl(item.ref)) {
               if (typeof window !== 'undefined' && typeof window.open === 'function') {
                 window.open(item.ref, '_blank', 'noopener,noreferrer')
@@ -8015,11 +8170,6 @@ window.__ModuleLoader__.load({
           if (item.kind === 'memorial') {
             if (isMemorialPluginInstalled() && typeof navigatePanel === 'function') {
               navigatePanel('memorial', { memorialId: item.ref })
-              return
-            }
-            const layoutSvc = ctx.get?.('layout')
-            if (isMemorialPluginInstalled() && typeof layoutSvc?.selectPanel === 'function') {
-              layoutSvc.selectPanel('memorial')
               return
             }
             void copyToClipboard(item.ref).then(() => showToast(t('linkMemorialMissing')))
@@ -9025,8 +9175,12 @@ window.__ModuleLoader__.load({
               taskLinks.map(link => {
                 const typeLabel = link.kind === 'memorial'
                   ? t(link.subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')
-                  : t(link.kind === 'canvas' ? 'linkTypeCanvas' : 'linkTypeFile')
-                const typeTone = link.kind === 'canvas' ? 'info' : (link.kind === 'memorial' && link.subtype === 'board' ? 'warning' : 'neutral')
+                  : link.kind === 'github'
+                    ? t(link.subtype === 'pr' ? 'linkTypeGithubPr' : (link.subtype === 'issue' ? 'linkTypeGithubIssue' : 'linkTypeGithub'))
+                    : t(link.kind === 'canvas' ? 'linkTypeCanvas' : 'linkTypeFile')
+                const typeTone = link.kind === 'canvas'
+                  ? 'info'
+                  : (link.kind === 'github' ? 'info' : (link.kind === 'memorial' && link.subtype === 'board' ? 'warning' : 'neutral'))
                 return h('div', { key: link.id, className: 'tbp-link-row' },
                   h('button', {
                     type: 'button',
@@ -9052,7 +9206,7 @@ window.__ModuleLoader__.load({
                           else showToast(t('previewNativeUnavailable'), 'error')
                         },
                       }, h(IconEyeOutlineRegular || IconFolderOpenOutlineRegular || IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
-                    link.kind !== 'memorial' ? wrapTip(t('linkPreview'), h('button', {
+                    link.kind !== 'memorial' && link.kind !== 'github' ? wrapTip(t('linkPreview'), h('button', {
                       type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkPreview'),
                       onClick: () => {
                         const target = { path: link.ref, cwd: link.cwd || project?.cwd || '', title: link.title }
@@ -11064,6 +11218,7 @@ window.__ModuleLoader__.load({
             ? { ...routine.modelSelection }
             : null
         ))
+        const [roleId, setRoleId] = React.useState('')
         const [useWorktree, setUseWorktree] = React.useState(Boolean(routine.useWorktree))
         const [branchName, setBranchName] = React.useState('')
         const [skills, setSkills] = React.useState([])
@@ -11163,6 +11318,7 @@ window.__ModuleLoader__.load({
               mode: 'brief',
               lang: activeLang(),
               ...(modelSelection ? { modelSelection } : {}),
+              ...(roleId ? { roleId } : {}),
               useWorktree: Boolean(capabilities?.worktrees && useWorktree),
               ...(useWorktree && branchName.trim() ? { branchName: branchName.trim() } : {}),
               ...(canEmbedChat ? { stayOnBoard: true } : {}),
@@ -11321,6 +11477,12 @@ window.__ModuleLoader__.load({
             h(StartModelField, {
               selection: modelSelection,
               onChange: setModelSelection,
+              disabled: busy,
+              idPrefix: 'tbp-rr',
+            }),
+            h(StartRoleField, {
+              value: roleId,
+              onChange: setRoleId,
               disabled: busy,
               idPrefix: 'tbp-rr',
             }),

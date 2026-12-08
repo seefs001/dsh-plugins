@@ -43,7 +43,18 @@ export const READ_ONLY_TOOLS = new Map([
   ['find', ['path']],
   ['ls', ['path']],
   ['cordis_inspect', []],
+  ['cordis_inspect_list', []],
   ['cordis_inspect_query', []],
+  ['cordis_inspect_self', []],
+  ['github_fetch', []],
+  ['canvas_check', []],
+  ['session_search', []],
+  ['session_trace', []],
+  ['session_event_read', []],
+  ['session_event_search', []],
+  ['session_event_trace', []],
+  ['plugin_market', []],
+  ['tool_search', []],
 ])
 const RULE_VERDICT = '{"risk":"low","decision":"allow"}'
 
@@ -197,24 +208,35 @@ function dshFsReadRoots(cwd) {
   return roots
 }
 
+function expandTilde(target) {
+  if (typeof target !== 'string') return ''
+  if (target === '~') return homedir()
+  if (target.startsWith('~/') || target.startsWith('~\\')) return join(homedir(), target.slice(2))
+  return target
+}
+
 function within(root, target) {
-  if (target.startsWith('~')) return false
-  const rel = relative(root, resolvePath(root, target))
+  const expanded = expandTilde(target)
+  if (!expanded || expanded.startsWith('~')) return false
+  const rel = relative(root, resolvePath(root, expanded))
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
-function withinAllowedReadRoot(cwd, target) {
-  if (within(cwd, target)) return true
-  if (!isAbsolute(target)) return false
-  return dshFsReadRoots(cwd).some(extra => within(extra, target))
+function withinAllowedReadRoot(cwd, target, extraRoots = []) {
+  const expanded = expandTilde(target)
+  if (!expanded || expanded.startsWith('~')) return false
+  if (within(cwd, expanded)) return true
+  if (!isAbsolute(expanded)) return false
+  if (dshFsReadRoots(cwd).some(extra => within(extra, expanded))) return true
+  return Array.isArray(extraRoots) && extraRoots.some(extra => typeof extra === 'string' && isAbsolute(extra) && within(extra, expanded))
 }
 
-export function ruleAllows(messages) {
+export function ruleAllows(messages, extraRoots = []) {
   const call = pendingOf(messages)
   const keys = call === undefined ? undefined : READ_ONLY_TOOLS.get(call.name)
   const root = cwdOf(messages)
   if (keys === undefined || root === '' || call.args === null || typeof call.args !== 'object' || Array.isArray(call.args)) return false
-  return keys.every(key => call.args[key] === undefined || (typeof call.args[key] === 'string' && withinAllowedReadRoot(root, call.args[key])))
+  return keys.every(key => call.args[key] === undefined || (typeof call.args[key] === 'string' && withinAllowedReadRoot(root, call.args[key], extraRoots)))
 }
 
 export async function* ruleAllowStream() {
@@ -496,7 +518,18 @@ export function apply(ctx, config) {
   ctx.on('llm/stream', (options, next) => {
     if (options?.purpose !== PURPOSE || rerouted.has(options)) return next()
     if (typeof options.system === 'string' && options.system !== '') observedDefaultPrompt = options.system
-    const rule = ruleMode !== 'off' && ruleAllows(options.messages) ? (ruleMode === 'enforce' ? 'applied' : 'shadow') : undefined
+    const sessionId = typeof options.sessionId === 'string' ? options.sessionId : ''
+    let extraRoots = []
+    if (sessionId) {
+      const lookup = globalThis[Symbol.for('dsh-plugins.workspace-projects.v1')]
+      if (typeof lookup === 'function') {
+        try {
+          const dirs = lookup(sessionId)
+          if (Array.isArray(dirs)) extraRoots = dirs
+        } catch {}
+      }
+    }
+    const rule = ruleMode !== 'off' && ruleAllows(options.messages, extraRoots) ? (ruleMode === 'enforce' ? 'applied' : 'shadow') : undefined
     let useRoute = rule === 'applied' ? undefined : route
     if (useRoute !== undefined && !ctx.llm.listProviders().some(p => p.id === useRoute.provider)) {
       if (!warnedMissing) {
@@ -517,7 +550,6 @@ export function apply(ctx, config) {
       rerouted.add(sent)
       stream = ctx.llm.stream(sent)
     }
-    const sessionId = typeof options.sessionId === 'string' ? options.sessionId : ''
     if (sessionId === '') return stream
     const started = Date.now()
     const pending = pendingCallOf(options.messages)

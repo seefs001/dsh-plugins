@@ -497,6 +497,39 @@ function formatForwardedToolResult(definition, argsObj, value) {
   }
 }
 
+async function resolvePreExecuteDecision(ctx, exec, gate) {
+  if (!gate || gate.kind === 'allow') return { kind: 'allow' }
+  if (gate.kind === 'deny' || gate.kind === 'cancel') return gate
+  if (gate.kind !== 'ask') return { kind: 'allow' }
+  const approval = ctx?.get?.('approval')
+  if (typeof approval?.request !== 'function') {
+    return { kind: 'deny', reason: gate.reason ?? `Tool "${exec.name}" requires approval (no approval channel available).` }
+  }
+  if (!exec.agent) {
+    return { kind: 'deny', reason: `Tool "${exec.name}" requires approval, but the call has no agent to route it through.` }
+  }
+  const outcome = await approval.request({
+    agent: exec.agent,
+    toolName: exec.name,
+    callId: exec.callId,
+    ...(gate.reason !== undefined ? { reason: gate.reason } : {}),
+    ...(gate.displayReason !== undefined ? { displayReason: gate.displayReason } : {}),
+    signal: exec.signal,
+  })
+  if (outcome === 'allowed-once') return { kind: 'allow' }
+  if (outcome === 'rejected') return { kind: 'deny', reason: `The user rejected tool "${exec.name}".` }
+  if (outcome === 'cancelled') return { kind: 'cancel', reason: `Approval for tool "${exec.name}" was cancelled.` }
+  return { kind: 'deny', reason: `Tool "${exec.name}" requires approval, but no approval channel is available.` }
+}
+
+function emitForwardedToolResult(ctx, exec, result) {
+  if (typeof ctx?.emit !== 'function') return
+  try {
+    Object.freeze(exec)
+    ctx.emit('tools/result', exec, result)
+  } catch {}
+}
+
 export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, caller, signal) {
   if (!SERVER_NAME_RE.test(serverName) || typeof toolName !== 'string' || !toolName) {
     throw new RpcError(`Invalid MCP tool target "${serverName}/${String(toolName)}".`, JSONRPC_INVALID_PARAMS_CODE)
@@ -515,35 +548,58 @@ export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, 
   }
   const argsObj = isPlainObject(toolArgs) ? toolArgs : {}
   const callId = `acp_mcp_${randomBytes(8).toString('hex')}`
+  const execSignal = signal ?? new AbortController().signal
   const exec = {
     callId,
     rootCallId: callId,
     name: definition.name,
     arguments: argsObj,
     ...(caller ? { agent: caller } : {}),
-    signal,
+    signal: execSignal,
     token: Symbol('acp-mcp-bridge'),
     deferContext() {},
+  }
+  if (typeof ctx?.waterfall === 'function') {
+    try {
+      const gate = await ctx.waterfall('tools/pre-execute', exec, () => Promise.resolve({ kind: 'allow' }))
+      const decision = await resolvePreExecuteDecision(ctx, exec, gate)
+      if (decision.kind === 'cancel' || decision.kind === 'deny') {
+        const reason = decision.reason ?? (decision.kind === 'cancel' ? 'Tool call cancelled.' : 'Tool call denied by DSH policy.')
+        const content = [{ type: 'text', text: reason }]
+        emitForwardedToolResult(ctx, exec, { content, isError: true, error: { message: reason } })
+        return { isError: true, content }
+      }
+    } catch (error) {
+      const reason = error?.message ?? String(error)
+      const content = [{ type: 'text', text: reason }]
+      emitForwardedToolResult(ctx, exec, { content, isError: true, error: { message: reason } })
+      return { isError: true, content }
+    }
   }
   const tools = ctx?.get?.('tools')
   if (typeof tools?.checkGuards === 'function') {
     const denial = tools.checkGuards(exec)
     if (denial !== undefined) {
       const reason = typeof denial === 'string' ? denial : (denial?.reason ?? 'Tool call denied by DSH policy')
-      return {
-        isError: true,
-        content: [{ type: 'text', text: reason }],
-      }
+      const content = [{ type: 'text', text: reason }]
+      emitForwardedToolResult(ctx, exec, { content, isError: true, error: { message: reason } })
+      return { isError: true, content }
     }
   }
   try {
     const value = await definition.execute(argsObj, exec)
-    return formatForwardedToolResult(definition, argsObj, value)
+    const formatted = formatForwardedToolResult(definition, argsObj, value)
+    emitForwardedToolResult(ctx, exec, {
+      content: formatted.content,
+      isError: formatted.isError === true,
+      ...(formatted.structuredContent !== undefined ? { value: formatted.structuredContent } : {}),
+    })
+    return formatted
   } catch (error) {
-    return {
-      isError: true,
-      content: [{ type: 'text', text: error?.message ?? String(error) }],
-    }
+    const reason = error?.message ?? String(error)
+    const content = [{ type: 'text', text: reason }]
+    emitForwardedToolResult(ctx, exec, { content, isError: true, error: { message: reason } })
+    return { isError: true, content }
   }
 }
 

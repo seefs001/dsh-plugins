@@ -55,7 +55,7 @@ export function createRuntimeTracker(ctx) {
   }
 
   const isRunning = (sid, live) => {
-    if (live?.status === 'running' || waitingSubagents.has(sid)) return true
+    if (live?.status === 'running' || hasPendingInbox(live) || waitingSubagents.has(sid)) return true
     const subagents = ctx.get?.('subagents')
     if (typeof subagents?.waitForTreeWork !== 'function' && hasActiveSubagents(ctx, live)) return true
     return false
@@ -100,8 +100,6 @@ export function createRuntimeTracker(ctx) {
 
   const addAttention = (sid, key, reason, detail) => {
     if (!sid) return
-    nextEpoch(sid)
-    waitingSubagents.delete(sid)
     let map = attention.get(sid)
     if (!map) {
       map = new Map()

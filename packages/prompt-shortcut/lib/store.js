@@ -1492,6 +1492,26 @@ export function createSnippetStore({ bus, logger, rootDir } = {}) {
         summary: 'Personal prompt shortcuts (_meta.yaml and <safeId>.md)',
         validateWrite: input => validateWrite(input),
         commitWrite: input => commitWrite(input),
+        restore: files => {
+          const task = tail.then(async () => {
+            if (closed || !Array.isArray(files) || files.length === 0) return
+            for (const file of files) {
+              if (!file || typeof file.targetPath !== 'string' || typeof file.content !== 'string') continue
+              const safePath = await assertRealpathWithin(canonicalRoot, file.targetPath)
+              await writeFileAtomic(safePath, file.content, { echoSuppressor })
+              const base = basename(safePath)
+              const stem = base.endsWith('.yaml') ? base.slice(0, -5) : (base.endsWith('.md') ? base.slice(0, -3) : base)
+              await clearErrorSidecar(stem)
+            }
+            const disk = await loadFromDisk()
+            state = disk.state
+            storeRev += 1
+            await persistDomain(state)
+            bus?.emitChange?.({ mount: 'snippets', rev: storeRev, path: canonicalRoot })
+          })
+          tail = task.catch(() => {})
+          return task
+        },
       })
     }
 

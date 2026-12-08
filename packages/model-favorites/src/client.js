@@ -245,6 +245,111 @@ window.__ModuleLoader__.load({
       return [...pinned, ...rows]
     }
 
+    function getDshFsEventsBus(getFetch) {
+      const host = typeof window !== 'undefined' ? window : null
+      if (!host) return null
+      const key = Symbol.for('dsh-plugins.dsh-fs.client-events.v1')
+      const cur = host[key]
+      if (cur && cur.version === 1 && typeof cur.subscribe === 'function') {
+        if (typeof getFetch === 'function' && typeof cur.setFetch === 'function') cur.setFetch(getFetch)
+        return cur
+      }
+      const subs = new Map()
+      let fp = typeof getFetch === 'function' ? getFetch : null
+      let ac = null
+      let tm = null
+      let wait = 1000
+      let bound = false
+      const any = () => { for (const s of subs.values()) if (s.size) return true; return false }
+      const vis = () => typeof document === 'undefined' || document.visibilityState === 'visible'
+      const stop = () => {
+        if (tm) { clearTimeout(tm); tm = null }
+        if (ac) { try { ac.abort() } catch {} ac = null }
+      }
+      const emit = ev => {
+        if (!ev || typeof ev.mount !== 'string') return
+        for (const k of [ev.mount, '*']) {
+          const s = subs.get(k)
+          if (s) for (const fn of s) { try { fn(ev) } catch {} }
+        }
+      }
+      const start = () => {
+        if (ac || !any() || !vis()) return
+        const fn = (typeof fp === 'function' ? fp() : null) ?? (typeof fetch === 'function' ? fetch : null)
+        if (typeof fn !== 'function' || typeof AbortController !== 'function' || typeof TextDecoder !== 'function') return
+        const c = new AbortController()
+        ac = c
+        void (async () => {
+          try {
+            const res = await fn('dsh-fs/events', { headers: { accept: 'text/event-stream' }, cache: 'no-store', signal: c.signal })
+            if (!res?.ok || !res.body?.getReader) throw new Error('stream')
+            wait = 1000
+            const r = res.body.getReader()
+            const dec = new TextDecoder()
+            let buf = ''
+            try {
+              for (;;) {
+                const { done, value } = await r.read()
+                if (done || c.signal.aborted) break
+                buf += dec.decode(value, { stream: true }).replaceAll('\r\n', '\n')
+                if (buf.length > 65536) buf = buf.slice(-32768)
+                for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
+                  const blk = buf.slice(0, i)
+                  buf = buf.slice(i + 2)
+                  const data = blk.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n')
+                  if (data) { try { emit(JSON.parse(data)) } catch {} }
+                }
+              }
+            } finally { try { r.releaseLock() } catch {} }
+          } catch {} finally {
+            if (ac === c) {
+              ac = null
+              if (!c.signal.aborted && any() && vis() && !tm) {
+                const d = wait
+                wait = Math.min(wait * 2, 15000)
+                tm = setTimeout(() => { tm = null; start() }, d)
+              }
+            }
+          }
+        })()
+      }
+      const onVis = () => { if (vis()) { wait = 1000; start() } else stop() }
+      const sync = () => {
+        if (any()) {
+          if (!bound && typeof document !== 'undefined') { document.addEventListener?.('visibilitychange', onVis); bound = true }
+          if (vis()) start()
+          else stop()
+        } else {
+          stop()
+          if (bound && typeof document !== 'undefined') { document.removeEventListener?.('visibilitychange', onVis); bound = false }
+        }
+      }
+      const hub = {
+        version: 1,
+        setFetch(fn) { if (!fp && typeof fn === 'function') fp = fn },
+        subscribe(mounts, fn) {
+          if (typeof fn !== 'function') return () => {}
+          const list = typeof mounts === 'string' ? (mounts ? [mounts] : []) : (Array.isArray(mounts) ? mounts.filter(m => typeof m === 'string' && m) : [])
+          if (!list.length) return () => {}
+          for (const m of list) {
+            let s = subs.get(m)
+            if (!s) { s = new Set(); subs.set(m, s) }
+            s.add(fn)
+          }
+          sync()
+          return () => {
+            for (const m of list) {
+              const s = subs.get(m)
+              if (s) { s.delete(fn); if (!s.size) subs.delete(m) }
+            }
+            sync()
+          }
+        },
+      }
+      host[key] = hub
+      return hub
+    }
+
     function createStore() {
       let state = {
         favorites: [],
@@ -391,7 +496,12 @@ window.__ModuleLoader__.load({
         if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
           document.addEventListener('visibilitychange', onWake)
         }
+        const unsubFs = getDshFsEventsBus()?.subscribe('prefs-model-favorites', () => {
+          if (typeof document !== 'undefined' && document.hidden) return
+          if (state.loaded) void load(true)
+        }) ?? null
         return () => {
+          unsubFs?.()
           try { channel?.removeEventListener('message', onMessage) } catch {}
           try { channel?.close() } catch {}
           channel = null

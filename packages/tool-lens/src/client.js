@@ -589,7 +589,7 @@ window.__ModuleLoader__.load({
       'document_render', 'document_convert', 'document_recalculate',
       'office_render', 'office_convert', 'office_recalculate',
       'bash', 'pwsh', 'grep', 'glob', 'web_search', 'web_fetch', 'grok_search', 'openai_search',
-      'subagent', 'subagent_fork', 'spawn_teammate', 'wait_agent', 'send_message', 'session_send_message', 'interrupt_agent', 'list_agents', 'list_subagent_models',
+      'subagent', 'subagent_fork', 'spawn_teammate', 'wait_agent', 'send_message', 'session_send_message', 'read_agent_result', 'interrupt_agent', 'list_agents', 'list_subagent_models',
       'job_list', 'job_output', 'job_kill',
       'terminal_open', 'terminal_read', 'terminal_list', 'terminal_signal', 'terminal_close',
       'workflow', 'ralph', 'lsp',
@@ -880,7 +880,7 @@ window.__ModuleLoader__.load({
         const reference = metaOf(block)?.name ?? parseArgs(block).args?.name
         return typeof reference === 'string' && reference !== '' ? reference : undefined
       }
-      if (toolName !== 'send_message' && toolName !== 'interrupt_agent' && toolName !== 'wait_agent') return undefined
+      if (toolName !== 'send_message' && toolName !== 'interrupt_agent' && toolName !== 'wait_agent' && toolName !== 'read_agent_result') return undefined
       const reference = parseArgs(block).args?.agent ?? parseArgs(block).args?.name
       return typeof reference === 'string' && reference !== '' ? reference : undefined
     }

@@ -28,7 +28,6 @@ window.__ModuleLoader__.load({
     const MIGRATED_KEY = 'dsh-prompt-shortcut:migrated:v1'
     const CHANNEL_NAME = 'dsh-prompt-shortcut-sync'
     const OPEN_EVENT = 'dsh-prompt-shortcut:open'
-    const DSH_FS_EVENTS_KEY = Symbol.for('dsh-plugins.dsh-fs.client-events.v1')
 
     const dicts = {
       zh: {
@@ -184,162 +183,108 @@ window.__ModuleLoader__.load({
       return data
     }
 
-    function getDshFsClientEvents() {
-      if (typeof window === 'undefined') return null
-      const existing = window[DSH_FS_EVENTS_KEY]
-      if (existing && typeof existing.subscribe === 'function') return existing
-
-      const listenersByMount = new Map()
-      let controller = null
-      let retryTimer = null
-      let retryDelay = 1000
-      let visBound = false
-
-      const hasListeners = () => {
-        for (const set of listenersByMount.values()) {
-          if (set.size > 0) return true
-        }
-        return false
+    function getDshFsEventsBus(getFetch) {
+      const host = typeof window !== 'undefined' ? window : null
+      if (!host) return null
+      const key = Symbol.for('dsh-plugins.dsh-fs.client-events.v1')
+      const cur = host[key]
+      if (cur && cur.version === 1 && typeof cur.subscribe === 'function') {
+        if (typeof getFetch === 'function' && typeof cur.setFetch === 'function') cur.setFetch(getFetch)
+        return cur
       }
-
-      const isVisible = () => typeof document === 'undefined' || document.visibilityState === 'visible'
-
-      const stopStream = () => {
-        if (retryTimer) {
-          clearTimeout(retryTimer)
-          retryTimer = null
-        }
-        if (controller) {
-          try { controller.abort() } catch {}
-          controller = null
+      const subs = new Map()
+      let fp = typeof getFetch === 'function' ? getFetch : null
+      let ac = null
+      let tm = null
+      let wait = 1000
+      let bound = false
+      const any = () => { for (const s of subs.values()) if (s.size) return true; return false }
+      const vis = () => typeof document === 'undefined' || document.visibilityState === 'visible'
+      const stop = () => {
+        if (tm) { clearTimeout(tm); tm = null }
+        if (ac) { try { ac.abort() } catch {} ac = null }
+      }
+      const emit = ev => {
+        if (!ev || typeof ev.mount !== 'string') return
+        for (const k of [ev.mount, '*']) {
+          const s = subs.get(k)
+          if (s) for (const fn of s) { try { fn(ev) } catch {} }
         }
       }
-
-      const dispatchEvent = payload => {
-        if (!payload || typeof payload.mount !== 'string') return
-        const targeted = listenersByMount.get(payload.mount)
-        if (targeted) {
-          for (const fn of targeted) {
-            try { fn(payload) } catch {}
-          }
-        }
-        const wildcard = listenersByMount.get('*')
-        if (wildcard) {
-          for (const fn of wildcard) {
-            try { fn(payload) } catch {}
-          }
-        }
-      }
-
-      const scheduleReconnect = () => {
-        if (retryTimer || !hasListeners() || !isVisible()) return
-        const wait = retryDelay
-        retryDelay = Math.min(retryDelay * 2, 15000)
-        retryTimer = setTimeout(() => {
-          retryTimer = null
-          startStream()
-        }, wait)
-      }
-
-      const startStream = () => {
-        if (controller || !hasListeners() || !isVisible()) return
-        if (typeof fetch !== 'function' || typeof AbortController !== 'function' || typeof TextDecoder !== 'function') return
-        const ctrl = new AbortController()
-        controller = ctrl
+      const start = () => {
+        if (ac || !any() || !vis()) return
+        const fn = (typeof fp === 'function' ? fp() : null) ?? (typeof fetch === 'function' ? fetch : null)
+        if (typeof fn !== 'function' || typeof AbortController !== 'function' || typeof TextDecoder !== 'function') return
+        const c = new AbortController()
+        ac = c
         void (async () => {
           try {
-            const res = await fetch('dsh-fs/events', {
-              headers: { accept: 'text/event-stream' },
-              cache: 'no-store',
-              signal: ctrl.signal,
-            })
-            if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
-            retryDelay = 1000
-            const reader = res.body.getReader()
-            const decoder = new TextDecoder()
-            let buffer = ''
+            const res = await fn('dsh-fs/events', { headers: { accept: 'text/event-stream' }, cache: 'no-store', signal: c.signal })
+            if (!res?.ok || !res.body?.getReader) throw new Error('stream')
+            wait = 1000
+            const r = res.body.getReader()
+            const dec = new TextDecoder()
+            let buf = ''
             try {
               for (;;) {
-                const { done, value } = await reader.read()
-                if (done) break
-                buffer += decoder.decode(value, { stream: true }).replaceAll('\r\n', '\n')
-                let sepIdx = buffer.indexOf('\n\n')
-                while (sepIdx >= 0) {
-                  const block = buffer.slice(0, sepIdx)
-                  buffer = buffer.slice(sepIdx + 2)
-                  const dataLines = []
-                  for (const line of block.split('\n')) {
-                    if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
-                  }
-                  if (dataLines.length > 0) {
-                    try { dispatchEvent(JSON.parse(dataLines.join('\n'))) } catch {}
-                  }
-                  sepIdx = buffer.indexOf('\n\n')
+                const { done, value } = await r.read()
+                if (done || c.signal.aborted) break
+                buf += dec.decode(value, { stream: true }).replaceAll('\r\n', '\n')
+                if (buf.length > 65536) buf = buf.slice(-32768)
+                for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
+                  const blk = buf.slice(0, i)
+                  buf = buf.slice(i + 2)
+                  const data = blk.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n')
+                  if (data) { try { emit(JSON.parse(data)) } catch {} }
                 }
               }
-            } finally {
-              try { reader.releaseLock() } catch {}
-            }
-          } catch {
-          } finally {
-            if (controller === ctrl) {
-              controller = null
-              if (!ctrl.signal.aborted && hasListeners() && isVisible()) {
-                scheduleReconnect()
+            } finally { try { r.releaseLock() } catch {} }
+          } catch {} finally {
+            if (ac === c) {
+              ac = null
+              if (!c.signal.aborted && any() && vis() && !tm) {
+                const d = wait
+                wait = Math.min(wait * 2, 15000)
+                tm = setTimeout(() => { tm = null; start() }, d)
               }
             }
           }
         })()
       }
-
-      const onVisibilityChange = () => {
-        if (isVisible()) {
-          retryDelay = 1000
-          startStream()
+      const onVis = () => { if (vis()) { wait = 1000; start() } else stop() }
+      const sync = () => {
+        if (any()) {
+          if (!bound && typeof document !== 'undefined') { document.addEventListener?.('visibilitychange', onVis); bound = true }
+          if (vis()) start()
+          else stop()
         } else {
-          stopStream()
+          stop()
+          if (bound && typeof document !== 'undefined') { document.removeEventListener?.('visibilitychange', onVis); bound = false }
         }
       }
-
-      const syncLifecycle = () => {
-        if (hasListeners()) {
-          if (!visBound && typeof document !== 'undefined') {
-            document.addEventListener('visibilitychange', onVisibilityChange)
-            visBound = true
-          }
-          if (isVisible()) startStream()
-          else stopStream()
-        } else {
-          stopStream()
-          if (visBound && typeof document !== 'undefined') {
-            document.removeEventListener('visibilitychange', onVisibilityChange)
-            visBound = false
-          }
-        }
-      }
-
       const hub = {
         version: 1,
-        subscribe(mount, listener) {
-          if (typeof mount !== 'string' || !mount || typeof listener !== 'function') return () => {}
-          let set = listenersByMount.get(mount)
-          if (!set) {
-            set = new Set()
-            listenersByMount.set(mount, set)
+        setFetch(fn) { if (!fp && typeof fn === 'function') fp = fn },
+        subscribe(mounts, fn) {
+          if (typeof fn !== 'function') return () => {}
+          const list = typeof mounts === 'string' ? (mounts ? [mounts] : []) : (Array.isArray(mounts) ? mounts.filter(m => typeof m === 'string' && m) : [])
+          if (!list.length) return () => {}
+          for (const m of list) {
+            let s = subs.get(m)
+            if (!s) { s = new Set(); subs.set(m, s) }
+            s.add(fn)
           }
-          set.add(listener)
-          syncLifecycle()
+          sync()
           return () => {
-            const cur = listenersByMount.get(mount)
-            if (cur) {
-              cur.delete(listener)
-              if (cur.size === 0) listenersByMount.delete(mount)
+            for (const m of list) {
+              const s = subs.get(m)
+              if (s) { s.delete(fn); if (!s.size) subs.delete(m) }
             }
-            syncLifecycle()
+            sync()
           }
         },
       }
-      window[DSH_FS_EVENTS_KEY] = hub
+      host[key] = hub
       return hub
     }
 
@@ -501,7 +446,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!hostSynced) return undefined
-        const hub = getDshFsClientEvents()
+        const hub = getDshFsEventsBus()
         if (!hub) return undefined
         let refreshTimer = null
         let inFlight = false

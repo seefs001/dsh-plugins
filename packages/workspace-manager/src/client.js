@@ -250,6 +250,50 @@ window.__ModuleLoader__.load({
       return { ...snapshot, items: ranked.map(entry => entry.ws) }
     }
 
+    function getPanelNavBus() {
+      const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+      if (!root) return null
+      const key = Symbol.for('dsh-plugins.panel-nav.v1')
+      if (!root[key]) {
+        let seq = 0
+        const latest = new Map()
+        const listeners = new Map()
+        root[key] = {
+          version: 1,
+          navigate(panelId, target = null) {
+            if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+            seq += 1
+            const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+            latest.set(panelId, entry)
+            let handled = false
+            const set = listeners.get(panelId)
+            if (set) {
+              for (const fn of Array.from(set)) {
+                try {
+                  if (fn(entry) === true) handled = true
+                } catch {}
+              }
+            }
+            return { seq, handled }
+          },
+          peek(panelId) {
+            return latest.get(panelId) ?? null
+          },
+          subscribe(panelId, fn) {
+            if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+            let set = listeners.get(panelId)
+            if (!set) { set = new Set(); listeners.set(panelId, set) }
+            set.add(fn)
+            return () => {
+              set.delete(fn)
+              if (set.size === 0) listeners.delete(panelId)
+            }
+          },
+        }
+      }
+      return root[key]
+    }
+
     return {
       inject: ['slots', 'locale', 'workspaces'],
       apply(ctx) {
@@ -642,6 +686,21 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: `${NS}-cleanup-dialog`, order: 1020, locale: NS,
         }, CleanupOverlay))
+
+        const navBus = getPanelNavBus()
+        if (navBus) {
+          const handleNav = (entry, switchPanel) => {
+            if (entry?.target?.cleanup === true) {
+              void openCleanupDialog()
+              return true
+            }
+            if (switchPanel) ctx.get?.('layout')?.selectPanel?.(NS)
+            return true
+          }
+          cleanups.push(navBus.subscribe(NS, entry => handleNav(entry, true)))
+          const pendingNav = navBus.peek(NS)
+          if (pendingNav && Date.now() - pendingNav.ts < 15000) handleNav(pendingNav, false)
+        }
 
         const sortedCache = { raw: null, sorted: null }
         const subscribeSortedWorkspaces = fn => ctx.workspaces.list.subscribe(fn)

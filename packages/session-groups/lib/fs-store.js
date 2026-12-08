@@ -37,7 +37,7 @@ export const PREFS_SCHEMA_MD = [
   '',
   'Read-only mirrors (managed via Web UI / profile configEditor / dedicated tools, never edit on disk):',
   '- `~/.dsh/ro/prefs/cheat-sheet-usage.json` - `{ counts, manualCounts, manualBackfilled }`',
-  '- `~/.dsh/ro/config/{service-tiers,model-efforts,title-model}.yaml`',
+  '- `~/.dsh/ro/config/{service-tiers,model-efforts,title-model,memorial,bark-notify}.yaml`, `auto-review/*`, `pi-tools-defaults.json`',
   '',
 ].join('\n')
 
@@ -1175,6 +1175,19 @@ export function createSessionGroupsFsStore({
         summary: 'Custom sidebar session groups and per-group pins (groups: [{ id, name, sessionIds, pinned }])',
         validateWrite,
         commitWrite,
+        restore: async files => {
+          if (closed || !Array.isArray(files) || files.length === 0) return
+          for (const file of files) {
+            if (!file || typeof file.targetPath !== 'string' || typeof file.content !== 'string') continue
+            await writeFileAtomic(canonicalFilePath, file.content, { echoSuppressor })
+            const check = validateSessionGroupsText(canonicalFilePath, file.content)
+            if (check.ok) {
+              await clearErrorSidecar()
+              mountRev += 1
+              await enqueue(() => applyExternalState({ version: 1, groups: check.meta.groups }, { rev: mountRev, path: canonicalFilePath }))
+            }
+          }
+        },
       })
     }
 

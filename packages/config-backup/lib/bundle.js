@@ -29,7 +29,9 @@ import {
   stripSecretsBySchema,
 } from './diff.js'
 import {
+  BUS_KEY,
   MAX_DSH_FS_EXPORT_BYTES,
+  areaById,
   areaForDomain,
   assertRealpathWithin,
   canonicalizeNearest,
@@ -117,11 +119,23 @@ function hasEffectiveOverride(override, inherited) {
   return !deepEqual(mergeLayers(inherited, override), inherited)
 }
 
-function readDomainSnapshot(domain, rule) {
+function pickGlobalKeys(value, keys) {
+  if (!isPlainObject(value) || !Array.isArray(keys) || keys.length === 0) return value
+  const out = {}
+  for (const key of keys) {
+    if (Object.hasOwn(value, key)) out[key] = structuredClone(value[key])
+  }
+  return out
+}
+
+function readDomainSnapshot(domain, rule, { partialGlobalKeys = null } = {}) {
   const availableTables = domainTableNames(domain)
   const includedTables = selectDomainTables(rule, availableTables)
   const hasGlobal = rule.includeGlobal && domainHasGlobal(domain)
-  const globalValue = hasGlobal ? structuredClone(domain.global.get()) : undefined
+  const rawGlobal = hasGlobal ? structuredClone(domain.global.get()) : undefined
+  const globalValue = hasGlobal && Array.isArray(partialGlobalKeys) && partialGlobalKeys.length > 0
+    ? pickGlobalKeys(rawGlobal, partialGlobalKeys)
+    : rawGlobal
   const tables = {}
   let recordCount = 0
   for (const table of includedTables) {
@@ -134,6 +148,7 @@ function readDomainSnapshot(domain, rule) {
     version: domainVersion(domain),
     hasGlobal,
     ...(hasGlobal ? { global: globalValue } : {}),
+    ...(Array.isArray(partialGlobalKeys) && partialGlobalKeys.length > 0 ? { partialGlobalKeys } : {}),
     includedTables,
     tables,
   }
@@ -218,6 +233,7 @@ export async function inspectInventory(ctx) {
       dshFsUsedBytes += entryBytes
       scannedAreaIds.add(entry.area)
     }
+    const areaMeta = areaById(entry.area)
     dshFs.push({
       relPath: entry.relPath,
       area: entry.area,
@@ -225,7 +241,7 @@ export async function inspectInventory(ctx) {
       bytes: entryBytes,
       lines: content.split('\n').length,
       oversized,
-      defaultSelected: !oversized,
+      defaultSelected: !oversized && areaMeta?.defaultSelected !== false,
     })
   }
   dshFs.sort((a, b) => a.relPath.localeCompare(b.relPath))
@@ -234,25 +250,29 @@ export async function inspectInventory(ctx) {
   for (const [domainName, domain] of openDomains) {
     const rule = classifyDomain(domainName)
     if (!rule) continue
-    const { payload, recordCount, availableTables } = readDomainSnapshot(domain, rule)
-    const bytes = byteLength(payload)
-    const oversized = bytes > MAX_DOMAIN_EXPORT_BYTES
     const migratedArea = areaForDomain(domainName)
     const migratedToDshFs = Boolean(migratedArea && migratedAreas.has(migratedArea.id) && scannedAreaIds.has(migratedArea.id))
+    const partialGlobalKeys = migratedToDshFs && Array.isArray(rule.globalKeysWhenMigrated) && rule.globalKeysWhenMigrated.length > 0
+      ? rule.globalKeysWhenMigrated
+      : null
+    const { payload, recordCount, availableTables } = readDomainSnapshot(domain, rule, { partialGlobalKeys })
+    const bytes = byteLength(payload)
+    const oversized = bytes > MAX_DOMAIN_EXPORT_BYTES
+    const fullyMigrated = migratedToDshFs && !partialGlobalKeys
     domains.push({
       name: domainName,
       version: payload.version,
       category: rule.category,
-      defaultSelected: oversized || migratedToDshFs ? false : rule.defaultSelected,
+      defaultSelected: oversized || fullyMigrated ? false : rule.defaultSelected,
       hasGlobal: payload.hasGlobal,
       includedTables: payload.includedTables,
       excludedTables: availableTables.filter(table => !payload.includedTables.includes(table)),
       recordCount,
       bytes,
       oversized,
-      migratedToDshFs,
+      migratedToDshFs: fullyMigrated,
       restartRecommended: Boolean(rule.restartRecommended),
-      noteKey: migratedToDshFs ? 'migratedToDshFs' : (rule.noteKey ?? null),
+      noteKey: fullyMigrated ? 'migratedToDshFs' : (rule.noteKey ?? null),
     })
   }
   const categoryRank = { plugin: 0, host: 1, optional: 2, other: 3 }
@@ -390,7 +410,11 @@ export async function buildExportBundle(ctx, request = {}) {
   for (const [domainName, domain] of openDomains) {
     const rule = classifyDomain(domainName)
     if (!rule) continue
-    if (includedMigratedDomains.has(domainName)) {
+    const isMigrated = includedMigratedDomains.has(domainName)
+    const partialGlobalKeys = isMigrated && Array.isArray(rule.globalKeysWhenMigrated) && rule.globalKeysWhenMigrated.length > 0
+      ? rule.globalKeysWhenMigrated
+      : null
+    if (isMigrated && !partialGlobalKeys) {
       deduplicatedDomains.push(domainName)
       if (selectedDomains?.has(domainName)) {
         warnings.push(`Skipped legacy storage domain "${domainName}": already exported via migrated ~/.dsh/fs/ files`)
@@ -402,7 +426,7 @@ export async function buildExportBundle(ctx, request = {}) {
     } else if (!rule.defaultSelected) {
       continue
     }
-    const { payload } = readDomainSnapshot(domain, rule)
+    const { payload } = readDomainSnapshot(domain, rule, { partialGlobalKeys })
     if (byteLength(payload) > MAX_DOMAIN_EXPORT_BYTES) {
       throw new BackupError('DOMAIN_TOO_LARGE', `Domain "${domainName}" exceeds the 2 MB export limit`, 400)
     }
@@ -411,6 +435,7 @@ export async function buildExportBundle(ctx, request = {}) {
       version: payload.version,
       hasGlobal: payload.hasGlobal,
       ...(payload.hasGlobal ? { global: transform(payload.global) } : {}),
+      ...(payload.partialGlobalKeys ? { partialGlobalKeys: payload.partialGlobalKeys } : {}),
       includedTables: payload.includedTables,
       tables: transform(payload.tables),
     })
@@ -612,7 +637,11 @@ export async function previewImport(ctx, request = {}) {
     let hasGlobalDiff = false
     if (item.hasGlobal && domainHasGlobal(live)) {
       const currentGlobal = live.global.get()
-      const nextGlobal = expand(structuredClone(item.global))
+      const partialKeys = Array.isArray(item.partialGlobalKeys) && item.partialGlobalKeys.length > 0 ? item.partialGlobalKeys : null
+      const expandedGlobal = expand(structuredClone(item.global))
+      const nextGlobal = partialKeys && isPlainObject(currentGlobal) && isPlainObject(expandedGlobal)
+        ? { ...structuredClone(currentGlobal), ...pickGlobalKeys(expandedGlobal, partialKeys) }
+        : expandedGlobal
       if (!deepEqual(currentGlobal, nextGlobal)) {
         hasGlobalDiff = true
         const gDiff = diffValues(currentGlobal, nextGlobal)
@@ -885,8 +914,13 @@ export async function applyImport(ctx, request = {}) {
     }
     try {
       if (item.hasGlobal && domainHasGlobal(live) && item.global !== undefined) {
-        const nextGlobal = expand(structuredClone(item.global))
-        if (!deepEqual(live.global.get(), nextGlobal)) {
+        const currentGlobal = live.global.get()
+        const partialKeys = Array.isArray(item.partialGlobalKeys) && item.partialGlobalKeys.length > 0 ? item.partialGlobalKeys : null
+        const expandedGlobal = expand(structuredClone(item.global))
+        const nextGlobal = partialKeys && isPlainObject(currentGlobal) && isPlainObject(expandedGlobal)
+          ? { ...structuredClone(currentGlobal), ...pickGlobalKeys(expandedGlobal, partialKeys) }
+          : expandedGlobal
+        if (!deepEqual(currentGlobal, nextGlobal)) {
           await live.global.set(nextGlobal)
         }
       }
@@ -940,6 +974,7 @@ export async function applyImport(ctx, request = {}) {
     const installedDshFsPlugins = await detectInstalledDshFsPlugins(ctx, home)
     const fsRoot = join(home, 'fs')
     const seenDshFs = new Set()
+    const pendingByArea = new Map()
     for (const item of payload.dshFs) {
       if (!item || typeof item.relPath !== 'string' || !selectedDshFs.has(item.relPath) || typeof item.content !== 'string') continue
       if (seenDshFs.has(item.relPath)) continue
@@ -962,12 +997,57 @@ export async function applyImport(ctx, request = {}) {
           continue
         }
         const nextContent = shouldExpand ? expandHomePathsInText(item.content, osHome) : item.content
-        if (nextContent !== current) {
-          await writeDshFsAtomic(fsRoot, spec.relPath, nextContent)
+        if (nextContent === current) {
+          results.push({ kind: 'dshFs', id: spec.relPath, status: 'applied' })
+          continue
         }
-        results.push({ kind: 'dshFs', id: spec.relPath, status: 'applied' })
+        let bucket = pendingByArea.get(spec.area)
+        if (!bucket) {
+          bucket = []
+          pendingByArea.set(spec.area, bucket)
+        }
+        bucket.push({ relPath: spec.relPath, targetPath, content: nextContent })
       } catch (error) {
         results.push({ kind: 'dshFs', id: spec.relPath, status: 'failed', message: error?.message ?? String(error) })
+      }
+    }
+
+    const dshFsBus = globalThis[BUS_KEY]
+    for (const [areaId, files] of pendingByArea) {
+      const area = areaById(areaId)
+      let restoredViaBus = false
+      if (dshFsBus && typeof dshFsBus.restoreMount === 'function' && Array.isArray(area?.mountIds)) {
+        for (const mountId of area.mountIds) {
+          try {
+            const outcome = await dshFsBus.restoreMount(mountId, files)
+            if (outcome?.supported) {
+              restoredViaBus = true
+              for (const file of files) {
+                results.push({ kind: 'dshFs', id: file.relPath, status: 'applied' })
+              }
+              break
+            }
+          } catch (error) {
+            restoredViaBus = true
+            for (const file of files) {
+              results.push({ kind: 'dshFs', id: file.relPath, status: 'failed', message: error?.message ?? String(error) })
+            }
+            break
+          }
+        }
+      }
+      if (!restoredViaBus) {
+        let wroteAny = false
+        for (const file of files) {
+          try {
+            await writeDshFsAtomic(fsRoot, file.relPath, file.content)
+            wroteAny = true
+            results.push({ kind: 'dshFs', id: file.relPath, status: 'applied' })
+          } catch (error) {
+            results.push({ kind: 'dshFs', id: file.relPath, status: 'failed', message: error?.message ?? String(error) })
+          }
+        }
+        if (wroteAny) restartItems.push(`dsh-fs:${areaId}`)
       }
     }
   }

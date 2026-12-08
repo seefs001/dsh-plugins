@@ -14,6 +14,50 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M10 12h4' }))
     }
 
+    function getPanelNavBus() {
+      const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+      if (!root) return null
+      const key = Symbol.for('dsh-plugins.panel-nav.v1')
+      if (!root[key]) {
+        let seq = 0
+        const latest = new Map()
+        const listeners = new Map()
+        root[key] = {
+          version: 1,
+          navigate(panelId, target = null) {
+            if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+            seq += 1
+            const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+            latest.set(panelId, entry)
+            let handled = false
+            const set = listeners.get(panelId)
+            if (set) {
+              for (const fn of Array.from(set)) {
+                try {
+                  if (fn(entry) === true) handled = true
+                } catch {}
+              }
+            }
+            return { seq, handled }
+          },
+          peek(panelId) {
+            return latest.get(panelId) ?? null
+          },
+          subscribe(panelId, fn) {
+            if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+            let set = listeners.get(panelId)
+            if (!set) { set = new Set(); listeners.set(panelId, set) }
+            set.add(fn)
+            return () => {
+              set.delete(fn)
+              if (set.size === 0) listeners.delete(panelId)
+            }
+          },
+        }
+      }
+      return root[key]
+    }
+
     return {
       name: 'dsh-config-backup',
       inject: ['slots', 'locale'],
@@ -25,12 +69,31 @@ window.__ModuleLoader__.load({
         }, 'config-backup: cleanup')
 
         const t = ctx.locale.bind(NS)
+        const nav = { tab: null, seq: 0, listeners: new Set() }
+        const openBackup = (target = null, switchPanel = true) => {
+          const tab = target?.tab === 'import' || target?.tab === 'export' ? target.tab : null
+          if (tab) {
+            nav.tab = tab
+            nav.seq += 1
+            for (const fn of nav.listeners) fn()
+          }
+          if (switchPanel) ctx.get?.('layout')?.selectPanel?.(NS)
+        }
+        const navBus = getPanelNavBus()
+        if (navBus) {
+          cleanups.push(navBus.subscribe(NS, entry => {
+            openBackup(entry?.target ?? null, true)
+            return true
+          }))
+          const pendingNav = navBus.peek(NS)
+          if (pendingNav && Date.now() - pendingNav.ts < 15000) openBackup(pendingNav.target ?? null, false)
+        }
         let PageComp = null
         let pagePromise = null
         const listeners = new Set()
         const initPage = mod => {
           if (!PageComp) {
-            const built = mod.createConfigBackupPage(ctx)
+            const built = mod.createConfigBackupPage(ctx, nav)
             PageComp = built.ConfigBackupPage
             if (typeof built.dispose === 'function') cleanups.push(built.dispose)
           }

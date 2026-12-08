@@ -71,6 +71,31 @@ export const DOMAIN_RULES = {
     restartRecommended: false,
     noteKey: 'sessionIds',
   },
+  task_board: {
+    category: 'plugin',
+    defaultSelected: true,
+    includeGlobal: true,
+    includeTables: [],
+    restartRecommended: true,
+    noteKey: 'taskBoardData',
+  },
+  memorial: {
+    category: 'plugin',
+    defaultSelected: true,
+    includeGlobal: true,
+    includeTables: [],
+    globalKeysWhenMigrated: ['settings'],
+    restartRecommended: true,
+    noteKey: 'memorialSettings',
+  },
+  model_favorites: {
+    category: 'plugin',
+    defaultSelected: true,
+    includeGlobal: true,
+    includeTables: [],
+    restartRecommended: false,
+    noteKey: 'modelFavorites',
+  },
 }
 
 export const EXCLUDED_DOMAINS = new Set([
@@ -78,8 +103,10 @@ export const EXCLUDED_DOMAINS = new Set([
   'dsh-context',
   'auto_review_log',
   'message_actions',
-  'forge_panel_change_requests',
   'canvas',
+  'annotations',
+  'github_panel',
+  'workspace_manager_projects',
 ])
 
 const EXCLUDED_DOMAIN_RE = /(?:cache|projcache|_log$|^log_|summary)/i

@@ -294,7 +294,7 @@ Make the first view readable in a narrow sidebar. Show chart values without requ
 ## Choose the format
 - \`.canvas.tsx\`: React app for live data, working filters, or persistent controls.
 - \`.canvas.html\`: Self-contained offline HTML/CSS/JS prototype (no external script tags or network calls).
-- \`.canvas.svg\`: Static vector diagram (no inline scripts or event handlers). For a board of movable screenshots and annotations, use \`memorial_board\` when available instead.
+- \`.canvas.svg\`: Static vector diagram (no inline scripts or event handlers). For a board of movable screenshots and annotations, use Memorial spatial boards (\`~/.dsh/fs/memorials/<id>/board.json\`) instead.
 
 ## Imports & Sandbox Rules (.canvas.tsx)
 1. Allowed imports: \`'dsh/canvas'\`, \`'react'\`, and \`'lucide-react'\` (curated offline icon set).

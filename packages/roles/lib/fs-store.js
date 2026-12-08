@@ -2160,6 +2160,26 @@ export function createRolesFsStore({
     }
   }
 
+  const restoreFromBackup = async files => {
+    if (disposed || !Array.isArray(files) || files.length === 0) return
+    await enqueue(async () => {
+      if (disposed) return
+      const canonicalRolesRoot = await canonicalizeNearest(rolesRoot)
+      for (const file of files) {
+        if (!file || typeof file.targetPath !== 'string' || typeof file.content !== 'string') continue
+        const safePath = await assertRealpathWithin(canonicalRolesRoot, file.targetPath)
+        await writeFileAtomic(safePath, file.content, { echoSuppressor })
+        await clearSidecars(safePath)
+      }
+      const diskState = await loadFullFromDisk(getLibrary())
+      await applyExternalMutation(
+        () => ({ library: diskState.library, sessions: diskState.sessions, changed: true }),
+        { path: rolesRoot },
+      )
+      await reconcileFallbackWatchers()
+    })
+  }
+
   const dispose = () => {
     disposed = true
     if (debounceTimer) {
@@ -2185,6 +2205,7 @@ export function createRolesFsStore({
     syncOpChanges,
     validateWrite,
     commitWrite,
+    restoreFromBackup,
     startWatching,
     dispose,
   }

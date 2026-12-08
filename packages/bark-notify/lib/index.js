@@ -562,11 +562,6 @@ export async function apply(ctx, config) {
       })
     }
 
-    if (settings.delayMs <= 0) {
-      fire()
-      return outcomePromise
-    }
-
     let settled = false
     let timer = null
     const cancel = () => {
@@ -580,14 +575,16 @@ export async function apply(ctx, config) {
       signal?.removeEventListener('abort', cancel)
     }
 
+    signal?.addEventListener('abort', cancel, { once: true })
+    void Promise.resolve(outcomePromise).then(cancel, cancel)
+
     timer = setTimeout(() => {
+      if (settled) return
       cancel()
       fire()
-    }, settings.delayMs)
+    }, Math.max(0, settings.delayMs))
     timer.unref?.()
     activeTimers.add(timer)
-    signal?.addEventListener('abort', cancel, { once: true })
-    void outcomePromise.then(cancel, cancel)
     return outcomePromise
   }
 

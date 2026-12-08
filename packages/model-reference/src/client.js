@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
         const listeners = new Set()
         const hosts = new Set()
         let rev = 0
-        const emit = () => { rev++; listeners.forEach(fn => fn()) }
+        const emit = () => { rev += 1; listeners.forEach(fn => fn()) }
         window.__DSH_HASH_MENU__ = {
           version: 2,
           register(source) {
@@ -52,7 +52,7 @@ window.__ModuleLoader__.load({
     }
 
     function detectHash(card) {
-      const sel = window.getSelection()
+      const sel = typeof window !== 'undefined' ? window.getSelection?.() : null
       if (!card || !sel || sel.rangeCount === 0 || !sel.isCollapsed || sel.anchorOffset <= 0) return null
       const node = sel.anchorNode
       if (!node || node.nodeType !== 3) return null

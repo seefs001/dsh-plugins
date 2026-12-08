@@ -1059,7 +1059,7 @@ window.__ModuleLoader__.load({
         ? h(Tooltip, { key: child?.key ?? undefined, label, side, portal: true, delayMs: 360 }, child)
         : child)
 
-      const BoardCard = React.memo(function BoardCard({ node: n, isSel, isEdit, actions, t, canDispatch, memorialId, workspacePath }) {
+      const BoardCard = React.memo(function BoardCard({ node: n, isSel, isEdit, actions, t, canDispatch, memorialId, workspacePath, onOpenCanvas }) {
         const cm = COLOR_META[n.color] || COLOR_META.slate
 
         if (n.type === 'frame') {
@@ -1218,7 +1218,7 @@ window.__ModuleLoader__.load({
               onPointerDown: e => e.stopPropagation(),
               onClick: e => {
                 e.stopPropagation()
-                ctx.sidebarRight?.openResource?.({ kind: 'file', path: n.path }, { title: n.title || n.path })
+                if (typeof onOpenCanvas === 'function') onOpenCanvas(n)
               },
             }, t('openCanvas'))),
           h('div', { className: 'mmb-canvas-body' },
@@ -1299,7 +1299,7 @@ window.__ModuleLoader__.load({
       const subscribeLocale = fn => ctx.locale.subscribe(fn)
       const localeRevision = () => ctx.locale.getSnapshot().revision
 
-      function BoardWorkspace({ memorial, onToast }) {
+      function BoardWorkspace({ memorial, onToast, onOpenCanvas }) {
         const revision = React.useSyncExternalStore(subscribeLocale, localeRevision)
         const t = React.useMemo(() => ctx.locale.bind(NS_BOARD), [revision])
         const writer = React.useMemo(() => getWriter(memorial), [memorial.id])
@@ -2442,12 +2442,12 @@ window.__ModuleLoader__.load({
               }))
             } else {
               cards.push(h(BoardCard, { key: n.id, node: n, isSel, isEdit: n.id === editingId, actions, t,
-                canDispatch: Boolean(memorial?.sessionId), memorialId: memorial?.id, workspacePath: memorial?.workspacePath,
+                canDispatch: Boolean(memorial?.sessionId), memorialId: memorial?.id, workspacePath: memorial?.workspacePath, onOpenCanvas,
               }))
             }
           }
           return { cards, shapes }
-        }, [sortedNodes, preview, pendingText, nodeById, selectedIds, editingId, t, memorial?.id, memorial?.workspacePath, memorial?.sessionId, connectorZoom])
+        }, [sortedNodes, preview, pendingText, nodeById, selectedIds, editingId, t, memorial?.id, memorial?.workspacePath, memorial?.sessionId, connectorZoom, onOpenCanvas])
 
         const tools = [
           { id: 'select', label: t('toolSelect') },

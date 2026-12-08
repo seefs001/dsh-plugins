@@ -37,6 +37,7 @@ const LEGACY_MISSING_CLIENT_TEST = new Set([
 ])
 const DSH_FS_CANONICAL_FNS = [
   'getDshHomeDir',
+  'expandTildePath',
   'isWithinDir',
   'safePathSegment',
   'hasNulByte',
@@ -44,13 +45,18 @@ const DSH_FS_CANONICAL_FNS = [
   'assertRealpathWithin',
   'sha256',
   'writeFileAtomic',
+  'peekMainRepoRoot',
   'resolveMainRepoRoot',
+  'resolveDshFsRoots',
   'isProtectedReadOnlyPath',
+  'createBus',
   'getDshFsBus',
   'createEchoSuppressor',
   'formatValidationError',
   'formatCommitReceipt',
+  'formatDshFsIndex',
   'resolveMountGrantDir',
+  'attachDshFsHostRuntime',
 ]
 
 const SHARED_SYMBOL_PARITY = [
@@ -63,14 +69,47 @@ const SHARED_SYMBOL_PARITY = [
   {
     scope: 'panel-nav bus',
     files: [
+      'packages/acp-workbench/src/client.js',
+      'packages/config-backup/src/client.js',
       'packages/memorial/src/client.js',
       'packages/paseo-hub/src/client.js',
       'packages/prompt-shortcut/src/client.js',
       'packages/roles/src/client.js',
+      'packages/session-groups/src/client.js',
       'packages/task-board/src/client.js',
       'packages/tool-lens/src/client.js',
+      'packages/workspace-manager/src/client.js',
     ],
     functions: ['getPanelNavBus'],
+  },
+  {
+    scope: 'dsh-fs client-events bus',
+    files: [
+      'packages/cheat-sheet/src/client.js',
+      'packages/memorial/src/client.js',
+      'packages/model-favorites/src/client.js',
+      'packages/prompt-shortcut/src/client.js',
+      'packages/roles/src/client.js',
+      'packages/task-board/src/client.js',
+    ],
+    functions: ['getDshFsEventsBus'],
+  },
+  {
+    scope: 'hash menu bus',
+    files: [
+      'packages/model-reference/src/client.js',
+      'packages/roles/src/client.js',
+      'packages/task-board/src/client.js',
+    ],
+    functions: ['hashMenuBus', 'detectHash'],
+  },
+  {
+    scope: 'pi-ai request transforms',
+    files: [
+      'packages/pi-tools/lib/pi-ai-hook.js',
+      'packages/service-tier/lib/pi-ai-hook.js',
+    ],
+    functions: ['piAiDirectory', 'install', 'addPiAiRequestTransform'],
   },
 ]
 
@@ -481,6 +520,7 @@ const DOC_COUNT_CHECKS = [
   ['README.zh.md', /(?:^|[^\d])(\d+)\s*个独立的/],
   ['apps/docs/content/docs/index.mdx', /包含\s*(\d+)\s*个独立的/],
   ['apps/docs/content/docs/index.mdx', /全部\s*(\d+)\s*个插件/],
+  ['packages/AGENTS.md', /全仓\s*(\d+)\s*插件/],
 ]
 for (const [file, pattern] of DOC_COUNT_CHECKS) {
   const content = readFileSync(join(ROOT, file), 'utf8')

@@ -15,6 +15,7 @@ import {
   DEFAULT_PROJECT_ID,
   EVIDENCE_ATTACHMENT_KINDS,
   EVIDENCE_KIND_RE,
+  GITHUB_SUBTYPES,
   LINK_KINDS,
   MAX_ACTIVE_TASKS,
   MAX_ATTACHMENTS_PER_EVIDENCE,
@@ -44,6 +45,7 @@ import {
   createInitialState,
   defaultStageForProject,
   getSessionStaleStatus,
+  inferGithubSubtype,
   isClosedCategory,
   labelsForProject,
   missingRequiredEvidences,
@@ -141,7 +143,7 @@ export const BOARD_SCHEMA_MD = [
   '- `specRev` increments automatically only when `title` or Markdown spec body changes; `publishedSpecRev` is human-published and cannot be edited directly by agents (omitted when both are 1).',
   '- `evidences[]`: structured verification proofs (max 16/task, omitted when empty); `kind` matches `^[a-z0-9][a-z0-9_-]{0,31}$`; optional `attachments[]` (max 6/evidence): `{ kind (image|canvas|memorial|file|url), ref, title?, subtype? (doc|board, memorial only), cwd? }`.',
   '- Completion gates: moving a task to a `completed` stage fails with `stale_spec` when the bound session has not synced the latest `publishedSpecRev` under `staleGate: block`, and fails with `missing_evidences` when project `requiredEvidences` are not all satisfied in `evidences[]`.',
-  '- `links[].kind`: `memorial | canvas | file` (`subtype`: `doc | board` only when `kind: memorial`; relative `file` links include `cwd`; linked files and file `evidences[].uri` open in Task Board rich preview or DSH native Document Preview).',
+  '- `links[].kind`: `memorial | canvas | file | github` (`subtype`: `doc | board` for `memorial`, `pr | issue` for `github`; relative `file` links include `cwd`; `github` links hold `https://` PR/Issue URLs).',
   '- `routineId`: optional routine ID on tasks spawned from a routine (omitted when null).',
   '- `routines/<id>.md` frontmatter: `rev`, `id`, `title`, `project?`, `priority`, `labels?`, `cadenceDays?` (`1-365`), `useWorktree?`, `modelSelection?` (`{ provider, model, reasoningEffort? }`), `pinned?`, `position`, `runCount?`, `lastRunAt?`, `lastTaskId?`, `createdAt`, `updatedAt`.',
   '- Keep `rev` intact on edits; host increments it on accept.',
@@ -937,7 +939,7 @@ export function serializeTaskMd(state, task) {
       id: link.id,
       kind: link.kind,
       ref: link.ref,
-      ...(link.kind === 'memorial' && link.subtype ? { subtype: link.subtype } : {}),
+      ...(link.subtype && (link.kind === 'memorial' || link.kind === 'github') ? { subtype: link.subtype } : {}),
       ...(link.title ? { title: link.title } : {}),
       ...(link.cwd ? { cwd: link.cwd } : {}),
       addedAt: link.addedAt,
@@ -1400,7 +1402,16 @@ export function createBoardFsStore({
         })
       }
       let ref = raw.ref.trim()
-      if (raw.kind !== 'memorial') {
+      if (raw.kind === 'github') {
+        if (!/^https?:\/\/\S/i.test(ref)) {
+          return makeErr(path, 'invalid_field', {
+            line,
+            field: 'links[].ref',
+            got: ref,
+            hint: 'github link ref must be an http:// or https:// URL.',
+          })
+        }
+      } else if (raw.kind !== 'memorial') {
         ref = ref.replaceAll('\\', '/')
         if (ref.startsWith('./')) ref = ref.slice(2)
       }
@@ -1424,13 +1435,24 @@ export function createBoardFsStore({
           })
         }
         subtype = raw.subtype === 'board' ? 'board' : 'doc'
+      } else if (raw.kind === 'github') {
+        if (raw.subtype !== undefined && raw.subtype !== null && !GITHUB_SUBTYPES.includes(raw.subtype)) {
+          return makeErr(path, 'invalid_field', {
+            line,
+            field: 'links[].subtype',
+            got: raw.subtype,
+            allowed: GITHUB_SUBTYPES,
+            hint: `github link subtype must be one of ${GITHUB_SUBTYPES.join(', ')}.`,
+          })
+        }
+        subtype = inferGithubSubtype(ref, raw.subtype)
       } else if (raw.subtype !== undefined && raw.subtype !== null) {
         return makeErr(path, 'invalid_field', {
           line,
           field: 'links[].subtype',
           got: raw.subtype,
           allowed: [],
-          hint: 'subtype is only allowed when links[].kind is "memorial".',
+          hint: 'subtype is only allowed when links[].kind is "memorial" or "github".',
         })
       }
       const key = `${raw.kind}:${ref}`
@@ -1440,9 +1462,11 @@ export function createBoardFsStore({
       const title = typeof raw.title === 'string' && raw.title.trim()
         ? raw.title.trim().slice(0, MAX_LINK_TITLE_LEN)
         : (basename(ref) || ref).slice(0, MAX_LINK_TITLE_LEN)
-      const cwd = raw.cwd !== undefined && raw.cwd !== null
-        ? normalizeCwd(String(raw.cwd))
-        : (raw.kind !== 'memorial' && !ref.startsWith('/') ? projectCwd : null)
+      const cwd = raw.kind === 'github'
+        ? null
+        : (raw.cwd !== undefined && raw.cwd !== null
+          ? normalizeCwd(String(raw.cwd))
+          : (raw.kind !== 'memorial' && !ref.startsWith('/') ? projectCwd : null))
       const addedAt = Number.isFinite(raw.addedAt) ? Math.trunc(raw.addedAt) : now
       out.push({
         id,
@@ -4168,6 +4192,25 @@ export function createBoardFsStore({
     }
   }
 
+  const restoreFromBackup = async files => {
+    if (disposed || !Array.isArray(files) || files.length === 0) return
+    for (const file of files) {
+      if (!file || typeof file.targetPath !== 'string' || typeof file.content !== 'string') continue
+      const safePath = await assertRealpathWithin(canonicalRoot, file.targetPath)
+      await writeFileAtomic(safePath, file.content, { echoSuppressor })
+      await clearErrorSidecar(safePath)
+    }
+    const current = await readState()
+    const disk = await hydrateFromDisk(current)
+    if (disk.foundAny) {
+      const nextRev = Math.max(current.rev, disk.state.rev) + 1
+      await mutateState(() => ({
+        state: { ...disk.state, rev: nextRev },
+        result: { restored: true },
+      }), { skipDiskSync: true })
+    }
+  }
+
   const dispose = async () => {
     disposed = true
     if (runtimeTimer) {
@@ -4198,6 +4241,7 @@ export function createBoardFsStore({
     syncDiffToDisk,
     validateWrite,
     commitWrite,
+    restoreFromBackup,
     writeRuntimeSnapshot,
     scheduleRuntimeExport,
     emitChange(rev, path) {

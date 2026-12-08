@@ -602,6 +602,9 @@ export function mapToolCall(tool, terminal, options) {
     if (mcp.server === 'dsh_agents' && DSH_DELEGATION_TOOLS.has(mcp.name)) {
       return { name: mcp.name, argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'mcp' }
     }
+    if (mcp.server === 'dsh_tools' && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(mcp.name)) {
+      return { name: mcp.name, argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'mcp' }
+    }
     return { name: sanitizeToolName(mcp.wireName), argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'mcp' }
   }
   const rawName = acpToolNameOf(tool)

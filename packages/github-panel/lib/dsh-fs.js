@@ -92,9 +92,18 @@ export async function writeFileAtomic(targetPath, content, options = {}) {
   }
 }
 
+export function expandTildePath(candidate) {
+  if (typeof candidate !== 'string' || !candidate) return candidate
+  if (candidate === '~') return homedir()
+  if (candidate.startsWith('~/') || candidate.startsWith('~\\')) {
+    return join(homedir(), candidate.slice(2))
+  }
+  return candidate
+}
+
 export function isProtectedReadOnlyPath(candidate, dshHome = getDshHomeDir()) {
   if (hasNulByte(candidate)) return false
-  const abs = resolve(candidate)
+  const abs = resolve(expandTildePath(candidate))
   const roRoot = join(dshHome, 'ro')
   if (isWithinDir(roRoot, abs)) return true
   const runRoot = join(dshHome, 'run')
@@ -168,10 +177,12 @@ function createBus() {
     let best
     let bestLen = -1
     for (const entry of mounts.values()) {
-      if (typeof entry.root !== 'string' || !entry.root) continue
-      if (isWithinDir(entry.root, canonicalPath) && entry.root.length > bestLen) {
-        best = entry
-        bestLen = entry.root.length
+      for (const candidateRoot of [entry.root, entry.canonicalRoot]) {
+        if (typeof candidateRoot !== 'string' || !candidateRoot) continue
+        if (isWithinDir(candidateRoot, canonicalPath) && candidateRoot.length > bestLen) {
+          best = entry
+          bestLen = candidateRoot.length
+        }
       }
     }
     return best
@@ -194,9 +205,17 @@ function createBus() {
       const normalized = {
         ...descriptor,
         root: typeof descriptor.root === 'string' ? resolve(descriptor.root) : '',
+        canonicalRoot: typeof descriptor.root === 'string' ? resolve(descriptor.root) : '',
         mode: descriptor.mode === 'rw' ? 'rw' : 'ro',
       }
       mounts.set(normalized.id, normalized)
+      if (normalized.root) {
+        void canonicalizeNearest(normalized.root).then(real => {
+          if (mounts.get(normalized.id) === normalized && real && real !== normalized.canonicalRoot) {
+            normalized.canonicalRoot = real
+          }
+        }).catch(() => {})
+      }
       scheduleMountsFlush()
       notifyMounts()
       return () => {
@@ -211,8 +230,9 @@ function createBus() {
     flushMountsFile,
     resolveHandler,
     async validateWrite(input) {
-      const target = input?.canonicalPath || input?.path
-      if (typeof target !== 'string' || !target) return { ok: true }
+      const rawTarget = input?.canonicalPath || input?.path
+      if (typeof rawTarget !== 'string' || !rawTarget) return { ok: true }
+      const target = expandTildePath(rawTarget)
       if (hasNulByte(target)) {
         return {
           ok: false,
@@ -223,38 +243,50 @@ function createBus() {
           },
         }
       }
-      if (isProtectedReadOnlyPath(target)) {
+      const canonicalTarget = await canonicalizeNearest(target).catch(() => resolve(target))
+      const rawDshHome = getDshHomeDir()
+      const canonicalDshHome = await canonicalizeNearest(rawDshHome).catch(() => rawDshHome)
+      if (isProtectedReadOnlyPath(target, rawDshHome) || isProtectedReadOnlyPath(canonicalTarget, rawDshHome) || isProtectedReadOnlyPath(canonicalTarget, canonicalDshHome)) {
         return {
           ok: false,
           error: {
             code: 'read_only_path',
-            path: target,
+            path: canonicalTarget,
             hint: 'This path is a host-authoritative read-only projection or schema file and cannot be modified by an agent.',
           },
         }
       }
-      const handler = resolveHandler(target)
+      const handler = resolveHandler(canonicalTarget) ?? resolveHandler(target)
       if (!handler) return { ok: true }
       if (handler.mode === 'ro') {
         return {
           ok: false,
           error: {
             code: 'read_only_path',
-            path: target,
+            path: canonicalTarget,
             hint: `Mount "${handler.id}" is read-only.`,
           },
         }
       }
       if (typeof handler.validateWrite === 'function') {
-        return await handler.validateWrite(input)
+        return await handler.validateWrite({ ...input, canonicalPath: canonicalTarget })
       }
       return { ok: true }
     },
     async commitWrite(input) {
-      const target = input?.canonicalPath || input?.path
-      const handler = resolveHandler(target)
+      const rawTarget = input?.canonicalPath || input?.path
+      if (typeof rawTarget !== 'string' || !rawTarget) return undefined
+      const target = expandTildePath(rawTarget)
+      const canonicalTarget = await canonicalizeNearest(target).catch(() => resolve(target))
+      const handler = resolveHandler(canonicalTarget) ?? resolveHandler(target)
       if (!handler || typeof handler.commitWrite !== 'function') return undefined
-      return await handler.commitWrite(input)
+      return await handler.commitWrite({ ...input, canonicalPath: canonicalTarget })
+    },
+    async restoreMount(mountId, files) {
+      const entry = mounts.get(mountId)
+      if (!entry || typeof entry.restore !== 'function') return { ok: false, supported: false }
+      await entry.restore(files)
+      return { ok: true, supported: true }
     },
     emitChange(event) {
       if (!event || typeof event.mount !== 'string') return

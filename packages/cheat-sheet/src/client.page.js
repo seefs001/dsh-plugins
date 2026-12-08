@@ -252,9 +252,13 @@ window.__ModuleLoader__.load({
           return false
         }
       }
-      function Sheet({ sessionId, listSkills, inputActions, onDismiss, useDocumentPortal }) {
+      function Sheet({ sessionId, listSkills, inputActions, onDismiss, useDocumentPortal, subscribePrefs, getPrefsVersion }) {
         const Portal = useDocumentPortal?.()
         const t = pageT
+        const prefsTick = React.useSyncExternalStore(
+          fn => (typeof subscribePrefs === 'function' ? subscribePrefs(fn) : () => {}),
+          () => (typeof getPrefsVersion === 'function' ? getPrefsVersion() : 0),
+        )
         const dialog = React.useRef(null)
         const search = React.useRef(null)
         const ops = React.useRef(new Set())
@@ -310,7 +314,7 @@ window.__ModuleLoader__.load({
             if (!abort.signal.aborted) setUsage({ phase: 'error', data: null, error: error.message, retry: false })
           })
           return () => abort.abort()
-        }, [usageRevision])
+        }, [usageRevision, prefsTick])
   
         const refresh = () => {
           if (catalog.phase === 'loading' || saving) return

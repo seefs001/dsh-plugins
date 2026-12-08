@@ -19,8 +19,6 @@ window.__ModuleLoader__.load({
     const DISPATCH_URL = '/memorial/dispatch'
     const SETTINGS_URL = '/memorial/settings'
     const GENERATE_URL = '/memorial/generate'
-    const DSH_FS_EVENTS_URL = '/dsh-fs/events'
-    const DSH_FS_EVENTS_KEY = Symbol.for('dsh-plugins.dsh-fs.client-events.v1')
     const MEMORIAL_FS_PATH_RE = /\/\.dsh\/fs\/memorials\//
     const FS_WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'codemode'])
 
@@ -96,110 +94,108 @@ window.__ModuleLoader__.load({
       return false
     }
 
-    function getSharedDshFsEvents(getFetch) {
+    function getDshFsEventsBus(getFetch) {
       const host = typeof window !== 'undefined' ? window : null
-      if (!host) return { version: 1, subscribe: () => () => {} }
-      const existing = host[DSH_FS_EVENTS_KEY]
-      if (existing && existing.version === 1 && typeof existing.subscribe === 'function') return existing
-      const subs = new Set()
-      let activeCtrl = null
-      let retryTimer = null
-      let retryMs = 1500
-      let visibilityBound = false
-      const isVisible = () => typeof document !== 'undefined' && document.visibilityState === 'visible'
+      if (!host) return null
+      const key = Symbol.for('dsh-plugins.dsh-fs.client-events.v1')
+      const cur = host[key]
+      if (cur && cur.version === 1 && typeof cur.subscribe === 'function') {
+        if (typeof getFetch === 'function' && typeof cur.setFetch === 'function') cur.setFetch(getFetch)
+        return cur
+      }
+      const subs = new Map()
+      let fp = typeof getFetch === 'function' ? getFetch : null
+      let ac = null
+      let tm = null
+      let wait = 1000
+      let bound = false
+      const any = () => { for (const s of subs.values()) if (s.size) return true; return false }
+      const vis = () => typeof document === 'undefined' || document.visibilityState === 'visible'
       const stop = () => {
-        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
-        if (activeCtrl) {
-          const ctrl = activeCtrl
-          activeCtrl = null
-          try { ctrl.abort() } catch {}
+        if (tm) { clearTimeout(tm); tm = null }
+        if (ac) { try { ac.abort() } catch {} ac = null }
+      }
+      const emit = ev => {
+        if (!ev || typeof ev.mount !== 'string') return
+        for (const k of [ev.mount, '*']) {
+          const s = subs.get(k)
+          if (s) for (const fn of s) { try { fn(ev) } catch {} }
         }
       }
-      const dispatch = payload => {
-        if (!payload || typeof payload !== 'object' || typeof payload.mount !== 'string') return
-        for (const sub of subs) {
-          if (!sub.mounts || sub.mounts.has(payload.mount)) {
-            try { sub.listener(payload) } catch {}
-          }
-        }
-      }
-      const connect = async () => {
-        if (activeCtrl || subs.size === 0 || !isVisible()) return
-        const fetchImpl = typeof fetch === 'function' ? fetch : getFetch?.()
-        if (typeof fetchImpl !== 'function' || typeof AbortController !== 'function' || typeof TextDecoder !== 'function') return
-        const ctrl = new AbortController()
-        activeCtrl = ctrl
-        let gotStream = false
-        try {
-          const res = await fetchImpl(DSH_FS_EVENTS_URL, {
-            method: 'GET',
-            headers: { accept: 'text/event-stream' },
-            cache: 'no-store',
-            signal: ctrl.signal,
-          })
-          if (!res?.ok || !res.body || typeof res.body.getReader !== 'function') return
-          gotStream = true
-          retryMs = 1500
-          const reader = res.body.getReader()
-          const decoder = new TextDecoder()
-          let buf = ''
-          for (;;) {
-            const { done, value } = await reader.read()
-            if (done || ctrl.signal.aborted) break
-            buf += decoder.decode(value, { stream: true })
-            if (buf.length > 65536) buf = buf.slice(-32768)
-            let nl
-            while ((nl = buf.indexOf('\n')) >= 0) {
-              const line = buf.slice(0, nl).trim()
-              buf = buf.slice(nl + 1)
-              if (!line.startsWith('data:')) continue
-              const raw = line.slice(5).trim()
-              if (!raw) continue
-              try { dispatch(JSON.parse(raw)) } catch {}
-            }
-          }
-        } catch {
-        } finally {
-          if (activeCtrl === ctrl) activeCtrl = null
-          if (!ctrl.signal.aborted && subs.size > 0 && isVisible()) {
-            const delay = gotStream ? 1500 : retryMs
-            retryMs = Math.min(15000, Math.round(retryMs * 2))
-            retryTimer = setTimeout(() => {
-              retryTimer = null
-              void connect()
-            }, delay)
-          }
-        }
-      }
-      const onVisibility = () => {
-        if (isVisible() && subs.size > 0) void connect()
-        else stop()
-      }
-      const hub = {
-        version: 1,
-        subscribe(mounts, listener) {
-          if (typeof listener !== 'function') return () => {}
-          const mountSet = Array.isArray(mounts) && mounts.length > 0 ? new Set(mounts) : null
-          const entry = { mounts: mountSet, listener }
-          subs.add(entry)
-          if (!visibilityBound && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-            document.addEventListener('visibilitychange', onVisibility)
-            visibilityBound = true
-          }
-          if (isVisible()) void connect()
-          return () => {
-            subs.delete(entry)
-            if (subs.size === 0) {
-              stop()
-              if (visibilityBound && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
-                document.removeEventListener('visibilitychange', onVisibility)
-                visibilityBound = false
+      const start = () => {
+        if (ac || !any() || !vis()) return
+        const fn = (typeof fp === 'function' ? fp() : null) ?? (typeof fetch === 'function' ? fetch : null)
+        if (typeof fn !== 'function' || typeof AbortController !== 'function' || typeof TextDecoder !== 'function') return
+        const c = new AbortController()
+        ac = c
+        void (async () => {
+          try {
+            const res = await fn('dsh-fs/events', { headers: { accept: 'text/event-stream' }, cache: 'no-store', signal: c.signal })
+            if (!res?.ok || !res.body?.getReader) throw new Error('stream')
+            wait = 1000
+            const r = res.body.getReader()
+            const dec = new TextDecoder()
+            let buf = ''
+            try {
+              for (;;) {
+                const { done, value } = await r.read()
+                if (done || c.signal.aborted) break
+                buf += dec.decode(value, { stream: true }).replaceAll('\r\n', '\n')
+                if (buf.length > 65536) buf = buf.slice(-32768)
+                for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
+                  const blk = buf.slice(0, i)
+                  buf = buf.slice(i + 2)
+                  const data = blk.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart()).join('\n')
+                  if (data) { try { emit(JSON.parse(data)) } catch {} }
+                }
+              }
+            } finally { try { r.releaseLock() } catch {} }
+          } catch {} finally {
+            if (ac === c) {
+              ac = null
+              if (!c.signal.aborted && any() && vis() && !tm) {
+                const d = wait
+                wait = Math.min(wait * 2, 15000)
+                tm = setTimeout(() => { tm = null; start() }, d)
               }
             }
           }
+        })()
+      }
+      const onVis = () => { if (vis()) { wait = 1000; start() } else stop() }
+      const sync = () => {
+        if (any()) {
+          if (!bound && typeof document !== 'undefined') { document.addEventListener?.('visibilitychange', onVis); bound = true }
+          if (vis()) start()
+          else stop()
+        } else {
+          stop()
+          if (bound && typeof document !== 'undefined') { document.removeEventListener?.('visibilitychange', onVis); bound = false }
+        }
+      }
+      const hub = {
+        version: 1,
+        setFetch(fn) { if (!fp && typeof fn === 'function') fp = fn },
+        subscribe(mounts, fn) {
+          if (typeof fn !== 'function') return () => {}
+          const list = typeof mounts === 'string' ? (mounts ? [mounts] : []) : (Array.isArray(mounts) ? mounts.filter(m => typeof m === 'string' && m) : [])
+          if (!list.length) return () => {}
+          for (const m of list) {
+            let s = subs.get(m)
+            if (!s) { s = new Set(); subs.set(m, s) }
+            s.add(fn)
+          }
+          sync()
+          return () => {
+            for (const m of list) {
+              const s = subs.get(m)
+              if (s) { s.delete(fn); if (!s.size) subs.delete(m) }
+            }
+            sync()
+          }
         },
       }
-      host[DSH_FS_EVENTS_KEY] = hub
+      host[key] = hub
       return hub
     }
 
@@ -647,7 +643,7 @@ window.__ModuleLoader__.load({
         const sessions = ctx.get?.('sessions')
         if (typeof uiWorkspace?.openSession === 'function') uiWorkspace.openSession(sessionId)
         else if (typeof sessions?.open === 'function') sessions.open(sessionId)
-        ctx.layout?.selectPanel?.('conversation')
+        ctx.layout?.selectPanel?.(null)
         if (view) switchConversationView(sessionId, view, '', null, viewLabel)
       }
 
@@ -662,7 +658,7 @@ window.__ModuleLoader__.load({
             if (typeof uiWorkspace?.openSession === 'function') uiWorkspace.openSession(targetSid)
             const switched = switchConversationView(targetSid, VIEW_ID, memorialId || '', convActions, viewLabel)
             if (switched) {
-              ctx.layout?.selectPanel?.('conversation')
+              ctx.layout?.selectPanel?.(null)
               const capturedSeq = focusSeq
               void refresh({ force: true, sessionId: targetSid }).then(nextSnap => {
                 if (disposed || focusSeq !== capturedSeq || !memorialId) return
@@ -675,7 +671,7 @@ window.__ModuleLoader__.load({
               return
             }
             if (typeof document === 'undefined' && ctx.get?.('uiConversation')?.binding) {
-              ctx.layout?.selectPanel?.('conversation')
+              ctx.layout?.selectPanel?.(null)
               void refresh({ force: true, sessionId: targetSid })
               return
             }
@@ -714,10 +710,10 @@ window.__ModuleLoader__.load({
         subscribe(fn) {
           listeners.add(fn)
           if (!disposed && !unsubFsEvents && listeners.size === 1) {
-            unsubFsEvents = getSharedDshFsEvents(getFetch).subscribe(['memorials'], ev => {
+            unsubFsEvents = getDshFsEventsBus(getFetch)?.subscribe(['memorials'], ev => {
               if (disposed) return
               if (typeof ev?.rev !== 'number' || ev.rev > snap.rev) scheduleRefresh()
-            })
+            }) ?? null
           }
           return () => {
             listeners.delete(fn)
@@ -1260,7 +1256,7 @@ window.__ModuleLoader__.load({
           id: PANEL_ID,
         }, ({ size = 16 }) => h(IconMemorial, { size })))
       },
-      _internal: { createMemorialStore, countPendingBreakdown, IconMemorial, memorialSentRule, extractToolTouchesMemorial, getSharedDshFsEvents },
+      _internal: { createMemorialStore, countPendingBreakdown, IconMemorial, memorialSentRule, extractToolTouchesMemorial, getDshFsEventsBus },
     }
   },
   meta: () => ({

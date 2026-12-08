@@ -616,7 +616,69 @@ export function apply(ctx, config) {
   const fibers = new Map()
   const toolCalls = new WeakMap()
   const outcomeWrites = new Map()
+  const turnEpochs = new Map()
+  const waitingSubagents = new Map()
   let closing = false
+
+  const hasPendingInbox = agent => {
+    const inbox = agent?.inbox
+    if (!inbox) return false
+    if (inbox.hasPending === true) return true
+    return (inbox.nextTurn?.length ?? 0) > 0 || (inbox.nextStep?.length ?? 0) > 0
+  }
+
+  const hasActiveSubagents = agent => {
+    if (!agent || agent.session?.header?.origin === 'subagent') return false
+    const subagents = ctx.get?.('subagents')
+    if (typeof subagents?.capacityOf !== 'function') return false
+    try {
+      return (subagents.capacityOf(agent)?.running ?? 0) > 0
+    } catch {
+      return false
+    }
+  }
+
+  const nextEpoch = sessionId => {
+    const next = (turnEpochs.get(sessionId) ?? 0) + 1
+    turnEpochs.delete(sessionId)
+    turnEpochs.set(sessionId, next)
+    return next
+  }
+
+  const enqueueOutcome = (sessionId, event) => {
+    const next = (outcomeWrites.get(sessionId) ?? Promise.resolve()).then(() => recordOutcome(sessionId, event))
+    outcomeWrites.set(sessionId, next)
+    void next.then(() => { if (outcomeWrites.get(sessionId) === next) outcomeWrites.delete(sessionId) })
+  }
+
+  const deferTurnComplete = (sessionId, agent, event, epoch) => {
+    const subagents = ctx.get?.('subagents')
+    if (typeof subagents?.waitForTreeWork !== 'function') return false
+    waitingSubagents.delete(sessionId)
+    waitingSubagents.set(sessionId, epoch)
+    let waitPromise
+    try {
+      const waits = [Promise.resolve(subagents.waitForTreeWork(agent))]
+      if (typeof agent.whenIdle === 'function') waits.push(Promise.resolve(agent.whenIdle()))
+      waitPromise = Promise.all(waits)
+    } catch {
+      if (waitingSubagents.get(sessionId) === epoch) waitingSubagents.delete(sessionId)
+      return false
+    }
+    void waitPromise.then(() => {
+      if (closing) return
+      if (waitingSubagents.get(sessionId) === epoch) waitingSubagents.delete(sessionId)
+      if (turnEpochs.get(sessionId) !== epoch) return
+      const live = ctx.agents?.get?.(sessionId)
+      if (live === agent && (live.status === 'running' || hasPendingInbox(live))) return
+      connector?.bridge?.onSessionEvent(sessionId, event)
+      enqueueOutcome(sessionId, event)
+      connector?.bridge?.onStatus(sessionId)
+    }, () => {
+      if (waitingSubagents.get(sessionId) === epoch) waitingSubagents.delete(sessionId)
+    })
+    return true
+  }
   const fsInit = fsStore.initialize().then(({ rwRoot }) => {
     if (!closing && rwRoot !== registeredRoot) {
       unregisterMount?.()
@@ -639,6 +701,8 @@ export function apply(ctx, config) {
   registerApiTools(ctx, api, ready, fsStore)
   ctx.effect(() => async () => {
     closing = true
+    turnEpochs.clear()
+    waitingSubagents.clear()
     unregisterMount?.()
     unregisterMount = null
     await connector?.stop()
@@ -684,15 +748,25 @@ export function apply(ctx, config) {
       const calls = toolCalls.get(session)
       toolName = calls?.get(event.data.message.toolCallId)
       calls?.delete(event.data.message.toolCallId)
+    } else if (event.type === 'turn/start') {
+      nextEpoch(sessionId)
+      waitingSubagents.delete(sessionId)
     } else if (event.type === 'turn/end') {
       toolCalls.delete(session)
+      const reason = event.data?.reason
+      const isNormal = reason?.kind !== 'error' && reason?.kind !== 'aborted'
+      const epoch = nextEpoch(sessionId)
+      waitingSubagents.delete(sessionId)
+      if (isNormal) {
+        const live = ctx.agents?.get?.(sessionId)
+        if (hasPendingInbox(live)) return
+        if (hasActiveSubagents(live) && deferTurnComplete(sessionId, live, event, epoch)) return
+      }
     }
     connector?.bridge?.onSessionEvent(sessionId, event, toolName)
     const finished = event.type === 'tool/result' && toolName === `mcp__${HUB_SERVER}__finish_execution` && event.data.message.isError !== true
     if (!finished && event.type !== 'turn/start' && event.type !== 'turn/end') return
-    const next = (outcomeWrites.get(sessionId) ?? Promise.resolve()).then(() => recordOutcome(sessionId, event))
-    outcomeWrites.set(sessionId, next)
-    void next.then(() => { if (outcomeWrites.get(sessionId) === next) outcomeWrites.delete(sessionId) })
+    enqueueOutcome(sessionId, event)
   })
 
   async function recordOutcome(sessionId, event) {
@@ -720,10 +794,13 @@ export function apply(ctx, config) {
     }
   }
 
-  const liveOf = run => ({
-    running: ctx.agents.get(run.sessionId)?.status === 'running',
-    archived: ctx.workspaceRegistry?.archivedSessionIds?.includes(run.sessionId) === true,
-  })
+  const liveOf = run => {
+    const live = ctx.agents.get(run.sessionId)
+    return {
+      running: live?.status === 'running' || waitingSubagents.has(run.sessionId) || hasPendingInbox(live) || hasActiveSubagents(live),
+      archived: ctx.workspaceRegistry?.archivedSessionIds?.includes(run.sessionId) === true,
+    }
+  }
   const runView = run => {
     const live = liveOf(run)
     return {

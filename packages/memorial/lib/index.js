@@ -268,9 +268,11 @@ export function apply(ctx) {
       const next = fn(current)
       if (next.state !== current) {
         await domain.global.set(next.state)
-        await fsStore?.syncStateToDisk(current, next.state).catch(error => {
-          ctx.logger?.warn?.(`memorial: disk sync failed: ${error?.message ?? error}`)
-        })
+        if (!options.skipDiskSync) {
+          await fsStore?.syncStateToDisk(current, next.state).catch(error => {
+            ctx.logger?.warn?.(`memorial: disk sync failed: ${error?.message ?? error}`)
+          })
+        }
         bus.emitChange({
           mount: 'memorials',
           rev: next.state.rev,
@@ -307,6 +309,10 @@ export function apply(ctx) {
       commitWrite: async input => {
         await ready
         return fsStore.commitWrite(input)
+      },
+      restore: async files => {
+        await ready
+        return fsStore.restoreFromBackup(files)
       },
     })
   }
@@ -363,7 +369,10 @@ export function apply(ctx) {
     if (decision.kind === 'reject' || signal?.aborted) return decision
     if (!Array.isArray(decision.messages) || decision.messages.length === 0) return decision
     if (decision.messages.some(message => message?.source?.kind === SOURCE_KIND)) return decision
-    const firstUserIndex = decision.messages.findIndex(message => message?.source?.kind === 'user' || message?.role === 'user')
+    const explicitUserIndex = decision.messages.findIndex(message => message?.source?.kind === 'user' || (message?.role === 'user' && !message?.source?.kind))
+    const firstUserIndex = explicitUserIndex >= 0
+      ? explicitUserIndex
+      : decision.messages.findIndex(message => message?.role === 'user')
     if (firstUserIndex < 0) return decision
 
     const sessionId = typeof agent?.session?.id === 'string'

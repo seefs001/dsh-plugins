@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { attachDshFsHostRuntime, attachWritableDirGrant } from './dsh-fs.js'
+import { attachDshFsHostRuntime } from './dsh-fs.js'
 import { MOUNT_ID, createCheatSheetFsStore, pinnedEqual } from './fs-store.js'
 import {
   DOMAIN_SPEC, InputError, applyManualBackfill, explicitSkill, isSkillName, loadedSkill, recordUse, setPinned,
@@ -133,7 +133,6 @@ export async function apply(ctx) {
     },
     enqueue,
   })
-  attachWritableDirGrant(ctx, () => fsStore.getPrefsDir())
 
   const write = change => enqueue(async () => {
     if (closed) return domain.global.get()

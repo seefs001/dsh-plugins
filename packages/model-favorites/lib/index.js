@@ -1,4 +1,4 @@
-import { attachDshFsHostRuntime, attachWritableDirGrant } from './dsh-fs.js'
+import { attachDshFsHostRuntime } from './dsh-fs.js'
 import { MOUNT_ID, createModelFavoritesFsStore, favoritesEqual } from './fs-store.js'
 import { ACTIONS, DOMAIN_SPEC, OpError, applyOp } from './state.js'
 
@@ -79,10 +79,6 @@ export function apply(ctx) {
         enqueue,
       })
     : null
-
-  if (enableDshFs && fsStore) {
-    attachWritableDirGrant(ctx, () => fsStore.getPrefsDir())
-  }
 
   const ready = openDomain(ctx).then(async domain => {
     openDomainRef = domain

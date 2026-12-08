@@ -2621,6 +2621,48 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
     }
   }
 
+  const restoreFromBackup = async files => {
+    if (disposed || !Array.isArray(files) || files.length === 0) return
+    for (const file of files) {
+      if (!file || typeof file.targetPath !== 'string' || typeof file.content !== 'string') continue
+      const safePath = await assertRealpathWithin(canonicalRoot, file.targetPath)
+      await writeFileAtomic(safePath, file.content, { echoSuppressor })
+      await clearErrorSidecar(safePath)
+    }
+    const current = await readState()
+    const byId = new Map(current.memorials.map(m => [m.id, m]))
+    let entries = []
+    try {
+      entries = await readdir(canonicalRoot, { withFileTypes: true })
+    } catch {}
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !VALID_ID_RE.test(entry.name) || entry.name.startsWith('new-')) continue
+      const existing = byId.get(entry.name) ?? null
+      const hydrated = await hydrateMemorialFromDisk(entry.name, existing)
+      if (hydrated) byId.set(entry.name, hydrated)
+    }
+    try {
+      const idxRaw = await readFile(indexFile, 'utf8')
+      const idxParsed = parseYaml(idxRaw)
+      if (isRecord(idxParsed) && Array.isArray(idxParsed.items)) {
+        for (const row of idxParsed.items) {
+          if (!isRecord(row) || typeof row.id !== 'string') continue
+          const target = byId.get(row.id)
+          if (!target) continue
+          byId.set(row.id, {
+            ...target,
+            pinned: row.pinned === true,
+            sortOrder: Number.isInteger(row.sortOrder) ? row.sortOrder : null,
+          })
+        }
+      }
+    } catch {}
+    await mutate(cur => ({
+      state: pruneState({ ...cur, rev: cur.rev + 1, memorials: [...byId.values()] }),
+      result: { restored: true },
+    }), { skipDiskSync: true })
+  }
+
   const dispose = () => {
     disposed = true
     for (const timer of pendingTimers.values()) clearTimeout(timer)
@@ -2646,6 +2688,7 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
     exportSettingsMirror,
     validateWrite,
     commitWrite,
+    restoreFromBackup,
     dispose,
   }
 }

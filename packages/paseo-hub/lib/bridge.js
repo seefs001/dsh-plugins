@@ -46,6 +46,24 @@ function normalizeSessionUrlTemplate(value) {
 
 const textOf = content => (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('')
 
+function hasPendingInbox(agent) {
+  const inbox = agent?.inbox
+  if (!inbox) return false
+  if (inbox.hasPending === true) return true
+  return (inbox.nextTurn?.length ?? 0) > 0 || (inbox.nextStep?.length ?? 0) > 0
+}
+
+function hasActiveSubagents(ctx, agent) {
+  if (!agent || agent.session?.header?.origin === 'subagent') return false
+  const subagents = ctx.get?.('subagents')
+  if (typeof subagents?.capacityOf !== 'function') return false
+  try {
+    return (subagents.capacityOf(agent)?.running ?? 0) > 0
+  } catch {
+    return false
+  }
+}
+
 export function agentSnapshot(ctx, sessionId, run, options = {}) {
   const agent = ctx.agents.get(sessionId)
   const session = agent?.session ?? ctx.get?.('sessions')?.get?.(sessionId)
@@ -53,7 +71,8 @@ export function agentSnapshot(ctx, sessionId, run, options = {}) {
     ? (session && ctx.get?.('workingDirectory')?.get(session)) ?? run.worktree.path
     : session?.header?.cwd ?? run?.cwd ?? ''
   const archived = ctx.workspaceRegistry?.archivedSessionIds?.includes(sessionId) === true
-  const status = agent === undefined ? 'idle' : agent.status === 'running' ? 'running' : 'idle'
+  const running = agent !== undefined && (agent.status === 'running' || hasPendingInbox(agent) || hasActiveSubagents(ctx, agent))
+  const status = running ? 'running' : 'idle'
   const current = agent?.model?.current?.()
   const now = new Date().toISOString()
   return {

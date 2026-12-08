@@ -452,6 +452,14 @@ export class PiLoadout {
       this.releaseAgent(agent)
       return false
     }
+    const provider = agent?.model?.current?.()?.provider ?? agent?.session?.requestHeader?.()?.config?.provider ?? ''
+    if (typeof provider === 'string' && provider.startsWith('acp-')) {
+      const previous = record.releaseMask
+      record.releaseMask = undefined
+      record.maskKey = undefined
+      previous?.()
+      return false
+    }
     const candidates = new Set([
       ...this.scopedNames,
       ...this.globalNames,

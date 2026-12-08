@@ -5,8 +5,9 @@ export const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled
 export const STALE_GATES = ['off', 'warn', 'block']
 export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
 export const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
-export const LINK_KINDS = ['memorial', 'canvas', 'file']
+export const LINK_KINDS = ['memorial', 'canvas', 'file', 'github']
 export const MEMORIAL_SUBTYPES = ['doc', 'board']
+export const GITHUB_SUBTYPES = ['pr', 'issue']
 export const EVIDENCE_ATTACHMENT_KINDS = ['image', 'canvas', 'memorial', 'file', 'url']
 export const EVIDENCE_KIND_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 export const AS_BUILT_HEADING = '## As-built · Deviations from Plan'
@@ -60,7 +61,7 @@ export const DEFAULT_KICKOFF_TEMPLATES = {
     '{{links}}',
     '{{/links}}',
     '',
-    '阶段推进、子任务完成或遇到阻塞时，请通过 board_write 同步更新看板状态。',
+    '阶段推进、子任务完成或遇到阻塞时，请更新 `~/.dsh/fs/board/tasks/{{id}}.md` 同步看板状态。',
   ].join('\n'),
   en: [
     'Work on board task [{{id}}] {{title}}.',
@@ -78,7 +79,7 @@ export const DEFAULT_KICKOFF_TEMPLATES = {
     '{{links}}',
     '{{/links}}',
     '',
-    'Keep progress updated via board_write when milestones complete or blockers appear.',
+    'Keep progress updated in `~/.dsh/fs/board/tasks/{{id}}.md` when milestones complete or blockers appear.',
   ].join('\n'),
 }
 
@@ -275,10 +276,26 @@ function normalizeDueAt(value) {
   return trimmed
 }
 
+const GITHUB_SHORT_RE = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/
+const GITHUB_URL_RE = /^https?:\/\/[^/\s]+\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(pull|issues)\/(\d+)(?:[/?#].*)?$/i
+
+export function inferGithubSubtype(ref, rawSubtype) {
+  if (rawSubtype === 'pr' || rawSubtype === 'issue') return rawSubtype
+  const m = GITHUB_URL_RE.exec(String(ref ?? ''))
+  if (!m) return undefined
+  return m[2].toLowerCase() === 'pull' ? 'pr' : 'issue'
+}
+
 function normalizeLinkRef(kind, raw) {
   if (typeof raw !== 'string') return ''
   let trimmed = raw.trim()
-  if (!trimmed) return ''
+  if (!trimmed || hasControlChars(trimmed)) return ''
+  if (kind === 'github') {
+    const short = GITHUB_SHORT_RE.exec(trimmed)
+    if (short) return `https://github.com/${short[1]}/issues/${short[2]}`.slice(0, MAX_LINK_REF_LEN)
+    if (!/^https?:\/\/\S/i.test(trimmed)) return ''
+    return trimmed.slice(0, MAX_LINK_REF_LEN)
+  }
   if (kind !== 'memorial') {
     trimmed = trimmed.replace(/\\/g, '/')
     if (trimmed.startsWith('./')) trimmed = trimmed.slice(2)
@@ -286,8 +303,13 @@ function normalizeLinkRef(kind, raw) {
   return trimmed.slice(0, MAX_LINK_REF_LEN)
 }
 
-function deriveLinkTitle(ref, rawTitle) {
+function deriveLinkTitle(ref, rawTitle, kind = '') {
   if (typeof rawTitle === 'string' && rawTitle.trim()) return rawTitle.trim().slice(0, MAX_LINK_TITLE_LEN)
+  if (kind === 'github') {
+    const m = GITHUB_URL_RE.exec(ref)
+    if (m) return `${m[1]}#${m[3]}`.slice(0, MAX_LINK_TITLE_LEN)
+    return ref.slice(0, MAX_LINK_TITLE_LEN)
+  }
   const base = basename(ref)
   return (base || ref).slice(0, MAX_LINK_TITLE_LEN)
 }
@@ -298,9 +320,11 @@ function normalizeLinkItem(raw, fallbackNow) {
   const ref = normalizeLinkRef(kind, raw.ref)
   if (!ref) return null
   const id = isId(raw.id) ? raw.id : makeId('lnk')
-  const title = deriveLinkTitle(ref, raw.title)
-  const subtype = kind === 'memorial' ? (raw.subtype === 'board' ? 'board' : 'doc') : undefined
-  const cwd = normalizeCwd(raw.cwd)
+  const title = deriveLinkTitle(ref, raw.title, kind)
+  const subtype = kind === 'memorial'
+    ? (raw.subtype === 'board' ? 'board' : 'doc')
+    : (kind === 'github' ? inferGithubSubtype(ref, raw.subtype) : undefined)
+  const cwd = kind === 'github' ? null : normalizeCwd(raw.cwd)
   const addedAt = Number.isFinite(raw.addedAt) ? raw.addedAt : fallbackNow
   return {
     id,
@@ -2323,8 +2347,12 @@ export function applyOp(state, op, ctx = {}) {
       const resourceRef = normalizeLinkRef(kind, op.ref)
       if (!resourceRef) throw new OpError('ref must be a non-empty string', 'invalid_link_ref')
       const project = state.projects.find(p => p.id === existing.projectId) ?? null
-      const cwd = normalizeCwd(op.cwd ?? (kind !== 'memorial' ? (ctx.cwd ?? project?.cwd) : null))
-      const subtype = kind === 'memorial' ? (op.subtype === 'board' ? 'board' : 'doc') : undefined
+      const cwd = kind === 'github'
+        ? null
+        : normalizeCwd(op.cwd ?? (kind !== 'memorial' ? (ctx.cwd ?? project?.cwd) : null))
+      const subtype = kind === 'memorial'
+        ? (op.subtype === 'board' ? 'board' : 'doc')
+        : (kind === 'github' ? inferGithubSubtype(resourceRef, op.subtype) : undefined)
       const prevLinks = Array.isArray(existing.links) ? existing.links : []
       const matchIdx = prevLinks.findIndex(item => item.kind === kind && item.ref === resourceRef)
       let nextLinks
@@ -2336,8 +2364,8 @@ export function applyOp(state, op, ctx = {}) {
           : prev.title
         const nextSubtype = kind === 'memorial'
           ? (op.subtype !== undefined ? (op.subtype === 'board' ? 'board' : 'doc') : (prev.subtype === 'board' ? 'board' : 'doc'))
-          : undefined
-        const nextCwd = cwd ?? prev.cwd ?? null
+          : (kind === 'github' ? inferGithubSubtype(resourceRef, op.subtype ?? prev.subtype) : undefined)
+        const nextCwd = kind === 'github' ? null : (cwd ?? prev.cwd ?? null)
         link = {
           id: prev.id,
           kind,
@@ -2356,7 +2384,7 @@ export function applyOp(state, op, ctx = {}) {
           id: makeId('lnk'),
           kind,
           ref: resourceRef,
-          title: deriveLinkTitle(resourceRef, op.title),
+          title: deriveLinkTitle(resourceRef, op.title, kind),
           ...(subtype ? { subtype } : {}),
           ...(cwd ? { cwd } : {}),
           addedAt: now,
@@ -2743,7 +2771,9 @@ export function formatTaskSnapshot(state, task, { heading, tasksDir } = {}) {
   const links = Array.isArray(task.links) ? task.links : []
   if (links.length > 0) {
     const items = links.slice(0, 12).map(link => {
-      const tag = link.kind === 'memorial' ? `memorial/${link.subtype ?? 'doc'}` : link.kind
+      const tag = link.kind === 'memorial'
+        ? `memorial/${link.subtype ?? 'doc'}`
+        : (link.kind === 'github' && link.subtype ? `github/${link.subtype}` : link.kind)
       const label = clampBytes(link.title, 100)
       const refText = clampBytes(link.ref, 180)
       return `  - [${tag}] ${label} (${refText})`

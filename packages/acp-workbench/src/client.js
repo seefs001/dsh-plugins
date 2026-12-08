@@ -6493,6 +6493,59 @@ window.__ModuleLoader__.load({
         }
 
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: NS, locale: NS }, LazyPage))
+        function getPanelNavBus() {
+          const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+          if (!root) return null
+          const key = Symbol.for('dsh-plugins.panel-nav.v1')
+          if (!root[key]) {
+            let seq = 0
+            const latest = new Map()
+            const listeners = new Map()
+            root[key] = {
+              version: 1,
+              navigate(panelId, target = null) {
+                if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+                seq += 1
+                const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+                latest.set(panelId, entry)
+                let handled = false
+                const set = listeners.get(panelId)
+                if (set) {
+                  for (const fn of Array.from(set)) {
+                    try {
+                      if (fn(entry) === true) handled = true
+                    } catch {}
+                  }
+                }
+                return { seq, handled }
+              },
+              peek(panelId) {
+                return latest.get(panelId) ?? null
+              },
+              subscribe(panelId, fn) {
+                if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+                let set = listeners.get(panelId)
+                if (!set) { set = new Set(); listeners.set(panelId, set) }
+                set.add(fn)
+                return () => {
+                  set.delete(fn)
+                  if (set.size === 0) listeners.delete(panelId)
+                }
+              },
+            }
+          }
+          return root[key]
+        }
+        const navBus = getPanelNavBus()
+        if (navBus) {
+          const unsubNav = navBus.subscribe(NS, () => {
+            ctx.get?.('layout')?.selectPanel?.(NS)
+            return true
+          })
+          const pendingNav = navBus.peek(NS)
+          if (pendingNav && Date.now() - pendingNav.ts < 15000) ctx.get?.('layout')?.selectPanel?.(NS)
+          ctx.effect(() => unsubNav, 'acp-workbench: panel-nav')
+        }
         function Icon({ size = 16 }) {
           return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true },
             h('rect', { x: 3, y: 4, width: 18, height: 13, rx: 2 }), h('path', { d: 'm7 8 3 2.5L7 13m6 0h4M8 21h8m-4-4v4' }))

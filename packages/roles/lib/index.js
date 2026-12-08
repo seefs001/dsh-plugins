@@ -445,6 +445,10 @@ export function apply(ctx) {
     summary: 'User roles, system prompts, inline skills, and session role selections (<roleId>/ROLE.md)',
     validateWrite: fsStore.validateWrite,
     commitWrite: fsStore.commitWrite,
+    restore: async files => {
+      await ready
+      return fsStore.restoreFromBackup(files)
+    },
   })
   let unregisterMount = registerRolesMount(registeredRoot)
 
@@ -737,6 +741,22 @@ export function apply(ctx) {
       return { ...result, ...snapshot() }
     })
   }
+
+  const ROLES_BRIDGE_KEY = Symbol.for('dsh-plugins.roles.v1')
+  const rolesBridge = {
+    version: 1,
+    assignSessionRole(sessionId, roleId) {
+      if (typeof sessionId !== 'string' || !sessionId.trim()) return Promise.resolve(null)
+      const normalized = roleId === null || roleId === '' ? null : String(roleId).trim()
+      return run({ action: 'select', sessionId: sessionId.trim(), roleId: normalized }, sessionId.trim(), true)
+    },
+  }
+  ctx.effect(() => {
+    globalThis[ROLES_BRIDGE_KEY] = rolesBridge
+    return () => {
+      if (globalThis[ROLES_BRIDGE_KEY] === rolesBridge) delete globalThis[ROLES_BRIDGE_KEY]
+    }
+  }, 'roles: cross-plugin bridge')
 
   const rejected = (res, peer) => {
     if (peer?.principal?.kind === 'owner') return false

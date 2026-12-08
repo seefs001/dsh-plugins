@@ -1,4 +1,4 @@
-import { attachDshFsHostRuntime, attachWritableDirGrant } from './dsh-fs.js'
+import { attachDshFsHostRuntime } from './dsh-fs.js'
 import { MOUNT_ID, createSessionGroupsFsStore, groupsEqual } from './fs-store.js'
 
 export const name = 'session-groups'
@@ -253,10 +253,6 @@ export function apply(ctx) {
         enqueue,
       })
     : null
-
-  if (enableDshFs && fsStore) {
-    attachWritableDirGrant(ctx, () => fsStore.getPrefsDir())
-  }
 
   const ready = openDomain(ctx).then(async domain => {
     openDomainRef = domain

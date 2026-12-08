@@ -21,7 +21,7 @@ export const DEFAULT_GENERATE_PROMPT = [
   '1. Framing (`principle-experience-first` + `principle-minimize-reader-load`): Frame everything from the user’s experience, observable behavior, and decisions across the whole session. Cut cognitive load so every section earns its place.',
   '2. Structure (`technical-writing`): Ground any concept before leaning on it. Lead with the overall conclusion. Organize around whole-session background -> full set of outcomes -> key trade-offs -> overall status using 3-5 short scannable `##` / `###` headings so the outline/TOC reads like a 60-second global map.',
   '3. Honesty (`principle-prove-it-works`): Separate what is actually verified from what is inferred or still unverified across all milestones. Never claim done on unverified behavior and never invent numbers.',
-  '4. Final Polish (`unslop`): Before outputting or calling `memorial_submit`, run an editorial pass over the draft to remove every AI writing tell and any leaked engineering jargon.',
+  '4. Final Polish (`unslop`): Before outputting or writing `brief.md`, run an editorial pass over the draft to remove every AI writing tell and any leaked engineering jargon.',
   '',
   'Strict Audience Rule (CRITICAL: the reader is a USER, NOT a code reviewer):',
   '- Explain user-visible behavior, real-world impact, plain-language causes, and product/workflow trade-offs.',

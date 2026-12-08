@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { extname, isAbsolute, join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { agySubagentIdOf, applyLateCompactions, cliParentOf, createTrace, foldEvents, foldTerminal, mergePermissionToolCall, mergeToolUpdate, namedPlan, recordAgySubagentLaunch, resolveAgyParent } from './trace.js'
@@ -36,8 +37,10 @@ import {
   ensureDshFsDirectories,
   formatDshFsIndex,
   getDshFsBus,
+  getDshHomeDir,
   isDshFsDiskEnabled,
   resolveMainRepoRoot,
+  safePathSegment,
   serializeBoundedTraceJsonl,
   sha256,
   writeAgentTreeProjection,
@@ -1472,6 +1475,7 @@ class AcpTurn {
     })
     signal.throwIfAborted()
     this.session.native.lastMessageId = input.lastMessageId
+    if (input.appliedSystemPromptFallback) this.session.systemPromptAppendApplied = true
     this.run.handoff = input.handoff
     this.run.context = input.context
     this.run.state = 'running'
@@ -2117,18 +2121,49 @@ export class NativeAcp {
     }
   }
 
+  async workspaceProjectDirectoriesFor(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId) return []
+    const dirs = []
+    const seen = new Set()
+    const add = value => {
+      if (typeof value !== 'string' || !isAbsolute(value) || seen.has(value)) return
+      seen.add(value)
+      dirs.push(value)
+    }
+    const lookup = globalThis[Symbol.for('dsh-plugins.workspace-projects.v1')]
+    if (typeof lookup === 'function') {
+      try {
+        const live = lookup(sessionId)
+        if (Array.isArray(live)) {
+          for (const item of live) add(item)
+        }
+      } catch {}
+    }
+    if (dirs.length === 0) {
+      const mountsFile = join(getDshHomeDir(), 'run', safePathSegment(sessionId), 'view', 'workspaces', 'mounts.json')
+      try {
+        const parsed = JSON.parse(await readFile(mountsFile, 'utf8'))
+        for (const item of parsed?.dirs ?? []) add(item?.path)
+      } catch {}
+    }
+    return dirs
+  }
+
   async dshFsAdditionalDirectoriesFor(session) {
     const sessionId = session?.native?.sessionId
     const rootSessionId = session?.native?.rootSessionId
     const parentSessionId = session?.native?.parentSessionId
     const cwd = session?.cwd
-    return ensureDshFsDirectories({
+    const baseDirs = await ensureDshFsDirectories({
       sessionId,
       rootSessionId,
       parentSessionId,
       cwd,
       forceDisk: this.projectDshFs === true,
     })
+    const extraDirs = await this.workspaceProjectDirectoriesFor(sessionId)
+    if (!extraDirs.length) return baseDirs
+    return [...new Set([...baseDirs, ...extraDirs])]
   }
 
   rootSessionIdFor(agentOrSessionId) {
@@ -3665,13 +3700,17 @@ export class NativeAcp {
     if (meta.hostBridgePromptApplied && meta.hostBridgePromptChars > 0) {
       pushItem({ kind: 'host-bridge', action: 'sent', reason: 'system-prompt-append', chars: meta.hostBridgePromptChars })
     }
+    const adopting = session.native.imported && !last
     const systemMessage = messages.findLast(message => message.role === 'system')
+    const rawSystemFallback = fresh && !adopting && policy.systemPromptAppend && !meta.systemPromptAppendApplied
+      ? extractSystemPromptText(messages)
+      : ''
     if (systemMessage) {
       const chars = messageTextChars(systemMessage)
       if (chars > 0) {
         if (meta.systemPromptAppendApplied && policy.systemPromptAppend) {
           pushItem({ kind: 'system-prompt', action: 'sent', reason: 'system-prompt-append', chars })
-        } else {
+        } else if (!rawSystemFallback) {
           pushItem({ kind: 'system-prompt', action: 'ignored', reason: 'cli-owned', chars })
         }
       }
@@ -3715,7 +3754,6 @@ export class NativeAcp {
     if (!current.length) throw new Error('ACP execution needs a new user message; input was not resent automatically')
     const currentIds = new Set(current.map(message => message.id))
     const currentKinds = new Set(current.map(message => message.source?.kind).filter(Boolean))
-    const adopting = session.native.imported && !last
     const historyMessages = adopting ? [] : selected.filter(message => !currentIds.has(message.id))
     const currentBlocks = []
     const currentTextEntries = []
@@ -3831,11 +3869,34 @@ export class NativeAcp {
     trimInjectedCurrentEntries(currentTextEntries, MAX_HANDOFF)
 
     const currentTextChars = joinedLengthOf(currentTextEntries.map(entry => entry.block.text))
-    const historySep = currentTextChars > 0 ? 2 : 0
-    const historyBudget = Math.max(0, MAX_HANDOFF - currentTextChars - historySep - wrapperOverhead)
+    const systemPrefix = 'DSH session instructions:\n<dsh-system-instructions>\n'
+    const systemSuffix = '\n</dsh-system-instructions>'
+    let systemBlock = ''
+    let appliedSystemPromptFallback = false
+    if (rawSystemFallback) {
+      const maxSystemChars = Math.max(0, MAX_HANDOFF - currentTextChars - (currentTextChars > 0 ? 2 : 0) - systemPrefix.length - systemSuffix.length)
+      const trimmedSystem = maxSystemChars > 0 ? rawSystemFallback.slice(0, maxSystemChars).trim() : ''
+      if (trimmedSystem) {
+        systemBlock = `${systemPrefix}${trimmedSystem}${systemSuffix}`
+        appliedSystemPromptFallback = true
+        pushItem({
+          kind: 'system-prompt',
+          action: trimmedSystem.length < rawSystemFallback.length ? 'compacted' : 'sent',
+          reason: 'handoff-fallback',
+          ...(trimmedSystem.length < rawSystemFallback.length ? { beforeChars: rawSystemFallback.length } : {}),
+          chars: trimmedSystem.length,
+        })
+      } else {
+        pushItem({ kind: 'system-prompt', action: 'dropped', reason: 'budget-trim', beforeChars: rawSystemFallback.length, chars: 0 })
+      }
+    }
+    const systemOverhead = systemBlock ? systemBlock.length + (currentTextChars > 0 ? 2 : 0) : 0
+    const historySep = (currentTextChars > 0 || systemBlock) ? 2 : 0
+    const historyBudget = Math.max(0, MAX_HANDOFF - currentTextChars - systemOverhead - historySep - wrapperOverhead)
     const fitted = fitHistoryToBudget(historyEntries, historyBudget)
 
     const prompt = []
+    if (systemBlock) prompt.push({ type: 'text', text: systemBlock })
     if (fitted.history) {
       prompt.push({ type: 'text', text: `${wrapperPrefix}${fitted.history}${wrapperSuffix}` })
       pushItem({
@@ -3889,7 +3950,7 @@ export class NativeAcp {
       mcp: meta.mcp ?? { servers: (session.injectedMcp ?? []).map(item => item.name), forwardedServers: [] },
       items,
     }
-    return { prompt, text: text || '[Attached input]', lastMessageId: messages.at(-1)?.id, handoff: fresh && !adopting, context }
+    return { prompt, text: text || '[Attached input]', lastMessageId: messages.at(-1)?.id, handoff: fresh && !adopting, context, appliedSystemPromptFallback }
   }
 
   positionOf(agent) {

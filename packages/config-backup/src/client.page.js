@@ -74,6 +74,9 @@ window.__ModuleLoader__.load({
       note_workspacePaths: 'Saved workspace entries (local directory paths)',
       note_scheduleJobs: 'Scheduled jobs',
       note_sessionIds: 'Contains session IDs; usually unneeded across machines',
+      note_taskBoardData: 'Task Board projects, stages, tasks, routines, and settings',
+      note_memorialSettings: 'Memorial generator model, prompt, and review settings',
+      note_modelFavorites: 'Starred favorite models',
       note_unknownDomain: 'Third-party open storage domain',
       note_migratedToDshFs: 'Migrated to ~/.dsh/fs (backed up under DSH-FS files)',
       dshFsFilesCount: '{selected}/{total} files',
@@ -197,6 +200,9 @@ window.__ModuleLoader__.load({
       note_workspacePaths: '已保存的工作区列表（含本地路径）',
       note_scheduleJobs: '定时任务配置',
       note_sessionIds: '包含会话 ID 映射，跨机器迁移通常不需要',
+      note_taskBoardData: '任务看板项目、阶段、任务、常用任务与设置',
+      note_memorialSettings: '奏折生成模型、自定义提示词与审阅设置',
+      note_modelFavorites: '收藏的常用模型',
       note_unknownDomain: '第三方已打开的数据域',
       note_migratedToDshFs: '已迁移至 ~/.dsh/fs（在 DSH-FS 文件中备份）',
       dshFsFilesCount: '已选 {selected}/{total} 个文件',
@@ -300,7 +306,7 @@ window.__ModuleLoader__.load({
     }
 
 
-    function createConfigBackupPage(ctx) {
+    function createConfigBackupPage(ctx, nav = null) {
       const disposeLocale = ctx.locale.register(NS, { en: EN, zh: ZH })
       const t = ctx.locale.bind(NS)
       const tf = (key, vars) => t(key, vars)
@@ -322,7 +328,16 @@ window.__ModuleLoader__.load({
 
       function ConfigBackupPage() {
         useSource(ctx.locale)
-        const [tab, setTab] = React.useState('export')
+        const [tab, setTab] = React.useState(() => (nav?.tab === 'import' ? 'import' : 'export'))
+        React.useEffect(() => {
+          if (!nav?.listeners) return undefined
+          const onNav = () => {
+            if (nav.tab === 'import' || nav.tab === 'export') setTab(nav.tab)
+          }
+          nav.listeners.add(onNav)
+          onNav()
+          return () => { nav.listeners.delete(onNav) }
+        }, [])
 
         const [inventory, setInventory] = React.useState(null)
         const [loadingInv, setLoadingInv] = React.useState(false)

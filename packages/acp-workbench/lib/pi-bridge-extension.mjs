@@ -18,7 +18,61 @@ const READ_ONLY_TOOLS = new Set([
 
 const EDIT_TOOLS = new Set(['write', 'edit'])
 
-const isDshMcpTool = name => typeof name === 'string' && (name.startsWith('mcp__dsh_agents__') || name.startsWith('mcp__dsh_mcp__'))
+const READ_ONLY_DSH_TOOLS = new Set([
+  'github_fetch',
+  'grok_search',
+  'openai_search',
+  'cordis_inspect',
+  'cordis_inspect_list',
+  'cordis_inspect_query',
+  'cordis_inspect_self',
+  'plugin_market',
+  'session_search',
+  'session_trace',
+  'session_event_read',
+  'session_event_search',
+  'session_event_trace',
+  'canvas_check',
+])
+
+const READ_ONLY_DSH_TOOL_ACTIONS = new Map([
+  ['paseo_sync', new Set(['status', 'check', 'validate'])],
+  ['branch_switcher', new Set(['list'])],
+  ['plugin_manager', new Set(['list'])],
+  ['session_projects', new Set(['list'])],
+  ['title_model', new Set(['get'])],
+])
+
+function parseObject(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+    } catch {}
+  }
+  return null
+}
+
+function isReadOnlyDshToolCall(tool, args) {
+  if (typeof tool !== 'string' || !tool) return false
+  if (READ_ONLY_DSH_TOOLS.has(tool)) return true
+  const allowedActions = READ_ONLY_DSH_TOOL_ACTIONS.get(tool)
+  if (!allowedActions) return false
+  const parsed = parseObject(args)
+  const action = typeof parsed?.action === 'string' ? parsed.action.trim() : ''
+  return allowedActions.has(action)
+}
+
+function isReadOnlyMcpCall(toolName, input) {
+  if (READ_ONLY_TOOLS.has(toolName)) return true
+  if (toolName === 'mcp__dsh_mcp__call_tool') {
+    const server = typeof input?.server === 'string' ? input.server.trim() : ''
+    const tool = typeof input?.tool === 'string' ? input.tool.trim() : ''
+    if (server === 'dsh_tools') return isReadOnlyDshToolCall(tool, input?.arguments)
+  }
+  return false
+}
 
 export default function dshPiBridgeExtension(pi) {
   const state = {
@@ -96,7 +150,7 @@ export default function dshPiBridgeExtension(pi) {
     if (state.mode === 'default') return undefined
 
     if (state.mode === 'plan') {
-      if (READ_ONLY_TOOLS.has(toolName)) return undefined
+      if (isReadOnlyMcpCall(toolName, event?.input)) return undefined
       return {
         block: true,
         reason: 'Plan mode is active (read-only). Switch to Agent mode to edit files or run commands.',
@@ -104,7 +158,7 @@ export default function dshPiBridgeExtension(pi) {
     }
 
     if (state.mode === 'accept-edits') {
-      if (READ_ONLY_TOOLS.has(toolName) || EDIT_TOOLS.has(toolName) || isDshMcpTool(toolName)) {
+      if (isReadOnlyMcpCall(toolName, event?.input) || EDIT_TOOLS.has(toolName)) {
         return undefined
       }
       if (state.alwaysAllowedTools.has(toolName)) return undefined
@@ -123,7 +177,7 @@ export default function dshPiBridgeExtension(pi) {
     }
 
     if (state.mode === 'ask') {
-      if (READ_ONLY_TOOLS.has(toolName)) return undefined
+      if (isReadOnlyMcpCall(toolName, event?.input)) return undefined
       if (state.alwaysAllowedTools.has(toolName)) return undefined
       const title = `__DSH_PERMISSION__:${JSON.stringify({
         toolCallId: event?.toolCallId ?? '',

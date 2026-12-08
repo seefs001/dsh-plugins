@@ -1182,9 +1182,13 @@ export function apply(ctx) {
     root: rootDir,
     mode: 'rw',
     schemaFile: join(rootDir, '_SCHEMA.md'),
-    summary: 'Kanban tasks, projects, stages, labels, notes (tasks/*.md)',
+    summary: 'Kanban tasks, routines, projects, stages, labels, settings, notes (tasks/*.md, routines/*.md, schema/*.yaml)',
     validateWrite: input => fsStore.validateWrite(input),
     commitWrite: input => fsStore.commitWrite(input),
+    restore: async files => {
+      await ready
+      return fsStore.restoreFromBackup(files)
+    },
   }) ?? null
   let unregisterMount = registerBoardMount(registeredRoot)
 
@@ -2020,6 +2024,18 @@ export function apply(ctx) {
         } catch (setupError) {
           await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
           throw setupError
+        }
+
+        const roleId = typeof body.roleId === 'string' ? body.roleId.trim() : ''
+        if (roleId) {
+          const rolesBridge = globalThis[Symbol.for('dsh-plugins.roles.v1')]
+          if (typeof rolesBridge?.assignSessionRole === 'function') {
+            try {
+              await rolesBridge.assignSessionRole(sessionId, roleId)
+            } catch (roleError) {
+              ctx.logger?.warn?.(`task-board: failed to assign role "${roleId}" to ${sessionId}: ${roleError?.message ?? roleError}`)
+            }
+          }
         }
 
         const title = `[${identifier}] ${task.title}`.slice(0, 200)

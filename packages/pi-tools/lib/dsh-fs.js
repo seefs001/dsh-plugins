@@ -17,7 +17,7 @@ const MAX_REPO_CACHE = 256
 const MAX_ECHO_ENTRIES = 512
 const MOUNTS_DEBOUNCE_MS = 80
 const HEARTBEAT_MS = 25_000
-const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
+const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'write_file', 'edit_file'])
 const PROTECTED_BASENAMES = new Set([
   '_SCHEMA.md',
   '.migrated.json',
@@ -230,9 +230,18 @@ export function resolveDshFsRoots({ sessionId, cwd, mainRepoRoot } = {}) {
   }
 }
 
+export function expandTildePath(candidate) {
+  if (typeof candidate !== 'string' || !candidate) return candidate
+  if (candidate === '~') return homedir()
+  if (candidate.startsWith('~/') || candidate.startsWith('~\\')) {
+    return join(homedir(), candidate.slice(2))
+  }
+  return candidate
+}
+
 export function isProtectedReadOnlyPath(candidate, dshHome = getDshHomeDir()) {
   if (hasNulByte(candidate)) return false
-  const abs = resolve(candidate)
+  const abs = resolve(expandTildePath(candidate))
   const roRoot = join(dshHome, 'ro')
   if (isWithinDir(roRoot, abs)) return true
   const runRoot = join(dshHome, 'run')
@@ -317,10 +326,12 @@ function createBus() {
     let best
     let bestLen = -1
     for (const entry of mounts.values()) {
-      if (typeof entry.root !== 'string' || !entry.root) continue
-      if (isWithinDir(entry.root, canonicalPath) && entry.root.length > bestLen) {
-        best = entry
-        bestLen = entry.root.length
+      for (const candidateRoot of [entry.root, entry.canonicalRoot]) {
+        if (typeof candidateRoot !== 'string' || !candidateRoot) continue
+        if (isWithinDir(candidateRoot, canonicalPath) && candidateRoot.length > bestLen) {
+          best = entry
+          bestLen = candidateRoot.length
+        }
       }
     }
     return best
@@ -343,9 +354,17 @@ function createBus() {
       const normalized = {
         ...descriptor,
         root: typeof descriptor.root === 'string' ? resolve(descriptor.root) : '',
+        canonicalRoot: typeof descriptor.root === 'string' ? resolve(descriptor.root) : '',
         mode: descriptor.mode === 'rw' ? 'rw' : 'ro',
       }
       mounts.set(normalized.id, normalized)
+      if (normalized.root) {
+        void canonicalizeNearest(normalized.root).then(real => {
+          if (mounts.get(normalized.id) === normalized && real && real !== normalized.canonicalRoot) {
+            normalized.canonicalRoot = real
+          }
+        }).catch(() => {})
+      }
       scheduleMountsFlush()
       notifyMounts()
       return () => {
@@ -360,8 +379,9 @@ function createBus() {
     flushMountsFile,
     resolveHandler,
     async validateWrite(input) {
-      const target = input?.canonicalPath || input?.path
-      if (typeof target !== 'string' || !target) return { ok: true }
+      const rawTarget = input?.canonicalPath || input?.path
+      if (typeof rawTarget !== 'string' || !rawTarget) return { ok: true }
+      const target = expandTildePath(rawTarget)
       if (hasNulByte(target)) {
         return {
           ok: false,
@@ -372,38 +392,50 @@ function createBus() {
           },
         }
       }
-      if (isProtectedReadOnlyPath(target)) {
+      const canonicalTarget = await canonicalizeNearest(target).catch(() => resolve(target))
+      const rawDshHome = getDshHomeDir()
+      const canonicalDshHome = await canonicalizeNearest(rawDshHome).catch(() => rawDshHome)
+      if (isProtectedReadOnlyPath(target, rawDshHome) || isProtectedReadOnlyPath(canonicalTarget, rawDshHome) || isProtectedReadOnlyPath(canonicalTarget, canonicalDshHome)) {
         return {
           ok: false,
           error: {
             code: 'read_only_path',
-            path: target,
+            path: canonicalTarget,
             hint: 'This path is a host-authoritative read-only projection or schema file and cannot be modified by an agent.',
           },
         }
       }
-      const handler = resolveHandler(target)
+      const handler = resolveHandler(canonicalTarget) ?? resolveHandler(target)
       if (!handler) return { ok: true }
       if (handler.mode === 'ro') {
         return {
           ok: false,
           error: {
             code: 'read_only_path',
-            path: target,
+            path: canonicalTarget,
             hint: `Mount "${handler.id}" is read-only.`,
           },
         }
       }
       if (typeof handler.validateWrite === 'function') {
-        return await handler.validateWrite(input)
+        return await handler.validateWrite({ ...input, canonicalPath: canonicalTarget })
       }
       return { ok: true }
     },
     async commitWrite(input) {
-      const target = input?.canonicalPath || input?.path
-      const handler = resolveHandler(target)
+      const rawTarget = input?.canonicalPath || input?.path
+      if (typeof rawTarget !== 'string' || !rawTarget) return undefined
+      const target = expandTildePath(rawTarget)
+      const canonicalTarget = await canonicalizeNearest(target).catch(() => resolve(target))
+      const handler = resolveHandler(canonicalTarget) ?? resolveHandler(target)
       if (!handler || typeof handler.commitWrite !== 'function') return undefined
-      return await handler.commitWrite(input)
+      return await handler.commitWrite({ ...input, canonicalPath: canonicalTarget })
+    },
+    async restoreMount(mountId, files) {
+      const entry = mounts.get(mountId)
+      if (!entry || typeof entry.restore !== 'function') return { ok: false, supported: false }
+      await entry.restore(files)
+      return { ok: true, supported: true }
     },
     emitChange(event) {
       if (!event || typeof event.mount !== 'string') return
@@ -458,13 +490,37 @@ async function ensureWritableCanonicalDir(dir) {
   }
 }
 
+function extractWritePaths(toolName, args) {
+  if (!args || typeof args !== 'object') return []
+  const out = []
+  for (const key of ['path', 'file_path', 'filePath']) {
+    if (typeof args[key] === 'string' && args[key].trim()) out.push(args[key].trim())
+  }
+  if (toolName === 'apply_patch') {
+    for (const key of ['patch', 'input', 'diff', 'patchText']) {
+      if (typeof args[key] !== 'string' || !args[key]) continue
+      const re = /^\*\*\*\s+(?:Add File|Update File|Delete File|Move to):\s*(.+)$/gm
+      let match
+      while ((match = re.exec(args[key])) !== null) {
+        const candidate = match[1].trim()
+        if (candidate) out.push(candidate)
+      }
+    }
+  }
+  return out
+}
+
 export function attachDshFsHostRuntime(ctx) {
   const bus = getDshFsBus()
   const ownerToken = Symbol('dsh-fs-owner')
 
-  if (!bus.hostRuntime.sandboxOwner) {
+  if (!bus.hostRuntime.sandboxOwner && typeof ctx?.inject === 'function') {
     bus.hostRuntime.sandboxOwner = ownerToken
     ctx.inject(['sandboxPolicy'], scope => {
+      if (!scope?.sandboxPolicy || typeof scope.sandboxPolicy.registerWritableRoot !== 'function') {
+        if (bus.hostRuntime.sandboxOwner === ownerToken) bus.hostRuntime.sandboxOwner = null
+        return
+      }
       const grantsBySession = new WeakMap()
       const liveSessions = new Set()
       const activeDisposers = new Set()
@@ -556,7 +612,7 @@ export function attachDshFsHostRuntime(ctx) {
     })
   }
 
-  if (!bus.hostRuntime.archiveOwner) {
+  if (!bus.hostRuntime.archiveOwner && typeof ctx?.on === 'function') {
     bus.hostRuntime.archiveOwner = ownerToken
     ctx.on('workspace/session-archived', async request => {
       const ids = Array.isArray(request?.sessionIds)
@@ -576,9 +632,13 @@ export function attachDshFsHostRuntime(ctx) {
     }, 'dsh-fs: archive cleanup')
   }
 
-  if (!bus.hostRuntime.skillsOwner) {
+  if (!bus.hostRuntime.skillsOwner && typeof ctx?.inject === 'function') {
     bus.hostRuntime.skillsOwner = ownerToken
     ctx.inject(['skills'], scope => {
+      if (!scope?.skills || typeof scope.skills.list !== 'function') {
+        if (bus.hostRuntime.skillsOwner === ownerToken) bus.hostRuntime.skillsOwner = null
+        return
+      }
       const lastDigest = new WeakMap()
       const syncSessionSkills = async (agent, signal) => {
         const session = agent?.session
@@ -645,35 +705,51 @@ export function attachDshFsHostRuntime(ctx) {
     })
   }
 
-  if (!bus.hostRuntime.guardOwner) {
+  if (!bus.hostRuntime.guardOwner && typeof ctx?.inject === 'function') {
     bus.hostRuntime.guardOwner = ownerToken
     ctx.inject(['tools'], scope => {
+      if (!scope?.tools) {
+        if (bus.hostRuntime.guardOwner === ownerToken) bus.hostRuntime.guardOwner = null
+        return
+      }
       scope.on('tools/pre-execute', async (exec, next) => {
         if (!exec || !WRITE_TOOL_NAMES.has(exec.name)) return next()
-        const args = exec.arguments
-        if (!args || typeof args !== 'object') return next()
-        const rawPath = typeof args.path === 'string'
-          ? args.path
-          : (typeof args.file_path === 'string' ? args.file_path : (typeof args.filePath === 'string' ? args.filePath : ''))
-        if (!rawPath) return next()
+        const rawPaths = extractWritePaths(exec.name, exec.arguments)
+        if (rawPaths.length === 0) return next()
         const wd = scope.get?.('workingDirectory')
         const cwd = exec.agent?.session && typeof wd?.get === 'function'
           ? wd.get(exec.agent.session)
           : (wd?.defaultDirectory ?? process.cwd())
-        let resolved
-        try {
-          resolved = await canonicalizeNearest(isAbsolute(rawPath) ? rawPath : resolve(cwd, rawPath))
-        } catch {
-          return next()
-        }
-        if (isProtectedReadOnlyPath(resolved)) {
-          return {
-            kind: 'deny',
-            reason: formatValidationError({
-              code: 'read_only_path',
-              path: resolved,
-              hint: 'This path is a host-authoritative read-only projection or schema file and cannot be modified by an agent.',
-            }),
+        const rawDshHome = getDshHomeDir()
+        const canonicalDshHome = await canonicalizeNearest(rawDshHome).catch(() => rawDshHome)
+        for (const rawPath of rawPaths) {
+          const expanded = expandTildePath(rawPath)
+          let resolved
+          try {
+            resolved = await canonicalizeNearest(isAbsolute(expanded) ? expanded : resolve(cwd, expanded))
+          } catch {
+            continue
+          }
+          if (isProtectedReadOnlyPath(expanded, rawDshHome) || isProtectedReadOnlyPath(resolved, rawDshHome) || isProtectedReadOnlyPath(resolved, canonicalDshHome)) {
+            return {
+              kind: 'deny',
+              reason: formatValidationError({
+                code: 'read_only_path',
+                path: resolved,
+                hint: 'This path is a host-authoritative read-only projection or schema file and cannot be modified by an agent.',
+              }),
+            }
+          }
+          const handler = bus.resolveHandler(resolved) ?? bus.resolveHandler(expanded)
+          if (handler && handler.mode === 'ro') {
+            return {
+              kind: 'deny',
+              reason: formatValidationError({
+                code: 'read_only_path',
+                path: resolved,
+                hint: `Mount "${handler.id}" is read-only.`,
+              }),
+            }
           }
         }
         return next()
@@ -684,9 +760,13 @@ export function attachDshFsHostRuntime(ctx) {
     })
   }
 
-  if (!bus.hostRuntime.sseOwner) {
+  if (!bus.hostRuntime.sseOwner && typeof ctx?.inject === 'function') {
     bus.hostRuntime.sseOwner = ownerToken
     ctx.inject(['webServer'], scope => {
+      if (!scope?.webServer || typeof scope.webServer.register !== 'function') {
+        if (bus.hostRuntime.sseOwner === ownerToken) bus.hostRuntime.sseOwner = null
+        return
+      }
       const clients = new Set()
       const unsub = bus.subscribeChanges(event => {
         const frame = `data: ${JSON.stringify(event)}\n\n`
@@ -770,7 +850,16 @@ export function attachDshFsHostRuntime(ctx) {
 export function formatDshFsIndex({ sessionId, cwd, mainRepoRoot, includeCodemodeNote = false } = {}) {
   const bus = getDshFsBus()
   const roots = resolveDshFsRoots({ sessionId, cwd, mainRepoRoot })
-  const mounts = bus.listMounts()
+  const normRoot = value => resolve(value).replace(/^\/private(\/(?:var|tmp)\b)/, '$1')
+  const sessionRoots = [cwd, mainRepoRoot, roots.projectRoot]
+    .filter(p => typeof p === 'string' && isAbsolute(p))
+    .map(normRoot)
+  const mounts = bus.listMounts().filter(entry => {
+    if (entry.scope !== 'workspace-rw' || !entry.root) return true
+    if (sessionRoots.length === 0) return false
+    const entryNorm = normRoot(entry.root)
+    return sessionRoots.some(sr => entryNorm === sr || isWithinDir(sr, entryNorm))
+  })
   const mountLines = mounts.map(entry => {
     const tag = `[${entry.mode}]`
     const schemaHint = entry.schemaFile ? ` (schema: ${entry.schemaFile})` : ''

@@ -213,6 +213,21 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
   let closed = false
   let tail = Promise.resolve()
   const cachedSessions = new Map()
+  const WORKSPACE_PROJECTS_LOOKUP_KEY = Symbol.for('dsh-plugins.workspace-projects.v1')
+  const lookupSessionDirs = sessionId => {
+    if (typeof sessionId !== 'string' || !sessionId) return []
+    const record = cachedSessions.get(sessionId)
+    if (!Array.isArray(record?.dirs) || record.dirs.length === 0) return []
+    return record.dirs.map(item => item.path).filter(p => typeof p === 'string' && isAbsolute(p))
+  }
+  ctx.effect(() => {
+    globalThis[WORKSPACE_PROJECTS_LOOKUP_KEY] = lookupSessionDirs
+    return () => {
+      if (globalThis[WORKSPACE_PROJECTS_LOOKUP_KEY] === lookupSessionDirs) {
+        delete globalThis[WORKSPACE_PROJECTS_LOOKUP_KEY]
+      }
+    }
+  }, 'workspace-manager: projects lookup bridge')
   const clearedAtBySession = new Map()
   const probeCache = new Map()
   const grantsBySession = new WeakMap()

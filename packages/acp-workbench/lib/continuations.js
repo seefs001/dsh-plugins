@@ -531,25 +531,29 @@ export function installContinuations(native, isRoute) {
     if (!active && native.isFinishedTurn?.(agent.id, turn, modelSelection.provider)) {
       signal.throwIfAborted()
       const claimed = new Set((messages ?? []).filter(message => !isPassiveContext(message)).map(message => message.id))
-      if (claimed.size) {
-        const deferredHuman = []
-        const deferredOther = []
-        for (const message of decision.messages) {
-          if (!claimed.has(message.id)) continue
-          const steeredInfo = isUserSteer(message)
-            ? native.consumeSteeredTurnMessage?.(agent.id, turn, modelSelection.provider, message.id)
-            : null
-          if (steeredInfo) {
-            agent.session?.append?.('user/message', message, { surfaceOp: 'append' })
-            native.noteSteeredMessageLogged?.(steeredInfo.acpSession, message.id)
-            continue
-          }
-          if (isUserSteer(message)) deferredHuman.push(message)
-          else deferredOther.push(message)
+      const deferredHuman = []
+      const deferredOther = []
+      for (const message of decision.messages) {
+        const kind = message?.source?.kind
+        const isOneShotPluginInjection = !claimed.has(message.id) && (kind === 'memorial' || kind === 'task-board')
+        if (!claimed.has(message.id) && !isOneShotPluginInjection) continue
+        if (isOneShotPluginInjection) {
+          deferredOther.push(message)
+          continue
         }
-        if (deferredHuman.length) prependNextTurn(agent, deferredHuman)
-        for (const message of deferredOther) agent.followup(message)
+        const steeredInfo = isUserSteer(message)
+          ? native.consumeSteeredTurnMessage?.(agent.id, turn, modelSelection.provider, message.id)
+          : null
+        if (steeredInfo) {
+          agent.session?.append?.('user/message', message, { surfaceOp: 'append' })
+          native.noteSteeredMessageLogged?.(steeredInfo.acpSession, message.id)
+          continue
+        }
+        if (isUserSteer(message)) deferredHuman.push(message)
+        else deferredOther.push(message)
       }
+      if (deferredHuman.length) prependNextTurn(agent, deferredHuman)
+      for (const message of deferredOther) agent.followup(message)
       return { ...decision, messages: [] }
     }
 
