@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, Menu, Modal, TextShimmer, Toast, Tooltip,
+      Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, Menu, Modal, Pill, TextShimmer, Toast, Tooltip,
       IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular,
       IconEllipsisOutlineRegular, IconInspectOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular,
       IconRightUpOutlineRegular, IconSparkleRegular, IconWarningTriangleOutlineRegular,
@@ -977,16 +977,23 @@ window.__ModuleLoader__.load({
             },
             open ? h('div', { className: 'tbc-tv-body' },
               taskRefs.length > 0 ? h('div', { className: 'tbc-tv-pills' },
-                taskRefs.map(ref => h('button', {
-                  key: ref.id, type: 'button', className: 'tbc-tv-pill',
-                  onClick: () => store.openBoard(ref.id),
-                }, h('span', { className: 'tbc-e' }, ref.label), h(IconRightUpOutlineRegular, { size: 11 })))) : null,
+                taskRefs.map(ref => (Pill
+                  ? h(Pill, { key: ref.id, className: 'tbc-tv-pill', onClick: () => store.openBoard(ref.id) },
+                    h('span', { className: 'tbc-e' }, ref.label), h(IconRightUpOutlineRegular, { size: 11 }))
+                  : h('button', {
+                    key: ref.id, type: 'button', className: 'tbc-tv-pill',
+                    onClick: () => store.openBoard(ref.id),
+                  }, h('span', { className: 'tbc-e' }, ref.label), h(IconRightUpOutlineRegular, { size: 11 }))))) : null,
               h('div', { className: 'tbc-io' },
                 inText ? h('div', { className: 'tbc-is' }, h('span', { className: 'tbc-il' }, tr('tvIn')), h('span', { className: 'tbc-t' }, inText)) : null,
                 inText && outText ? h('span', { className: 'tbc-idv', 'aria-hidden': true }) : null,
                 outText ? h('div', { className: 'tbc-is' }, h('span', { className: 'tbc-il' }, tr('tvOut')), h('span', { className: 'tbc-t', 'data-error': st === 'error' || undefined }, outText)) : null),
-              inspect ? h('button', { type: 'button', className: 'tbc-ins', onClick: inspect },
-                h(IconInspectOutlineRegular, { size: 14 }), tr('tvInspect')) : null) : null))
+              inspect
+                ? (InspectButton
+                  ? h(InspectButton, { label: tr('tvInspect'), onClick: inspect })
+                  : h('button', { type: 'button', className: 'tbc-ins', onClick: inspect },
+                    h(IconInspectOutlineRegular, { size: 14 }), tr('tvInspect')))
+                : null) : null))
         }
 
         function BoardFsWriteObserver(props) {
@@ -1766,12 +1773,57 @@ window.__ModuleLoader__.load({
           return () => { for (const off of offs) off() }
         }
 
+        const openNativeDocumentPreview = (absPath, opts = {}) => {
+          const sr = ctx.get?.('sidebarRight')
+          if (!sr || !absPath) return false
+          const norm = String(absPath).replace(/\\/g, '/')
+          const mountedSid = sr.mounted?.getSnapshot?.() || ''
+          const sid = opts.sessionId || mountedSid || ctx.get?.('sessions')?.activeSessionId?.getSnapshot?.() || listRecentSessions()[0]?.id || ''
+          if (!sid) return false
+          const addr = `dsh-resource://file/session/${encodeURIComponent(sid)}/${norm.split('/').map(encodeURIComponent).join('/')}`
+          const openOpts = {}
+          if (opts.destination === 'sidebar' || opts.destination === 'float') openOpts.destination = opts.destination
+          if (Number.isInteger(opts.line)) {
+            openOpts.params = { line: opts.line, ...(Number.isInteger(opts.column) ? { column: opts.column } : {}) }
+          }
+          const callOpts = Object.keys(openOpts).length ? openOpts : undefined
+          if (mountedSid === sid && isFn(sr.openResource)) {
+            try { sr.openResource(addr, callOpts); return true } catch {}
+          }
+          store.openSession(sid)
+          const tryOpen = () => {
+            try {
+              if (sr.mounted?.getSnapshot?.() === sid && isFn(sr.openResource)) { sr.openResource(addr, callOpts); return true }
+              if (isFn(sr.openResourceIn)) { sr.openResourceIn(sid, addr, callOpts); return true }
+            } catch {}
+            return false
+          }
+          if (tryOpen()) return true
+          if (isFn(sr.mounted?.subscribe)) {
+            let done = false
+            let timer = null
+            const unsub = sr.mounted.subscribe(() => {
+              if (done || sr.mounted.getSnapshot?.() !== sid) return
+              done = true
+              if (timer) clearTimeout(timer)
+              unsub()
+              requestAnimationFrame(() => { tryOpen() })
+            })
+            timer = setTimeout(() => { if (!done) { done = true; unsub(); tryOpen() } }, 1500)
+            return true
+          }
+          setTimeout(tryOpen, 80)
+          return true
+        }
+        const canNativeDocumentPreview = () => Boolean(ctx.get?.('sidebarRight'))
+
         let viewsObj = null
         let pagePromise = null
         const pageListeners = new Set()
         const api = {
           ctx, store, openSession: store.openSession, IconBoard, sessionTitleOf, listRecentSessions,
           t, tf, cwdOf, resolveSession, openTasksOf, taskIdent, useSlice,
+          openNativeDocumentPreview, canNativeDocumentPreview,
           formatOpError: (err, tr) => formatOpError(err, tr ?? t),
           convSlot: CONV_SLOT, retainSession, listConversationViews, subscribeConversationViews,
           navigatePanel: (panelId, target) => {

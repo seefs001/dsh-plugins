@@ -1,5 +1,5 @@
 export const SKILL_NAME = 'canvas'
-export const SKILL_DESCRIPTION = 'Author live interactive .canvas.tsx React apps, .canvas.html prototypes, and .canvas.svg graphics with live workspace/bot data binding, persistent state, and host actions.'
+export const SKILL_DESCRIPTION = 'Author live interactive .canvas.tsx React apps, .canvas.html prototypes, and .canvas.svg graphics with DSH-aligned native UI primitives, host-native previews/confirmations, live workspace/bot data binding, and persistent state.'
 export const SKILL_WHEN_TO_USE = 'Use when Canvas mode is enabled for the session and the user would benefit from a standalone visual artifact, live dashboard, or interactive tool beside the chat.'
 
 export const STARTER_TEMPLATE = `import {
@@ -12,10 +12,13 @@ export const STARTER_TEMPLATE = `import {
   H1,
   Pill,
   Row,
+  SegmentedControl,
   Stack,
   Stat,
+  StateDot,
   Text,
   useCanvasAction,
+  useCanvasHostBridge,
   useCanvasState,
 } from 'dsh/canvas'
 
@@ -30,6 +33,7 @@ const METRICS = [
 export default function StarterCanvas() {
   const [metric, setMetric] = useCanvasState<'requests' | 'errors'>('metric', 'requests')
   const dispatch = useCanvasAction()
+  const bridge = useCanvasHostBridge()
   const totalRequests = METRICS.reduce((sum, row) => sum + row.requests, 0)
   const totalErrors = METRICS.reduce((sum, row) => sum + row.errors, 0)
   const errorRate = ((totalErrors / totalRequests) * 100).toFixed(2)
@@ -38,27 +42,29 @@ export default function StarterCanvas() {
     <Stack gap={16}>
       <Row justify="space-between" wrap>
         <Stack gap={4}>
-          <H1>Workspace Canvas</H1>
+          <Row gap={8} align="center">
+            <H1>Workspace Canvas</H1>
+            <StateDot state="done" label="Live" />
+          </Row>
           <Text tone="secondary" size="small">
             Edit this .canvas.tsx file on disk or ask the agent to build a custom interactive view.
           </Text>
         </Stack>
-        <Row gap={8}>
+        <Row gap={8} wrap>
+          <SegmentedControl
+            value={metric}
+            onChange={setMetric}
+            items={[
+              { value: 'requests', label: 'Requests' },
+              { value: 'errors', label: 'Errors' },
+            ]}
+          />
           <Button
             size="sm"
-            variant={metric === 'requests' ? 'primary' : 'secondary'}
-            aria-pressed={metric === 'requests'}
-            onClick={() => setMetric('requests')}
+            variant="ghost"
+            onClick={() => bridge.inspectJson({ metric, totalRequests, totalErrors, rows: METRICS }, 'Sample Metrics')}
           >
-            Requests
-          </Button>
-          <Button
-            size="sm"
-            variant={metric === 'errors' ? 'primary' : 'secondary'}
-            aria-pressed={metric === 'errors'}
-            onClick={() => setMetric('errors')}
-          >
-            Errors
+            Inspect JSON
           </Button>
           <Button
             size="sm"
@@ -115,6 +121,7 @@ import {
   Card,
   CardBody,
   CardHeader,
+  DocumentLink,
   EmptyState,
   Grid,
   H1,
@@ -123,9 +130,11 @@ import {
   Row,
   Stack,
   Stat,
+  StateDot,
   Table,
   Text,
   useCanvasAction,
+  useCanvasHostBridge,
   useHostData,
 } from 'dsh/canvas'
 
@@ -133,6 +142,7 @@ export default function RepoRadar() {
   const git = useHostData('git')
   const schedules = useHostData('schedules')
   const dispatch = useCanvasAction()
+  const bridge = useCanvasHostBridge()
   const info = git.data
 
   return (
@@ -145,7 +155,7 @@ export default function RepoRadar() {
           </Row>
           <Text tone="secondary" size="small">Live git status, worktrees, and active DSH schedules.</Text>
         </Stack>
-        <Button size="sm" variant="secondary" onClick={() => { git.refresh(); schedules.refresh() }}>
+        <Button size="sm" variant="secondary" onClick={() => { git.refresh(); schedules.refresh(); bridge.showToast('Refreshed repository data') }}>
           <RefreshCw size={13} /> Refresh
         </Button>
       </Row>
@@ -169,12 +179,7 @@ export default function RepoRadar() {
                 {
                   key: 'path',
                   label: 'Path',
-                  mono: true,
-                  render: (_value, row) => (
-                    <Button size="sm" variant="ghost" onClick={() => dispatch({ type: 'openFile', path: row.path })}>
-                      {row.path}
-                    </Button>
-                  ),
+                  render: (_value, row) => <DocumentLink path={row.path} />,
                 },
               ]}
             />
@@ -195,7 +200,10 @@ export default function RepoRadar() {
                 label: task.title,
                 value: (
                   <Row justify="space-between" align="center">
-                    <Pill tone={task.status === 'active' ? 'success' : 'neutral'}>{task.scheduledAtLocal || task.status}</Pill>
+                    <Row gap={6} align="center">
+                      <StateDot state={task.status === 'active' ? 'ongoing' : 'idle'} />
+                      <Pill tone={task.status === 'active' ? 'success' : 'neutral'}>{task.scheduledAtLocal || task.status}</Pill>
+                    </Row>
                     <Button size="sm" variant="ghost" onClick={() => dispatch({ type: 'triggerSchedule', taskId: task.id })}>
                       <Play size={12} /> Run
                     </Button>
@@ -303,8 +311,20 @@ Make the first view readable in a narrow sidebar. Show chart values without requ
   - Live DSH sessions, scheduled tasks, and workspace Git status/worktrees.
 - \`useCanvasState(key, defaultValue)\` persists UI state across reloads; read it from \`.dsh/canvases/.meta/<key>/state.json\` (look up \`<key>\` in \`.dsh/canvases/.meta/index.json\`) or via \`canvas_state\`.
 
+## Host Native Bridge (\`useCanvasHostBridge()\`)
+Prefer the typed host bridge for native DSH overlays and viewers (runs in the host UI while keeping the canvas sandboxed):
+- \`bridge.previewDocument(path, { line?, column?, destination?: 'sidebar' | 'float' })\`: open workspace files (code, Markdown, PDF, Office, images) in DSH's native Document Preview pane.
+- \`bridge.previewImage(src, alt?)\`: open a \`data:image/\` or \`https://\` image in DSH's native \`ImageLightbox\`.
+- \`bridge.inspectJson(data, title?)\`: open any structured object/array in DSH's native collapsible \`JsonTree\` modal.
+- \`bridge.showToast(text, tone?: 'success' | 'warning' | 'info')\`: display a native DSH \`Toast\` notification.
+- \`await bridge.confirm({ title, description, acknowledgeLabel?, confirmLabel? })\`: show DSH's native \`RiskConfirmation\` dialog and resolve to \`true\` / \`false\` before executing sensitive local or host operations.
+
 ## Host Actions (\`useCanvasAction()\`)
-- \`{ type: 'openFile', path, line?, column? }\`
+- \`{ type: 'openFile' | 'previewDocument', path, line?, column?, destination?: 'sidebar' | 'float' }\`
+- \`{ type: 'previewImage', src, alt? }\`
+- \`{ type: 'showToast', text, tone?: 'success' | 'warning' | 'info' }\`
+- \`{ type: 'inspectJson', title?, data }\`
+- \`{ type: 'confirmAction', title, description, acknowledgeLabel?, confirmLabel? }\`
 - \`{ type: 'askInChat', prompt }\`
 - \`{ type: 'copyText', text }\`
 - \`{ type: 'patchData', uri, mode?: 'merge' | 'replace' | 'upsertItem' | 'removeItem', ... }\` (writes allowed only under \`bots://<bot>/ledger/*.{json,md}\` or \`workspace://.dsh/canvas-data/*.{json,md}\`)
@@ -312,11 +332,19 @@ Make the first view readable in a narrow sidebar. Show chart values without requ
 - \`{ type: 'triggerSchedule', taskId }\`
 - \`{ type: 'openCanvas', path }\`
 
-## Rich Components & Styling
-- Layout & Typography: \`Stack\`, \`Row\`, \`Grid\`, \`SplitPane\`, \`Spacer\`, \`Divider\`, \`H1\`–\`H3\`, \`Text\`, \`Code\`, \`Link\`.
-- Surfaces & Feedback: \`Card\`, \`CardHeader\`, \`CardBody\`, \`Callout\`, \`CollapsibleSection\`, \`Modal\`, \`Drawer\`, \`EmptyState\`, \`Pill\`, \`Stat\`, \`Swatch\`, \`ProgressBar\`, \`KeyValue\`, \`Timeline\`.
-- Interactive & Artifacts: \`Button\`, \`IconButton\`, \`TextInput\`, \`SearchInput\`, \`TextArea\`, \`Select\`, \`Checkbox\`, \`Toggle\`, \`Tabs\`, \`Table\`, \`Kanban\`, \`Markdown\`, \`CodeBlock\`, \`DiffView\`, \`DiffStats\`, \`TodoList\`, \`TodoListCard\`, \`DAGView\`, \`Icon\`.
-- Charts: \`BarChart\`, \`LineChart\`, \`PieChart\`, \`UsageBar\`.
+## DSH-Aligned Native Components & Styling
+Always compose with \`dsh/canvas\` components instead of hand-rolling raw HTML controls or ad-hoc CSS:
+- **Layout & Multi-Pane**: \`Stack\`, \`Row\`, \`Grid\`, \`SplitPane\` (supports \`resizable\` drag divider and narrow-sidebar wrap), \`DockTabs\` (tabbed single/split workspace with swap and resizable divider), \`Zoomable\`, \`ZoomControls\`, \`Spacer\`, \`Divider\`, \`H1\`–\`H3\`, \`Text\`, \`Code\`, \`Link\`.
+- **Surfaces, Status & Feedback**: \`Card\`, \`CardHeader\`, \`CardBody\`, \`Callout\`, \`CollapsibleSection\`, \`DisclosureRow\` (native-style expandable row with \`status\` dot and \`headerAccessory\`), \`Modal\`, \`Drawer\`, \`RiskConfirmation\`, \`Toast\`, \`Tooltip\`, \`HoverCard\`, \`EmptyState\`, \`Pill\`, \`Tag\` (supports \`danger\` tone and \`onRemove\`), \`StateDot\`, \`ShortcutKeys\`, \`Stat\`, \`Swatch\`, \`ProgressBar\`, \`KeyValue\`, \`Timeline\`.
+- **Controls, Files & Rich Data**: \`Button\`, \`IconButton\`, \`SegmentedControl\`, \`Input\`, \`TextInput\`, \`SearchInput\`, \`TextArea\`, \`Select\`, \`Checkbox\`, \`Toggle\`, \`Switch\`, \`InlineEditor\`, \`Tabs\`, \`Table\`, \`VirtualList\` + \`useVirtualList\`, \`Kanban\`, \`Markdown\`, \`DetailDocument\`, \`CodeBlock\`, \`JsonTree\` (collapsible tree with copy + one-click host \`inspectJson\`), \`FileTypeIcon\`, \`PathLabel\`, \`DocumentLink\` (renders file icon + path and opens DSH native Document Preview), \`ImagePreview\` (opens native \`ImageLightbox\`), \`DiffView\`, \`DiffStats\`, \`TodoList\`, \`TodoListCard\`, \`DAGView\`, \`Icon\`, plus helpers \`fileSizeText(bytes)\` and \`languageForPath(path)\`.
+- **Charts**: \`BarChart\`, \`LineChart\`, \`PieChart\`, \`UsageBar\`.
+- **Selection Rules**:
+  - Use \`SegmentedControl\` (not pairs of manual buttons) for view/metric mode switches.
+  - Use \`DocumentLink\` or \`PathLabel openOnClick\` whenever referencing workspace files so users can jump straight to DSH native Document Preview.
+  - Use \`JsonTree\` (with \`inspectable\`) for JSON payloads/configs and \`DetailDocument\` for long Markdown specs or reports.
+  - Use \`VirtualList\` whenever rendering 50+ log lines, events, or rows.
+  - Wrap \`DAGView\` or large diagrams in \`Zoomable\` so users can zoom cleanly inside a narrow sidebar.
+  - Use \`DisclosureRow\` with \`headerAccessory\` for expandable tool/check/audit records instead of nested cards.
 - Offline utility classes are also available in \`className\` (\`flex\`, \`flex-col\`, \`grid\`, \`gap-2..6\`, \`p-2..6\`, \`rounded\`, \`rounded-lg\`, \`border\`, \`bg-surface\`, \`text-sm\`, \`text-muted\`, \`font-mono\`, \`w-full\`, \`items-center\`, \`justify-between\`, \`truncate\`).
 `
 
@@ -326,7 +354,7 @@ export function buildSystemPromptSection() {
     'Canvas mode is enabled for this session. Create or revise live interactive artifacts by editing `.dsh/canvases/<name>.canvas.{tsx,html,svg}` directly (preferring targeted `edit` on existing files) or via `canvas_write` when enabled; use `canvas_check` for dry-run diagnostics without writing to disk.',
     '- Workspace artifacts default to `.dsh/canvases/<name>.canvas.tsx` relative to the session working directory (supports `.canvas.tsx`, `.canvas.html`, `.canvas.svg` up to depth 4).',
     '- Read-only host metadata lives under `.dsh/canvases/.meta/`: look up `<key>` by relative canvas path in `.dsh/canvases/.meta/index.json`, then inspect `.dsh/canvases/.meta/<key>/diagnostics.json`, `.dsh/canvases/.meta/<key>/state.json` (or `canvas_state`), and `.dsh/canvases/.meta/<key>/revisions/`.',
-    '- React canvases may import from `dsh/canvas`, `react`, and `lucide-react`, and can subscribe to live data via `useCanvasFile`, `useCanvasGlob`, and `useHostData`.',
+    '- React canvases may import from `dsh/canvas`, `react`, and `lucide-react`, subscribe to live data via `useCanvasFile` / `useCanvasGlob` / `useHostData`, call native DSH overlays via `useCanvasHostBridge()` (`previewDocument`, `previewImage`, `inspectJson`, `showToast`, `confirm`), and use DSH-aligned SDK primitives (`SegmentedControl`, `JsonTree`, `DetailDocument`, `DocumentLink`, `DisclosureRow`, `HoverCard`, `VirtualList`, `DockTabs`, resizable `SplitPane`, `RiskConfirmation`).',
     '- Before creating or revising an artifact, load the `canvas` skill. Use real data unless the user asks for a mockup.',
   ].join('\n')
 }

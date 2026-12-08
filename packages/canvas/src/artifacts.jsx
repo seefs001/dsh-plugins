@@ -431,11 +431,84 @@ export function Drawer({ open, title, subtitle, onClose, width = 420, side = 'ri
   )
 }
 
-export function SplitPane({ left, right, leftWidth = '34%', minLeft = 220, gap = 14, style }) {
+export function SplitPane({
+  left,
+  right,
+  leftWidth = '34%',
+  minLeft = 220,
+  minRight = 240,
+  gap = 14,
+  resizable = false,
+  defaultRatio,
+  onRatioChange,
+  style,
+}) {
+  const theme = useHostTheme()
+  const wrapRef = React.useRef(null)
+  const initialRatio = typeof defaultRatio === 'number'
+    ? Math.max(0.18, Math.min(0.82, defaultRatio))
+    : (typeof leftWidth === 'string' && leftWidth.endsWith('%') ? Math.max(0.18, Math.min(0.82, parseFloat(leftWidth) / 100 || 0.34)) : 0.38)
+  const [ratio, setRatio] = React.useState(initialRatio)
+  const [wide, setWide] = React.useState(true)
+
+  React.useEffect(() => {
+    if (!resizable) return undefined
+    const el = wrapRef.current
+    if (!el) return undefined
+    const sync = () => setWide((el.clientWidth || 640) >= minLeft + minRight + 24)
+    sync()
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(sync)
+      ro.observe(el)
+      return () => ro.disconnect()
+    }
+    return undefined
+  }, [resizable, minLeft, minRight])
+
+  if (!resizable || !wide) {
+    return (
+      <div ref={wrapRef} style={{ display: 'flex', gap, alignItems: 'stretch', flexWrap: 'wrap', ...style }}>
+        <div style={{ flex: `0 1 ${leftWidth}`, minWidth: minLeft, minHeight: 0 }}>{left}</div>
+        <div style={{ flex: '1 1 320px', minWidth: minRight, minHeight: 0 }}>{right}</div>
+      </div>
+    )
+  }
+
+  const startDrag = e => {
+    const el = wrapRef.current
+    if (!el) return
+    e.preventDefault()
+    const rect = el.getBoundingClientRect()
+    const onMove = ev => {
+      if (rect.width <= 0) return
+      const minR = Math.min(0.45, minLeft / rect.width)
+      const maxR = Math.max(0.55, 1 - minRight / rect.width)
+      const next = Math.max(minR, Math.min(maxR, (ev.clientX - rect.left) / rect.width))
+      setRatio(next)
+      onRatioChange?.(next)
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
   return (
-    <div style={{ display: 'flex', gap, alignItems: 'stretch', flexWrap: 'wrap', ...style }}>
-      <div style={{ flex: `0 1 ${leftWidth}`, minWidth: minLeft, minHeight: 0 }}>{left}</div>
-      <div style={{ flex: '1 1 320px', minWidth: 260, minHeight: 0 }}>{right}</div>
+    <div ref={wrapRef} style={{ display: 'flex', alignItems: 'stretch', minWidth: 0, ...style }}>
+      <div style={{ flex: `0 0 ${ratio * 100}%`, minWidth: minLeft, minHeight: 0, paddingRight: Math.max(4, Math.floor(gap / 2)) }}>{left}</div>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        onPointerDown={startDrag}
+        onDoubleClick={() => { setRatio(initialRatio); onRatioChange?.(initialRatio) }}
+        title="Drag to resize · Double-click to reset"
+        style={{ width: 6, flexShrink: 0, cursor: 'col-resize', display: 'flex', justifyContent: 'center' }}
+      >
+        <span style={{ width: 2, height: '100%', borderRadius: 999, background: theme.stroke.secondary }} />
+      </div>
+      <div style={{ flex: '1 1 0%', minWidth: minRight, minHeight: 0, paddingLeft: Math.max(4, Math.floor(gap / 2)) }}>{right}</div>
     </div>
   )
 }

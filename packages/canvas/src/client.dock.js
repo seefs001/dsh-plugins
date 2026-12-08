@@ -1,0 +1,679 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-canvas',
+  chunk: 'client.dock.js',
+  factory(require) {
+    const React = require('react')
+    let primitives = null
+    try { primitives = require('@deepseek-ai/dsh-client-ui-primitives') } catch {}
+    let dockkit = null
+    try { dockkit = require('@deepseek-ai/dsh-client-ui-dockkit') } catch {}
+    const h = React.createElement
+
+    const DOCK_DICTS = {
+      en: {
+        emptyPane: 'Select a view or canvas',
+        splitPane: 'Split pane',
+        splitPaneDisabled: 'Pane limit reached',
+        splitPaneNarrow: 'Widen panel to split',
+        closeTab: 'Close tab',
+        addTab: 'Add tab',
+        dockFloat: 'Dock panel',
+        closeFloat: 'Close floating panel',
+        dropCenter: 'Move here',
+        dropLeft: 'Split left',
+        dropRight: 'Split right',
+        dropTop: 'Split top',
+        dropBottom: 'Split bottom',
+        exitSplit: 'Single view',
+        zoomControls: 'Zoom controls',
+        zoomMenu: 'Zoom level',
+        zoomOut: 'Zoom out',
+        zoomIn: 'Zoom in',
+        zoomFit: 'Reset 100%',
+        jsonTitle: 'JSON Inspector',
+        copyValue: 'Copy value',
+        copyJson: 'Copy JSON',
+        copyPath: 'Copy path',
+        copyPrettyJson: 'Copy formatted JSON',
+        copyCompactJson: 'Copy compact JSON',
+        copied: 'Copied',
+        copyFailed: 'Copy failed',
+        collapseNode: 'Collapse node',
+        expandNode: 'Expand node',
+        ackDelete: 'I understand this removes the selected canvas file(s) from disk.',
+        ackResetState: 'I understand this clears saved canvas state.',
+        ackPatchData: 'I allow this canvas to modify local data on disk.',
+        ackSendSession: 'I allow this canvas to send a message to the session.',
+        ackTriggerSchedule: 'I allow this canvas to run this scheduled task now.',
+        ackConfirmAction: 'I understand and want to continue.',
+        confirmContinue: 'Confirm',
+        lightboxDialog: 'Image preview',
+        close: 'Close',
+      },
+      zh: {
+        emptyPane: '选择视图或画布',
+        splitPane: '分屏窗格',
+        splitPaneDisabled: '已达分屏上限',
+        splitPaneNarrow: '面板过窄，无法分屏',
+        closeTab: '关闭标签',
+        addTab: '新增标签',
+        dockFloat: '停靠回面板',
+        closeFloat: '关闭浮动窗格',
+        dropCenter: '移至此处',
+        dropLeft: '向左分屏',
+        dropRight: '向右分屏',
+        dropTop: '向上分屏',
+        dropBottom: '向下分屏',
+        exitSplit: '退出分屏',
+        zoomControls: '缩放控制',
+        zoomMenu: '缩放比例',
+        zoomOut: '缩小',
+        zoomIn: '放大',
+        zoomFit: '重置 100%',
+        jsonTitle: 'JSON 检视',
+        copyValue: '复制值',
+        copyJson: '复制 JSON',
+        copyPath: '复制路径',
+        copyPrettyJson: '复制格式化 JSON',
+        copyCompactJson: '复制紧凑 JSON',
+        copied: '已复制',
+        copyFailed: '复制失败',
+        collapseNode: '折叠节点',
+        expandNode: '展开节点',
+        ackDelete: '我了解此操作会从磁盘删除所选画布文件。',
+        ackResetState: '我了解此操作会清除已保存的画布交互状态。',
+        ackPatchData: '我允许此画布修改本地磁盘数据。',
+        ackSendSession: '我允许此画布向目标会话发送消息。',
+        ackTriggerSchedule: '我允许此画布立即执行此定时任务。',
+        ackConfirmAction: '我已确认并继续此操作。',
+        confirmContinue: '确认继续',
+        lightboxDialog: '图片预览',
+        close: '关闭',
+      },
+    }
+
+    const useTd = t => {
+      const lang = t?.('title') === '画布' ? 'zh' : 'en'
+      return React.useCallback(key => DOCK_DICTS[lang]?.[key] ?? DOCK_DICTS.en[key] ?? key, [lang])
+    }
+
+    const buildJsonLabels = td => ({
+      copyValue: td('copyValue'),
+      copyJson: td('copyJson'),
+      copyPath: td('copyPath'),
+      copyPrettyJson: td('copyPrettyJson'),
+      copyCompactJson: td('copyCompactJson'),
+      copied: td('copied'),
+      copyFailed: td('copyFailed'),
+      collapseNode: td('collapseNode'),
+      expandNode: td('expandNode'),
+      copyButtonTitle: action => action,
+    })
+
+    const ic = (name, fallback, size = 14) => {
+      const C = primitives?.[`Icon${name}OutlineRegular`]
+      return C ? h(C, { size, 'aria-hidden': 'true' }) : h('span', { 'aria-hidden': 'true' }, fallback)
+    }
+
+    function CanvasInspectView({ active, runtimeErr, busy, onResetState, t }) {
+      const td = useTd(t)
+      const JsonTree = primitives?.JsonTree
+      const Button = primitives?.Button
+      const Tag = primitives?.Tag
+      const StateDot = primitives?.StateDot
+      const jsonLabels = React.useMemo(() => buildJsonLabels(td), [td])
+      const stateKeys = Object.keys(active?.state ?? {})
+      const resetBtn = stateKeys.length > 0
+        ? (Button
+          ? h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: onResetState }, t('resetState'))
+          : h('button', { type: 'button', disabled: busy, onClick: onResetState }, t('resetState')))
+        : null
+      return h('div', { className: 'cv-scroll' },
+        h('div', { className: 'cv-editor-bar' },
+          h('strong', null, t('inspect')),
+          active.diagnostics.length === 0 && !runtimeErr
+            ? (Tag ? h(Tag, { tone: 'success' }, t('noDiagnostics')) : null)
+            : (Tag ? h(Tag, { tone: runtimeErr || active.errorCount > 0 ? 'danger' : 'warning' }, `${active.diagnostics.length + (runtimeErr ? 1 : 0)}`) : null)),
+        active.diagnostics.length === 0 && !runtimeErr
+          ? h('p', { className: 'cv-muted' }, t('noDiagnostics'))
+          : h('ul', { className: 'cv-diag-list' },
+            runtimeErr && h('li', { className: 'cv-diag' },
+              h('div', { className: 'cv-diag-meta' },
+                StateDot ? h(StateDot, { state: 'error', size: 8 }) : null,
+                t('runtimeError')),
+              h('div', null, runtimeErr)),
+            active.diagnostics.map((d, idx) => h('li', { key: idx, className: 'cv-diag' },
+              h('div', { className: 'cv-diag-meta' },
+                StateDot ? h(StateDot, { state: d.severity === 'warning' ? 'warning' : 'error', size: 8 }) : null,
+                `L${d.line}:${d.column} · ${d.code}`),
+              h('div', null, d.message)))),
+        h('div', { className: 'cv-editor-bar', style: { marginTop: 8 } },
+          h('strong', null, t('persistedState')),
+          resetBtn),
+        stateKeys.length === 0
+          ? h('p', { className: 'cv-muted' }, t('noState'))
+          : (JsonTree
+            ? h('div', { className: 'cvk-json-box' },
+              h(JsonTree, {
+                data: active.state,
+                label: t('persistedState'),
+                expandTopLevel: true,
+                copyable: true,
+                labels: jsonLabels,
+              }))
+            : h('pre', { className: 'cv-pre' }, JSON.stringify(active.state, null, 2))))
+    }
+
+    function CanvasFullscreenModal({
+      canvas,
+      renderFrame,
+      onExport,
+      onFix,
+      onClose,
+      t,
+    }) {
+      const td = useTd(t)
+      const Modal = primitives?.Modal
+      const Button = primitives?.Button
+      const Tag = primitives?.Tag
+      const PathLabel = primitives?.PathLabel
+      const FileTypeIcon = primitives?.FileTypeIcon
+      const ZoomControls = primitives?.ZoomControls
+      const [zoom, setZoom] = React.useState(1)
+      const [zoomActive, setZoomActive] = React.useState(false)
+      const [hovered, setHovered] = React.useState(false)
+      const zoomable = canvas?.kind === 'svg' || canvas?.kind === 'html'
+      const dlgBtn = (label, icon, variant, onClick, extra) => (Button
+        ? h(Button, { variant, size: 'sm', icon, onClick, ...extra }, label)
+        : h('button', { type: 'button', onClick, ...extra }, icon, label))
+      const zoomLabels = React.useMemo(() => ({
+        controls: td('zoomControls'),
+        menu: td('zoomMenu'),
+        out: td('zoomOut'),
+        into: td('zoomIn'),
+        value: pct => `${Math.round(pct)}%`,
+      }), [td])
+
+      const stageStyle = zoomable && zoom !== 1
+        ? { transform: `scale(${zoom})`, transformOrigin: 'top center', width: `${100 / zoom}%`, height: `${100 / zoom}%` }
+        : undefined
+
+      const content = h('div', { className: 'cvk-fs-shell' },
+        h('header', { className: 'cv-dialog-head' },
+          h('div', { className: 'cv-row' },
+            FileTypeIcon && canvas.relativePath ? h(FileTypeIcon, { path: canvas.relativePath, size: 16 }) : null,
+            h('strong', { className: 'cv-ellipsis' }, canvas.title),
+            canvas.relativePath && PathLabel ? h(PathLabel, { path: canvas.relativePath, className: 'cvk-fs-path' }) : null,
+            Tag
+              ? h(Tag, { tone: 'neutral' }, (canvas.kind || 'react').toUpperCase())
+              : h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, (canvas.kind || 'react').toUpperCase())),
+          h('div', { className: 'cv-row' },
+            onFix && dlgBtn(t('askFix'), undefined, 'primary', () => { onClose(); onFix() }),
+            onExport && dlgBtn(t('exportHtml'), ic('Download', '↓'), 'outline', onExport),
+            dlgBtn(t('close'), ic('Close', '×'), 'ghost', onClose, { 'data-modal-autofocus': true }))),
+        h('div', {
+          className: 'cv-body cvk-fs-body',
+          onPointerEnter: () => setHovered(true),
+          onPointerLeave: () => setHovered(false),
+        },
+        h('div', { className: 'cvk-fs-stage', style: stageStyle }, renderFrame(onClose)),
+        zoomable && ZoomControls
+          ? h(ZoomControls, {
+            zoom,
+            visible: hovered || zoomActive || zoom !== 1,
+            fit: { label: td('zoomFit'), selected: zoom === 1, onSelect: () => setZoom(1) },
+            labels: zoomLabels,
+            onZoom: setZoom,
+            onActiveChange: setZoomActive,
+          })
+          : null))
+
+      if (Modal) {
+        return h(Modal, {
+          open: true,
+          headless: true,
+          title: canvas.title,
+          className: 'cv cvk-fs-modal',
+          onClose,
+        }, content)
+      }
+      return h('div', { className: 'cv cvk-fs-fallback', role: 'dialog', 'aria-modal': 'true', 'aria-label': canvas.title }, content)
+    }
+
+    function CanvasRiskModal({
+      open,
+      title,
+      description,
+      acknowledgeLabel,
+      confirmLabel,
+      busy,
+      onCancel,
+      onConfirm,
+      t,
+    }) {
+      const td = useTd(t)
+      const RiskConfirmation = primitives?.RiskConfirmation
+      const Modal = primitives?.Modal
+      const Button = primitives?.Button
+      const [acknowledged, setAcknowledged] = React.useState(false)
+      React.useEffect(() => { setAcknowledged(false) }, [open, title, description])
+      if (!open) return null
+      if (RiskConfirmation) {
+        return h(RiskConfirmation, {
+          open: true,
+          title,
+          description,
+          acknowledgeLabel: acknowledgeLabel || td('ackConfirmAction'),
+          cancelLabel: t('cancel'),
+          closeLabel: t('close'),
+          confirmLabel: confirmLabel || td('confirmContinue'),
+          acknowledged,
+          disabled: busy,
+          onAcknowledgedChange: setAcknowledged,
+          onCancel,
+          onConfirm,
+        })
+      }
+      if (!Modal) return null
+      return h(Modal, {
+        open: true,
+        tone: 'warning',
+        title,
+        description,
+        closeLabel: t('close'),
+        onClose: onCancel,
+        footer: h('div', { className: 'cv cv-foot' },
+          h(Button ?? 'button', Button ? { variant: 'outline', size: 'sm', disabled: busy, onClick: onCancel } : { type: 'button', disabled: busy, onClick: onCancel }, t('cancel')),
+          h(Button ?? 'button', Button ? { variant: 'primary', size: 'sm', className: 'cv-danger-fill', disabled: busy, onClick: onConfirm } : { type: 'button', disabled: busy, onClick: onConfirm }, confirmLabel || td('confirmContinue'))),
+      })
+    }
+
+    function CanvasBridgeModals({ lightbox, jsonInspect, onCloseLightbox, onCloseJson, t }) {
+      const td = useTd(t)
+      const ImageLightbox = primitives?.ImageLightbox
+      const Modal = primitives?.Modal
+      const JsonTree = primitives?.JsonTree
+      const Button = primitives?.Button
+      const jsonLabels = React.useMemo(() => buildJsonLabels(td), [td])
+      return h(React.Fragment, null,
+        lightbox && ImageLightbox
+          ? h(ImageLightbox, {
+            src: lightbox.src,
+            alt: lightbox.alt || '',
+            labels: { dialog: td('lightboxDialog'), close: td('close') },
+            onClose: onCloseLightbox,
+          })
+          : null,
+        jsonInspect && Modal
+          ? h(Modal, {
+            open: true,
+            title: jsonInspect.title || td('jsonTitle'),
+            closeLabel: td('close'),
+            className: 'cv cvk-json-modal',
+            onClose: onCloseJson,
+            footer: Button
+              ? h(Button, { variant: 'primary', size: 'sm', onClick: onCloseJson }, td('close'))
+              : h('button', { type: 'button', onClick: onCloseJson }, td('close')),
+          },
+          JsonTree
+            ? h('div', { className: 'cvk-json-box' },
+              h(JsonTree, {
+                data: jsonInspect.data && typeof jsonInspect.data === 'object' ? jsonInspect.data : { value: jsonInspect.data },
+                label: jsonInspect.title || td('jsonTitle'),
+                expandTopLevel: true,
+                copyable: true,
+                labels: jsonLabels,
+              }))
+            : h('pre', { className: 'cv-pre' }, JSON.stringify(jsonInspect.data, null, 2)))
+          : null)
+    }
+
+    function CanvasDockWorkspace({
+      active,
+      canvases,
+      renderPreview,
+      renderSource,
+      renderHistory,
+      renderInspect,
+      onExitDock,
+      t,
+    }) {
+      const td = useTd(t)
+      const DockController = dockkit?.DockController
+      const DockLayout = dockkit?.DockLayout
+      const Button = primitives?.Button
+      const dockPaneCount = dockkit?.dockPaneCount
+
+      const [controller] = React.useState(() => {
+        if (typeof DockController !== 'function') return null
+        let seq = 0
+        const ctrl = new DockController({
+          makeInitialTab: id => ({ id, kind: 'preview', contentId: 'preview', title: t('preview') }),
+          makePaneTab: id => {
+            const kinds = ['source', 'history', 'inspect']
+            const kind = kinds[seq++ % kinds.length]
+            return { id, kind, contentId: `${kind}:${seq}`, title: t(kind) }
+          },
+          mode: 'push',
+        })
+        ctrl.setExpanded(true)
+        ctrl.splitPane()
+        return ctrl
+      })
+
+      const snap = React.useSyncExternalStore(
+        controller ? controller.subscribe : () => () => {},
+        controller ? controller.getSnapshot : () => null,
+      )
+
+      const labels = React.useMemo(() => ({
+        emptyPane: td('emptyPane'),
+        splitPane: td('splitPane'),
+        splitPaneDisabled: td('splitPaneDisabled'),
+        splitPaneNarrow: td('splitPaneNarrow'),
+        closeTab: td('closeTab'),
+        addTab: td('addTab'),
+        dockFloat: td('dockFloat'),
+        closeFloat: td('closeFloat'),
+        dropZone: {
+          center: td('dropCenter'),
+          left: td('dropLeft'),
+          right: td('dropRight'),
+          top: td('dropTop'),
+          bottom: td('dropBottom'),
+        },
+      }), [td])
+
+      const renderTab = React.useCallback(tab => {
+        if (tab.kind === 'preview') return h('div', { className: 'cvk-pane-fill' }, renderPreview())
+        if (tab.kind === 'source') return h('div', { className: 'cvk-pane-fill' }, renderSource())
+        if (tab.kind === 'history') return h('div', { className: 'cvk-pane-fill' }, renderHistory())
+        if (tab.kind === 'inspect') return h('div', { className: 'cvk-pane-fill' }, renderInspect())
+        return h('div', { className: 'cv-empty' }, td('emptyPane'))
+      }, [renderPreview, renderSource, renderHistory, renderInspect, td])
+
+      const renderTabTitle = React.useCallback(tab => {
+        const iconName = tab.kind === 'preview'
+          ? 'Eye'
+          : tab.kind === 'source'
+            ? 'Code'
+            : tab.kind === 'history'
+              ? 'FilesDiff'
+              : 'Inspect'
+        const label = tab.kind === 'preview' && active?.title
+          ? `${t('preview')} · ${active.title}`
+          : t(tab.kind)
+        return h('span', { className: 'cvk-tab-title' }, ic(iconName, '', 13), h('span', { className: 'cv-ellipsis' }, label))
+      }, [active?.title, t])
+
+      const canSplitNow = Boolean(snap && (typeof dockPaneCount === 'function' ? dockPaneCount(snap.state) < 2 : snap.canSplit))
+      const tabCount = snap ? Object.keys(snap.state.tabs).length : 0
+
+      if (!controller || !DockLayout || !snap) {
+        return h('div', { className: 'cvk-fallback-split' },
+          h('div', { className: 'cvk-pane-fill' }, renderPreview()),
+          h('div', { className: 'cvk-pane-fill' }, renderSource()))
+      }
+
+      const chrome = h('div', { className: 'cvk-chrome' },
+        Button
+          ? h(Button, {
+            variant: 'ghost',
+            size: 'sm',
+            icon: ic('Compact', '◫', 13),
+            'aria-label': td('exitSplit'),
+            onClick: onExitDock,
+          }, td('exitSplit'))
+          : h('button', { type: 'button', className: 'cv-sw', onClick: onExitDock }, td('exitSplit')))
+
+      return h('div', { className: 'cvk-dock-root', 'data-canvas-count': canvases?.length ?? 0 },
+        h(DockLayout, {
+          state: snap.state,
+          canSplit: canSplitNow,
+          dropZones: 'horizontal',
+          canCloseTab: tabId => tabCount > 1 && snap.state.tabs[tabId]?.kind !== 'preview',
+          intents: controller,
+          labels,
+          renderTab,
+          renderTabTitle,
+          keepMounted: tab => tab.kind === 'preview',
+          chrome,
+        }))
+    }
+
+    const DIR = '.dsh/canvases'
+    const EXT = { react: '.canvas.tsx', html: '.canvas.html', svg: '.canvas.svg' }
+    const KIND = { react: 'TSX', html: 'HTML', svg: 'SVG' }
+    const TEMPLATES = [
+      { id: 'starter', kind: 'react', slug: 'overview', key: 'tplStarter' },
+      { id: 'repo-radar', kind: 'react', slug: 'repo-radar', key: 'tplRadar' },
+      { id: 'html-prototype', kind: 'html', slug: 'prototype', key: 'tplHtml' },
+      { id: 'svg-starter', kind: 'svg', slug: 'diagram', key: 'tplSvg' },
+    ]
+    const EXT_RE = /\.canvas\.(?:tsx|html|svg)$/i
+    const stripExt = name => String(name ?? '').trim().replace(EXT_RE, '')
+    const slugify = name => stripExt(name).replace(/\.(?:tsx|html|svg)$/i, '').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 64)
+    const extOf = c => String(c.name).match(EXT_RE)?.[0] ?? EXT[c.kind] ?? EXT.react
+    const relOf = c => String(c.relativePath ?? '').replace(/\\/g, '/').toLowerCase()
+    const isTaken = (canvases, rel) => canvases.some(c => relOf(c) === rel.toLowerCase())
+    function pickAvailableName(base, kind, canvases) {
+      for (let i = 1; ; i++) {
+        const slug = i > 1 ? `${base}-${i}` : base
+        if (!isTaken(canvases, `${DIR}/${slug}${EXT[kind] ?? EXT.react}`)) return slug
+      }
+    }
+    const pickName = (tp, canvases) => pickAvailableName(tp.slug, tp.kind, canvases)
+
+    function CanvasDialogs({
+      activeDialog,
+      active,
+      canvases,
+      dirty,
+      busy,
+      setDialog,
+      onClose,
+      onRunClose,
+      onDiscardEdits,
+      onDoDelete,
+      onConfirmAction,
+      onCreated,
+      onRestored,
+      op,
+      t,
+    }) {
+      const td = useTd(t)
+      const ModalComp = primitives?.Modal
+      const InputComp = primitives?.Input
+      const ButtonComp = primitives?.Button
+      if (!activeDialog) return null
+
+      if (activeDialog.type === 'delete') {
+        const list = activeDialog.targets
+        const desc = list.length === 1
+          ? `${t('confirmDelete', { name: list[0].name })} ${t('deleteWarning')}`
+          : `${t('confirmDeleteN', { n: list.length })} ${t('deleteWarning')}`
+        return h(CanvasRiskModal, {
+          open: true,
+          title: t('deleteTitle'),
+          description: desc,
+          acknowledgeLabel: td('ackDelete'),
+          confirmLabel: t('delete'),
+          busy,
+          onCancel: onClose,
+          onConfirm: () => onDoDelete(list),
+          t,
+        })
+      }
+      if (activeDialog.type === 'resetState') {
+        return h(CanvasRiskModal, {
+          open: true,
+          title: t('resetStateTitle'),
+          description: t('resetStateBody'),
+          acknowledgeLabel: td('ackResetState'),
+          confirmLabel: t('resetState'),
+          busy,
+          onCancel: onClose,
+          onConfirm: onRunClose(() => active && op({ action: 'resetState', path: active.path }), t('stateReset')),
+          t,
+        })
+      }
+      if (activeDialog.type === 'action') {
+        const act = activeDialog.action
+        if (act.type === 'confirmAction') {
+          return h(CanvasRiskModal, {
+            open: true,
+            title: act.title,
+            description: act.description || '',
+            acknowledgeLabel: act.acknowledgeLabel || td('ackConfirmAction'),
+            confirmLabel: act.confirmLabel || td('confirmContinue'),
+            busy,
+            onCancel: onClose,
+            onConfirm: () => onConfirmAction(act),
+            t,
+          })
+        }
+        if (act.type === 'patchData') {
+          return h(CanvasRiskModal, {
+            open: true,
+            title: t('patchDataTitle'),
+            description: `${t('patchDataBody')} (${act.uri})`,
+            acknowledgeLabel: td('ackPatchData'),
+            confirmLabel: t('patchDataGo'),
+            busy,
+            onCancel: onClose,
+            onConfirm: onRunClose(() => op({ ...act, action: 'patchData' }), t('dataPatched')),
+            t,
+          })
+        }
+        if (act.type === 'sendToSession') {
+          const preview = act.prompt.length > 160 ? `${act.prompt.slice(0, 160)}…` : act.prompt
+          return h(CanvasRiskModal, {
+            open: true,
+            title: t('sendSessionTitle'),
+            description: `${t('sendSessionBody')} (${act.sessionId}): ${preview}`,
+            acknowledgeLabel: td('ackSendSession'),
+            confirmLabel: t('sendSessionGo'),
+            busy,
+            onCancel: onClose,
+            onConfirm: onRunClose(() => op({ action: 'sendToSession', targetSessionId: act.sessionId, prompt: act.prompt, mode: act.mode }), t('sessionSent')),
+            t,
+          })
+        }
+        return h(CanvasRiskModal, {
+          open: true,
+          title: t('triggerSchedTitle'),
+          description: `${t('triggerSchedBody')} (${act.taskId})`,
+          acknowledgeLabel: td('ackTriggerSchedule'),
+          confirmLabel: t('triggerSchedGo'),
+          busy,
+          onCancel: onClose,
+          onConfirm: onRunClose(() => op({ action: 'triggerSchedule', taskId: act.taskId }), t('scheduleTriggered')),
+          t,
+        })
+      }
+
+      if (!ModalComp) return null
+      const isForm = activeDialog.type === 'create' || activeDialog.type === 'rename'
+      const btn = (label, onClick, tone, disabled) => h(ButtonComp ?? 'button', {
+        ...(ButtonComp ? { variant: tone ? 'primary' : 'ghost', size: 'sm' } : { type: 'button' }),
+        className: tone === 'danger' ? 'cv-danger-fill' : undefined,
+        disabled: busy || disabled,
+        onClick,
+      }, label)
+      const cancel = isForm
+        ? btn(t('cancel'), onClose)
+        : h(ButtonComp ?? 'button', {
+          ...(ButtonComp ? { variant: 'outline', size: 'sm' } : { type: 'button' }),
+          disabled: busy,
+          'data-modal-autofocus': true,
+          onClick: onClose,
+        }, t('cancel'))
+      const nameField = (value, onChange) => (InputComp
+        ? h(InputComp, { value, 'aria-label': t('nameLabel'), 'data-modal-autofocus': true, disabled: busy, onChange: e => onChange(e.target.value) })
+        : h('input', { value, 'aria-label': t('nameLabel'), 'data-modal-autofocus': true, disabled: busy, onChange: e => onChange(e.target.value) }))
+      const hint = x => h('code', { className: 'cv-hint' }, x)
+      const form = (submit, ...children) => h('form', { className: 'cv cv-form', onSubmit: e => { e.preventDefault(); submit() } }, ...children)
+
+      let title = t('discardTitle')
+      let description = t('discardBody')
+      let body
+      let action = btn(t('discardGo'), () => {
+        const next = activeDialog.onConfirm
+        onDiscardEdits()
+        setDialog(null)
+        next?.()
+      }, 'danger')
+
+      if (activeDialog.type === 'create') {
+        const tp = TEMPLATES.find(x => x.id === activeDialog.templateId) ?? TEMPLATES[0]
+        const slug = slugify(activeDialog.name)
+        const clash = Boolean(slug) && isTaken(canvases, `${DIR}/${slug}${EXT[tp.kind]}`)
+        const ok = Boolean(slug) && !clash
+        const submit = () => {
+          if (ok) onRunClose(async () => {
+            await op({ action: 'create', name: slug, template: tp.id, kind: tp.kind })
+            onCreated()
+          })()
+        }
+        title = t('newTitle')
+        description = undefined
+        body = form(submit,
+          h('div', { className: 'cv-chips', role: 'radiogroup', 'aria-label': t('format') }, TEMPLATES.map(x => h('button', {
+            key: x.id,
+            type: 'button',
+            role: 'radio',
+            className: 'cv-chip',
+            'aria-checked': x.id === tp.id,
+            onClick: () => setDialog({ ...activeDialog, templateId: x.id, name: activeDialog.touched ? activeDialog.name : pickName(x, canvases) }),
+          }, h('strong', null, t(x.key)), h('span', null, KIND[x.kind])))),
+          nameField(activeDialog.name, name => setDialog({ ...activeDialog, name, touched: true })),
+          hint(`${DIR}/${slug || '…'}${EXT[tp.kind]}`),
+          clash && h('p', { className: 'cv-warn', role: 'alert' }, t('nameTaken')))
+        action = btn(t('create'), submit, 'primary', !ok)
+      } else if (activeDialog.type === 'rename') {
+        const c = activeDialog.target
+        const ext = extOf(c)
+        const slug = slugify(activeDialog.name)
+        const rel = relOf(c)
+        const next = `${rel.slice(0, rel.length - String(c.name).length)}${slug}${ext}`
+        const clash = Boolean(slug) && next.toLowerCase() !== rel && isTaken(canvases, next)
+        const ok = Boolean(slug) && !clash && `${slug}${ext}` !== c.name
+        const submit = () => { if (ok) onRunClose(() => op({ action: 'rename', path: c.path, name: slug }), t('renamed'))() }
+        title = t('rename')
+        description = undefined
+        body = form(submit,
+          nameField(activeDialog.name, name => setDialog({ ...activeDialog, name })),
+          hint(`${slug || '…'}${ext}`),
+          clash && h('p', { className: 'cv-warn', role: 'alert' }, t('nameTaken')))
+        action = btn(t('rename'), submit, 'primary', !ok)
+      } else if (activeDialog.type === 'restore') {
+        const rev = activeDialog.revision
+        title = t('restoreTitle', { n: rev })
+        description = t(dirty ? 'restoreBodyDirty' : 'restoreBody', { n: rev })
+        if (active?.relativePath) body = h('div', { className: 'cv cv-form' }, hint(active.relativePath))
+        action = btn(t('restore'), onRunClose(async () => {
+          if (!active) return
+          await op({ action: 'restore', path: active.path, revision: rev })
+          onRestored()
+        }, t('restored')), 'danger')
+      }
+      const footer = h('div', { className: 'cv cv-foot' }, cancel, action)
+      return h(ModalComp, { open: true, title, description, closeLabel: t('close'), tone: isForm ? undefined : 'warning', onClose, footer }, body)
+    }
+
+    return {
+      CanvasInspectView,
+      CanvasFullscreenModal,
+      CanvasRiskModal,
+      CanvasBridgeModals,
+      CanvasDockWorkspace,
+      CanvasDialogs,
+      buildJsonLabels,
+    }
+  },
+  meta: () => ({
+    stylesheets: {
+      'client.dock.css': { text: () => `.cvk-dock-root{display:flex;flex:1 1 0;min-height:0;min-width:0;position:relative}.cvk-pane-fill{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%;overflow:hidden}.cvk-fallback-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;gap:1px;background:var(--dsw-alias-border-l1)}.cvk-fallback-split>.cvk-pane-fill{background:var(--dsw-alias-bg-base)}.cvk-tab-title{display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden}.cvk-chrome{display:inline-flex;align-items:center;gap:4px;padding-inline:4px}.cvk-json-box{padding:8px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-markdown-code-block);overflow:auto;max-height:420px;overscroll-behavior:contain}.cv.cvk-fs-modal{width:min(1440px,100%);height:100%;max-height:100%;gap:0;background:var(--dsw-alias-bg-base)}.cv.cvk-json-modal{width:min(680px,100%);max-height:100%}.cvk-fs-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%}.cvk-fs-body{position:relative;flex:1 1 0;min-height:0;overflow:auto}.cvk-fs-stage{display:flex;flex-direction:column;flex:1 1 0;min-height:100%;height:100%}.cvk-fs-path{max-width:260px;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-fs-fallback{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base)}@media (max-width:600px){[role="presentation"]:has(> .cvk-fs-modal){padding:calc(8px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom))}.cvk-fs-path{display:none}}` },
+    },
+  }),
+})

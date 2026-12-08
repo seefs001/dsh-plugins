@@ -19,6 +19,7 @@ export const CANVAS_SCHEMA_CONTENT = [
   '- Prefer targeted `edit` over full-file `write` on existing canvases.',
   '- After editing a `.canvas.tsx` file via `pi-tools`, host compiles synchronously on `commitWrite` and refreshes `.meta/<key>/diagnostics.json`; look up `<key>` in `.meta/index.json` and confirm `ok: true` and `errorCount: 0`.',
   '- For dry-run checks without modifying disk, call `tools.canvas_check({ source })` inside `codemode`.',
+  '- `.canvas.tsx` supports DSH-aligned SDK primitives (`SegmentedControl`, `JsonTree`, `DetailDocument`, `DocumentLink`, `DisclosureRow`, `HoverCard`, `VirtualList`, `DockTabs`, resizable `SplitPane`, `RiskConfirmation`) and host-native overlays via `useCanvasHostBridge()` (`previewDocument`, `previewImage`, `inspectJson`, `showToast`, `confirm`).',
   '- Load the `canvas` skill before creating a new React Canvas.',
   '',
 ].join('\n')

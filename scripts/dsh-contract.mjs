@@ -9,6 +9,8 @@ export const PACKAGES = join(ROOT, 'packages')
 export const CLIENT_SRC_RE = /^client(?:\.[A-Za-z0-9][A-Za-z0-9._-]*)?\.js$/
 export const CLIENT_CHUNK_RE = /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/
 export const PRIMITIVES_MODULE = '@deepseek-ai/dsh-client-ui-primitives'
+export const DOCKKIT_MODULE = '@deepseek-ai/dsh-client-ui-dockkit'
+export const VIRTUAL_MODULE = '@tanstack/react-virtual'
 export const PRIMITIVE_META_PROPS = new Set(['__esModule', 'default', 'then', 'prototype', 'toJSON'])
 export const DEFAULT_CLIENT_MAX_BYTES = 64 * 1024
 export const CLIENT_SIZE_BUDGETS = {
@@ -443,6 +445,76 @@ function createSandbox() {
   }
 }
 
+function createVirtualStub() {
+  return {
+    useVirtualizer: ({ count = 0, estimateSize = () => 32 } = {}) => ({
+      getVirtualItems: () => Array.from({ length: Math.min(count, 20) }, (_, index) => {
+        const size = typeof estimateSize === 'function' ? estimateSize(index) : 32
+        return { index, key: index, start: index * size, end: (index + 1) * size, size, lane: 0 }
+      }),
+      getTotalSize: () => count * (typeof estimateSize === 'function' ? estimateSize(0) : 32),
+      measureElement: () => {},
+      scrollToIndex: () => {},
+      scrollToOffset: () => {},
+      measure: () => {},
+    }),
+  }
+}
+
+function createDockkitStub() {
+  class StubDockController {
+    constructor() {
+      this._snap = {
+        state: { nodes: { pane1: { kind: 'pane', id: 'pane1', host: 'dock', tabs: [], activeTabId: undefined } }, tabs: {}, rootId: 'pane1', floats: [], activePaneId: 'pane1', expanded: true, mode: 'push' },
+        canUndo: false,
+        canRedo: false,
+        canSplit: true,
+        opCount: 0,
+        cursor: 0,
+      }
+    }
+    subscribe = () => () => {}
+    getSnapshot = () => this._snap
+    setExpanded() {}
+    toggleExpanded() {}
+    setMode() {}
+    splitPane() { return false }
+    addTab() { return false }
+    openContent() { return 'tab1' }
+    duplicateTab() { return 'tab2' }
+    closeTab() {}
+    focusTab() {}
+    focusPane() {}
+    floatTab() {}
+    unfloatPane() {}
+    placeTab() {}
+    dropTab() {}
+    moveFloat() {}
+    resizeFloat() {}
+    resizeSplit() {}
+    undo() {}
+    redo() {}
+  }
+  const StubComponent = props => ({ type: 'DockStub', props: props ?? {} })
+  return new Proxy({
+    DockController: StubDockController,
+    DockLayout: StubComponent,
+    DockSurface: StubComponent,
+    FloatLayer: StubComponent,
+    canSplit: () => true,
+    dockPaneCount: () => 1,
+    dockPaneIds: () => ['pane1'],
+    createIdMinter: () => ({ next: p => `${p}1` }),
+    createInitialState: () => new StubDockController().getSnapshot().state,
+  }, {
+    get(target, prop) {
+      if (prop in target) return target[prop]
+      if (typeof prop !== 'string' || PRIMITIVE_META_PROPS.has(prop)) return undefined
+      return () => null
+    },
+  })
+}
+
 function createHostModuleProxy() {
   const fn = () => null
   fn.prototype = {}
@@ -561,7 +633,11 @@ function createSmokeContext() {
       activePanel: snapshotOf(null),
     },
     sidebarRight: {
+      mounted: snapshotOf(undefined),
       openResource() {},
+      openResourceIn() {},
+      openTab() {},
+      openTabIn() {},
       openTabs: snapshotOf([]),
       activeTab: snapshotOf(null),
     },
@@ -705,11 +781,15 @@ export function smokeCheckClientBundle(pkg, entryPath, lazyChunks = []) {
     return exports
   }
 
+  const virtualStub = createVirtualStub()
+  const dockkitStub = createDockkitStub()
   const requireFn = id => {
     if (id === 'react') return reactStub
     if (id === 'react/jsx-runtime') return jsxRuntimeStub
     if (id === 'react-dom') return { createPortal: el => el }
     if (id === PRIMITIVES_MODULE) return primitivesProxy
+    if (id === DOCKKIT_MODULE) return dockkitStub
+    if (id === VIRTUAL_MODULE) return virtualStub
     if (id.startsWith('@deepseek-ai/')) return createHostModuleProxy()
     throw new Error(`unexpected require("${id}")`)
   }

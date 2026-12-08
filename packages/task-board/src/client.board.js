@@ -5,14 +5,23 @@ window.__ModuleLoader__.load({
     const React = require('react')
     let ReactDOM = null
     try { ReactDOM = require('react-dom') } catch {}
+    let virtualMod = null
+    try { virtualMod = require('@tanstack/react-virtual') } catch {}
+    const useVirtualizer = typeof virtualMod?.useVirtualizer === 'function' ? virtualMod.useVirtualizer : null
+    let dockkitMod = null
+    try { dockkitMod = require('@deepseek-ai/dsh-client-ui-dockkit') } catch {}
     const {
-      Button, Checkbox, ImageLightbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, TextShimmer, Toast, Tooltip, writeClipboard,
-      IconAlarmClockOutlineRegular, IconBranchOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
-      IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
-      IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular, IconFlatListOutlineRegular,
-      IconLinkOutlineRegular, IconListPenOutlineRegular, IconNewChatOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconPlayOutlineRegular,
-      IconPlusOutlineRegular, IconQueueOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular,
-      IconSlidersTwoOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
+      Button, Checkbox, CodeBlock, DetailDocument, FileTypeIcon, HoverCard, HoverCardGroup, ImageLightbox, InlineEditor, Input, JsonTree,
+      MarkdownText, Menu, Modal, PathLabel, Pill, RiskConfirmation, SegmentedControl, SegmentedTabs, ShortcutKeys, StateDot, Switch, Tag,
+      TextShimmer, Toast, Tooltip, fileSizeText, languageForPath, useDetailDocumentLabels, writeClipboard,
+      IconAlarmClockOutlineRegular, IconBranchOutlineRegular, IconCheckOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular,
+      IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
+      IconCompactOutlineRegular, IconCompareSplitOutlineRegular, IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
+      IconEyeOutlineRegular, IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconFullscreenOutlineRegular, IconLayersOutlineRegular,
+      IconLinkOutlineRegular, IconListPenOutlineRegular, IconNewChatOutlineRegular, IconPanelLeftOutlineRegular, IconPinFillRegular,
+      IconPinOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconQueueOutlineRegular, IconRefreshOutlineRegular,
+      IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular, IconSlidersTwoOutlineRegular, IconSparkleRegular,
+      IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const memo = typeof React.memo === 'function' ? React.memo : fn => fn
@@ -821,6 +830,44 @@ window.__ModuleLoader__.load({
       err_invalid_cadence_days: 'Cadence must be a positive number of days (1–365).',
       err_routine_not_found: 'Routine no longer exists.',
       err_invalid_routine: 'Invalid routine data.',
+      previewJsonTree: 'Tree',
+      previewCode: 'Code',
+      previewOpenNative: 'Open in DSH Preview',
+      previewNativeOpened: 'Opened in DSH document preview',
+      previewNativeUnavailable: 'No active session available for DSH sidebar preview.',
+      jsonCopyValue: 'Copy value',
+      jsonCopyJson: 'Copy JSON',
+      jsonCopyPath: 'Copy path',
+      jsonCopyPretty: 'Copy formatted JSON',
+      jsonCopyCompact: 'Copy compact JSON',
+      jsonCopied: 'Copied',
+      jsonCopyFailed: 'Copy failed',
+      jsonCollapse: 'Collapse node',
+      jsonExpand: 'Expand node',
+      ackForceComplete: 'I confirm marking this task complete despite missing evidence.',
+      ackDeleteTask: 'I understand this permanently deletes this task.',
+      ackDeleteStage: 'I understand this removes this stage from the workflow.',
+      ackDeleteRoutine: 'I understand this permanently deletes this routine.',
+      ackConfirmDrop: 'I understand and want to apply this change.',
+      paletteHintNav: 'Navigate',
+      paletteHintSelect: 'Select',
+      paletteHintClose: 'Close',
+      dockEmptyPane: 'Empty pane',
+      dockSplitPane: 'Split pane',
+      dockSplitLimit: 'Pane limit reached',
+      dockSplitNarrow: 'Widen panel to split',
+      dockCloseTab: 'Close tab',
+      dockAddTab: 'Add tab',
+      dockFloat: 'Dock panel',
+      dockCloseFloat: 'Close floating panel',
+      dockDropCenter: 'Move here',
+      dockDropLeft: 'Split left',
+      dockDropRight: 'Split right',
+      dockDropTop: 'Split top',
+      dockDropBottom: 'Split bottom',
+      dockTabSpec: 'Spec',
+      dockTabDetails: 'Details',
+      dockTabChat: 'Chat',
     }
 
     const ZH = {
@@ -1512,6 +1559,44 @@ window.__ModuleLoader__.load({
       err_invalid_cadence_days: '建议频率须为 1–365 之间的正整数天数。',
       err_routine_not_found: '该常用任务不存在或已被删除。',
       err_invalid_routine: '常用任务参数无效。',
+      previewJsonTree: '树形',
+      previewCode: '源码',
+      previewOpenNative: '在 DSH 侧栏预览',
+      previewNativeOpened: '已在 DSH 原生文档预览中打开',
+      previewNativeUnavailable: '当前无可用会话，无法打开 DSH 侧栏预览。',
+      jsonCopyValue: '复制值',
+      jsonCopyJson: '复制 JSON',
+      jsonCopyPath: '复制路径',
+      jsonCopyPretty: '复制格式化 JSON',
+      jsonCopyCompact: '复制紧凑 JSON',
+      jsonCopied: '已复制',
+      jsonCopyFailed: '复制失败',
+      jsonCollapse: '折叠节点',
+      jsonExpand: '展开节点',
+      ackForceComplete: '我确认跳过缺失的验证证据并强制完成此任务。',
+      ackDeleteTask: '我了解此操作会永久删除该任务。',
+      ackDeleteStage: '我了解此操作会从工作流移除该阶段。',
+      ackDeleteRoutine: '我了解此操作会永久删除该常用任务。',
+      ackConfirmDrop: '我已确认并执行此变更。',
+      paletteHintNav: '切换',
+      paletteHintSelect: '确认',
+      paletteHintClose: '关闭',
+      dockEmptyPane: '空窗格',
+      dockSplitPane: '分屏',
+      dockSplitLimit: '已达分屏上限',
+      dockSplitNarrow: '窗口过窄，无法分屏',
+      dockCloseTab: '关闭标签',
+      dockAddTab: '新增标签',
+      dockFloat: '停靠回窗格',
+      dockCloseFloat: '关闭浮动窗格',
+      dockDropCenter: '移至此处',
+      dockDropLeft: '向左分屏',
+      dockDropRight: '向右分屏',
+      dockDropTop: '向上分屏',
+      dockDropBottom: '向下分屏',
+      dockTabSpec: '方案',
+      dockTabDetails: '详情',
+      dockTabChat: '对话',
     }
 
 
@@ -1729,30 +1814,40 @@ window.__ModuleLoader__.load({
     h('rect', { x: 6.35, y: 2.5, width: 3.3, height: 8, rx: 0.8 }),
     h('rect', { x: 10.7, y: 2.5, width: 3.3, height: 9.5, rx: 0.8 }))
 
-    const IconSplit = ({ size = 14 }) => h('svg', {
-      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-      strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-    },
-    h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 1.6 }),
-    h('line', { x1: 7, y1: 2.5, x2: 7, y2: 13.5 }))
+    const IconSplit = ({ size = 14 }) => (IconCompareSplitOutlineRegular
+      ? h(IconCompareSplitOutlineRegular, { size, 'aria-hidden': true })
+      : h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      },
+      h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 1.6 }),
+      h('line', { x1: 7, y1: 2.5, x2: 7, y2: 13.5 })))
 
-    const IconCheck = ({ size = 13 }) => h('svg', {
-      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-      strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-    },
-    h('path', { d: 'M3.5 8.5 6.5 11.5 12.5 5' }))
+    const IconCheck = ({ size = 13 }) => (IconCheckOutlineRegular
+      ? h(IconCheckOutlineRegular, { size, 'aria-hidden': true })
+      : h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      },
+      h('path', { d: 'M3.5 8.5 6.5 11.5 12.5 5' })))
 
-    const IconExpand = ({ size = 14 }) => h('svg', {
-      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-    }, h('path', { d: 'M9.5 2.5h4v4M13.5 2.5L8.8 7.2M6.5 13.5h-4v-4M2.5 13.5l4.7-4.7' }))
+    const IconExpand = ({ size = 14 }) => (IconFullscreenOutlineRegular
+      ? h(IconFullscreenOutlineRegular, { size, 'aria-hidden': true })
+      : h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      }, h('path', { d: 'M9.5 2.5h4v4M13.5 2.5L8.8 7.2M6.5 13.5h-4v-4M2.5 13.5l4.7-4.7' })))
 
-    const IconCollapse = ({ size = 14 }) => h('svg', {
-      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-    }, h('path', { d: 'M13.5 6.5h-4v-4M9.5 6.5l4-4M2.5 9.5h4v4M6.5 9.5l-4 4' }))
+    const IconCollapse = ({ size = 14 }) => (IconCompactOutlineRegular
+      ? h(IconCompactOutlineRegular, { size, 'aria-hidden': true })
+      : h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      }, h('path', { d: 'M13.5 6.5h-4v-4M9.5 6.5l4-4M2.5 9.5h4v4M6.5 9.5l-4 4' })))
 
-    const IconPanelRight = ({ size = 14 }) => h('svg', {
-      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-    }, h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 1.8 }), h('line', { x1: 10.2, y1: 2.5, x2: 10.2, y2: 13.5 }))
+    const IconPanelRight = ({ size = 14 }) => (IconPanelLeftOutlineRegular
+      ? h(IconPanelLeftOutlineRegular, { size, 'aria-hidden': true })
+      : h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      }, h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 1.8 }), h('line', { x1: 10.2, y1: 2.5, x2: 10.2, y2: 13.5 })))
 
     const IconImageGlyph = ({ size = 14 }) => h('svg', {
       width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
@@ -1941,7 +2036,13 @@ window.__ModuleLoader__.load({
         h('rect', { x: 10.9, y: 3.5, width: 2.6, height: 10, rx: 0.8, fill: 'currentColor', opacity: bars >= 3 ? 1 : 0.22 }))
     }
 
-    function ResourceIcon({ kind, subtype, size = 14 }) {
+    function ResourceIcon({ kind, subtype, path, size = 14 }) {
+      if (kind === 'file' && path && FileTypeIcon) {
+        return h(FileTypeIcon, { path, size })
+      }
+      if (kind === 'canvas' && IconLayersOutlineRegular) {
+        return h(IconLayersOutlineRegular, { size, 'aria-hidden': true })
+      }
       if (kind === 'memorial' && subtype === 'board') {
         return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
           h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 1.8 }),
@@ -1967,15 +2068,42 @@ window.__ModuleLoader__.load({
 
     function formatBytes(n) {
       if (!Number.isFinite(n) || n < 0) return ''
+      if (typeof fileSizeText === 'function') return fileSizeText(n)
       if (n < 1024) return `${n} B`
       if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
       return `${(n / (1024 * 1024)).toFixed(1)} MiB`
+    }
+
+    function KeyHint({ keys, className }) {
+      const list = Array.isArray(keys) ? keys : [keys]
+      if (ShortcutKeys) return h(ShortcutKeys, { keys: list, className: className || 'tbp-sk' })
+      return h('kbd', { className: ['tbp-kbd', className].filter(Boolean).join(' '), 'aria-hidden': true }, list.join(' '))
+    }
+
+    function FilterChip({ active, onClick, className, disabled, children }) {
+      if (Pill) {
+        return h(Pill, {
+          active: Boolean(active),
+          disabled,
+          className: ['tbp-pill-chip', className].filter(Boolean).join(' '),
+          'aria-pressed': Boolean(active),
+          onClick,
+        }, children)
+      }
+      return h('button', {
+        type: 'button',
+        disabled,
+        className: ['tbp-chip', className].filter(Boolean).join(' '),
+        'aria-pressed': Boolean(active),
+        onClick,
+      }, children)
     }
 
     function createBoardPage(api) {
       const {
         ctx, store, openSession, IconBoard, sessionTitleOf: hostSessionTitle, listRecentSessions, formatOpError: hostFormatOpError,
         convSlot, retainSession, listConversationViews, subscribeConversationViews, navigatePanel,
+        openNativeDocumentPreview, canNativeDocumentPreview,
       } = api
       const disposeEn = ctx.locale.register(NS, 'en', EN)
       const disposeZh = ctx.locale.register(NS, 'zh', ZH)
@@ -2572,6 +2700,243 @@ window.__ModuleLoader__.load({
         return wrapTip(tip, pill, 'top')
       }
 
+      const VIRTUAL_COL_THRESHOLD = 24
+      const VIRTUAL_LIST_THRESHOLD = 30
+      const VIRTUAL_FOCUS_THRESHOLD = 30
+      const VIRTUAL_ROUTINE_THRESHOLD = 24
+
+      function stripMdSnippet(text, maxLen = 220) {
+        if (!text) return ''
+        const cleaned = String(text)
+          .replace(/```[\s\S]*?```/g, ' ')
+          .replace(/`([^`]+)`/g, '$1')
+          .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+          .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+          .replace(/^[#>*\-\d.\s]+/gm, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+        if (cleaned.length <= maxLen) return cleaned
+        return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`
+      }
+
+      function VirtualColumnBody({ items, renderItem, isAppendTarget }) {
+        const scrollRef = React.useRef(null)
+        const virtualizer = useVirtualizer({
+          count: items.length,
+          getScrollElement: () => scrollRef.current,
+          estimateSize: () => 98,
+          overscan: 6,
+          gap: 6,
+        })
+        const vItems = virtualizer.getVirtualItems()
+        return h('div', {
+          ref: scrollRef,
+          className: 'tbp-col-body tbp-vcol-scroll',
+          'data-drop': isAppendTarget ? 'append' : undefined,
+        },
+        h('div', { className: 'tbp-vstage', style: { height: `${virtualizer.getTotalSize()}px` } },
+          vItems.map(vRow => {
+            const item = items[vRow.index]
+            if (!item) return null
+            return h('div', {
+              key: vRow.key,
+              'data-index': vRow.index,
+              ref: virtualizer.measureElement,
+              className: 'tbp-vitem',
+              style: { transform: `translateY(${vRow.start}px)` },
+            }, renderItem(item, vRow.index))
+          })))
+      }
+
+      function VirtualListGroupRows({ items, renderRow }) {
+        const scrollRef = React.useRef(null)
+        const virtualizer = useVirtualizer({
+          count: items.length,
+          getScrollElement: () => scrollRef.current,
+          estimateSize: () => 42,
+          overscan: 10,
+        })
+        const vItems = virtualizer.getVirtualItems()
+        return h('div', { ref: scrollRef, className: 'tbp-vlist-scroll' },
+          h('div', { className: 'tbp-vstage', style: { height: `${virtualizer.getTotalSize()}px` } },
+            vItems.map(vRow => {
+              const item = items[vRow.index]
+              if (!item) return null
+              return h('div', {
+                key: vRow.key,
+                'data-index': vRow.index,
+                ref: virtualizer.measureElement,
+                className: `tbp-vitem${vRow.index > 0 ? ' tbp-vlist-sep' : ''}`,
+                style: { transform: `translateY(${vRow.start}px)` },
+              }, renderRow(item, vRow.index))
+            })))
+      }
+
+      function VirtualFocusRail({ items, ariaLabel, renderItem }) {
+        const scrollRef = React.useRef(null)
+        const virtualizer = useVirtualizer({
+          count: items.length,
+          getScrollElement: () => scrollRef.current,
+          estimateSize: () => 74,
+          overscan: 8,
+          gap: 6,
+        })
+        const vItems = virtualizer.getVirtualItems()
+        return h('aside', { ref: scrollRef, className: 'tbp-focus-rail', 'aria-label': ariaLabel },
+          h('div', { className: 'tbp-vstage', style: { height: `${virtualizer.getTotalSize()}px` } },
+            vItems.map(vRow => {
+              const item = items[vRow.index]
+              if (!item) return null
+              return h('div', {
+                key: vRow.key,
+                'data-index': vRow.index,
+                ref: virtualizer.measureElement,
+                className: 'tbp-vitem',
+                style: { transform: `translateY(${vRow.start}px)` },
+              }, renderItem(item, vRow.index))
+            })))
+      }
+
+      function VirtualRoutineGrid({ items, renderCard }) {
+        const scrollRef = React.useRef(null)
+        const [cols, setCols] = React.useState(2)
+        React.useEffect(() => {
+          const el = scrollRef.current
+          if (!el) return undefined
+          const update = () => {
+            const w = el.clientWidth || 720
+            setCols(Math.max(1, Math.floor((w + 12) / 342)))
+          }
+          update()
+          if (typeof ResizeObserver === 'function') {
+            const ro = new ResizeObserver(update)
+            ro.observe(el)
+            return () => ro.disconnect()
+          }
+          return undefined
+        }, [])
+        const rows = React.useMemo(() => {
+          const out = []
+          for (let i = 0; i < items.length; i += cols) {
+            out.push(items.slice(i, i + cols))
+          }
+          return out
+        }, [items, cols])
+        const virtualizer = useVirtualizer({
+          count: rows.length,
+          getScrollElement: () => scrollRef.current,
+          estimateSize: () => 192,
+          overscan: 4,
+          gap: 12,
+        })
+        const vItems = virtualizer.getVirtualItems()
+        return h('div', { ref: scrollRef, className: 'tbp-routine-vscroll' },
+          h('div', { className: 'tbp-vstage', style: { height: `${virtualizer.getTotalSize()}px` } },
+            vItems.map(vRow => {
+              const row = rows[vRow.index]
+              if (!row) return null
+              return h('div', {
+                key: vRow.key,
+                'data-index': vRow.index,
+                ref: virtualizer.measureElement,
+                className: 'tbp-vitem tbp-vgrid-row',
+                style: {
+                  transform: `translateY(${vRow.start}px)`,
+                  gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                },
+              }, row.map(item => renderCard(item)))
+            })))
+      }
+
+      function TaskDockSplit({
+        id,
+        leftKind,
+        leftTitle,
+        leftIcon,
+        rightKind,
+        rightTitle,
+        rightIcon,
+        renderLeft,
+        renderRight,
+        className,
+        fallback,
+      }) {
+        const locale = useLocale()
+        const DockController = dockkitMod?.DockController
+        const DockLayout = dockkitMod?.DockLayout
+        const dockPaneCount = dockkitMod?.dockPaneCount
+
+        const [controller] = React.useState(() => {
+          if (typeof DockController !== 'function') return null
+          const ctrl = new DockController({
+            makeInitialTab: tid => ({ id: tid, kind: leftKind, contentId: leftKind, title: leftTitle }),
+            makePaneTab: tid => ({ id: tid, kind: rightKind, contentId: rightKind, title: rightTitle }),
+            mode: 'push',
+          })
+          ctrl.setExpanded(true)
+          ctrl.splitPane()
+          return ctrl
+        })
+
+        const snap = React.useSyncExternalStore(
+          controller ? controller.subscribe : () => () => {},
+          controller ? controller.getSnapshot : () => null,
+        )
+
+        const dockLabels = React.useMemo(() => ({
+          emptyPane: t('dockEmptyPane'),
+          splitPane: t('dockSplitPane'),
+          splitPaneDisabled: t('dockSplitLimit'),
+          splitPaneNarrow: t('dockSplitNarrow'),
+          closeTab: t('dockCloseTab'),
+          addTab: t('dockAddTab'),
+          dockFloat: t('dockFloat'),
+          closeFloat: t('dockCloseFloat'),
+          dropZone: {
+            center: t('dockDropCenter'),
+            left: t('dockDropLeft'),
+            right: t('dockDropRight'),
+            top: t('dockDropTop'),
+            bottom: t('dockDropBottom'),
+          },
+        }), [locale])
+
+        const renderTab = React.useCallback(tab => {
+          if (tab.kind === leftKind) return renderLeft()
+          if (tab.kind === rightKind) return renderRight()
+          return null
+        }, [leftKind, rightKind, renderLeft, renderRight])
+
+        const renderTabTitle = React.useCallback(tab => {
+          const isLeft = tab.kind === leftKind
+          return h('span', { className: 'tbp-dock-tab-title' },
+            isLeft ? leftIcon : rightIcon,
+            h('span', { className: 'tbp-dock-tab-label' }, isLeft ? leftTitle : rightTitle))
+        }, [leftKind, leftIcon, leftTitle, rightIcon, rightTitle])
+
+        const noAdd = React.useCallback(() => false, [])
+        const noClose = React.useCallback(() => false, [])
+        const keepAll = React.useCallback(() => true, [])
+
+        if (!controller || !DockLayout || !snap) return fallback
+        const canSplitNow = typeof dockPaneCount === 'function' ? dockPaneCount(snap.state) < 2 : Boolean(snap.canSplit)
+        return h('div', { id, className: ['tbp-dock-split', className].filter(Boolean).join(' ') },
+          h(DockLayout, {
+            state: snap.state,
+            canSplit: canSplitNow,
+            hideSplitWhenBlocked: true,
+            dropZones: 'horizontal',
+            minPaneFraction: 0.28,
+            canAddTab: noAdd,
+            canCloseTab: noClose,
+            intents: controller,
+            labels: dockLabels,
+            renderTab,
+            renderTabTitle,
+            keepMounted: keepAll,
+          }))
+      }
+
       const TaskCard = memo(function TaskCard({
         task,
         identifier,
@@ -2632,6 +2997,34 @@ window.__ModuleLoader__.load({
           focused ? 'is-focused' : '',
         ].filter(Boolean).join(' ')
 
+        const titleBtn = h('button', {
+          type: 'button',
+          className: 'tbp-card-title-btn',
+          onClick: e => { e.stopPropagation(); onSelect(task.id) },
+        }, task.title)
+        const descPreview = HoverCard ? stripMdSnippet(task.description, 220) : ''
+        const hoverLinks = HoverCard && Array.isArray(task.links) ? task.links.slice(0, 2) : []
+        const hasHoverPreview = Boolean(HoverCard && (descPreview || rt?.detail || hoverLinks.length > 0 || task.title.length > 68))
+        const titleNode = hasHoverPreview
+          ? h(HoverCard, {
+            grouped: true,
+            openDelayMs: 420,
+            disabled: dragging,
+            anchor: titleBtn,
+            content: h('div', { className: 'tbp-hover-card' },
+              h('div', { className: 'tbp-hover-meta' },
+                h('span', { className: 'tbp-hover-id' }, identifier),
+                stage ? h('span', { className: 'tbp-hover-stage' }, stage.name) : null,
+                task.priority && task.priority !== 'none' ? h('span', { className: 'tbp-hover-prio' }, t(`prio_${task.priority}`)) : null),
+              h('div', { className: 'tbp-hover-title' }, task.title),
+              descPreview ? h('p', { className: 'tbp-hover-desc' }, descPreview) : null,
+              rt?.detail ? h('div', { className: 'tbp-hover-rt' },
+                h(StateDot, { state: dotStateOf(rt.state), size: 7 }),
+                h('span', null, rt.detail)) : null,
+              hoverLinks.length > 0 ? h('div', { className: 'tbp-hover-links' },
+                hoverLinks.map(lk => h('span', { key: lk.id, className: 'tbp-hover-link' }, lk.title || lk.target))) : null),
+          })
+          : titleBtn
         return h('article', {
           className: cls,
           'data-task-id': task.id,
@@ -2691,11 +3084,7 @@ window.__ModuleLoader__.load({
           className: 'tbp-parent-crumb',
           onClick: e => { e.stopPropagation(); onSelectParent(parentTask.id) },
         }, `${parentTask.title} ›`) : null,
-        h('button', {
-          type: 'button',
-          className: 'tbp-card-title-btn',
-          onClick: e => { e.stopPropagation(); onSelect(task.id) },
-        }, task.title),
+        titleNode,
         labels.length > 0 ? h('div', { className: 'tbp-card-labels' },
           labels.map(lbl => h('span', {
             key: lbl.id,
@@ -2988,8 +3377,8 @@ window.__ModuleLoader__.load({
                     disabled: busy,
                     onMouseDown: e => e.preventDefault(),
                     onClick: triggerPromptSlash,
-                  }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null),
-                h('span', { className: 'tbp-composer-hint' }, '⌘↵'))),
+                  }, h(KeyHint, { keys: ['/'] }), t('skillsHint')) : null),
+                h('span', { className: 'tbp-composer-hint' }, h(KeyHint, { keys: ['⌘', '↵'] })))),
             capabilities?.attachments && specImageCount > 0 ? h('div', { className: 'tbp-start-images-hint' },
               h(IconImageGlyph, { size: 13 }),
               h('span', null, specImageCount === 1 ? t('startImagesHintOne') : tf('startImagesHint', { n: specImageCount }))) : null) : null,
@@ -3411,8 +3800,8 @@ window.__ModuleLoader__.load({
                   disabled: isBusy,
                   onMouseDown: e => e.preventDefault(),
                   onClick: triggerSlash,
-                }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null),
-              h('span', { className: 'tbp-composer-hint' }, '⌘↵'))),
+                }, h(KeyHint, { keys: ['/'] }), t('skillsHint')) : null),
+              h('span', { className: 'tbp-composer-hint' }, h(KeyHint, { keys: ['⌘', '↵'] })))),
           h('span', { className: 'tbp-tpl-hint' }, t('kickoffTplCondHint')),
           previewOpen ? h('pre', { className: 'tbp-tpl-preview' }, previewText) : null,
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
@@ -3812,7 +4201,7 @@ window.__ModuleLoader__.load({
                     disabled: busy,
                     onMouseDown: e => e.preventDefault(),
                     onClick: triggerSlashButton,
-                  }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null,
+                  }, h(KeyHint, { keys: ['/'] }), t('skillsHint')) : null,
                   canUploadImage ? h('button', {
                     type: 'button',
                     className: 'tbp-composer-slash-btn',
@@ -3820,7 +4209,7 @@ window.__ModuleLoader__.load({
                     onMouseDown: e => e.preventDefault(),
                     onClick: () => imageInputRef.current?.click(),
                   }, h(IconImageGlyph, { size: 13 }), uploadingImg ? t('composerUploadingImage') : t('composerAttachImage')) : null),
-                h('span', { className: 'tbp-composer-hint' }, '⌘↵'))),
+                h('span', { className: 'tbp-composer-hint' }, h(KeyHint, { keys: ['⌘', '↵'] })))),
             h('div', { className: 'tbp-form-grid tbp-create-fields' },
               projectOptions.length > 0 ? h('div', { className: 'tbp-field' },
                 h('label', { htmlFor: 'tbp-nt-proj' }, t('propProject')),
@@ -3926,7 +4315,7 @@ window.__ModuleLoader__.load({
                   }),
                   h('div', { className: 'tbp-composer-bar' },
                     h('span', null),
-                    h('span', { className: 'tbp-composer-hint' }, '⌘↵')))))))
+                    h('span', { className: 'tbp-composer-hint' }, h(KeyHint, { keys: ['⌘', '↵'] }))))))))
       }
 
       function NewTaskModal(props) {
@@ -3979,44 +4368,49 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'tbp-policy-box', id: `${idPrefix}-sg-panel` },
           h('div', { className: 'tbp-field' },
             h('span', { className: 'tbp-field-label' }, t('staleGateLabel')),
-            SegmentedTabs
-              ? h(SegmentedTabs, {
-                size: 'sm',
+            SegmentedControl
+              ? h(SegmentedControl, {
+                id: `${idPrefix}-stale-gate`,
                 label: t('staleGateLabel'),
                 value: STALE_GATES.includes(staleGate) ? staleGate : 'block',
-                items: gateItems,
+                disabled,
+                options: STALE_GATES.map(mode => ({ value: mode, label: t(`staleGate_${mode}`) })),
                 onChange: val => { if (!disabled) onChangeStaleGate(val) },
               })
-              : h('div', { className: 'tbp-policy-chips' },
-                STALE_GATES.map(mode => h('button', {
-                  key: mode,
-                  type: 'button',
-                  className: 'tbp-chip',
-                  disabled,
-                  'aria-pressed': staleGate === mode,
-                  onClick: () => onChangeStaleGate(mode),
-                }, t(`staleGate_${mode}`)))),
+              : SegmentedTabs
+                ? h(SegmentedTabs, {
+                  size: 'sm',
+                  label: t('staleGateLabel'),
+                  value: STALE_GATES.includes(staleGate) ? staleGate : 'block',
+                  items: gateItems,
+                  onChange: val => { if (!disabled) onChangeStaleGate(val) },
+                })
+                : h('div', { className: 'tbp-policy-chips' },
+                  STALE_GATES.map(mode => h(FilterChip, {
+                    key: mode,
+                    disabled,
+                    active: staleGate === mode,
+                    onClick: () => onChangeStaleGate(mode),
+                  }, t(`staleGate_${mode}`)))),
             h('span', { className: 'tbp-policy-hint' }, t('staleGateHint'))),
           h('div', { className: 'tbp-field' },
             h('span', { className: 'tbp-field-label' }, t('requiredEvidencesLabel')),
             h('div', { className: 'tbp-policy-chips' },
               PRESET_EVIDENCE_KINDS.map(kind => {
                 const active = list.includes(kind)
-                return h('button', {
+                return h(FilterChip, {
                   key: kind,
-                  type: 'button',
-                  className: 'tbp-chip tbp-ev-chip',
+                  className: 'tbp-ev-chip',
                   disabled: disabled || (!active && list.length >= MAX_REQUIRED_EVIDENCES),
-                  'aria-pressed': active,
+                  active,
                   onClick: () => toggleEvidence(kind),
                 }, kind)
               }),
-              customActive.map(kind => h('button', {
+              customActive.map(kind => h(FilterChip, {
                 key: kind,
-                type: 'button',
-                className: 'tbp-chip tbp-ev-chip',
+                className: 'tbp-ev-chip',
                 disabled,
-                'aria-pressed': true,
+                active: true,
                 onClick: () => toggleEvidence(kind),
               }, kind, h(IconCloseOutlineRegular, { size: 10 })))),
             h('div', { className: 'tbp-inline-add' },
@@ -4053,7 +4447,27 @@ window.__ModuleLoader__.load({
       }
 
       function ForceCompleteModal({ pending, busy, onCancel, onConfirm }) {
+        const [ack, setAck] = React.useState(false)
+        React.useEffect(() => { setAck(false) }, [pending])
         if (!pending) return null
+        const missingList = (pending.missing ?? []).join(', ')
+        const desc = `${tf('forceCompleteDesc', { id: pending.identifier, stage: pending.stageName })}${missingList ? ` (${missingList})` : ''}`
+        if (RiskConfirmation) {
+          return h(RiskConfirmation, {
+            open: true,
+            title: t('forceCompleteTitle'),
+            description: desc,
+            acknowledgeLabel: t('ackForceComplete'),
+            cancelLabel: t('cancel'),
+            closeLabel: t('cancel'),
+            confirmLabel: t('forceCompleteConfirm'),
+            acknowledged: ack,
+            disabled: busy,
+            onAcknowledgedChange: setAck,
+            onCancel: () => { if (!busy) onCancel() },
+            onConfirm,
+          })
+        }
         return h(Modal, {
           open: true,
           tone: 'warning',
@@ -4255,6 +4669,7 @@ window.__ModuleLoader__.load({
           [state.tasks, stage.id],
         )
         const [targetId, setTargetId] = React.useState(peers[0]?.id ?? '')
+        const [ack, setAck] = React.useState(false)
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
 
@@ -4273,6 +4688,23 @@ window.__ModuleLoader__.load({
           if (!res.ok) { setError(res.message); return }
           showToast(t('stageDeleted'))
           onClose()
+        }
+
+        if (RiskConfirmation && peers.length > 0 && affectedCount === 0 && !error) {
+          return h(RiskConfirmation, {
+            open: true,
+            title: tf('deleteStageTitle', { name: stage.name }),
+            description: t('deleteStageEmptyDesc'),
+            acknowledgeLabel: t('ackDeleteStage'),
+            cancelLabel: t('cancel'),
+            closeLabel: t('cancel'),
+            confirmLabel: t('delete'),
+            acknowledged: ack,
+            disabled: busy,
+            onAcknowledgedChange: setAck,
+            onCancel: () => { if (!busy) onClose() },
+            onConfirm: () => { void confirm() },
+          })
         }
 
         return h(Modal, {
@@ -4321,6 +4753,7 @@ window.__ModuleLoader__.load({
           [state.tasks, task.id],
         )
         const [cascade, setCascade] = React.useState(false)
+        const [ack, setAck] = React.useState(false)
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
 
@@ -4339,6 +4772,23 @@ window.__ModuleLoader__.load({
           showToast(t('taskDeleted'))
           onDeleted?.(task.id)
           onClose()
+        }
+
+        if (RiskConfirmation && subtaskCount === 0 && !error) {
+          return h(RiskConfirmation, {
+            open: true,
+            title: tf('deleteTaskConfirm', { id: identifier }),
+            description: task.title,
+            acknowledgeLabel: t('ackDeleteTask'),
+            cancelLabel: t('cancel'),
+            closeLabel: t('cancel'),
+            confirmLabel: t('delete'),
+            acknowledged: ack,
+            disabled: busy,
+            onAcknowledgedChange: setAck,
+            onCancel: () => { if (!busy) onClose() },
+            onConfirm: () => { void confirm() },
+          })
         }
 
         return h(Modal, {
@@ -5070,6 +5520,51 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const paletteBody = h('div', {
+          className: 'tbp-palette-inner',
+          onKeyDown,
+        },
+        h('div', { className: 'tbp-palette-head' },
+          h('span', null, `${t(`palette_${mode}`)} · ${task.title.slice(0, 32)}`),
+          h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('close'), icon: h(IconCloseOutlineRegular, { size: 13 }), onClick: onClose })),
+        h(Input, {
+          ref: inputRef,
+          className: 'tbp-input',
+          value: query,
+          placeholder: t('paletteFilter'),
+          'aria-label': t('paletteFilter'),
+          'data-modal-autofocus': true,
+          onChange: e => setQuery(e.target.value),
+        }),
+        h('div', { className: 'tbp-palette-list', role: 'listbox' },
+          items.map((item, idx) => h('button', {
+            key: item.key,
+            type: 'button',
+            role: 'option',
+            'aria-selected': idx === activeIdx,
+            className: 'tbp-pop-item',
+            'data-active': idx === activeIdx || item.active ? 'true' : undefined,
+            onMouseEnter: () => setActiveIdx(idx),
+            onClick: () => void item.run(),
+          },
+          item.icon,
+          h('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, item.label),
+          item.tail ?? null))),
+        h('div', { className: 'tbp-palette-foot' },
+          h('span', { className: 'tbp-palette-hint' }, h(KeyHint, { keys: ['↑', '↓'] }), t('paletteHintNav')),
+          h('span', { className: 'tbp-palette-hint' }, h(KeyHint, { keys: ['↵'] }), t('paletteHintSelect')),
+          h('span', { className: 'tbp-palette-hint' }, h(KeyHint, { keys: ['Esc'] }), t('paletteHintClose'))))
+
+        if (Modal) {
+          return h(Modal, {
+            open: true,
+            headless: true,
+            title: t(`palette_${mode}`),
+            className: 'tbp-palette-modal',
+            onClose,
+          }, paletteBody)
+        }
+
         return h('div', { className: 'tbp-palette-backdrop', onClick: onClose },
           h('div', {
             className: 'tbp-palette',
@@ -5077,33 +5572,7 @@ window.__ModuleLoader__.load({
             'aria-modal': 'true',
             'aria-label': t(`palette_${mode}`),
             onClick: e => e.stopPropagation(),
-            onKeyDown,
-          },
-          h('div', { className: 'tbp-palette-head' },
-            h('span', null, `${t(`palette_${mode}`)} · ${task.title.slice(0, 32)}`),
-            h('button', { type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('close'), onClick: onClose }, h(IconCloseOutlineRegular, { size: 13 }))),
-          h(Input, {
-            ref: inputRef,
-            className: 'tbp-input',
-            value: query,
-            placeholder: t('paletteFilter'),
-            'aria-label': t('paletteFilter'),
-            onChange: e => setQuery(e.target.value),
-          }),
-          h('div', { className: 'tbp-palette-list', role: 'listbox' },
-            items.map((item, idx) => h('button', {
-              key: item.key,
-              type: 'button',
-              role: 'option',
-              'aria-selected': idx === activeIdx,
-              className: 'tbp-pop-item',
-              'data-active': idx === activeIdx || item.active ? 'true' : undefined,
-              onMouseEnter: () => setActiveIdx(idx),
-              onClick: () => void item.run(),
-            },
-            item.icon,
-            h('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } }, item.label),
-            item.tail ?? null)))))
+          }, paletteBody))
       }
 
       function EmbeddedSessionPane({
@@ -5315,18 +5784,19 @@ window.__ModuleLoader__.load({
                   : h('div', { className: 'tbp-embed-status' }, h('span', null, t('loadingChat')))))
       }
 
-      function FilePreviewModal({ target, onClose, showToast }) {
+      function FilePreviewModal({ target, sessionId, onClose, showToast }) {
         const [loading, setLoading] = React.useState(true)
         const [error, setError] = React.useState('')
         const [preview, setPreview] = React.useState(null)
-        const [rawMode, setRawMode] = React.useState(false)
+        const [viewMode, setViewMode] = React.useState('rendered')
+        const [reloadSeq, setReloadSeq] = React.useState(0)
 
         React.useEffect(() => {
           let active = true
           setLoading(true)
           setError('')
           setPreview(null)
-          setRawMode(false)
+          setViewMode('rendered')
           void fetchFilePreview({ path: target.path, cwd: target.cwd || '' }).then(
             data => {
               if (!active) return
@@ -5340,16 +5810,86 @@ window.__ModuleLoader__.load({
             },
           )
           return () => { active = false }
-        }, [target.path, target.cwd])
+        }, [target.path, target.cwd, reloadSeq])
+
+        const displayPath = preview?.path || resolveResourceAbsPath(target.path, target.cwd) || target.path
+        const isJsonFile = Boolean(preview && !preview.binary && /\.json$/i.test(displayPath))
+        const parsedJson = React.useMemo(() => {
+          if (!isJsonFile || !preview?.content) return null
+          try {
+            const val = JSON.parse(preview.content)
+            return val && typeof val === 'object' ? val : { value: val }
+          } catch { return null }
+        }, [isJsonFile, preview?.content])
+        const isDiffFile = Boolean(preview && !preview.binary && /\.(?:diff|patch)$/i.test(displayPath))
+        const canRenderMd = Boolean(preview && !preview.binary && preview.isMarkdown && (DetailDocument || MarkdownText))
+        const canRenderJson = Boolean(parsedJson && JsonTree)
+        const codeLang = typeof languageForPath === 'function' ? languageForPath(displayPath) : undefined
+        const codeToolbarLabels = React.useMemo(() => ({
+          codeLabel: t('mdCodeLabel'),
+          wrapLabel: t('mdWrap'),
+          unwrapLabel: t('mdUnwrap'),
+        }), [])
+        const detailDocLabels = typeof useDetailDocumentLabels === 'function'
+          ? useDetailDocumentLabels({
+            title: target.title || preview?.name || t('previewTitle'),
+            loading: t('previewLoading'),
+            retry: t('retry'),
+            copy: t('mdCopyCode'),
+            copied: t('mdCopiedCode'),
+            codeBlock: t('mdCodeLabel'),
+            wrap: t('mdWrap'),
+            unwrap: t('mdUnwrap'),
+            footnotes: t('mdFootnotes'),
+          })
+          : null
+        const jsonTreeLabels = React.useMemo(() => ({
+          copyValue: t('jsonCopyValue'),
+          copyJson: t('jsonCopyJson'),
+          copyPath: t('jsonCopyPath'),
+          copyPrettyJson: t('jsonCopyPretty'),
+          copyCompactJson: t('jsonCopyCompact'),
+          copied: t('jsonCopied'),
+          copyFailed: t('jsonCopyFailed'),
+          collapseNode: t('jsonCollapse'),
+          expandNode: t('jsonExpand'),
+          copyButtonTitle: action => action,
+        }), [])
 
         const copyPath = async () => {
-          const toCopy = preview?.path || resolveResourceAbsPath(target.path, target.cwd) || target.path
-          if (await copyToClipboard(toCopy)) showToast(t('linkCopiedPath'))
+          if (await copyToClipboard(displayPath)) showToast(t('linkCopiedPath'))
           else showToast(t('opFailed'), 'error')
         }
 
-        const displayPath = preview?.path || target.path
-        const canRenderMd = Boolean(preview && !preview.binary && preview.isMarkdown && MarkdownText)
+        const nativeAvailable = Boolean(typeof openNativeDocumentPreview === 'function' && canNativeDocumentPreview?.())
+        const openInNativeSidebar = () => {
+          const ok = openNativeDocumentPreview?.(displayPath, { sessionId })
+          if (ok) {
+            showToast(t('previewNativeOpened'))
+            onClose()
+          } else {
+            showToast(t('previewNativeUnavailable'), 'error')
+          }
+        }
+
+        const modeOptions = canRenderMd
+          ? [{ value: 'rendered', label: t('previewRendered') }, { value: 'raw', label: t('previewCode') }]
+          : canRenderJson
+            ? [{ value: 'rendered', label: t('previewJsonTree') }, { value: 'raw', label: t('previewCode') }]
+            : null
+
+        const renderCodeSurface = () => (CodeBlock
+          ? h(CodeBlock, {
+            code: preview.content,
+            lang: isDiffFile ? 'diff' : codeLang,
+            diff: isDiffFile || undefined,
+            lineNumbers: true,
+            copyLabel: t('mdCopyCode'),
+            copiedLabel: t('mdCopiedCode'),
+            toolbarLabels: codeToolbarLabels,
+            className: 'tbp-preview-code',
+          })
+          : h('pre', { className: 'tbp-preview-pre' }, preview.content))
 
         return h(Modal, {
           open: true,
@@ -5360,30 +5900,67 @@ window.__ModuleLoader__.load({
           contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { size: 'sm', variant: 'outline', icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => void copyPath() }, t('previewCopyPath')),
+            nativeAvailable ? h(Button, {
+              size: 'sm',
+              variant: 'outline',
+              icon: h(IconEyeOutlineRegular || IconRightUpOutlineRegular, { size: 13 }),
+              onClick: openInNativeSidebar,
+            }, t('previewOpenNative')) : null,
             h(Button, { size: 'sm', variant: 'primary', onClick: onClose }, t('close'))),
         }, h('div', { className: 'tbp-preview-wrap' },
           h('div', { className: 'tbp-preview-meta' },
-            h('span', { className: 'tbp-preview-path', title: displayPath }, displayPath),
-            preview?.size !== undefined ? h('span', { className: 'tbp-count-pill' }, formatBytes(preview.size)) : null,
-            canRenderMd && SegmentedTabs ? h(SegmentedTabs, {
-              size: 'sm',
-              label: t('previewTitle'),
-              value: rawMode ? 'raw' : 'rendered',
-              items: [
-                { id: 'tbp-pv-md', panelId: 'tbp-pv-body', value: 'rendered', label: t('previewRendered') },
-                { id: 'tbp-pv-raw', panelId: 'tbp-pv-body', value: 'raw', label: t('previewRaw') },
-              ],
-              onChange: v => setRawMode(v === 'raw'),
-            }) : null),
+            FileTypeIcon ? h(FileTypeIcon, { path: displayPath, size: 16 }) : null,
+            PathLabel
+              ? h(PathLabel, { path: displayPath, className: 'tbp-preview-path' })
+              : h('span', { className: 'tbp-preview-path', title: displayPath }, displayPath),
+            preview?.size !== undefined ? h(Tag, { tone: 'neutral' }, formatBytes(preview.size)) : null,
+            modeOptions && SegmentedControl
+              ? h(SegmentedControl, {
+                id: 'tbp-pv-mode',
+                label: t('previewTitle'),
+                value: viewMode,
+                options: modeOptions,
+                onChange: setViewMode,
+              })
+              : modeOptions && SegmentedTabs
+                ? h(SegmentedTabs, {
+                  size: 'sm',
+                  label: t('previewTitle'),
+                  value: viewMode,
+                  items: modeOptions.map(opt => ({ id: `tbp-pv-${opt.value}`, panelId: 'tbp-pv-body', value: opt.value, label: opt.label })),
+                  onChange: setViewMode,
+                })
+                : null),
           loading ? h('div', { className: 'tbp-preview-empty', role: 'status' }, t('previewLoading')) : null,
           !loading && error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, `${t('previewFailed')}: ${error}`) : null,
           !loading && !error && preview?.truncated ? h('div', { className: 'tbp-banner', 'data-tone': 'warn' },
             tf('previewTruncated', { size: formatBytes(preview.size) })) : null,
-          !loading && !error && preview?.binary ? h('div', { className: 'tbp-preview-empty' }, t('previewBinary')) : null,
+          !loading && !error && preview?.binary ? h('div', { className: 'tbp-preview-empty tbp-preview-bin' },
+            h('p', null, t('previewBinary')),
+            nativeAvailable ? h(Button, {
+              size: 'sm',
+              variant: 'primary',
+              icon: h(IconEyeOutlineRegular || IconRightUpOutlineRegular, { size: 13 }),
+              onClick: openInNativeSidebar,
+            }, t('previewOpenNative')) : null) : null,
           !loading && !error && preview && !preview.binary ? h('div', { id: 'tbp-pv-body', className: 'tbp-preview-body' },
-            canRenderMd && !rawMode
-              ? h('div', { className: 'tbp-preview-md' }, h(MarkdownText, { text: preview.content, variant: 'compact', labels: markdownLabels(t) }))
-              : h('pre', { className: 'tbp-preview-pre' }, preview.content)) : null))
+            canRenderMd && viewMode === 'rendered'
+              ? (DetailDocument && detailDocLabels
+                ? h('div', { className: 'tbp-preview-md' }, h(DetailDocument, {
+                  state: { status: 'found', markdown: preview.content },
+                  labels: detailDocLabels,
+                  onRetry: () => setReloadSeq(n => n + 1),
+                }))
+                : h('div', { className: 'tbp-preview-md' }, h(MarkdownText, { text: preview.content, variant: 'compact', labels: markdownLabels(t) })))
+              : canRenderJson && viewMode === 'rendered'
+                ? h('div', { className: 'tbp-preview-json' }, h(JsonTree, {
+                  data: parsedJson,
+                  label: target.title || preview?.name || t('previewTitle'),
+                  expandTopLevel: true,
+                  copyable: true,
+                  labels: jsonTreeLabels,
+                }))
+                : renderCodeSurface()) : null))
       }
 
       function ResourcePickerModal({ task, project, onLink, onClose, showToast }) {
@@ -7302,7 +7879,9 @@ window.__ModuleLoader__.load({
                         void handleCopyEvidenceUri(ev.uri)
                       }
                     },
-                  }, h(IconCopyOutlineRegular, { size: 11 }), h('span', null, ev.uri))) : null)
+                  },
+                  FileTypeIcon ? h(FileTypeIcon, { path: ev.uri, size: 12 }) : h(IconCopyOutlineRegular, { size: 11 }),
+                  PathLabel ? h(PathLabel, { path: ev.uri }) : h('span', null, ev.uri))) : null)
             })) : null,
           evComposerOpen ? h('div', { className: 'tbp-ev-composer' },
             h('div', { className: 'tbp-ev-form-row' },
@@ -7436,12 +8015,24 @@ window.__ModuleLoader__.load({
                     title: `${link.title} (${link.ref})`,
                     onClick: () => handleOpenLink(link),
                   },
-                  h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: link.kind, subtype: link.subtype, size: 14 })),
+                  h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: link.kind, subtype: link.subtype, path: link.ref, size: 14 })),
                   h('span', { className: 'tbp-link-copy' },
                     h('span', { className: 'tbp-link-title' }, link.title),
-                    h('span', { className: 'tbp-link-ref' }, link.ref))),
+                    link.kind === 'file' && PathLabel
+                      ? h(PathLabel, { path: link.ref, className: 'tbp-link-ref' })
+                      : h('span', { className: 'tbp-link-ref' }, link.ref))),
                   h(Tag, { tone: typeTone }, typeLabel),
                   h('div', { className: 'tbp-row-hover-acts' },
+                    link.kind === 'file' && typeof openNativeDocumentPreview === 'function' && canNativeDocumentPreview?.()
+                      ? wrapTip(t('previewOpenNative'), h('button', {
+                        type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('previewOpenNative'),
+                        onClick: () => {
+                          const abs = resolveResourceAbsPath(link.ref, link.cwd || project?.cwd || '')
+                          const sid = activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined
+                          if (openNativeDocumentPreview(abs, { sessionId: sid })) showToast(t('previewNativeOpened'))
+                          else showToast(t('previewNativeUnavailable'), 'error')
+                        },
+                      }, h(IconEyeOutlineRegular || IconFolderOpenOutlineRegular || IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
                     link.kind !== 'memorial' ? wrapTip(t('linkPreview'), h('button', {
                       type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkPreview'),
                       onClick: () => setPreviewTarget({ path: link.ref, cwd: link.cwd || project?.cwd || '', title: link.title }),
@@ -7606,24 +8197,33 @@ window.__ModuleLoader__.load({
                         },
                       }, t('delete')))) : null,
                   isEditing ? h('div', { className: 'tbp-note-composer' },
-                    h('textarea', {
-                      className: 'tbp-desc',
-                      style: { minHeight: 64 },
-                      value: editNoteText,
-                      disabled: busy,
-                      onChange: e => setEditNoteText(e.target.value),
-                      onKeyDown: e => {
-                        if (isComposingEvent(e)) return
-                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                          e.preventDefault()
-                          void saveEditNote(note.id)
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault()
-                          setEditNoteId(null)
-                          setEditNoteText('')
-                        }
-                      },
-                    }),
+                    InlineEditor
+                      ? h(InlineEditor, {
+                        value: editNoteText,
+                        label: t('editNote'),
+                        className: 'tbp-inline-editor',
+                        onChange: setEditNoteText,
+                        onSave: () => { if (!busy && editNoteText.trim()) void saveEditNote(note.id) },
+                        onCancel: () => { setEditNoteId(null); setEditNoteText('') },
+                      })
+                      : h('textarea', {
+                        className: 'tbp-desc',
+                        style: { minHeight: 64 },
+                        value: editNoteText,
+                        disabled: busy,
+                        onChange: e => setEditNoteText(e.target.value),
+                        onKeyDown: e => {
+                          if (isComposingEvent(e)) return
+                          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                            e.preventDefault()
+                            void saveEditNote(note.id)
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault()
+                            setEditNoteId(null)
+                            setEditNoteText('')
+                          }
+                        },
+                      }),
                     h('div', { className: 'tbp-note-composer-foot' },
                       h('span', { className: 'tbp-composer-hint' }, t('specNoteShortcutHint')),
                       h('div', { style: { display: 'flex', gap: 6 } },
@@ -7675,6 +8275,7 @@ window.__ModuleLoader__.load({
           }) : null,
           previewTarget ? h(FilePreviewModal, {
             target: previewTarget,
+            sessionId: activeSessionId || task.primarySessionId || task.sessionIds[0] || undefined,
             onClose: () => setPreviewTarget(null),
             showToast,
           }) : null,
@@ -7942,8 +8543,8 @@ window.__ModuleLoader__.load({
                 onClick: onClose,
               }, h(IconCloseOutlineRegular, { size: 14 }))))),
           effectiveMode === 'split'
-            ? h('div', { id: 'tbp-drawer-panel', className: 'tbp-drawer-split' },
-              h(TaskDetailsBody, {
+            ? (() => {
+              const renderDetails = cls => h(TaskDetailsBody, {
                 task,
                 state,
                 runtime,
@@ -7964,20 +8565,34 @@ window.__ModuleLoader__.load({
                 onCancelDelete: () => setConfirmDelete(false),
                 onDeleted: onClose,
                 showToast,
-                className: 'tbp-drawer-split-details',
-              }),
-              h('div', { className: 'tbp-drawer-split-chat' },
-                h(EmbeddedSessionPane, {
-                  task,
-                  sessionId: activeSessionId,
-                  onSelectSessionId,
-                  runtime,
-                  SessionProvider,
-                  renderSlot,
-                  onOpenSession,
-                  onOpenStartChat,
-                  onLinkSession,
-                })))
+                className: cls,
+              })
+              const chatPane = h(EmbeddedSessionPane, {
+                task,
+                sessionId: activeSessionId,
+                onSelectSessionId,
+                runtime,
+                SessionProvider,
+                renderSlot,
+                onOpenSession,
+                onOpenStartChat,
+                onLinkSession,
+              })
+              return h(TaskDockSplit, {
+                id: 'tbp-drawer-panel',
+                leftKind: 'details',
+                leftTitle: t('dockTabDetails'),
+                leftIcon: h(IconSlidersTwoOutlineRegular, { size: 12 }),
+                rightKind: 'chat',
+                rightTitle: t('dockTabChat'),
+                rightIcon: h(IconNewChatOutlineRegular, { size: 12 }),
+                renderLeft: () => h('div', { className: 'tbp-dock-pane' }, renderDetails('tbp-drawer-body')),
+                renderRight: () => h('div', { className: 'tbp-dock-pane' }, chatPane),
+                fallback: h('div', { id: 'tbp-drawer-panel', className: 'tbp-drawer-split' },
+                  renderDetails('tbp-drawer-split-details'),
+                  h('div', { className: 'tbp-drawer-split-chat' }, chatPane)),
+              })
+            })()
             : effectiveMode === 'chat'
               ? h('div', { id: 'tbp-drawer-panel', className: 'tbp-drawer-split-chat' },
                 h(EmbeddedSessionPane, {
@@ -8448,9 +9063,9 @@ window.__ModuleLoader__.load({
                 onOpenStartChat,
                 onLinkSession,
               }))
-            : h('div', { id: 'tbp-spec-panel', className: `tbp-spec-panel${effectiveMode === 'split' ? ' is-split' : ''}` },
-              h('div', { className: 'tbp-spec-work-pane' },
-                h(TaskDetailsBody, {
+            : effectiveMode === 'split' && canEmbedChat
+              ? (() => {
+                const specDetails = h(TaskDetailsBody, {
                   task,
                   state,
                   runtime,
@@ -8478,21 +9093,65 @@ window.__ModuleLoader__.load({
                   onCancelDelete: () => setConfirmDelete(false),
                   onDeleted: onCloseTask,
                   showToast,
-                })),
-              effectiveMode === 'split' && canEmbedChat
-                ? h('div', { className: 'tbp-spec-split-chat' },
-                  h(EmbeddedSessionPane, {
+                })
+                const chatPane = h(EmbeddedSessionPane, {
+                  task,
+                  sessionId: activeSessionId,
+                  onSelectSessionId,
+                  runtime,
+                  SessionProvider,
+                  renderSlot,
+                  onOpenSession,
+                  onOpenStartChat,
+                  onLinkSession,
+                })
+                return h(TaskDockSplit, {
+                  id: 'tbp-spec-panel',
+                  className: 'tbp-spec-dock',
+                  leftKind: 'spec',
+                  leftTitle: t('dockTabSpec'),
+                  leftIcon: h(IconListPenOutlineRegular, { size: 12 }),
+                  rightKind: 'chat',
+                  rightTitle: t('dockTabChat'),
+                  rightIcon: h(IconNewChatOutlineRegular, { size: 12 }),
+                  renderLeft: () => h('div', { className: 'tbp-dock-pane' }, specDetails),
+                  renderRight: () => h('div', { className: 'tbp-dock-pane' }, chatPane),
+                  fallback: h('div', { id: 'tbp-spec-panel', className: 'tbp-spec-panel is-split' },
+                    h('div', { className: 'tbp-spec-work-pane' }, specDetails),
+                    h('div', { className: 'tbp-spec-split-chat' }, chatPane)),
+                })
+              })()
+              : h('div', { id: 'tbp-spec-panel', className: 'tbp-spec-panel' },
+                h('div', { className: 'tbp-spec-work-pane' },
+                  h(TaskDetailsBody, {
                     task,
-                    sessionId: activeSessionId,
-                    onSelectSessionId,
+                    state,
                     runtime,
-                    SessionProvider,
-                    renderSlot,
-                    onOpenSession,
+                    tasksById,
+                    capabilities,
+                    variant: 'spec',
+                    railOpen: activeRailOpen,
+                    initialEditSpec: initialEdit,
+                    editSpecNonce: editNonce,
+                    onSpecDirtyChange: handleDirty,
+                    onSpecSaveStateChange: handleSaveState,
+                    onActiveSpecChange: setActiveSpecMd,
+                    workspaceApiRef,
+                    onPreviewImage,
+                    canEmbedChat,
+                    activeSessionId,
+                    onSelectSessionId,
+                    onFocusEmbeddedSession: focusSessionInSpec,
+                    onSelectTask: id => guardAction(() => onSelectTask(id)),
                     onOpenStartChat,
-                    onLinkSession,
-                  }))
-                : null),
+                    onOpenParentPalette,
+                    onOpenSession,
+                    onTaskContextMenu,
+                    confirmDelete,
+                    onCancelDelete: () => setConfirmDelete(false),
+                    onDeleted: onCloseTask,
+                    showToast,
+                  }))),
           pendingLeave ? h(Modal, {
             open: true,
             tone: 'warning',
@@ -8578,59 +9237,65 @@ window.__ModuleLoader__.load({
 
         const mobileCls = selectedTask && !mobileQueueMode ? ' is-mobile-work' : ' is-mobile-queue'
 
+        const renderFocusItem = tk => {
+          const st = stageById.get(tk.statusId)
+          const proj = projectById.get(tk.projectId)
+          const rt = getTaskRuntime(tk, runtime)
+          const subCounts = subtasksCount.get(tk.id) ?? { total: 0, done: 0 }
+          const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
+          const selected = selectedTask?.id === tk.id
+          const focused = focusedTaskId === tk.id
+          const linksCount = Array.isArray(tk.links) ? tk.links.length : 0
+          const hasMeta = projectFilter === 'all' || subCounts.total > 0 || tk.sessionIds.length > 0 || linksCount > 0 || Boolean(tk.dueAt)
+          return h('button', {
+            key: tk.id,
+            type: 'button',
+            'data-task-id': tk.id,
+            className: `tbp-focus-item${selected ? ' is-selected' : ''}${focused ? ' is-focused' : ''}`,
+            'aria-current': selected ? 'true' : undefined,
+            onClick: () => {
+              onSelectTask(tk.id)
+              onSetMobileQueueMode(false)
+            },
+            onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, tk) : undefined,
+          },
+          h('div', { className: 'tbp-focus-item-top' },
+            h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 }),
+            h('span', { className: 'tbp-card-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
+            h(RuntimeBadge, { rt }),
+            h('span', { className: 'tbp-focus-item-top-end' },
+              h(PriorityIcon, { priority: tk.priority, size: 12 }))),
+          h('span', { className: 'tbp-focus-item-title' }, tk.title),
+          hasMeta ? h('div', { className: 'tbp-focus-item-meta' },
+            projectFilter === 'all' && proj ? h('span', { className: 'tbp-meta-item' },
+              h('span', { className: 'tbp-dot', style: { background: proj.color } }),
+              proj.key) : null,
+            subCounts.total > 0 ? h('span', {
+              className: 'tbp-meta-item',
+              'data-tone': subCounts.done === subCounts.total ? 'ok' : undefined,
+            }, h(IconChecklistOutlineRegular, { size: 11 }), `${subCounts.done}/${subCounts.total}`) : null,
+            tk.sessionIds.length > 0 ? h('span', { className: 'tbp-meta-item' },
+              h(IconNewChatOutlineRegular, { size: 11 }), tk.sessionIds.length) : null,
+            linksCount > 0 ? h('span', { className: 'tbp-meta-item' },
+              h(IconLinkOutlineRegular, { size: 11 }), linksCount) : null,
+            tk.dueAt ? h('span', {
+              className: 'tbp-meta-item',
+              'data-tone': dTone ?? undefined,
+            }, h(IconClockOutlineRegular, { size: 11 }), tk.dueAt) : null) : null)
+        }
+
+        const railNode = tasks.length === 0
+          ? h('aside', { className: 'tbp-focus-rail', 'aria-label': t('layoutFocus') },
+            h('div', { className: 'tbp-empty-state', style: { padding: '40px 16px' } },
+              h(IconFlatListOutlineRegular, { size: 22 }),
+              h('p', { style: { fontWeight: 500, color: 'var(--tbp-t2)' } }, t('focusEmptyTitle')),
+              h('p', { style: { fontSize: 12 } }, t('focusEmptyHint'))))
+          : (useVirtualizer && tasks.length > VIRTUAL_FOCUS_THRESHOLD
+            ? h(VirtualFocusRail, { items: tasks, ariaLabel: t('layoutFocus'), renderItem: tk => renderFocusItem(tk) })
+            : h('aside', { className: 'tbp-focus-rail', 'aria-label': t('layoutFocus') }, tasks.map(renderFocusItem)))
+
         return h('div', { className: `tbp-focus${mobileCls}` },
-          h('aside', { className: 'tbp-focus-rail', 'aria-label': t('layoutFocus') },
-            tasks.length === 0
-              ? h('div', { className: 'tbp-empty-state', style: { padding: '40px 16px' } },
-                h(IconFlatListOutlineRegular, { size: 22 }),
-                h('p', { style: { fontWeight: 500, color: 'var(--tbp-t2)' } }, t('focusEmptyTitle')),
-                h('p', { style: { fontSize: 12 } }, t('focusEmptyHint')))
-              : tasks.map(tk => {
-                const st = stageById.get(tk.statusId)
-                const proj = projectById.get(tk.projectId)
-                const rt = getTaskRuntime(tk, runtime)
-                const subCounts = subtasksCount.get(tk.id) ?? { total: 0, done: 0 }
-                const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
-                const selected = selectedTask?.id === tk.id
-                const focused = focusedTaskId === tk.id
-                const linksCount = Array.isArray(tk.links) ? tk.links.length : 0
-                const hasMeta = projectFilter === 'all' || subCounts.total > 0 || tk.sessionIds.length > 0 || linksCount > 0 || Boolean(tk.dueAt)
-                return h('button', {
-                  key: tk.id,
-                  type: 'button',
-                  'data-task-id': tk.id,
-                  className: `tbp-focus-item${selected ? ' is-selected' : ''}${focused ? ' is-focused' : ''}`,
-                  'aria-current': selected ? 'true' : undefined,
-                  onClick: () => {
-                    onSelectTask(tk.id)
-                    onSetMobileQueueMode(false)
-                  },
-                  onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, tk) : undefined,
-                },
-                h('div', { className: 'tbp-focus-item-top' },
-                  h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 }),
-                  h('span', { className: 'tbp-card-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
-                  h(RuntimeBadge, { rt }),
-                  h('span', { className: 'tbp-focus-item-top-end' },
-                    h(PriorityIcon, { priority: tk.priority, size: 12 }))),
-                h('span', { className: 'tbp-focus-item-title' }, tk.title),
-                hasMeta ? h('div', { className: 'tbp-focus-item-meta' },
-                  projectFilter === 'all' && proj ? h('span', { className: 'tbp-meta-item' },
-                    h('span', { className: 'tbp-dot', style: { background: proj.color } }),
-                    proj.key) : null,
-                  subCounts.total > 0 ? h('span', {
-                    className: 'tbp-meta-item',
-                    'data-tone': subCounts.done === subCounts.total ? 'ok' : undefined,
-                  }, h(IconChecklistOutlineRegular, { size: 11 }), `${subCounts.done}/${subCounts.total}`) : null,
-                  tk.sessionIds.length > 0 ? h('span', { className: 'tbp-meta-item' },
-                    h(IconNewChatOutlineRegular, { size: 11 }), tk.sessionIds.length) : null,
-                  linksCount > 0 ? h('span', { className: 'tbp-meta-item' },
-                    h(IconLinkOutlineRegular, { size: 11 }), linksCount) : null,
-                  tk.dueAt ? h('span', {
-                    className: 'tbp-meta-item',
-                    'data-tone': dTone ?? undefined,
-                  }, h(IconClockOutlineRegular, { size: 11 }), tk.dueAt) : null) : null)
-              })),
+          railNode,
           h('section', { className: 'tbp-focus-work', 'aria-label': selectedIdent || t('layoutFocus') },
             !selectedTask
               ? h('div', { className: 'tbp-empty-state', style: { flex: 1 } },
@@ -8704,43 +9369,95 @@ window.__ModuleLoader__.load({
                       onClick: onToggleDetails,
                     }, h(IconSlidersTwoOutlineRegular, { size: 13 }), t('toggleDetails')))),
                 h('div', { className: 'tbp-focus-main' },
-                  (!detailsOpen || isWide) ? h(EmbeddedSessionPane, {
-                    task: selectedTask,
-                    sessionId: activeSessionId,
-                    onSelectSessionId,
-                    runtime,
-                    SessionProvider,
-                    renderSlot,
-                    onOpenSession,
-                    onOpenStartChat,
-                    onLinkSession,
-                  }) : null,
-                  detailsOpen ? h(TaskDetailsBody, {
-                    task: selectedTask,
-                    state,
-                    runtime,
-                    tasksById,
-                    capabilities,
-                    onOpenSpecView,
-                    onPreviewImage,
-                    canEmbedChat,
-                    activeSessionId,
-                    onSelectSessionId,
-                    onFocusEmbeddedSession: sid => {
-                      onSelectSessionId?.(sid)
-                      if (!isWide) onToggleDetails()
-                    },
-                    onSelectTask: id => {
-                      onSelectTask(id)
-                      onSetMobileQueueMode(false)
-                    },
-                    onOpenStartChat,
-                    onOpenParentPalette,
-                    onOpenSession,
-                    onTaskContextMenu,
-                    showToast,
-                    className: isWide ? 'tbp-focus-details-side' : 'tbp-focus-details-full',
-                  }) : null))))
+                  detailsOpen && isWide && canEmbedChat
+                    ? (() => {
+                      const focusChat = h(EmbeddedSessionPane, {
+                        task: selectedTask,
+                        sessionId: activeSessionId,
+                        onSelectSessionId,
+                        runtime,
+                        SessionProvider,
+                        renderSlot,
+                        onOpenSession,
+                        onOpenStartChat,
+                        onLinkSession,
+                      })
+                      const renderFocusDetails = cls => h(TaskDetailsBody, {
+                        task: selectedTask,
+                        state,
+                        runtime,
+                        tasksById,
+                        capabilities,
+                        onOpenSpecView,
+                        onPreviewImage,
+                        canEmbedChat,
+                        activeSessionId,
+                        onSelectSessionId,
+                        onFocusEmbeddedSession: sid => {
+                          onSelectSessionId?.(sid)
+                          if (!isWide) onToggleDetails()
+                        },
+                        onSelectTask: id => {
+                          onSelectTask(id)
+                          onSetMobileQueueMode(false)
+                        },
+                        onOpenStartChat,
+                        onOpenParentPalette,
+                        onOpenSession,
+                        onTaskContextMenu,
+                        showToast,
+                        className: cls,
+                      })
+                      return h(TaskDockSplit, {
+                        leftKind: 'chat',
+                        leftTitle: t('dockTabChat'),
+                        leftIcon: h(IconNewChatOutlineRegular, { size: 12 }),
+                        rightKind: 'details',
+                        rightTitle: t('dockTabDetails'),
+                        rightIcon: h(IconSlidersTwoOutlineRegular, { size: 12 }),
+                        renderLeft: () => h('div', { className: 'tbp-dock-pane' }, focusChat),
+                        renderRight: () => h('div', { className: 'tbp-dock-pane' }, renderFocusDetails('tbp-focus-details-full')),
+                        fallback: h(React.Fragment, null, focusChat, renderFocusDetails('tbp-focus-details-side')),
+                      })
+                    })()
+                    : h(React.Fragment, null,
+                      (!detailsOpen || isWide) ? h(EmbeddedSessionPane, {
+                        task: selectedTask,
+                        sessionId: activeSessionId,
+                        onSelectSessionId,
+                        runtime,
+                        SessionProvider,
+                        renderSlot,
+                        onOpenSession,
+                        onOpenStartChat,
+                        onLinkSession,
+                      }) : null,
+                      detailsOpen ? h(TaskDetailsBody, {
+                        task: selectedTask,
+                        state,
+                        runtime,
+                        tasksById,
+                        capabilities,
+                        onOpenSpecView,
+                        onPreviewImage,
+                        canEmbedChat,
+                        activeSessionId,
+                        onSelectSessionId,
+                        onFocusEmbeddedSession: sid => {
+                          onSelectSessionId?.(sid)
+                          if (!isWide) onToggleDetails()
+                        },
+                        onSelectTask: id => {
+                          onSelectTask(id)
+                          onSetMobileQueueMode(false)
+                        },
+                        onOpenStartChat,
+                        onOpenParentPalette,
+                        onOpenSession,
+                        onTaskContextMenu,
+                        showToast,
+                        className: isWide ? 'tbp-focus-details-side' : 'tbp-focus-details-full',
+                      }) : null)))))
       }
 
       function RoutineFormModal({
@@ -8941,8 +9658,8 @@ window.__ModuleLoader__.load({
                     disabled: busy,
                     onMouseDown: e => e.preventDefault(),
                     onClick: triggerSlashButton,
-                  }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null),
-                h('span', { className: 'tbp-composer-hint' }, '⌘↵')))),
+                  }, h(KeyHint, { keys: ['/'] }), t('skillsHint')) : null),
+                h('span', { className: 'tbp-composer-hint' }, h(KeyHint, { keys: ['⌘', '↵'] }))))),
           h('div', { className: 'tbp-form-grid' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-rf-scope' }, t('routineFieldScope')),
@@ -9290,8 +10007,8 @@ window.__ModuleLoader__.load({
                     disabled: lockedTaskFields,
                     onMouseDown: e => e.preventDefault(),
                     onClick: triggerSlashButton,
-                  }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null),
-                h('span', { className: 'tbp-composer-hint' }, '⌘↵'))),
+                  }, h(KeyHint, { keys: ['/'] }), t('skillsHint')) : null),
+                h('span', { className: 'tbp-composer-hint' }, h(KeyHint, { keys: ['⌘', '↵'] })))),
             mode === 'chat' && capabilities?.attachments && specImageCount > 0 ? h('div', { className: 'tbp-start-images-hint' },
               h(IconImageGlyph, { size: 13 }),
               h('span', null, specImageCount === 1 ? t('startImagesHintOne') : tf('startImagesHint', { n: specImageCount }))) : null),
@@ -9321,6 +10038,7 @@ window.__ModuleLoader__.load({
       }
 
       function DeleteRoutineModal({ routine, onClose, onDeleted, showToast }) {
+        const [ack, setAck] = React.useState(false)
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
 
@@ -9346,6 +10064,23 @@ window.__ModuleLoader__.load({
           showToast(t('routineDeleted'))
           onDeleted?.(routine.id)
           onClose()
+        }
+
+        if (RiskConfirmation && !error) {
+          return h(RiskConfirmation, {
+            open: true,
+            title: t('deleteRoutineTitle'),
+            description: `${routine.title} · ${t('deleteRoutineHint')}`,
+            acknowledgeLabel: t('ackDeleteRoutine'),
+            cancelLabel: t('cancel'),
+            closeLabel: t('cancel'),
+            confirmLabel: t('delete'),
+            acknowledged: ack,
+            disabled: busy,
+            onAcknowledgedChange: setAck,
+            onCancel: () => { if (!busy) onClose() },
+            onConfirm: () => { void confirm() },
+          })
         }
 
         return h(Modal, {
@@ -9843,37 +10578,28 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'tbp-routines' },
           showStrip ? h('div', { className: 'tbp-routines-strip' },
             h('div', { className: 'tbp-routines-strip-l', role: 'group', 'aria-label': t('filters') },
-              h('button', {
-                type: 'button',
-                className: 'tbp-chip',
-                'aria-pressed': routineFilter === 'all',
+              h(FilterChip, {
+                active: routineFilter === 'all',
                 onClick: () => onChangeRoutineFilter('all'),
               }, t('routineFilterAll'), h('span', { className: 'tbp-strip-cnt' }, counts.total)),
-              counts.due > 0 ? h('button', {
-                type: 'button',
-                className: 'tbp-chip',
-                'aria-pressed': routineFilter === 'due',
+              counts.due > 0 ? h(FilterChip, {
+                active: routineFilter === 'due',
                 onClick: () => onChangeRoutineFilter(routineFilter === 'due' ? 'all' : 'due'),
               },
               h('span', { className: 'tbp-routine-due-dot', 'aria-hidden': true }),
               t('routineFilterDue'),
               h('span', { className: 'tbp-strip-cnt' }, counts.due)) : null,
-              counts.active > 0 ? h('button', {
-                type: 'button',
-                className: 'tbp-chip',
-                'aria-pressed': routineFilter === 'active',
+              counts.active > 0 ? h(FilterChip, {
+                active: routineFilter === 'active',
                 onClick: () => onChangeRoutineFilter(routineFilter === 'active' ? 'all' : 'active'),
               }, t('routineFilterActive'), h('span', { className: 'tbp-strip-cnt' }, counts.active)) : null,
-              counts.pinned > 0 ? h('button', {
-                type: 'button',
-                className: 'tbp-chip',
-                'aria-pressed': routineFilter === 'pinned',
+              counts.pinned > 0 ? h(FilterChip, {
+                active: routineFilter === 'pinned',
                 onClick: () => onChangeRoutineFilter(routineFilter === 'pinned' ? 'all' : 'pinned'),
               }, t('routineFilterPinned'), h('span', { className: 'tbp-strip-cnt' }, counts.pinned)) : null),
-            projectFilter !== 'all' ? h('button', {
-              type: 'button',
-              className: 'tbp-chip tbp-routines-proj-only',
-              'aria-pressed': projectOnlyRoutines,
+            projectFilter !== 'all' ? h(FilterChip, {
+              className: 'tbp-routines-proj-only',
+              active: projectOnlyRoutines,
               onClick: onToggleProjectOnly,
             }, t('routineProjectOnly')) : null) : null,
           filteredRoutines.length === 0
@@ -9881,8 +10607,8 @@ window.__ModuleLoader__.load({
               h(IconQueueOutlineRegular, { size: 24 }),
               h('p', { style: { fontWeight: 500, color: 'var(--tbp-t2)' } }, t('routineNoMatches')),
               h(Button, { size: 'sm', variant: 'outline', onClick: onClearFilters }, t('clearFilters')))
-            : h('div', { className: 'tbp-routine-grid' },
-              filteredRoutines.map(r => {
+            : (() => {
+              const renderRoutineCard = r => {
                 const proj = r.projectId ? projectById.get(r.projectId) ?? null : null
                 const lbls = (Array.isArray(r.labelIds) ? r.labelIds : [])
                   .map(id => labelById.get(id))
@@ -9909,7 +10635,12 @@ window.__ModuleLoader__.load({
                   onTogglePin,
                   onDelete: onDeleteRoutine,
                 })
-              })))
+              }
+              if (useVirtualizer && filteredRoutines.length > VIRTUAL_ROUTINE_THRESHOLD) {
+                return h(VirtualRoutineGrid, { items: filteredRoutines, renderCard: renderRoutineCard })
+              }
+              return h('div', { className: 'tbp-routine-grid' }, filteredRoutines.map(renderRoutineCard))
+            })())
       }
 
       function BoardPage(props) {
@@ -11442,7 +12173,7 @@ window.__ModuleLoader__.load({
                     type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('clearSearch'),
                     onClick: () => setSearch(''),
                   }, h(IconCloseOutlineRegular, { size: 12 }))
-                  : h('kbd', { className: 'tbp-kbd', 'aria-hidden': true }, '/'))),
+                  : h(KeyHint, { keys: ['/'] }))),
               isMobileFocus ? h('button', {
                 type: 'button', className: 'tbp-btn', 'aria-expanded': mobileToolsOpen,
                 'aria-controls': 'tbp-controls', onClick: () => setMobileToolsOpen(v => !v),
@@ -11519,20 +12250,22 @@ window.__ModuleLoader__.load({
             showTools && filterBarOpen && layout !== 'routines' ? h('div', { className: 'tbp-filters' },
               h('div', { className: 'tbp-filter-group' },
                 h('span', { className: 'tbp-filter-label' }, t('filterPriority')),
-                h('button', {
-                  type: 'button', className: 'tbp-chip', 'aria-pressed': priorityFilter === 'all',
+                h(FilterChip, {
+                  active: priorityFilter === 'all',
                   onClick: () => setPriorityFilter('all'),
                 }, t('filterAll')),
-                PRIORITY_ORDER.map(p => h('button', {
-                  key: p, type: 'button', className: 'tbp-chip', 'aria-pressed': priorityFilter === p,
+                PRIORITY_ORDER.map(p => h(FilterChip, {
+                  key: p,
+                  active: priorityFilter === p,
                   onClick: () => setPriorityFilter(prev => (prev === p ? 'all' : p)),
                 }, h(PriorityIcon, { priority: p, size: 11 }), t(`prio_${p}`)))),
               availFilterLabels.length > 0 ? h('div', { className: 'tbp-filter-group' },
                 h('span', { className: 'tbp-filter-label' }, t('filterLabels')),
                 availFilterLabels.map(lbl => {
                   const active = labelFilters.includes(lbl.id)
-                  return h('button', {
-                    key: lbl.id, type: 'button', className: 'tbp-chip', 'aria-pressed': active,
+                  return h(FilterChip, {
+                    key: lbl.id,
+                    active,
                     onClick: () => setLabelFilters(prev => (active ? prev.filter(id => id !== lbl.id) : [...prev, lbl.id])),
                   }, h('span', { className: 'tbp-dot', style: { background: lbl.color } }), lbl.name)
                 })) : null,
@@ -11570,7 +12303,7 @@ window.__ModuleLoader__.load({
                   h('span', { style: { flex: 1 } }, `${t('loadFailed')}: ${snap.error}`),
                   h(Button, { size: 'sm', variant: 'outline', onClick: () => void store.refresh?.({ force: true }) }, t('retry')))) : null,
               !state ? h('div', { className: 'tbp-empty-state' }, h('p', null, t('loadingBoard'))) : null,
-              state && layout === 'board' && !lanes ? h('div', { className: 'tbp-board' },
+              state && layout === 'board' && !lanes ? h(HoverCardGroup || 'div', { className: 'tbp-board' },
                 columns.map(col => {
                   const collapsed = isColCollapsed(col)
                   const mobileHidden = col.key !== effectiveMobileColKey
@@ -11635,13 +12368,19 @@ window.__ModuleLoader__.load({
                         onClick: () => openNewTaskForCol(col),
                       }, h(IconPlusOutlineRegular, { size: 13 }))),
                       renderColumnActions(col))),
-                  h('div', {
-                    className: 'tbp-col-body',
-                    'data-drop': isAppendTarget ? 'append' : undefined,
-                  },
-                  col.tasks.length === 0
-                    ? h('div', { className: 'tbp-col-empty' }, t('emptyColumn'))
-                    : col.tasks.map((tk, idx) => renderCardNode(tk, col, null, idx, col.tasks.length))),
+                  useVirtualizer && col.tasks.length > VIRTUAL_COL_THRESHOLD
+                    ? h(VirtualColumnBody, {
+                      items: col.tasks,
+                      isAppendTarget,
+                      renderItem: (tk, idx) => renderCardNode(tk, col, null, idx, col.tasks.length),
+                    })
+                    : h('div', {
+                      className: 'tbp-col-body',
+                      'data-drop': isAppendTarget ? 'append' : undefined,
+                    },
+                    col.tasks.length === 0
+                      ? h('div', { className: 'tbp-col-empty' }, t('emptyColumn'))
+                      : col.tasks.map((tk, idx) => renderCardNode(tk, col, null, idx, col.tasks.length))),
                   renderQuickAdd(col))
                 }),
                 groupBy === 'stage' ? h('button', {
@@ -11649,7 +12388,7 @@ window.__ModuleLoader__.load({
                   className: 'tbp-add-stage-col',
                   onClick: () => setStageFormState({ stage: null }),
                 }, h(IconPlusOutlineRegular, { size: 14 }), t('addStage')) : null) : null,
-              state && layout === 'board' && lanes ? h('div', { className: 'tbp-swim-wrap' },
+              state && layout === 'board' && lanes ? h(HoverCardGroup || 'div', { className: 'tbp-swim-wrap' },
                 h('div', { className: 'tbp-swim-cols-head' },
                   columns.map(col => {
                     const collapsed = isColCollapsed(col)
@@ -11724,7 +12463,7 @@ window.__ModuleLoader__.load({
                             : cellTasks.map((tk, idx) => renderCardNode(tk, col, lane.key, idx, cellTasks.length)))
                       })) : null)
                 })) : null,
-              state && layout === 'list' ? h('div', { className: 'tbp-list' },
+              state && layout === 'list' ? h(HoverCardGroup || 'div', { className: 'tbp-list' },
                 visibleTasks.length === 0 && columns.every(c => c.tasks.length === 0)
                   ? h('div', { className: 'tbp-empty-state' },
                     h(IconFlatListOutlineRegular, { size: 26 }),
@@ -11764,110 +12503,116 @@ window.__ModuleLoader__.load({
                       !collapsed ? h('div', { className: 'tbp-list-rows' },
                         col.tasks.length === 0
                           ? h('div', { className: 'tbp-col-empty' }, t('emptyColumn'))
-                          : col.tasks.map((tk, idx) => {
-                            const st = stageById.get(tk.statusId)
-                            const proj = projectById.get(tk.projectId)
-                            const parent = tk.parentTaskId ? tasksById.get(tk.parentTaskId) ?? null : null
-                            const lbls = tk.labelIds.map(id => labelById.get(id)).filter(Boolean)
-                            const subCounts = subtasksCount.get(tk.id) ?? { total: 0, done: 0 }
-                            const linksCount = Array.isArray(tk.links) ? tk.links.length : 0
-                            const rt = getTaskRuntime(tk, runtime)
-                            const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
-                            const pStages = projectStagesCache.get(tk.projectId) ?? []
-                            const hasSessions = tk.sessionIds.length > 0
-                            const canMoveUp = allowOrder && idx > 0
-                            const canMoveDown = allowOrder && idx < col.tasks.length - 1
-                            const rowDropMode = dropTarget && dropTarget.targetTaskId === tk.id && dropTarget.colKey === col.key && dropTarget.laneKey === null
-                              ? dropTarget.mode
-                              : null
-                            return h('div', {
-                              key: `${col.key}:${tk.id}`,
-                              'data-task-id': tk.id,
-                              'data-drop': rowDropMode ?? undefined,
-                              draggable: true,
-                              className: `tbp-list-row${draggingId === tk.id ? ' is-dragging' : ''}${selectedTaskId === tk.id ? ' is-selected' : ''}${focusedTaskId === tk.id ? ' is-focused' : ''}`,
-                              onClick: () => handleSelectTask(tk.id),
-                              onContextMenu: e => openTaskContextMenu(e, tk, { canMoveUp, canMoveDown }),
-                              onDragStart: e => handleCardDragStart(e, tk, col.key, null),
-                              onDragOver: e => handleCardDragOver(e, tk, col.key, null),
-                              onDrop: e => {
-                                e.preventDefault()
-                                e.stopPropagation()
-                                const mode = dropTarget?.targetTaskId === tk.id ? dropTarget.mode : 'after'
-                                void executeDrop(col, null, mode, tk)
+                          : (() => {
+                            const renderListRow = (tk, idx) => {
+                              const st = stageById.get(tk.statusId)
+                              const proj = projectById.get(tk.projectId)
+                              const parent = tk.parentTaskId ? tasksById.get(tk.parentTaskId) ?? null : null
+                              const lbls = tk.labelIds.map(id => labelById.get(id)).filter(Boolean)
+                              const subCounts = subtasksCount.get(tk.id) ?? { total: 0, done: 0 }
+                              const linksCount = Array.isArray(tk.links) ? tk.links.length : 0
+                              const rt = getTaskRuntime(tk, runtime)
+                              const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
+                              const pStages = projectStagesCache.get(tk.projectId) ?? []
+                              const hasSessions = tk.sessionIds.length > 0
+                              const canMoveUp = allowOrder && idx > 0
+                              const canMoveDown = allowOrder && idx < col.tasks.length - 1
+                              const rowDropMode = dropTarget && dropTarget.targetTaskId === tk.id && dropTarget.colKey === col.key && dropTarget.laneKey === null
+                                ? dropTarget.mode
+                                : null
+                              return h('div', {
+                                key: `${col.key}:${tk.id}`,
+                                'data-task-id': tk.id,
+                                'data-drop': rowDropMode ?? undefined,
+                                draggable: true,
+                                className: `tbp-list-row${draggingId === tk.id ? ' is-dragging' : ''}${selectedTaskId === tk.id ? ' is-selected' : ''}${focusedTaskId === tk.id ? ' is-focused' : ''}`,
+                                onClick: () => handleSelectTask(tk.id),
+                                onContextMenu: e => openTaskContextMenu(e, tk, { canMoveUp, canMoveDown }),
+                                onDragStart: e => handleCardDragStart(e, tk, col.key, null),
+                                onDragOver: e => handleCardDragOver(e, tk, col.key, null),
+                                onDrop: e => {
+                                  e.preventDefault()
+                                  e.stopPropagation()
+                                  const mode = dropTarget?.targetTaskId === tk.id ? dropTarget.mode : 'after'
+                                  void executeDrop(col, null, mode, tk)
+                                },
+                                onDragEnd: handleCardDragEnd,
                               },
-                              onDragEnd: handleCardDragEnd,
-                            },
-                            h(PortalMenu, {
-                              selectedId: tk.statusId,
-                              items: pStages.map(s => ({
-                                key: s.id,
-                                label: s.name,
-                                icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
-                                onSelect: () => handleChangeStage(tk, s.id),
-                              })),
-                              trigger: ({ toggle }) => wrapTip(st?.name ?? t('propStage'), h('button', {
-                                type: 'button',
-                                className: 'tbp-inline-trigger',
-                                'aria-label': st?.name ?? t('propStage'),
-                                onClick: toggle,
-                              }, h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 })), 'top'),
-                            }),
-                            h('span', { className: 'tbp-card-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
-                            h('div', { className: 'tbp-list-main' },
-                              parent ? h('button', {
-                                type: 'button',
-                                className: 'tbp-parent-crumb',
-                                style: { flex: 'none', maxWidth: 160 },
-                                onClick: e => { e.stopPropagation(); handleSelectTask(parent.id) },
-                              }, `${parent.title} ›`) : null,
-                              h('button', {
-                                type: 'button',
-                                className: 'tbp-list-title-btn',
-                                onClick: e => { e.stopPropagation(); handleSelectTask(tk.id) },
-                              }, tk.title)),
-                            h('div', { className: 'tbp-list-end' },
-                              lbls.slice(0, 3).map(lbl => h('span', {
-                                key: lbl.id,
-                                className: 'tbp-label-pill',
-                                style: { '--lbl-c': lbl.color },
-                              }, h('span', { className: 'tbp-label-dot' }), lbl.name)),
-                              linksCount > 0 ? wrapTip(linksCount === 1 ? t('linkCountOneTip') : tf('linkCountTip', { n: linksCount }), h('span', {
-                                className: 'tbp-meta-item',
-                              }, h(IconLinkOutlineRegular, { size: 11 }), linksCount), 'top') : null,
-                              subCounts.total > 0 ? h('span', {
-                                className: 'tbp-meta-item',
-                                'data-tone': subCounts.done === subCounts.total ? 'ok' : undefined,
-                              }, h(IconChecklistOutlineRegular, { size: 12 }), `${subCounts.done}/${subCounts.total}`) : null,
                               h(PortalMenu, {
-                                align: 'end',
-                                selectedId: tk.priority,
-                                items: PRIORITY_ORDER.map(p => ({
-                                  key: p,
-                                  label: t(`prio_${p}`),
-                                  icon: h(PriorityIcon, { priority: p, size: 12 }),
-                                  onSelect: () => handleChangePriority(tk, p),
+                                selectedId: tk.statusId,
+                                items: pStages.map(s => ({
+                                  key: s.id,
+                                  label: s.name,
+                                  icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
+                                  onSelect: () => handleChangeStage(tk, s.id),
                                 })),
-                                trigger: ({ toggle }) => wrapTip(t(`prio_${tk.priority}`), h('button', {
+                                trigger: ({ toggle }) => wrapTip(st?.name ?? t('propStage'), h('button', {
                                   type: 'button',
                                   className: 'tbp-inline-trigger',
-                                  'aria-label': t(`prio_${tk.priority}`),
+                                  'aria-label': st?.name ?? t('propStage'),
                                   onClick: toggle,
-                                }, h(PriorityIcon, { priority: tk.priority, size: 12 })), 'top'),
+                                }, h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 })), 'top'),
                               }),
-                              tk.dueAt ? h('span', {
-                                className: 'tbp-meta-item',
-                                'data-tone': dTone ?? undefined,
-                              }, h(IconClockOutlineRegular, { size: 11 }), tk.dueAt) : null,
-                              h(RuntimeBadge, { rt }),
-                              wrapTip(hasSessions ? t('openChat') : t('startChat'), h('button', {
-                                type: 'button',
-                                className: 'tbp-inline-trigger tbp-quick-chat',
-                                'aria-label': hasSessions ? t('openChat') : t('startChat'),
-                                onClick: e => { e.stopPropagation(); handleQuickChat(tk, e) },
-                              }, h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 })), 'top')),
-                            rowDropMode === 'nest' ? h('span', { className: 'tbp-nest-chip' }, t('nestAsSubtask')) : null)
-                          }),
+                              h('span', { className: 'tbp-card-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
+                              h('div', { className: 'tbp-list-main' },
+                                parent ? h('button', {
+                                  type: 'button',
+                                  className: 'tbp-parent-crumb',
+                                  style: { flex: 'none', maxWidth: 160 },
+                                  onClick: e => { e.stopPropagation(); handleSelectTask(parent.id) },
+                                }, `${parent.title} ›`) : null,
+                                h('button', {
+                                  type: 'button',
+                                  className: 'tbp-list-title-btn',
+                                  onClick: e => { e.stopPropagation(); handleSelectTask(tk.id) },
+                                }, tk.title)),
+                              h('div', { className: 'tbp-list-end' },
+                                lbls.slice(0, 3).map(lbl => h('span', {
+                                  key: lbl.id,
+                                  className: 'tbp-label-pill',
+                                  style: { '--lbl-c': lbl.color },
+                                }, h('span', { className: 'tbp-label-dot' }), lbl.name)),
+                                linksCount > 0 ? wrapTip(linksCount === 1 ? t('linkCountOneTip') : tf('linkCountTip', { n: linksCount }), h('span', {
+                                  className: 'tbp-meta-item',
+                                }, h(IconLinkOutlineRegular, { size: 11 }), linksCount), 'top') : null,
+                                subCounts.total > 0 ? h('span', {
+                                  className: 'tbp-meta-item',
+                                  'data-tone': subCounts.done === subCounts.total ? 'ok' : undefined,
+                                }, h(IconChecklistOutlineRegular, { size: 12 }), `${subCounts.done}/${subCounts.total}`) : null,
+                                h(PortalMenu, {
+                                  align: 'end',
+                                  selectedId: tk.priority,
+                                  items: PRIORITY_ORDER.map(p => ({
+                                    key: p,
+                                    label: t(`prio_${p}`),
+                                    icon: h(PriorityIcon, { priority: p, size: 12 }),
+                                    onSelect: () => handleChangePriority(tk, p),
+                                  })),
+                                  trigger: ({ toggle }) => wrapTip(t(`prio_${tk.priority}`), h('button', {
+                                    type: 'button',
+                                    className: 'tbp-inline-trigger',
+                                    'aria-label': t(`prio_${tk.priority}`),
+                                    onClick: toggle,
+                                  }, h(PriorityIcon, { priority: tk.priority, size: 12 })), 'top'),
+                                }),
+                                tk.dueAt ? h('span', {
+                                  className: 'tbp-meta-item',
+                                  'data-tone': dTone ?? undefined,
+                                }, h(IconClockOutlineRegular, { size: 11 }), tk.dueAt) : null,
+                                h(RuntimeBadge, { rt }),
+                                wrapTip(hasSessions ? t('openChat') : t('startChat'), h('button', {
+                                  type: 'button',
+                                  className: 'tbp-inline-trigger tbp-quick-chat',
+                                  'aria-label': hasSessions ? t('openChat') : t('startChat'),
+                                  onClick: e => { e.stopPropagation(); handleQuickChat(tk, e) },
+                                }, h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 })), 'top')),
+                              rowDropMode === 'nest' ? h('span', { className: 'tbp-nest-chip' }, t('nestAsSubtask')) : null)
+                            }
+                            if (useVirtualizer && col.tasks.length > VIRTUAL_LIST_THRESHOLD) {
+                              return h(VirtualListGroupRows, { items: col.tasks, renderRow: renderListRow })
+                            }
+                            return col.tasks.map(renderListRow)
+                          })(),
                         renderQuickAdd(col)) : null)
                   })) : null,
               state && layout === 'focus' ? h(TriageFocusView, {
@@ -12120,34 +12865,56 @@ window.__ModuleLoader__.load({
             },
             showToast,
           }) : null,
-          pendingDrop ? h(Modal, {
-            open: true,
-            tone: 'warning',
-            title: pendingDrop.title,
-            description: pendingDrop.description,
-            closeLabel: t('cancel'),
-            className: 'tbp-modal tbp-modal-md',
-            contentClassName: 'tbp-modal-content',
-            onClose: () => { if (!dropBusy) setPendingDrop(null) },
-            footer: h(React.Fragment, null,
-              h(Button, { variant: 'outline', disabled: dropBusy, 'data-modal-autofocus': true, onClick: () => setPendingDrop(null) }, t('cancel')),
-              h(Button, {
-                variant: 'primary',
-                className: pendingDrop.danger ? 'tbp-danger-fill' : undefined,
-                disabled: dropBusy,
-                onClick: async () => {
-                  const target = pendingDrop
-                  if (!target || dropBusy) return
-                  setDropBusy(true)
-                  try {
-                    await runMutate(target.op)
-                  } finally {
-                    setDropBusy(false)
-                    setPendingDrop(null)
-                  }
-                },
-              }, pendingDrop.confirmLabel)),
-          }) : null,
+          pendingDrop ? (pendingDrop.danger && RiskConfirmation
+            ? h(RiskConfirmation, {
+              open: true,
+              title: pendingDrop.title,
+              description: pendingDrop.description,
+              acknowledgeLabel: t('ackConfirmDrop'),
+              confirmLabel: pendingDrop.confirmLabel,
+              cancelLabel: t('cancel'),
+              busy: dropBusy,
+              onCancel: () => { if (!dropBusy) setPendingDrop(null) },
+              onConfirm: async () => {
+                const target = pendingDrop
+                if (!target || dropBusy) return
+                setDropBusy(true)
+                try {
+                  await runMutate(target.op)
+                } finally {
+                  setDropBusy(false)
+                  setPendingDrop(null)
+                }
+              },
+            })
+            : h(Modal, {
+              open: true,
+              tone: 'warning',
+              title: pendingDrop.title,
+              description: pendingDrop.description,
+              closeLabel: t('cancel'),
+              className: 'tbp-modal tbp-modal-md',
+              contentClassName: 'tbp-modal-content',
+              onClose: () => { if (!dropBusy) setPendingDrop(null) },
+              footer: h(React.Fragment, null,
+                h(Button, { variant: 'outline', disabled: dropBusy, 'data-modal-autofocus': true, onClick: () => setPendingDrop(null) }, t('cancel')),
+                h(Button, {
+                  variant: 'primary',
+                  className: pendingDrop.danger ? 'tbp-danger-fill' : undefined,
+                  disabled: dropBusy,
+                  onClick: async () => {
+                    const target = pendingDrop
+                    if (!target || dropBusy) return
+                    setDropBusy(true)
+                    try {
+                      await runMutate(target.op)
+                    } finally {
+                      setDropBusy(false)
+                      setPendingDrop(null)
+                    }
+                  },
+                }, pendingDrop.confirmLabel)),
+            })) : null,
           h(ForceCompleteModal, {
             pending: pendingForceComplete,
             busy: forceCompleteBusy,
@@ -14028,6 +14795,37 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-tpl-preview-btn:disabled{opacity:.45;cursor:default}
 @media (hover:hover){.tbp-tpl-trigger:hover:not(:disabled),.tbp-tpl-var-chip:hover:not(:disabled),.tbp-gen-add-btn:hover:not(:disabled),.tbp-gen-tab:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-tpl-preview-btn:hover:not(:disabled),.tbp-gen-revert:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-gen-del-btn:hover:not(:disabled){background:var(--tbp-er-bg);color:var(--tbp-er)}}
 .tbp-palette-backdrop{position:fixed;inset:0;z-index:68;background:var(--dsw-alias-bg-mask-1);display:flex;align-items:flex-start;justify-content:center;padding-top:min(18dvh,120px)}
+[role="presentation"]:has(>.tbp-palette-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
+[role="dialog"].tbp-palette-modal{width:min(400px,100%);max-height:100%;overscroll-behavior:contain;color:var(--tbp-t1);font-size:13px;line-height:19px}
+.tbp-palette-inner{display:flex;flex-direction:column;gap:8px;padding:10px;min-width:0}
+.tbp-palette-foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 4px 0;border-top:.5px solid var(--tbp-b1);font-size:11px;color:var(--tbp-t3)}
+.tbp-palette-hint{display:inline-flex;align-items:center;gap:4px}
+.tbp-sk{display:inline-flex;align-items:center;gap:2px}
+.tbp-preview-code{margin:0;border:0;border-radius:0}
+.tbp-preview-json{padding:10px 12px;font-size:12px}
+.tbp-preview-bin{display:flex;flex-direction:column;align-items:center;gap:10px}
+.tbp-inline-editor{width:100%;min-width:0}
+.tbp-pill-chip{height:24px;font-size:11.5px}
+.tbp-hover-card{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--dsw-alias-hovercard-label-primary)}
+.tbp-hover-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;line-height:15px;color:var(--dsw-alias-hovercard-label-tertiary)}
+.tbp-hover-id{font-family:var(--tbp-mono)}
+.tbp-hover-title{font-size:12.5px;line-height:18px;font-weight:600;color:var(--dsw-alias-hovercard-label-primary);overflow-wrap:anywhere}
+.tbp-hover-desc{margin:0;font-size:11.5px;line-height:17px;color:var(--dsw-alias-hovercard-label-secondary);overflow-wrap:anywhere}
+.tbp-hover-rt{display:inline-flex;align-items:center;gap:5px;font-size:11px;line-height:16px;color:var(--dsw-alias-hovercard-label-secondary)}
+.tbp-hover-links{display:flex;flex-direction:column;gap:2px;padding-top:2px;font-size:11px;line-height:16px;color:var(--dsw-alias-hovercard-label-tertiary)}
+.tbp-hover-link{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-vcol-scroll{max-height:min(74dvh,760px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.tbp-vlist-scroll{max-height:min(64dvh,640px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.tbp-routine-vscroll{max-height:min(74dvh,760px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding-right:2px}
+.tbp-vstage{position:relative;width:100%;flex:none}
+.tbp-vitem{position:absolute;top:0;left:0;width:100%}
+.tbp-vlist-sep .tbp-list-row{border-top:.5px solid var(--tbp-b1)}
+.tbp-vgrid-row{display:grid;gap:12px;align-items:stretch}
+.tbp-dock-split{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.tbp-dock-pane{flex:1;min-width:0;min-height:0;width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden}
+.tbp-dock-tab-title{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.tbp-dock-tab-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-spec-dock .tbp-spec-main{padding:20px 32px 56px}
 .tbp-palette{width:min(380px,calc(100vw - 24px));display:flex;flex-direction:column;gap:6px;padding:10px;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
 .tbp-palette-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--tbp-t2);padding:0 2px}
 .tbp-palette-list{display:flex;flex-direction:column;gap:2px;max-height:240px;overflow-y:auto;overscroll-behavior:contain}
