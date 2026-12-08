@@ -367,7 +367,8 @@ window.__ModuleLoader__.load({
           const [busy, setBusy] = React.useState(false)
           const [showErrors, setShowErrors] = React.useState(false)
           const [openSkills, setOpenSkills] = React.useState(() => new Set())
-          React.useEffect(() => { setStatus({ kind: 'idle' }); setShowErrors(false) }, [roleKey])
+          const [confirmState, setConfirmState] = React.useState(null)
+          React.useEffect(() => { setStatus({ kind: 'idle' }); setShowErrors(false); setConfirmState(null) }, [roleKey])
 
           const errors = React.useMemo(() => validate(form, limits), [form, limits])
           const hasErrors = Object.keys(errors).length > 0
@@ -395,8 +396,16 @@ window.__ModuleLoader__.load({
               setBusy(false)
             }
           }
+          const persistSave = () => {
+            const role = payloadOf(form)
+            if (isNew) {
+              void run({ action: 'create', role }, r => { ui.setDraft(roleKey, undefined); onSaved(r.roleId, t('saved')) })
+            } else {
+              void run({ action: 'update', roleId: roleKey, role }, () => { ui.setDraft(roleKey, undefined); setStatus({ kind: 'ok', text: t('saved') }) })
+            }
+          }
           const save = () => {
-            if (busy || !dirty) return
+            if (busy || !dirty || confirmState) return
             if (hasErrors) {
               setShowErrors(true)
               const firstSkill = form.skills.find(s => Object.keys(errors).some(k => k.startsWith(`${s.key}.`)))
@@ -407,18 +416,53 @@ window.__ModuleLoader__.load({
               setStatus({ kind: 'err', text: errors.name?.message ?? errors.prompt?.message ?? errors.description?.message ?? t('errSkills') })
               return
             }
-            const role = payloadOf(form)
-            if (isNew) {
-              void run({ action: 'create', role }, r => { ui.setDraft(roleKey, undefined); onSaved(r.roleId, t('saved')) })
-            } else {
-              void run({ action: 'update', roleId: roleKey, role }, () => { ui.setDraft(roleKey, undefined); setStatus({ kind: 'ok', text: t('saved') }) })
+            if (conflict) {
+              setConfirmState({
+                title: t('overwriteTitle'),
+                description: t('overwriteConfirm', { name: stored?.name || form.name.trim() || t('newRoleName') }),
+                confirmLabel: t('overwriteAction'),
+                danger: true,
+                onConfirm: persistSave,
+              })
+              return
             }
+            persistSave()
           }
           const discard = () => {
             ui.setDraft(roleKey, undefined)
             setShowErrors(false)
             setStatus({ kind: 'idle' })
             if (isNew) onDeleted(roleKey)
+          }
+          const confirmDiscard = () => {
+            const label = stored?.name || form.name.trim() || t('newRoleName')
+            setConfirmState({
+              title: isNew ? t('discardNew') : t('discard'),
+              description: isNew ? t('discardNewConfirm', { name: label }) : t('discardConfirm', { name: label }),
+              confirmLabel: isNew ? t('discardNew') : t('discard'),
+              danger: true,
+              onConfirm: discard,
+            })
+          }
+          const confirmLoadLatest = () => {
+            const label = stored?.name || form.name.trim() || t('newRoleName')
+            setConfirmState({
+              title: t('loadLatest'),
+              description: t('loadLatestConfirm', { name: label }),
+              confirmLabel: t('loadLatest'),
+              danger: true,
+              onConfirm: discard,
+            })
+          }
+          const confirmRemoveSkill = skill => {
+            const skillLabel = skill.name.trim() || t('untitledSkill')
+            setConfirmState({
+              title: t('removeSkill'),
+              description: t('removeSkillConfirm', { name: skillLabel }),
+              confirmLabel: t('removeSkill'),
+              danger: true,
+              onConfirm: () => update({ skills: form.skills.filter(s => s.key !== skill.key) }),
+            })
           }
           const saveRef = React.useRef(save)
           saveRef.current = save
@@ -430,7 +474,6 @@ window.__ModuleLoader__.load({
             return () => document.removeEventListener('keydown', key)
           }, [])
 
-          const [confirmState, setConfirmState] = React.useState(null)
           const index = stored ? roles.indexOf(stored) : -1
           const used = stored ? Object.values(sessions).filter(id => id === stored.id).length : 0
           const modified = stored?.builtin && builtinModified.includes(stored.id)
@@ -455,7 +498,7 @@ window.__ModuleLoader__.load({
               }) }] : []),
             '-',
             isNew
-              ? { label: t('discardNew'), danger: true, onClick: discard }
+              ? { label: t('discardNew'), danger: true, onClick: confirmDiscard }
               : { label: t('delete'), danger: true, disabled: busy,
                 onClick: () => setConfirmState({
                   title: t('delete'),
@@ -514,7 +557,7 @@ window.__ModuleLoader__.load({
             conflict ? h('div', { className: 'rlp-banner', 'data-tone': 'warn', role: 'status' },
               h(IconWarningTriangleOutlineRegular, { size: 14 }),
               h('span', { className: 'rlp-banner-text' }, t('conflict')),
-              h(Button, { size: 'sm', variant: 'outline', onClick: discard }, t('loadLatest'))) : null,
+              h(Button, { size: 'sm', variant: 'outline', onClick: confirmLoadLatest }, t('loadLatest'))) : null,
 
             dirty || status.kind !== 'idle' ? h('div', {
               className: 'rlp-dirty',
@@ -523,7 +566,7 @@ window.__ModuleLoader__.load({
             },
             h('span', { className: 'rlp-dirty-msg' }, status.kind !== 'idle' ? status.text : isNew ? t('unsavedNew') : t('unsaved')),
             dirty ? h('span', { className: 'rlp-kbd' }, t('saveShortcut')) : null,
-            dirty ? h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: discard }, isNew ? t('discardNew') : t('discard')) : null,
+            dirty ? h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: confirmDiscard }, isNew ? t('discardNew') : t('discard')) : null,
             dirty ? h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: save }, busy ? t('saving') : isNew ? t('create') : t('save')) : null) : null,
 
             h(SegmentedTabs, {
@@ -563,13 +606,14 @@ window.__ModuleLoader__.load({
                       key: skill.key, skill, errors, showErrors, limits,
                       open: openSkills.has(skill.key), onToggle: () => toggleSkill(skill.key),
                       onChange: next => update({ skills: form.skills.map((s, j) => j === i ? next : s) }),
-                      onRemove: () => update({ skills: form.skills.filter((_, j) => j !== i) }),
+                      onRemove: () => confirmRemoveSkill(skill),
                     })))) : null,
 
               tab === 'preview' ? h(Preview, { form, errors }) : null),
 
             confirmState ? h(Modal, {
               open: true,
+              tone: 'warning',
               onClose: () => setConfirmState(null),
               title: confirmState.title,
               closeLabel: t('cancel'),

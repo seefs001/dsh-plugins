@@ -73,7 +73,21 @@ window.__ModuleLoader__.load({
         confirmDelete: 'Delete {name} from disk?',
         deleteWarning: 'This permanently removes the file from disk.',
         restore: 'Restore',
+        restoreTitle: 'Restore Rev {n}?',
+        restoreBody: 'Overwrites the canvas file on disk with revision {n}.',
+        restoreBodyDirty: 'Overwrites the canvas file on disk with revision {n} and discards unsaved edits.',
         resetState: 'Reset state',
+        resetStateTitle: 'Reset canvas state?',
+        resetStateBody: 'Permanently clears saved interaction state.',
+        patchDataTitle: 'Modify local data?',
+        patchDataBody: 'Canvas wants to modify local workspace/bot data on disk.',
+        patchDataGo: 'Modify',
+        sendSessionTitle: 'Send to session?',
+        sendSessionBody: 'Canvas wants to send a message and run this session.',
+        sendSessionGo: 'Send',
+        triggerSchedTitle: 'Run scheduled task?',
+        triggerSchedBody: 'Canvas wants to run this scheduled job immediately.',
+        triggerSchedGo: 'Run now',
         askFix: 'Draft a fix request',
         noWorkspace: 'This session has no workspace directory yet.',
         emptyTitle: 'No canvases yet',
@@ -173,7 +187,21 @@ window.__ModuleLoader__.load({
         confirmDelete: '确定从磁盘删除 {name}？',
         deleteWarning: '将从磁盘移除该文件。',
         restore: '恢复此版本',
+        restoreTitle: '恢复版本 {n}？',
+        restoreBody: '用版本 {n} 覆盖磁盘画布文件。',
+        restoreBodyDirty: '用版本 {n} 覆盖磁盘文件并丢弃未保存改动。',
         resetState: '重置状态',
+        resetStateTitle: '重置画布状态？',
+        resetStateBody: '永久清除已保存的交互状态。',
+        patchDataTitle: '修改本地数据？',
+        patchDataBody: '画布请求修改本地磁盘数据。',
+        patchDataGo: '允许修改',
+        sendSessionTitle: '发送到会话？',
+        sendSessionBody: '画布请求向此会话发消息并运行。',
+        sendSessionGo: '发送',
+        triggerSchedTitle: '运行定时任务？',
+        triggerSchedBody: '画布请求立即运行此定时任务。',
+        triggerSchedGo: '立即运行',
         askFix: '起草修复请求',
         noWorkspace: '当前会话还没有关联工作区目录。',
         emptyTitle: '暂无画布',
@@ -213,28 +241,23 @@ window.__ModuleLoader__.load({
       },
     }
 
-    const SANDBOX_UTILITY_CSS = [
-      'html,body{margin:0;padding:0;min-height:100%}*{box-sizing:border-box}',
-      '.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.block{display:block}.hidden{display:none}',
-      '.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}',
-      '.items-center{align-items:center}.items-start{align-items:flex-start}.items-end{align-items:flex-end}',
-      '.justify-between{justify-content:space-between}.justify-center{justify-content:center}.justify-end{justify-content:flex-end}',
-      '.grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}',
-      '.gap-1{gap:4px}.gap-2{gap:8px}.gap-3{gap:12px}.gap-4{gap:16px}.gap-6{gap:24px}',
-      '.p-1{padding:4px}.p-2{padding:8px}.p-3{padding:12px}.p-4{padding:16px}.p-6{padding:24px}',
-      '.px-2{padding-left:8px;padding-right:8px}.px-3{padding-left:12px;padding-right:12px}.px-4{padding-left:16px;padding-right:16px}',
-      '.py-1{padding-top:4px;padding-bottom:4px}.py-2{padding-top:8px;padding-bottom:8px}.py-3{padding-top:12px;padding-bottom:12px}',
-      '.m-0{margin:0}.mt-2{margin-top:8px}.mt-4{margin-top:16px}.mb-2{margin-bottom:8px}.mb-4{margin-bottom:16px}',
-      '.w-full{width:100%}.h-full{height:100%}.min-w-0{min-width:0}',
-      '.rounded{border-radius:6px}.rounded-md{border-radius:8px}.rounded-lg{border-radius:12px}.rounded-full{border-radius:999px}',
-      '.border{border:1px solid var(--cv-border,rgba(128,128,128,.2))}',
-      '.bg-surface{background:var(--cv-surface,rgba(128,128,128,.08))}.bg-elevated{background:var(--cv-elevated,rgba(128,128,128,.12))}',
-      '.text-xs{font-size:11px;line-height:16px}.text-sm{font-size:12.5px;line-height:18px}.text-base{font-size:13.5px;line-height:20px}.text-lg{font-size:16px;line-height:24px}.text-xl{font-size:20px;line-height:28px}',
-      '.text-muted{color:var(--cv-text-secondary,inherit)}.font-medium{font-weight:500}.font-semibold{font-weight:600}.font-bold{font-weight:700}',
-      '.font-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}',
-      '.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '.overflow-auto{overflow:auto}.space-y-2>*+*{margin-top:8px}.space-y-3>*+*{margin-top:12px}.space-y-4>*+*{margin-top:16px}',
-    ].join('')
+    const SANDBOX_UTILITY_CSS = 'html,body{margin:0;padding:0;min-height:100%}*{box-sizing:border-box}'
+      + '.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.block{display:block}.hidden{display:none}'
+      + '.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}'
+      + [['center', 'center'], ['start', 'flex-start'], ['end', 'flex-end']].map(([k, v]) => `.items-${k}{align-items:${v}}.justify-${k === 'start' ? 'between' : k}{justify-content:${k === 'start' ? 'space-between' : v}}`).join('')
+      + [2, 3, 4].map(n => `.grid-cols-${n}{grid-template-columns:repeat(${n},minmax(0,1fr))}.px-${n}{padding-inline:${n * 4}px}.space-y-${n}>*+*{margin-top:${n * 4}px}`).join('')
+      + [1, 2, 3, 4, 6].map(n => `.gap-${n}{gap:${n * 4}px}.p-${n}{padding:${n * 4}px}`).join('')
+      + [1, 2, 3].map(n => `.py-${n}{padding-block:${n * 4}px}`).join('')
+      + [2, 4].map(n => `.mt-${n}{margin-top:${n * 4}px}.mb-${n}{margin-bottom:${n * 4}px}`).join('')
+      + '.m-0{margin:0}.w-full{width:100%}.h-full{height:100%}.min-w-0{min-width:0}'
+      + [['', 6], ['-md', 8], ['-lg', 12], ['-full', 999]].map(([k, r]) => `.rounded${k}{border-radius:${r}px}`).join('')
+      + '.border{border:1px solid var(--cv-border,rgba(128,128,128,.2))}'
+      + '.bg-surface{background:var(--cv-surface,rgba(128,128,128,.08))}.bg-elevated{background:var(--cv-elevated,rgba(128,128,128,.12))}'
+      + [['xs', 11, 16], ['sm', 12.5, 18], ['base', 13.5, 20], ['lg', 16, 24], ['xl', 20, 28]].map(([k, s, l]) => `.text-${k}{font-size:${s}px;line-height:${l}px}`).join('')
+      + '.text-muted{color:var(--cv-text-secondary,inherit)}'
+      + [['medium', 500], ['semibold', 600], ['bold', 700]].map(([k, w]) => `.font-${k}{font-weight:${w}}`).join('')
+      + '.font-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}'
+      + '.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.overflow-auto{overflow:auto}'
 
 
 
@@ -296,43 +319,13 @@ window.__ModuleLoader__.load({
       return `${cwd.replace(/\/+$/, '')}/${clean.replace(/^\/+/, '')}`
     }
 
+    const THEME_TOKENS = 'bgEditor:bg-base bgChrome:bg-layer-1 bgElevated:bg-layer-2 mask:bg-mask-1 thumb:switch-thumb textPrimary:label-primary textSecondary:label-secondary textTertiary:label-tertiary accentPrimary:state-business-primary accentControl:button-primary-fill textOnAccent:label-primary-foreground textQuaternary:label-tertiary textLink:link fillPrimary:interactive-bg-active fillSecondary:interactive-bg-hover fillTertiary:card-fill fillQuaternary:card-tile-fill strokePrimary:border-l3 strokeSecondary:border-l2 strokeTertiary:border-l1 chartBlue:chart-messages chartViolet:chart-tools chartNeutral:chart-system info:state-business-primary diffAddedBg:code-diff-added diffRemovedBg:code-diff-deleted diffAddedText:file-diff-added-marker diffRemovedText:file-diff-deleted-marker success:state-success-primary warn:state-warn-label error:state-error-primary'
     function readHostTheme(scheme) {
       const overrides = {}
       if (typeof document !== 'undefined' && typeof getComputedStyle === 'function') {
         const cs = getComputedStyle(document.body)
-        for (const [k, v] of [
-          ['bgEditor', 'bg-base'],
-          ['bgChrome', 'bg-layer-1'],
-          ['bgElevated', 'bg-layer-2'],
-          ['mask', 'bg-mask-1'],
-          ['thumb', 'switch-thumb'],
-          ['textPrimary', 'label-primary'],
-          ['textSecondary', 'label-secondary'],
-          ['textTertiary', 'label-tertiary'],
-          ['accentPrimary', 'state-business-primary'],
-          ['accentControl', 'button-primary-fill'],
-          ['textOnAccent', 'label-primary-foreground'],
-          ['textQuaternary', 'label-tertiary'],
-          ['textLink', 'link'],
-          ['fillPrimary', 'interactive-bg-active'],
-          ['fillSecondary', 'interactive-bg-hover'],
-          ['fillTertiary', 'card-fill'],
-          ['fillQuaternary', 'card-tile-fill'],
-          ['strokePrimary', 'border-l3'],
-          ['strokeSecondary', 'border-l2'],
-          ['strokeTertiary', 'border-l1'],
-          ['chartBlue', 'chart-messages'],
-          ['chartViolet', 'chart-tools'],
-          ['chartNeutral', 'chart-system'],
-          ['info', 'state-business-primary'],
-          ['diffAddedBg', 'code-diff-added'],
-          ['diffRemovedBg', 'code-diff-deleted'],
-          ['diffAddedText', 'file-diff-added-marker'],
-          ['diffRemovedText', 'file-diff-deleted-marker'],
-          ['success', 'state-success-primary'],
-          ['warn', 'state-warn-label'],
-          ['error', 'state-error-primary'],
-        ]) {
+        for (const pair of THEME_TOKENS.split(' ')) {
+          const [k, v] = pair.split(':')
           const val = cs.getPropertyValue(`--dsw-alias-${v}`).trim()
           if (val) overrides[k] = val
         }
@@ -345,6 +338,20 @@ window.__ModuleLoader__.load({
       let activeScript = null
       let activeKind = 'react'
       let activePort = null
+      const rt = () => window.__DSH_CANVAS_RUNTIME__
+      const post = m => activePort?.postMessage(m, [])
+      const mk = (tag, text, useNonce) => {
+        const node = document.createElement(tag)
+        if (useNonce) node.nonce = nonce
+        if (text != null) node.textContent = text
+        return node
+      }
+      const fail = msg => (rt() ? rt().reportError(msg) : post({ type: 'runtime/error', message: msg, stack: '' }))
+      const resetRoot = () => {
+        const root = document.getElementById('dsh-canvas-root')
+        root.innerHTML = ''
+        return root
+      }
 
       function applySimpleTheme(theme) {
         if (!theme || typeof theme !== 'object') return
@@ -352,34 +359,31 @@ window.__ModuleLoader__.load({
         const o = theme.overrides || {}
         const r = document.documentElement.style
         r.colorScheme = isLight ? 'light' : 'dark'
-        r.setProperty('--cv-bg', o.bgEditor || (isLight ? '#ffffff' : '#111318'))
-        r.setProperty('--cv-surface', o.bgChrome || (isLight ? '#f6f7f9' : '#171a21'))
-        r.setProperty('--cv-elevated', o.bgElevated || (isLight ? '#ffffff' : '#1e222b'))
-        r.setProperty('--cv-border', o.strokeSecondary || (isLight ? 'rgba(17,24,39,0.12)' : 'rgba(255,255,255,0.12)'))
-        r.setProperty('--cv-text', o.textPrimary || (isLight ? '#111827' : '#eceff4'))
-        r.setProperty('--cv-text-secondary', o.textSecondary || (isLight ? '#4b5563' : '#b2bac9'))
-        r.setProperty('--cv-accent', o.accentPrimary || (isLight ? '#2563eb' : '#4f8ff7'))
+        for (const [k, ok, l, d] of [
+          ['bg', 'bgEditor', '#ffffff', '#111318'],
+          ['surface', 'bgChrome', '#f6f7f9', '#171a21'],
+          ['elevated', 'bgElevated', '#ffffff', '#1e222b'],
+          ['border', 'strokeSecondary', 'rgba(17,24,39,0.12)', 'rgba(255,255,255,0.12)'],
+          ['text', 'textPrimary', '#111827', '#eceff4'],
+          ['text-secondary', 'textSecondary', '#4b5563', '#b2bac9'],
+          ['accent', 'accentPrimary', '#2563eb', '#4f8ff7'],
+        ]) r.setProperty(`--cv-${k}`, o[ok] || (isLight ? l : d))
       }
 
       function runReactCode(code, revisionKey) {
         if (activeScript) activeScript.remove()
-        const script = document.createElement('script')
-        script.nonce = nonce
-        script.textContent = `window.__DSH_CANVAS_RUNTIME__.mountCanvas(function(require, module, exports, React) {\n${code}\n}, ${JSON.stringify(revisionKey)});`
-        activeScript = script
-        document.body.append(script)
+        activeScript = mk('script', `window.__DSH_CANVAS_RUNTIME__.mountCanvas(function(require, module, exports, React) {\n${code}\n}, ${JSON.stringify(revisionKey)});`, true)
+        document.body.append(activeScript)
       }
 
       function runHtmlArtifact(htmlSource, theme) {
         applySimpleTheme(theme)
         const doc = new DOMParser().parseFromString(htmlSource, 'text/html')
-        const root = document.getElementById('dsh-canvas-root')
-        root.innerHTML = ''
+        const root = resetRoot()
         for (const el of document.head.querySelectorAll('[data-cv-html-style]')) el.remove()
         for (const styleEl of doc.querySelectorAll('style')) {
-          const clone = document.createElement('style')
+          const clone = mk('style', styleEl.textContent)
           clone.setAttribute('data-cv-html-style', '1')
-          clone.textContent = styleEl.textContent
           document.head.append(clone)
         }
         const scripts = []
@@ -390,45 +394,29 @@ window.__ModuleLoader__.load({
             root.append(document.importNode(node, true))
           }
         }
-        for (const inlineCode of scripts) {
-          const s = document.createElement('script')
-          s.nonce = nonce
-          s.textContent = inlineCode
-          root.append(s)
-        }
-        activePort?.postMessage({ type: 'runtime/ready' }, [])
+        for (const inlineCode of scripts) root.append(mk('script', inlineCode, true))
+        post({ type: 'runtime/ready' })
       }
 
       function runSvgArtifact(svgSource, theme) {
         applySimpleTheme(theme)
-        const root = document.getElementById('dsh-canvas-root')
-        root.innerHTML = ''
-        const wrap = document.createElement('div')
+        const root = resetRoot()
+        const wrap = mk('div')
         wrap.style.cssText = 'min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:var(--cv-bg);overflow:auto;'
         wrap.innerHTML = svgSource
         const svg = wrap.querySelector('svg')
         if (svg) svg.style.maxWidth = '100%'
         root.append(wrap)
-        activePort?.postMessage({ type: 'runtime/ready' }, [])
+        post({ type: 'runtime/ready' })
       }
 
-      window.addEventListener('error', event => {
-        if (window.__DSH_CANVAS_RUNTIME__) {
-          window.__DSH_CANVAS_RUNTIME__.reportError(event.message || 'Unhandled canvas error')
-        } else if (activePort) {
-          activePort.postMessage({ type: 'runtime/error', message: event.message || 'Unhandled artifact error', stack: '' }, [])
-        }
-      })
+      window.addEventListener('error', event => fail(event.message || 'Unhandled canvas error'))
       window.addEventListener('keydown', event => {
         if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
-          activePort?.postMessage({ type: 'runtime/escape' }, [])
+          post({ type: 'runtime/escape' })
         }
       })
-      window.addEventListener('unhandledrejection', event => {
-        const msg = String(event.reason?.message ?? event.reason ?? 'Unhandled promise rejection')
-        if (window.__DSH_CANVAS_RUNTIME__) window.__DSH_CANVAS_RUNTIME__.reportError(msg)
-        else activePort?.postMessage({ type: 'runtime/error', message: msg, stack: '' }, [])
-      })
+      window.addEventListener('unhandledrejection', event => fail(String(event.reason?.message ?? event.reason ?? 'Unhandled promise rejection')))
       window.addEventListener('message', function receive(event) {
         if (event.source !== window.parent || !event.ports[0]) return
         window.removeEventListener('message', receive)
@@ -436,17 +424,13 @@ window.__ModuleLoader__.load({
         activePort = port
         const { runtime, theme, state, stateVersion, data, code, kind, revisionKey } = event.data
         activeKind = kind || 'react'
+        const runCode = (c, th, rev) => (activeKind === 'html' ? runHtmlArtifact(c, th) : activeKind === 'svg' ? runSvgArtifact(c, th) : runReactCode(c, rev))
         try {
-          if (activeKind === 'html') {
-            runHtmlArtifact(code, theme)
-          } else if (activeKind === 'svg') {
-            runSvgArtifact(code, theme)
+          if (activeKind !== 'react') {
+            runCode(code, theme, revisionKey)
           } else {
-            const rtScript = document.createElement('script')
-            rtScript.nonce = nonce
-            rtScript.textContent = runtime
-            document.head.append(rtScript)
-            window.__DSH_CANVAS_RUNTIME__.init(port, theme, state, data, stateVersion)
+            document.head.append(mk('script', runtime, true))
+            rt().init(port, theme, state, data, stateVersion)
             if (typeof code === 'string') runReactCode(code, revisionKey)
           }
         } catch (err) {
@@ -455,18 +439,16 @@ window.__ModuleLoader__.load({
         port.addEventListener('message', ({ data: msg }) => {
           if (!msg || typeof msg !== 'object') return
           if (msg.type === 'host/theme') {
-            if (activeKind === 'react') window.__DSH_CANVAS_RUNTIME__?.setTheme(msg.theme)
+            if (activeKind === 'react') rt()?.setTheme(msg.theme)
             else applySimpleTheme(msg.theme)
           } else if (msg.type === 'host/state') {
-            window.__DSH_CANVAS_RUNTIME__?.patchState(msg.changes, msg.removed, msg.version)
+            rt()?.patchState(msg.changes, msg.removed, msg.version)
           } else if (msg.type === 'host/ack') {
-            window.__DSH_CANVAS_RUNTIME__?.acknowledgeState(msg.id, msg.version)
+            rt()?.acknowledgeState(msg.id, msg.version)
           } else if (msg.type === 'host/data') {
-            window.__DSH_CANVAS_RUNTIME__?.replaceData(msg.data)
+            rt()?.replaceData(msg.data)
           } else if (msg.type === 'host/code') {
-            if (activeKind === 'html') runHtmlArtifact(msg.code, msg.theme)
-            else if (activeKind === 'svg') runSvgArtifact(msg.code, msg.theme)
-            else runReactCode(msg.code, msg.revisionKey)
+            runCode(msg.code, msg.theme, msg.revisionKey)
           }
         })
         port.start()
@@ -1145,6 +1127,7 @@ window.__ModuleLoader__.load({
           const [query, setQuery] = React.useState('')
           const [menuOpen, setMenuOpen] = React.useState(false)
           const [dialog, setDialog] = React.useState(null)
+          const [actionQueue, setActionQueue] = React.useState([])
           const [undo, setUndo] = React.useState(null)
           const [iterateText, setIterateText] = React.useState('')
           const liveDataRef = React.useRef(null)
@@ -1237,6 +1220,7 @@ window.__ModuleLoader__.load({
               setDiskChanged(false)
               setSelectedRev(null)
               setRuntimeErr('')
+              setActionQueue([])
               return
             }
             setSelectedRev(active.revision)
@@ -1244,6 +1228,7 @@ window.__ModuleLoader__.load({
               setDraft(active.source)
               setDirty(false)
               setDiskChanged(false)
+              setActionQueue([])
             } else if (!dirty) {
               setDraft(active.source)
             } else if (seen.source !== active.source && active.source !== draft) {
@@ -1325,13 +1310,9 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const handleRestore = revNumber => guard(() => run(async () => {
-            await op({ action: 'restore', path: active.path, revision: revNumber })
-            setDirty(false)
-            setView('preview')
-          }))
+          const handleRestore = revNumber => setDialog({ type: 'restore', revision: revNumber })
 
-          const handleResetState = () => run(() => op({ action: 'resetState', path: active.path }), t('stateReset'))
+          const handleResetState = () => setDialog({ type: 'resetState' })
 
           const handleExport = async () => {
             if (!active) return
@@ -1395,15 +1376,13 @@ window.__ModuleLoader__.load({
                 else void copyToClipboard(action.prompt).then(ok => { if (ok) flash(t('actionNotice')) })
               } else if (action.type === 'copyText' && typeof action.text === 'string') {
                 if (await copyToClipboard(action.text)) flash(t('actionNotice'))
-              } else if (action.type === 'patchData' && typeof action.uri === 'string') {
-                await op({ action: 'patchData', ...action })
-                flash(t('dataPatched'))
-              } else if (action.type === 'sendToSession' && typeof action.sessionId === 'string' && typeof action.prompt === 'string') {
-                await op({ action: 'sendToSession', targetSessionId: action.sessionId, prompt: action.prompt, mode: action.mode })
-                flash(t('sessionSent'))
-              } else if (action.type === 'triggerSchedule' && typeof action.taskId === 'string') {
-                await op({ action: 'triggerSchedule', taskId: action.taskId })
-                flash(t('scheduleTriggered'))
+              } else if (
+                (action.type === 'patchData' && typeof action.uri === 'string')
+                || (action.type === 'sendToSession' && typeof action.sessionId === 'string' && typeof action.prompt === 'string')
+                || (action.type === 'triggerSchedule' && typeof action.taskId === 'string')
+              ) {
+                setFullscreen(false)
+                setActionQueue(prev => (prev.length < 8 ? [...prev, action] : prev))
               } else if (action.type === 'openCanvas' && typeof action.path === 'string') {
                 switchTo(action.path)
               }
@@ -1623,9 +1602,18 @@ window.__ModuleLoader__.load({
           }
 
           const renderModals = () => {
-            if (!dialog) return null
-            const close = () => { if (!busy) setDialog(null) }
-            const cancel = btn(t('cancel'), close)
+            const activeDialog = dialog ?? (actionQueue.length > 0 ? { type: 'action', action: actionQueue[0] } : null)
+            if (!activeDialog || !ModalComp) return null
+            const isAction = !dialog && activeDialog.type === 'action'
+            const isForm = activeDialog.type === 'create' || activeDialog.type === 'rename'
+            const dismiss = () => (isAction ? setActionQueue(prev => prev.slice(1)) : setDialog(null))
+            const close = () => { if (!busy) dismiss() }
+            const runClose = (fn, ok) => () => run(async () => { await fn(); dismiss() }, ok)
+            const hint = x => h('code', { className: 'cv-hint' }, x)
+            const hintBody = (...kids) => h('div', { className: 'cv cv-form' }, ...kids)
+            const cancel = isForm
+              ? btn(t('cancel'), close)
+              : textBtn(t('cancel'), close, { disabled: busy, 'data-modal-autofocus': true })
             const nameField = (value, onChange) => field({
               value,
               'aria-label': t('nameLabel'),
@@ -1635,28 +1623,28 @@ window.__ModuleLoader__.load({
             })
             const form = (submit, ...children) => h('form', { className: 'cv cv-form', onSubmit: e => { e.preventDefault(); submit() } }, ...children)
             let title = t('discardTitle')
-            let body = h('div', { className: 'cv cv-form' }, h('p', { className: 'cv-muted' }, t('discardBody')))
+            let description = t('discardBody')
+            let body
             let action = btn(t('discardGo'), () => {
-              const next = dialog.onConfirm
+              const next = activeDialog.onConfirm
               discardEdits()
               setDialog(null)
               next?.()
             }, 'danger')
-            if (dialog.type === 'create') {
-              const tp = TEMPLATES.find(x => x.id === dialog.templateId) ?? TEMPLATES[0]
-              const slug = slugify(dialog.name)
-              const target = `${DIR}/${slug}${EXT[tp.kind]}`
-              const clash = Boolean(slug) && isTaken(canvases, target)
+            if (activeDialog.type === 'create') {
+              const tp = TEMPLATES.find(x => x.id === activeDialog.templateId) ?? TEMPLATES[0]
+              const slug = slugify(activeDialog.name)
+              const clash = Boolean(slug) && isTaken(canvases, `${DIR}/${slug}${EXT[tp.kind]}`)
               const ok = Boolean(slug) && !clash
               const submit = () => {
-                if (ok) run(async () => {
+                if (ok) runClose(async () => {
                   await op({ action: 'create', name: slug, template: tp.id, kind: tp.kind })
                   setView('preview')
                   setManaging(false)
-                  setDialog(null)
-                })
+                })()
               }
               title = t('newTitle')
+              description = undefined
               body = form(submit,
                 h('div', { className: 'cv-chips', role: 'radiogroup', 'aria-label': t('format') }, TEMPLATES.map(x => h('button', {
                   key: x.id,
@@ -1664,45 +1652,76 @@ window.__ModuleLoader__.load({
                   role: 'radio',
                   className: 'cv-chip',
                   'aria-checked': x.id === tp.id,
-                  onClick: () => setDialog({ ...dialog, templateId: x.id, name: dialog.touched ? dialog.name : pickName(x, canvases) }),
+                  onClick: () => setDialog({ ...activeDialog, templateId: x.id, name: activeDialog.touched ? activeDialog.name : pickName(x, canvases) }),
                 }, h('strong', null, t(x.key)), h('span', null, KIND[x.kind])))),
-                nameField(dialog.name, name => setDialog({ ...dialog, name, touched: true })),
-                h('code', { className: 'cv-hint' }, `${DIR}/${slug || '…'}${EXT[tp.kind]}`),
+                nameField(activeDialog.name, name => setDialog({ ...activeDialog, name, touched: true })),
+                hint(`${DIR}/${slug || '…'}${EXT[tp.kind]}`),
                 clash && h('p', { className: 'cv-warn', role: 'alert' }, t('nameTaken')))
               action = btn(t('create'), submit, 'primary', !ok)
-            } else if (dialog.type === 'rename') {
-              const c = dialog.target
+            } else if (activeDialog.type === 'rename') {
+              const c = activeDialog.target
               const ext = extOf(c)
-              const slug = slugify(dialog.name)
+              const slug = slugify(activeDialog.name)
               const rel = relOf(c)
               const next = `${rel.slice(0, rel.length - String(c.name).length)}${slug}${ext}`
               const clash = Boolean(slug) && next.toLowerCase() !== rel && isTaken(canvases, next)
               const ok = Boolean(slug) && !clash && `${slug}${ext}` !== c.name
-              const submit = () => {
-                if (ok) run(async () => {
-                  await op({ action: 'rename', path: c.path, name: slug })
-                  setDialog(null)
-                }, t('renamed'))
-              }
+              const submit = () => { if (ok) runClose(() => op({ action: 'rename', path: c.path, name: slug }), t('renamed'))() }
               title = t('rename')
+              description = undefined
               body = form(submit,
-                nameField(dialog.name, name => setDialog({ ...dialog, name })),
-                h('code', { className: 'cv-hint' }, `${slug || '…'}${ext}`),
+                nameField(activeDialog.name, name => setDialog({ ...activeDialog, name })),
+                hint(`${slug || '…'}${ext}`),
                 clash && h('p', { className: 'cv-warn', role: 'alert' }, t('nameTaken')))
               action = btn(t('rename'), submit, 'primary', !ok)
-            } else if (dialog.type === 'delete') {
-              const list = dialog.targets
+            } else if (activeDialog.type === 'delete') {
+              const list = activeDialog.targets
               title = t('deleteTitle')
-              body = h('div', { className: 'cv cv-form' },
+              description = t('deleteWarning')
+              body = hintBody(
                 h('p', null, list.length === 1 ? t('confirmDelete', { name: list[0].name }) : t('confirmDeleteN', { n: list.length })),
                 h('ul', { className: 'cv-hint' },
                   list.slice(0, 5).map(c => h('li', { key: c.path, className: 'cv-ellipsis' }, c.relativePath)),
-                  list.length > 5 && h('li', null, t('moreN', { n: list.length - 5 }))),
-                h('p', { className: 'cv-muted' }, t('deleteWarning')))
+                  list.length > 5 && h('li', null, t('moreN', { n: list.length - 5 }))))
               action = btn(t('delete'), () => doDelete(list), 'danger')
+            } else if (activeDialog.type === 'resetState') {
+              title = t('resetStateTitle')
+              description = t('resetStateBody')
+              action = btn(t('resetState'), runClose(() => active && op({ action: 'resetState', path: active.path }), t('stateReset')), 'danger')
+            } else if (activeDialog.type === 'restore') {
+              const rev = activeDialog.revision
+              title = t('restoreTitle', { n: rev })
+              description = t(dirty ? 'restoreBodyDirty' : 'restoreBody', { n: rev })
+              if (active?.relativePath) body = hintBody(hint(active.relativePath))
+              action = btn(t('restore'), runClose(async () => {
+                if (!active) return
+                await op({ action: 'restore', path: active.path, revision: rev })
+                setDirty(false)
+                setDiskChanged(false)
+                setView('preview')
+              }, t('restored')), 'danger')
+            } else if (activeDialog.type === 'action') {
+              const act = activeDialog.action
+              if (act.type === 'patchData') {
+                title = t('patchDataTitle')
+                description = t('patchDataBody')
+                body = hintBody(hint(act.uri))
+                action = btn(t('patchDataGo'), runClose(() => op({ ...act, action: 'patchData' }), t('dataPatched')), 'danger')
+              } else if (act.type === 'sendToSession') {
+                const preview = act.prompt.length > 200 ? `${act.prompt.slice(0, 200)}…` : act.prompt
+                title = t('sendSessionTitle')
+                description = t('sendSessionBody')
+                body = hintBody(hint(act.sessionId), h('pre', { className: 'cv-pre' }, preview))
+                action = btn(t('sendSessionGo'), runClose(() => op({ action: 'sendToSession', targetSessionId: act.sessionId, prompt: act.prompt, mode: act.mode }), t('sessionSent')), 'primary')
+              } else {
+                title = t('triggerSchedTitle')
+                description = t('triggerSchedBody')
+                body = hintBody(hint(act.taskId))
+                action = btn(t('triggerSchedGo'), runClose(() => op({ action: 'triggerSchedule', taskId: act.taskId }), t('scheduleTriggered')), 'primary')
+              }
             }
             const footer = h('div', { className: 'cv cv-foot' }, cancel, action)
-            return h(ModalComp, { open: true, title, closeLabel: t('close'), tone: dialog.type === 'delete' || dialog.type === 'discard' ? 'warning' : undefined, onClose: close, footer }, body)
+            return h(ModalComp, { open: true, title, description, closeLabel: t('close'), tone: isForm ? undefined : 'warning', onClose: close, footer }, body)
           }
 
           const renderBody = () => {
@@ -1751,12 +1770,12 @@ window.__ModuleLoader__.load({
               view === 'source' && h('div', { className: 'cv-scroll' },
                 diskChanged && h('div', { className: 'cv-notice cv-inline', role: 'status' },
                   h('span', null, t('diskChanged')),
-                  textBtn(t('reload'), discardEdits, { icon: ic('Refresh', '') })),
+                  textBtn(t('reload'), () => guard(discardEdits), { icon: ic('Refresh', '') })),
                 h('div', { className: 'cv-editor-bar' },
                   h('span', { className: 'cv-editor-path cv-ellipsis' }, active.relativePath),
                   h('div', { className: 'cv-row' },
                     dirty && h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, t('unsaved')),
-                    dirty && textBtn(t('discard'), discardEdits, { variant: 'ghost' }),
+                    dirty && textBtn(t('discard'), () => guard(discardEdits), { variant: 'ghost' }),
                     textBtn(t('copy'), () => handleAction({ type: 'copyText', text: draft }), { icon: ic('Copy', '') }),
                     textBtn(saving ? t('saving') : t('save'), handleSave, { primary: true, icon: ic('Save', ''), disabled: saving || !dirty }))),
                 h('textarea', {
@@ -1888,7 +1907,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.cv-anchor,.cv,.cv-tv{--cv-l1:var(--dsw-alias-label-primary);--cv-l2:var(--dsw-alias-label-secondary);--cv-l3:var(--dsw-alias-label-tertiary);--cv-bg:var(--dsw-alias-bg-base);--cv-cf:var(--dsw-alias-card-fill);--cv-mp:var(--dsw-alias-bg-module-platform);--cv-cb:var(--dsw-alias-markdown-code-block);--cv-rx:var(--dsw-radius-xs);--cv-r:var(--dsw-radius-sm);--cv-m:var(--ds-font-family-code,ui-monospace,monospace);--cv-b3:.5px solid var(--dsw-alias-border-l3);--cv-b2:.5px solid var(--dsw-alias-border-l2);--cv-b1:.5px solid var(--dsw-alias-border-l1);--cv-e:var(--dsw-alias-state-error-primary);--cv-h:var(--dsw-alias-interactive-bg-hover);--cv-ac:var(--dsw-alias-state-business-primary)}.cv-panel,.cv-mgr,.cv-list,.cv-item-text,.cv-form,.cv-chip,.cv-body,.cv-frame-wrap,.cv-scroll,.cv-empty,.cv-diag-list,.cv-rev-list,.cv-tv,.cv-tv-body{display:flex;flex-direction:column}.cv-head,.cv-row,.cv-row-wrap,.cv-sw,.cv-mgr-bar,.cv-item,.cv-item-main,.cv-inline,.cv-banner,.cv-iterate,.cv-editor-bar,.cv-diag-meta,.cv-rev-row,.cv-rev-btn,.cv-dialog-head{display:flex;align-items:center}.cv-anchor{display:inline-flex;min-width:0;max-width:100%;overflow:hidden;border-radius:var(--cv-r);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}.cv-trigger{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:0;border-radius:var(--cv-r);background:0 0;color:var(--cv-l3);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}.cv-trigger[data-compact]{padding:1px 4px}.cv-trigger:not(:last-child){border-radius:var(--cv-r) 0 0 var(--cv-r)}.cv-trigger svg{flex:none;width:14px;height:14px}.cv-open-panel{min-width:26px;justify-content:center;border-inline-start:1px solid var(--dsw-alias-border-l2);border-radius:0 var(--cv-r) var(--cv-r) 0;padding:1px 5px}.cv-mode{font-size:.92em;color:var(--cv-l2)}.cv-trigger[aria-pressed=true]{background:var(--dsw-alias-button-ghost-active-fill);color:var(--cv-l1)}.cv-count{color:var(--cv-l3);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}.cv-tab-icon{flex:none;color:var(--cv-l3)}.cv{box-sizing:border-box;min-width:0;color:var(--cv-l1);font-size:13px;line-height:20px}:where(.cv) *,:where(.cv) *::before,:where(.cv) *::after{box-sizing:border-box}:where(.cv) :is(button,select,input,textarea){font:inherit;color:inherit;margin:0}:where(.cv) button{cursor:pointer;background:0 0;border:0;padding:0;text-align:left}.cv-trigger:focus-visible,.cv :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--cv-ac));outline-offset:-2px}.cv-ellipsis{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.cv-pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:500;flex:none}.cv-pill[data-tone=ok]{color:var(--dsw-alias-state-success-primary);background:var(--dsw-alias-state-success-tertiary)}.cv-pill[data-tone=err]{color:var(--cv-e);background:var(--dsw-alias-interactive-bg-hover-danger)}.cv-pill[data-tone=neutral]{color:var(--cv-l2);background:var(--cv-mp)}.cv-panel{height:100%;min-height:0;background:var(--cv-bg)}.cv-head{flex:none;gap:6px;height:40px;padding:0 8px;border-bottom:var(--cv-b1)}.cv-row{gap:8px;min-width:0}.cv-row-wrap{flex-wrap:wrap;gap:6px;min-width:0}.cv-sw{flex:1 1 0;min-width:0;gap:6px;height:28px;padding:0 8px;border-radius:var(--cv-r);font-weight:500}.cv-sw:disabled{cursor:default}.cv-chev{flex:none;display:inline-flex;color:var(--cv-l3)}.cv-sw[aria-expanded=true] .cv-chev{transform:rotate(180deg)}.cv-err-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--cv-e)}.cv-tools,.cv-ai-toggle{flex:none;display:inline-flex;align-items:center;gap:4px}.cv-ai-toggle{gap:6px}.cv-ai-label{font-size:11.5px;font-weight:500;color:var(--cv-l2);white-space:nowrap}.cv-icon.cv-icon{flex:none;width:28px;height:28px;padding:0;color:var(--cv-l2)}.cv-icon.cv-icon[data-danger]{color:var(--cv-e)}.cv-mgr,.cv-body,.cv-frame-wrap{flex:1 1 0;min-height:0}.cv-mgr-bar{flex:none;flex-wrap:wrap;gap:6px;padding:8px 10px}.cv-grow{flex:1 1 auto;color:var(--cv-l2);font-size:12px}.cv-search{flex:none;margin:0 10px 6px}.cv-search-field{width:100%}.cv-list{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;list-style:none;margin:0;padding:0 10px calc(16px + env(safe-area-inset-bottom));gap:4px}.cv-item{border:.5px solid transparent;border-radius:var(--cv-r)}.cv-item[data-active]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-nav-item-active)}.cv-batch-check{flex:none;padding-left:8px}.cv-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.cv-item-main{flex:1 1 0;min-width:0;gap:8px;padding:6px 8px}.cv-item-text{flex:1 1 0;min-width:0;font-weight:500}.cv-meta{display:flex;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:11px;font-weight:400;color:var(--cv-l3)}.cv-err{color:var(--cv-e)}.cv-acts{flex:none;display:inline-flex;gap:2px;padding-right:4px;opacity:0}.cv-acts:focus-within,.cv-tv:focus-within>.cv-toolcard-actions{opacity:1}.cv-form{gap:8px}.cv-form :is(p,ul){margin:0;padding:0;list-style:none}.cv-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.cv-chip{padding:8px 10px;border:var(--cv-b3);border-radius:var(--cv-r);font-size:12px}.cv-chip span,.cv-hint{color:var(--cv-l3);font-size:11.5px}.cv-chip[aria-checked=true]{border-color:var(--cv-ac)}.cv-hint{font-family:var(--cv-m);word-break:break-all}.cv-muted{margin:0;color:var(--cv-l2)}.cv-warn{color:var(--cv-e);font-size:12px}.cv-inline{justify-content:space-between;gap:8px}.cv-scroll>.cv-notice{margin:0}.cv-foot{display:flex;justify-content:flex-end;gap:8px}.cv-btn-danger.cv-btn-danger{color:var(--cv-e)}.cv-danger-fill.cv-danger-fill{--dsw-alias-button-primary-fill:var(--cv-e);--dsw-alias-button-primary-hover:var(--cv-e);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}.cv-tabs-bar{flex:none;margin:8px 14px 0}.cv-banner{flex:none;justify-content:space-between;gap:8px;margin:8px 14px 0;padding:7px 10px;border-radius:var(--cv-r);font-size:12px;background:var(--dsw-alias-interactive-bg-hover-danger);border:.5px solid color-mix(in srgb,var(--cv-e) 28%,transparent);color:var(--cv-e)}.cv-notice{flex:none;margin:8px 14px 0;padding:6px 10px;border-radius:var(--cv-r);font-size:12px;background:var(--cv-mp);color:var(--cv-l2)}.cv-body{overflow:hidden}.cv-frame-wrap{position:relative}.cv-frame{flex:1 1 0;width:100%;height:100%;border:0;background:var(--cv-bg)}.cv-scroll{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:12px 14px calc(24px + env(safe-area-inset-bottom));gap:12px}.cv-iterate{flex:none;gap:6px;padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:var(--cv-b1);background:var(--cv-cf)}.cv-iterate-input{flex:1 1 0;min-width:0}.cv-editor-bar{justify-content:space-between;gap:8px;flex-wrap:wrap}.cv-editor-path{font-size:11.5px;color:var(--cv-l3);font-family:var(--cv-m)}.cv-textarea{width:100%;flex:1 1 320px;min-height:280px;padding:10px 12px;border-radius:var(--cv-r);border:var(--cv-b2);background:var(--cv-cb);color:var(--cv-l1);font-family:var(--cv-m);font-size:12px;line-height:18px;resize:none;tab-size:2}.cv-empty{flex:1 1 0;align-items:center;justify-content:center;gap:10px;padding:48px 24px;text-align:center;color:var(--cv-l3)}.cv-empty h2{margin:0;font-size:15px;font-weight:500;color:var(--cv-l1)}.cv-empty p{margin:0;max-width:360px;font-size:13px;line-height:20px}.cv-diag-list,.cv-rev-list{list-style:none;margin:0;padding:0;gap:6px}.cv-diag{padding:8px 10px;border-radius:var(--cv-r);border:var(--cv-b2);background:var(--cv-cf);font-size:12px}.cv-diag-meta{gap:8px;font-family:var(--cv-m);font-size:11px;color:var(--cv-e);margin-bottom:3px}.cv-pre{margin:0;padding:10px 12px;border-radius:var(--cv-r);border:var(--cv-b1);background:var(--cv-cb);font-family:var(--cv-m);font-size:11.5px;line-height:17px;overflow-x:auto;white-space:pre-wrap;word-break:break-word}.cv-rev-row{gap:6px;padding:4px 8px 4px 4px;border-radius:var(--cv-r);border:var(--cv-b2);background:var(--cv-cf)}.cv-rev-row[data-active=true]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-nav-item-active)}.cv-rev-btn{justify-content:space-between;gap:8px;flex:1 1 auto;min-width:0;padding:3px 6px;border-radius:var(--cv-rx);font-size:12px}.cv-diff{border:var(--cv-b1);border-radius:var(--cv-r);overflow:auto;overscroll-behavior:contain;font-family:var(--cv-m);font-size:11.5px;line-height:18px;max-height:360px}.cv-diff-line{display:flex;white-space:pre;min-width:max-content}.cv-diff-line[data-type=added]{background:var(--dsw-alias-code-diff-added);color:var(--dsw-alias-state-success-primary)}.cv-diff-line[data-type=removed]{background:var(--dsw-alias-code-diff-deleted);color:var(--cv-e)}.cv-diff-num{width:38px;padding:0 5px;text-align:right;color:var(--cv-l3);user-select:none;flex:none}.cv-diff-mark{width:16px;text-align:center;user-select:none;flex:none}.cv-dialog{box-sizing:border-box;width:96vw;height:92dvh;max-width:100vw;max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));padding:0;margin:auto;border:0;border-radius:var(--dsw-radius-lg);color:var(--cv-l1);background:var(--cv-bg);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);overflow:hidden}.cv-dialog[open]{display:flex;flex-direction:column}.cv-dialog::backdrop{background:var(--dsw-alias-bg-mask-1)}.cv-dialog-head{flex:none;flex-wrap:wrap;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:var(--cv-b1);background:var(--cv-cf)}.cv-tv{position:relative;min-width:0}.cv-tv-row,.cv-tv-body{min-width:0}.cv-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}.cv-tv-summary,.cv-tv-suffix{font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));white-space:nowrap}.cv-tv-summary{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.cv-tv-summary.is-err{color:var(--cv-e)}.cv-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label)}.cv-tv-suffix{flex:none;margin-left:4px}.cv-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:var(--cv-b1);border-radius:var(--dsw-radius-lg);background:var(--cv-cb);font:var(--dsw-font-markdown-code-block-small)}.cv-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}.cv-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--cv-r)}.cv-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}.cv-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}.cv-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--cv-l2)}.cv-tv-io-text[data-error]{color:var(--cv-e)}.cv-toolcard-actions{position:absolute;top:0;right:0;display:inline-flex;align-items:center;gap:4px;height:calc(24px + var(--dsh-content-font-delta,0px));padding-left:20px;background:linear-gradient(to right,transparent,var(--cv-bg) 18px);opacity:0;transition:opacity 100ms ease}.cv-tv-open{display:inline-flex;align-items:center;height:20px;padding:0 8px;border:var(--cv-b3);border-radius:999px;corner-shape:round;background:var(--cv-bg);color:var(--cv-l2);font:inherit;font-size:11px;line-height:16px;cursor:pointer}.cv-tv-open:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--cv-ac));outline-offset:1px}@media (hover:hover){.cv-trigger:hover{background:var(--cv-h);color:var(--cv-l2)}:is(.cv-sw,.cv-chip,.cv-item):hover:not(:disabled),.cv-rev-btn:hover{background:var(--cv-h)}.cv-item:hover .cv-acts,.cv-tv:hover>.cv-toolcard-actions{opacity:1}.cv-tv-open:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--cv-l1)}}@media (hover:none){.cv-acts{opacity:1}.cv-toolcard-actions{position:static;align-self:flex-start;height:auto;margin:2px 0 2px 4px;padding-left:0;background:none;opacity:1}}@container (max-width:460px){.cv-trigger-label,.cv-mode{display:none}}@media (max-width:600px){.cv-anchor{flex:none}.cv-trigger{min-height:26px;gap:4px;padding:1px 5px}.cv-trigger[data-compact]{padding:1px 4px}.cv-open-panel{padding:1px 5px}.cv-trigger-label,.cv-mode{display:none}.cv-dialog{width:100vw;height:100dvh;max-height:100dvh;border-radius:0}.cv-dialog-head{padding-top:calc(10px + env(safe-area-inset-top))}.cv-dialog .cv-body{padding-bottom:env(safe-area-inset-bottom)}}@media (pointer:coarse){.cv-textarea,.cv .cv-iterate-input,.cv input,.cv select{font-size:16px}.cv-icon.cv-icon{width:36px;height:36px}.cv-sw,.cv-rev-btn{min-height:36px}.cv-item-main{min-height:40px}.cv-trigger{min-height:30px}.cv-tv-open{min-height:28px;padding:0 10px}}@media (prefers-reduced-motion:reduce){.cv-toolcard-actions,.cv-trigger,.cv-chev{transition:none}}` },
+      'client.css': { text: () => `.cv-anchor,.cv,.cv-tv{--cv-l1:var(--dsw-alias-label-primary);--cv-l2:var(--dsw-alias-label-secondary);--cv-l3:var(--dsw-alias-label-tertiary);--cv-bg:var(--dsw-alias-bg-base);--cv-cf:var(--dsw-alias-card-fill);--cv-mp:var(--dsw-alias-bg-module-platform);--cv-cb:var(--dsw-alias-markdown-code-block);--cv-rx:var(--dsw-radius-xs);--cv-r:var(--dsw-radius-sm);--cv-m:var(--ds-font-family-code,ui-monospace,monospace);--cv-b3:.5px solid var(--dsw-alias-border-l3);--cv-b2:.5px solid var(--dsw-alias-border-l2);--cv-b1:.5px solid var(--dsw-alias-border-l1);--cv-e:var(--dsw-alias-state-error-primary);--cv-h:var(--dsw-alias-interactive-bg-hover);--cv-ac:var(--dsw-alias-state-business-primary)}.cv-panel,.cv-mgr,.cv-list,.cv-item-text,.cv-form,.cv-chip,.cv-body,.cv-frame-wrap,.cv-scroll,.cv-empty,.cv-diag-list,.cv-rev-list,.cv-tv,.cv-tv-body,.cv-dialog[open]{display:flex;flex-direction:column}.cv-head,.cv-row,.cv-row-wrap,.cv-sw,.cv-mgr-bar,.cv-item,.cv-item-main,.cv-inline,.cv-banner,.cv-iterate,.cv-editor-bar,.cv-diag-meta,.cv-rev-row,.cv-rev-btn,.cv-dialog-head{display:flex;align-items:center}.cv-trigger,.cv-pill,.cv-tools,.cv-ai-toggle,.cv-toolcard-actions,.cv-tv-open{display:inline-flex;align-items:center}.cv-trigger svg,.cv-tab-icon,.cv-pill,.cv-head,.cv-chev,.cv-err-dot,.cv-tools,.cv-ai-toggle,.cv-icon.cv-icon,.cv-mgr-bar,.cv-search,.cv-batch-check,.cv-acts,.cv-tabs-bar,.cv-banner,.cv-notice,.cv-iterate,.cv-diff-num,.cv-diff-mark,.cv-dialog-head,.cv-tv-sep,.cv-tv-suffix{flex:none}.cv-mgr,.cv-body,.cv-frame-wrap,.cv-list,.cv-scroll,.cv-item-main,.cv-item-text,.cv-sw,.cv-frame,.cv-iterate-input,.cv-empty{flex:1 1 0}.cv-mgr,.cv-body,.cv-frame-wrap,.cv-list,.cv-scroll,.cv-panel{min-height:0}.cv-anchor,.cv,.cv-ellipsis,.cv-row,.cv-row-wrap,.cv-sw,.cv-item-main,.cv-item-text,.cv-meta,.cv-iterate-input,.cv-rev-btn,.cv-tv,.cv-tv-row,.cv-tv-body,.cv-tv-summary,.cv-tv-io-text{min-width:0}.cv-list,.cv-scroll,.cv-diff,.cv-tv-io-sec{overscroll-behavior:contain}.cv-anchor,.cv-trigger,.cv-sw,.cv-item,.cv-chip,.cv-banner,.cv-notice,.cv-textarea,.cv-diag,.cv-pre,.cv-rev-row,.cv-diff{border-radius:var(--cv-r)}.cv-pill,.cv-tv-open{border-radius:999px}.cv-dialog,.cv-tv-io{border-radius:var(--dsw-radius-lg)}.cv-hint,.cv-editor-path,.cv-textarea,.cv-diag-meta,.cv-pre,.cv-diff{font-family:var(--cv-m)}.cv-pre,.cv-diff,.cv-tv-io{border:var(--cv-b1)}.cv-textarea,.cv-diag,.cv-rev-row{border:var(--cv-b2)}.cv-panel,.cv-frame,.cv-dialog,.cv-tv-open{background:var(--cv-bg)}.cv-iterate,.cv-diag,.cv-rev-row,.cv-dialog-head{background:var(--cv-cf)}.cv-textarea,.cv-pre,.cv-tv-io{background:var(--cv-cb)}.cv-pre,.cv-tv-io-text{white-space:pre-wrap;word-break:break-word}.cv-grow,.cv-chip,.cv-warn,.cv-banner,.cv-notice,.cv-textarea,.cv-diag,.cv-rev-btn{font-size:12px}.cv-count,.cv-pill,.cv-meta,.cv-diag-meta,.cv-tv-open{font-size:11px}.cv-ai-label,.cv-chip span,.cv-hint,.cv-editor-path,.cv-pre,.cv-diff{font-size:11.5px}.cv-tabs-bar,.cv-banner,.cv-notice{margin:8px 14px 0}.cv-trigger,.cv,.cv-dialog{box-sizing:border-box}.cv-anchor,.cv-trigger,.cv-ellipsis,.cv-meta,.cv-body,.cv-dialog,.cv-tv-summary{overflow:hidden}.cv-inline,.cv-banner,.cv-editor-bar,.cv-rev-btn,.cv-dialog-head{justify-content:space-between}.cv-list,.cv-form :is(p,ul),.cv-diag-list,.cv-rev-list{list-style:none;margin:0;padding:0}.cv-pill,.cv-sw,.cv-ai-label,.cv-item-text,.cv-empty h2{font-weight:500}.cv-trigger[aria-pressed=true],.cv,.cv-textarea,.cv-empty h2,.cv-dialog{color:var(--cv-l1)}.cv-mode,.cv-pill[data-tone=neutral],.cv-ai-label,.cv-icon.cv-icon,.cv-grow,.cv-muted,.cv-notice,.cv-tv-io-text,.cv-tv-open{color:var(--cv-l2)}.cv-trigger,.cv-count,.cv-tab-icon,.cv-chev,.cv-meta,.cv-chip span,.cv-hint,.cv-editor-path,.cv-empty,.cv-diff-num{color:var(--cv-l3)}.cv-icon.cv-icon[data-danger],.cv-err,.cv-warn,.cv-btn-danger.cv-btn-danger,.cv-banner,.cv-diag-meta,.cv-diff-line[data-type=removed],.cv-tv-summary.is-err,.cv-tv-io-text[data-error]{color:var(--cv-e)}.cv-trigger,:where(.cv) button,.cv-tv-open{cursor:pointer}.cv-anchor{display:inline-flex;max-width:100%;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}.cv-trigger{gap:6px;max-width:100%;margin:0;padding:1px 8px;border:0;background:0 0;font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}.cv-trigger[data-compact]{padding:1px 4px}.cv-trigger:not(:last-child){border-radius:var(--cv-r) 0 0 var(--cv-r)}.cv-trigger svg{width:14px;height:14px}.cv-open-panel{min-width:26px;justify-content:center;border-inline-start:1px solid var(--dsw-alias-border-l2);border-radius:0 var(--cv-r) var(--cv-r) 0;padding:1px 5px}.cv-mode{font-size:.92em}.cv-trigger[aria-pressed=true]{background:var(--dsw-alias-button-ghost-active-fill)}.cv-count{font-weight:400;font-variant-numeric:tabular-nums}.cv{font-size:13px;line-height:20px}:where(.cv) *,:where(.cv) *::before,:where(.cv) *::after{box-sizing:border-box}:where(.cv) :is(button,select,input,textarea){font:inherit;color:inherit;margin:0}:where(.cv) button{background:0 0;border:0;padding:0;text-align:left}.cv-trigger:focus-visible,.cv :focus-visible,.cv-tv-open:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--cv-ac));outline-offset:-2px}.cv-tv-open:focus-visible{outline-offset:1px}.cv-ellipsis{white-space:nowrap;text-overflow:ellipsis}.cv-pill{gap:4px;height:20px;padding:0 7px}.cv-pill[data-tone=neutral],.cv-notice{background:var(--cv-mp)}.cv-panel{height:100%}.cv-head{gap:6px;height:40px;padding:0 8px;border-bottom:var(--cv-b1)}.cv-row,.cv-inline,.cv-banner,.cv-editor-bar,.cv-rev-btn,.cv-diag-meta,.cv-form,.cv-foot,.cv-item-main{gap:8px}.cv-row-wrap,.cv-mgr-bar,.cv-chips,.cv-diag-list,.cv-rev-list,.cv-rev-row,.cv-iterate,.cv-sw,.cv-ai-toggle,.cv-meta{gap:6px}.cv-row-wrap,.cv-mgr-bar,.cv-editor-bar,.cv-dialog-head{flex-wrap:wrap}.cv-sw{height:28px;padding:0 8px}.cv-sw:disabled{cursor:default}.cv-chev{display:inline-flex}.cv-sw[aria-expanded=true] .cv-chev{transform:rotate(180deg)}.cv-err-dot{width:7px;height:7px;border-radius:50%;background:var(--cv-e)}.cv-tools,.cv-list,.cv-toolcard-actions{gap:4px}.cv-ai-label{white-space:nowrap}.cv-icon.cv-icon{width:28px;height:28px;padding:0}.cv-mgr-bar{padding:8px 10px}.cv-grow{flex:1 1 auto}.cv-search{margin:0 10px 6px}.cv-search-field{width:100%}.cv-list{overflow-y:auto;padding:0 10px calc(16px + env(safe-area-inset-bottom))}.cv-item{border:.5px solid transparent}.cv-item[data-active],.cv-rev-row[data-active=true]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-nav-item-active)}.cv-batch-check{padding-left:8px}.cv-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.cv-item-main{padding:6px 8px}.cv-meta{display:flex;white-space:nowrap;font-weight:400}.cv-acts{display:inline-flex;gap:2px;padding-right:4px;opacity:0}.cv-acts:focus-within,.cv-tv:focus-within>.cv-toolcard-actions{opacity:1}.cv-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.cv-chip{padding:8px 10px;border:var(--cv-b3)}.cv-chip[aria-checked=true]{border-color:var(--cv-ac)}.cv-hint{word-break:break-all}.cv-muted{margin:0}.cv-scroll>.cv-notice{margin:0}.cv-foot{display:flex;justify-content:flex-end}.cv-danger-fill.cv-danger-fill{--dsw-alias-button-primary-fill:var(--cv-e);--dsw-alias-button-primary-hover:var(--cv-e);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}.cv-banner{padding:7px 10px;background:var(--dsw-alias-interactive-bg-hover-danger);border:.5px solid color-mix(in srgb,var(--cv-e) 28%,transparent)}.cv-notice{padding:6px 10px}.cv-frame-wrap,.cv-tv{position:relative}.cv-frame{width:100%;height:100%;border:0}.cv-scroll{overflow-y:auto;padding:12px 14px calc(24px + env(safe-area-inset-bottom));gap:12px}.cv-iterate{padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:var(--cv-b1)}.cv-textarea{width:100%;flex:1 1 320px;min-height:280px;padding:10px 12px;line-height:18px;resize:none;tab-size:2}.cv-empty{align-items:center;justify-content:center;gap:10px;padding:48px 24px;text-align:center}.cv-empty h2{margin:0;font-size:15px}.cv-empty p{margin:0;max-width:360px;font-size:13px;line-height:20px}.cv-diag{padding:8px 10px}.cv-diag-meta{margin-bottom:3px}.cv-pre{margin:0;padding:10px 12px;line-height:17px;overflow-x:auto}.cv-rev-row{padding:4px 8px 4px 4px}.cv-rev-btn{flex:1 1 auto;padding:3px 6px;border-radius:var(--cv-rx)}.cv-diff{overflow:auto;line-height:18px;max-height:360px}.cv-diff-line{display:flex;white-space:pre;min-width:max-content}.cv-diff-line[data-type=added]{background:var(--dsw-alias-code-diff-added);color:var(--dsw-alias-state-success-primary)}.cv-diff-line[data-type=removed]{background:var(--dsw-alias-code-diff-deleted)}.cv-diff-num,.cv-diff-mark{user-select:none}.cv-diff-num{width:38px;padding:0 5px;text-align:right}.cv-diff-mark{width:16px;text-align:center}.cv-dialog{width:96vw;height:92dvh;max-width:100vw;max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));padding:0;margin:auto;border:0;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent)}.cv-dialog::backdrop{background:var(--dsw-alias-bg-mask-1)}.cv-dialog-head{gap:10px;padding:10px 14px;border-bottom:var(--cv-b1)}.cv-tv{--cv-c:var(--dsw-alias-label-caption);--cv-th:calc(24px + var(--dsh-content-font-delta,0px))}.cv-tv-sep{width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--cv-c)}.cv-tv-summary,.cv-tv-suffix{font-size:var(--dsh-content-font-size-secondary,13px);line-height:var(--cv-th);white-space:nowrap}.cv-tv-summary{flex:0 1 auto;text-overflow:ellipsis}.cv-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label)}.cv-tv-suffix{margin-left:4px}.cv-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;font:var(--dsw-font-markdown-code-block-small)}.cv-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}.cv-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--cv-r)}.cv-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}.cv-tv-io-label{position:sticky;top:0;align-self:start;color:var(--cv-c)}.cv-toolcard-actions{position:absolute;top:0;right:0;height:var(--cv-th);padding-left:20px;background:linear-gradient(to right,transparent,var(--cv-bg) 18px);opacity:0;transition:opacity 100ms ease}.cv-tv-open{height:20px;padding:0 8px;border:var(--cv-b3);corner-shape:round;font:inherit;line-height:16px}@media (hover:hover){.cv-trigger:hover{background:var(--cv-h);color:var(--cv-l2)}:is(.cv-sw,.cv-chip,.cv-item):hover:not(:disabled),.cv-rev-btn:hover{background:var(--cv-h)}.cv-item:hover .cv-acts,.cv-tv:hover>.cv-toolcard-actions{opacity:1}.cv-tv-open:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--cv-l1)}}@media (hover:none){.cv-acts{opacity:1}.cv-toolcard-actions{position:static;align-self:flex-start;height:auto;margin:2px 0 2px 4px;padding-left:0;background:none;opacity:1}}@container (max-width:460px){.cv-trigger-label,.cv-mode{display:none}}@media (max-width:600px){.cv-anchor{flex:none}.cv-trigger{min-height:26px;gap:4px;padding:1px 5px}.cv-trigger[data-compact]{padding:1px 4px}.cv-open-panel{padding:1px 5px}.cv-trigger-label,.cv-mode{display:none}.cv-dialog{width:100vw;height:100dvh;max-height:100dvh;border-radius:0}.cv-dialog-head{padding-top:calc(10px + env(safe-area-inset-top))}.cv-dialog .cv-body{padding-bottom:env(safe-area-inset-bottom)}}@media (pointer:coarse){.cv-textarea,.cv .cv-iterate-input,.cv input,.cv select{font-size:16px}.cv-icon.cv-icon{width:36px;height:36px}.cv-sw,.cv-rev-btn{min-height:36px}.cv-item-main{min-height:40px}.cv-trigger{min-height:30px}.cv-tv-open{min-height:28px;padding:0 10px}}@media (prefers-reduced-motion:reduce){.cv-toolcard-actions,.cv-trigger,.cv-chev{transition:none}}` },
     },
   }),
 })

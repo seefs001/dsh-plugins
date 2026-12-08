@@ -60,6 +60,9 @@ window.__ModuleLoader__.load({
       creatingSilentStatus: 'Generating silently in the background…',
       generateBtn: 'Generate Memorial',
       updateBtn: 'Update',
+      updateConfirmTitle: 'Update Memorial?',
+      updateConfirmDesc: 'Runs a background model call to generate a new revision for “{title}” and resets its review and pin state.',
+      updateConfirmBtn: 'Update Memorial',
       newMemorialBtn: 'New Memorial',
       writeDocument: 'Write a document',
       editDocument: 'Edit text',
@@ -262,6 +265,8 @@ window.__ModuleLoader__.load({
       diffCardDesc: 'View file-level diffs in DSH native Changes Review.',
       diffFilesCount: '{n} files',
       removeAttachment: 'Remove attachment',
+      removeAttConfirmTitle: 'Remove attachment?',
+      removeAttConfirmDesc: 'Remove “{name}” from this Memorial? The original file on disk will not be deleted.',
       genModalTitle: 'Generate with Custom Model or Prompt',
       genModalCreateTitle: 'New Memorial',
       genModalUpdateTitle: 'Update Memorial (Custom Model or Prompt)',
@@ -327,6 +332,8 @@ window.__ModuleLoader__.load({
       markUnread: 'Mark Unread',
       filterThisSession: 'Only this session',
       bulkReviewSession: 'Mark all in session reviewed',
+      bulkReviewSessionDesc: 'Mark {n} unread or pending-decision memorial(s) in this session as reviewed?',
+      bulkReviewGroupDesc: 'Mark {n} unread or pending-decision standalone memorial(s) as reviewed?',
       bulkReviewedToast: 'Marked {n} memorial(s) reviewed',
       menuBack: 'Back',
       dropToStatusHint: 'Drop onto status tab',
@@ -392,6 +399,9 @@ window.__ModuleLoader__.load({
       creatingSilentStatus: '正在后台静默生成奏折，不影响原对话…',
       generateBtn: '生成奏折',
       updateBtn: '更新奏折',
+      updateConfirmTitle: '更新这份奏折？',
+      updateConfirmDesc: '将在后台调用模型为「{title}」生成新版本，并重置其阅览状态与置顶状态。',
+      updateConfirmBtn: '开始更新',
       newMemorialBtn: '新建奏折',
       writeDocument: '手写新文档',
       editDocument: '编辑正文',
@@ -594,6 +604,8 @@ window.__ModuleLoader__.load({
       diffCardDesc: '在 DSH 原生变更审阅页中查看完整文件 Diff。',
       diffFilesCount: '{n} 个文件',
       removeAttachment: '移除附件',
+      removeAttConfirmTitle: '移除此附件？',
+      removeAttConfirmDesc: '将「{name}」从此奏折中移除？磁盘上的原文件不会被删除。',
       genModalTitle: '指定模型或自定义提示词生成',
       genModalCreateTitle: '新建奏折',
       genModalUpdateTitle: '更新当前奏折（指定模型或提示词）',
@@ -659,6 +671,8 @@ window.__ModuleLoader__.load({
       markUnread: '标为未阅',
       filterThisSession: '仅看此会话奏折',
       bulkReviewSession: '本会话全部标为阅毕',
+      bulkReviewSessionDesc: '将本会话中 {n} 份未阅或待决策的奏折全部标为已阅？',
+      bulkReviewGroupDesc: '将 {n} 份未阅或待决策的独立奏折全部标为已阅？',
       bulkReviewedToast: '已将 {n} 份奏折标为阅毕',
       menuBack: '返回',
       dropToStatusHint: '拖到状态栏改状态',
@@ -3056,6 +3070,23 @@ window.__ModuleLoader__.load({
           : renderAdvancedFields())
       }
 
+      function renderUpdateConfirmModal({ target, t, onClose, onConfirm }) {
+        if (!target) return null
+        return h(Modal, {
+          open: true,
+          tone: 'warning',
+          title: t('updateConfirmTitle'),
+          description: tf(t, 'updateConfirmDesc', { title: target.title }),
+          closeLabel: t('cancel'),
+          className: 'mmp-modal mmp-modal-sm',
+          contentClassName: 'mmp-modal-body',
+          onClose,
+          footer: h(React.Fragment, null,
+            h(Button, { size: 'sm', variant: 'outline', 'data-modal-autofocus': true, onClick: onClose }, t('cancel')),
+            h(Button, { size: 'sm', variant: 'primary', icon: h(IconSparkleRegular, { size: 13 }), onClick: onConfirm }, t('updateConfirmBtn'))),
+        })
+      }
+
       function MemorialReader({ memorial, openDocumentEditor, sessionMemorials = [], onSelectSessionMemorial = null, onAfterMarkReviewed = null, rt, onBack, showInboxLink, onExpandSidebar, focusTarget, generatingInfo, newGeneratingInfo = null, t }) {
         const [viewedVersionById, setViewedVersionById] = React.useState({})
         const [versionMenuOpen, setVersionMenuOpen] = React.useState(false)
@@ -3070,6 +3101,9 @@ window.__ModuleLoader__.load({
         const [sessionJumpMenuOpen, setSessionJumpMenuOpen] = React.useState(false)
         const [attachModal, setAttachModal] = React.useState(false)
         const [customGenModal, setCustomGenModal] = React.useState(null)
+        const [updateConfirmTarget, setUpdateConfirmTarget] = React.useState(null)
+        const [removeAttTarget, setRemoveAttTarget] = React.useState(null)
+        const [removingAtt, setRemovingAtt] = React.useState(false)
         const [deleteTarget, setDeleteTarget] = React.useState(null)
         const [renameTarget, setRenameTarget] = React.useState(null)
         const [editingTitle, setEditingTitle] = React.useState(false)
@@ -3307,6 +3341,8 @@ window.__ModuleLoader__.load({
           setTabDragId(null)
           setTabDropTarget(null)
           setConfirmClear(false)
+          setUpdateConfirmTarget(null)
+          setRemoveAttTarget(null)
           setDragOver(false)
           dragDepthRef.current = 0
           setTool('read')
@@ -4227,7 +4263,7 @@ window.__ModuleLoader__.load({
             store.cancelGenerate(`new:${memorial.sessionId}`)
           } else if (id === 'update') {
             if (isGenerating) store.cancelGenerate(memorial.id)
-            else runGenerateBg({ sessionId: memorial.sessionId, memorialId: memorial.id })
+            else setUpdateConfirmTarget(memorial)
           } else if (id === 'update-custom') {
             setCustomGenModal('update')
           } else if (id === 'chat') {
@@ -4360,8 +4396,12 @@ window.__ModuleLoader__.load({
             items.push({ id: 'rename', label: t('renameItem'), icon: h(IconEditOutlineRegular, { size: 13 }) })
             handlers.set('rename', () => setRenameTarget(target))
             if (target.sessionId) {
-              items.push({ id: 'update', label: t('updateBtn'), icon: h(IconSparkleRegular, { size: 13 }) })
-              handlers.set('update', () => runGenerateBg({ sessionId: target.sessionId, memorialId: target.id }))
+              const targetGen = Boolean(store.getSnapshot()?.generating?.[target.id]?.startedAt > 0)
+              items.push({ id: 'update', label: targetGen ? t('cancelGen') : t('updateBtn'), icon: h(IconSparkleRegular, { size: 13 }) })
+              handlers.set('update', () => {
+                if (targetGen) store.cancelGenerate(target.id)
+                else setUpdateConfirmTarget(target)
+              })
             }
             items.push({ id: 'copy', label: t('copyMd'), icon: h(IconTool, { kind: 'copy', size: 13 }) })
             handlers.set('copy', () => {
@@ -4388,13 +4428,10 @@ window.__ModuleLoader__.load({
             }
             if (items.length > 0) items.push({ type: 'separator', id: 'sep-asset-del' })
             items.push({ id: 'remove', label: t('removeAttachment'), icon: h(IconTrashOutlineRegular, { size: 13 }), danger: true })
-            handlers.set('remove', () => {
-              void store.operate({ action: 'remove_attachment', memorialId: memorial.id, attachmentId: att.id })
-                .catch(err => showToast(err?.message || String(err)))
-            })
+            handlers.set('remove', () => setRemoveAttTarget(att))
           }
           return items.length > 0 ? { items, handlers } : null
-        }, [readerCtx, sessionMemorials, memorial, runGenerateBg, t])
+        }, [readerCtx, sessionMemorials, memorial, t])
 
         const tools = [
           { id: 'read', label: t('toolRead') },
@@ -5045,8 +5082,7 @@ window.__ModuleLoader__.load({
                             type: 'button',
                             className: 'mmp-asset-btn',
                             'aria-label': t('assetRemove'),
-                            onClick: () => void store.operate({ action: 'remove_attachment', memorialId: memorial.id, attachmentId: att.id })
-                              .catch(err => showToast(err?.message || String(err))),
+                            onClick: () => setRemoveAttTarget(att),
                           }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))))
                   }))) : null,
 
@@ -5414,6 +5450,49 @@ window.__ModuleLoader__.load({
             t,
           }) : null,
 
+          renderUpdateConfirmModal({
+            target: updateConfirmTarget,
+            t,
+            onClose: () => setUpdateConfirmTarget(null),
+            onConfirm: () => {
+              const target = updateConfirmTarget
+              setUpdateConfirmTarget(null)
+              if (target?.sessionId) runGenerateBg({ sessionId: target.sessionId, memorialId: target.id })
+            },
+          }),
+
+          removeAttTarget ? h(Modal, {
+            open: true,
+            tone: 'warning',
+            title: t('removeAttConfirmTitle'),
+            description: tf(t, 'removeAttConfirmDesc', { name: removeAttTarget.label || removeAttTarget.path || removeAttTarget.id }),
+            closeLabel: t('cancel'),
+            className: 'mmp-modal mmp-modal-sm',
+            contentClassName: 'mmp-modal-body',
+            onClose: () => { if (!removingAtt) setRemoveAttTarget(null) },
+            footer: h(React.Fragment, null,
+              h(Button, { size: 'sm', variant: 'outline', disabled: removingAtt, 'data-modal-autofocus': true, onClick: () => setRemoveAttTarget(null) }, t('cancel')),
+              h(Button, {
+                size: 'sm',
+                variant: 'primary',
+                className: 'mmp-danger-fill',
+                disabled: removingAtt,
+                onClick: async () => {
+                  const att = removeAttTarget
+                  if (!att || removingAtt) return
+                  setRemovingAtt(true)
+                  try {
+                    await store.operate({ action: 'remove_attachment', memorialId: memorial.id, attachmentId: att.id })
+                    setRemoveAttTarget(null)
+                  } catch (err) {
+                    showToast(err?.message || String(err))
+                  } finally {
+                    setRemovingAtt(false)
+                  }
+                },
+              }, t('removeAttachment'))),
+          }) : null,
+
           readerCtx && readerCtxModel ? h(Menu, {
             key: `rctx-${readerCtx.id}`,
             open: true,
@@ -5500,6 +5579,9 @@ window.__ModuleLoader__.load({
         const [ctxMenu, setCtxMenu] = React.useState(null)
         const [renameTarget, setRenameTarget] = React.useState(null)
         const [deleteTarget, setDeleteTarget] = React.useState(null)
+        const [updateConfirmTarget, setUpdateConfirmTarget] = React.useState(null)
+        const [bulkDoneConfirm, setBulkDoneConfirm] = React.useState(null)
+        const [bulkDoneBusy, setBulkDoneBusy] = React.useState(false)
         const listRef = React.useRef(null)
         const [inboxToast, setInboxToast] = React.useState(null)
         const inboxToastSeqRef = React.useRef(0)
@@ -5785,8 +5867,12 @@ window.__ModuleLoader__.load({
             items.push({ id: 'rename', label: t('renameItem'), icon: h(IconEditOutlineRegular, { size: 13 }) })
             handlers.set('rename', () => setRenameTarget(m))
             if (m.sessionId) {
-              items.push({ id: 'update', label: t('updateBtn'), icon: h(IconSparkleRegular, { size: 13 }) })
-              handlers.set('update', () => runInboxGenerate({ sessionId: m.sessionId, memorialId: m.id }))
+              const mGen = Boolean(snap.generating?.[m.id]?.startedAt > 0)
+              items.push({ id: 'update', label: mGen ? t('cancelGen') : t('updateBtn'), icon: h(IconSparkleRegular, { size: 13 }) })
+              handlers.set('update', () => {
+                if (mGen) store.cancelGenerate(m.id)
+                else setUpdateConfirmTarget(m)
+              })
             }
             items.push({ id: 'copy', label: t('copyMd'), icon: h(IconTool, { kind: 'copy', size: 13 }) })
             handlers.set('copy', () => {
@@ -5819,15 +5905,11 @@ window.__ModuleLoader__.load({
             })
             handlers.set('bulk-done', () => {
               if (pendingIds.length === 0) return
-              void store.operate({ action: 'bulk_review_status', memorialIds: pendingIds, reviewStatus: 'done' })
-                .then(res => {
-                  const n = res?.result?.updatedCount ?? pendingIds.length
-                  if (n > 0) showInboxToast(tf(t, 'bulkReviewedToast', { n }), 'success')
-                }, err => showInboxToast(err?.message || String(err)))
+              setBulkDoneConfirm({ ids: pendingIds, isSession: Boolean(sessionId) })
             })
           }
           return items.length > 0 ? { items, handlers } : null
-        }, [ctxMenu, snap.memorials, active?.id, onAfterMarkReviewed, runInboxGenerate, showInboxToast, t])
+        }, [ctxMenu, snap.memorials, snap.generating, active?.id, onAfterMarkReviewed, showInboxToast, t])
 
         const onSearchKeyDown = e => {
           if (isImeComposing(e)) return
@@ -6145,6 +6227,48 @@ window.__ModuleLoader__.load({
             }
           },
           t,
+        }) : null,
+        renderUpdateConfirmModal({
+          target: updateConfirmTarget,
+          t,
+          onClose: () => setUpdateConfirmTarget(null),
+          onConfirm: () => {
+            const target = updateConfirmTarget
+            setUpdateConfirmTarget(null)
+            if (target?.sessionId) runInboxGenerate({ sessionId: target.sessionId, memorialId: target.id })
+          },
+        }),
+        bulkDoneConfirm ? h(Modal, {
+          open: true,
+          tone: 'warning',
+          title: t(bulkDoneConfirm.isSession ? 'bulkReviewSession' : 'bulkReviewGroup'),
+          description: tf(t, bulkDoneConfirm.isSession ? 'bulkReviewSessionDesc' : 'bulkReviewGroupDesc', { n: bulkDoneConfirm.ids.length }),
+          closeLabel: t('cancel'),
+          className: 'mmp-modal mmp-modal-sm',
+          contentClassName: 'mmp-modal-body',
+          onClose: () => { if (!bulkDoneBusy) setBulkDoneConfirm(null) },
+          footer: h(React.Fragment, null,
+            h(Button, { size: 'sm', variant: 'outline', disabled: bulkDoneBusy, 'data-modal-autofocus': true, onClick: () => setBulkDoneConfirm(null) }, t('cancel')),
+            h(Button, {
+              size: 'sm',
+              variant: 'primary',
+              disabled: bulkDoneBusy,
+              onClick: async () => {
+                const ids = bulkDoneConfirm.ids
+                if (!ids?.length || bulkDoneBusy) return
+                setBulkDoneBusy(true)
+                try {
+                  const res = await store.operate({ action: 'bulk_review_status', memorialIds: ids, reviewStatus: 'done' })
+                  setBulkDoneConfirm(null)
+                  const n = res?.result?.updatedCount ?? ids.length
+                  if (n > 0) showInboxToast(tf(t, 'bulkReviewedToast', { n }), 'success')
+                } catch (err) {
+                  showInboxToast(err?.message || String(err))
+                } finally {
+                  setBulkDoneBusy(false)
+                }
+              },
+            }, t('markReviewed'))),
         }) : null))
       }
 
@@ -6790,6 +6914,7 @@ window.__ModuleLoader__.load({
 [role="presentation"]:has(>.mmp-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 [role="dialog"].mmp-modal{box-sizing:border-box;width:min(500px,100%);max-height:100%}
 [role="dialog"].mmp-modal.mmp-modal-sm{width:min(420px,100%)}
+.mmp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));color:var(--dsw-alias-label-primary-foreground)}
 .mmp-editor-host{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column}
 .mmp-editor-loading{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:12px;padding:32px;font-size:13px;color:var(--dsw-alias-label-secondary)}
 .mmp-export-wrap{position:relative;display:inline-flex}

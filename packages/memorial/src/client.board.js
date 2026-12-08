@@ -103,6 +103,8 @@ window.__ModuleLoader__.load({
       sendAsk: 'Ask Only',
       promptPh: 'Optional note for Agent (Enter to send)…',
       frameSend: 'Send Frame',
+      frameSendConfirmTitle: 'Send frame “{title}” to Agent?',
+      frameSendConfirmDesc: 'This saves the board and dispatches a revision turn with this frame to the active Agent session.',
       frameDefault: 'Frame {n}',
       stickyPh: 'Write a note…',
       textPh: 'Type text…',
@@ -137,6 +139,7 @@ window.__ModuleLoader__.load({
       boardLimit: 'Board limit: 240 items or 384 KiB. Remove items or shorten text to continue.',
       remoteConflict: 'The board changed elsewhere. Conflicting edits were not applied.',
       done: 'Done',
+      cancel: 'Cancel',
       addLabel: 'Label',
       connect: 'Connect these two cards',
       connectTip: 'Drag a box (or Shift-click) to select exactly two cards, then link them with an arrow that follows when either card moves.',
@@ -184,6 +187,8 @@ window.__ModuleLoader__.load({
       sendAsk: '仅提问',
       promptPh: '补充修改要求，回车直接带图发回…',
       frameSend: '发给 Agent',
+      frameSendConfirmTitle: '将画板「{title}」发给 Agent？',
+      frameSendConfirmDesc: '将保存当前画布，并携带该画板内容向当前 Agent 会话发起一次修改回合。',
       frameDefault: '画板 {n}',
       stickyPh: '写点什么…',
       textPh: '输入文字…',
@@ -218,6 +223,7 @@ window.__ModuleLoader__.load({
       boardLimit: '画布最多容纳 240 项、384 KiB。请删除部分项目或缩短文字。',
       remoteConflict: '画布已在其他位置修改。有冲突的更改未应用。',
       done: '完成',
+      cancel: '取消',
       addLabel: '文字',
       connect: '连接这两张卡',
       connectTip: '拖框（或按住 Shift 点选）恰好选中两张卡后，用箭头把它们连起来，移动任意一张卡箭头都会跟随。',
@@ -1080,7 +1086,7 @@ window.__ModuleLoader__.load({
               type: 'button',
               className: 'mmb-frame-send',
               onPointerDown: e => e.stopPropagation(),
-              onClick: e => { e.stopPropagation(); void actions.current.handleDispatch('revise', [n.id]) },
+              onClick: e => { e.stopPropagation(); actions.current.requestSendFrame(n) },
             }, t('frameSend')) : null))
         }
 
@@ -1327,6 +1333,7 @@ window.__ModuleLoader__.load({
         const [syncState, setSyncState] = React.useState('idle')
         const [promptText, setPromptText] = React.useState('')
         const [sending, setSending] = React.useState(false)
+        const [confirmSendFrame, setConfirmSendFrame] = React.useState(null)
         const [lightbox, setLightbox] = React.useState(null)
         const [guideOpen, setGuideOpen] = React.useState(false)
 
@@ -1343,6 +1350,7 @@ window.__ModuleLoader__.load({
 
         React.useEffect(() => {
           mounted.current = true
+          setConfirmSendFrame(null)
           writers.set(memorial.id, writer)
           const update = (kind, err) => {
             if (kind === 'error' || kind === 'conflict') message.current(kind, err)
@@ -2373,6 +2381,11 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const requestSendFrame = node => {
+          if (!memorial?.sessionId || sending) return
+          setConfirmSendFrame({ id: node.id, title: (node.title || '').trim() || t('frameTitle') })
+        }
+
         const onPromptKeyDown = e => {
           if (isImeComposing(e)) return
           if (e.key === 'Enter' && !e.shiftKey) {
@@ -2412,7 +2425,7 @@ window.__ModuleLoader__.load({
         const canRedo = histTick >= 0 && historyRef.current.future.length > 0
 
         React.useLayoutEffect(() => {
-          actions.current = { startNodeMove, startConnectorEndDrag, handleDispatch, editField, beginEditing, finishEditing, setLightbox }
+          actions.current = { startNodeMove, startConnectorEndDrag, handleDispatch, requestSendFrame, editField, beginEditing, finishEditing, setLightbox }
         })
         const connectorZoom = selectedNodes.some(n => n.type === 'line' || n.type === 'arrow') ? viewport.zoom : 1
         const layers = React.useMemo(() => {
@@ -2726,7 +2739,28 @@ window.__ModuleLoader__.load({
               h('h3', null, t('boardTools')),
               guideList([...tools.map(item => item.label), t('toolImage')]),
               h('h3', null, t('editing')),
-              guideList([t('connectTip'), t('nextStepTip'), t('undo'), t('redo'), t('duplicate'), t('selectAll'), t('clearSelection'), t('deleteSel') + ' (Delete / Backspace)']))))
+              guideList([t('connectTip'), t('nextStepTip'), t('undo'), t('redo'), t('duplicate'), t('selectAll'), t('clearSelection'), t('deleteSel') + ' (Delete / Backspace)']))),
+          confirmSendFrame ? h(Modal, {
+            open: true,
+            tone: 'warning',
+            title: tf(t, 'frameSendConfirmTitle', { title: confirmSendFrame.title }),
+            description: t('frameSendConfirmDesc'),
+            closeLabel: t('cancel'),
+            onClose: () => { if (!sending) setConfirmSendFrame(null) },
+            footer: h(React.Fragment, null,
+              h(Button, { size: 'sm', variant: 'outline', disabled: sending, 'data-modal-autofocus': true, onClick: () => setConfirmSendFrame(null) }, t('cancel')),
+              h(Button, {
+                size: 'sm',
+                variant: 'primary',
+                disabled: sending,
+                icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
+                onClick: async () => {
+                  const frameId = confirmSendFrame.id
+                  setConfirmSendFrame(null)
+                  await handleDispatch('revise', [frameId])
+                },
+              }, t('frameSend'))),
+          }) : null)
       }
 
       return {

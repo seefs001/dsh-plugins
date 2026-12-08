@@ -68,7 +68,7 @@ window.__ModuleLoader__.load({
       cleanupTitle: 'Clean up',
       cleanupChecking: 'Scanning idle resources…',
       cleanupNothing: 'Nothing idle to clean up right now.',
-      cleanupScopeNote: 'Skips the active session and workspace. Actions apply immediately.',
+      cleanupScopeNote: 'Skips the active session and workspace. Each action asks for confirmation before running.',
       cleanupGroupInvalid: 'Invalid workspaces',
       cleanupGroupJobs: 'Left-behind background jobs',
       cleanupGroupWorktrees: 'Unused worktrees (no uncommitted changes)',
@@ -76,6 +76,13 @@ window.__ModuleLoader__.load({
       cleanupActionDeleteWorktree: 'Delete worktree',
       worktreeConfirmTitle: 'Delete worktree folders?',
       worktreeConfirmBody: 'Deletes folder(s) from disk; Git branches are kept.',
+      jobConfirmTitle: 'Stop background job?',
+      jobConfirmBody: 'Forcefully stops this left-behind background job. Running processes inside it will be terminated.',
+      cleanupAllConfirmTitle: 'Clean up {n} idle items?',
+      cleanupAllConfirmBody: 'Review every affected resource below before confirming.',
+      cleanupAllInvalidDesc: 'Removes saved workspace records; disk files and sessions are kept.',
+      cleanupAllJobsDesc: 'Forcefully stops these left-behind background jobs and terminates their running processes.',
+      cleanupAllWorktreesDesc: 'Deletes these worktree folders from disk; Git branches are kept.',
       cleanupActionStop: 'Stop',
       cleanupAll: 'Clean up all ({n})',
       cleanupDone: 'Cleaned up {n} items.',
@@ -160,7 +167,7 @@ window.__ModuleLoader__.load({
       cleanupTitle: '清理闲置',
       cleanupChecking: '正在扫描闲置资源…',
       cleanupNothing: '当前没有可清理的闲置项。',
-      cleanupScopeNote: '已自动跳过当前会话与工作区；每项点击后立即执行。',
+      cleanupScopeNote: '已自动跳过当前会话与工作区；每项操作执行前都会二次确认。',
       cleanupGroupInvalid: '失效工作区',
       cleanupGroupJobs: '遗留后台任务',
       cleanupGroupWorktrees: '无未提交改动的闲置 worktree',
@@ -168,6 +175,13 @@ window.__ModuleLoader__.load({
       cleanupActionDeleteWorktree: '删除 worktree',
       worktreeConfirmTitle: '删除 worktree 目录？',
       worktreeConfirmBody: '将从磁盘删除以下目录，Git 分支保留。',
+      jobConfirmTitle: '停止后台任务？',
+      jobConfirmBody: '将强制停止此遗留后台任务，任务中的进程会被终止。',
+      cleanupAllConfirmTitle: '清理 {n} 项闲置资源？',
+      cleanupAllConfirmBody: '确认前请核对下方所有受影响的资源。',
+      cleanupAllInvalidDesc: '将移除以下已保存的工作区记录，磁盘文件与会话会保留。',
+      cleanupAllJobsDesc: '将强制停止以下遗留后台任务，并终止其正在运行的进程。',
+      cleanupAllWorktreesDesc: '将从磁盘删除以下 worktree 目录，Git 分支保留。',
       cleanupActionStop: '停止',
       cleanupAll: '全部清理 ({n})',
       cleanupDone: '已清理 {n} 项闲置资源。',
@@ -388,22 +402,29 @@ window.__ModuleLoader__.load({
           })
           if (done > 0) flashCleanupNotice(tf('cleanupDone', { n: done }))
         }
-        const requestWorktreeDelete = item => {
-          if (closed || cleanupState.acting) return
-          setCleanup({ confirm: { item, paths: [item.path] } })
+        const requestItemConfirm = (kind, item) => {
+          if (closed || cleanupState.acting || !item) return
+          setCleanup({ confirm: { kind, item } })
         }
         const requestCleanupAll = () => {
           if (closed || cleanupState.acting) return
-          const worktrees = cleanupState.data.cleanWorktrees
-          if (worktrees.length === 0) { void executeCleanupAll(); return }
-          setCleanup({ confirm: { item: null, paths: worktrees.map(row => row.path) } })
+          const { invalidWorkspaces, idleJobs, cleanWorktrees } = cleanupState.data
+          if (invalidWorkspaces.length + idleJobs.length + cleanWorktrees.length === 0) return
+          setCleanup({
+            confirm: {
+              kind: 'all',
+              invalidWorkspaces: [...invalidWorkspaces],
+              idleJobs: [...idleJobs],
+              cleanWorktrees: [...cleanWorktrees],
+            },
+          })
         }
-        const finishWorktreeConfirm = ok => {
+        const finishCleanupConfirm = ok => {
           const pending = cleanupState.confirm
           setCleanup({ confirm: null })
           if (!ok || !pending) return
-          if (pending.item) void executeCleanupItem('worktree', pending.item)
-          else void executeCleanupAll()
+          if (pending.kind === 'all') void executeCleanupAll()
+          else void executeCleanupItem(pending.kind, pending.item)
         }
         ctx.effect(() => () => { closed = true; controller.abort(); cleanupListeners.clear() }, 'workspace-manager: close')
 
@@ -476,6 +497,68 @@ window.__ModuleLoader__.load({
           const { invalidWorkspaces, idleJobs, cleanWorktrees } = cu.data
           const total = invalidWorkspaces.length + idleJobs.length + cleanWorktrees.length
           const pending = cu.confirm
+          const renderJobDetail = item => h('li', { key: item.jobId },
+            h('div', { className: 'wm-cu-confirm-primary' }, item.label),
+            h('div', { className: 'wm-cu-confirm-sub' },
+              item.sessionTitle ? `${tf('cleanupJobOwner', { title: item.sessionTitle })} · ${item.jobId}` : item.jobId))
+          const renderInvalidDetail = item => h('li', { key: item.workspaceId },
+            h('div', { className: 'wm-cu-confirm-primary' }, item.title),
+            h('div', { className: 'wm-cu-confirm-sub' }, `${t(item.status)} · ${item.path}`))
+          const renderWorktreeDetail = item => h('li', { key: item.workspaceId },
+            h('div', { className: 'wm-cu-confirm-primary' }, item.path),
+            item.branch ? h('div', { className: 'wm-cu-confirm-sub' }, tf('cleanupWorktreeBranch', { branch: item.branch })) : null)
+          const buildConfirmDialog = () => {
+            if (!pending) return null
+            if (pending.kind === 'invalid') {
+              return {
+                title: t('confirmTitle'),
+                description: tf('confirmOne', { title: pending.item.title }),
+                confirmLabel: t('cleanupActionRemove'),
+                content: h('div', { className: 'wm-cu-confirm' },
+                  h('p', { className: 'wm-cu-confirm-warn' }, t('cleanupHint')),
+                  h('ul', { className: 'wm-cu-confirm-paths' }, renderInvalidDetail(pending.item))),
+              }
+            }
+            if (pending.kind === 'job') {
+              return {
+                title: t('jobConfirmTitle'),
+                description: t('jobConfirmBody'),
+                confirmLabel: t('cleanupActionStop'),
+                content: h('div', { className: 'wm-cu-confirm' },
+                  h('ul', { className: 'wm-cu-confirm-paths' }, renderJobDetail(pending.item))),
+              }
+            }
+            if (pending.kind === 'worktree') {
+              return {
+                title: t('worktreeConfirmTitle'),
+                description: t('worktreeConfirmBody'),
+                confirmLabel: t('cleanupActionDeleteWorktree'),
+                content: h('div', { className: 'wm-cu-confirm' },
+                  h('ul', { className: 'wm-cu-confirm-paths' }, renderWorktreeDetail(pending.item))),
+              }
+            }
+            const allCount = pending.invalidWorkspaces.length + pending.idleJobs.length + pending.cleanWorktrees.length
+            return {
+              title: tf('cleanupAllConfirmTitle', { n: allCount }),
+              description: t('cleanupAllConfirmBody'),
+              confirmLabel: tf('cleanupAll', { n: allCount }),
+              content: h('div', { className: 'wm-cu-confirm' },
+                pending.invalidWorkspaces.length > 0 ? h('div', { className: 'wm-cu-confirm-sec' },
+                  h('div', { className: 'wm-cu-confirm-head' }, `${t('cleanupGroupInvalid')} (${pending.invalidWorkspaces.length})`),
+                  h('p', null, t('cleanupAllInvalidDesc')),
+                  h('p', { className: 'wm-cu-confirm-warn' }, t('cleanupHint')),
+                  h('ul', { className: 'wm-cu-confirm-paths' }, pending.invalidWorkspaces.map(renderInvalidDetail))) : null,
+                pending.idleJobs.length > 0 ? h('div', { className: 'wm-cu-confirm-sec' },
+                  h('div', { className: 'wm-cu-confirm-head' }, `${t('cleanupGroupJobs')} (${pending.idleJobs.length})`),
+                  h('p', null, t('cleanupAllJobsDesc')),
+                  h('ul', { className: 'wm-cu-confirm-paths' }, pending.idleJobs.map(renderJobDetail))) : null,
+                pending.cleanWorktrees.length > 0 ? h('div', { className: 'wm-cu-confirm-sec' },
+                  h('div', { className: 'wm-cu-confirm-head' }, `${t('cleanupGroupWorktrees')} (${pending.cleanWorktrees.length})`),
+                  h('p', null, t('cleanupAllWorktreesDesc')),
+                  h('ul', { className: 'wm-cu-confirm-paths' }, pending.cleanWorktrees.map(renderWorktreeDetail))) : null),
+            }
+          }
+          const confirmMeta = cu.open && pending ? buildConfirmDialog() : null
           return h(React.Fragment, null,
             cu.notice && Toast ? h(Toast, {
               key: cu.notice.id,
@@ -485,20 +568,18 @@ window.__ModuleLoader__.load({
               holdMs: cu.notice.ok ? 2400 : 4000,
               onDone: () => setCleanup({ notice: null }),
             }) : null,
-            cu.open && pending ? h(Modal, {
+            confirmMeta && Modal ? h(Modal, {
               open: true,
-              onClose: () => finishWorktreeConfirm(false),
-              title: t('worktreeConfirmTitle'),
+              tone: 'warning',
+              onClose: () => finishCleanupConfirm(false),
+              title: confirmMeta.title,
+              description: confirmMeta.description,
               closeLabel: t('cancel'),
               footer: h(React.Fragment, null,
-                h(Button, { variant: 'outline', 'data-modal-autofocus': true, onClick: () => finishWorktreeConfirm(false) }, t('cancel')),
-                h(Button, { variant: 'primary', className: 'wm-danger-fill', onClick: () => finishWorktreeConfirm(true) },
-                  pending.item ? t('cleanupActionDeleteWorktree') : tf('cleanupAll', { n: total }))),
-            }, h('div', { className: 'wm-cu-confirm' },
-              h('p', null, t('worktreeConfirmBody')),
-              h('ul', { className: 'wm-cu-confirm-paths' },
-                pending.paths.map(path => h('li', { key: path }, path))))) : null,
-            cu.open && !pending ? h(Modal, {
+                h(Button, { variant: 'outline', 'data-modal-autofocus': true, onClick: () => finishCleanupConfirm(false) }, t('cancel')),
+                h(Button, { variant: 'primary', className: 'wm-danger-fill', onClick: () => finishCleanupConfirm(true) }, confirmMeta.confirmLabel)),
+            }, confirmMeta.content) : null,
+            cu.open && !pending && Modal ? h(Modal, {
               open: true,
               onClose: () => { if (!cu.acting) setCleanup({ open: false }) },
               title: t('cleanupTitle'),
@@ -520,7 +601,7 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'wm-cu-sub' }, `${t(item.status)} · ${item.path}`)),
                   h('button', {
                     type: 'button', className: 'wm-cu-act', disabled: cu.acting,
-                    onClick: () => void executeCleanupItem('invalid', item),
+                    onClick: () => requestItemConfirm('invalid', item),
                   }, t('cleanupActionRemove'))))) : null) : null,
               cleanWorktrees.length > 0 ? h('div', { className: 'wm-cu-block' },
                 h('div', { className: 'wm-cu-head' },
@@ -534,7 +615,7 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'wm-cu-sub' }, [item.branch ? tf('cleanupWorktreeBranch', { branch: item.branch }) : '', item.path].filter(Boolean).join(' · '))),
                   h('button', {
                     type: 'button', className: 'wm-cu-act', disabled: cu.acting,
-                    onClick: () => requestWorktreeDelete(item),
+                    onClick: () => requestItemConfirm('worktree', item),
                   }, t('cleanupActionDeleteWorktree'))))) : null) : null,
               idleJobs.length > 0 ? h('div', { className: 'wm-cu-cards' },
                 h('div', { className: 'wm-cu-sub' }, `${t('cleanupGroupJobs')} (${idleJobs.length})`),
@@ -544,7 +625,7 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'wm-cu-sub' }, item.sessionTitle ? tf('cleanupJobOwner', { title: item.sessionTitle }) : item.jobId)),
                   h('button', {
                     type: 'button', className: 'wm-cu-act', disabled: cu.acting,
-                    onClick: () => void executeCleanupItem('job', item),
+                    onClick: () => requestItemConfirm('job', item),
                   }, t('cleanupActionStop'))))) : null,
               h('p', { className: 'wm-cu-note' }, t('cleanupScopeNote')))) : null)
         }
@@ -1214,11 +1295,16 @@ window.__ModuleLoader__.load({
 .wm-cu-cards{display:flex;flex-direction:column;gap:8px}
 .wm-cu-card{display:flex;align-items:center;gap:10px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-card-fill)}
 .wm-cu-note{margin:0;font-size:11.5px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.wm-cu-confirm{display:flex;flex-direction:column;gap:10px}
-.wm-cu-confirm p{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
-.wm-cu-confirm-paths{margin:0;padding:8px 10px;list-style:none;max-height:36vh;overflow:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.wm-cu-confirm{display:flex;flex-direction:column;gap:12px;max-height:56vh;overflow:auto;overscroll-behavior:contain}
+.wm-cu-confirm p{margin:0;font-size:12.5px;line-height:19px;color:var(--dsw-alias-label-secondary)}
+.wm-cu-confirm-sec{display:flex;flex-direction:column;gap:6px}
+.wm-cu-confirm-head{font-size:13px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-primary)}
+.wm-cu-confirm-warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.wm-cu-confirm-paths{margin:0;padding:8px 10px;list-style:none;max-height:24vh;overflow:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
 .wm-cu-confirm-paths li{overflow-wrap:anywhere}
-.wm-cu-confirm-paths li+li{margin-top:4px;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.wm-cu-confirm-paths li+li{margin-top:6px;padding-top:6px;border-top:.5px solid var(--dsw-alias-border-l1)}
+.wm-cu-confirm-primary{font-weight:500;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.wm-cu-confirm-sub{margin-top:1px;font-size:11.5px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .wm-cu-err{margin:0;font-size:12px;color:var(--dsw-alias-state-error-primary)}
 .wm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
 [data-content-phase=hero] .wm-mp-composer{display:none}

@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const {
       DisclosureRow, TextShimmer,
-      Menu, Button, Input, Tooltip,
+      Menu, Modal, Button, Input, Tooltip,
       IconBranchOutlineRegular,
       IconCheckOutlineRegular,
       IconPlusOutlineRegular,
@@ -20,7 +20,10 @@ window.__ModuleLoader__.load({
     const ENTRY = 'forge-panel.worktree'
     const EN = {
       switch: 'Switch branch', search: 'Search local branches', loading: 'Loading branches…', switching: 'Switching branch…',
-      current: 'Current', detached: 'Detached HEAD', empty: 'No matching local branches.', retry: 'Retry', close: 'Close',
+      current: 'Current', detached: 'Detached HEAD', empty: 'No matching local branches.', retry: 'Retry', close: 'Close', cancel: 'Cancel',
+      confirmTitle: 'Switch branch?',
+      confirmDesc: 'Switching changes the shared working directory for all sessions using it. Git blocks switches with conflicting uncommitted changes.',
+      confirmAction: 'Switch branch',
       hint: 'Switches the branch in this working directory (other sessions sharing it also change). Git blocks switches with conflicting uncommitted changes.',
       local: 'Existing local branches only.',
       worktree: 'New worktree', worktreeBusy: 'Creating worktree…', worktreeHint: 'Create an isolated checkout when the first message is sent.',
@@ -30,7 +33,10 @@ window.__ModuleLoader__.load({
     }
     const ZH = {
       switch: '切换分支', search: '搜索本地分支', loading: '正在加载分支…', switching: '正在切换分支…',
-      current: '当前', detached: '游离 HEAD', empty: '没有匹配的本地分支。', retry: '重试', close: '关闭',
+      current: '当前', detached: '游离 HEAD', empty: '没有匹配的本地分支。', retry: '重试', close: '关闭', cancel: '取消',
+      confirmTitle: '切换分支？',
+      confirmDesc: '切换会修改当前工作目录，共用同一目录的其他会话也会同步变更。若未提交改动存在冲突，Git 会阻止切换。',
+      confirmAction: '确认切换',
       hint: '会切换当前目录的分支，共用同一目录的其他会话也会同步变更。未提交改动有冲突时 Git 会阻止切换。',
       local: '仅切换已有本地分支。',
       worktree: '新建工作树', worktreeBusy: '正在创建工作树…', worktreeHint: '发送首条消息时创建独立工作目录。',
@@ -100,6 +106,7 @@ window.__ModuleLoader__.load({
           const [error, setError] = React.useState(null)
           const [worktreeError, setWorktreeError] = React.useState(null)
           const [open, setOpen] = React.useState(false)
+          const [confirmTarget, setConfirmTarget] = React.useState(null)
           const [message, setMessage] = React.useState('')
           const button = React.useRef(null)
           const latestList = React.useRef(0)
@@ -141,22 +148,46 @@ window.__ModuleLoader__.load({
           }
           function toggleMenu() {
             if (open) { close(); return }
-            setQuery(''); setMessage(''); setOpen(true)
+            setQuery(''); setMessage(''); setConfirmTarget(null); setOpen(true)
             void load()
           }
-          async function switchBranch(target) {
+          function cancelConfirm() {
+            if (pending) return
+            setConfirmTarget(null)
+            setError(null)
+          }
+          function requestSwitchBranch(target) {
             if (!target || !listed || pending || readonly) return
             if (target === listed.current) { close(); return }
+            setError(null)
+            setWorktreeError(null)
+            setConfirmTarget({ target, root: listed.root, current: listed.current })
+            close()
+          }
+          async function switchBranch(target, snapshot = listed) {
+            if (!target || !snapshot || pending || readonly) return
+            if (target === snapshot.current) { setConfirmTarget(null); close(); return }
             setPending(true); setError(null)
+            let switched = false
             try {
-              const result = await request(props.sessionId, { action: 'switch', branch: target, root: listed.root, current: listed.current })
+              const result = await request(props.sessionId, { action: 'switch', branch: target, root: snapshot.root, current: snapshot.current })
+              switched = true
               if (mounted.current) setListed(null)
               try {
                 const refreshed = await ctx.remote.forgePanel.refresh(props.sessionId)
                 if (!refreshed.ok) throw new Error(refreshed.error.message)
               } catch (failure) { throw new Error(`${t('refreshFailed')} ${failure.message}`, { cause: failure }) }
-              if (mounted.current) { setMessage(tf('changed', result.current)); close() }
-            } catch (failure) { if (mounted.current) setError(failure.message) }
+              if (mounted.current) { setMessage(tf('changed', result.current)); setConfirmTarget(null); close() }
+            } catch (failure) {
+              if (mounted.current) {
+                if (switched) {
+                  setConfirmTarget(null)
+                  setWorktreeError(failure.message)
+                } else {
+                  setError(failure.message)
+                }
+              }
+            }
             finally { if (mounted.current) setPending(false) }
           }
           async function worktree() {
@@ -189,6 +220,31 @@ window.__ModuleLoader__.load({
               renderBtn({ variant: 'outline', size: 'sm', disabled: pending || loading, onClick: () => void load() }, t('retry'))) : null,
             h('p', { className: 'dbs-hint' }, readonly ? t('readonly') : t('hint')),
             h('p', { className: 'dbs-hint dbs-small' }, t('local')))
+          const fromBranch = confirmTarget ? (confirmTarget.current ?? branch ?? t('detached')) : ''
+          const confirmModal = confirmTarget && Modal
+            ? h(Modal, {
+              open: true,
+              tone: 'warning',
+              onClose: cancelConfirm,
+              title: t('confirmTitle'),
+              description: t('confirmDesc'),
+              closeLabel: t('cancel'),
+              footer: h(React.Fragment, null,
+                renderBtn({ variant: 'outline', disabled: pending, 'data-modal-autofocus': true, onClick: cancelConfirm }, t('cancel')),
+                renderBtn({ variant: 'primary', disabled: pending, 'aria-busy': pending, onClick: () => void switchBranch(confirmTarget.target, confirmTarget) }, pending ? t('switching') : t('confirmAction'))),
+            }, h('div', { className: 'dbs-confirm' },
+              h('div', { className: 'dbs-confirm-route' },
+                h('span', { className: 'dbs-confirm-branch', title: fromBranch }, h(BranchIcon), h('span', { className: 'dbs-confirm-text' }, fromBranch)),
+                h('span', { className: 'dbs-confirm-arrow', 'aria-hidden': true }, '→'),
+                h('span', { className: 'dbs-confirm-branch is-target', title: confirmTarget.target }, h(BranchIcon), h('span', { className: 'dbs-confirm-text' }, confirmTarget.target))),
+              error ? h('p', { className: 'dbs-error', role: 'alert' }, error) : null))
+            : null
+          const inlineConfirm = confirmTarget && !Modal
+            ? h('span', { className: 'dbs-confirm-inline', role: 'group', 'aria-label': t('confirmTitle') },
+              h('span', { className: 'dbs-confirm-inline-label', title: `${fromBranch} → ${confirmTarget.target}` }, `${fromBranch} → ${confirmTarget.target}`),
+              renderBtn({ variant: 'outline', size: 'sm', disabled: pending, onClick: cancelConfirm }, t('cancel')),
+              renderBtn({ variant: 'primary', size: 'sm', disabled: pending, onClick: () => void switchBranch(confirmTarget.target, confirmTarget) }, pending ? t('switching') : t('confirmAction')))
+            : null
           return h('span', { className: 'dbs-root', 'data-branch-switcher': '' },
             h(Tip, { label: readonly ? t('readonly') : `${t('switch')}: ${label}`, side: 'top', disabled: open },
               renderBtn({
@@ -200,8 +256,10 @@ window.__ModuleLoader__.load({
                 variant: 'ghost', size: 'sm', className: 'dbs-toggle', icon: h(PlusIcon),
                 disabled: pending || worktreeBlocked, 'aria-busy': creating, onClick: () => void worktree(),
               }, creating ? t('worktreeBusy') : t('worktree'))),
+            inlineConfirm,
             worktreeError ? h('span', { role: 'alert', className: 'dbs-error' }, worktreeError) : null,
             h('span', { role: 'status', className: message ? 'dbs-done' : 'dbs-status' }, message ? h(CheckIcon) : null, message),
+            confirmModal,
             Menu
               ? h(Menu, {
                 open,
@@ -220,7 +278,7 @@ window.__ModuleLoader__.load({
                   clearLabel: t('close'),
                   emptyMessage: loading ? t('loading') : (listed && !rows.length ? t('empty') : undefined),
                 },
-                onSelect: name => { void switchBranch(name) },
+                onSelect: name => { requestSwitchBranch(name) },
                 onClose: close,
               }, menuExtra)
               : (open ? h('div', { role: 'dialog', 'aria-label': t('switch'), className: 'dbs-menu' },
@@ -340,6 +398,15 @@ window.__ModuleLoader__.load({
 .dbs-error{margin:0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .dbs-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .dbs-done{display:inline-flex;align-items:center;gap:4px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-state-success-primary);font-size:12px}
+.dbs-confirm{display:flex;flex-direction:column;gap:10px}
+.dbs-confirm-route{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-markdown-code-block)}
+.dbs-confirm-branch{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.dbs-confirm-branch svg{flex:none}
+.dbs-confirm-branch.is-target{font-weight:600;color:var(--dsw-alias-label-primary)}
+.dbs-confirm-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dbs-confirm-arrow{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px}
+.dbs-confirm-inline{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.dbs-confirm-inline-label{max-width:200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;color:var(--dsw-alias-label-primary)}
 @media(max-width:600px){.dbs-root{flex-wrap:wrap;align-items:center;gap:2px 6px}.dbs-chip{max-width:120px}}
 .dbs-tv-inspect{display:inline-flex;align-items:center;justify-content:center;align-self:flex-start;width:26px;height:26px;margin:4px 0 0 4px;padding:0;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;opacity:0;transition:opacity 120ms ease}
 [data-inspect-scope]:focus-within .dbs-tv-inspect,.dbs-tv-inspect:focus-visible{opacity:1}

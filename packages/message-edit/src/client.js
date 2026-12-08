@@ -6,6 +6,7 @@ window.__ModuleLoader__.load({
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const {
       Button,
+      Modal,
       Tooltip,
       writeClipboard,
       IconEditOutlineRegular,
@@ -88,7 +89,12 @@ window.__ModuleLoader__.load({
       retryBusyHint: 'Wait for the current response to finish.',
       retryConfirm: 'Clear {n} later turns & retry?',
       retryConfirmOne: 'Clear 1 later turn & retry?',
+      retryConfirmUnknown: 'Clear any later turns and retry?',
       retryConfirmBtn: 'Confirm retry',
+      editConfirmTitle: 'Clear later turns and resend?',
+      editConfirmDesc: 'Saving this edit will clear {n} later conversation turns from this session and generate a new reply.',
+      editConfirmDescOne: 'Saving this edit will clear 1 later conversation turn from this session and generate a new reply.',
+      editConfirmBtn: 'Clear & resend',
       failureBanner: 'Response failed · Retry from last message',
       retryLast: 'Retry last',
       editAndRetry: 'Edit & retry',
@@ -134,7 +140,12 @@ window.__ModuleLoader__.load({
       retryBusyHint: '请等待当前回复结束后重试。',
       retryConfirm: '清空后续 {n} 轮并重试？',
       retryConfirmOne: '清空后续 1 轮并重试？',
+      retryConfirmUnknown: '清除后续对话并重新生成？',
       retryConfirmBtn: '确认重试',
+      editConfirmTitle: '清空后续对话并重新发送？',
+      editConfirmDesc: '保存此修改会清空当前会话后续 {n} 轮对话，并立即重新生成回复。',
+      editConfirmDescOne: '保存此修改会清空当前会话后续 1 轮对话，并立即重新生成回复。',
+      editConfirmBtn: '清空并重发',
       failureBanner: '模型响应失败 · 从上一条消息重试',
       retryLast: '重试上一条',
       editAndRetry: '编辑后重试',
@@ -677,6 +688,8 @@ window.__ModuleLoader__.load({
             info: null,
             mode: 'keep',
             clearLater: true,
+            confirming: false,
+            confirmCount: 0,
             busy: false,
             error: '',
           })
@@ -703,6 +716,8 @@ window.__ModuleLoader__.load({
               snippet: compactSnippet(info.text),
               mode: nextMode,
               clearLater: true,
+              confirming: false,
+              confirmCount: 0,
               error: '',
             })
           }).catch(error => {
@@ -730,38 +745,48 @@ window.__ModuleLoader__.load({
         function patchEdit(sessionId, patch) {
           const cur = editSessions.get(sessionId)?.value
           if (!cur || cur.busy) return
-          setEditValue(sessionId, { ...cur, ...patch })
+          const resetConfirm = ('mode' in patch || 'clearLater' in patch) && !('confirming' in patch)
+          setEditValue(sessionId, { ...cur, ...(resetConfirm ? { confirming: false } : {}), ...patch })
         }
 
-        async function submitEdit(sessionId, running) {
+        async function submitEdit(sessionId, running, { confirmed = false } = {}) {
           const cur = editSessions.get(sessionId)?.value
           if (!cur || cur.busy || cur.loading || !cur.info) return
+          if (!confirmed && cur.confirming) return
           const sessionInput = getSessionInput(ctx, sessionId)
           const draft = sessionInput?.state?.getSnapshot?.()?.draft ?? ''
           if (!draft.trim()) {
-            setEditValue(sessionId, { ...cur, error: t('empty') })
+            setEditValue(sessionId, { ...cur, confirming: false, error: t('empty') })
             focusComposer(sessionInput)
             return
           }
           const canKeep = Boolean(cur.info.inContext)
           const canClear = cur.info.forkAt !== null && cur.info.forkAt !== undefined
           if (cur.mode === 'keep' && !canKeep) {
-            setEditValue(sessionId, { ...cur, error: t('keepUnavailable') })
+            setEditValue(sessionId, { ...cur, confirming: false, error: t('keepUnavailable') })
             return
           }
           if (cur.mode === 'clear' && !canClear) {
-            setEditValue(sessionId, { ...cur, error: t('forkUnavailable') })
+            setEditValue(sessionId, { ...cur, confirming: false, error: t('forkUnavailable') })
             return
           }
           if (cur.mode === 'keep' && !cur.clearLater && draft === cur.info.text) {
-            setEditValue(sessionId, { ...cur, error: t('unchanged') })
+            setEditValue(sessionId, { ...cur, confirming: false, error: t('unchanged') })
             return
           }
           if (cur.mode === 'keep' && running) {
-            setEditValue(sessionId, { ...cur, error: t('agentBusy') })
+            setEditValue(sessionId, { ...cur, confirming: false, error: t('agentBusy') })
             return
           }
-          setEditValue(sessionId, { ...cur, busy: true, error: '' })
+          const storeState = lists.get(sessionId)?.value
+          const liveIdx = storeState?.loaded ? storeState.inContextUserIds.indexOf(cur.messageId) : -1
+          const liveLaterCount = liveIdx >= 0 ? Math.max(0, storeState.inContextUserIds.length - 1 - liveIdx) : 0
+          const laterUserCount = Math.max(cur.info.laterUserCount ?? 0, liveLaterCount)
+          if (!confirmed && cur.mode === 'keep' && cur.clearLater && laterUserCount > 0) {
+            setEditValue(sessionId, { ...cur, confirming: true, confirmCount: laterUserCount, error: '' })
+            return
+          }
+          setEditValue(sessionId, { ...cur, confirming: false, busy: true, error: '' })
           try {
             if (cur.mode === 'keep') {
               const result = await op({
@@ -856,6 +881,27 @@ window.__ModuleLoader__.load({
           const cancelRef = React.useRef(() => {})
           submitRef.current = () => submitEdit(sessionId, running)
           cancelRef.current = () => cancelEdit(sessionId)
+
+          React.useEffect(() => {
+            if (running && editState?.confirming) patchEdit(sessionId, { confirming: false })
+          }, [sessionId, running, editState?.confirming])
+
+          React.useEffect(() => {
+            if (Modal || !editState?.confirming) return undefined
+            const onKey = e => {
+              if (e.isComposing || e.keyCode === 229) return
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                e.stopPropagation()
+                if (!editState.busy) {
+                  patchEdit(sessionId, { confirming: false })
+                  focusComposer(getSessionInput(ctx, sessionId))
+                }
+              }
+            }
+            document.addEventListener('keydown', onKey, true)
+            return () => document.removeEventListener('keydown', onKey, true)
+          }, [sessionId, editState?.confirming, editState?.busy])
 
           const editing = editState !== null
           React.useEffect(() => {
@@ -979,95 +1025,134 @@ window.__ModuleLoader__.load({
               }
             }
 
-            return h('div', { ref: dockRef, className: 'dme-dock', 'data-dme-edit-bar': '', onKeyDown: onDockKeyDown },
-              h('div', { className: 'dme-panel dme-panel-edit', role: 'region', 'aria-label': t('editingTitle') },
-                h('div', { className: 'dme-bar-head' },
-                  h(Tip, { label: t('scrollToMessage'), side: 'top' },
-                    h('button', {
-                      type: 'button',
-                      className: 'dme-head-jump',
-                      onMouseDown: keepFocus,
-                      onClick: scrollToMessage,
-                    },
-                    h('span', { className: 'dme-head-icon', 'aria-hidden': true }, h(EditIcon, { size: 14 })),
-                    h('span', { className: 'dme-head-title' }, t('editingTitle')),
-                    editState.snippet
-                      ? h('span', { className: 'dme-head-snippet' }, editState.snippet)
-                      : null)),
-                  h('div', { className: 'dme-bar-actions' },
-                    renderBtn({
-                      variant: 'primary',
-                      size: 'sm',
-                      className: 'dme-submit-btn',
-                      disabled: !canSubmit,
-                      onMouseDown: keepFocus,
-                      onClick: () => void submitEdit(sessionId, running),
-                    }, submitLabel),
-                    renderBtn({
-                      variant: 'ghost',
-                      size: 'sm',
-                      className: 'dme-cancel-btn',
-                      disabled: editState.busy,
-                      'aria-label': t('cancel'),
-                      onClick: () => cancelEdit(sessionId),
-                    },
-                    h('span', null, t('cancel')),
-                    h('kbd', { className: 'dme-kbd', 'aria-hidden': true }, 'Esc')))),
-                h('div', { className: 'dme-bar-controls' },
-                  editState.loading
-                    ? h('span', { className: 'dme-status-note', role: 'status' }, t('loading'))
-                    : info
-                      ? h(React.Fragment, null,
-                        h('div', { className: 'dme-seg', role: 'radiogroup', 'aria-label': t('editingTitle') },
-                          h(Tip, { label: canKeep ? t('keepHint') : t('keepUnavailable'), side: 'top' },
-                            h('button', {
-                              type: 'button',
-                              role: 'radio',
-                              'aria-checked': editState.mode === 'keep',
-                              className: editState.mode === 'keep' ? 'dme-seg-btn is-active' : 'dme-seg-btn',
-                              disabled: editState.busy || !canKeep,
-                              onMouseDown: keepFocus,
-                              onClick: () => patchEdit(sessionId, { mode: 'keep', error: '' }),
-                            }, t('keep'))),
-                          h(Tip, { label: canClear ? t('clearHint') : t('forkUnavailable'), side: 'top' },
-                            h('button', {
-                              type: 'button',
-                              role: 'radio',
-                              'aria-checked': editState.mode === 'clear',
-                              className: editState.mode === 'clear' ? 'dme-seg-btn is-active' : 'dme-seg-btn',
-                              disabled: editState.busy || !canClear,
-                              onMouseDown: keepFocus,
-                              onClick: () => patchEdit(sessionId, { mode: 'clear', error: '' }),
-                            }, t('clear')))),
-                        editState.mode === 'keep' && canKeep
-                          ? h('div', { className: 'dme-seg dme-seg-sub', role: 'radiogroup', 'aria-label': t('clearLater') },
-                            h(Tip, { label: t('clearLaterHint'), side: 'top' },
+            const closeConfirm = () => {
+              if (editState.busy) return
+              patchEdit(sessionId, { confirming: false })
+              focusComposer(getSessionInput(ctx, sessionId))
+            }
+            const confirmEditSubmit = () => {
+              void submitEdit(sessionId, running, { confirmed: true })
+            }
+            const confirmCount = editState.confirmCount || editState.info?.laterUserCount || 0
+            const confirmDesc = confirmCount === 1
+              ? t('editConfirmDescOne')
+              : t('editConfirmDesc', { n: confirmCount })
+            const modalBtn = (props, label) => (Button
+              ? h(Button, props, label)
+              : h('button', { type: 'button', className: props.className, disabled: props.disabled, onClick: props.onClick }, label))
+            const confirmModal = editState.confirming && Modal
+              ? h(Modal, {
+                open: true,
+                tone: 'warning',
+                onClose: closeConfirm,
+                title: t('editConfirmTitle'),
+                closeLabel: t('cancel'),
+                description: confirmDesc,
+                footer: h(React.Fragment, null,
+                  modalBtn({ variant: 'outline', 'data-modal-autofocus': true, disabled: editState.busy, onClick: closeConfirm }, t('cancel')),
+                  modalBtn({ variant: 'primary', className: 'dme-danger', disabled: editState.busy || running, onClick: confirmEditSubmit }, editState.busy ? t('working') : t('editConfirmBtn'))),
+              })
+              : null
+            const confirmFallback = editState.confirming && !Modal
+              ? h('div', { className: 'dme-confirm-fallback', role: 'dialog', 'aria-label': t('editConfirmTitle') },
+                h('span', { className: 'dme-confirm-fallback-text' }, confirmDesc),
+                h('div', { className: 'dme-bar-actions' },
+                  renderBtn({ variant: 'outline', size: 'sm', disabled: editState.busy, onClick: closeConfirm }, t('cancel')),
+                  renderBtn({ variant: 'primary', size: 'sm', className: 'dme-danger', disabled: editState.busy || running, onClick: confirmEditSubmit }, editState.busy ? t('working') : t('editConfirmBtn'))))
+              : null
+
+            return h(React.Fragment, null,
+              h('div', { ref: dockRef, className: 'dme-dock', 'data-dme-edit-bar': '', onKeyDown: onDockKeyDown },
+                h('div', { className: 'dme-panel dme-panel-edit', role: 'region', 'aria-label': t('editingTitle') },
+                  h('div', { className: 'dme-bar-head' },
+                    h(Tip, { label: t('scrollToMessage'), side: 'top' },
+                      h('button', {
+                        type: 'button',
+                        className: 'dme-head-jump',
+                        onMouseDown: keepFocus,
+                        onClick: scrollToMessage,
+                      },
+                      h('span', { className: 'dme-head-icon', 'aria-hidden': true }, h(EditIcon, { size: 14 })),
+                      h('span', { className: 'dme-head-title' }, t('editingTitle')),
+                      editState.snippet
+                        ? h('span', { className: 'dme-head-snippet' }, editState.snippet)
+                        : null)),
+                    h('div', { className: 'dme-bar-actions' },
+                      renderBtn({
+                        variant: 'primary',
+                        size: 'sm',
+                        className: 'dme-submit-btn',
+                        disabled: !canSubmit,
+                        onMouseDown: keepFocus,
+                        onClick: () => void submitEdit(sessionId, running),
+                      }, submitLabel),
+                      renderBtn({
+                        variant: 'ghost',
+                        size: 'sm',
+                        className: 'dme-cancel-btn',
+                        disabled: editState.busy,
+                        'aria-label': t('cancel'),
+                        onClick: () => cancelEdit(sessionId),
+                      },
+                      h('span', null, t('cancel')),
+                      h('kbd', { className: 'dme-kbd', 'aria-hidden': true }, 'Esc')))),
+                  h('div', { className: 'dme-bar-controls' },
+                    editState.loading
+                      ? h('span', { className: 'dme-status-note', role: 'status' }, t('loading'))
+                      : info
+                        ? h(React.Fragment, null,
+                          h('div', { className: 'dme-seg', role: 'radiogroup', 'aria-label': t('editingTitle') },
+                            h(Tip, { label: canKeep ? t('keepHint') : t('keepUnavailable'), side: 'top' },
                               h('button', {
                                 type: 'button',
                                 role: 'radio',
-                                'aria-checked': editState.clearLater,
-                                className: editState.clearLater ? 'dme-seg-btn is-active' : 'dme-seg-btn',
-                                disabled: editState.busy,
+                                'aria-checked': editState.mode === 'keep',
+                                className: editState.mode === 'keep' ? 'dme-seg-btn is-active' : 'dme-seg-btn',
+                                disabled: editState.busy || !canKeep,
                                 onMouseDown: keepFocus,
-                                onClick: () => patchEdit(sessionId, { clearLater: true, error: '' }),
-                              }, t('clearLater'))),
-                            h(Tip, { label: t('textOnlyHint'), side: 'top' },
+                                onClick: () => patchEdit(sessionId, { mode: 'keep', error: '' }),
+                              }, t('keep'))),
+                            h(Tip, { label: canClear ? t('clearHint') : t('forkUnavailable'), side: 'top' },
                               h('button', {
                                 type: 'button',
                                 role: 'radio',
-                                'aria-checked': !editState.clearLater,
-                                className: !editState.clearLater ? 'dme-seg-btn is-active' : 'dme-seg-btn',
-                                disabled: editState.busy,
+                                'aria-checked': editState.mode === 'clear',
+                                className: editState.mode === 'clear' ? 'dme-seg-btn is-active' : 'dme-seg-btn',
+                                disabled: editState.busy || !canClear,
                                 onMouseDown: keepFocus,
-                                onClick: () => patchEdit(sessionId, { clearLater: false, error: '' }),
-                              }, t('textOnly'))))
-                          : !canKeep
-                            ? h('span', { className: 'dme-status-note' }, t('keepUnavailable'))
-                            : null)
-                      : null),
-                editState.error
-                  ? h('p', { className: 'dme-error dme-dock-error', role: 'alert' }, editState.error)
-                  : null))
+                                onClick: () => patchEdit(sessionId, { mode: 'clear', error: '' }),
+                              }, t('clear')))),
+                          editState.mode === 'keep' && canKeep
+                            ? h('div', { className: 'dme-seg dme-seg-sub', role: 'radiogroup', 'aria-label': t('clearLater') },
+                              h(Tip, { label: t('clearLaterHint'), side: 'top' },
+                                h('button', {
+                                  type: 'button',
+                                  role: 'radio',
+                                  'aria-checked': editState.clearLater,
+                                  className: editState.clearLater ? 'dme-seg-btn is-active' : 'dme-seg-btn',
+                                  disabled: editState.busy,
+                                  onMouseDown: keepFocus,
+                                  onClick: () => patchEdit(sessionId, { clearLater: true, error: '' }),
+                                }, t('clearLater'))),
+                              h(Tip, { label: t('textOnlyHint'), side: 'top' },
+                                h('button', {
+                                  type: 'button',
+                                  role: 'radio',
+                                  'aria-checked': !editState.clearLater,
+                                  className: !editState.clearLater ? 'dme-seg-btn is-active' : 'dme-seg-btn',
+                                  disabled: editState.busy,
+                                  onMouseDown: keepFocus,
+                                  onClick: () => patchEdit(sessionId, { clearLater: false, error: '' }),
+                                }, t('textOnly'))))
+                            : !canKeep
+                              ? h('span', { className: 'dme-status-note' }, t('keepUnavailable'))
+                              : null)
+                        : null),
+                  confirmFallback,
+                  editState.error
+                    ? h('p', { className: 'dme-error dme-dock-error', role: 'alert' }, editState.error)
+                    : null)),
+              confirmModal)
           }
 
           const showFailure = Boolean(latestFailure?.canRetry)
@@ -1167,8 +1252,8 @@ window.__ModuleLoader__.load({
           }, [sessionId, messageId])
 
           React.useEffect(() => {
-            if (running && confirming) setConfirming(false)
-          }, [running, confirming])
+            if ((running || !inContext) && confirming) setConfirming(false)
+          }, [running, inContext, confirming])
 
           React.useEffect(() => {
             if (!confirming) return
@@ -1177,7 +1262,11 @@ window.__ModuleLoader__.load({
             }
             const onKeyDown = e => {
               if (e.isComposing || e.keyCode === 229) return
-              if (e.key === 'Escape') setConfirming(false)
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                e.stopPropagation()
+                setConfirming(false)
+              }
             }
             document.addEventListener('pointerdown', onPointerDown, true)
             document.addEventListener('keydown', onKeyDown, true)
@@ -1202,9 +1291,11 @@ window.__ModuleLoader__.load({
           }
 
           if (confirming) {
-            const promptText = laterCount === 1
-              ? t('retryConfirmOne')
-              : t('retryConfirm', { n: laterCount })
+            const promptText = !loaded || laterCount === 0
+              ? t('retryConfirmUnknown')
+              : laterCount === 1
+                ? t('retryConfirmOne')
+                : t('retryConfirm', { n: laterCount })
             return h('span', { ref: wrapRef, className: 'dme-retry-confirm', role: 'group', 'aria-label': promptText },
               h('span', { className: 'dme-retry-confirm-text' }, promptText),
               renderBtn({
@@ -1238,7 +1329,7 @@ window.__ModuleLoader__.load({
               'aria-label': t('retryHint'),
               disabled,
               onClick: () => {
-                if (laterCount > 0) setConfirming(true)
+                if (!loaded || laterCount > 0) setConfirming(true)
                 else void runRetry()
               },
             }, h(RefreshIcon)))
@@ -1401,6 +1492,8 @@ window.__ModuleLoader__.load({
 .dme-retry-confirm{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;padding:2px 6px 2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-card-fill))}
 .dme-retry-confirm-text{font-size:12px;line-height:20px;color:var(--dsw-alias-label-primary)}
 .dme-retry-confirm-btn.dme-retry-confirm-btn,.dme-retry-cancel-btn.dme-retry-cancel-btn{height:22px;padding:0 8px;font-size:12px}
+.dme-confirm-fallback{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:7px 10px;border:.5px solid var(--dsw-alias-state-warn-secondary);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-state-warn-tertiary)}
+.dme-confirm-fallback-text{flex:1 1 auto;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .dme-danger.dme-danger{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color,#fff)}
 .dme-badge-tip{cursor:help}
 .dme-action:focus-visible,.dme-head-jump:focus-visible,.dme-seg-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}

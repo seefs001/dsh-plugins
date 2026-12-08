@@ -60,6 +60,11 @@ window.__ModuleLoader__.load({
         dockSendHint: 'Send annotations now without extra text',
         dockDefaultPrompt: 'Please address the attached annotations.',
         dockClear: 'Clear all',
+        clearTitle: 'Clear all pending annotations?',
+        clearDesc: 'This removes {n} pending annotations from your next message.',
+        deleteSentTitle: 'Delete sent annotation?',
+        deleteSentDesc: 'This annotation was already sent. Deleting it permanently removes its sent record.',
+        deleteSentTurnDesc: 'This annotation was already sent in turn {n}. Deleting it permanently removes its sent record.',
         intentNote: 'Note',
         intentFix: 'Fix',
         intentQuestion: 'Question',
@@ -105,6 +110,11 @@ window.__ModuleLoader__.load({
         dockSendHint: '不写补充说明，直接把待发标注发给 Agent',
         dockDefaultPrompt: '请处理附带的标注。',
         dockClear: '清空',
+        clearTitle: '清空所有待发标注？',
+        clearDesc: '将移除下条消息附带的 {n} 条待发标注。',
+        deleteSentTitle: '删除已发送标注？',
+        deleteSentDesc: '该标注已发送。删除后将永久移除这条已发送记录。',
+        deleteSentTurnDesc: '该标注已在第 {n} 轮发送。删除后将永久移除这条已发送记录。',
         intentNote: '说明',
         intentFix: '修改',
         intentQuestion: '追问',
@@ -814,6 +824,54 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const sentDeleteDesc = (t, turn) => (turn ? t('deleteSentTurnDesc', { n: turn }) : t('deleteSentDesc'))
+
+        function ConfirmDialog({ title, description, confirmLabel, busy, error, nested, onConfirm, onClose, Portal }) {
+          const t = useLocaleT()
+          const close = () => { if (!busy) onClose() }
+          const footer = h(React.Fragment, null,
+            renderBtn({
+              size: 'sm',
+              variant: 'outline',
+              disabled: busy,
+              'data-modal-autofocus': true,
+              onClick: close,
+            }, t('cancel')),
+            renderBtn({
+              size: 'sm',
+              variant: 'primary',
+              className: 'dann-danger-fill',
+              disabled: busy,
+              'aria-busy': busy || undefined,
+              onClick: onConfirm,
+            }, confirmLabel))
+          const body = error ? h('div', { className: 'dann-pop-err', role: 'alert' }, error) : undefined
+          if (Modal) {
+            return h(Modal, {
+              open: true,
+              onClose: close,
+              title,
+              description,
+              closeLabel: t('close'),
+              tone: 'warning',
+              backdropBlur: nested ? false : undefined,
+              className: 'dann-confirm-modal',
+              footer,
+            }, body)
+          }
+          const card = h('div', {
+            className: 'dann-pop',
+            'data-dann-ui': '',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': title,
+          },
+          h('p', { className: 'dann-confirm-desc' }, description),
+          body,
+          h('div', { className: 'dann-fb-foot' }, footer))
+          return Portal ? h(Portal, null, card) : card
+        }
+
         function AnnotationComposer({ request, onClose, Portal }) {
           const t = useLocaleT()
           const draftKey = `${request.sessionId}:${request.itemId ? `id:${request.itemId}` : JSON.stringify(request.anchor)}`
@@ -825,6 +883,7 @@ window.__ModuleLoader__.load({
           ))
           const [busy, setBusy] = React.useState(false)
           const [err, setErr] = React.useState('')
+          const [confirmDelete, setConfirmDelete] = React.useState(false)
           const inputRef = React.useRef(null)
           const popRef = React.useRef(null)
 
@@ -882,11 +941,19 @@ window.__ModuleLoader__.load({
             }
           }
 
+          const liveItem = request.mode === 'edit' && request.itemId
+            ? store.get(request.sessionId).items.find(entry => entry.id === request.itemId)
+            : null
+          const isConsumed = request.status === 'consumed' || liveItem?.status === 'consumed'
+          const consumedTurn = liveItem?.consumedAtTurn ?? request.consumedAtTurn
+
           const removeItem = async () => {
             if (!request.itemId || busy) return
             setBusy(true)
+            setErr('')
             try {
               await removeWithUndo(request.sessionId, [{ anchor: request.anchor, note: request.initialNote ?? note, intent: request.initialIntent ?? intent }], { sessionId: request.sessionId, action: 'remove', id: request.itemId })
+              setConfirmDelete(false)
               uiBus.dropDraft(draftKey)
               onClose()
             } catch (error) {
@@ -959,7 +1026,14 @@ window.__ModuleLoader__.load({
                     'data-danger': 'true',
                     'aria-label': t('remove'),
                     disabled: busy,
-                    onClick: () => void removeItem(),
+                    onClick: () => {
+                      if (isConsumed) {
+                        setErr('')
+                        setConfirmDelete(true)
+                      } else {
+                        void removeItem()
+                      }
+                    },
                   }, h(IconTrash, { size: 14 }))))
               : null,
             renderBtn({ size: 'sm', variant: 'ghost', disabled: busy, onClick: discard }, t('cancel')),
@@ -973,8 +1047,22 @@ window.__ModuleLoader__.load({
               onClick: () => void submit(),
             }, request.mode === 'edit' ? t('save') : t('add')))
 
+          const confirmEl = confirmDelete
+            ? h(ConfirmDialog, {
+              title: t('deleteSentTitle'),
+              description: sentDeleteDesc(t, consumedTurn),
+              confirmLabel: t('remove'),
+              busy,
+              error: err,
+              nested: true,
+              onConfirm: () => void removeItem(),
+              onClose: () => { setConfirmDelete(false); setErr('') },
+              Portal,
+            })
+            : null
+
           if (Modal) {
-            return h(Modal, {
+            const modalEl = h(Modal, {
               open: true,
               onClose: dismiss,
               title,
@@ -982,6 +1070,7 @@ window.__ModuleLoader__.load({
               className: 'dann-modal',
               footer,
             }, body)
+            return confirmEl ? h(React.Fragment, null, modalEl, confirmEl) : modalEl
           }
 
           const card = h('div', {
@@ -995,7 +1084,8 @@ window.__ModuleLoader__.load({
           body,
           h('div', { className: 'dann-fb-foot' }, footer))
 
-          return Portal ? h(Portal, null, card) : card
+          const fallbackEl = Portal ? h(Portal, null, card) : card
+          return confirmEl ? h(React.Fragment, null, fallbackEl, confirmEl) : fallbackEl
         }
 
         function SelectionActionBar({ sessionId, dismiss, readText, clearSelection, inputActions, useSession }) {
@@ -1087,6 +1177,9 @@ window.__ModuleLoader__.load({
           const [expanded, setExpanded] = React.useState(false)
           const [notice, setNotice] = React.useState('')
           const [hoverCard, setHoverCard] = React.useState(null)
+          const [confirmClear, setConfirmClear] = React.useState(false)
+          const [clearing, setClearing] = React.useState(false)
+          const [clearErr, setClearErr] = React.useState('')
           const hoverItemIdRef = React.useRef(null)
           const updateHoverCard = React.useCallback(next => {
             hoverItemIdRef.current = next ? next.item.id : null
@@ -1381,9 +1474,35 @@ window.__ModuleLoader__.load({
             : null
           const hoverNode = hoverEl && Portal ? h(Portal, null, hoverEl) : hoverEl
 
+          const handleConfirmClear = async () => {
+            if (clearing) return
+            setClearing(true)
+            setClearErr('')
+            try {
+              await removeWithUndo(sessionId, drafts, { sessionId, action: 'clear', scope: 'draft' })
+              setConfirmClear(false)
+            } catch (error) {
+              setClearErr(error?.message || t('saveFailed'))
+            } finally {
+              setClearing(false)
+            }
+          }
+
           return h(React.Fragment, null,
             composerNode,
             hoverNode,
+            confirmClear
+              ? h(ConfirmDialog, {
+                title: t('clearTitle'),
+                description: t('clearDesc', { n: drafts.length }),
+                confirmLabel: t('dockClear'),
+                busy: clearing,
+                error: clearErr,
+                onConfirm: () => void handleConfirmClear(),
+                onClose: () => { setConfirmClear(false); setClearErr('') },
+                Portal,
+              })
+              : null,
             h('div', { ref: dockRef, className: 'dann-dock', 'data-dann-ui': '' },
               h('div', { className: 'dann-dock-panel' },
                 single
@@ -1491,8 +1610,8 @@ window.__ModuleLoader__.load({
                           renderBtn({
                             size: 'sm',
                             variant: 'ghost',
-                            disabled: snap.saving,
-                            onClick: () => void removeWithUndo(sessionId, drafts, { sessionId, action: 'clear', scope: 'draft' }),
+                            disabled: snap.saving || clearing,
+                            onClick: () => { setClearErr(''); setConfirmClear(true) },
                           }, t('dockClear'))))
                       : null),
                 notice ? h('div', { className: 'dann-notice', role: 'status' }, notice) : null)))
@@ -1537,10 +1656,26 @@ window.__ModuleLoader__.load({
         function ForgeLineAnnotationCard({ target, annotation }) {
           const t = useLocaleT()
           const snap = useSessionAnnotations(target?.sessionId)
+          const [confirmDelete, setConfirmDelete] = React.useState(false)
+          const [deleting, setDeleting] = React.useState(false)
+          const [deleteErr, setDeleteErr] = React.useState('')
           const item = snap.items.find(entry => entry.id === annotation?.key)
           if (!item) return null
           const isDraft = item.status === 'draft'
-          return h('div', { className: 'dann-forge-card', 'data-dann-ui': '' },
+          const handleConfirmDelete = async () => {
+            if (deleting) return
+            setDeleting(true)
+            setDeleteErr('')
+            try {
+              await removeItemWithUndo(target.sessionId, item)
+              setConfirmDelete(false)
+            } catch (error) {
+              setDeleteErr(error?.message || t('saveFailed'))
+            } finally {
+              setDeleting(false)
+            }
+          }
+          const card = h('div', { className: 'dann-forge-card', 'data-dann-ui': '' },
             h('div', { className: 'dann-forge-head' },
               h('div', { className: 'dann-forge-meta' },
                 item.intent !== 'note' ? h(Tag, { tone: 'neutral' }, intentLabel(t, item.intent)) : null,
@@ -1559,6 +1694,8 @@ window.__ModuleLoader__.load({
                       anchor: item.anchor,
                       initialNote: item.note,
                       initialIntent: item.intent,
+                      status: item.status,
+                      consumedAtTurn: item.consumedAtTurn,
                     }),
                   }, h(IconEdit, { size: 14 }))),
                 !isDraft
@@ -1578,9 +1715,24 @@ window.__ModuleLoader__.load({
                     className: 'dann-icon-btn',
                     'data-danger': 'true',
                     'aria-label': t('remove'),
-                    onClick: () => void removeItemWithUndo(target.sessionId, item),
+                    onClick: () => {
+                      if (isDraft) void removeItemWithUndo(target.sessionId, item)
+                      else { setDeleteErr(''); setConfirmDelete(true) }
+                    },
                   }, h(IconTrash, { size: 14 }))))),
             h('div', { className: 'dann-forge-note' }, item.note))
+          if (!confirmDelete || isDraft) return card
+          return h(React.Fragment, null,
+            card,
+            h(ConfirmDialog, {
+              title: t('deleteSentTitle'),
+              description: sentDeleteDesc(t, item.consumedAtTurn),
+              confirmLabel: t('remove'),
+              busy: deleting,
+              error: deleteErr,
+              onConfirm: () => void handleConfirmDelete(),
+              onClose: () => { setConfirmDelete(false); setDeleteErr('') },
+            }))
         }
 
         function ForgeFileMenuAction({ target, file, dismiss }) {
@@ -1677,7 +1829,7 @@ window.__ModuleLoader__.load({
         }, ForgeToolbarBadge))
 
         ctx.inject(['forgeChanges'], scope => {
-          scope.effect(() => scope.forgeChanges.registerAnnotations({
+          scope.effect(() => scope.forgeChanges?.registerAnnotations?.({
             id: FORGE_SOURCE_ID,
             order: 10,
             observe(target) {
@@ -1726,6 +1878,9 @@ window.__ModuleLoader__.load({
 .dann-seldiv{width:.5px;height:14px;background:var(--dsw-alias-border-l2);flex:none}
 
 .dann-modal.dann-modal{width:min(440px,100%)}
+.dann-confirm-modal.dann-confirm-modal{width:min(420px,100%)}
+.dann-confirm-desc{margin:0;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13)}
+.dann-danger-fill.dann-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
 .dann-modal-body{display:flex;flex-direction:column;gap:10px}
 .dann-modal-danger-slot{margin-right:auto}
 .dann-quote-wrap{display:flex;min-width:0}

@@ -50,6 +50,10 @@ window.__ModuleLoader__.load({
       resumePick: 'Connects to a CLI session in this directory; your next message continues that thread.',
       firstUse: 'Choose an ACP model in the DSH model picker and send a message. Its activity will appear here.',
       setup: 'Manage providers', answeredByPreset: 'Full access · automatic', answeredByBypass: 'Bypass permissions · automatic', answeredByUser: 'Human response', bypassModeName: 'Bypass permissions', bypassModeDesc: 'Auto-approve all tool permission requests without asking.',
+      bypassModeConfirmTitle: 'Enable “{mode}”?',
+      bypassModeConfirmDesc: 'External CLI commands and file edits will run without interactive tool-permission prompts.',
+      bypassModeConfirmBody: 'Switching to “{mode}” disables interactive tool-permission approvals for this external CLI. This choice is saved as the provider’s default mode for new sessions and also propagates to spawned subagents.',
+      bypassModeConfirmAction: 'Enable mode',
       quietChildren: 'Other subagents ({n})', requestCount: '{n} waiting',
       scopeOnce: 'Full access auto-approves one-time requests; persistent choices still ask.',
       tabProviders: 'Providers', tabRecords: 'Activity', live: 'Live', offline: 'Reconnecting…',
@@ -276,6 +280,10 @@ window.__ModuleLoader__.load({
       resumePick: '连接到此目录的 CLI 会话，下一条消息直接接在该上下文后继续。',
       firstUse: '在 DSH 模型选择器选一个 ACP 模型并发送消息，执行活动就会出现在这里。',
       setup: '管理提供方', answeredByPreset: '完全访问 · 自动回应', answeredByBypass: '跳过全部权限 · 自动允许', answeredByUser: '人工回应', bypassModeName: '跳过全部权限', bypassModeDesc: '自动放行所有工具权限请求，不再逐条询问。',
+      bypassModeConfirmTitle: '启用「{mode}」模式？',
+      bypassModeConfirmDesc: '外部 CLI 执行命令与修改文件时将不再逐条弹窗请求权限审批。',
+      bypassModeConfirmBody: '切换到「{mode}」将关闭此外部 CLI 的交互式工具权限审批。该选择会保存为当前提供方新建会话的默认模式，并自动传递给派生的子智能体。',
+      bypassModeConfirmAction: '确认启用',
       quietChildren: '其他子任务（{n}）', requestCount: '{n} 项待回应',
       scopeOnce: '完全访问预设会自动放行单次权限请求，持久授权仍需手动确认。',
       tabProviders: '提供方', tabRecords: '活动', live: '实时', offline: '正在重连…',
@@ -1146,6 +1154,20 @@ window.__ModuleLoader__.load({
     const localizeModeOption = (item, t) => item?.value === 'bypass-permissions'
       ? { ...item, name: t('bypassModeName'), description: t('bypassModeDesc') }
       : item
+    const isBypassOrFullAccessMode = modeId => {
+      if (typeof modeId !== 'string') return false
+      const key = modeId.trim().toLowerCase().replace(/[\s_]+/gu, '-')
+      return key === 'bypass-permissions'
+        || key === 'bypasspermissions'
+        || key === 'bypass'
+        || key === 'skip-permissions'
+        || key === 'skippermissions'
+        || key === 'yolo'
+        || key === 'dontask'
+        || key === 'dont-ask'
+        || key === 'full-access'
+        || key === 'fullaccess'
+    }
 
     const STOP_REASON_KEYS = { max_tokens: 'stopMaxTokens', max_turn_requests: 'stopMaxTurnRequests', refusal: 'stopRefusal', cancelled: 'stopCancelled', canceled: 'stopCancelled', end_turn: 'stopEndTurn' }
     const stopReasonText = (reason, t) => {
@@ -1254,9 +1276,10 @@ window.__ModuleLoader__.load({
         const confirmStore = { current: null, resolve: null, listeners: new Set() }
         const notifyConfirm = () => { for (const fn of confirmStore.listeners) fn() }
         const askConfirm = (body, opts = {}) => new Promise(resolve => {
+          if (!Modal) { resolve(false); return }
           confirmStore.resolve?.(false)
           confirmStore.resolve = resolve
-          confirmStore.current = { body, title: opts.title, confirmLabel: opts.confirmLabel, danger: Boolean(opts.danger) }
+          confirmStore.current = { body, title: opts.title, description: opts.description, confirmLabel: opts.confirmLabel, danger: Boolean(opts.danger) }
           notifyConfirm()
         })
         const finishConfirm = ok => {
@@ -1266,6 +1289,16 @@ window.__ModuleLoader__.load({
           notifyConfirm()
           resolve?.(ok)
         }
+        const confirmBypassMode = async (nextMode, currentMode, modeName, tt) => {
+          if (!isBypassOrFullAccessMode(nextMode) || nextMode === currentMode) return true
+          const label = modeName || nextMode
+          return askConfirm(tt('bypassModeConfirmBody', { mode: label }), {
+            title: tt('bypassModeConfirmTitle', { mode: label }),
+            description: tt('bypassModeConfirmDesc'),
+            confirmLabel: tt('bypassModeConfirmAction'),
+            danger: true,
+          })
+        }
         ctx.effect(() => () => finishConfirm(false), 'acp-workbench: confirm cleanup')
         function ConfirmModal() {
           const tt = useT()
@@ -1274,16 +1307,18 @@ window.__ModuleLoader__.load({
             () => confirmStore.current,
           )
           React.useEffect(() => () => finishConfirm(false), [])
-          if (!item) return null
+          if (!item || !Modal) return null
           return h(Modal, {
             open: true,
+            tone: item.danger ? 'warning' : undefined,
             onClose: () => finishConfirm(false),
             title: item.title || tt('confirmTitle'),
+            description: item.description || undefined,
             closeLabel: tt('cancelAction'),
             footer: h(React.Fragment, null,
               h(Button, { variant: 'outline', 'data-modal-autofocus': true, onClick: () => finishConfirm(false) }, tt('cancelAction')),
               h(Button, { variant: 'primary', className: item.danger ? 'aw-danger-fill' : undefined, onClick: () => finishConfirm(true) }, item.confirmLabel || tt('confirmAction'))),
-          }, h('p', { className: 'aw-confirm-body' }, item.body))
+          }, item.body ? h('p', { className: 'aw-confirm-body' }, item.body) : null)
         }
 
         const EMPTY_SET = new Set()
@@ -4031,6 +4066,17 @@ window.__ModuleLoader__.load({
                   options: (option.choices ?? []).map(item => ({ value: item.value, label: item.name ?? item.value, description: item.description ?? '' })),
                   op: value => ({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: option.id, value }) }) : []
           const entries = info ? configEntries(info, tt).filter(e => e.category !== 'model' && (!composerMode || e.category !== 'mode') && (e.category !== 'thought_level' || view.data.selected?.model === 'default')) : []
+          const runConfigChange = async (entry, values) => {
+            if (entry.category === 'mode') {
+              const nextMode = values.modeId ?? values.value
+              if (isBypassOrFullAccessMode(nextMode) && nextMode !== entry.value) {
+                close()
+                const picked = entry.options?.find(item => item.value === nextMode)
+                if (!await confirmBypassMode(nextMode, entry.value, picked?.label, tt)) return
+              }
+            }
+            view.run(values)
+          }
           const title = `${provider.label} · ${tt('cliOptions')}`
           return h(React.Fragment, null, h('div', { style: { anchorName }, 'aria-hidden': true }),
             h('section', { ref: popup, className: 'acpw aw-options aw-section', style: { positionAnchor: anchorName },
@@ -4045,12 +4091,12 @@ window.__ModuleLoader__.load({
             !binding || !CONNECTED.has(binding.state) ? h(React.Fragment, null,
               h('p', { className: 'aw-note' }, tt(!binding ? 'firstTurn' : binding.archived ? 'archivedHint' : 'noConfig')),
               draftEntries.length ? h(React.Fragment, null,
-                h('div', { className: 'aw-config' }, draftEntries.map(entry => h(ConfigControl, { key: entry.id, entry, disabled: blocked, onChange: values => view.run(values) }))),
+                h('div', { className: 'aw-config' }, draftEntries.map(entry => h(ConfigControl, { key: entry.id, entry, disabled: blocked, onChange: values => { void runConfigChange(entry, values) } }))),
                 h('p', { className: 'aw-note' }, tt('draftOptionHint'))) : null,
               h('div', { className: 'aw-row' }, h(Button, { size: 'sm', variant: 'outline', disabled: blocked || binding?.archived, onClick: () => view.run({ action: 'native-connect', dshSessionId: sessionId, externalId: binding?.id, route: provider.route }) }, tt('connectOnly'))),
               !binding ? h(CliHistory, { key: sessionId + ':' + provider.route, sessionId, provider, view, disabled: blocked }) : null) : null,
             binding && !info && !error ? h('p', { className: 'aw-note', role: 'status' }, tt('loading')) : null,
-            entries.length ? h('div', { className: 'aw-config' }, entries.map(entry => h(ConfigControl, { key: entry.id, entry, disabled: !enabled, onChange: values => view.run(values.action ? values : { action: 'configure', sessionId: binding.id, ...values }) }))) : null,
+            entries.length ? h('div', { className: 'aw-config' }, entries.map(entry => h(ConfigControl, { key: entry.id, entry, disabled: !enabled, onChange: values => { void runConfigChange(entry, values.action ? values : { action: 'configure', sessionId: binding.id, ...values }) } }))) : null,
             info?.commands?.length ? h(CommandForm, { session: info, disabled: !enabled, onRun: async (command, args) => {
               const result = await view.run({ action: 'native-command', dshSessionId: sessionId, externalId: binding.id, commandStamp: info.commandStamp, command, arguments: args })
               if (result) close()
@@ -5594,6 +5640,14 @@ window.__ModuleLoader__.load({
             return Tooltip ? h(Tooltip, { key: opt.id, label: tooltip, side: 'top', portal: true }, btn) : React.cloneElement(btn, { key: opt.id, title: tooltip })
           }
 
+          const selectMode = async (nextMode, op) => {
+            if (nextMode === currentMode) return
+            const optList = modes ? modes.options : (modeOpt?.choices ?? EMPTY)
+            const picked = optList.find(item => item.value === nextMode)
+            if (!await confirmBypassMode(nextMode, currentMode, picked?.name, tt)) return
+            view.run(op)
+          }
+
           return h('div', { className: 'acpw aw-tb' },
             modes ? h(ToolbarSelect, {
               label: tt('mode'),
@@ -5604,7 +5658,7 @@ window.__ModuleLoader__.load({
               tone: isPlanMode ? 'plan' : undefined,
               icon: modeGlyphOf(currentMode, 'trigger'),
               optionIcon: id => modeGlyphOf(id, 'menu'),
-              onSelect: modeId => view.run({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, modeId }),
+              onSelect: modeId => { void selectMode(modeId, { action: 'native-set-option', dshSessionId: sessionId, route: controls.route, modeId }) },
             }) : modeOpt ? h(ToolbarSelect, {
               label: tt('mode'),
               description: modeOpt.description,
@@ -5615,7 +5669,7 @@ window.__ModuleLoader__.load({
               tone: isPlanMode ? 'plan' : undefined,
               icon: modeGlyphOf(currentMode, 'trigger'),
               optionIcon: id => modeGlyphOf(id, 'menu'),
-              onSelect: value => view.run({ action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: modeOpt.id, value }),
+              onSelect: value => { void selectMode(value, { action: 'native-set-option', dshSessionId: sessionId, route: controls.route, configId: modeOpt.id, value }) },
             }) : null,
             contextOpt ? h(ToolbarSelect, {
               label: contextOpt.name || tt('context'),
@@ -6133,7 +6187,7 @@ window.__ModuleLoader__.load({
           yield ctx.slots.register({ name: 'conversation.session.panel.section', id: 'acp-background-tasks', order: 305, label: () => t('bgTasks'), locale: NS }, AcpBackgroundTasksPanelSection)
           yield ctx.slots.register({ name: 'conversation.session.panel.section.actions', key: 'acp-background-tasks', locale: NS }, AcpBackgroundTasksPanelProgress)
         })
-        ctx.inject(['sessionActivities'], scope => scope.effect(() => scope.sessionActivities.registerSource({
+        ctx.inject(['sessionActivities'], scope => scope.effect(() => scope.sessionActivities?.registerSource?.({
           id: 'acp-background-tasks',
           title: () => t('bgTasks'),
           observe(sessionId) {
@@ -6495,133 +6549,8 @@ window.__ModuleLoader__.load({
 .aw-page-inner{display:flex;flex-direction:column;gap:20px;width:100%;max-width:calc(960px + 2 * clamp(24px,4vw,48px));margin:0 auto;padding:28px clamp(24px,4vw,48px) 48px}
 [data-platform=darwin] .aw-page-inner{padding-top:calc(28px + var(--dsh-frame-top-clearance,0px))}
 @media (max-width:768px){.aw-page-inner,[data-platform=darwin] .aw-page-inner{padding:8px 16px calc(36px + env(safe-area-inset-bottom,0px));gap:14px}}
-.aw-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
-.aw-head h1{font-size:20px;line-height:28px;font-weight:600}
-.aw-head .aw-note{margin-top:4px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
-.aw-head-actions{display:flex;align-items:center;gap:10px;flex:none}
-.aw-page button:not(.aw-prov,.aw-template){white-space:nowrap;flex-shrink:0}
-.aw-live{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
-.aw-banner{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
-.aw-banner[data-tone=error]{background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}
-.aw-banner>svg{flex:none;margin-top:1px}
-.aw-banner-text{display:flex;flex-direction:column;gap:4px;min-width:0}
-.aw-hub{display:grid;grid-template-columns:minmax(220px,260px) minmax(0,1fr);gap:20px;align-items:start}
-@container (max-width:768px){.aw-hub{grid-template-columns:minmax(0,1fr);gap:14px}}
-.aw-rail{display:flex;flex-direction:column;gap:4px;min-width:0;position:sticky;top:16px}
-@container (max-width:768px){
-.aw-rail{position:static;flex-direction:row;gap:6px;overflow-x:auto;padding:2px;overscroll-behavior-x:contain;scrollbar-width:none}
-.aw-rail::-webkit-scrollbar{display:none}
-.aw-rail .aw-prov{flex:0 0 auto;justify-content:center;width:auto;max-width:100%;border-color:var(--dsw-alias-border-l2);border-radius:999px;padding:5px 12px}
-.aw-rail .aw-prov[aria-current=true]{border-color:var(--dsw-alias-state-business-primary)}
-.aw-rail :is(.aw-prov-sub,.aw-engine-state,.aw-engine-sep,.aw-engine-latency,.aw-engine-badge){display:none}
-}
-.aw-prov{display:flex;flex-direction:column;gap:4px;width:100%;padding:9px 10px;border:.5px solid transparent;border-radius:var(--dsw-radius-md,10px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;min-width:0;transition:background-color 120ms ease}
-@media (hover:hover){.aw-prov:hover{background:var(--dsw-alias-interactive-bg-hover)}}
-.aw-prov[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active)}
-.aw-prov-top{display:flex;align-items:center;gap:6px;min-width:0}
-.aw-prov-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.aw-engine-row{display:flex;align-items:center;gap:8px;min-width:0;width:100%;flex-wrap:nowrap}
-.aw-engine-rail{display:inline-flex;align-items:center;justify-content:center;width:12px;height:14px;flex:none}
-.aw-engine-badge{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);flex:none}
-.aw-engine-badge[data-engine=grok-build]{color:var(--dsw-alias-label-primary)}
-.aw-engine-badge[data-engine=antigravity]{color:var(--dsw-alias-state-business-primary)}
-.aw-engine-badge[data-engine=claude-code]{color:var(--dsw-alias-state-warn-primary)}
-.aw-engine-badge[data-engine=codex],.aw-engine-badge[data-engine=pi]{color:var(--dsw-alias-state-success-primary)}
-.aw-engine-badge[data-engine=hermes]{color:var(--dsw-alias-state-business-primary)}
-.aw-engine-main{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto}
-.aw-engine-sep{color:var(--dsw-alias-label-tertiary);flex:none;opacity:.6}
-.aw-engine-state{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);white-space:nowrap;flex:none}
-.aw-engine-state[data-tone=ok]{color:var(--dsw-alias-state-success-primary)}
-.aw-engine-state[data-tone=active]{color:var(--dsw-alias-state-business-primary)}
-.aw-engine-state[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}
-.aw-engine-state[data-tone=error]{color:var(--dsw-alias-state-error-primary)}
-.aw-engine-latency{margin-left:auto;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap;flex:none}
-.aw-prov-sub{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-left:20px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.aw-engine-meta{display:inline-flex;align-items:center;gap:6px;align-self:flex-start}
-.aw-auth-bar{gap:10px}
-.aw-logout.aw-logout{margin-inline-start:auto;color:var(--dsw-alias-label-secondary)}
-@media (hover:hover){.aw-logout.aw-logout:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}}
-.aw-engine-error{min-width:0;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}
-.aw-engine-error-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:12px;line-height:18px}
-.aw-advanced{min-width:0}
-.aw-advanced-body{margin-top:10px}
-.aw-checklist{display:flex;flex-wrap:wrap;gap:6px 14px;min-width:0}
-.aw-check{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.aw-check-add{display:flex;align-items:center;gap:6px;min-width:0}
 .aw-item-sub{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.aw-hero{display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:var(--dsw-radius-xl,16px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);min-width:0}
-.aw-hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.aw-hero-title{display:flex;flex-direction:column;gap:4px;flex:1 1 200px;min-width:0}
-.aw-hero-title h2{font-size:16px;font-weight:500;line-height:24px}
-.aw-hero-cmd{max-width:100%;overflow-wrap:anywhere;font-size:12px;color:var(--dsw-alias-label-secondary)}
-.aw-hero-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:100%}
-.aw-catalog-head{display:flex;flex-direction:column;gap:10px}
-.aw-catalog-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.aw-catalog-bar .aw-input{flex:1 1 220px}
-.aw-chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.aw-chip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease}
-@media (hover:hover){.aw-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-.aw-chip[aria-pressed=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary);font-weight:500}
-.aw-dirty{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-state-warn-tertiary);border:.5px solid var(--dsw-alias-state-warn-secondary);color:var(--dsw-alias-label-primary);font-size:12px}
-.aw-catalog{display:flex;flex-direction:column;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);overflow:hidden;min-width:0}
-.aw-box .aw-catalog{border:0;border-top:.5px solid var(--dsw-alias-border-l1);border-radius:0 0 var(--dsw-radius-xl,16px) var(--dsw-radius-xl,16px);margin:0 -16px -16px;background:transparent}
-.aw-box .aw-empty-card{border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-module-platform)}
-.aw-model-row{display:flex;align-items:center;gap:12px;padding:12px 16px;min-width:0;border-top:.5px solid var(--dsw-alias-border-l1);transition:background-color 120ms ease,opacity 120ms ease}
-.aw-model-row:first-child{border-top:0}
-@media (hover:hover){.aw-model-row:hover{background:var(--dsw-alias-interactive-bg-hover)}}
-.aw-model-row[data-hidden=true] .aw-model-name{color:var(--dsw-alias-label-secondary)}
-.aw-model-body{display:flex;flex-direction:column;gap:4px;flex:1 1 auto;min-width:0}
-.aw-model-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
-.aw-model-name{font-size:14px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-primary)}
-.aw-model-id{font-size:11px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
-.aw-model-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.aw-pills{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:2px;min-width:0}
-.aw-pill{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);white-space:nowrap}
-.aw-pill[data-tone=fast]{color:var(--dsw-alias-state-warn-primary);background:var(--dsw-alias-state-warn-tertiary);border-color:transparent}
-.aw-pill[data-tone=accent]{color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-tertiary);border-color:transparent}
-.aw-pill[data-tone=error]{color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-interactive-bg-hover-danger);border-color:transparent}
-.aw-pill[data-tone=thought]{color:var(--dsw-alias-label-primary)}
-.aw-sub-card{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border-radius:var(--dsw-radius-xl,16px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);min-width:0}
-.aw-sub-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
-.aw-sub-head h3{font-size:13px;font-weight:500;line-height:20px}
-.aw-sub-account{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:12px;line-height:18px}
-.aw-quota-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
-.aw-quota-item{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:var(--dsw-radius-lg,12px);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-module-platform);min-width:0}
-.aw-quota-top{display:flex;flex-direction:column;gap:4px;min-width:0}
-.aw-quota-label{font-size:12px;color:var(--dsw-alias-label-secondary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.aw-quota-pct{font-size:20px;line-height:28px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
-.aw-quota-pct[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}
-.aw-quota-pct[data-tone=error]{color:var(--dsw-alias-state-error-primary)}
-.aw-quota-track{width:100%;height:6px;border-radius:999px;background:var(--dsw-alias-border-l1);overflow:hidden}
-.aw-quota-fill{display:block;height:100%;border-radius:inherit;background:var(--dsw-alias-state-business-primary);transition:width 180ms ease}
-.aw-quota-fill[data-tone=warn]{background:var(--dsw-alias-state-warn-primary)}
-.aw-quota-fill[data-tone=error]{background:var(--dsw-alias-state-error-primary)}
-.aw-quota-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.aw-sub-stats{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l1);font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-.aw-sub-stats strong{font-weight:500;color:var(--dsw-alias-label-secondary)}
 .aw-url-link{color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));text-decoration:underline;overflow-wrap:anywhere;font-size:12px}
-.aw-empty-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:36px 20px;border:.5px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);text-align:center;color:var(--dsw-alias-label-secondary)}
-.aw-stack{display:flex;flex-direction:column;gap:14px;min-width:0}
-.aw-box{display:flex;flex-direction:column;gap:14px;padding:16px;border-radius:var(--dsw-radius-xl,16px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);min-width:0}
-.aw-box-head{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
-.aw-box-head h2,.aw-box-head h3{font-size:14px;font-weight:500;line-height:20px}
-.aw-templates{display:flex;flex-direction:column;gap:8px;min-width:0}
-.aw-templates-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.aw-templates-title{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
-.aw-template-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
-.aw-template{display:flex;flex-direction:column;gap:3px;min-width:0;padding:8px 10px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}
-@media (hover:hover){.aw-template:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}}
-.aw-template:disabled{opacity:.55;cursor:default}
-.aw-template[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-tertiary)}
-.aw-template-top{display:flex;align-items:center;gap:6px;min-width:0}
-.aw-template-cmd{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.aw-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.aw-form .aw-wide{grid-column:1/-1}
-@container (max-width:560px){.aw-form{grid-template-columns:minmax(0,1fr)}}
-.aw-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;font-size:12px;line-height:18px}
-.aw-facts dt{color:var(--dsw-alias-label-tertiary)}
-.aw-facts dd{min-width:0;overflow-wrap:anywhere}
-.aw-tags{display:flex;flex-wrap:wrap;gap:6px}
 .aw-found{display:flex;flex-direction:column;gap:2px}
 .aw-previous{max-height:12rem;overflow:auto;overscroll-behavior:contain}
 :is(.aw-dock,.aw-options) .aw-found{max-height:12rem;overflow:auto;overscroll-behavior:contain}

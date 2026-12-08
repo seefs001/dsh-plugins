@@ -5,6 +5,8 @@ window.__ModuleLoader__.load({
     let prim = {}
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const {
+      Button,
+      Modal,
       Tooltip,
       IconBranchOutlineRegular,
       IconUploadOutlineRegular,
@@ -35,11 +37,23 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.dgc-pill:hover,.dgc-commit:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .dgc-pill:focus-visible,.dgc-commit:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .dgc-branch{min-width:0;max-width:160px;overflow:hidden;text-overflow:ellipsis}
-.dgc-sep{color:var(--dsw-alias-label-caption)}
+.dgc-sep,.dgc-summary-sep{color:var(--dsw-alias-label-caption)}
 .dgc-add{color:var(--dsw-alias-state-success-primary)}
 .dgc-del{color:var(--dsw-alias-state-error-primary)}
+.dgc-summary{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-module-platform));font-size:13px;line-height:20px}
+.dgc-summary-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.dgc-summary-key{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px}
+.dgc-summary-val{min-width:0;display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
+.dgc-summary-val-wrap{flex-wrap:wrap;row-gap:2px}
+.dgc-summary-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dgc-summary-val svg{flex:none;width:14px;height:14px;color:var(--dsw-alias-label-tertiary)}
+.dgc-summary-omitted{color:var(--dsw-alias-label-secondary);font-size:12px}
+.dgc-diff-link{flex:none;margin:0;padding:0;border:0;background:0 0;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;cursor:pointer}
+.dgc-diff-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:3px}
+.dgc-confirm-inline{display:inline-flex;align-items:center;gap:4px;flex:none}
+@media (hover:hover){.dgc-diff-link:hover{text-decoration:underline}}
 @media (max-width:600px){.dgc-anchor{flex:0 1 auto;max-width:136px}.dgc-pill{gap:3px;padding:1px 4px;font-size:11px}.dgc-commit{padding:2px 5px}.dgc-commit-label,.dgc-branch,.dgc-sep,.dgc-files,.dgc-omitted{display:none}}
-@media (pointer:coarse){.dgc-pill,.dgc-commit{min-height:36px}}
+@media (pointer:coarse){.dgc-pill,.dgc-commit{min-height:36px}.dgc-diff-link{min-height:28px;display:inline-flex;align-items:center}}
 @media (prefers-reduced-motion:reduce){.dgc-spin{animation:none}}
 `
 
@@ -62,6 +76,15 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.6-3.9' }))
 
     const wrapTip = (label, child) => (Tooltip ? h(Tooltip, { label, side: 'top', portal: true }, child) : child)
+    const renderBtn = ({ variant = 'ghost', size = 'md', ...rest }, ...children) => (Button
+      ? h(Button, { variant, size, ...rest }, ...children)
+      : h('button', { type: 'button', ...rest }, ...children))
+    const repoLabel = root => {
+      if (typeof root !== 'string' || !root) return ''
+      const trimmed = root.replace(/[\\/]+$/, '')
+      const idx = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+      return idx >= 0 ? trimmed.slice(idx + 1) : trimmed
+    }
 
     const DICTS = {
       en: {
@@ -81,6 +104,14 @@ window.__ModuleLoader__.load({
         commitSuccess: 'Committed & pushed {commit}: {message}',
         commitOnlySuccess: 'Committed {commit}: {message}',
         commitFailed: 'Commit & push failed:',
+        confirmTitle: 'Commit & push changes?',
+        confirmDesc: 'Stages all uncommitted changes (including untracked files), generates a commit message, commits, and pushes to the remote branch.',
+        confirmBranch: 'Branch',
+        confirmRepo: 'Repository',
+        confirmChanges: 'Changes',
+        confirmViewDiff: 'View diff',
+        confirmAction: 'Commit & Push',
+        cancel: 'Cancel',
       },
       zh: {
         files: '{n} 个文件',
@@ -99,6 +130,14 @@ window.__ModuleLoader__.load({
         commitSuccess: '已提交并推送 {commit}：{message}',
         commitOnlySuccess: '已提交 {commit}：{message}',
         commitFailed: '提交并推送失败：',
+        confirmTitle: '确认提交并推送',
+        confirmDesc: '将暂存全部未提交改动（含未跟踪文件），自动生成提交信息，提交并推送到远端分支。',
+        confirmBranch: '分支',
+        confirmRepo: '仓库',
+        confirmChanges: '改动',
+        confirmViewDiff: '查看差异',
+        confirmAction: '确认提交并推送',
+        cancel: '取消',
       },
     }
 
@@ -247,11 +286,17 @@ window.__ModuleLoader__.load({
           const panel = usePanel(sessionId)
           const sum = useUncommitted(sessionId, trigger(panel))
           const [busy, setBusy] = React.useState(false)
+          const [confirmOpen, setConfirmOpen] = React.useState(false)
+          const checkout = panel?.checkout?.state === 'ready' ? panel.checkout.checkout : null
+          const hasChanges = sum != null && (sum.files > 0 || sum.omitted > 0)
           React.useEffect(() => {
             setBusy(inFlight.has(sessionId))
+            setConfirmOpen(false)
           }, [sessionId])
-          if (panel == null || panel.checkout?.state !== 'ready') return null
-          const { checkout } = panel.checkout
+          React.useEffect(() => {
+            if (confirmOpen && (busy || !checkout?.branch || !hasChanges)) setConfirmOpen(false)
+          }, [confirmOpen, busy, checkout?.branch, hasChanges])
+          if (checkout == null) return null
           const branch = checkout.branch || (checkout.commit ? checkout.commit.slice(0, 7) : t('detached'))
           const parts = []
           if (sum == null) {
@@ -268,7 +313,6 @@ window.__ModuleLoader__.load({
           }
           if (sum?.omitted > 0) parts.push(h('span', { key: 'omitted', className: 'dgc-omitted' }, t('omitted').replace('{n}', String(sum.omitted))))
 
-          const hasChanges = sum != null && (sum.files > 0 || sum.omitted > 0)
           const canCommitPush = Boolean(checkout.branch) && (hasChanges || busy)
           const commitPush = async () => {
             if (inFlight.has(sessionId)) return
@@ -300,20 +344,106 @@ window.__ModuleLoader__.load({
             }
           }
 
+          const openConfirm = () => {
+            if (busy || inFlight.has(sessionId) || !checkout.branch || !hasChanges) return
+            setConfirmOpen(true)
+          }
+          const closeConfirm = () => {
+            setConfirmOpen(false)
+          }
+          const confirmCommitPush = () => {
+            if (busy || inFlight.has(sessionId)) return
+            setConfirmOpen(false)
+            void commitPush()
+          }
+          const viewDiffFromModal = () => {
+            setConfirmOpen(false)
+            open(sessionId, t)
+          }
+
+          const repoName = repoLabel(checkout.root)
+          const summaryChanges = []
+          if (sum == null) {
+            summaryChanges.push(h('span', { key: 'state' }, t(sum === undefined ? 'loading' : 'unavailable')))
+          } else {
+            if (sum.files > 0) {
+              summaryChanges.push(
+                h('span', { key: 'a', className: 'dgc-add' }, `+${sum.additions}`),
+                h('span', { key: 'd', className: 'dgc-del' }, `−${sum.deletions}`),
+                h('span', { key: 's', className: 'dgc-summary-sep', 'aria-hidden': true }, '·'),
+                h('span', { key: 'f' }, sum.files === 1 ? t('file') : t('files').replace('{n}', String(sum.files))),
+              )
+            }
+            if (sum.omitted > 0) {
+              if (sum.files > 0) summaryChanges.push(h('span', { key: 'os', className: 'dgc-summary-sep', 'aria-hidden': true }, '·'))
+              summaryChanges.push(h('span', { key: 'o', className: 'dgc-summary-omitted' }, t('omitted').replace('{n}', String(sum.omitted))))
+            }
+          }
+
+          const confirmDialog = confirmOpen && Modal
+            ? h(Modal, {
+              open: true,
+              onClose: closeConfirm,
+              title: t('confirmTitle'),
+              tone: 'warning',
+              closeLabel: t('cancel'),
+              description: t('confirmDesc'),
+              footer: h(React.Fragment, null,
+                renderBtn({ variant: 'outline', 'data-modal-autofocus': true, onClick: closeConfirm }, t('cancel')),
+                renderBtn({ variant: 'primary', disabled: busy, onClick: confirmCommitPush }, t('confirmAction'))),
+            },
+            h('div', { className: 'dgc-summary' },
+              h('div', { className: 'dgc-summary-row' },
+                h('span', { className: 'dgc-summary-key' }, t('confirmBranch')),
+                h('span', { className: 'dgc-summary-val', title: branch },
+                  h(IconBranch),
+                  h('span', { className: 'dgc-summary-text' }, branch))),
+              repoName
+                ? h('div', { className: 'dgc-summary-row' },
+                  h('span', { className: 'dgc-summary-key' }, t('confirmRepo')),
+                  h('span', { className: 'dgc-summary-val', title: checkout.root },
+                    h('span', { className: 'dgc-summary-text' }, repoName)))
+                : null,
+              h('div', { className: 'dgc-summary-row' },
+                h('span', { className: 'dgc-summary-key' }, t('confirmChanges')),
+                h('span', { className: 'dgc-summary-val dgc-summary-val-wrap' },
+                  ...summaryChanges,
+                  h('button', {
+                    type: 'button',
+                    className: 'dgc-diff-link',
+                    onClick: viewDiffFromModal,
+                  }, t('confirmViewDiff'))))))
+            : null
+
           const pillLabel = `${branch} · ${t('open')} (${t('scope')})`
           const commitLabel = busy ? t('committing') : t('commitPush')
           const commitButton = canCommitPush
-            ? wrapTip(busy ? t('committing') : `${t('commitPush')} · ${t('commitPushHint')}`,
-              h('button', {
-                type: 'button',
-                className: 'dgc-commit',
-                disabled: busy,
-                'aria-busy': busy,
-                'aria-label': commitLabel,
-                onClick: () => void commitPush(),
-              },
-              busy ? h(IconSpinner) : h(IconCommitPush),
-              h('span', { className: 'dgc-commit-label' }, commitLabel)))
+            ? (confirmOpen && !Modal
+              ? h('span', { className: 'dgc-confirm-inline', role: 'group', 'aria-label': t('confirmTitle') },
+                h('button', {
+                  type: 'button',
+                  className: 'dgc-commit',
+                  disabled: busy,
+                  onClick: confirmCommitPush,
+                }, t('confirmAction')),
+                h('button', {
+                  type: 'button',
+                  className: 'dgc-pill',
+                  disabled: busy,
+                  onClick: closeConfirm,
+                }, t('cancel')))
+              : wrapTip(busy ? t('committing') : `${t('commitPush')} · ${t('commitPushHint')}`,
+                h('button', {
+                  type: 'button',
+                  className: 'dgc-commit',
+                  disabled: busy,
+                  'aria-busy': busy,
+                  'aria-haspopup': 'dialog',
+                  'aria-label': commitLabel,
+                  onClick: openConfirm,
+                },
+                busy ? h(IconSpinner) : h(IconCommitPush),
+                h('span', { className: 'dgc-commit-label' }, commitLabel))))
             : null
 
           return h('span', { className: 'dgc-anchor', 'data-git-changes': true },
@@ -327,7 +457,8 @@ window.__ModuleLoader__.load({
             h(IconBranch),
             h('span', { className: 'dgc-branch' }, branch),
             ...parts),
-            commitButton)
+            commitButton,
+            confirmDialog)
         }
 
         ctx.slots.inject(SLOT, () => ctx.slots.register({

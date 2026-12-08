@@ -220,7 +220,11 @@ window.__ModuleLoader__.load({
       copyId: 'Copy session ID',
       copyPath: 'Copy directory',
       stop: 'Stop',
+      stopTitle: 'Stop this run?',
+      stopText: 'Immediately cancels the running Hub session ({run}) and reports cancellation to Paseo Hub.',
       archive: 'Archive',
+      archiveRunningTitle: 'Stop and archive this run?',
+      archiveRunningText: 'Stops the active Hub run ({run}) and archives the session.',
       restore: 'Restore',
       forget: 'Remove from list',
       forgetTitle: 'Remove this run from the list?',
@@ -459,7 +463,11 @@ window.__ModuleLoader__.load({
       copyId: '复制会话 ID',
       copyPath: '复制目录',
       stop: '停止',
+      stopTitle: '停止这次运行？',
+      stopText: '将立即取消正在运行的 Hub 会话（{run}），并向 Paseo Hub 上报取消状态。',
       archive: '归档',
+      archiveRunningTitle: '停止并归档这次运行？',
+      archiveRunningText: '将停止正在运行的 Hub 任务（{run}）并归档该会话。',
       restore: '恢复',
       forget: '从列表移除',
       forgetTitle: '从列表移除这次运行？',
@@ -971,7 +979,17 @@ window.__ModuleLoader__.load({
               ]))),
             h('div', { className: 'ph-rowend' },
               h(StatusTag, { tone: STATUS_TONE[run.status], dotState: STATUS_DOT[run.status] }, t(`status_${run.status}`)),
-              run.running ? h(Button, { size: 'sm', variant: 'outline', onClick: () => void runOp('cancel-run', run.sessionId) }, t('stop')) : null,
+              run.running ? h(Button, {
+                size: 'sm',
+                variant: 'outline',
+                onClick: () => confirm({
+                  title: t('stopTitle'),
+                  text: tf('stopText', { run: run.title || run.sessionId }),
+                  confirmLabel: t('stop'),
+                  destructive: true,
+                  onConfirm: () => runOp('cancel-run', run.sessionId),
+                }),
+              }, t('stop')) : null,
               canOpen() ? h(Button, { size: 'sm', variant: 'outline', onClick: () => openSession(run.sessionId) }, t('openSession')) : null,
               compact ? null : h(ActionMenu, { items: [
                 { label: t('copyId'), onSelect: () => copy(run.sessionId) },
@@ -980,7 +998,19 @@ window.__ModuleLoader__.load({
                 '-',
                 archived
                   ? { label: t('restore'), onSelect: () => void runOp('restore-run', run.sessionId) }
-                  : { label: t('archive'), onSelect: () => void runOp('archive-run', run.sessionId) },
+                  : {
+                    label: t('archive'),
+                    danger: run.running || undefined,
+                    onSelect: () => (run.running
+                      ? confirm({
+                        title: t('archiveRunningTitle'),
+                        text: tf('archiveRunningText', { run: run.title || run.sessionId }),
+                        confirmLabel: t('archive'),
+                        destructive: true,
+                        onConfirm: () => runOp('archive-run', run.sessionId),
+                      })
+                      : void runOp('archive-run', run.sessionId)),
+                  },
                 archived ? { label: t('forget'), danger: true, onSelect: () => confirm({
                   title: t('forgetTitle'), text: t('forgetText'), confirmLabel: t('forget'), destructive: true,
                   onConfirm: () => runOp('forget-run', run.sessionId),

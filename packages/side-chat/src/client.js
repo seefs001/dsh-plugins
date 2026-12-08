@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     let prim = {}
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
+    const { Modal } = prim
     const h = React.createElement
     async function copyToClipboard(text) {
       if (typeof prim.writeClipboard === 'function') {
@@ -75,7 +76,18 @@ window.__ModuleLoader__.load({
       btwAsk: 'Quick /btw', btwPlaceholder: 'Ask a quick side question…',
       btwIntro: 'Ask a quick side question without interrupting, saving to this conversation, or running tools.',
       btwSend: 'Ask', btwStop: 'Stop', btwClear: 'Clear', btwClose: 'Close /btw',
-      btwPromote: 'Continue in Side Chat', btwSync: 'Sync latest', btwSyncPending: 'Will sync latest',
+      btwPromote: 'Continue in Side Chat', btwSync: 'Sync & clear', btwSyncPending: 'Will sync & clear',
+      btwSyncTip: 'Sync latest main chat on next question (clears current /btw turns)',
+      btwSyncPendingTip: 'Next question will clear current /btw turns and sync latest main chat. Click to cancel.',
+      btwCancel: 'Cancel',
+      btwClearTitle: 'Clear /btw history?',
+      btwClearDesc: 'This permanently deletes {n} /btw turns from memory. This cannot be undone.',
+      btwClearDescOne: 'This permanently deletes 1 /btw turn from memory. This cannot be undone.',
+      btwClearConfirm: 'Clear history',
+      btwSyncTitle: 'Sync latest main chat?',
+      btwSyncDesc: 'Your next /btw question will reset and permanently clear the existing {n} /btw turns before syncing the latest main chat.',
+      btwSyncDescOne: 'Your next /btw question will reset and permanently clear the existing 1 /btw turn before syncing the latest main chat.',
+      btwSyncConfirm: 'Sync on next question',
       btwMainUpdated: 'Main chat updated', btwThinking: 'Reasoning', btwStreaming: 'Thinking…',
       btwCopy: 'Copy', btwCopied: 'Copied', btwInsertDraft: 'Quote to draft',
       btwInserted: 'Inserted into main draft.',
@@ -104,7 +116,18 @@ window.__ModuleLoader__.load({
       btwAsk: '插问 /btw', btwPlaceholder: '临时插问一句…',
       btwIntro: '临时旁白提问，不打断当前对话，不写入会话记录，也不会调用工具。',
       btwSend: '提问', btwStop: '停止', btwClear: '清空', btwClose: '关闭 /btw',
-      btwPromote: '转为侧聊', btwSync: '同步最新', btwSyncPending: '下轮同步最新',
+      btwPromote: '转为侧聊', btwSync: '同步并清空', btwSyncPending: '下轮同步并清空',
+      btwSyncTip: '下轮提问同步主聊最新上下文（会清空当前 /btw 对话）',
+      btwSyncPendingTip: '下轮提问将清空当前 /btw 对话并同步主聊最新上下文，点击取消',
+      btwCancel: '取消',
+      btwClearTitle: '清空 /btw 对话记录？',
+      btwClearDesc: '这将永久删除内存中当前的 {n} 轮 /btw 对话，且无法恢复。',
+      btwClearDescOne: '这将永久删除内存中当前的 1 轮 /btw 对话，且无法恢复。',
+      btwClearConfirm: '确认清空',
+      btwSyncTitle: '同步主聊最新上下文？',
+      btwSyncDesc: '下一次 /btw 提问前会先重置并永久清空当前的 {n} 轮 /btw 对话，再同步主聊最新上下文。',
+      btwSyncDescOne: '下一次 /btw 提问前会先重置并永久清空当前的 1 轮 /btw 对话，再同步主聊最新上下文。',
+      btwSyncConfirm: '确认下轮同步',
       btwMainUpdated: '主聊有新内容', btwThinking: '思考过程', btwStreaming: '思考中…',
       btwCopy: '复制', btwCopied: '已复制', btwInsertDraft: '引用到主聊',
       btwInserted: '已插入主聊草稿。',
@@ -724,6 +747,31 @@ window.__ModuleLoader__.load({
           const inputRef = React.useRef(null)
           const bodyRef = React.useRef(null)
           const [copiedId, setCopiedId] = React.useState('')
+          const [confirmAction, setConfirmAction] = React.useState(null)
+
+          React.useEffect(() => {
+            setConfirmAction(null)
+          }, [sessionId])
+
+          React.useEffect(() => {
+            if (confirmAction && (!state.open || state.streaming || state.turns.length === 0)) {
+              setConfirmAction(null)
+            }
+          }, [confirmAction, state.open, state.streaming, state.turns.length])
+
+          React.useEffect(() => {
+            if (Modal || !confirmAction) return undefined
+            const onKey = event => {
+              if (event.isComposing || event.keyCode === 229) return
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                setConfirmAction(null)
+              }
+            }
+            document.addEventListener('keydown', onKey, true)
+            return () => document.removeEventListener('keydown', onKey, true)
+          }, [confirmAction])
 
           React.useEffect(() => {
             if (!state.open || !state.focusToken) return undefined
@@ -780,6 +828,7 @@ window.__ModuleLoader__.load({
 
           const onSubmit = event => {
             event?.preventDefault()
+            if (confirmAction) return
             void btw.send(sessionId)
           }
 
@@ -787,137 +836,205 @@ window.__ModuleLoader__.load({
             if (event.nativeEvent.isComposing || event.keyCode === 229) return
             if (event.key === 'Escape' && !state.streaming) {
               event.preventDefault()
-              btw.close(sessionId)
+              if (confirmAction) setConfirmAction(null)
+              else btw.close(sessionId)
               return
             }
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault()
+              if (confirmAction) return
               void btw.send(sessionId)
             }
           }
 
-          return h('section', { className: 'sc-btw', 'aria-label': t('btwTitle') },
-            h('div', { className: 'sc-btw-head' },
-              h('span', { className: 'sc-btw-title' },
-                h(BtwIcon, { size: 13 }),
-                h('span', null, t('btwTitle'))),
-              h('div', { className: 'sc-btw-meta' },
-                state.route?.model && h('span', { className: 'sc-btw-pill', 'data-hide-narrow': '', title: `${state.route.provider}/${state.route.model}` }, state.route.model),
-                latestStat?.badge && h('span', { className: 'sc-btw-pill', 'data-tone': 'cached', title: latestStat.detail }, latestStat.badge),
-                state.mainAdvanced && !state.syncNext && h('span', { className: 'sc-btw-pill', 'data-tone': 'warn', 'data-hide-narrow': '' }, t('btwMainUpdated'))),
-              h('div', { className: 'sc-btw-actions' },
-                state.turns.length > 0 && state.mainAdvanced && actionBtn({
-                  variant: state.syncNext ? 'outline' : 'ghost',
-                  className: 'sc-btw-mini',
-                  icon: h(SyncIcon),
+          const turnCount = state.turns.length
+          const confirmMeta = confirmAction === 'clear'
+            ? {
+              title: t('btwClearTitle'),
+              description: (turnCount === 1 ? t('btwClearDescOne') : t('btwClearDesc')).replace('{n}', String(turnCount)),
+              confirmLabel: t('btwClearConfirm'),
+              danger: true,
+              onConfirm: () => {
+                setConfirmAction(null)
+                void btw.reset(sessionId)
+              },
+            }
+            : confirmAction === 'sync'
+              ? {
+                title: t('btwSyncTitle'),
+                description: (turnCount === 1 ? t('btwSyncDescOne') : t('btwSyncDesc')).replace('{n}', String(turnCount)),
+                confirmLabel: t('btwSyncConfirm'),
+                danger: true,
+                onConfirm: () => {
+                  setConfirmAction(null)
+                  btw.patch(sessionId, { syncNext: true })
+                },
+              }
+              : null
+          const modalBtn = (props, label) => (prim.Button
+            ? h(prim.Button, props, label)
+            : h('button', { type: 'button', className: ['sc-btn', props.className].filter(Boolean).join(' '), disabled: props.disabled, onClick: props.onClick }, label))
+          const confirmModal = confirmMeta && Modal
+            ? h(Modal, {
+              open: true,
+              tone: 'warning',
+              onClose: () => setConfirmAction(null),
+              title: confirmMeta.title,
+              closeLabel: t('btwCancel'),
+              description: confirmMeta.description,
+              footer: h(React.Fragment, null,
+                modalBtn({ variant: 'outline', 'data-modal-autofocus': true, onClick: () => setConfirmAction(null) }, t('btwCancel')),
+                modalBtn({
+                  variant: 'primary',
+                  className: confirmMeta.danger ? 'sc-danger-fill' : undefined,
                   disabled: state.streaming,
-                  tip: t(state.syncNext ? 'btwSyncPending' : 'btwSync'),
-                  onClick: () => btw.patch(sessionId, prev => ({ ...prev, syncNext: !prev.syncNext })),
-                }, h('span', { className: 'sc-btw-btn-label' }, t(state.syncNext ? 'btwSyncPending' : 'btwSync'))),
-                state.turns.length > 0 && actionBtn({
-                  variant: 'outline',
-                  className: 'sc-btw-mini',
-                  icon: h(SideChatIcon, { size: 12 }),
-                  disabled: state.streaming,
-                  tip: t('btwPromote'),
-                  onClick: promoteToSideChat,
-                }, h('span', { className: 'sc-btw-btn-label' }, t('btwPromote'))),
-                state.turns.length > 0 && iconBtn({
-                  label: t('btwClear'),
-                  icon: h(TrashIcon),
-                  disabled: state.streaming,
-                  onClick: () => void btw.reset(sessionId),
-                }),
-                iconBtn({
-                  label: t('btwClose'),
-                  icon: h(CloseIcon),
-                  onClick: () => btw.close(sessionId),
-                }))),
-            h('div', { className: 'sc-btw-body', ref: bodyRef },
-              state.turns.length === 0 && !state.streaming && h('p', { className: 'sc-btw-empty' }, t('btwIntro')),
-              state.turns.map(turn => {
-                const stat = formatTurnStat(turn, t)
-                return h('div', { key: turn.id, className: 'sc-btw-turn' },
-                  h('div', { className: 'sc-btw-q' },
-                    turn.quote && h('div', { className: 'sc-btw-q-quote' }, turn.quote),
-                    turn.question),
-                  h('div', { className: 'sc-btw-a' },
-                    turn.reasoning && h(ReasoningBlock, { title: t('btwThinking'), text: turn.reasoning }),
-                    turn.reply && renderMarkdown(turn.reply, false, t),
-                    turn.truncated && h('div', { className: 'sc-btw-blocked' },
-                      h('span', null, t('btwTruncated')),
-                      actionBtn({ variant: 'outline', className: 'sc-btw-mini', onClick: promoteToSideChat }, t('btwPromote'))),
-                    turn.toolBlocked && h('div', { className: 'sc-btw-blocked' },
-                      h('span', null, t('btwToolBlocked')),
-                      actionBtn({ variant: 'outline', className: 'sc-btw-mini', onClick: promoteToSideChat }, t('btwPromote'))),
-                    h('div', { className: 'sc-btw-foot' },
-                      h('span', { className: 'sc-btw-stat' }, stat ? (stat.badge ? `${stat.badge} · ${stat.detail}` : stat.detail) : ''),
-                      turn.reply && h('span', { className: 'sc-btw-turn-actions' },
-                        actionBtn({
-                          variant: 'ghost',
-                          className: 'sc-btw-mini',
-                          icon: copiedId === turn.id ? h(CheckIcon) : h(CopyIcon),
-                          tip: t(copiedId === turn.id ? 'btwCopied' : 'btwCopy'),
-                          onClick: () => void copyReply(turn),
-                        }, h('span', null, t(copiedId === turn.id ? 'btwCopied' : 'btwCopy'))),
-                        inputActions && actionBtn({
-                          variant: 'ghost',
-                          className: 'sc-btw-mini',
-                          icon: h(MentionIcon),
-                          tip: t('btwInsertDraft'),
-                          onClick: () => quoteToMainDraft(turn),
-                        }, h('span', null, t('btwInsertDraft')))))))
-              }),
-              state.streaming && h('div', { className: 'sc-btw-turn' },
-                h('div', { className: 'sc-btw-q' },
-                  state.streamQuote && h('div', { className: 'sc-btw-q-quote' }, state.streamQuote),
-                  state.streamQuestion),
-                h('div', { className: 'sc-btw-a' },
-                  state.streamReasoning && h(ReasoningBlock, {
-                    title: t('btwThinking'),
-                    text: state.streamReasoning,
-                    streaming: true,
-                    hasReply: Boolean(state.streamText),
-                  }),
-                  state.streamText
-                    ? renderMarkdown(state.streamText, true, t)
-                    : h('span', { className: 'sc-btw-empty' }, t('btwStreaming'))))),
-            state.notice && h('div', { className: 'sc-notice', 'data-tone': 'info', role: 'status' }, h('span', null, state.notice)),
-            state.error && h('div', { className: 'sc-btw-err', role: 'alert' }, state.error),
-            h('form', { className: 'sc-btw-form', onSubmit },
-              state.quote && h('div', { className: 'sc-quote sc-btw-quote' },
-                h('blockquote', { className: 'sc-quote-text' }, state.quote),
-                iconBtn({
-                  label: t('removeQuote'),
-                  icon: h(CloseIcon),
-                  disabled: state.streaming,
-                  onClick: () => btw.patch(sessionId, { quote: '' }),
-                })),
-              h('div', { className: 'sc-btw-row' },
-                h('textarea', {
-                  ref: inputRef,
-                  className: 'sc-btw-input',
-                  rows: 1,
-                  'aria-label': t('btwTitle'),
-                  placeholder: t('btwPlaceholder'),
-                  value: state.draft,
-                  disabled: state.streaming,
-                  onKeyDown,
-                  onChange: event => btw.patch(sessionId, { draft: event.target.value }),
-                }),
-                state.streaming
-                  ? actionBtn({
+                  onClick: confirmMeta.onConfirm,
+                }, confirmMeta.confirmLabel)),
+            })
+            : null
+
+          return h(React.Fragment, null,
+            h('section', { className: 'sc-btw', 'aria-label': t('btwTitle') },
+              h('div', { className: 'sc-btw-head' },
+                h('span', { className: 'sc-btw-title' },
+                  h(BtwIcon, { size: 13 }),
+                  h('span', null, t('btwTitle'))),
+                h('div', { className: 'sc-btw-meta' },
+                  state.route?.model && h('span', { className: 'sc-btw-pill', 'data-hide-narrow': '', title: `${state.route.provider}/${state.route.model}` }, state.route.model),
+                  latestStat?.badge && h('span', { className: 'sc-btw-pill', 'data-tone': 'cached', title: latestStat.detail }, latestStat.badge),
+                  state.mainAdvanced && !state.syncNext && h('span', { className: 'sc-btw-pill', 'data-tone': 'warn', 'data-hide-narrow': '' }, t('btwMainUpdated'))),
+                h('div', { className: 'sc-btw-actions' },
+                  state.turns.length > 0 && state.mainAdvanced && actionBtn({
+                    variant: state.syncNext ? 'outline' : 'ghost',
+                    className: 'sc-btw-mini',
+                    icon: h(SyncIcon),
+                    disabled: state.streaming,
+                    tip: t(state.syncNext ? 'btwSyncPendingTip' : 'btwSyncTip'),
+                    onClick: () => {
+                      if (state.syncNext) btw.patch(sessionId, { syncNext: false })
+                      else if (state.turns.length > 0) setConfirmAction('sync')
+                      else btw.patch(sessionId, { syncNext: true })
+                    },
+                  }, h('span', { className: 'sc-btw-btn-label' }, t(state.syncNext ? 'btwSyncPending' : 'btwSync'))),
+                  state.turns.length > 0 && actionBtn({
                     variant: 'outline',
-                    className: 'sc-btn-danger',
-                    icon: h(StopIcon),
-                    onClick: () => btw.stop(sessionId),
-                  }, t('btwStop'))
-                  : actionBtn({
-                    type: 'submit',
+                    className: 'sc-btw-mini',
+                    icon: h(SideChatIcon, { size: 12 }),
+                    disabled: state.streaming,
+                    tip: t('btwPromote'),
+                    onClick: promoteToSideChat,
+                  }, h('span', { className: 'sc-btw-btn-label' }, t('btwPromote'))),
+                  state.turns.length > 0 && iconBtn({
+                    label: t('btwClear'),
+                    icon: h(TrashIcon),
+                    'data-danger': '',
+                    disabled: state.streaming,
+                    onClick: () => {
+                      if (state.turns.length > 0) setConfirmAction('clear')
+                      else void btw.reset(sessionId)
+                    },
+                  }),
+                  iconBtn({
+                    label: t('btwClose'),
+                    icon: h(CloseIcon),
+                    onClick: () => btw.close(sessionId),
+                  }))),
+              h('div', { className: 'sc-btw-body', ref: bodyRef },
+                state.turns.length === 0 && !state.streaming && h('p', { className: 'sc-btw-empty' }, t('btwIntro')),
+                state.turns.map(turn => {
+                  const stat = formatTurnStat(turn, t)
+                  return h('div', { key: turn.id, className: 'sc-btw-turn' },
+                    h('div', { className: 'sc-btw-q' },
+                      turn.quote && h('div', { className: 'sc-btw-q-quote' }, turn.quote),
+                      turn.question),
+                    h('div', { className: 'sc-btw-a' },
+                      turn.reasoning && h(ReasoningBlock, { title: t('btwThinking'), text: turn.reasoning }),
+                      turn.reply && renderMarkdown(turn.reply, false, t),
+                      turn.truncated && h('div', { className: 'sc-btw-blocked' },
+                        h('span', null, t('btwTruncated')),
+                        actionBtn({ variant: 'outline', className: 'sc-btw-mini', onClick: promoteToSideChat }, t('btwPromote'))),
+                      turn.toolBlocked && h('div', { className: 'sc-btw-blocked' },
+                        h('span', null, t('btwToolBlocked')),
+                        actionBtn({ variant: 'outline', className: 'sc-btw-mini', onClick: promoteToSideChat }, t('btwPromote'))),
+                      h('div', { className: 'sc-btw-foot' },
+                        h('span', { className: 'sc-btw-stat' }, stat ? (stat.badge ? `${stat.badge} · ${stat.detail}` : stat.detail) : ''),
+                        turn.reply && h('span', { className: 'sc-btw-turn-actions' },
+                          actionBtn({
+                            variant: 'ghost',
+                            className: 'sc-btw-mini',
+                            icon: copiedId === turn.id ? h(CheckIcon) : h(CopyIcon),
+                            tip: t(copiedId === turn.id ? 'btwCopied' : 'btwCopy'),
+                            onClick: () => void copyReply(turn),
+                          }, h('span', null, t(copiedId === turn.id ? 'btwCopied' : 'btwCopy'))),
+                          inputActions && actionBtn({
+                            variant: 'ghost',
+                            className: 'sc-btw-mini',
+                            icon: h(MentionIcon),
+                            tip: t('btwInsertDraft'),
+                            onClick: () => quoteToMainDraft(turn),
+                          }, h('span', null, t('btwInsertDraft')))))))
+                }),
+                state.streaming && h('div', { className: 'sc-btw-turn' },
+                  h('div', { className: 'sc-btw-q' },
+                    state.streamQuote && h('div', { className: 'sc-btw-q-quote' }, state.streamQuote),
+                    state.streamQuestion),
+                  h('div', { className: 'sc-btw-a' },
+                    state.streamReasoning && h(ReasoningBlock, {
+                      title: t('btwThinking'),
+                      text: state.streamReasoning,
+                      streaming: true,
+                      hasReply: Boolean(state.streamText),
+                    }),
+                    state.streamText
+                      ? renderMarkdown(state.streamText, true, t)
+                      : h('span', { className: 'sc-btw-empty' }, t('btwStreaming'))))),
+              confirmMeta && !Modal && h('div', { className: 'sc-btw-confirm', role: 'dialog', 'aria-label': confirmMeta.title },
+                h('span', { className: 'sc-btw-confirm-text' }, confirmMeta.description),
+                h('div', { className: 'sc-btw-confirm-actions' },
+                  actionBtn({ variant: 'outline', className: 'sc-btw-mini', onClick: () => setConfirmAction(null) }, t('btwCancel')),
+                  actionBtn({
                     variant: 'primary',
-                    icon: h(SendIcon),
-                    disabled: !state.draft.trim(),
-                  }, t('btwSend')))))
+                    className: ['sc-btw-mini', confirmMeta.danger && 'sc-danger-fill'].filter(Boolean).join(' '),
+                    disabled: state.streaming,
+                    onClick: confirmMeta.onConfirm,
+                  }, confirmMeta.confirmLabel))),
+              state.notice && h('div', { className: 'sc-notice', 'data-tone': 'info', role: 'status' }, h('span', null, state.notice)),
+              state.error && h('div', { className: 'sc-btw-err', role: 'alert' }, state.error),
+              h('form', { className: 'sc-btw-form', onSubmit },
+                state.quote && h('div', { className: 'sc-quote sc-btw-quote' },
+                  h('blockquote', { className: 'sc-quote-text' }, state.quote),
+                  iconBtn({
+                    label: t('removeQuote'),
+                    icon: h(CloseIcon),
+                    disabled: state.streaming,
+                    onClick: () => btw.patch(sessionId, { quote: '' }),
+                  })),
+                h('div', { className: 'sc-btw-row' },
+                  h('textarea', {
+                    ref: inputRef,
+                    className: 'sc-btw-input',
+                    rows: 1,
+                    'aria-label': t('btwTitle'),
+                    placeholder: t('btwPlaceholder'),
+                    value: state.draft,
+                    disabled: state.streaming,
+                    onKeyDown,
+                    onChange: event => btw.patch(sessionId, { draft: event.target.value }),
+                  }),
+                  state.streaming
+                    ? actionBtn({
+                      variant: 'outline',
+                      className: 'sc-btn-danger',
+                      icon: h(StopIcon),
+                      onClick: () => btw.stop(sessionId),
+                    }, t('btwStop'))
+                    : actionBtn({
+                      type: 'submit',
+                      variant: 'primary',
+                      icon: h(SendIcon),
+                      disabled: !state.draft.trim(),
+                    }, t('btwSend'))))),
+            confirmModal)
         }
 
         function Conversation({ renderFactorySlot }) {
@@ -1315,9 +1432,11 @@ window.__ModuleLoader__.load({
 .sc-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:26px;padding:0 9px;border:0;border-radius:var(--dsw-radius-sm,8px);
   background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;white-space:nowrap;cursor:pointer}
 .sc-btn-danger.sc-btn-danger{box-shadow:inset 0 0 0 .5px var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}
+.sc-danger-fill.sc-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color,#fff)}
 .sc-icon-btn.sc-icon-btn{flex:none;width:26px;height:26px;padding:0;color:var(--dsw-alias-label-tertiary)}
 @media (hover:hover){
   .sc-icon-btn.sc-icon-btn[data-danger]:hover:not(:disabled){color:var(--dsw-alias-state-error-primary)}
+  .sc-danger-fill.sc-danger-fill:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}
 }
 
 .sc-notice{flex:none;display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);
@@ -1421,6 +1540,9 @@ window.__ModuleLoader__.load({
 @media (pointer:coarse){.sc-btw-input{min-height:44px;padding:10px 12px;font-size:16px;line-height:22px}}
 .sc-btw-input::placeholder{color:var(--dsw-alias-label-tertiary)}
 .sc-btw-err{padding:5px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary);border-top:.5px solid var(--dsw-alias-border-l1)}
+.sc-btw-confirm{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 12px;border-top:.5px solid var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary)}
+.sc-btw-confirm-text{flex:1 1 auto;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.sc-btw-confirm-actions{display:flex;align-items:center;gap:6px;flex:none}
 
 @container (max-width:460px){
   .sc-btw-btn-label{display:none}
