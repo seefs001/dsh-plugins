@@ -462,33 +462,111 @@ export function buildExportMarkdown(memorial, opts = {}) {
   return parts.filter(Boolean).join('\n\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
-function measureTextPx(str) {
+function measureTextPx(str, fontSize = 12.5) {
+  const scale = fontSize / 12.5
   let w = 0
   for (const ch of String(str ?? '')) {
-    w += /[\u2e80-\uffff]/.test(ch) ? 13 : 7.4
+    if (/[\u2e80-\uffff]/.test(ch)) w += 13.4
+    else if (ch === ' ') w += 4.2
+    else if (/[ilI1|!.,;:'`()[\]]/.test(ch)) w += 4.6
+    else if (/[MW@#%&+=~]/.test(ch)) w += 10.6
+    else if (/[A-Z]/.test(ch)) w += 8.8
+    else w += 7.6
   }
-  return w
+  return w * scale
 }
 
-function wrapLabel(label, maxPx = 168) {
-  const clean = String(label ?? '').trim()
-  if (!clean) return ['']
-  if (measureTextPx(clean) <= maxPx) return [clean]
-  const chars = [...clean]
-  const targetFirst = Math.min(maxPx, Math.max(maxPx * 0.55, measureTextPx(clean) / 2))
-  let line1 = ''
-  let idx = 0
-  while (idx < chars.length && measureTextPx(line1 + chars[idx]) <= targetFirst) {
-    line1 += chars[idx]
-    idx += 1
+function wrapLabel(label, maxPx = 168, maxLines = 2, fontSize = 12.5) {
+  const rawParagraphs = String(label ?? '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .split('\n')
+    .map(part => part.trim())
+    .filter(Boolean)
+  if (rawParagraphs.length === 0) return ['']
+  const out = []
+  const breakRe = /[\s/:,，、;；·|\-–—(（]/
+  const pushWrapped = text => {
+    let rest = text
+    while (rest && out.length < maxLines) {
+      if (measureTextPx(rest, fontSize) <= maxPx) {
+        out.push(rest)
+        rest = ''
+        break
+      }
+      const remainingSlots = maxLines - out.length
+      if (remainingSlots === 1) {
+        let cut = rest
+        while (cut.length > 1 && measureTextPx(`${cut}…`, fontSize) > maxPx) cut = cut.slice(0, -1)
+        out.push(`${cut.trimEnd()}…`)
+        rest = ''
+        break
+      }
+      const totalPx = measureTextPx(rest, fontSize)
+      const target = Math.min(maxPx, Math.max(maxPx * 0.62, totalPx / remainingSlots))
+      const chars = [...rest]
+      let acc = ''
+      let idx = 0
+      let lastBreak = -1
+      while (idx < chars.length && measureTextPx(acc + chars[idx], fontSize) <= target) {
+        acc += chars[idx]
+        if (breakRe.test(chars[idx]) && measureTextPx(acc, fontSize) >= target * 0.45) {
+          lastBreak = idx + 1
+        }
+        idx += 1
+      }
+      if (idx === 0) idx = 1
+      const splitAt = lastBreak > 0 && lastBreak < chars.length ? lastBreak : idx
+      const head = chars.slice(0, splitAt).join('').trim()
+      out.push(head || chars[0])
+      rest = chars.slice(splitAt).join('').trim()
+    }
   }
-  if (!line1) { line1 = chars[0]; idx = 1 }
-  let line2 = chars.slice(idx).join('').trim()
-  if (measureTextPx(line2) > maxPx) {
-    while (line2.length > 1 && measureTextPx(`${line2}…`) > maxPx) line2 = line2.slice(0, -1)
-    line2 = `${line2}…`
+  for (const para of rawParagraphs) {
+    if (out.length >= maxLines) break
+    pushWrapped(para)
   }
-  return line2 ? [line1.trim(), line2] : [line1.trim()]
+  return out.length > 0 ? out : ['']
+}
+
+function cubicPoint(p0, p1, p2, p3, t) {
+  const u = 1 - t
+  const u2 = u * u
+  const t2 = t * t
+  const a = u2 * u
+  const b = 3 * u2 * t
+  const c = 3 * u * t2
+  const d = t2 * t
+  return {
+    x: a * p0.x + b * p1.x + c * p2.x + d * p3.x,
+    y: a * p0.y + b * p1.y + c * p2.y + d * p3.y,
+  }
+}
+
+function rectOverlapArea(a, b, margin = 0) {
+  const ox = Math.min(a.x + a.w + margin, b.x + b.w) - Math.max(a.x - margin, b.x)
+  if (ox <= 0) return 0
+  const oy = Math.min(a.y + a.h + margin, b.y + b.h) - Math.max(a.y - margin, b.y)
+  if (oy <= 0) return 0
+  return ox * oy
+}
+
+function segmentIntersectsRect(x1, y1, x2, y2, r, margin = 6) {
+  const minX = Math.min(x1, x2)
+  const maxX = Math.max(x1, x2)
+  const minY = Math.min(y1, y2)
+  const maxY = Math.max(y1, y2)
+  const rx1 = r.x - margin
+  const ry1 = r.y - margin
+  const rx2 = r.x + r.w + margin
+  const ry2 = r.y + r.h + margin
+  if (maxX < rx1 || minX > rx2 || maxY < ry1 || minY > ry2) return false
+  for (let s = 1; s < 16; s += 1) {
+    const t = s / 16
+    const px = x1 + (x2 - x1) * t
+    const py = y1 + (y2 - y1) * t
+    if (px >= rx1 && px <= rx2 && py >= ry1 && py <= ry2) return true
+  }
+  return false
 }
 
 function parseSimpleMermaidFlow(code) {
@@ -498,31 +576,59 @@ function parseSimpleMermaidFlow(code) {
   if (!head) return null
   const dir = head[1].toUpperCase()
   const horizontal = dir === 'LR' || dir === 'RL'
+  const reversed = dir === 'RL' || dir === 'BT'
   const nodes = new Map()
-  const edges = []
+  const rawEdges = []
+  const nodeRe = /^([A-Za-z0-9_.-]+)\s*(?:\[(?:"([^"]+)"|([^"\]]+))\]|\((?:"([^"]+)"|([^")]+))\)|\{(?:"([^"]+)"|([^"}]+))\})?$/
   const parseNode = raw => {
     const s = raw.trim()
-    const m = /^([A-Za-z0-9_.-]+)\s*(?:\[\s*"?([^"\]]+)"?\s*\]|\(\s*"?([^")]+)"?\s*\)|\{\s*"?([^"}]+)"?\s*\})?$/.exec(s)
+    const m = nodeRe.exec(s)
     if (!m) return null
     const id = m[1]
-    const label = (m[2] ?? m[3] ?? m[4] ?? id).trim()
-    const shape = m[4] ? 'diamond' : (m[3] ? 'round' : 'rect')
-    const wrapped = wrapLabel(label, 168)
-    const maxLineW = Math.max(...wrapped.map(measureTextPx))
-    const nw = Math.max(116, Math.min(204, Math.ceil(maxLineW + 30)))
-    const nh = wrapped.length > 1 ? 56 : 42
-    if (!nodes.has(id) || m[2] || m[3] || m[4]) {
+    const rectLabel = m[2] ?? m[3]
+    const roundLabel = m[4] ?? m[5]
+    const diamondLabel = m[6] ?? m[7]
+    const explicitLabel = rectLabel ?? roundLabel ?? diamondLabel
+    const label = (explicitLabel ?? id).trim()
+    const shape = diamondLabel !== undefined ? 'diamond' : (roundLabel !== undefined ? 'round' : 'rect')
+    const wrapped = wrapLabel(label, 184, 3, 12.5)
+    const maxLineW = Math.max(...wrapped.map(l => measureTextPx(l, 12.5)))
+    const nw = Math.max(108, Math.min(224, Math.ceil(maxLineW + 32)))
+    const nh = Math.max(42, wrapped.length * 17 + 24)
+    if (!nodes.has(id) || explicitLabel !== undefined) {
       nodes.set(id, { id, label, lines: wrapped, shape, w: nw, h: nh })
     }
     return id
   }
+  const edgePatterns = [
+    { re: /^(.+?)\s*-\.\s*([^.][^\n]*?)\s*\.->\s*(.+)$/, style: 'dotted', labelIdx: 2, toIdx: 3 },
+    { re: /^(.+?)\s*--\s+([^-\n>][^-\n>]*?)\s+-->\s*(.+)$/, style: 'solid', labelIdx: 2, toIdx: 3 },
+    { re: /^(.+?)\s*==\s+([^=\n>][^=\n>]*?)\s+==>\s*(.+)$/, style: 'thick', labelIdx: 2, toIdx: 3 },
+    { re: /^(.+?)\s*(-\.->|==>|-->|---)\s*(?:\|([^|]+)\|)?\s*(.+)$/, style: null, labelIdx: 3, toIdx: 4 },
+  ]
   for (const line of lines.slice(1)) {
-    if (/^(?:subgraph|end|classDef|class|style|linkStyle)\b/i.test(line)) continue
-    const edgeMatch = /^(.+?)\s*(?:-->|-\.->|==>)(?:\|([^|]+)\|)?\s*(.+)$/.exec(line)
-    if (edgeMatch) {
-      const from = parseNode(edgeMatch[1])
-      const to = parseNode(edgeMatch[3])
-      if (from && to) edges.push({ from, to, label: (edgeMatch[2] ?? '').trim() })
+    if (/^(?:subgraph|end|classDef|class|style|linkStyle|direction)\b/i.test(line)) continue
+    let matchedEdge = null
+    for (const pat of edgePatterns) {
+      const m = pat.re.exec(line)
+      if (!m) continue
+      const rawFrom = m[1].trim()
+      const rawTo = m[pat.toIdx].trim()
+      if (!nodeRe.test(rawFrom) || !nodeRe.test(rawTo)) continue
+      const style = pat.style || (m[2] === '-.->' ? 'dotted' : (m[2] === '==>' ? 'thick' : 'solid'))
+      matchedEdge = { rawFrom, rawTo, label: (m[pat.labelIdx] ?? '').trim(), style }
+      break
+    }
+    if (matchedEdge) {
+      const from = parseNode(matchedEdge.rawFrom)
+      const to = parseNode(matchedEdge.rawTo)
+      if (from && to) {
+        const label = matchedEdge.label
+        const labelLines = label ? wrapLabel(label, 124, 2, 11) : []
+        const labelW = labelLines.length > 0 ? Math.ceil(Math.max(...labelLines.map(l => measureTextPx(l, 11))) + 16) : 0
+        const labelH = labelLines.length > 0 ? labelLines.length * 14 + 8 : 0
+        rawEdges.push({ from, to, label, style: matchedEdge.style, labelLines, labelW, labelH })
+      }
     } else {
       parseNode(line)
     }
@@ -531,7 +637,8 @@ function parseSimpleMermaidFlow(code) {
   const depth = new Map([...nodes.keys()].map(id => [id, 0]))
   for (let pass = 0; pass < nodes.size; pass += 1) {
     let moved = false
-    for (const e of edges) {
+    for (const e of rawEdges) {
+      if (e.from === e.to) continue
       const next = (depth.get(e.from) ?? 0) + 1
       if (next > (depth.get(e.to) ?? 0) && next < nodes.size) {
         depth.set(e.to, next)
@@ -546,49 +653,436 @@ function parseSimpleMermaidFlow(code) {
     if (!columns.has(d)) columns.set(d, [])
     columns.get(d).push(node)
   }
-  const sortedLayers = [...columns.entries()].toSorted((a, b) => a[0] - b[0])
+  const sortedLayers = [...columns.entries()].toSorted((a, b) => a[0] - b[0]).map(([, list]) => list)
+  if (reversed) sortedLayers.reverse()
+  const layerIndexOf = new Map()
+  sortedLayers.forEach((list, li) => {
+    for (const node of list) layerIndexOf.set(node.id, li)
+  })
+  for (let sweep = 0; sweep < 2; sweep += 1) {
+    for (let li = 1; li < sortedLayers.length; li += 1) {
+      const prevOrder = new Map(sortedLayers[li - 1].map((n, idx) => [n.id, idx]))
+      const curOrder = new Map(sortedLayers[li].map((n, idx) => [n.id, idx]))
+      sortedLayers[li].sort((a, b) => {
+        const avg = node => {
+          const peers = []
+          for (const e of rawEdges) {
+            if (e.to === node.id && prevOrder.has(e.from)) peers.push(prevOrder.get(e.from))
+            if (e.from === node.id && prevOrder.has(e.to)) peers.push(prevOrder.get(e.to))
+          }
+          return peers.length > 0 ? peers.reduce((s, v) => s + v, 0) / peers.length : curOrder.get(node.id)
+        }
+        return avg(a) - avg(b)
+      })
+    }
+    for (let li = sortedLayers.length - 2; li >= 0; li -= 1) {
+      const nextOrder = new Map(sortedLayers[li + 1].map((n, idx) => [n.id, idx]))
+      const curOrder = new Map(sortedLayers[li].map((n, idx) => [n.id, idx]))
+      sortedLayers[li].sort((a, b) => {
+        const avg = node => {
+          const peers = []
+          for (const e of rawEdges) {
+            if (e.from === node.id && nextOrder.has(e.to)) peers.push(nextOrder.get(e.to))
+            if (e.to === node.id && nextOrder.has(e.from)) peers.push(nextOrder.get(e.from))
+          }
+          return peers.length > 0 ? peers.reduce((s, v) => s + v, 0) / peers.length : curOrder.get(node.id)
+        }
+        return avg(a) - avg(b)
+      })
+    }
+  }
+  const orderIndexOf = new Map()
+  sortedLayers.forEach(list => {
+    list.forEach((node, oi) => orderIndexOf.set(node.id, oi))
+  })
+  const crossingEdgeIndices = new Set()
+  const layerHasCrossing = new Set()
+  const layerGaps = []
+  for (let li = 0; li < sortedLayers.length - 1; li += 1) {
+    const crossing = []
+    rawEdges.forEach((e, idx) => {
+      const la = layerIndexOf.get(e.from)
+      const lb = layerIndexOf.get(e.to)
+      if (Math.min(la, lb) === li && Math.max(la, lb) === li + 1) crossing.push({ e, idx })
+    })
+    const labeled = crossing.filter(item => item.e.labelW > 0)
+    let crossingsCount = 0
+    for (let i = 0; i < labeled.length; i += 1) {
+      for (let j = i + 1; j < labeled.length; j += 1) {
+        const e1 = labeled[i].e
+        const e2 = labeled[j].e
+        const a1 = layerIndexOf.get(e1.from) === li ? orderIndexOf.get(e1.from) : orderIndexOf.get(e1.to)
+        const b1 = layerIndexOf.get(e1.from) === li ? orderIndexOf.get(e1.to) : orderIndexOf.get(e1.from)
+        const a2 = layerIndexOf.get(e2.from) === li ? orderIndexOf.get(e2.from) : orderIndexOf.get(e2.to)
+        const b2 = layerIndexOf.get(e2.from) === li ? orderIndexOf.get(e2.to) : orderIndexOf.get(e2.from)
+        if ((a1 - a2) * (b1 - b2) < 0) {
+          crossingsCount += 1
+          crossingEdgeIndices.add(labeled[i].idx)
+          crossingEdgeIndices.add(labeled[j].idx)
+          layerHasCrossing.add(li)
+          layerHasCrossing.add(li + 1)
+        }
+      }
+    }
+    if (horizontal) {
+      const maxLW = labeled.reduce((m, item) => Math.max(m, item.e.labelW), 0)
+      const extraCross = crossingsCount > 0 ? Math.max(48, Math.ceil(maxLW * 0.9) + 24) : 0
+      layerGaps.push(labeled.length > 0 ? Math.max(64, maxLW + 42 + extraCross) : 56)
+    } else {
+      const maxLH = labeled.reduce((m, item) => Math.max(m, item.e.labelH), 0)
+      const extraMulti = labeled.length >= 2 ? 14 : 0
+      const extraCross = crossingsCount > 0 ? Math.max(44, maxLH * 2 + 12) : 0
+      layerGaps.push(labeled.length > 0 ? Math.max(60, maxLH + 38 + extraMulti + extraCross) : 52)
+    }
+  }
+  const incidentLabeledTo = nodeId => rawEdges.filter(e => e.labelW > 0 && (e.from === nodeId || e.to === nodeId))
+  const siblingGapsPerLayer = sortedLayers.map((list, li) => {
+    const gaps = []
+    for (let k = 0; k < list.length - 1; k += 1) {
+      const leftNode = list[k]
+      const rightNode = list[k + 1]
+      const sameLayerEdges = rawEdges.filter(e =>
+        (e.from === leftNode.id && e.to === rightNode.id) || (e.from === rightNode.id && e.to === leftNode.id),
+      )
+      if (horizontal) {
+        const adjacentLabeled = rawEdges.filter(e => {
+          if (e.labelH <= 0) return false
+          const la = layerIndexOf.get(e.from)
+          const lb = layerIndexOf.get(e.to)
+          return Math.abs(la - lb) === 1 && (la === li || lb === li)
+        })
+        const maxLH = adjacentLabeled.reduce((m, e) => Math.max(m, e.labelH), 0)
+        const sameLayerLH = sameLayerEdges.reduce((m, e) => Math.max(m, e.labelH), 0)
+        let gap = 28
+        if (adjacentLabeled.length >= 2) gap = Math.max(gap, Math.ceil(maxLH * 1.8))
+        if (layerHasCrossing.has(li) && maxLH > 0) gap = Math.max(gap, maxLH * 2 + 26)
+        if (sameLayerEdges.length > 0) gap = Math.max(gap, sameLayerLH > 0 ? sameLayerLH + 34 : 44)
+        gaps.push(gap)
+      } else {
+        const leftLabels = incidentLabeledTo(leftNode.id).filter(e => Math.abs(layerIndexOf.get(e.from) - layerIndexOf.get(e.to)) === 1)
+        const rightLabels = incidentLabeledTo(rightNode.id).filter(e => Math.abs(layerIndexOf.get(e.from) - layerIndexOf.get(e.to)) === 1)
+        const leftMaxW = leftLabels.reduce((m, e) => Math.max(m, e.labelW), 0)
+        const rightMaxW = rightLabels.reduce((m, e) => Math.max(m, e.labelW), 0)
+        const sameLayerLW = sameLayerEdges.reduce((m, e) => Math.max(m, e.labelW), 0)
+        let gap = 32
+        if (leftMaxW > 0 && rightMaxW > 0) {
+          gap = Math.max(gap, Math.ceil(leftMaxW + rightMaxW + 32 - (leftNode.w + rightNode.w) / 2))
+        } else if (leftMaxW > 0 || rightMaxW > 0) {
+          gap = Math.max(gap, 42)
+        }
+        if (layerHasCrossing.has(li)) gap = Math.max(gap, Math.max(leftMaxW, rightMaxW) + 28)
+        if (sameLayerEdges.length > 0) gap = Math.max(gap, sameLayerLW > 0 ? sameLayerLW + 36 : 48)
+        gaps.push(gap)
+      }
+    }
+    return gaps
+  })
   const positions = new Map()
   const pad = 24
-  const gx = horizontal ? 52 : 28
-  const gy = horizontal ? 24 : 48
-  let maxW = 0
-  let maxH = 0
   if (horizontal) {
-    const colHeights = sortedLayers.map(([, list]) => list.reduce((sum, n) => sum + n.h, 0) + gy * Math.max(0, list.length - 1))
+    const colHeights = sortedLayers.map((list, li) =>
+      list.reduce((sum, n) => sum + n.h, 0) + siblingGapsPerLayer[li].reduce((sum, g) => sum + g, 0),
+    )
     const contentH = Math.max(0, ...colHeights)
     let cursorX = pad
-    sortedLayers.forEach(([, list], idx) => {
+    sortedLayers.forEach((list, li) => {
       const colW = Math.max(...list.map(n => n.w))
-      let cursorY = pad + Math.round((contentH - colHeights[idx]) / 2)
-      for (const node of list) {
+      let cursorY = pad + Math.round((contentH - colHeights[li]) / 2)
+      list.forEach((node, k) => {
         const x = cursorX + Math.round((colW - node.w) / 2)
         const y = cursorY
-        positions.set(node.id, { ...node, x, y, cx: x + node.w / 2, cy: y + node.h / 2 })
-        cursorY += node.h + gy
-        maxW = Math.max(maxW, x + node.w + pad)
-        maxH = Math.max(maxH, y + node.h + pad)
-      }
-      cursorX += colW + gx
+        positions.set(node.id, { ...node, x, y, cx: x + node.w / 2, cy: y + node.h / 2, layer: li, order: k })
+        cursorY += node.h + (siblingGapsPerLayer[li][k] ?? 0)
+      })
+      cursorX += colW + (layerGaps[li] ?? 0)
     })
   } else {
-    const rowWidths = sortedLayers.map(([, list]) => list.reduce((sum, n) => sum + n.w, 0) + gx * Math.max(0, list.length - 1))
+    const rowWidths = sortedLayers.map((list, li) =>
+      list.reduce((sum, n) => sum + n.w, 0) + siblingGapsPerLayer[li].reduce((sum, g) => sum + g, 0),
+    )
     const contentW = Math.max(0, ...rowWidths)
     let cursorY = pad
-    sortedLayers.forEach(([, list], idx) => {
+    sortedLayers.forEach((list, li) => {
       const rowH = Math.max(...list.map(n => n.h))
-      let cursorX = pad + Math.round((contentW - rowWidths[idx]) / 2)
-      for (const node of list) {
+      let cursorX = pad + Math.round((contentW - rowWidths[li]) / 2)
+      list.forEach((node, k) => {
         const x = cursorX
         const y = cursorY + Math.round((rowH - node.h) / 2)
-        positions.set(node.id, { ...node, x, y, cx: x + node.w / 2, cy: y + node.h / 2 })
-        cursorX += node.w + gx
-        maxW = Math.max(maxW, x + node.w + pad)
-        maxH = Math.max(maxH, y + node.h + pad)
-      }
-      cursorY += rowH + gy
+        positions.set(node.id, { ...node, x, y, cx: x + node.w / 2, cy: y + node.h / 2, layer: li, order: k })
+        cursorX += node.w + (siblingGapsPerLayer[li][k] ?? 0)
+      })
+      cursorY += rowH + (layerGaps[li] ?? 0)
     })
   }
-  return { horizontal, positions, edges, width: Math.max(120, maxW), height: Math.max(90, maxH) }
+  const allNodes = [...positions.values()]
+  const minNodeX = Math.min(...allNodes.map(n => n.x))
+  const maxNodeX = Math.max(...allNodes.map(n => n.x + n.w))
+  const minNodeY = Math.min(...allNodes.map(n => n.y))
+  const maxNodeY = Math.max(...allNodes.map(n => n.y + n.h))
+  const pairBuckets = new Map()
+  rawEdges.forEach((e, idx) => {
+    const key = e.from < e.to ? `${e.from}\0${e.to}` : `${e.to}\0${e.from}`
+    if (!pairBuckets.has(key)) pairBuckets.set(key, [])
+    pairBuckets.get(key).push(idx)
+  })
+  const outPorts = new Map()
+  const inPorts = new Map()
+  rawEdges.forEach((e, idx) => {
+    const a = positions.get(e.from)
+    const b = positions.get(e.to)
+    if (!a || !b) return
+    const layerDiff = b.layer - a.layer
+    if (layerDiff === 1 || layerDiff === -1) {
+      const outKey = `${e.from}:${layerDiff > 0 ? 'fwd' : 'bwd'}`
+      const inKey = `${e.to}:${layerDiff > 0 ? 'fwd' : 'bwd'}`
+      if (!outPorts.has(outKey)) outPorts.set(outKey, [])
+      if (!inPorts.has(inKey)) inPorts.set(inKey, [])
+      outPorts.get(outKey).push({ idx, peerPos: horizontal ? b.cy : b.cx })
+      inPorts.get(inKey).push({ idx, peerPos: horizontal ? a.cy : a.cx })
+    }
+  })
+  for (const list of outPorts.values()) list.sort((u, v) => u.peerPos - v.peerPos)
+  for (const list of inPorts.values()) list.sort((u, v) => u.peerPos - v.peerPos)
+  const portOffset = (bucket, idx, span) => {
+    if (!bucket || bucket.length <= 1) return 0
+    const pos = bucket.findIndex(item => item.idx === idx)
+    if (pos < 0) return 0
+    const maxOffset = Math.min(10, span * 0.24)
+    return ((pos / (bucket.length - 1)) - 0.5) * 2 * maxOffset
+  }
+  let topTrack = 0
+  let bottomTrack = 0
+  const routedEdges = rawEdges.map((e, idx) => {
+    const a = positions.get(e.from)
+    const b = positions.get(e.to)
+    if (!a || !b) return null
+    const pairKey = e.from < e.to ? `${e.from}\0${e.to}` : `${e.to}\0${e.from}`
+    const bucket = pairBuckets.get(pairKey) ?? [idx]
+    const pairPos = bucket.indexOf(idx)
+    const spread = bucket.length > 1 ? pairPos - (bucket.length - 1) / 2 : 0
+    const layerDiff = b.layer - a.layer
+    let p0
+    let p1
+    let p2
+    let p3
+    if (e.from === e.to) {
+      const loop = 46 + Math.abs(spread) * 24 + (e.labelH > 0 ? e.labelH : 0)
+      p0 = { x: a.cx - 14, y: a.y }
+      p1 = { x: a.cx - 34, y: a.y - loop }
+      p2 = { x: a.cx + 34, y: a.y - loop }
+      p3 = { x: a.cx + 14, y: a.y - 4 }
+    } else if (layerDiff === 0) {
+      const orderDiff = b.order - a.order
+      if (horizontal) {
+        if (Math.abs(orderDiff) === 1) {
+          const down = orderDiff > 0
+          const xOff = spread * 24
+          p0 = { x: a.cx + xOff, y: down ? a.y + a.h : a.y }
+          p3 = { x: b.cx + xOff, y: down ? b.y - 4 : b.y + b.h + 4 }
+          const bend = spread * 22
+          p1 = { x: p0.x + bend, y: (p0.y + p3.y) / 2 }
+          p2 = { x: p3.x + bend, y: (p0.y + p3.y) / 2 }
+        } else {
+          const sideX = maxNodeX + 34 + (bottomTrack++) * 34
+          p0 = { x: a.x + a.w, y: a.cy }
+          p3 = { x: b.x + b.w + 4, y: b.cy }
+          p1 = { x: sideX, y: a.cy }
+          p2 = { x: sideX, y: b.cy }
+        }
+      } else if (Math.abs(orderDiff) === 1) {
+        const right = orderDiff > 0
+        const yOff = spread * 18
+        p0 = { x: right ? a.x + a.w : a.x, y: a.cy + yOff }
+        p3 = { x: right ? b.x - 4 : b.x + b.w + 4, y: b.cy + yOff }
+        const bend = spread * 20
+        p1 = { x: (p0.x + p3.x) / 2, y: p0.y + bend }
+        p2 = { x: (p0.x + p3.x) / 2, y: p3.y + bend }
+      } else {
+        const sideY = maxNodeY + 34 + (bottomTrack++) * 34
+        p0 = { x: a.cx, y: a.y + a.h }
+        p3 = { x: b.cx, y: b.y + b.h + 4 }
+        p1 = { x: a.cx, y: sideY }
+        p2 = { x: b.cx, y: sideY }
+      }
+    } else if (Math.abs(layerDiff) === 1 && (layerDiff > 0 || bucket.length > 1)) {
+      const forward = layerDiff > 0
+      const outOff = portOffset(outPorts.get(`${e.from}:${forward ? 'fwd' : 'bwd'}`), idx, horizontal ? a.h : a.w)
+      const inOff = portOffset(inPorts.get(`${e.to}:${forward ? 'fwd' : 'bwd'}`), idx, horizontal ? b.h : b.w)
+      const bow = spread * Math.max(26, (horizontal ? e.labelH : e.labelW * 0.45) + 14)
+      if (horizontal) {
+        const x1 = forward ? a.x + a.w : a.x
+        const x2 = forward ? b.x - 4 : b.x + b.w + 4
+        const y1 = a.cy + outOff + spread * 6
+        const y2 = b.cy + inOff + spread * 6
+        const mx = (x1 + x2) / 2
+        p0 = { x: x1, y: y1 }
+        p1 = { x: mx, y: y1 + bow }
+        p2 = { x: mx, y: y2 + bow }
+        p3 = { x: x2, y: y2 }
+      } else {
+        const x1 = a.cx + outOff + spread * 8
+        const x2 = b.cx + inOff + spread * 8
+        const y1 = forward ? a.y + a.h : a.y
+        const y2 = forward ? b.y - 4 : b.y + b.h + 4
+        const my = (y1 + y2) / 2
+        p0 = { x: x1, y: y1 }
+        p1 = { x: x1 + bow, y: my }
+        p2 = { x: x2 + bow, y: my }
+        p3 = { x: x2, y: y2 }
+      }
+    } else {
+      const forward = layerDiff > 0
+      const straightX1 = horizontal ? (forward ? a.x + a.w : a.x) : a.cx
+      const straightY1 = horizontal ? a.cy : (forward ? a.y + a.h : a.y)
+      const straightX2 = horizontal ? (forward ? b.x - 4 : b.x + b.w + 4) : b.cx
+      const straightY2 = horizontal ? b.cy : (forward ? b.y - 4 : b.y + b.h + 4)
+      const blocked = !forward || allNodes.some(n => n.id !== a.id && n.id !== b.id && segmentIntersectsRect(straightX1, straightY1, straightX2, straightY2, n, 10))
+      if (!blocked) {
+        const mx = (straightX1 + straightX2) / 2
+        const my = (straightY1 + straightY2) / 2
+        p0 = { x: straightX1, y: straightY1 }
+        p1 = horizontal ? { x: mx, y: straightY1 } : { x: straightX1, y: my }
+        p2 = horizontal ? { x: mx, y: straightY2 } : { x: straightX2, y: my }
+        p3 = { x: straightX2, y: straightY2 }
+      } else {
+        const useTop = forward ? topTrack <= bottomTrack : false
+        const trackStep = (e.labelH > 0 ? e.labelH : 20) + 24
+        if (horizontal) {
+          const track = useTop ? topTrack++ : bottomTrack++
+          const laneY = useTop ? minNodeY - 30 - track * trackStep : maxNodeY + 30 + track * trackStep
+          p0 = { x: a.cx, y: useTop ? a.y : a.y + a.h }
+          p3 = { x: b.cx, y: useTop ? b.y - 4 : b.y + b.h + 4 }
+          p1 = { x: a.cx, y: laneY }
+          p2 = { x: b.cx, y: laneY }
+        } else {
+          const track = useTop ? topTrack++ : bottomTrack++
+          const laneX = useTop
+            ? minNodeX - 34 - track * (Math.max(44, e.labelW * 0.55) + 18)
+            : maxNodeX + 34 + track * (Math.max(44, e.labelW * 0.55) + 18)
+          p0 = { x: useTop ? a.x : a.x + a.w, y: a.cy }
+          p3 = { x: useTop ? b.x - 4 : b.x + b.w + 4, y: b.cy }
+          p1 = { x: laneX, y: a.cy }
+          p2 = { x: laneX, y: b.cy }
+        }
+      }
+    }
+    return { ...e, isCrossing: crossingEdgeIndices.has(idx), p0, p1, p2, p3, labelBox: null }
+  }).filter(Boolean)
+  const nodeObstacles = allNodes.map(n => ({ x: n.x - 6, y: n.y - 6, w: n.w + 12, h: n.h + 12 }))
+  const placedLabels = []
+  const labeledIndices = routedEdges
+    .map((e, idx) => ({ idx, len: Math.hypot(e.p3.x - e.p0.x, e.p3.y - e.p0.y), has: e.labelW > 0, crossing: e.isCrossing }))
+    .filter(item => item.has)
+    .toSorted((u, v) => Number(u.crossing) - Number(v.crossing) || u.len - v.len)
+  const defaultTSteps = [0.5, 0.4, 0.6, 0.32, 0.68, 0.24, 0.76]
+  const crossingTSteps = [0.34, 0.66, 0.28, 0.72, 0.5, 0.42, 0.58]
+  const perpSteps = [0, -1, 1, -2, 2, -3, 3]
+  for (const { idx } of labeledIndices) {
+    const edge = routedEdges[idx]
+    const lw = edge.labelW
+    const lh = edge.labelH
+    const tSteps = edge.isCrossing ? crossingTSteps : defaultTSteps
+    const ideal = cubicPoint(edge.p0, edge.p1, edge.p2, edge.p3, edge.isCrossing ? 0.34 : 0.5)
+    let best = null
+    const evalCandidate = (cx, cy, penalty) => {
+      const rect = { x: cx - lw / 2, y: cy - lh / 2, w: lw, h: lh }
+      let overlap = 0
+      for (const obs of nodeObstacles) overlap += rectOverlapArea(rect, obs, 0) * 4
+      for (const prev of placedLabels) overlap += rectOverlapArea(rect, prev, 6) * 3
+      const score = overlap * 1000 + penalty
+      if (!best || score < best.score) best = { score, overlap, rect, cx, cy }
+      return overlap === 0
+    }
+    for (const t of tSteps) {
+      const pt = cubicPoint(edge.p0, edge.p1, edge.p2, edge.p3, t)
+      const ptA = cubicPoint(edge.p0, edge.p1, edge.p2, edge.p3, Math.max(0.02, t - 0.04))
+      const ptB = cubicPoint(edge.p0, edge.p1, edge.p2, edge.p3, Math.min(0.98, t + 0.04))
+      const dx = ptB.x - ptA.x
+      const dy = ptB.y - ptA.y
+      const mag = Math.hypot(dx, dy) || 1
+      const nx = -dy / mag
+      const ny = dx / mag
+      const stepDist = Math.max(14, Math.min(lw, lh) * 0.72)
+      for (const pStep of perpSteps) {
+        const cx = pt.x + nx * pStep * stepDist
+        const cy = pt.y + ny * pStep * stepDist
+        const drift = Math.hypot(cx - ideal.x, cy - ideal.y) + Math.abs(pStep) * 12 + Math.abs(t - 0.5) * 35
+        const clear = evalCandidate(cx, cy, drift)
+        if (clear && pStep === 0 && t === tSteps[0]) break
+      }
+      if (best && best.overlap === 0 && t === tSteps[0]) break
+    }
+    if (best && best.overlap > 0) {
+      const mid = cubicPoint(edge.p0, edge.p1, edge.p2, edge.p3, 0.5)
+      for (let ring = 1; ring <= 6 && best.overlap > 0; ring += 1) {
+        const rY = ring * (lh + 6)
+        const rX = ring * (lw * 0.5 + 8)
+        for (const [ox, oy] of [[0, -rY], [0, rY], [-rX, 0], [rX, 0], [-rX, -rY], [rX, -rY], [-rX, rY], [rX, rY]]) {
+          evalCandidate(mid.x + ox, mid.y + oy, 120 + Math.hypot(ox, oy))
+        }
+      }
+    }
+    if (best) {
+      placedLabels.push(best.rect)
+      edge.labelBox = { x: best.rect.x, y: best.rect.y, w: lw, h: lh, cx: best.cx, cy: best.cy, lines: edge.labelLines }
+    }
+  }
+  let minX = minNodeX
+  let minY = minNodeY
+  let maxX = maxNodeX
+  let maxY = maxNodeY
+  for (const edge of routedEdges) {
+    for (let s = 0; s <= 12; s += 1) {
+      const pt = cubicPoint(edge.p0, edge.p1, edge.p2, edge.p3, s / 12)
+      minX = Math.min(minX, pt.x - 6)
+      minY = Math.min(minY, pt.y - 6)
+      maxX = Math.max(maxX, pt.x + 6)
+      maxY = Math.max(maxY, pt.y + 6)
+    }
+    if (edge.labelBox) {
+      minX = Math.min(minX, edge.labelBox.x)
+      minY = Math.min(minY, edge.labelBox.y)
+      maxX = Math.max(maxX, edge.labelBox.x + edge.labelBox.w)
+      maxY = Math.max(maxY, edge.labelBox.y + edge.labelBox.h)
+    }
+  }
+  const shiftX = Math.round(pad - minX)
+  const shiftY = Math.round(pad - minY)
+  if (shiftX !== 0 || shiftY !== 0) {
+    for (const node of positions.values()) {
+      node.x += shiftX
+      node.y += shiftY
+      node.cx += shiftX
+      node.cy += shiftY
+    }
+    for (const edge of routedEdges) {
+      for (const p of [edge.p0, edge.p1, edge.p2, edge.p3]) {
+        p.x += shiftX
+        p.y += shiftY
+      }
+      if (edge.labelBox) {
+        edge.labelBox.x += shiftX
+        edge.labelBox.y += shiftY
+        edge.labelBox.cx += shiftX
+        edge.labelBox.cy += shiftY
+      }
+    }
+  }
+  const edges = routedEdges.map(edge => ({
+    from: edge.from,
+    to: edge.to,
+    label: edge.label,
+    style: edge.style,
+    pathD: `M ${edge.p0.x.toFixed(1)} ${edge.p0.y.toFixed(1)} C ${edge.p1.x.toFixed(1)} ${edge.p1.y.toFixed(1)}, ${edge.p2.x.toFixed(1)} ${edge.p2.y.toFixed(1)}, ${edge.p3.x.toFixed(1)} ${edge.p3.y.toFixed(1)}`,
+    labelBox: edge.labelBox,
+  }))
+  return {
+    horizontal,
+    positions,
+    edges,
+    width: Math.max(120, Math.ceil(maxX - minX + pad * 2)),
+    height: Math.max(90, Math.ceil(maxY - minY + pad * 2)),
+  }
 }
 
 function normalizeMermaidAlign(value) {
@@ -601,34 +1095,32 @@ function renderMermaidSvg(code, palette, uid, mermaidAlign = 'center') {
   const align = normalizeMermaidAlign(mermaidAlign)
   const markerId = `m-arr-${uid}`
   const edgeSvg = parsed.edges.map(e => {
-    const a = parsed.positions.get(e.from)
-    const b = parsed.positions.get(e.to)
-    if (!a || !b) return ''
-    const x1 = parsed.horizontal ? a.x + a.w : a.cx
-    const y1 = parsed.horizontal ? a.cy : a.y + a.h
-    const x2 = parsed.horizontal ? b.x - 4 : b.cx
-    const y2 = parsed.horizontal ? b.cy : b.y - 4
-    const mx = (x1 + x2) / 2
-    const my = (y1 + y2) / 2
-    const pathD = parsed.horizontal
-      ? `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`
-      : `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`
-    const lbl = e.label
-      ? `<text x="${mx}" y="${my - 6}" text-anchor="middle" font-size="11" fill="${palette.muted}">${escapeHtml(e.label)}</text>`
-      : ''
-    return `<g><path d="${pathD}" fill="none" stroke="${palette.muted}" stroke-width="1.5" marker-end="url(#${markerId})"/>${lbl}</g>`
+    const strokeW = e.style === 'thick' ? '2.2' : '1.5'
+    const dash = e.style === 'dotted' ? ' stroke-dasharray="5 4"' : ''
+    return `<path d="${e.pathD}" fill="none" stroke="${palette.muted}" stroke-width="${strokeW}"${dash} marker-end="url(#${markerId})"/>`
   }).join('')
 
   const nodeSvg = [...parsed.positions.values()].map(node => {
     const rx = node.shape === 'round' ? 20 : 10
     const stroke = node.shape === 'diamond' ? palette.warn : palette.borderStrong
+    const lineY0 = (node.cy - ((node.lines.length - 1) * 17) / 2 + 4.2).toFixed(1)
     const textEl = node.lines.length > 1
-      ? `<text x="${node.cx}" y="${node.cy - 5}" text-anchor="middle" font-size="12.5" font-weight="500" fill="${palette.text}"><tspan x="${node.cx}" dy="0">${escapeHtml(node.lines[0])}</tspan><tspan x="${node.cx}" dy="16">${escapeHtml(node.lines[1])}</tspan></text>`
-      : `<text x="${node.cx}" y="${node.cy + 4.5}" text-anchor="middle" font-size="12.5" font-weight="500" fill="${palette.text}">${escapeHtml(node.lines[0])}</text>`
+      ? `<text x="${node.cx}" y="${lineY0}" text-anchor="middle" font-size="12.5" font-weight="500" fill="${palette.text}">${node.lines.map((line, li) => `<tspan x="${node.cx}" dy="${li === 0 ? 0 : 17}">${escapeHtml(line)}</tspan>`).join('')}</text>`
+      : `<text x="${node.cx}" y="${lineY0}" text-anchor="middle" font-size="12.5" font-weight="500" fill="${palette.text}">${escapeHtml(node.lines[0])}</text>`
     return `<g><rect x="${node.x}" y="${node.y}" width="${node.w}" height="${node.h}" rx="${rx}" fill="${palette.surface}" stroke="${stroke}" stroke-width="1.35"/>${textEl}</g>`
   }).join('')
 
-  return `<figure class="m-vis" data-mermaid-align="${align}"><figcaption class="m-vis-cap">Mermaid</figcaption><div class="m-vis-scroll"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${parsed.width} ${parsed.height}" width="${parsed.width}" height="${parsed.height}" class="m-mermaid-svg is-align-${align}" role="img" aria-label="Mermaid diagram"><defs><marker id="${markerId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${palette.muted}"/></marker></defs>${edgeSvg}${nodeSvg}</svg></div></figure>`
+  const labelSvg = parsed.edges.map(e => {
+    const box = e.labelBox
+    if (!box) return ''
+    const textY0 = (box.cy - ((box.lines.length - 1) * 14) / 2 + 3.7).toFixed(1)
+    const textEl = box.lines.length > 1
+      ? `<text x="${box.cx.toFixed(1)}" y="${textY0}" text-anchor="middle" font-size="11" fill="${palette.muted}">${box.lines.map((line, li) => `<tspan x="${box.cx.toFixed(1)}" dy="${li === 0 ? 0 : 14}">${escapeHtml(line)}</tspan>`).join('')}</text>`
+      : `<text x="${box.cx.toFixed(1)}" y="${textY0}" text-anchor="middle" font-size="11" fill="${palette.muted}">${escapeHtml(box.lines[0])}</text>`
+    return `<g><rect x="${box.x.toFixed(1)}" y="${box.y.toFixed(1)}" width="${box.w}" height="${box.h}" rx="6" fill="${palette.surfaceAlt}"/>${textEl}</g>`
+  }).join('')
+
+  return `<figure class="m-vis" data-mermaid-align="${align}"><figcaption class="m-vis-cap">Mermaid</figcaption><div class="m-vis-scroll"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${parsed.width} ${parsed.height}" width="${parsed.width}" height="${parsed.height}" class="m-mermaid-svg is-align-${align}" role="img" aria-label="Mermaid diagram"><defs><marker id="${markerId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${palette.muted}"/></marker></defs>${edgeSvg}${nodeSvg}${labelSvg}</svg></div></figure>`
 }
 
 function renderChartSvg(code, palette) {

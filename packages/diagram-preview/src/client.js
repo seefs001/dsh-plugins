@@ -551,8 +551,8 @@ window.__ModuleLoader__.load({
                   suppressErrorRendering: true,
                   theme: 'base',
                   themeVariables: mermaidPalette(scheme, font),
-                  flowchart: { useMaxWidth: true, padding: 14, nodeSpacing: 40, rankSpacing: 44, curve: 'basis' },
-                  sequence: { useMaxWidth: true, actorMargin: 44, boxMargin: 10, messageMargin: 32 },
+                  flowchart: { useMaxWidth: true, padding: 16, nodeSpacing: 56, rankSpacing: 60, curve: 'basis' },
+                  sequence: { useMaxWidth: true, actorMargin: 56, boxMargin: 12, messageMargin: 38 },
                   themeCSS: '.node rect,.node polygon{rx:8px;ry:8px}.cluster rect{rx:10px;ry:10px}.edgePath .path{stroke-width:1.5px}',
                 })
                 lastConfigKey = configKey
