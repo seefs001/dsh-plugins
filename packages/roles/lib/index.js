@@ -659,10 +659,27 @@ export function apply(ctx) {
   const run = async (op, callerSessionId, fromTool = false) => {
     if (op?.action === 'preview') return applyOp(library, op).result
     if (op?.action === 'catalog') {
-      const registry = ctx.get('skills')
+      const live = callerSessionId ? ctx.get('agents')?.get?.(callerSessionId) : undefined
+      const presets = ctx.get('agentPresets')
+      const scopedRegistry = live ? presets?.serviceFor?.(live, 'skills') : undefined
+      const registry = scopedRegistry ?? ctx.get('skills')
       if (!registry) throw new OpError('skill registry unavailable')
       if (op.cwd !== undefined && (typeof op.cwd !== 'string' || !op.cwd.trim())) throw new OpError('cwd must be a non-empty directory path')
-      const result = await registry.snapshot({ cwd: op.cwd, signal: AbortSignal.timeout(10_000) })
+      let lease = null
+      if (!live && typeof presets?.acquireScope === 'function') {
+        try { lease = await presets.acquireScope() } catch { lease = null }
+      }
+      let result
+      try {
+        const scope = live ?? lease?.key
+        result = await registry.snapshot({
+          cwd: op.cwd,
+          ...(scope !== undefined ? { scope } : {}),
+          signal: AbortSignal.timeout(10_000),
+        })
+      } finally {
+        await lease?.[Symbol.asyncDispose]?.()
+      }
       const skills = result.skills.filter(s => s.invocation.modelInvocable && s.resourceBase?.kind === 'directory' && s.provider !== PROVIDER_NAME)
         .map(s => ({ name: s.name, description: s.description, source: s.source, path: s.path ?? s.resourceBase.path }))
       return { skills, complete: result.complete }

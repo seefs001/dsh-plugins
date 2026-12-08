@@ -16,6 +16,7 @@ import {
   LINK_KINDS,
   MAX_ACTIVE_TASKS,
   MAX_DESC_BYTES,
+  MAX_KICKOFF_TEMPLATE_BYTES,
   MAX_LABELS,
   MAX_LINK_REF_LEN,
   MAX_LINK_TITLE_LEN,
@@ -35,6 +36,7 @@ import {
   isClosedCategory,
   labelsForProject,
   normalizeCwd,
+  normalizeKickoffTemplate,
   normalizeState,
   pruneState,
   resolveProject,
@@ -66,7 +68,7 @@ export const BOARD_SCHEMA_MD = [
   '- `schema/projects.yaml` [rw] - projects: `{ id, key (^[A-Z][A-Z0-9_]{1,11}$), name, color, cwd, nextNumber, version }`',
   '- `schema/stages.yaml` [rw] - global (`projectId: null`) & per-project stages: `{ id, projectId, name, category (unstarted|started|completed|cancelled), color, position, collapsedByDefault, version }`',
   '- `schema/labels.yaml` [rw] - global & per-project labels: `{ id, projectId, name, color, version }`',
-  '- `schema/settings.yaml` [rw] - `{ autoMoveToReviewOnTurnEnd: boolean }`',
+  '- `schema/settings.yaml` [rw] - `{ autoMoveToReviewOnTurnEnd: boolean, kickoffPromptTemplate?: string }`',
   '- `schema/assets.json` [ro] - image attachment metadata registry (`ctx.attachments`, max 400)',
   '- `tasks/<KEY>-<N>.md` [rw] - one task per file (YAML frontmatter + Markdown spec; inline images reference `/task-board/asset?id=<attachmentId>`)',
   '- `tasks/<KEY>-<N>.notes.jsonl` [rw] - notes (max 20/task; editable/deletable by `id`): `{"id":"nte_...","ts":...,"author":"agent","sessionId":"...","body":"..."}`',
@@ -844,8 +846,10 @@ export function serializeLabelsYaml(labels) {
 }
 
 export function serializeSettingsYaml(settings) {
+  const kickoffPromptTemplate = normalizeKickoffTemplate(settings?.kickoffPromptTemplate)
   return stringifyYaml({
     autoMoveToReviewOnTurnEnd: settings?.autoMoveToReviewOnTurnEnd === true,
+    ...(kickoffPromptTemplate ? { kickoffPromptTemplate } : {}),
   })
 }
 
@@ -1008,6 +1012,7 @@ function hasDomainData(state) {
   if (Object.keys(state.sessionLinks ?? {}).length > 0) return true
   if (Object.keys(state.assets ?? {}).length > 0) return true
   if (state.settings?.autoMoveToReviewOnTurnEnd === true) return true
+  if (state.settings?.kickoffPromptTemplate) return true
   if (state.projects.length !== 1) return true
   const only = state.projects[0]
   if (only && (only.id !== DEFAULT_PROJECT_ID || only.key !== 'TASK' || only.name !== 'General' || only.cwd !== null || only.nextNumber > 1 || only.version > 1)) {
@@ -1636,7 +1641,31 @@ export function createBoardFsStore({
         hint: 'autoMoveToReviewOnTurnEnd must be a boolean.',
       })
     }
-    const settings = { autoMoveToReviewOnTurnEnd: parsed.autoMoveToReviewOnTurnEnd === true }
+    if (
+      parsed.kickoffPromptTemplate !== undefined
+      && parsed.kickoffPromptTemplate !== null
+      && typeof parsed.kickoffPromptTemplate !== 'string'
+    ) {
+      return makeErr(path, 'invalid_field', {
+        field: 'kickoffPromptTemplate',
+        got: parsed.kickoffPromptTemplate,
+        hint: 'kickoffPromptTemplate must be a string or null.',
+      })
+    }
+    const rawTemplate = typeof parsed.kickoffPromptTemplate === 'string'
+      ? parsed.kickoffPromptTemplate.replace(/\r\n?/g, '\n').trim()
+      : ''
+    if (Buffer.byteLength(rawTemplate, 'utf8') > MAX_KICKOFF_TEMPLATE_BYTES) {
+      return makeErr(path, 'size_limit_exceeded', {
+        field: 'kickoffPromptTemplate',
+        got: Buffer.byteLength(rawTemplate, 'utf8'),
+        hint: `kickoffPromptTemplate exceeds ${MAX_KICKOFF_TEMPLATE_BYTES} bytes.`,
+      })
+    }
+    const settings = {
+      autoMoveToReviewOnTurnEnd: parsed.autoMoveToReviewOnTurnEnd === true,
+      kickoffPromptTemplate: rawTemplate,
+    }
     return {
       ok: true,
       canonicalPath: path,
@@ -2731,7 +2760,10 @@ export function createBoardFsStore({
       const raw = await readFile(join(sDir, 'settings.yaml'), 'utf8')
       const parsed = parseYaml(raw)
       if (isRecord(parsed)) {
-        settings = { autoMoveToReviewOnTurnEnd: parsed.autoMoveToReviewOnTurnEnd === true }
+        settings = {
+          autoMoveToReviewOnTurnEnd: parsed.autoMoveToReviewOnTurnEnd === true,
+          kickoffPromptTemplate: normalizeKickoffTemplate(parsed.kickoffPromptTemplate),
+        }
         foundAny = true
       }
     } catch {}

@@ -30,6 +30,75 @@ export const MAX_BULK_ITEMS = 50
 export const MAX_CONTEXT_REFS = 5
 export const MAX_CONTEXT_BYTES = 6 * 1024
 export const INLINE_CONTEXT_THRESHOLD_BYTES = 1024
+export const MAX_KICKOFF_TEMPLATE_BYTES = 8 * 1024
+
+export const DEFAULT_KICKOFF_TEMPLATES = {
+  zh: [
+    '请处理任务看板中的任务 [{{id}}] {{title}}。',
+    '{{#description}}',
+    '',
+    '任务详情：',
+    '{{description}}',
+    '{{/description}}{{#subtasks}}',
+    '',
+    '子任务：',
+    '{{subtasks}}',
+    '{{/subtasks}}{{#links}}',
+    '',
+    '关联文档与画布：',
+    '{{links}}',
+    '{{/links}}',
+    '',
+    '阶段推进、子任务完成或遇到阻塞时，请通过 board_write 同步更新看板状态。',
+  ].join('\n'),
+  en: [
+    'Work on board task [{{id}}] {{title}}.',
+    '{{#description}}',
+    '',
+    'Task details:',
+    '{{description}}',
+    '{{/description}}{{#subtasks}}',
+    '',
+    'Subtasks:',
+    '{{subtasks}}',
+    '{{/subtasks}}{{#links}}',
+    '',
+    'Linked resources:',
+    '{{links}}',
+    '{{/links}}',
+    '',
+    'Keep progress updated via board_write when milestones complete or blockers appear.',
+  ].join('\n'),
+}
+
+const PRIORITY_LABELS = {
+  en: { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low', none: '' },
+  zh: { urgent: '紧急', high: '高', medium: '中', low: '低', none: '' },
+}
+
+export function defaultKickoffTemplate(lang = 'en') {
+  return lang === 'zh' ? DEFAULT_KICKOFF_TEMPLATES.zh : DEFAULT_KICKOFF_TEMPLATES.en
+}
+
+export function normalizeKickoffTemplate(value, { strict = false } = {}) {
+  if (value === null || value === undefined) return ''
+  if (typeof value !== 'string') {
+    if (strict) throw new OpError('kickoffPromptTemplate must be a string or null', 'invalid_kickoff_template')
+    return ''
+  }
+  const normalized = value.replace(/\r\n?/g, '\n').trim()
+  if (!normalized) return ''
+  if (Buffer.byteLength(normalized, 'utf8') > MAX_KICKOFF_TEMPLATE_BYTES) {
+    if (strict) {
+      throw new OpError(
+        `kickoffPromptTemplate exceeds ${MAX_KICKOFF_TEMPLATE_BYTES} bytes`,
+        'invalid_kickoff_template',
+      )
+    }
+    return clampBytes(normalized, MAX_KICKOFF_TEMPLATE_BYTES).trim()
+  }
+  return normalized
+}
 
 export const DEFAULT_PROJECT_ID = 'prj_general'
 
@@ -47,6 +116,7 @@ const DEFAULT_PROJECTS = [
 
 const DEFAULT_SETTINGS = {
   autoMoveToReviewOnTurnEnd: false,
+  kickoffPromptTemplate: '',
 }
 
 const COLOR_RE = /^#[0-9a-f]{6}$/i
@@ -371,6 +441,7 @@ export function normalizeState(raw) {
   const rawSettings = isRecord(raw.settings) ? raw.settings : {}
   const settings = {
     autoMoveToReviewOnTurnEnd: rawSettings.autoMoveToReviewOnTurnEnd === true,
+    kickoffPromptTemplate: normalizeKickoffTemplate(rawSettings.kickoffPromptTemplate),
   }
 
   const projects = []
@@ -1441,6 +1512,7 @@ export function applyOp(state, op, ctx = {}) {
       const nextSettings = {
         ...state.settings,
         ...(op.autoMoveToReviewOnTurnEnd !== undefined ? { autoMoveToReviewOnTurnEnd: op.autoMoveToReviewOnTurnEnd === true } : {}),
+        ...(op.kickoffPromptTemplate !== undefined ? { kickoffPromptTemplate: normalizeKickoffTemplate(op.kickoffPromptTemplate, { strict: true }) } : {}),
       }
       return finalize(state, { ...state, settings: nextSettings }, { settings: nextSettings })
     }
@@ -1662,35 +1734,75 @@ export function taskContextFingerprint(state, task) {
   return `${task.id}@${task.version}|${stage?.id ?? ''}:${stage?.version ?? 0}|${project?.id ?? ''}:${project?.version ?? 0}|${labels}|${subs}`
 }
 
-export function buildKickoffPrompt(state, task, { lang = 'en' } = {}) {
+function replaceKickoffVars(text, values) {
+  return text.replace(/\{\{([a-z_]+)\}\}/g, (full, key) => (Object.hasOwn(values, key) ? values[key] : full))
+}
+
+export function renderKickoffTemplate(template, values) {
+  const renderSegment = input => {
+    let out = ''
+    let cursor = 0
+    const sectionRe = /\{\{#([a-z_]+)\}\}/g
+    while (cursor < input.length) {
+      sectionRe.lastIndex = cursor
+      const match = sectionRe.exec(input)
+      if (!match) {
+        out += replaceKickoffVars(input.slice(cursor), values)
+        break
+      }
+      const key = match[1]
+      if (!Object.hasOwn(values, key)) {
+        out += replaceKickoffVars(input.slice(cursor, match.index + match[0].length), values)
+        cursor = match.index + match[0].length
+        continue
+      }
+      const closeTag = `{{/${key}}}`
+      const closeIdx = input.indexOf(closeTag, match.index + match[0].length)
+      if (closeIdx < 0) {
+        out += replaceKickoffVars(input.slice(cursor, match.index + match[0].length), values)
+        cursor = match.index + match[0].length
+        continue
+      }
+      out += replaceKickoffVars(input.slice(cursor, match.index), values)
+      const inner = input.slice(match.index + match[0].length, closeIdx)
+      if (values[key]) out += renderSegment(inner)
+      cursor = closeIdx + closeTag.length
+    }
+    return out
+  }
+  return renderSegment(String(template ?? '')).replace(/\n{3,}/g, '\n\n').trim()
+}
+
+export function buildKickoffPrompt(state, task, { lang = 'en', template } = {}) {
+  const effectiveLang = lang === 'zh' ? 'zh' : 'en'
   const ident = taskIdentifier(state, task)
+  const project = state.projects.find(p => p.id === task.projectId) ?? null
+  const stage = state.stages.find(s => s.id === task.statusId) ?? null
+  const stageById = new Map(state.stages.map(s => [s.id, s]))
   const subtasks = state.tasks.filter(t => t.parentTaskId === task.id)
   const links = Array.isArray(task.links) ? task.links : []
-  const stageById = new Map(state.stages.map(s => [s.id, s]))
-  if (lang === 'zh') {
-    const parts = [
-      `请处理任务看板中的任务 [${ident}] ${task.title}。`,
-      task.description ? `\n任务详情：\n${task.description}` : '',
-    ]
-    if (subtasks.length > 0) {
-      parts.push('\n子任务：\n' + subtasks.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${taskIdentifier(state, s)} ${s.title}`).join('\n'))
-    }
-    if (links.length > 0) {
-      parts.push('\n关联文档与画布：\n' + links.slice(0, 12).map(l => `- [${l.kind === 'memorial' ? `memorial/${l.subtype ?? 'doc'}` : l.kind}] ${l.title} (${l.ref})`).join('\n'))
-    }
-    parts.push('\n阶段推进、子任务完成或遇到阻塞时，请通过 board_write 同步更新看板状态。')
-    return parts.filter(Boolean).join('\n')
+  const notes = Array.isArray(task.notes) ? task.notes : []
+  const labelNames = (Array.isArray(task.labelIds) ? task.labelIds : [])
+    .map(id => state.labels.find(l => l.id === id)?.name)
+    .filter(Boolean)
+  const values = {
+    id: ident,
+    title: typeof task.title === 'string' ? task.title : '',
+    description: typeof task.description === 'string' ? task.description.trim() : '',
+    subtasks: subtasks.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${taskIdentifier(state, s)} ${s.title}`).join('\n'),
+    links: links.slice(0, 12).map(l => `- [${l.kind === 'memorial' ? `memorial/${l.subtype ?? 'doc'}` : l.kind}] ${l.title} (${l.ref})`).join('\n'),
+    notes: notes.slice(-5).map(n => `- (${n.author}) ${clampBytes(n.body, 300)}`).join('\n'),
+    project: project?.name ?? '',
+    project_key: project?.key ?? 'TASK',
+    stage: stage?.name ?? '',
+    priority: PRIORITY_LABELS[effectiveLang][task.priority] ?? '',
+    labels: labelNames.join(', '),
+    due: task.dueAt ?? '',
+    path: `~/.dsh/fs/board/tasks/${ident}.md`,
   }
-  const parts = [
-    `Work on board task [${ident}] ${task.title}.`,
-    task.description ? `\nTask details:\n${task.description}` : '',
-  ]
-  if (subtasks.length > 0) {
-    parts.push('\nSubtasks:\n' + subtasks.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${taskIdentifier(state, s)} ${s.title}`).join('\n'))
-  }
-  if (links.length > 0) {
-    parts.push('\nLinked resources:\n' + links.slice(0, 12).map(l => `- [${l.kind === 'memorial' ? `memorial/${l.subtype ?? 'doc'}` : l.kind}] ${l.title} (${l.ref})`).join('\n'))
-  }
-  parts.push('\nKeep progress updated via board_write when milestones complete or blockers appear.')
-  return parts.filter(Boolean).join('\n')
+  const rawTemplate = template !== undefined
+    ? normalizeKickoffTemplate(template)
+    : normalizeKickoffTemplate(state.settings?.kickoffPromptTemplate)
+  const activeTemplate = rawTemplate || defaultKickoffTemplate(effectiveLang)
+  return renderKickoffTemplate(activeTemplate, values)
 }

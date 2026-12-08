@@ -1038,27 +1038,78 @@ export function apply(ctx) {
         return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'GET only' }, { allow: 'GET' })
       }
       try {
-        const skillsSvc = ctx.get?.('skills')
-        if (!skillsSvc || typeof skillsSvc.list !== 'function') {
-          return sendJson(res, 200, { ok: true, skills: [] })
-        }
         const params = parseQuery(req)
         let cwd = normalizeCwd(params.get('cwd'))
         const projectId = (params.get('projectId') ?? '').trim()
+        const sessionId = (params.get('sessionId') ?? '').trim()
+        let agentPreset = (params.get('agentPreset') ?? '').trim() || undefined
         if (!cwd && projectId) {
           const state = await readState().catch(() => null)
           const proj = state ? resolveProject(state, projectId) : null
           if (proj?.cwd) cwd = proj.cwd
         }
+        const presets = ctx.get?.('agentPresets')
+        const live = sessionId ? ctx.get?.('agents')?.get?.(sessionId) : undefined
+        if (live) {
+          if (!cwd) {
+            const liveCwd = await Promise.resolve(ctx.workingDirectory?.ensure?.(live)).catch(() => null)
+            cwd = normalizeCwd(liveCwd ?? ctx.workingDirectory?.get?.(live.session) ?? live.session?.header?.cwd ?? '')
+          }
+        } else if (sessionId) {
+          const sessionQuery = ctx.get?.('sessionQuery')
+          if (typeof sessionQuery?.observeSession === 'function') {
+            let observation
+            try {
+              observation = await sessionQuery.observeSession(sessionId)
+              if (!cwd) {
+                cwd = normalizeCwd(
+                  observation?.projections?.values?.workingDirectory
+                  ?? observation?.header?.cwd
+                  ?? '',
+                )
+              }
+              if (!agentPreset && typeof observation?.projections?.values?.agentPreset === 'string') {
+                agentPreset = observation.projections.values.agentPreset
+              }
+            } catch {} finally {
+              observation?.[Symbol.dispose]?.()
+            }
+          }
+        }
         if (!cwd) cwd = normalizeCwd(ctx.workingDirectory?.defaultDirectory || process.cwd())
-        const raw = await skillsSvc.list(cwd ? { cwd } : {})
+        const scopedRegistry = live ? presets?.serviceFor?.(live, 'skills') : undefined
+        const skillsSvc = scopedRegistry ?? ctx.get?.('skills')
+        if (!skillsSvc || typeof skillsSvc.list !== 'function') {
+          return sendJson(res, 200, { ok: true, skills: [] })
+        }
+        let lease = null
+        if (!live && typeof presets?.acquireScope === 'function') {
+          try {
+            lease = await presets.acquireScope(agentPreset)
+          } catch {
+            if (agentPreset !== undefined) {
+              try { lease = await presets.acquireScope() } catch { lease = null }
+            }
+          }
+        }
+        let raw
+        try {
+          const scope = live ?? lease?.key
+          raw = await skillsSvc.list({
+            ...(cwd ? { cwd } : {}),
+            ...(scope !== undefined ? { scope } : {}),
+          })
+        } finally {
+          await lease?.[Symbol.asyncDispose]?.()
+        }
         const skills = (Array.isArray(raw) ? raw : [])
-          .filter(s => s && typeof s.name === 'string' && s.userInvocable !== false)
+          .filter(s => s && typeof s.name === 'string' && s.invocation?.userInvocable !== false)
           .map(s => ({
             name: s.name,
+            ...(typeof s.path === 'string' && s.path ? { path: s.path } : {}),
             description: typeof s.description === 'string' ? s.description : '',
             whenToUse: typeof s.whenToUse === 'string' ? s.whenToUse : '',
-            modelInvocable: s.modelInvocable !== false,
+            modelInvocable: s.invocation?.modelInvocable !== false,
           }))
         return sendJson(res, 200, { ok: true, skills })
       } catch (error) {

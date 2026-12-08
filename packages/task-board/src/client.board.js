@@ -235,7 +235,7 @@ window.__ModuleLoader__.load({
       startEffortLabel: 'Reasoning effort',
       startEffortDefault: 'Default',
       startEffortDefaultNamed: 'Default: {name}',
-      startModelHint: 'When you start this chat, DSH will save this model as your default for new chats.',
+      startModelHint: 'Applies to this conversation only (does not change your default model).',
       startWorktreeLabel: 'Create isolated Git worktree',
       startBranchLabel: 'Branch name (optional)',
       startBranchPlaceholder: 'Auto-generated from task ID',
@@ -423,6 +423,38 @@ window.__ModuleLoader__.load({
       startImagesHint: 'Will attach {n} spec images for vision-capable models (auto-falls back to text if unsupported).',
       startImagesHintOne: 'Will attach 1 spec image for vision-capable models (auto-falls back to text if unsupported).',
       sessionStartedTextFallback: 'Chat started (model does not accept images; sent text-only)',
+      skillsUserOnly: 'User only',
+      startBriefPlaceholder: 'Edit the launch message, type / to invoke skills…',
+      kickoffTplTitle: 'Task launch prompt template',
+      kickoffTplHint: 'Default initial message when starting a chat from a task. Leave blank for the built-in template; type / to insert skills.',
+      kickoffTplConfigBtn: 'Configure template',
+      kickoffTplCloseBtn: 'Hide template',
+      kickoffTplCustomBadge: 'Custom',
+      kickoffTplDefaultBadge: 'Built-in default',
+      kickoffTplVarsLabel: 'Insert variable',
+      kickoffTplMoreVars: 'More',
+      kickoffTplLessVars: 'Less',
+      kickoffTplCondHint: 'Wrap optional blocks with {{#field}}…{{/field}} to omit them when empty.',
+      kickoffTplPlaceholder: 'Write a launch prompt template, click chips to insert variables, or type / for skills…',
+      kickoffTplPreviewShow: 'Preview',
+      kickoffTplPreviewHide: 'Hide preview',
+      kickoffTplSave: 'Save template',
+      kickoffTplSaveApply: 'Save & apply',
+      kickoffTplReset: 'Reset to default',
+      kickoffTplSaved: 'Launch template saved',
+      kickoffTplResetDone: 'Reverted to built-in default template',
+      tplVar_id: 'ID',
+      tplVar_title: 'Title',
+      tplVar_description: 'Description',
+      tplVar_subtasks: 'Subtasks',
+      tplVar_links: 'Linked resources',
+      tplVar_path: 'Task file path',
+      tplVar_project: 'Project',
+      tplVar_stage: 'Stage',
+      tplVar_priority: 'Priority',
+      tplVar_labels: 'Labels',
+      tplVar_due: 'Due date',
+      tplVar_notes: 'Notes',
     }
 
     const ZH = {
@@ -583,7 +615,7 @@ window.__ModuleLoader__.load({
       startEffortLabel: '思考强度',
       startEffortDefault: '默认',
       startEffortDefaultNamed: '默认：{name}',
-      startModelHint: '发起对话后，DSH 会记住此选择，新对话将默认使用这个模型。',
+      startModelHint: '仅作用于本次发起的对话，不会修改全局默认模型。',
       startWorktreeLabel: '新建独立 Git Worktree',
       startBranchLabel: '分支名（可选）',
       startBranchPlaceholder: '默认按任务编号自动生成',
@@ -771,6 +803,38 @@ window.__ModuleLoader__.load({
       startImagesHint: '将自动附带 {n} 张 Spec 图片给多模态模型（不支持视觉时自动降级为纯文本）。',
       startImagesHintOne: '将自动附带 1 张 Spec 图片给多模态模型（不支持视觉时自动降级为纯文本）。',
       sessionStartedTextFallback: '已发起对话（当前模型不支持图片，已自动降级为纯文本）',
+      skillsUserOnly: '仅限用户',
+      startBriefPlaceholder: '编辑首条消息，输入 / 调用 Skills…',
+      kickoffTplTitle: '发起任务内容模板',
+      kickoffTplHint: '从任务发起新对话时的默认首条消息；留空使用内置模板，支持输入 / 插入技能。',
+      kickoffTplConfigBtn: '配置模板',
+      kickoffTplCloseBtn: '收起模板',
+      kickoffTplCustomBadge: '已自定义',
+      kickoffTplDefaultBadge: '内置默认',
+      kickoffTplVarsLabel: '插入变量',
+      kickoffTplMoreVars: '更多',
+      kickoffTplLessVars: '收起',
+      kickoffTplCondHint: '用 {{#字段}}…{{/字段}} 包裹可选区块，字段为空时自动省略。',
+      kickoffTplPlaceholder: '编写发起任务内容模板，点击上方变量插入占位符，或输入 / 调用技能…',
+      kickoffTplPreviewShow: '预览效果',
+      kickoffTplPreviewHide: '收起预览',
+      kickoffTplSave: '保存模板',
+      kickoffTplSaveApply: '保存并应用',
+      kickoffTplReset: '恢复默认',
+      kickoffTplSaved: '发起任务模板已保存',
+      kickoffTplResetDone: '已恢复内置默认模板',
+      tplVar_id: '编号',
+      tplVar_title: '标题',
+      tplVar_description: '任务详情',
+      tplVar_subtasks: '子任务',
+      tplVar_links: '关联资源',
+      tplVar_path: '任务文件路径',
+      tplVar_project: '项目',
+      tplVar_stage: '阶段',
+      tplVar_priority: '优先级',
+      tplVar_labels: '标签',
+      tplVar_due: '截止日期',
+      tplVar_notes: '备注',
     }
 
 
@@ -1120,38 +1184,176 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function buildDefaultBrief(state, task) {
-        const proj = state.projects.find(p => p.id === task.projectId)
+      const DEFAULT_KICKOFF_TEMPLATES = {
+        zh: [
+          '请处理任务看板中的任务 [{{id}}] {{title}}。',
+          '{{#description}}',
+          '',
+          '任务详情：',
+          '{{description}}',
+          '{{/description}}{{#subtasks}}',
+          '',
+          '子任务：',
+          '{{subtasks}}',
+          '{{/subtasks}}{{#links}}',
+          '',
+          '关联文档与画布：',
+          '{{links}}',
+          '{{/links}}',
+          '',
+          '阶段推进、子任务完成或遇到阻塞时，请通过 board_write 同步更新看板状态。',
+        ].join('\n'),
+        en: [
+          'Work on board task [{{id}}] {{title}}.',
+          '{{#description}}',
+          '',
+          'Task details:',
+          '{{description}}',
+          '{{/description}}{{#subtasks}}',
+          '',
+          'Subtasks:',
+          '{{subtasks}}',
+          '{{/subtasks}}{{#links}}',
+          '',
+          'Linked resources:',
+          '{{links}}',
+          '{{/links}}',
+          '',
+          'Keep progress updated via board_write when milestones complete or blockers appear.',
+        ].join('\n'),
+      }
+
+      const KICKOFF_PRIORITY_LABELS = {
+        en: { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low', none: '' },
+        zh: { urgent: '紧急', high: '高', medium: '中', low: '低', none: '' },
+      }
+
+      const KICKOFF_PRIMARY_VARS = ['id', 'title', 'description', 'subtasks', 'links', 'path']
+      const KICKOFF_EXTRA_VARS = ['project', 'stage', 'priority', 'labels', 'due', 'notes']
+
+      function defaultKickoffTemplate(lang = activeLang()) {
+        return lang === 'zh' ? DEFAULT_KICKOFF_TEMPLATES.zh : DEFAULT_KICKOFF_TEMPLATES.en
+      }
+
+      function normalizeKickoffTemplate(raw) {
+        if (typeof raw !== 'string') return ''
+        return raw.replace(/\r\n?/g, '\n').trim()
+      }
+
+      function replaceKickoffVars(text, values) {
+        return text.replace(/\{\{([a-z_]+)\}\}/g, (full, key) => (Object.hasOwn(values, key) ? values[key] : full))
+      }
+
+      function renderKickoffTemplate(template, values) {
+        const renderSegment = input => {
+          let out = ''
+          let cursor = 0
+          const sectionRe = /\{\{#([a-z_]+)\}\}/g
+          while (cursor < input.length) {
+            sectionRe.lastIndex = cursor
+            const match = sectionRe.exec(input)
+            if (!match) {
+              out += replaceKickoffVars(input.slice(cursor), values)
+              break
+            }
+            const key = match[1]
+            if (!Object.hasOwn(values, key)) {
+              out += replaceKickoffVars(input.slice(cursor, match.index + match[0].length), values)
+              cursor = match.index + match[0].length
+              continue
+            }
+            const closeTag = `{{/${key}}}`
+            const closeIdx = input.indexOf(closeTag, match.index + match[0].length)
+            if (closeIdx < 0) {
+              out += replaceKickoffVars(input.slice(cursor, match.index + match[0].length), values)
+              cursor = match.index + match[0].length
+              continue
+            }
+            out += replaceKickoffVars(input.slice(cursor, match.index), values)
+            const inner = input.slice(match.index + match[0].length, closeIdx)
+            if (values[key]) out += renderSegment(inner)
+            cursor = closeIdx + closeTag.length
+          }
+          return out
+        }
+        return renderSegment(String(template ?? '')).replace(/\n{3,}/g, '\n\n').trim()
+      }
+
+      function buildDefaultBrief(state, task, opts = {}) {
+        const lang = opts.lang === 'zh' || opts.lang === 'en' ? opts.lang : activeLang()
+        const proj = state.projects.find(p => p.id === task.projectId) ?? null
+        const stage = state.stages.find(s => s.id === task.statusId) ?? null
         const ident = `${proj?.key ?? 'TASK'}-${task.number}`
         const subs = state.tasks.filter(tk => tk.parentTaskId === task.id)
         const links = Array.isArray(task.links) ? task.links : []
+        const notes = Array.isArray(task.notes) ? task.notes : []
         const stageById = new Map(state.stages.map(s => [s.id, s]))
-        if (activeLang() === 'zh') {
-          const parts = [
-            `请处理任务看板中的任务 [${ident}] ${task.title}。`,
-            task.description ? `\n任务详情：\n${task.description}` : '',
-          ]
-          if (subs.length > 0) {
-            parts.push('\n子任务：\n' + subs.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${proj?.key ?? 'TASK'}-${s.number} ${s.title}`).join('\n'))
-          }
-          if (links.length > 0) {
-            parts.push('\n关联文档与画布：\n' + links.slice(0, 12).map(l => `- [${l.kind === 'memorial' ? `memorial/${l.subtype ?? 'doc'}` : l.kind}] ${l.title} (${l.ref})`).join('\n'))
-          }
-          parts.push('\n阶段推进、子任务完成或遇到阻塞时，请通过 board_write 同步更新看板状态。')
-          return parts.filter(Boolean).join('\n')
+        const labelNames = (Array.isArray(task.labelIds) ? task.labelIds : [])
+          .map(id => state.labels.find(l => l.id === id)?.name)
+          .filter(Boolean)
+        const values = {
+          id: ident,
+          title: typeof task.title === 'string' ? task.title : '',
+          description: typeof task.description === 'string' ? task.description.trim() : '',
+          subtasks: subs.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${proj?.key ?? 'TASK'}-${s.number} ${s.title}`).join('\n'),
+          links: links.slice(0, 12).map(l => `- [${l.kind === 'memorial' ? `memorial/${l.subtype ?? 'doc'}` : l.kind}] ${l.title} (${l.ref})`).join('\n'),
+          notes: notes.slice(-5).map(n => `- (${n.author}) ${String(n.body ?? '').slice(0, 300)}`).join('\n'),
+          project: proj?.name ?? '',
+          project_key: proj?.key ?? 'TASK',
+          stage: stage?.name ?? '',
+          priority: KICKOFF_PRIORITY_LABELS[lang][task.priority] ?? '',
+          labels: labelNames.join(', '),
+          due: task.dueAt ?? '',
+          path: `~/.dsh/fs/board/tasks/${ident}.md`,
         }
-        const parts = [
-          `Work on board task [${ident}] ${task.title}.`,
-          task.description ? `\nTask details:\n${task.description}` : '',
-        ]
-        if (subs.length > 0) {
-          parts.push('\nSubtasks:\n' + subs.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${proj?.key ?? 'TASK'}-${s.number} ${s.title}`).join('\n'))
+        const rawTpl = opts.template !== undefined
+          ? normalizeKickoffTemplate(opts.template)
+          : normalizeKickoffTemplate(state.settings?.kickoffPromptTemplate)
+        const activeTpl = rawTpl || defaultKickoffTemplate(lang)
+        return renderKickoffTemplate(activeTpl, values)
+      }
+
+      function buildKickoffPreview(state, templateText, task) {
+        const lang = activeLang()
+        if (state && task) {
+          return buildDefaultBrief(state, task, { lang, template: templateText })
         }
-        if (links.length > 0) {
-          parts.push('\nLinked resources:\n' + links.slice(0, 12).map(l => `- [${l.kind === 'memorial' ? `memorial/${l.subtype ?? 'doc'}` : l.kind}] ${l.title} (${l.ref})`).join('\n'))
+        const sampleTask = state?.tasks?.find(tk => !tk.parentTaskId) ?? state?.tasks?.[0] ?? null
+        if (state && sampleTask) {
+          return buildDefaultBrief(state, sampleTask, { lang, template: templateText })
         }
-        parts.push('\nKeep progress updated via board_write when milestones complete or blockers appear.')
-        return parts.filter(Boolean).join('\n')
+        const isZh = lang === 'zh'
+        const sampleValues = isZh ? {
+          id: 'PROJ-12',
+          title: '优化发起任务体验',
+          description: '支持配置发起任务提示词模板，并对齐对话侧 Skills 列表。',
+          subtasks: '- [ ] PROJ-13 补齐模板设置界面\n- [x] PROJ-14 修复预设作用域查询',
+          links: '- [file] docs/spec.md (docs/spec.md)',
+          notes: '- (user) 优先保持界面简洁',
+          project: '默认项目',
+          project_key: 'PROJ',
+          stage: '进行中',
+          priority: '高',
+          labels: '体验优化',
+          due: '2026-12-20',
+          path: '~/.dsh/fs/board/tasks/PROJ-12.md',
+        } : {
+          id: 'PROJ-12',
+          title: 'Improve task launch workflow',
+          description: 'Allow configuring the kickoff prompt template and align skills discovery with chat.',
+          subtasks: '- [ ] PROJ-13 Add template settings UI\n- [x] PROJ-14 Fix preset-scoped skills lookup',
+          links: '- [file] docs/spec.md (docs/spec.md)',
+          notes: '- (user) Keep the UI compact',
+          project: 'General',
+          project_key: 'PROJ',
+          stage: 'In Progress',
+          priority: 'High',
+          labels: 'ux',
+          due: '2026-12-20',
+          path: '~/.dsh/fs/board/tasks/PROJ-12.md',
+        }
+        const tpl = normalizeKickoffTemplate(templateText) || defaultKickoffTemplate(lang)
+        return renderKickoffTemplate(tpl, sampleValues)
       }
 
       const getFetch = () => (typeof fetch === 'function' ? fetch : (ctx.get?.('fetch') ?? globalThis.fetch))
@@ -1200,23 +1402,27 @@ window.__ModuleLoader__.load({
         }
       }
 
+      const SKILLS_CACHE_TTL_MS = 20_000
       const skillsCache = new Map()
 
-      async function fetchAvailableSkills({ projectId, cwd }) {
-        const key = `${projectId || ''}|${cwd || ''}`
-        if (skillsCache.has(key)) return skillsCache.get(key)
+      async function fetchAvailableSkills({ projectId, cwd, sessionId } = {}) {
+        const key = `${projectId || ''}|${cwd || ''}|${sessionId || ''}`
+        const cached = skillsCache.get(key)
+        if (cached && (Date.now() - cached.at) < SKILLS_CACHE_TTL_MS) return cached.list
         const fn = getFetch()
         if (typeof fn !== 'function') return []
         try {
           const p = new URLSearchParams()
           if (projectId) p.set('projectId', projectId)
           if (cwd) p.set('cwd', cwd)
+          if (sessionId) p.set('sessionId', sessionId)
           const qs = p.toString()
           const res = await fn(qs ? `task-board/skills?${qs}` : 'task-board/skills', { cache: 'no-store' })
           const json = await res.json().catch(() => null)
-          const list = (res.ok && json && json.ok !== false && Array.isArray(json.skills)) ? json.skills : []
+          if (!res.ok || !json || json.ok === false || !Array.isArray(json.skills)) return []
+          const list = json.skills
           if (skillsCache.size >= 20) skillsCache.delete(skillsCache.keys().next().value)
-          skillsCache.set(key, list)
+          skillsCache.set(key, { list, at: Date.now() })
           return list
         } catch {
           return []
@@ -1775,10 +1981,23 @@ window.__ModuleLoader__.load({
         const [mode, setMode] = React.useState('brief')
         const [modelSelection, setModelSelection] = React.useState(null)
         const [prompt, setPrompt] = React.useState(() => buildDefaultBrief(state, task))
+        const [skills, setSkills] = React.useState([])
+        const [editingTpl, setEditingTpl] = React.useState(false)
+        const promptRef = React.useRef(null)
         const [useWorktree, setUseWorktree] = React.useState(false)
         const [branchName, setBranchName] = React.useState('')
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
+        const hasCustomTemplate = Boolean(normalizeKickoffTemplate(state?.settings?.kickoffPromptTemplate))
+
+        React.useEffect(() => {
+          let alive = true
+          void fetchAvailableSkills({ projectId: task.projectId, cwd: proj?.cwd || '' }).then(list => {
+            if (alive) setSkills(list)
+          })
+          return () => { alive = false }
+        }, [task.projectId, proj?.cwd])
+
         const specImageCount = React.useMemo(() => {
           const urls = new Set([
             ...extractTaskAssetUrls(prompt),
@@ -1786,6 +2005,23 @@ window.__ModuleLoader__.load({
           ])
           return urls.size
         }, [prompt, task.description])
+
+        const triggerPromptSlash = () => {
+          const el = promptRef.current
+          if (!el || busy) return
+          const start = el.selectionStart ?? prompt.length
+          const end = el.selectionEnd ?? prompt.length
+          const needSpace = start > 0 && !/[\s\n]/.test(prompt[start - 1])
+          const ins = needSpace ? ' /' : '/'
+          const next = prompt.slice(0, start) + ins + prompt.slice(end)
+          const nextPos = start + ins.length
+          setPrompt(next)
+          requestAnimationFrame(() => {
+            el.focus()
+            el.setSelectionRange(nextPos, nextPos)
+            el.dispatchEvent(new Event('click', { bubbles: true }))
+          })
+        }
 
         const launch = async e => {
           e?.preventDefault?.()
@@ -1841,16 +2077,56 @@ window.__ModuleLoader__.load({
           }) : null,
           h(StartModelField, { selection: modelSelection, onChange: setModelSelection, disabled: busy }),
           mode === 'brief' ? h('div', { className: 'tbp-field' },
-            h('label', { htmlFor: 'tbp-sc-prompt' }, t('startBriefLabel')),
-            h('textarea', {
-              id: 'tbp-sc-prompt',
-              className: 'tbp-desc',
-              style: { minHeight: 112 },
-              value: prompt,
+            h('div', { className: 'tbp-field-head' },
+              h('label', { htmlFor: 'tbp-sc-prompt' }, t('startBriefLabel')),
+              h('button', {
+                type: 'button',
+                className: `tbp-tpl-trigger${editingTpl ? ' is-open' : ''}`,
+                disabled: busy,
+                'aria-expanded': editingTpl,
+                onClick: () => setEditingTpl(v => !v),
+              },
+              h(IconSlidersTwoOutlineRegular, { size: 12 }),
+              h('span', null, editingTpl ? t('kickoffTplCloseBtn') : t('kickoffTplConfigBtn')),
+              hasCustomTemplate ? h('span', { className: 'tbp-tpl-dot', 'aria-hidden': true }) : null)),
+            editingTpl ? h(KickoffTemplateEditor, {
+              state,
+              task,
+              projectId: task.projectId,
+              cwd: proj?.cwd || '',
+              skills,
+              compact: true,
               disabled: busy,
-              onChange: e => setPrompt(e.target.value),
-              onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void launch() } },
-            }),
+              showToast,
+              onSaved: nextTpl => {
+                setPrompt(buildDefaultBrief(state, task, { template: nextTpl }))
+                setEditingTpl(false)
+              },
+              onCancel: () => setEditingTpl(false),
+            }) : null,
+            h('div', { className: 'tbp-composer-box' },
+              h(SkillComposerTextarea, {
+                id: 'tbp-sc-prompt',
+                textareaRef: promptRef,
+                value: prompt,
+                disabled: busy,
+                placeholder: t('startBriefPlaceholder'),
+                skills,
+                minHeight: 112,
+                maxHeight: 280,
+                onChange: setPrompt,
+                onSubmit: () => void launch(),
+              }),
+              h('div', { className: 'tbp-composer-bar' },
+                h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                  skills.length > 0 ? h('button', {
+                    type: 'button',
+                    className: 'tbp-composer-slash-btn',
+                    disabled: busy,
+                    onMouseDown: e => e.preventDefault(),
+                    onClick: triggerPromptSlash,
+                  }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null),
+                h('span', { className: 'tbp-composer-hint' }, '⌘↵'))),
             capabilities?.attachments && specImageCount > 0 ? h('div', { className: 'tbp-start-images-hint' },
               h(IconImageGlyph, { size: 13 }),
               h('span', null, specImageCount === 1 ? t('startImagesHintOne') : tf('startImagesHint', { n: specImageCount }))) : null) : null,
@@ -1872,6 +2148,15 @@ window.__ModuleLoader__.load({
               })) : null) : null))
       }
 
+      function fuzzySkillMatch(needle, haystack) {
+        if (!needle) return true
+        let ni = 0
+        for (let hi = 0; hi < haystack.length && ni < needle.length; hi += 1) {
+          if (haystack[hi] === needle[ni]) ni += 1
+        }
+        return ni === needle.length
+      }
+
       function SkillComposerTextarea({
         id,
         value,
@@ -1879,13 +2164,17 @@ window.__ModuleLoader__.load({
         onSubmit,
         onPaste,
         placeholder,
+        ariaLabel,
         disabled = false,
         modalAutoFocus = false,
         skills = [],
+        minHeight = 112,
+        maxHeight = 280,
         textareaRef: externalRef,
       }) {
         const innerRef = React.useRef(null)
         const areaRef = React.useRef(null)
+        const menuRef = React.useRef(null)
         const ref = externalRef || innerRef
         const [slashState, setSlashState] = React.useState(null)
         const [activeIdx, setActiveIdx] = React.useState(0)
@@ -1895,15 +2184,15 @@ window.__ModuleLoader__.load({
           const el = ref.current
           if (!el) return
           el.style.height = 'auto'
-          el.style.height = `${Math.min(280, Math.max(112, el.scrollHeight))}px`
-        }, [ref])
+          el.style.height = `${Math.min(maxHeight, Math.max(minHeight, el.scrollHeight))}px`
+        }, [ref, minHeight, maxHeight])
 
         React.useEffect(() => { syncHeight() }, [value, syncHeight])
 
         const detectSlash = React.useCallback((text, caret) => {
           const pos = typeof caret === 'number' ? caret : text.length
           const before = text.slice(0, pos)
-          const m = before.match(/(?:^|[\s\n])\/([a-zA-Z0-9_-]*)$/)
+          const m = before.match(/(?:^|[\s\n])\/([a-zA-Z0-9_.-]*)$/)
           if (!m) {
             setSlashState(null)
             return
@@ -1930,12 +2219,14 @@ window.__ModuleLoader__.load({
               scored.push({ sk, rank: 1 })
             } else if (nl.includes(q)) {
               scored.push({ sk, rank: 2 })
-            } else if (dl.includes(q) || wl.includes(q)) {
+            } else if (fuzzySkillMatch(q, nl)) {
               scored.push({ sk, rank: 3 })
+            } else if (dl.includes(q) || wl.includes(q)) {
+              scored.push({ sk, rank: 4 })
             }
           }
           scored.sort((a, b) => (a.rank - b.rank) || a.sk.name.localeCompare(b.sk.name))
-          return scored.slice(0, 12).map(x => x.sk)
+          return scored.slice(0, 80).map(x => x.sk)
         }, [slashState, skills])
 
         const insertSkill = React.useCallback(skill => {
@@ -1957,6 +2248,11 @@ window.__ModuleLoader__.load({
         const menuOpen = Boolean(slashState && skills.length > 0)
 
         React.useEffect(() => {
+          if (!menuOpen) return
+          menuRef.current?.querySelector('.tbp-skill-item.is-active')?.scrollIntoView?.({ block: 'nearest' })
+        }, [menuOpen, activeIdx])
+
+        React.useEffect(() => {
           if (!menuOpen || typeof window === 'undefined') {
             setMenuPos(null)
             return undefined
@@ -1970,12 +2266,12 @@ window.__ModuleLoader__.load({
             const spaceBelow = vh - rect.bottom - 8
             const spaceAbove = rect.top - 8
             const openAbove = spaceBelow < 160 && spaceAbove > spaceBelow
-            const maxHeight = Math.max(96, Math.min(220, (openAbove ? spaceAbove : spaceBelow) - 4))
+            const maxMenuHeight = Math.max(96, Math.min(220, (openAbove ? spaceAbove : spaceBelow) - 4))
             const width = Math.max(180, Math.min(rect.width - 16, vw - 16))
             const left = Math.max(8, Math.min(rect.left + 8, vw - width - 8))
             setMenuPos(openAbove
-              ? { left, width, maxHeight, bottom: Math.max(8, vh - rect.top + 4) }
-              : { left, width, maxHeight, top: Math.max(8, rect.bottom + 4) })
+              ? { left, width, maxHeight: maxMenuHeight, bottom: Math.max(8, vh - rect.top + 4) }
+              : { left, width, maxHeight: maxMenuHeight, top: Math.max(8, rect.bottom + 4) })
           }
           updatePos()
           window.addEventListener('resize', updatePos)
@@ -1987,6 +2283,7 @@ window.__ModuleLoader__.load({
         }, [menuOpen, value])
 
         const skillMenu = menuOpen && menuPos ? h('div', {
+          ref: menuRef,
           className: 'tbp-skill-menu',
           role: 'listbox',
           'aria-label': 'Skills',
@@ -1994,25 +2291,32 @@ window.__ModuleLoader__.load({
         },
         matches.length === 0
           ? h('div', { className: 'tbp-skill-empty' }, t('skillsEmpty'))
-          : matches.map((sk, idx) => h('button', {
-            key: sk.name,
-            type: 'button',
-            role: 'option',
-            'aria-selected': idx === activeIdx,
-            className: `tbp-skill-item${idx === activeIdx ? ' is-active' : ''}`,
-            onMouseDown: e => { e.preventDefault(); insertSkill(sk) },
-            onMouseEnter: () => setActiveIdx(idx),
-          },
-          h('span', { className: 'tbp-skill-name' }, `/${sk.name}`),
-          sk.description ? h('span', { className: 'tbp-skill-desc' }, sk.description) : null))) : null
+          : matches.map((sk, idx) => {
+            const secondary = sk.modelInvocable === false
+              ? (sk.description ? `${t('skillsUserOnly')} · ${sk.description}` : t('skillsUserOnly'))
+              : sk.description
+            return h('button', {
+              key: sk.name,
+              type: 'button',
+              role: 'option',
+              'aria-selected': idx === activeIdx,
+              className: `tbp-skill-item${idx === activeIdx ? ' is-active' : ''}`,
+              onMouseDown: e => { e.preventDefault(); insertSkill(sk) },
+              onMouseEnter: () => setActiveIdx(idx),
+            },
+            h('span', { className: 'tbp-skill-name' }, `/${sk.name}`),
+            secondary ? h('span', { className: 'tbp-skill-desc' }, secondary) : null)
+          })) : null
 
         return h('div', { ref: areaRef, className: 'tbp-composer-area' },
           h('textarea', {
             ref,
             id,
             className: 'tbp-composer-input',
+            style: { minHeight, maxHeight },
             value,
             disabled,
+            'aria-label': ariaLabel || undefined,
             'data-modal-autofocus': modalAutoFocus || undefined,
             placeholder,
             onChange: e => {
@@ -2063,6 +2367,222 @@ window.__ModuleLoader__.load({
           skillMenu && typeof ReactDOM?.createPortal === 'function' && typeof document !== 'undefined' && document.body
             ? ReactDOM.createPortal(skillMenu, document.body)
             : skillMenu)
+      }
+
+      function KickoffTemplateEditor({
+        state,
+        task = null,
+        projectId = '',
+        cwd = '',
+        skills: externalSkills = null,
+        compact = false,
+        disabled = false,
+        onSaved,
+        onCancel,
+        showToast,
+      }) {
+        useLocale()
+        const lang = activeLang()
+        const savedTemplate = normalizeKickoffTemplate(state?.settings?.kickoffPromptTemplate)
+        const fallbackTemplate = defaultKickoffTemplate(lang)
+        const [draft, setDraft] = React.useState(() => savedTemplate || fallbackTemplate)
+        const syncedRef = React.useRef({ saved: savedTemplate, fallback: fallbackTemplate })
+        const [localSkills, setLocalSkills] = React.useState([])
+        const [moreVars, setMoreVars] = React.useState(false)
+        const [previewOpen, setPreviewOpen] = React.useState(false)
+        const [saving, setSaving] = React.useState(false)
+        const [error, setError] = React.useState('')
+        const taRef = React.useRef(null)
+        const taId = React.useId()
+
+        React.useEffect(() => {
+          const prev = syncedRef.current
+          if (prev.saved === savedTemplate && prev.fallback === fallbackTemplate) return
+          const prevBaseline = prev.saved || prev.fallback
+          syncedRef.current = { saved: savedTemplate, fallback: fallbackTemplate }
+          setDraft(cur => (normalizeKickoffTemplate(cur) === prevBaseline ? (savedTemplate || fallbackTemplate) : cur))
+        }, [savedTemplate, fallbackTemplate])
+
+        React.useEffect(() => {
+          if (Array.isArray(externalSkills)) return undefined
+          let alive = true
+          void fetchAvailableSkills({ projectId, cwd }).then(list => {
+            if (alive) setLocalSkills(list)
+          })
+          return () => { alive = false }
+        }, [externalSkills, projectId, cwd])
+
+        const skills = Array.isArray(externalSkills) ? externalSkills : localSkills
+        const normalizedDraft = normalizeKickoffTemplate(draft)
+        const effectiveBaseline = savedTemplate || fallbackTemplate
+        const isDirty = normalizedDraft !== effectiveBaseline
+        const isCustom = Boolean(savedTemplate)
+        const isBusy = disabled || saving
+
+        const insertToken = token => {
+          if (isBusy) return
+          const el = taRef.current
+          const start = el ? (el.selectionStart ?? draft.length) : draft.length
+          const end = el ? (el.selectionEnd ?? draft.length) : draft.length
+          const next = draft.slice(0, start) + token + draft.slice(end)
+          const nextPos = start + token.length
+          setDraft(next)
+          requestAnimationFrame(() => {
+            const cur = taRef.current
+            if (cur) {
+              cur.focus()
+              cur.setSelectionRange(nextPos, nextPos)
+            }
+          })
+        }
+
+        const triggerSlash = () => {
+          const el = taRef.current
+          if (!el || isBusy) return
+          const start = el.selectionStart ?? draft.length
+          const end = el.selectionEnd ?? draft.length
+          const needSpace = start > 0 && !/[\s\n]/.test(draft[start - 1])
+          const ins = needSpace ? ' /' : '/'
+          const next = draft.slice(0, start) + ins + draft.slice(end)
+          const nextPos = start + ins.length
+          setDraft(next)
+          requestAnimationFrame(() => {
+            el.focus()
+            el.setSelectionRange(nextPos, nextPos)
+            el.dispatchEvent(new Event('click', { bubbles: true }))
+          })
+        }
+
+        const saveTemplate = async () => {
+          if (isBusy || !isDirty) return
+          const nextValue = !normalizedDraft || (!isCustom && normalizedDraft === fallbackTemplate)
+            ? ''
+            : normalizedDraft
+          setSaving(true)
+          setError('')
+          try {
+            await store.operate({ action: 'update_settings', kickoffPromptTemplate: nextValue })
+            syncedRef.current = { saved: nextValue, fallback: fallbackTemplate }
+            setDraft(nextValue || fallbackTemplate)
+            showToast?.(nextValue ? t('kickoffTplSaved') : t('kickoffTplResetDone'))
+            onSaved?.(nextValue)
+          } catch (err) {
+            setError(formatOpError ? formatOpError(err) : String(err?.message ?? err))
+          } finally {
+            setSaving(false)
+          }
+        }
+
+        const resetTemplate = async () => {
+          if (isBusy) return
+          if (!isCustom) {
+            setDraft(fallbackTemplate)
+            setError('')
+            return
+          }
+          setSaving(true)
+          setError('')
+          try {
+            await store.operate({ action: 'update_settings', kickoffPromptTemplate: '' })
+            syncedRef.current = { saved: '', fallback: fallbackTemplate }
+            setDraft(fallbackTemplate)
+            showToast?.(t('kickoffTplResetDone'))
+            onSaved?.('')
+          } catch (err) {
+            setError(formatOpError ? formatOpError(err) : String(err?.message ?? err))
+          } finally {
+            setSaving(false)
+          }
+        }
+
+        const visibleVars = moreVars
+          ? [...KICKOFF_PRIMARY_VARS, ...KICKOFF_EXTRA_VARS]
+          : KICKOFF_PRIMARY_VARS
+
+        const previewText = React.useMemo(
+          () => (previewOpen ? buildKickoffPreview(state, draft, task) : ''),
+          [previewOpen, state, draft, task],
+        )
+
+        return h('div', { className: `tbp-tpl-card${compact ? ' is-compact' : ''}` },
+          h('div', { className: 'tbp-tpl-head' },
+            h('div', { className: 'tbp-tpl-head-row' },
+              h('strong', null, t('kickoffTplTitle')),
+              h('span', { className: `tbp-tpl-badge${isCustom ? ' is-custom' : ''}` },
+                isCustom ? t('kickoffTplCustomBadge') : t('kickoffTplDefaultBadge'))),
+            !compact ? h('span', { className: 'tbp-tpl-sub' }, t('kickoffTplHint')) : null),
+          h('div', { className: 'tbp-tpl-vars', role: 'group', 'aria-label': t('kickoffTplVarsLabel') },
+            visibleVars.map(varKey => wrapTip(`{{${varKey}}}`, h('button', {
+              key: varKey,
+              type: 'button',
+              className: 'tbp-tpl-var-chip',
+              disabled: isBusy,
+              onMouseDown: e => e.preventDefault(),
+              onClick: () => insertToken(`{{${varKey}}}`),
+            }, t(`tplVar_${varKey}`)))),
+            h('button', {
+              type: 'button',
+              className: 'tbp-tpl-var-chip is-toggle',
+              disabled: isBusy,
+              onClick: () => setMoreVars(v => !v),
+            }, moreVars ? t('kickoffTplLessVars') : `+ ${t('kickoffTplMoreVars')}`)),
+          h('div', { className: 'tbp-composer-box' },
+            h(SkillComposerTextarea, {
+              id: taId,
+              textareaRef: taRef,
+              value: draft,
+              disabled: isBusy,
+              ariaLabel: t('kickoffTplTitle'),
+              placeholder: t('kickoffTplPlaceholder'),
+              skills,
+              minHeight: compact ? 104 : 132,
+              maxHeight: compact ? 220 : 300,
+              onChange: setDraft,
+              onSubmit: () => void saveTemplate(),
+            }),
+            h('div', { className: 'tbp-composer-bar' },
+              h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                skills.length > 0 ? h('button', {
+                  type: 'button',
+                  className: 'tbp-composer-slash-btn',
+                  disabled: isBusy,
+                  onMouseDown: e => e.preventDefault(),
+                  onClick: triggerSlash,
+                }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null),
+              h('span', { className: 'tbp-composer-hint' }, '⌘↵'))),
+          h('span', { className: 'tbp-tpl-hint' }, t('kickoffTplCondHint')),
+          previewOpen ? h('pre', { className: 'tbp-tpl-preview' }, previewText) : null,
+          error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
+          h('div', { className: 'tbp-tpl-foot' },
+            h('button', {
+              type: 'button',
+              className: 'tbp-tpl-preview-btn',
+              disabled: isBusy,
+              'aria-expanded': previewOpen,
+              onClick: () => setPreviewOpen(v => !v),
+            }, previewOpen ? t('kickoffTplPreviewHide') : t('kickoffTplPreviewShow')),
+            h('div', { className: 'tbp-tpl-acts' },
+              (isCustom || isDirty) ? h(Button, {
+                type: 'button',
+                size: 'sm',
+                variant: 'outline',
+                disabled: isBusy,
+                onClick: () => void resetTemplate(),
+              }, t('kickoffTplReset')) : null,
+              onCancel ? h(Button, {
+                type: 'button',
+                size: 'sm',
+                variant: 'outline',
+                disabled: isBusy,
+                onClick: onCancel,
+              }, t('cancel')) : null,
+              h(Button, {
+                type: 'button',
+                size: 'sm',
+                variant: 'primary',
+                disabled: isBusy || !isDirty,
+                onClick: () => void saveTemplate(),
+              }, compact ? t('kickoffTplSaveApply') : t('kickoffTplSave')))))
       }
 
       function NewTaskModal({ state, capabilities, initial, onClose, onCreated, onPreviewImage, showToast }) {
@@ -3191,7 +3711,14 @@ window.__ModuleLoader__.load({
                 disabled: busy,
                 onChange: val => void toggleAutoReview(val),
                 label: t('autoMoveToReviewLabel'),
-              }))) : null),
+              })),
+            h(KickoffTemplateEditor, {
+              state,
+              projectId: scopeId || '',
+              cwd: state.projects.find(p => p.id === scopeId)?.cwd || '',
+              disabled: busy,
+              showToast,
+            })) : null),
           deleteStageTarget ? h(DeleteStageModal, {
             stage: deleteStageTarget,
             state,
@@ -7375,8 +7902,10 @@ window.__ModuleLoader__.load({
       }
 
       function SettingsSection({ close, t: stT }) {
+        useLocale()
         const tr = stT ?? api.t
-        const autoReview = api.useSlice(store, snap => Boolean(snap.state?.settings?.autoMoveToReviewOnTurnEnd))
+        const state = api.useSlice(store, snap => snap.state)
+        const autoReview = Boolean(state?.settings?.autoMoveToReviewOnTurnEnd)
         const loaded = api.useSlice(store, snap => snap.loaded)
         const [busy, setBusy] = React.useState(false)
         const [status, setStatus] = React.useState('')
@@ -7407,6 +7936,11 @@ window.__ModuleLoader__.load({
               label: tr('setAutoReview'),
               onChange: v => void onToggle(v),
             })),
+          h(KickoffTemplateEditor, {
+            state,
+            disabled: busy || !loaded,
+            onSaved: () => { setErr(''); setStatus(tr('setSaved')) },
+          }),
           err ? h('p', { className: 'tbc-er', role: 'alert' }, err) : null,
           status ? h('p', { className: 'tbc-mt', role: 'status' }, status) : null,
           h('div', { className: 'tbc-r' },
@@ -7432,7 +7966,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.board.css': { text: () => `
-.tbp-root,.tbp-modal{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.tbp-root,.tbp-modal,.tbp-tpl-card{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .tbp-root{container-type:inline-size;display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font-size:13px;line-height:19px}
 [role="presentation"]:has(>.tbp-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 [role="dialog"].tbp-modal{max-height:100%;overscroll-behavior:contain;color:var(--tbp-t1);font-size:13px;line-height:19px}
@@ -7440,8 +7974,8 @@ window.__ModuleLoader__.load({
 [role="dialog"].tbp-modal.tbp-modal-lg{width:min(540px,100%)}
 [role="dialog"].tbp-modal.tbp-modal-xl{width:min(600px,100%)}
 .tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
-.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{box-sizing:border-box}
-.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-label-chip-btn:focus-visible,.tbp-label-chip-del:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-tpl-card,.tbp-tpl-card *,.tbp-tpl-card *::before,.tbp-tpl-card *::after{box-sizing:border-box}
+.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-label-chip-btn:focus-visible,.tbp-label-chip-del:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .tbp-input.tbp-input{display:flex;width:100%;min-width:0}
@@ -7783,6 +8317,31 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-switch-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
 .tbp-switch-copy strong{font-size:13px;font-weight:500}
 .tbp-switch-copy span{font-size:12px;color:var(--tbp-t2)}
+.tbp-field-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.tbp-field-head>label{font-size:12px;font-weight:500;color:var(--tbp-t2)}
+.tbp-tpl-trigger{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-tpl-trigger.is-open{background:var(--tbp-hv);border-color:var(--tbp-b3);color:var(--tbp-t1)}
+.tbp-tpl-trigger:disabled{opacity:.5;cursor:default}
+.tbp-tpl-dot{width:6px;height:6px;border-radius:50%;background:var(--tbp-ac);flex:none}
+.tbp-tpl-card{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--tbp-b1));border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1));color:var(--tbp-t1);font-size:13px;line-height:19px}
+.tbp-tpl-card.is-compact{padding:10px 12px;border-radius:var(--dsw-radius-md,10px);background:var(--tbp-col-bg)}
+.tbp-tpl-head{display:flex;flex-direction:column;gap:3px;min-width:0}
+.tbp-tpl-head-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tbp-tpl-head-row strong{font-size:13px;font-weight:500;color:var(--tbp-t1)}
+.tbp-tpl-sub{font-size:12px;color:var(--tbp-t3);line-height:1.45}
+.tbp-tpl-badge{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;border:.5px solid var(--tbp-b2);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t3);font-size:11px;font-weight:500;white-space:nowrap}
+.tbp-tpl-badge.is-custom{border-color:color-mix(in srgb,var(--tbp-ac) 40%,transparent);background:var(--tbp-ac-bg);color:var(--tbp-ac)}
+.tbp-tpl-vars{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.tbp-tpl-var-chip{display:inline-flex;align-items:center;height:24px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:999px;background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-tpl-var-chip.is-toggle{border-style:dashed;background:transparent;color:var(--tbp-t3)}
+.tbp-tpl-var-chip:disabled{opacity:.45;cursor:default}
+.tbp-tpl-hint{font-size:11.5px;color:var(--tbp-t3);line-height:1.45}
+.tbp-tpl-preview{margin:0;padding:10px 12px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow-y:auto;overscroll-behavior:contain}
+.tbp-tpl-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tbp-tpl-acts{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
+.tbp-tpl-preview-btn{display:inline-flex;align-items:center;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;transition:background-color .12s,color .12s}
+.tbp-tpl-preview-btn:disabled{opacity:.45;cursor:default}
+@media (hover:hover){.tbp-tpl-trigger:hover:not(:disabled),.tbp-tpl-var-chip:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-tpl-preview-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}}
 .tbp-palette-backdrop{position:fixed;inset:0;z-index:68;background:var(--dsw-alias-bg-mask-1);display:flex;align-items:flex-start;justify-content:center;padding-top:min(18dvh,120px)}
 .tbp-palette{width:min(380px,calc(100vw - 24px));display:flex;flex-direction:column;gap:6px;padding:10px;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
 .tbp-palette-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--tbp-t2);padding:0 2px}
@@ -7826,7 +8385,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 @media (pointer:coarse){
 .tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}
 .tbp-top button,.tbp-mobile-cols button,.tbp-drawer-head button,.tbp-focus-bar button,.tbp-modal button:not(.tbp-swatch):not(.tbp-composer-thumb-del),.tbp-embed-tab{min-height:36px}
-.tbp-root :is(input,textarea),.tbp-modal :is(input,textarea){font-size:16px}
+.tbp-root :is(input,textarea),.tbp-modal :is(input,textarea),.tbp-tpl-card :is(input,textarea){font-size:16px}
 }
 @media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}
 ` },
