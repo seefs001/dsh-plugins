@@ -45,6 +45,7 @@ import {
   normalizeAttachment,
   normalizeState,
   pruneState,
+  topSortOrderFor,
   stripLeadingH1,
 } from './state.js'
 
@@ -2164,30 +2165,41 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
     }
 
     if (staged.kind === 'create_brief') {
+      let created = staged.memorial
       await mutate(current => {
         const rest = current.memorials.filter(m => m.id !== staged.memorial.id)
+        created = {
+          ...staged.memorial,
+          pinned: false,
+          sortOrder: topSortOrderFor(rest, false),
+        }
         return {
-          state: pruneState({ ...current, rev: current.rev + 1, memorials: [staged.memorial, ...rest] }),
-          result: { memorial: staged.memorial, created: true },
+          state: pruneState({ ...current, rev: current.rev + 1, memorials: [created, ...rest] }),
+          result: { memorial: created, created: true },
         }
       }, { changePath: targetPath })
       await clearErrorSidecar(targetPath)
-      return { ok: true, receipt: { id: staged.memorial.id, rev: staged.memorial.rev, version: staged.memorial.currentVersion } }
+      return { ok: true, receipt: { id: created.id, rev: created.rev, version: created.currentVersion } }
     }
 
     if (staged.kind === 'update_brief') {
       await mutate(current => {
         const now = Date.now()
         const addressedSet = new Set(staged.addressedIds ?? [])
+        const isAgentRevision = staged.memorial.revisions.at(-1)?.author === 'agent'
+        const others = current.memorials.filter(m => m.id !== staged.memorial.id)
         const nextMemorials = current.memorials.map(m => {
           if (m.id !== staged.memorial.id) return m
           const annotations = addressedSet.size > 0
             ? m.annotations.map(a => (addressedSet.has(a.id) && a.state !== 'resolved' ? { ...a, state: 'resolved', updatedAt: now } : a))
             : m.annotations
+          const nextSortOrder = !m.pinned && isAgentRevision
+            ? topSortOrderFor(others, false)
+            : m.sortOrder
           return {
             ...staged.memorial,
             pinned: m.pinned,
-            sortOrder: m.sortOrder,
+            sortOrder: nextSortOrder,
             pickedOptions: m.pickedOptions,
             annotations,
             ...(m.board && !staged.memorial.board ? { board: m.board } : {}),

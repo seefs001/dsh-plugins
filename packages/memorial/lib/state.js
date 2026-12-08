@@ -712,7 +712,7 @@ function compareMemorials(a, b) {
   return (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
 }
 
-function topSortOrderFor(memorials, pinned) {
+export function topSortOrderFor(memorials, pinned) {
   let min = Infinity
   for (const m of memorials) {
     if (Boolean(m.pinned) !== Boolean(pinned)) continue
@@ -1072,6 +1072,8 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
       workspacePath,
       title,
       reviewStatus: 'unread',
+      pinned: false,
+      sortOrder: topSortOrderFor(state.memorials, false),
       currentVersion: 1,
       revisions: [rev],
       pickedOptions: {},

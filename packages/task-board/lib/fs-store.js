@@ -1810,7 +1810,8 @@ export function createBoardFsStore({
     }
 
     let position = existing ? existing.position : 0
-    if (data.position !== undefined && data.position !== null) {
+    const explicitPosition = data.position !== undefined && data.position !== null
+    if (explicitPosition) {
       if (typeof data.position !== 'number' || !Number.isFinite(data.position)) {
         return makeErr(path, 'invalid_field', {
           line: fieldLines.position ?? 2,
@@ -2032,6 +2033,7 @@ export function createBoardFsStore({
         number,
         projectChanged,
         oldIdentifier,
+        explicitPosition,
         draftName: info.draftName ?? null,
         sessionId: sessionId ?? null,
       },
@@ -2480,9 +2482,13 @@ export function createBoardFsStore({
         const projects = current.projects.map(p => (p.id === meta.projectId
           ? { ...p, nextNumber: Math.max(p.nextNumber, meta.number + 1) }
           : p))
-        const tasks = current.tasks.some(t => t.id === meta.task.id)
+        const alreadyExists = current.tasks.some(t => t.id === meta.task.id)
+        const shifted = !alreadyExists && !meta.explicitPosition
+          ? current.tasks.map(t => (t.statusId === meta.task.statusId ? { ...t, position: t.position + 1 } : t))
+          : current.tasks
+        const tasks = alreadyExists
           ? current.tasks.map(t => (t.id === meta.task.id ? meta.task : t))
-          : [...current.tasks, meta.task]
+          : [...shifted, meta.task]
         return {
           state: pruneState({ ...current, rev: current.rev + 1, projects, tasks }),
           result: { task: meta.task, identifier: meta.identifier },
