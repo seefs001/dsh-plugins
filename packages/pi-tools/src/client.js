@@ -487,7 +487,8 @@ window.__ModuleLoader__.load({
       const readLines = Array.isArray(meta.lines) && typeof meta.totalLines === 'number' ? meta.lines : null
       const searchMatches = meta.shape === 'matches' && Array.isArray(meta.files) ? meta.files : null
       const searchPaths = meta.shape === 'paths' && Array.isArray(meta.paths) ? meta.paths : null
-      const calls = Array.isArray(details.calls) ? details.calls : []
+      const hasCallList = Array.isArray(details.calls)
+      const calls = hasCallList ? details.calls : []
       const loaded = Array.isArray(details.loaded) ? details.loaded.filter(name => typeof name === 'string') : []
       const elapsed = settled ? duration(block.time - block.callTime) : ''
       const kb = running
@@ -509,7 +510,7 @@ window.__ModuleLoader__.load({
       else if (state === 'error' && (dshFsErrorSummary || visibleText)) {
         summary = dshFsErrorSummary || firstLine(visibleText)
         summaryTitle = path ? `${path}\n${summary}` : summary
-      } else if (toolName === 'codemode') summary = settled ? callSummary(calls, t) : firstLine(block?.args?.textPrefix?.('code', 120) ?? '')
+      } else if (toolName === 'codemode') summary = settled ? (hasCallList ? callSummary(calls, t) : firstLine(codeInput)) : firstLine(block?.args?.textPrefix?.('code', 120) ?? '')
       else if (toolName === 'tool_search') summary = settled && loaded.length ? loaded.slice(0, 4).join(', ') + (loaded.length > 4 ? ` +${loaded.length - 4}` : '') : firstLine(queryInput)
       else if (toolName === 'grep' || toolName === 'find') {
         const pattern = firstLine(typeof args.pattern === 'string' ? args.pattern : block?.args?.text?.('pattern') ?? '')
@@ -598,7 +599,7 @@ window.__ModuleLoader__.load({
         } else if (toolName === 'codemode') {
           body = h(React.Fragment, null,
             codeInput ? h(CodeBlock, { code: codeInput, lang: 'javascript', copyLabel: ct('copy'), copiedLabel: ct('copied'), toolbarLabels: labels.code, className: 'pi-tools-block' }) : null,
-            settled && !calls.length && !block.isError ? h('div', { className: 'pi-tools-note' }, t('noCalls')) : null,
+            settled && hasCallList && !calls.length && !block.isError ? h('div', { className: 'pi-tools-note' }, t('noCalls')) : null,
             visibleText ? ioCard([{ label: t('output'), text: visibleText, isError: state === 'error' }]) : null)
         } else if (toolName === 'tool_search') {
           body = h(React.Fragment, null,

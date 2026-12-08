@@ -525,7 +525,8 @@ window.__ModuleLoader__.load({
       const rawInput = isPlainObj(tool.rawInput) ? tool.rawInput : {}
       const kind = tool.kind
       const name = typeof tool.name === 'string' && tool.name.trim() ? tool.name.trim() : typeof tool._meta?.claudeCode?.toolName === 'string' ? tool._meta.claudeCode.toolName.trim() : ''
-      const isExecute = kind === 'execute' || SHELL_TOOL_NAMES.has(name)
+      const isMcp = name === 'call_mcp_tool' || name === 'list_resources' || name === 'read_resource' || name.startsWith('mcp__') || name.startsWith('mcp_')
+      const isExecute = !isMcp && (kind === 'execute' || SHELL_TOOL_NAMES.has(name))
       const hasCommand = Boolean((typeof rawInput.command === 'string' && rawInput.command.trim()) || (Array.isArray(rawInput.command) && rawInput.command.length > 0) || (typeof rawInput.CommandLine === 'string' && rawInput.CommandLine.trim()) || (typeof rawInput.cmd === 'string' && rawInput.cmd.trim()))
       const extracted = {}
       const blocks = Array.isArray(tool.content) ? tool.content : []
@@ -857,13 +858,46 @@ window.__ModuleLoader__.load({
     const unfence = text => /^(`{3,})[^\n`]*\r?\n([\s\S]*)\r?\n\1\s*$/u.exec(text)?.[2] ?? text
     const validDiff = b => b?.type === 'diff' && typeof b.path === 'string' && !!b.path.trim() && typeof b.newText === 'string' && (b.oldText == null || typeof b.oldText === 'string')
     function mcpIdentity(call, approval) {
-      const wireName = firstText(call.name), metaName = firstText(call._meta?.claudeCode?.toolName), raw = call.rawInput
+      const wireName = firstText(call.name), metaName = firstText(call._meta?.claudeCode?.toolName)
+      const raw = isPlainObj(call.rawInput) && Object.keys(call.rawInput).length > 0 ? call.rawInput : isPlainObj(call.args) ? call.args : call.rawInput
       if (wireName && metaName && wireName !== metaName) return null
       const name = wireName || metaName
+      const parseArgs = value => {
+        if (typeof value === 'string') {
+          try {
+            const parsed = JSON.parse(value)
+            if (isPlainObj(parsed)) return parsed
+          } catch {}
+        }
+        return value
+      }
+      const unwrapProxy = (source, server, toolName, args) => {
+        if (server === 'dsh_mcp' && toolName === 'call_tool' && firstText(args?.server) && firstText(args?.tool)) {
+          return { source, server: args.server.trim(), name: args.tool.trim(), args: parseArgs(args.arguments) ?? {} }
+        }
+        return { source, server, name: toolName, args }
+      }
+      if (name === 'call_mcp_tool') {
+        const server = firstText(raw?.ServerName, raw?.serverName, raw?.server_name, raw?.server)
+        const toolName = firstText(raw?.ToolName, raw?.toolName, raw?.tool_name, raw?.tool)
+        const args = parseArgs(raw?.Arguments ?? raw?.arguments ?? raw?.input ?? raw?.args)
+        if (server && toolName) return unwrapProxy('antigravity', server.trim(), toolName.trim(), args)
+        const titleTool = typeof call.title === 'string' ? /^MCP Tool\s+(.+)$/iu.exec(call.title.trim())?.[1]?.trim() : undefined
+        const fallbackTool = toolName || titleTool
+        return fallbackTool
+          ? unwrapProxy('antigravity', server?.trim() || 'MCP', fallbackTool, args)
+          : { source: 'antigravity', server: server?.trim() || 'MCP', name: 'call_mcp_tool', args: raw }
+      }
+      if ((name === 'list_resources' || name === 'read_resource') && firstText(raw?.ServerName, raw?.serverName, raw?.server_name)) {
+        const server = firstText(raw?.ServerName, raw?.serverName, raw?.server_name).trim()
+        const rest = isPlainObj(raw) ? { ...raw } : {}
+        delete rest.ServerName; delete rest.serverName; delete rest.server_name
+        return { source: 'antigravity', server, name, args: rest }
+      }
       if (name) {
         if (!name.startsWith('mcp__')) return null
         const i = name.indexOf('__', 5)
-        return i > 5 && firstText(name.slice(5, i)) && firstText(name.slice(i + 2)) ? { source: 'claude', server: name.slice(5, i), name: name.slice(i + 2), args: raw } : null
+        return i > 5 && firstText(name.slice(5, i)) && firstText(name.slice(i + 2)) ? unwrapProxy('claude', name.slice(5, i), name.slice(i + 2), raw) : null
       }
       if (firstText(raw?.server) && firstText(raw.tool) && Object.hasOwn(raw, 'arguments') && call.title === `Tool: ${raw.server}/${raw.tool}`)
         return { source: 'codex', server: raw.server, name: raw.tool, args: raw.arguments }

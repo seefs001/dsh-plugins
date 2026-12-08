@@ -216,7 +216,8 @@ export function extractToolStartInput(tool, adapter) {
   const rawInput = tool.rawInput && typeof tool.rawInput === 'object' && !Array.isArray(tool.rawInput) ? tool.rawInput : {}
   const kind = tool.kind
   const name = acpToolNameOf(tool)
-  const isExecute = kind === 'execute' || SHELL_TOOL_NAMES.has(name)
+  const isMcp = name === 'call_mcp_tool' || name === 'list_resources' || name === 'read_resource' || name.startsWith('mcp__') || name.startsWith('mcp_')
+  const isExecute = !isMcp && (kind === 'execute' || SHELL_TOOL_NAMES.has(name))
   const isFetch = kind === 'fetch' || FETCH_TOOL_NAMES.has(name)
   const isSearch = kind === 'search' || SEARCH_TOOL_NAMES.has(name)
   const hasCommand = Boolean(

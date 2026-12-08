@@ -172,15 +172,27 @@ function effectiveToolInput(tool) {
 const DSH_DELEGATION_TOOLS = new Set(['list_providers', 'spawn_agent', 'list_agents', 'send_message', 'read_agent_result', 'interrupt_agent'])
 const DSH_PROXY_MCP_TOOLS = new Set(['list_tools', 'get_tool_schema', 'call_tool', 'codemode'])
 
+function parseMcpArgs(value) {
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      if (isPlainObject(parsed)) return parsed
+    } catch {}
+  }
+  return value
+}
+
+function finalizeMcpIdentity(server, toolName, args) {
+  const cleanServer = firstText(server)?.trim()
+  const cleanTool = firstText(toolName)?.trim()
+  if (!cleanServer || !cleanTool) return null
+  if (cleanServer === 'dsh_mcp' && DSH_PROXY_MCP_TOOLS.has(cleanTool)) return unwrapProxyMcpCall(cleanTool, args)
+  return { server: cleanServer, name: cleanTool, wireName: `mcp__${cleanServer}__${cleanTool}`, args }
+}
+
 function unwrapProxyMcpCall(toolName, raw) {
   if (toolName === 'call_tool' && firstText(raw?.server) && firstText(raw?.tool)) {
-    let args = raw.arguments
-    if (typeof args === 'string') {
-      try {
-        const parsed = JSON.parse(args)
-        if (isPlainObject(parsed)) args = parsed
-      } catch {}
-    }
+    const args = parseMcpArgs(raw.arguments)
     return {
       server: raw.server.trim(),
       name: raw.tool.trim(),
@@ -235,21 +247,46 @@ function resolveMcpByName(name, raw, options) {
   return null
 }
 
-function mcpIdentity(tool, options = {}) {
+export function mcpIdentity(tool, options = {}) {
   const wireName = firstText(tool.name)
   const metaName = firstText(tool._meta?.claudeCode?.toolName)
-  const raw = tool.rawInput
+  const raw = isPlainObject(tool.rawInput) && Object.keys(tool.rawInput).length > 0
+    ? tool.rawInput
+    : isPlainObject(tool.args)
+      ? tool.args
+      : tool.rawInput
   const rawOut = isPlainObject(tool.rawOutput) ? tool.rawOutput : null
   if (wireName && metaName && wireName !== metaName) return null
   const name = acpToolNameOf(tool)
-  if (raw?.variant === 'MCPTool' || rawOut?.type === 'MCP' || (name === 'use_tool' && firstText(raw?.tool_name))) {
-    let args = raw?.tool_input ?? raw?.arguments ?? raw?.input
-    if (typeof args === 'string') {
-      try {
-        const parsed = JSON.parse(args)
-        if (isPlainObject(parsed)) args = parsed
-      } catch {}
+  if (name === 'call_mcp_tool') {
+    const server = firstText(raw?.ServerName, raw?.serverName, raw?.server_name, raw?.server)
+    const rawToolName = firstText(raw?.ToolName, raw?.toolName, raw?.tool_name, raw?.tool)
+    const args = parseMcpArgs(raw?.Arguments ?? raw?.arguments ?? raw?.input ?? raw?.args)
+    const resolved = finalizeMcpIdentity(server, rawToolName, args)
+    if (resolved) return resolved
+    const titleTool = typeof tool.title === 'string' ? /^MCP Tool\s+(.+)$/iu.exec(tool.title.trim())?.[1]?.trim() : undefined
+    const fallbackTool = rawToolName || titleTool
+    if (fallbackTool) {
+      const withServer = finalizeMcpIdentity(server, fallbackTool, args)
+      if (withServer) return withServer
+      if (DSH_DELEGATION_TOOLS.has(fallbackTool)) {
+        return { server: 'dsh_agents', name: fallbackTool, wireName: `mcp__dsh_agents__${fallbackTool}`, args }
+      }
+      if (DSH_PROXY_MCP_TOOLS.has(fallbackTool)) return unwrapProxyMcpCall(fallbackTool, args)
+      return { server: 'mcp', name: fallbackTool, wireName: `mcp__mcp__${fallbackTool}`, args }
     }
+    return { server: 'mcp', name: 'call_mcp_tool', wireName: 'mcp__mcp__call_mcp_tool', args: raw }
+  }
+  if ((name === 'list_resources' || name === 'read_resource') && firstText(raw?.ServerName, raw?.serverName, raw?.server_name)) {
+    const server = firstText(raw?.ServerName, raw?.serverName, raw?.server_name)
+    const rest = isPlainObject(raw) ? { ...raw } : {}
+    delete rest.ServerName
+    delete rest.serverName
+    delete rest.server_name
+    return finalizeMcpIdentity(server, name, rest)
+  }
+  if (raw?.variant === 'MCPTool' || rawOut?.type === 'MCP' || (name === 'use_tool' && firstText(raw?.tool_name))) {
+    const args = parseMcpArgs(raw?.tool_input ?? raw?.arguments ?? raw?.input)
     const rawToolName = firstText(raw?.tool_name, rawOut?.tool_name)
     const outServer = firstText(rawOut?.server_name, raw?.server_name)
     const outTool = firstText(rawOut?.tool_name)
@@ -925,9 +962,16 @@ function resultBody(tool, terminal, originalKind) {
     raw?.output?.OkayOutput,
     raw?.output?.ErrorOutput,
   )
+  const resourceLinks = blocks
+    .map(unwrap)
+    .filter(block => block?.type === 'resource_link')
+    .map(block => firstText(block.title, block.uri))
+    .filter(Boolean)
+    .join('\n')
   const text = terminalOutput
     ?? (display || patchOutput || grokText || firstText(raw, decodedRawOutput, raw?.content, raw?.text, raw?.error?.message, raw?.error, raw?.message)
-      || rawBlocks.filter(plainText).map(block => unfence(unwrap(block).text)).join('\n'))
+      || rawBlocks.filter(plainText).map(block => unfence(unwrap(block).text)).join('\n')
+      || resourceLinks)
   return { text: typeof text === 'string' ? text : '', blocks, rawBlocks }
 }
 

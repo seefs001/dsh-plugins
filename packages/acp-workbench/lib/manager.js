@@ -199,12 +199,16 @@ function taskExitCodeOf(update, outputText) {
   return null
 }
 
+function isMcpToolName(name) {
+  return name === 'call_mcp_tool' || name === 'list_resources' || name === 'read_resource' || name.startsWith('mcp__') || name.startsWith('mcp_')
+}
+
 function taskKindOf(update, input, name) {
   if (isDaemonToolCall(update)) return 'daemon'
   if (name === 'schedule') return 'schedule'
   if (name === 'run_workflow') return 'workflow'
   if (SUBAGENT_TOOL_NAMES.has(name)) return 'subagent'
-  if (COMMAND_TOOL_NAMES.has(name) || update?.kind === 'execute') return 'command'
+  if (COMMAND_TOOL_NAMES.has(name) || (!isMcpToolName(name) && update?.kind === 'execute')) return 'command'
   return 'task'
 }
 
@@ -212,7 +216,7 @@ function isTrackableBackgroundCandidate(update, input, name) {
   if (name === 'manage_task') return false
   if (isDaemonToolCall(update) || input?.run_in_background === true || input?.is_background === true) return true
   if (IMMEDIATE_BACKGROUND_NAMES.has(name)) return true
-  if (COMMAND_TOOL_NAMES.has(name) || update?.kind === 'execute') return true
+  if (COMMAND_TOOL_NAMES.has(name) || (!isMcpToolName(name) && update?.kind === 'execute')) return true
   return false
 }
 

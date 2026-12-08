@@ -30,7 +30,7 @@ import {
   wireModelId,
   withBypassMode,
 } from './models.js'
-import { allocateSubagentName, extractToolImages, hasToolInput, isToolTerminal, makeCallId, mapPlanTodos, mapToolCall, mapToolResult } from './native-tools.js'
+import { allocateSubagentName, extractToolImages, hasToolInput, isToolTerminal, makeCallId, mapPlanTodos, mapToolCall, mapToolResult, mcpIdentity } from './native-tools.js'
 import { toAskQuestionArgs } from './forms.js'
 import { acpToolNameOf, booleanSelectValues, compactContextPolicy, isGrokBuildProtocol, isInteractivePermission, normalizeContextPolicy, resolveAdapter } from './adapters.js'
 import {
@@ -395,6 +395,7 @@ const isRoute = value => typeof value === 'string' && value.startsWith(ACP_ROUTE
 const checkpointOf = message => message.source?.replayState?.response?.acp
 
 function preparingToolName(tool, terminal, options) {
+  if (mcpIdentity(tool ?? {}, options)) return mapToolCall(tool, terminal, options).name
   const rawName = acpToolNameOf(tool)
   const lower = rawName.toLowerCase()
   const kind = tool?.kind
