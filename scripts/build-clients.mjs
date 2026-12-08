@@ -2,19 +2,11 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import zlib from 'node:zlib'
 import { transform } from '../packages/canvas/node_modules/esbuild/lib/main.js'
+import { CLIENT_SRC_RE, CUSTOM_CLIENT_BUILDS, PACKAGES, ROOT, validateClientBundleHeader } from './dsh-contract.mjs'
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const PACKAGES = join(ROOT, 'packages')
-const CUSTOM_CLIENT_BUILDS = [
-  { name: 'memorial', script: join(PACKAGES, 'memorial', 'scripts', 'build-client.mjs') },
-  { name: 'message-actions', script: join(PACKAGES, 'message-actions', 'scripts', 'build-client.mjs') },
-  { name: 'task-board', script: join(PACKAGES, 'task-board', 'scripts', 'build-client.mjs') },
-]
-const SKIP = new Set(CUSTOM_CLIENT_BUILDS.map(entry => entry.name))
-const CLIENT_SRC_RE = /^client(?:\.[A-Za-z0-9][A-Za-z0-9._-]*)?\.js$/
+const SKIP = new Set(CUSTOM_CLIENT_BUILDS.keys())
 const CHECK_ONLY = process.argv.includes('--check')
 
 function resolveOutPath(pkgDir, pkg, fileName) {
@@ -22,19 +14,6 @@ function resolveOutPath(pkgDir, pkg, fileName) {
   if (!clientExport) throw new Error(`${pkg.name}: missing exports["./client"]`)
   const outDir = dirname(join(pkgDir, clientExport))
   return join(outDir, fileName)
-}
-
-function validateOutput(pkgName, fileName, code) {
-  const idMatch = /__ModuleLoader__\.load\(\{\s*id:\s*['"]([^'"]+)['"]/.exec(code)
-  if (idMatch?.[1] !== pkgName) {
-    throw new Error(`${pkgName}/${fileName}: built bundle id "${idMatch?.[1]}" does not match "${pkgName}"`)
-  }
-  if (fileName !== 'client.js') {
-    const chunkMatch = /chunk:\s*['"]([^'"]+)['"]/.exec(code)
-    if (chunkMatch?.[1] !== fileName) {
-      throw new Error(`${pkgName}/${fileName}: built chunk "${chunkMatch?.[1]}" does not match "${fileName}"`)
-    }
-  }
 }
 
 const dirs = readdirSync(PACKAGES).toSorted()
@@ -64,7 +43,7 @@ for (const dir of dirs) {
       legalComments: 'none',
     })
     const outText = `${result.code.trimEnd()}\n`
-    validateOutput(pkg.name, fileName, outText)
+    validateClientBundleHeader(pkg.name, fileName, outText)
     const outPath = resolveOutPath(pkgDir, pkg, fileName)
     if (CHECK_ONLY) {
       const current = existsSync(outPath) ? readFileSync(outPath, 'utf8') : null
@@ -92,8 +71,8 @@ for (const dir of dirs) {
 }
 
 let customFailed = false
-for (const entry of CUSTOM_CLIENT_BUILDS) {
-  const args = CHECK_ONLY ? [entry.script, '--check'] : [entry.script]
+for (const script of CUSTOM_CLIENT_BUILDS.values()) {
+  const args = CHECK_ONLY ? [script, '--check'] : [script]
   const res = spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit' })
   if (res.status !== 0) customFailed = true
 }
