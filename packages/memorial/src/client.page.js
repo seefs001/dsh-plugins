@@ -2969,7 +2969,9 @@ window.__ModuleLoader__.load({
           }
           if (memorial?.sessionId && hasCanvasTab()) {
             return runInSessionSidebar(memorial.sessionId, sr => {
-              if (typeof sr.openTab === 'function') sr.openTab('dsh-canvas', { params: { path: absPath || att.path } })
+              const optsTab = { params: { path: absPath || att.path } }
+              if (typeof sr.openTabIn === 'function') sr.openTabIn(memorial.sessionId, 'dsh-canvas', optsTab)
+              else if (typeof sr.openTab === 'function') sr.openTab('dsh-canvas', optsTab)
             })
           }
         }
@@ -2977,7 +2979,7 @@ window.__ModuleLoader__.load({
         return false
       }
 
-      function CanvasPreviewModal({ target, onOpenSidebar, onClose, t }) {
+      function CanvasPreviewModal({ target, onOpenSidebar, onOpenFile, onToast, onClose, t }) {
         const bridge = typeof window !== 'undefined' ? window.__DSH_CANVAS_PREVIEW__ : null
         const hasBridge = Boolean(bridge?.Sandbox && typeof bridge.fetchDetail === 'function')
         const [loading, setLoading] = React.useState(true)
@@ -3017,6 +3019,23 @@ window.__ModuleLoader__.load({
           return () => { alive = false }
         }, [hasBridge, bridge, target.path, effectiveCwd, target.sessionId])
         if (!hasBridge) return null
+        const handleCanvasAction = action => {
+          if (!action || typeof action !== 'object') return
+          if ((action.type === 'openFile' || action.type === 'previewDocument') && typeof action.path === 'string' && typeof onOpenFile === 'function') {
+            onClose?.()
+            onOpenFile(action.path)
+          } else if (action.type === 'showToast' && typeof action.text === 'string') {
+            onToast?.(action.text.slice(0, 240), action.tone === 'warning' ? 'error' : 'success')
+          } else if (action.type === 'copyText' && typeof action.text === 'string') {
+            void copyToClipboard(action.text).then(ok => { if (ok) onToast?.(t('copiedToast'), 'success') })
+          } else if (action.type === 'askInChat' && typeof action.prompt === 'string') {
+            void copyToClipboard(action.prompt).then(ok => { if (ok) onToast?.(t('copiedToast'), 'success') })
+            if (target.sessionId && typeof store?.openSession === 'function') {
+              onClose?.()
+              store.openSession(target.sessionId, 'chat')
+            }
+          }
+        }
         return h(Modal, {
           open: true,
           onClose,
@@ -3046,6 +3065,7 @@ window.__ModuleLoader__.load({
               path: detail.path,
               subscriptions: subs,
             }),
+            onAction: handleCanvasAction,
             onRuntimeError: msg => setRuntimeErr(msg || ''),
             onEscape: onClose,
           })) : null)
@@ -6504,6 +6524,10 @@ window.__ModuleLoader__.load({
             onOpenSidebar: memorial.sessionId && hasCanvasTab()
               ? path => openAttachmentInSidebar(memorial, { kind: 'canvas', path }, { preferSidebar: true })
               : null,
+            onOpenFile: memorial.sessionId
+              ? path => openFileInSidebar(memorial, path)
+              : null,
+            onToast: showToast,
             onClose: () => setCanvasPreview(null),
             t,
           }) : null,
@@ -8140,6 +8164,7 @@ window.__ModuleLoader__.load({
 [role="presentation"]:has(>.mmp-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 [role="dialog"].mmp-modal{box-sizing:border-box;width:min(500px,100%);max-height:100%}
 [role="dialog"].mmp-modal.mmp-modal-sm{width:min(420px,100%)}
+[role="dialog"].mmp-modal.mmp-modal-lg{width:min(960px,calc(100vw - 32px))}
 .mmp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));color:var(--dsw-alias-label-primary-foreground)}
 .mmp-editor-host{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column}
 .mmp-editor-loading{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:12px;padding:32px;font-size:13px;color:var(--dsw-alias-label-secondary)}
