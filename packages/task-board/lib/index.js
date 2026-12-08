@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { open, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { open, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, extname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -11,6 +11,7 @@ import { createRuntimeTracker } from './runtime.js'
 import {
   ASSET_MEDIA_TYPES,
   DOMAIN_SPEC,
+  EVIDENCE_ATTACHMENT_KINDS,
   MAX_BULK_ITEMS,
   MAX_CONTEXT_REFS,
   MEMORIAL_SUBTYPES,
@@ -23,9 +24,11 @@ import {
   extractTaskAssetIds,
   findTaskIds,
   firstStartedStage,
+  formatMidTurnBindSyncNotice,
   formatPreStepContext,
   getSessionStaleStatus,
   isClosedCategory,
+  needsActiveSync,
   normalizeCwd,
   pruneState,
   queryTasks,
@@ -52,6 +55,7 @@ export const AS_BUILT_PATH = '/task-board/as-built'
 export const MESSAGE_PATH = '/task-board/message'
 export const RESOURCES_PATH = '/task-board/resources'
 export const FILE_PREVIEW_PATH = '/task-board/file-preview'
+export const FILE_RAW_PATH = '/task-board/file-raw'
 export const SKILLS_PATH = '/task-board/skills'
 export const UPLOAD_PATH = '/task-board/upload'
 export const ASSET_PATH = '/task-board/asset'
@@ -79,6 +83,7 @@ const WRITE_ACTIONS = [
   'unlink_resource',
   'add_evidence',
   'delete_evidence',
+  'attach_image',
   'create_stage',
   'update_stage',
   'reorder_stages',
@@ -136,11 +141,21 @@ const RUNTIME_FLUSH_ACTIONS = new Set([
 ])
 const MAX_CANVAS_RESULTS = 50
 const MAX_DOC_RESULTS = 200
+const MAX_IMAGE_RESULTS = 60
 const MAX_SCAN_VISITS = 1600
 const MAX_SCAN_DEPTH = 4
 const MAX_PREVIEW_BYTES = 64 * 1024
 const CANVAS_EXTENSIONS = ['.canvas.tsx', '.canvas.html', '.canvas.svg']
 const DOC_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.rst', '.adoc', '.org', '.pdf', '.html', '.htm', '.svg'])
+const IMAGE_FILE_MIME_BY_EXT = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+}
+const RASTER_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif'])
 const SKIP_SCAN_DIRS = new Set([
   'node_modules',
   '.git',
@@ -182,7 +197,7 @@ const WRITE_TOOL_DESCRIPTION = [
   'Mutate the local DSH Task Board.',
   'Tasks can be addressed by id or project identifier (e.g. PROJ-12). Pass expectedVersion for optimistic concurrency checks.',
   'Actions: create, bulk_create, update, move, bulk_update, delete, add_subtask, add_note, update_note, delete_note,',
-  'link_session, unlink_session, ack_spec, link_resource, unlink_resource, add_evidence, delete_evidence,',
+  'link_session, unlink_session, ack_spec, link_resource, unlink_resource, add_evidence, delete_evidence, attach_image,',
   'create_stage, update_stage, reorder_stages, delete_stage, reset_project_stages,',
   'create_label, update_label, delete_label, create_project, update_project, delete_project,',
   'create_routine, update_routine, delete_routine, run_routine.',
@@ -261,7 +276,26 @@ function isImageRejectionError(error) {
 
 function resolveTaskImages(state, task) {
   const assets = state?.assets ?? {}
-  return extractTaskAssetIds(task?.description ?? '')
+  const seen = new Set()
+  const ids = []
+  const addFromText = text => {
+    for (const id of extractTaskAssetIds(text)) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  addFromText(task?.description ?? '')
+  for (const note of task?.notes ?? []) {
+    addFromText(note?.body ?? '')
+  }
+  for (const ev of task?.evidences ?? []) {
+    addFromText(ev?.uri ?? '')
+    for (const att of ev?.attachments ?? []) {
+      addFromText(att?.ref ?? '')
+    }
+  }
+  return ids
     .map(id => assets[id])
     .filter(Boolean)
     .map(asset => ({
@@ -534,14 +568,14 @@ function docPriorityRank(relPath) {
 }
 
 async function discoverWorkspaceResources(cwd, query = '') {
-  if (!cwd) return { cwd: null, canvases: [], files: [] }
+  if (!cwd) return { cwd: null, canvases: [], files: [], images: [] }
   let root
   try {
     root = await realpath(resolvePath(cwd))
     const rootInfo = await stat(root)
-    if (!rootInfo.isDirectory()) return { cwd, canvases: [], files: [] }
+    if (!rootInfo.isDirectory()) return { cwd, canvases: [], files: [], images: [] }
   } catch {
-    return { cwd, canvases: [], files: [] }
+    return { cwd, canvases: [], files: [], images: [] }
   }
 
   const q = typeof query === 'string' ? query.trim().toLowerCase() : ''
@@ -549,6 +583,8 @@ async function discoverWorkspaceResources(cwd, query = '') {
   const seenCanvases = new Set()
   const files = []
   const seenFiles = new Set()
+  const images = []
+  const seenImages = new Set()
 
   const addCanvas = async fullPath => {
     if (seenCanvases.has(fullPath) || canvases.length >= MAX_CANVAS_RESULTS) return
@@ -583,7 +619,7 @@ async function discoverWorkspaceResources(cwd, query = '') {
 
   let visited = 0
   const queue = [{ dir: root, depth: 0 }]
-  while (queue.length > 0 && visited < MAX_SCAN_VISITS && files.length < MAX_DOC_RESULTS) {
+  while (queue.length > 0 && visited < MAX_SCAN_VISITS && (files.length < MAX_DOC_RESULTS || images.length < MAX_IMAGE_RESULTS)) {
     const current = queue.shift()
     let entries
     try {
@@ -606,6 +642,28 @@ async function discoverWorkspaceResources(cwd, query = '') {
       if (isCanvasFileName(entry.name)) {
         await addCanvas(fullPath)
       }
+      const entryExt = extname(entry.name).toLowerCase()
+      if (images.length < MAX_IMAGE_RESULTS && RASTER_IMAGE_EXTENSIONS.has(entryExt)) {
+        const relPath = toPosixRelative(root, fullPath)
+        if (!seenImages.has(relPath)) {
+          const title = basename(relPath)
+          if (!q || relPath.toLowerCase().includes(q) || title.toLowerCase().includes(q)) {
+            seenImages.add(relPath)
+            let mtimeMs = 0
+            try { mtimeMs = (await stat(fullPath)).mtimeMs } catch {}
+            images.push({
+              kind: 'image',
+              ref: relPath,
+              path: fullPath,
+              title,
+              ext: entryExt,
+              cwd,
+              mtimeMs,
+              rawUrl: `${FILE_RAW_PATH}?path=${encodeURIComponent(fullPath)}`,
+            })
+          }
+        }
+      }
       if (files.length >= MAX_DOC_RESULTS || !isDocFileName(entry.name)) continue
       const relPath = toPosixRelative(root, fullPath)
       if (seenFiles.has(relPath)) continue
@@ -617,7 +675,7 @@ async function discoverWorkspaceResources(cwd, query = '') {
         ref: relPath,
         path: fullPath,
         title,
-        ext: extname(entry.name).toLowerCase(),
+        ext: entryExt,
         cwd,
       })
     }
@@ -625,10 +683,11 @@ async function discoverWorkspaceResources(cwd, query = '') {
 
   canvases.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.ref.localeCompare(b.ref))
   files.sort((a, b) => (docPriorityRank(a.ref) - docPriorityRank(b.ref)) || a.ref.localeCompare(b.ref))
-  return { cwd, canvases, files }
+  images.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.ref.localeCompare(b.ref))
+  return { cwd, canvases, files, images }
 }
 
-async function readFilePreview(rawPath, rawCwd) {
+async function resolveLocalFile(rawPath, rawCwd) {
   if (typeof rawPath !== 'string' || !rawPath.trim() || rawPath.length > 1024 || rawPath.includes('\0')) {
     throw new OpError('Valid file path is required', 'invalid_path', 400)
   }
@@ -647,6 +706,9 @@ async function readFilePreview(rawPath, rawCwd) {
     } catch (error) {
       if (error?.code === 'ENOENT') throw new OpError('File not found', 'not_found', 404)
       throw new OpError(`Cannot access file: ${error?.message ?? error}`, 'invalid_path', 400)
+    }
+    if (realTarget === '/dev' || realTarget.startsWith('/dev/') || realTarget === '/proc' || realTarget.startsWith('/proc/')) {
+      throw new OpError('Path is not previewable', 'forbidden_path', 403)
     }
   } else {
     const cwd = normalizeCwd(rawCwd)
@@ -678,6 +740,29 @@ async function readFilePreview(rawPath, rawCwd) {
   }
   const fileName = basename(realTarget)
   const ext = extname(realTarget).toLowerCase()
+  return { realTarget, info, fileName, ext }
+}
+
+async function readFilePreview(rawPath, rawCwd) {
+  const { realTarget, info, fileName, ext } = await resolveLocalFile(rawPath, rawCwd)
+  const imageMediaType = IMAGE_FILE_MIME_BY_EXT[ext] ?? null
+  const rawUrl = imageMediaType ? `${FILE_RAW_PATH}?path=${encodeURIComponent(realTarget)}` : null
+  if (imageMediaType && ext !== '.svg') {
+    return {
+      path: realTarget,
+      name: fileName,
+      ext,
+      isMarkdown: false,
+      isImage: true,
+      mediaType: imageMediaType,
+      rawUrl,
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+      binary: false,
+      truncated: false,
+      content: '',
+    }
+  }
   if (BINARY_PREVIEW_EXTS.has(ext)) {
     return {
       path: realTarget,
@@ -721,6 +806,7 @@ async function readFilePreview(rawPath, rawCwd) {
       name: fileName,
       ext,
       isMarkdown: ext === '.md' || ext === '.mdx',
+      ...(imageMediaType ? { isImage: true, mediaType: imageMediaType, rawUrl } : {}),
       size: info.size,
       mtimeMs: info.mtimeMs,
       binary: false,
@@ -787,7 +873,7 @@ function scoreNativeModel(model) {
   return 1
 }
 
-function resolveAsBuiltRoute(ctx, catalog, sessionRoute) {
+function resolveAsBuiltRoute(ctx, catalog, sessionRoute, configuredRoute = null) {
   const llm = ctx.get?.('llm')
   const registered = typeof llm?.listProviders === 'function'
     ? new Set(llm.listProviders().map(p => p?.id).filter(Boolean))
@@ -803,6 +889,10 @@ function resolveAsBuiltRoute(ctx, catalog, sessionRoute) {
     && Array.isArray(g.models)
     && g.models.length > 0
   ))
+  const cleanConfigured = cleanModelRoute(configuredRoute)
+  if (cleanConfigured && isAllowedProvider(cleanConfigured.provider)) {
+    return cleanConfigured
+  }
   if (sessionRoute && isAllowedProvider(sessionRoute.provider)) {
     return sessionRoute
   }
@@ -860,6 +950,17 @@ async function collectGitSummary(cwd) {
   }
 }
 
+function formatAsBuiltEvidenceMeta(ev) {
+  const parts = []
+  if (ev?.uri) parts.push(ev.uri)
+  const atts = Array.isArray(ev?.attachments) ? ev.attachments : []
+  for (const att of atts) {
+    if (!att?.ref) continue
+    parts.push(att.title ? `${att.kind}:${att.title}` : `${att.kind}:${att.ref}`)
+  }
+  return parts.length > 0 ? ` (${parts.join(', ')})` : ''
+}
+
 function buildFallbackAsBuilt({ stage, git, evidences, notes, assistantText, preferZh }) {
   const lines = []
   if (preferZh) {
@@ -883,7 +984,7 @@ function buildFallbackAsBuilt({ stage, git, evidences, notes, assistantText, pre
   }
   if (evidences.length > 0) {
     const evItems = evidences.slice(0, 8).map(ev => (
-      `  - \`${ev.kind}\`: ${ev.summary}${ev.uri ? ` (${ev.uri})` : ''}`
+      `  - \`${ev.kind}\`: ${ev.summary}${formatAsBuiltEvidenceMeta(ev)}`
     )).join('\n')
     lines.push(preferZh ? `- **验证证据**：\n${evItems}` : `- **Verification evidences**:\n${evItems}`)
   }
@@ -903,11 +1004,11 @@ function buildFallbackAsBuilt({ stage, git, evidences, notes, assistantText, pre
   return body.length <= AS_BUILT_MAX_CHARS ? body : `${body.slice(0, AS_BUILT_MAX_CHARS - 1)}…`
 }
 
-async function distillAsBuiltWithLlm(ctx, { task, identifier, project, stage, git, evidences, notes, assistantText, sessionRoute, preferZh }) {
+async function distillAsBuiltWithLlm(ctx, { task, identifier, project, stage, git, evidences, notes, assistantText, sessionRoute, configuredRoute, preferZh }) {
   const llm = ctx.get?.('llm')
   if (!llm || typeof llm.stream !== 'function' || typeof llm.resolveCallConfig !== 'function') return null
   const catalog = await ctx.get?.('modelController')?.catalog?.().catch(() => ({ groups: [] }))
-  const route = resolveAsBuiltRoute(ctx, catalog, sessionRoute)
+  const route = resolveAsBuiltRoute(ctx, catalog, sessionRoute, configuredRoute)
   if (!route) return null
   if (typeof llm.listProviders === 'function' && !llm.listProviders().some(p => p?.id === route.provider)) {
     return null
@@ -929,7 +1030,7 @@ async function distillAsBuiltWithLlm(ctx, { task, identifier, project, stage, gi
     'Original Spec:',
     String(task.description ?? '').slice(0, 6000) || '(empty)',
     ...(evidences.length > 0
-      ? ['', 'Verification evidences:', ...evidences.map(ev => `- [${ev.kind}] ${ev.summary}${ev.uri ? ` (${ev.uri})` : ''}`)]
+      ? ['', 'Verification evidences:', ...evidences.map(ev => `- [${ev.kind}] ${ev.summary}${formatAsBuiltEvidenceMeta(ev)}`)]
       : []),
     ...(notes.length > 0
       ? ['', 'Recent notes:', ...notes.slice(-5).map(n => `- (${n.author}) ${n.body.slice(0, 300)}`)]
@@ -964,11 +1065,27 @@ async function distillAsBuiltWithLlm(ctx, { task, identifier, project, stage, gi
   return output.length <= AS_BUILT_MAX_CHARS ? output : `${output.slice(0, AS_BUILT_MAX_CHARS - 1)}…`
 }
 
+const SESSION_BIND_ACTIONS = new Set([
+  'create_task',
+  'link_session',
+  'set_session_active_task',
+  'commit_generated_draft',
+])
+
+function isAcpSession(agent, modelSelection = null) {
+  const provider = modelSelection?.provider
+    ?? agent?.model?.current?.()?.provider
+    ?? agent?.session?.requestHeader?.()?.config?.provider
+    ?? ''
+  return typeof provider === 'string' && provider.startsWith('acp-')
+}
+
 export function apply(ctx) {
   let closed = false
   let tail = Promise.resolve()
   let latestState = null
   const injectedBySession = new Map()
+  const pendingMidTurnSync = new Map()
   const mentionCache = new Map()
 
   const customDshHome = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
@@ -1096,6 +1213,7 @@ export function apply(ctx) {
     unregisterMount?.()
     unregisterMount = null
     injectedBySession.clear()
+    pendingMidTurnSync.clear()
     mentionCache.clear()
     await tail
     await fsStore.dispose()
@@ -1106,7 +1224,129 @@ export function apply(ctx) {
     }
   }, 'task-board: storage domain')
 
-  const runOp = (op, opCtx = {}, mutateOpts = {}) => mutate(current => applyOp(current, op, opCtx), mutateOpts)
+  const isLiveSessionRunning = sid => {
+    if (!sid) return false
+    const live = ctx.get?.('agents')?.get?.(sid)
+    return live?.status === 'running'
+  }
+
+  const prunePendingMidTurnSync = state => {
+    if (!state || pendingMidTurnSync.size === 0) return
+    for (const [sid, entry] of pendingMidTurnSync.entries()) {
+      const activeId = state.sessionLinks?.[sid]?.activeTaskId ?? null
+      if (!activeId || activeId !== entry.taskId || !state.tasks.some(t => t.id === activeId)) {
+        pendingMidTurnSync.delete(sid)
+      }
+    }
+  }
+
+  const scheduleMidTurnSyncIfNeeded = (state, sessionId, prevActiveId, op, opCtx = {}) => {
+    prunePendingMidTurnSync(state)
+    if (!sessionId || opCtx.author === 'agent') return
+    const nextActiveId = state.sessionLinks?.[sessionId]?.activeTaskId ?? null
+    if (!nextActiveId) {
+      pendingMidTurnSync.delete(sessionId)
+      return
+    }
+    const isNewBind = nextActiveId !== prevActiveId
+    const isGeneratedSubtaskAdd = op?.action === 'commit_generated_draft'
+      && op?.kind === 'update'
+      && Array.isArray(op?.newSubtasks)
+      && op.newSubtasks.length > 0
+    if (!isNewBind && !isGeneratedSubtaskAdd) return
+    const live = ctx.get?.('agents')?.get?.(sessionId)
+    if (!live || live.status !== 'running' || !isAcpSession(live)) return
+    const activeTask = state.tasks.find(t => t.id === nextActiveId)
+    if (!activeTask || !needsActiveSync(state, activeTask)) {
+      pendingMidTurnSync.delete(sessionId)
+      return
+    }
+    const prevInjected = injectedBySession.get(sessionId)
+    const curFingerprint = taskContextFingerprint(state, activeTask)
+    if (prevInjected && prevInjected.taskId === activeTask.id && prevInjected.fingerprint === curFingerprint) return
+    pendingMidTurnSync.delete(sessionId)
+    pendingMidTurnSync.set(sessionId, {
+      taskId: activeTask.id,
+      mode: isNewBind ? 'bound' : 'subtasks',
+      createdAt: Date.now(),
+    })
+    while (pendingMidTurnSync.size > MAX_INJECTED_ENTRIES) {
+      const oldest = pendingMidTurnSync.keys().next().value
+      if (oldest === undefined) break
+      pendingMidTurnSync.delete(oldest)
+    }
+  }
+
+  const runOp = async (op, opCtx = {}, mutateOpts = {}) => {
+    const targetSid = typeof op?.sessionId === 'string' && op.sessionId.trim()
+      ? op.sessionId.trim()
+      : (typeof opCtx?.sessionId === 'string' && opCtx.sessionId.trim() ? opCtx.sessionId.trim() : '')
+    let prevActiveId = null
+    const outcome = await mutate(current => {
+      prevActiveId = targetSid ? (current.sessionLinks?.[targetSid]?.activeTaskId ?? null) : null
+      let step = applyOp(current, op, opCtx)
+      const nextActiveId = targetSid ? (step.state.sessionLinks?.[targetSid]?.activeTaskId ?? null) : null
+      if (
+        targetSid
+        && nextActiveId
+        && nextActiveId !== prevActiveId
+        && SESSION_BIND_ACTIONS.has(op?.action)
+        && opCtx.author !== 'agent'
+        && isLiveSessionRunning(targetSid)
+      ) {
+        const boundTask = step.state.tasks.find(t => t.id === nextActiveId)
+        const boundStage = boundTask ? step.state.stages.find(s => s.id === boundTask.statusId) : null
+        if (boundStage?.category === 'unstarted') {
+          const started = firstStartedStage(step.state, boundTask.projectId)
+          if (started && started.id !== boundTask.statusId) {
+            const moved = applyOp(step.state, { action: 'move_task', taskId: boundTask.id, statusId: started.id })
+            const nextResult = step.result?.task?.id === boundTask.id
+              ? { ...step.result, task: moved.result.task }
+              : step.result
+            step = { state: moved.state, result: nextResult }
+          }
+        }
+      }
+      return step
+    }, mutateOpts)
+    scheduleMidTurnSyncIfNeeded(outcome.state, targetSid, prevActiveId, op, opCtx)
+    return outcome
+  }
+
+  const beforeTurnReady = (sessionId, live) => {
+    const pending = pendingMidTurnSync.get(sessionId)
+    if (!pending) return false
+    pendingMidTurnSync.delete(sessionId)
+    if (!live || typeof live.followup !== 'function' || !isAcpSession(live)) return false
+    const state = latestState
+    if (!state) return false
+    const activeTaskId = state.sessionLinks?.[sessionId]?.activeTaskId ?? null
+    if (!activeTaskId || activeTaskId !== pending.taskId) return false
+    const activeTask = state.tasks.find(t => t.id === activeTaskId)
+    if (!activeTask || !needsActiveSync(state, activeTask)) return false
+    const prevInjected = injectedBySession.get(sessionId)
+    const curFingerprint = taskContextFingerprint(state, activeTask)
+    if (prevInjected && prevInjected.taskId === activeTask.id && prevInjected.fingerprint === curFingerprint) return false
+    const text = formatMidTurnBindSyncNotice(state, activeTask, { tasksDir: fsStore.tasksDir, mode: pending.mode })
+    if (!text) return false
+    const ident = taskIdentifier(state, activeTask)
+    try {
+      live.followup(deepFreeze({
+        id: randomUUID(),
+        role: 'user',
+        content: [{ type: 'text', text }],
+        source: {
+          kind: SOURCE_KIND,
+          form: 'notice',
+          summary: `Sync bound task [${ident}]`,
+        },
+      }))
+      rememberInjected(sessionId, state, activeTask)
+      return true
+    } catch {
+      return false
+    }
+  }
 
   const handleTurnReady = async sessionId => {
     try {
@@ -1135,12 +1375,17 @@ export function apply(ctx) {
   }
 
   const runtime = createRuntimeTracker(ctx, {
+    beforeTurnReady,
     onTurnReady: handleTurnReady,
     onChange: () => {
       fsStore.scheduleRuntimeExport(() => buildRuntimeSnapshot(latestState))
     },
   })
   ctx.effect(() => () => runtime.dispose(), 'task-board: runtime tracker')
+  ctx.on?.('agent/disposed', ({ agent }) => {
+    const sid = agent?.session?.id ?? agent?.id ?? ''
+    if (sid) pendingMidTurnSync.delete(sid)
+  })
 
   ctx.effect(() => {
     const timer = setInterval(() => {
@@ -1346,6 +1591,61 @@ export function apply(ctx) {
     },
   }), `task-board: GET ${RESOURCES_PATH}`)
 
+  const importLocalImageAsAsset = async (filePath, rawCwd, customName) => {
+    const attachments = ctx.get?.('attachments')
+    if (!attachments || typeof attachments.saveImage !== 'function') {
+      throw new OpError('Image attachment service is not available', 'attachments_unavailable', 503)
+    }
+    const { realTarget, info, fileName, ext } = await resolveLocalFile(filePath, rawCwd)
+    const mediaType = IMAGE_FILE_MIME_BY_EXT[ext]
+    const allowed = Array.isArray(attachments.imageLimits?.mediaTypes) && attachments.imageLimits.mediaTypes.length > 0
+      ? attachments.imageLimits.mediaTypes
+      : ASSET_MEDIA_TYPES
+    if (!mediaType || !ASSET_MEDIA_TYPES.includes(mediaType) || !allowed.includes(mediaType)) {
+      throw new OpError(`Unsupported image file type: ${ext || 'unknown'}`, 'unsupported_media_type', 400)
+    }
+    const maxImageBytes = Number.isInteger(attachments.imageLimits?.maxImageBytes) && attachments.imageLimits.maxImageBytes > 0
+      ? attachments.imageLimits.maxImageBytes
+      : MAX_UPLOAD_BODY_BYTES
+    if (info.size <= 0) {
+      throw new OpError('Image file is empty', 'invalid_image', 400)
+    }
+    if (info.size > maxImageBytes) {
+      throw new OpError(`Image exceeds ${(maxImageBytes / (1024 * 1024)).toFixed(1)} MiB limit`, 'image_too_large', 413)
+    }
+    const buf = await readFile(realTarget)
+    if (buf.byteLength <= 0) {
+      throw new OpError('Image file is empty', 'invalid_image', 400)
+    }
+    if (buf.byteLength > maxImageBytes) {
+      throw new OpError(`Image exceeds ${(maxImageBytes / (1024 * 1024)).toFixed(1)} MiB limit`, 'image_too_large', 413)
+    }
+    const rawName = typeof customName === 'string' && customName.trim() ? customName.trim() : fileName
+    const cleanName = basename(rawName).slice(0, 180) || `image.${extForImageMediaType(mediaType)}`
+    let ref
+    try {
+      ref = await attachments.saveImage({
+        data: new Uint8Array(buf),
+        mediaType,
+        name: cleanName,
+      })
+    } catch (error) {
+      if (attachments.isAttachmentError?.(error)) {
+        throw new OpError(error.message, error.code ?? 'attachment_error', 400)
+      }
+      throw error
+    }
+    const { state, result } = await mutate(current => {
+      const { state: nextState, asset } = registerAsset(current, ref)
+      return { state: nextState, result: { asset } }
+    })
+    return {
+      rev: state.rev,
+      asset: result.asset,
+      url: `${ASSET_PATH}?id=${encodeURIComponent(result.asset.attachmentId)}`,
+    }
+  }
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: FILE_PREVIEW_PATH,
@@ -1365,6 +1665,43 @@ export function apply(ctx) {
       }
     },
   }), `task-board: GET ${FILE_PREVIEW_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: FILE_RAW_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'GET only' }, { allow: 'GET' })
+      }
+      try {
+        const params = parseQuery(req)
+        const filePath = (params.get('path') ?? '').trim()
+        const cwd = (params.get('cwd') ?? '').trim()
+        const { realTarget, info, ext } = await resolveLocalFile(filePath, cwd)
+        const mediaType = IMAGE_FILE_MIME_BY_EXT[ext]
+        if (!mediaType) {
+          throw new OpError(`Unsupported file type: ${ext || 'unknown'}`, 'unsupported_media_type', 415)
+        }
+        if (info.size > MAX_UPLOAD_BODY_BYTES) {
+          throw new OpError(`File exceeds ${(MAX_UPLOAD_BODY_BYTES / (1024 * 1024)).toFixed(0)} MiB limit`, 'file_too_large', 413)
+        }
+        const bytes = await readFile(realTarget)
+        if (res.writableEnded || res.destroyed) return
+        res.statusCode = 200
+        res.setHeader('content-type', mediaType)
+        res.setHeader('content-length', String(bytes.byteLength))
+        res.setHeader('x-content-type-options', 'nosniff')
+        res.setHeader('cache-control', 'no-store')
+        if (mediaType === 'image/svg+xml') {
+          res.setHeader('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+        }
+        res.end(bytes)
+      } catch (error) {
+        return sendOpError(res, error, 'file_raw_failed')
+      }
+    },
+  }), `task-board: GET ${FILE_RAW_PATH}`)
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -1863,13 +2200,15 @@ export function apply(ctx) {
         const project = state.projects.find(p => p.id === task.projectId) ?? null
         const stage = state.stages.find(s => s.id === task.statusId) ?? null
         const primarySid = task.primarySessionId ?? task.sessionIds[0] ?? ''
-        const [sessionInfo, git] = await Promise.all([
+        const [sessionInfo, initialGit] = await Promise.all([
           primarySid ? resolveSessionInfo(primarySid).catch(() => ({ cwd: '', session: null, events: null })) : Promise.resolve({ cwd: '', session: null, events: null }),
           collectGitSummary(project?.cwd || ''),
         ])
+        const git = initialGit ?? (!project?.cwd && sessionInfo?.cwd ? await collectGitSummary(sessionInfo.cwd) : null)
         const events = sessionInfo?.events ?? []
         const assistantText = extractRecentAssistantText(events)
         const sessionRoute = extractLastSessionRoute(events)
+        const configuredRoute = state.settings?.generateModel ?? null
         const evidences = Array.isArray(task.evidences) ? task.evidences : []
         const notes = Array.isArray(task.notes) ? task.notes : []
         const preferZh = /[\u4e00-\u9fff]/.test(`${task.title}\n${task.description}`)
@@ -1887,6 +2226,7 @@ export function apply(ctx) {
             notes,
             assistantText,
             sessionRoute,
+            configuredRoute,
             preferZh,
           })
           if (section) source = 'llm'
@@ -2034,11 +2374,16 @@ export function apply(ctx) {
     },
   }), `task-board: POST ${GENERATE_PATH}`)
 
-  ctx.on?.('agent/pre-step', async ({ agent, signal }, next) => {
+  ctx.on?.('agent/pre-step', async ({ agent, step, modelSelection, signal }, next) => {
     const decision = await next()
     if (decision.kind === 'reject' || signal?.aborted) return decision
     if (!Array.isArray(decision.messages)) return decision
-    if (decision.messages.some(message => message?.source?.kind === SOURCE_KIND)) return decision
+    const sid = agent?.session?.id ?? ''
+    if (isAcpSession(agent, modelSelection) && typeof step === 'number' && step > 1) return decision
+    if (decision.messages.some(message => message?.source?.kind === SOURCE_KIND)) {
+      if (sid) pendingMidTurnSync.delete(sid)
+      return decision
+    }
 
     let state
     try {
@@ -2048,10 +2393,12 @@ export function apply(ctx) {
     }
     if (signal?.aborted) return decision
 
-    const sid = agent?.session?.id ?? ''
     const activeTaskId = sid ? (state.sessionLinks?.[sid]?.activeTaskId ?? null) : null
     const activeTask = activeTaskId ? (state.tasks.find(t => t.id === activeTaskId) ?? null) : null
-    if (sid && !activeTask) injectedBySession.delete(sid)
+    if (sid && !activeTask) {
+      injectedBySession.delete(sid)
+      pendingMidTurnSync.delete(sid)
+    }
 
     const staleInfo = sid ? getSessionStaleStatus(state, sid) : null
     const isStaleActive = Boolean(staleInfo && staleInfo.stale && staleInfo.staleGate !== 'off')
@@ -2102,6 +2449,7 @@ export function apply(ctx) {
 
     if (shouldInjectActive && sid && activeTask) {
       rememberInjected(sid, state, activeTask)
+      pendingMidTurnSync.delete(sid)
     }
 
     const injectedMessage = deepFreeze({
@@ -2353,6 +2701,23 @@ export function apply(ctx) {
           evidenceId: { type: 'string', description: 'add_evidence / delete_evidence: evidence id.' },
           summary: { type: 'string', description: 'add_evidence: concise verification summary.' },
           uri: { ...NULLABLE_STRING, description: 'add_evidence: optional link, file path, or log reference.' },
+          attachments: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                kind: { type: 'string', enum: EVIDENCE_ATTACHMENT_KINDS },
+                ref: { type: 'string' },
+                title: NULLABLE_STRING,
+                subtype: { type: 'string', enum: MEMORIAL_SUBTYPES },
+                cwd: NULLABLE_STRING,
+              },
+              required: ['kind', 'ref'],
+              additionalProperties: false,
+            },
+            description: 'add_evidence: structured deliverable attachments (image, canvas, memorial, file, url; local image paths auto-import into DSH attachments).',
+          },
+          path: { type: 'string', description: 'attach_image: local workspace image file path (png/jpg/webp/gif) to persist into DSH attachments.' },
           specRev: { type: 'integer', description: 'ack_spec: acknowledged publishedSpecRev.' },
           staleGate: { type: 'string', enum: STALE_GATES, description: 'create_project / update_project: stale spec gate mode (off, warn, block).' },
           requiredEvidences: { type: 'array', items: { type: 'string' }, description: 'create_project / update_project: required verification evidence kinds for completion.' },
@@ -2411,6 +2776,10 @@ export function apply(ctx) {
         const session = exec?.agent?.session ?? null
         const callerSessionId = session?.id ?? null
         const callerCwd = session ? (ctx.workingDirectory?.get?.(session) ?? session?.header?.cwd ?? null) : null
+        if (args.action === 'attach_image') {
+          const { rev, asset, url } = await importLocalImageAsAsset(args.path, args.cwd ?? callerCwd, args.name ?? args.title)
+          return { ok: true, rev, asset: { ...asset, url } }
+        }
         const opCtx = {
           author: 'agent',
           enforceGates: true,
@@ -2418,6 +2787,53 @@ export function apply(ctx) {
           ...(callerCwd ? { cwd: callerCwd } : {}),
         }
         const op = normalizeWriteOp(args)
+        if (op.action === 'add_evidence' && Array.isArray(op.attachments) && typeof ctx.get?.('attachments')?.saveImage === 'function') {
+          const isLocalImageAttachment = item => Boolean(
+            item && typeof item === 'object'
+            && String(item.kind ?? '').trim().toLowerCase() === 'image'
+            && typeof item.ref === 'string'
+            && item.ref.trim() !== ''
+            && !item.ref.trim().startsWith('/task-board/asset?id=')
+            && !/^https?:\/\//i.test(item.ref.trim()),
+          )
+          if (op.attachments.some(isLocalImageAttachment)) {
+            const snap = await readState()
+            const taskRef = op.taskId ?? op.task ?? op.id
+            const targetTask = resolveTask(snap, taskRef)
+            if (!targetTask) throw new OpError(`Task "${taskRef ?? ''}" not found`, 'not_found', 404)
+            const taskProjectCwd = snap.projects.find(p => p.id === targetTask.projectId)?.cwd ?? null
+            const importedByKey = new Map()
+            const nextAttachments = []
+            for (const item of op.attachments) {
+              if (!isLocalImageAttachment(item)) {
+                nextAttachments.push(item)
+                continue
+              }
+              const trimmedRef = item.ref.trim()
+              const effectiveCwd = item.cwd ?? taskProjectCwd ?? callerCwd
+              const cacheKey = `${trimmedRef}\0${effectiveCwd ?? ''}`
+              let imported = importedByKey.get(cacheKey)
+              if (!imported) {
+                try {
+                  imported = await importLocalImageAsAsset(trimmedRef, effectiveCwd, item.title)
+                } catch (error) {
+                  if (error instanceof OpError) throw error
+                  throw new OpError(`Failed to import image "${trimmedRef}": ${error?.message ?? error}`, 'image_import_failed', 400)
+                }
+                importedByKey.set(cacheKey, imported)
+              }
+              const rewritten = {
+                ...item,
+                kind: 'image',
+                ref: imported.url,
+                ...(!item.title && imported.asset.name ? { title: imported.asset.name } : {}),
+              }
+              delete rewritten.cwd
+              nextAttachments.push(rewritten)
+            }
+            op.attachments = nextAttachments
+          }
+        }
         const { state, result } = await runOp(op, opCtx, { flushRuntime: RUNTIME_FLUSH_ACTIONS.has(op.action) })
         return { ok: true, rev: state.rev, ...result }
       },

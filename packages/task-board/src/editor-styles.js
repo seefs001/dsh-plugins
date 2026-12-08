@@ -74,6 +74,8 @@ export const EDITOR_CSS = `
 .tbe-pm .ProseMirror :not(pre)>code{padding:1px 5px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-markdown-inline-code);font:var(--dsw-font-markdown-code);color:var(--dsw-alias-label-primary)}
 .tbe-pm .ProseMirror mark{padding:1px 4px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-state-warn-tertiary);color:inherit}
 .tbe-pm .ProseMirror a{color:var(--dsw-alias-link);font-weight:500;text-decoration:underline dotted;text-underline-offset:3px}
+.tbe-pm .ProseMirror a[href^="dsh-resource://"]{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;margin:0 1px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);text-decoration:none;font-size:.92em;line-height:1.45;cursor:pointer;vertical-align:baseline;transition:background-color var(--ds-transition-duration-fast,120ms),border-color var(--ds-transition-duration-fast,120ms),color var(--ds-transition-duration-fast,120ms)}
+.tbe-pm .ProseMirror .is-asbuilt-flash{border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-state-business-tertiary);transition:background-color 600ms ease}
 .tbe-pm .ProseMirror hr{margin:22px 0;border:0;height:.5px;background:var(--dsw-alias-border-l2)}
 .tbe-pm .ProseMirror img{display:block;max-width:100%;max-height:480px;width:auto;height:auto;margin:14px 0;border-radius:var(--dsw-radius-md);border:.5px solid var(--dsw-alias-border-l1);cursor:pointer;transition:box-shadow var(--ds-transition-duration-fast,120ms),border-color var(--ds-transition-duration-fast,120ms)}
 .tbe-pm .ProseMirror img.ProseMirror-selectednode{border-color:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary) 26%,transparent)}
@@ -161,6 +163,7 @@ export const EDITOR_CSS = `
   .tbe-starter-pill:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary)}
   .tbe-block-menu-btn.is-danger:hover,.tbe-ctx-btn.is-danger:hover{color:var(--dsw-alias-state-error-primary)}
   .tbe-gutter:hover{opacity:1}
+  .tbe-pm .ProseMirror a[href^="dsh-resource://"]:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-state-business-primary)}
 }
 @container tbe-shell (max-width: 560px){
   .tbe-bar{flex-wrap:wrap;row-gap:4px}

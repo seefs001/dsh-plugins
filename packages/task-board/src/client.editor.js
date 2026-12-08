@@ -65,6 +65,7 @@ const EN = {
   tplBugMd: '## Repro Steps\n\n1. Starting state and input\n2. Action performed\n3. Observed vs expected behavior\n\n## Root Cause\n\nSummarize the underlying cause and affected code paths.\n\n## Fix & Verification\n\n- [ ] Root cause fixed without regressions\n- [ ] Related call sites checked\n- [ ] Verification completed',
   tplResearchMd: '## Question & Scope\n\nDefine the decision to make, constraints, and non-goals.\n\n## Options Comparison\n\n| Option | Pros | Cons / Risks |\n| --- | --- | --- |\n| Option A | Simple to ship | Higher maintenance cost |\n| Option B | Clean architecture | More upfront effort |\n\n## Recommendation\n\nState the recommended path and concrete next steps.',
   insertImage: 'Image',
+  insertResource: 'Canvas / Doc',
   imageAltPlaceholder: 'Caption / alt text…',
   imageZoom: 'Preview',
   imageDelete: 'Remove image',
@@ -96,6 +97,10 @@ const EN = {
   blkTableDesc: 'Structured rows and columns',
   blkImage: 'Image',
   blkImageDesc: 'Upload screenshot or diagram',
+  blkCanvas: 'Canvas',
+  blkCanvasDesc: 'Insert interactive workspace canvas',
+  blkResource: 'Doc / Memorial',
+  blkResourceDesc: 'Insert memorial, canvas, or workspace file',
   blkHr: 'Divider',
   blkHrDesc: 'Horizontal section rule',
   turnInto: 'Turn into',
@@ -171,6 +176,7 @@ const ZH = {
   tplBugMd: '## 复现步骤\n\n1. 初始状态与输入\n2. 触发操作\n3. 实际表现与预期表现\n\n## 根因分析\n\n说明故障根因与受影响的调用链路。\n\n## 修复与验证\n\n- [ ] 根因已修复且无回归\n- [ ] 同仓同类调用已排查\n- [ ] 验证步骤全部通过',
   tplResearchMd: '## 调研问题与范围\n\n明确待决策问题、约束条件与非目标范围。\n\n## 方案对比\n\n| 方案 | 优势 | 代价与风险 |\n| --- | --- | --- |\n| 方案 A | 落地快、改动小 | 后续维护成本高 |\n| 方案 B | 边界清晰、扩展性好 | 前期投入较高 |\n\n## 结论与建议\n\n给出推荐方案与下一步可执行动作。',
   insertImage: '图片',
+  insertResource: '画布 / 文档',
   imageAltPlaceholder: '图片说明（Alt）…',
   imageZoom: '预览',
   imageDelete: '移除图片',
@@ -202,6 +208,10 @@ const ZH = {
   blkTableDesc: '结构化多列对比表',
   blkImage: '图片',
   blkImageDesc: '上传截图、草图或原型图',
+  blkCanvas: '画布',
+  blkCanvasDesc: '插入工作区交互画布引用',
+  blkResource: '文档 / 备忘录',
+  blkResourceDesc: '插入备忘录、画布或工作区文件',
   blkHr: '分割线',
   blkHrDesc: '水平内容分隔线',
   turnInto: '转换为',
@@ -470,7 +480,7 @@ function normalizeLinkUrl(raw) {
   const clean = String(raw ?? '').trim()
   if (!clean) return ''
   if (/^(?:javascript|vbscript|data):/i.test(clean)) return ''
-  if (/^(?:https?:\/\/|mailto:|#|\/|\.\.?\/)/i.test(clean)) return clean
+  if (/^(?:https?:\/\/|dsh-resource:\/\/|mailto:|#|\/|\.\.?\/)/i.test(clean)) return clean
   return `https://${clean}`
 }
 
@@ -599,6 +609,8 @@ function IconGlyph({ kind, size = 14 }) {
   if (kind === 'link') return h('svg', props, h('path', { d: 'M6.8 9.2l2.4-2.4M5.3 7.3L3.9 8.7a2.4 2.4 0 1 0 3.4 3.4l1.4-1.4M10.7 8.7l1.4-1.4a2.4 2.4 0 1 0-3.4-3.4L7.3 5.3' }))
   if (kind === 'highlight') return h('svg', props, h('path', { d: 'M3 13h10M5.2 10.2l5.2-5.2a1.4 1.4 0 0 1 2 2l-5.2 5.2-2.6.6.6-2.6z' }))
   if (kind === 'image') return h('svg', props, h('rect', { x: 2, y: 2.8, width: 12, height: 10.4, rx: 1.8 }), h('circle', { cx: 5.6, cy: 6.2, r: 1.1 }), h('path', { d: 'M2.5 11.4l3.1-3 2.4 2.2 2.2-2.2 3.3 3' }))
+  if (kind === 'canvas') return h('svg', props, h('rect', { x: 2, y: 2.6, width: 12, height: 10.8, rx: 2 }), h('path', { d: 'M4.8 10.4 7.3 7.4 9.5 9.4 11.4 6' }), h('circle', { cx: 5.2, cy: 5.5, r: .85, fill: 'currentColor', stroke: 'none' }))
+  if (kind === 'resource') return h('svg', props, h('path', { d: 'M4 2.2h5.2L12.5 5.5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z' }), h('path', { d: 'M9 2.3v3.4h3.4M5.4 8.2h5.2M5.4 10.8h3.6' }))
   if (kind === 'checklist') return h('svg', props, h('rect', { x: 2.3, y: 3, width: 4.2, height: 4.2, rx: 1 }), h('path', { d: 'M3.2 5.1l.9.9 1.6-1.7' }), h('rect', { x: 2.3, y: 9.2, width: 4.2, height: 4.2, rx: 1 }), h('path', { d: 'M8.5 5.1h5M8.5 11.3h5' }))
   if (kind === 'table') return h('svg', props, h('rect', { x: 2.2, y: 2.8, width: 11.6, height: 10.4, rx: 1.6 }), h('path', { d: 'M2.2 6.4h11.6M2.2 9.8h11.6M6.8 6.4v6.8' }))
   if (kind === 'ul') return h('svg', props, h('circle', { cx: 3.3, cy: 4.5, r: .9, fill: 'currentColor', stroke: 'none' }), h('circle', { cx: 3.3, cy: 8, r: .9, fill: 'currentColor', stroke: 'none' }), h('circle', { cx: 3.3, cy: 11.5, r: .9, fill: 'currentColor', stroke: 'none' }), h('path', { d: 'M6.5 4.5h7M6.5 8h7M6.5 11.5h7' }))
@@ -631,7 +643,7 @@ function getSlashMatch(editor) {
   return { from, to: selection.from, query }
 }
 
-function buildSlashItems(t, canUploadImage) {
+function buildSlashItems(t, canUploadImage, canPickResource) {
   return [
     { id: 'text', group: 'grpBasic', glyph: 'text', hint: '', title: t('blkText'), desc: t('blkTextDesc'), keywords: 'text paragraph p zhengwen 正文 段落' },
     { id: 'h1', group: 'grpBasic', glyph: 'h1', hint: '#', title: t('blkH1'), desc: t('blkH1Desc'), keywords: 'h1 heading title 1 biaoti 标题 一级' },
@@ -645,16 +657,26 @@ function buildSlashItems(t, canUploadImage) {
     { id: 'code', group: 'grpStructure', glyph: 'codeblock', hint: '```', title: t('blkCode'), desc: t('blkCodeDesc'), keywords: 'code snippet fence 代码' },
     { id: 'table', group: 'grpStructure', glyph: 'table', hint: '| |', title: t('blkTable'), desc: t('blkTableDesc'), keywords: 'table grid matrix 表格' },
     ...(canUploadImage ? [{ id: 'image', group: 'grpStructure', glyph: 'image', hint: 'img', title: t('blkImage'), desc: t('blkImageDesc'), keywords: 'image img photo screenshot upload 图片 截图 上传' }] : []),
+    ...(canPickResource ? [
+      { id: 'canvas', group: 'grpStructure', glyph: 'canvas', hint: 'cv', title: t('blkCanvas'), desc: t('blkCanvasDesc'), keywords: 'canvas interactive chart diagram huabu 画布 交互' },
+      { id: 'resource', group: 'grpStructure', glyph: 'resource', hint: 'ref', title: t('blkResource'), desc: t('blkResourceDesc'), keywords: 'resource doc memorial file link wendang 备忘录 奏折 文档 引用' },
+    ] : []),
     { id: 'hr', group: 'grpStructure', glyph: 'hr', hint: '---', title: t('blkHr'), desc: t('blkHrDesc'), keywords: 'divider hr line 分割线' },
   ]
 }
 
-function runBlockInsert(editor, itemId, range, onPickImage) {
+function runBlockInsert(editor, itemId, range, onPickImage, onPickResource) {
   let chain = editor.chain().focus()
   if (range) chain = chain.deleteRange(range)
   if (itemId === 'image') {
     chain.run()
     onPickImage?.()
+    return
+  }
+  if (itemId === 'canvas' || itemId === 'resource') {
+    const insertPos = range ? range.from : editor.state.selection.from
+    chain.run()
+    onPickResource?.(itemId === 'canvas' ? 'canvas' : 'memorial', insertPos)
     return
   }
   switch (itemId) {
@@ -905,6 +927,8 @@ export function createSpecEditorViews(ctx) {
     canUploadImage = false,
     onUploadImage = null,
     onPreviewImage = null,
+    onPickResource = null,
+    onOpenResource = null,
     onChange = null,
     onSave = null,
     onCancel = null,
@@ -979,6 +1003,8 @@ export function createSpecEditorViews(ctx) {
     const onSaveRef = React.useRef(onSave)
     const onUploadRef = React.useRef(onUploadImage)
     const onPreviewRef = React.useRef(onPreviewImage)
+    const onPickResourceRef = React.useRef(onPickResource)
+    const onOpenResourceRef = React.useRef(onOpenResource)
     const onTelemetryRef = React.useRef(onTelemetryChange)
     const onCopyMarkdownRef = React.useRef(onCopyMarkdown)
     const onToastRef = React.useRef(onToast)
@@ -987,6 +1013,7 @@ export function createSpecEditorViews(ctx) {
     const blurTimerRef = React.useRef(0)
     const docCopyTimerRef = React.useRef(0)
     const codeCopyTimerRef = React.useRef(0)
+    const asBuiltFlashTimerRef = React.useRef(0)
     const telemetryRef = React.useRef(telemetry)
     const lastTelemetrySigRef = React.useRef('')
     const tRef = React.useRef(t)
@@ -1003,6 +1030,8 @@ export function createSpecEditorViews(ctx) {
     onSaveRef.current = onSave
     onUploadRef.current = onUploadImage
     onPreviewRef.current = onPreviewImage
+    onPickResourceRef.current = onPickResource
+    onOpenResourceRef.current = onOpenResource
     onTelemetryRef.current = onTelemetryChange
     onCopyMarkdownRef.current = onCopyMarkdown
     onToastRef.current = onToast
@@ -1060,7 +1089,11 @@ export function createSpecEditorViews(ctx) {
       return markdownRef.current
     }, [])
 
-    const allSlashItems = React.useMemo(() => buildSlashItems(t, canUploadImage), [t, canUploadImage])
+    const canPickResource = typeof onPickResource === 'function'
+    const allSlashItems = React.useMemo(
+      () => buildSlashItems(t, canUploadImage, canPickResource),
+      [t, canUploadImage, canPickResource],
+    )
 
     const filteredSlash = React.useMemo(() => {
       if (!slashState) return []
@@ -1223,15 +1256,77 @@ export function createSpecEditorViews(ctx) {
       }
     }, [insertUploadedAssets])
 
+    const insertResourceRef = React.useCallback((item, range = null) => {
+      if (!item || busyRef.current) return
+      if (item.kind === 'image' && item.rawUrl) {
+        const dropPos = typeof range === 'number' ? range : (range && typeof range.from === 'number' ? range.from : null)
+        insertUploadedAssets([{ url: item.rawUrl, alt: item.title || item.ref || '', name: item.title || item.ref || '' }], dropPos)
+        return
+      }
+      const label = String(item.title || item.ref || '').trim()
+      const href = String(item.href || '').trim()
+      if (!href) return
+      if (modeRef.current === 'rich') {
+        const ed = editorRef.current
+        if (!ed || ed.isDestroyed) return
+        const nodes = [
+          { type: 'text', text: label || href, marks: [{ type: 'link', attrs: { href } }] },
+          { type: 'text', text: ' ' },
+        ]
+        let chain = ed.chain().focus()
+        if (range && typeof range.from === 'number' && typeof range.to === 'number') {
+          chain = chain.deleteRange(range).insertContentAt(range.from, nodes)
+        } else if (typeof range === 'number') {
+          const targetPos = clamp(range, 0, ed.state.doc.content.size)
+          chain = chain.insertContentAt(targetPos, nodes)
+        } else {
+          chain = chain.insertContent(nodes)
+        }
+        chain.run()
+        richEditedRef.current = true
+        const md = proseMirrorDocToMarkdown(ed.getJSON())
+        commitLocalMarkdown(md)
+        publishTelemetry(extractTelemetryFromDoc(ed.state.doc))
+        return
+      }
+      const escapedLabel = (label || href).replace(/([[\]])/g, '\\$1')
+      const snippet = `[${escapedLabel}](${href})`
+      const el = sourceRef.current
+      const cur = markdownRef.current
+      if (el) {
+        const start = el.selectionStart ?? cur.length
+        const end = el.selectionEnd ?? cur.length
+        const next = `${cur.slice(0, start)}${snippet} ${cur.slice(end)}`
+        commitLocalMarkdown(next)
+        publishTelemetry(extractTelemetryFromMarkdown(next))
+        const nextPos = start + snippet.length + 1
+        requestAnimationFrame(() => {
+          el.focus()
+          el.setSelectionRange(nextPos, nextPos)
+        })
+      } else {
+        const next = cur ? `${cur}\n\n${snippet}` : snippet
+        commitLocalMarkdown(next)
+        publishTelemetry(extractTelemetryFromMarkdown(next))
+      }
+    }, [commitLocalMarkdown, insertUploadedAssets, publishTelemetry])
+
+    const triggerPickResource = React.useCallback((initialTab = 'canvas', insertPos = null) => {
+      if (busyRef.current || typeof onPickResourceRef.current !== 'function') return
+      onPickResourceRef.current(initialTab, item => {
+        insertResourceRef(item, insertPos)
+      })
+    }, [insertResourceRef])
+
     const executeSlashCommand = React.useCallback(item => {
       const ed = editorRef.current
       const st = slashStateRef.current
       if (!ed || !st || !item) return
-      runBlockInsert(ed, item.id, { from: st.from, to: st.to }, triggerPickImage)
+      runBlockInsert(ed, item.id, { from: st.from, to: st.to }, triggerPickImage, triggerPickResource)
       setSlashState(null)
       setSlashIdx(0)
       slashDismissedRef.current = -1
-    }, [triggerPickImage])
+    }, [triggerPickImage, triggerPickResource])
 
     const triggerSave = React.useCallback(() => {
       if (busyRef.current) return
@@ -1318,6 +1413,42 @@ export function createSpecEditorViews(ctx) {
       el.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
     }, [])
 
+    const scrollToAsBuilt = React.useCallback(() => {
+      if (modeRef.current === 'rich') {
+        const root = mountRef.current?.querySelector?.('.ProseMirror')
+        if (!root) return
+        const headings = Array.from(root.querySelectorAll('h1, h2, h3, h4'))
+        let targetEl = null
+        for (let i = headings.length - 1; i >= 0; i -= 1) {
+          if (/as-built/i.test(headings[i].textContent || '')) {
+            targetEl = headings[i]
+            break
+          }
+        }
+        if (!targetEl) targetEl = headings[headings.length - 1] ?? root.lastElementChild ?? root
+        targetEl?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+        if (targetEl instanceof Element) {
+          targetEl.classList.remove('is-asbuilt-flash')
+          void targetEl.offsetWidth
+          targetEl.classList.add('is-asbuilt-flash')
+          clearTimeout(asBuiltFlashTimerRef.current)
+          asBuiltFlashTimerRef.current = setTimeout(() => {
+            targetEl.classList.remove('is-asbuilt-flash')
+          }, 1800)
+        }
+        return
+      }
+      const el = sourceRef.current
+      if (!el) return
+      const md = markdownRef.current
+      const match = /(?:^|\n)(#{1,4}\s+[^\n]*as-built[^\n]*)/i.exec(md)
+      const offset = match ? match.index + (match[0].startsWith('\n') ? 1 : 0) : md.length
+      el.focus()
+      el.setSelectionRange(offset, offset)
+      el.scrollTop = el.scrollHeight
+      el.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
+    }, [])
+
     const focusEditor = React.useCallback(() => {
       if (modeRef.current === 'rich') {
         const ed = editorRef.current
@@ -1331,6 +1462,7 @@ export function createSpecEditorViews(ctx) {
       if (!editorApiRef) return undefined
       editorApiRef.current = {
         scrollToHeading,
+        scrollToAsBuilt,
         getMarkdown: getLatestMarkdown,
         flushNow() {
           if (!computeDirty(markdownRef.current, modeRef.current) && saveStatusRef.current !== 'dirty' && saveStatusRef.current !== 'error') {
@@ -1344,7 +1476,7 @@ export function createSpecEditorViews(ctx) {
       return () => {
         if (editorApiRef) editorApiRef.current = null
       }
-    }, [editorApiRef, scrollToHeading, getLatestMarkdown, computeDirty, triggerSave, insertTemplate, focusEditor])
+    }, [editorApiRef, scrollToHeading, scrollToAsBuilt, getLatestMarkdown, computeDirty, triggerSave, insertTemplate, focusEditor])
 
     React.useEffect(() => {
       const mountEl = mountRef.current
@@ -1360,6 +1492,7 @@ export function createSpecEditorViews(ctx) {
             link: {
               openOnClick: false,
               autolink: true,
+              protocols: ['dsh-resource'],
               HTMLAttributes: { target: '_blank', rel: 'noopener noreferrer nofollow' },
             },
           }),
@@ -1490,6 +1623,7 @@ export function createSpecEditorViews(ctx) {
         clearTimeout(blurTimerRef.current)
         clearTimeout(docCopyTimerRef.current)
         clearTimeout(codeCopyTimerRef.current)
+        clearTimeout(asBuiltFlashTimerRef.current)
         editorRef.current = null
         setEditor(null)
         ed.destroy()
@@ -1701,7 +1835,16 @@ export function createSpecEditorViews(ctx) {
     }
 
     const handleCanvasClick = ev => {
-      if (mode !== 'rich' || busy) return
+      if (mode !== 'rich') return
+      const anchor = ev.target?.closest?.('a[href]')
+      const href = anchor?.getAttribute?.('href') || ''
+      if (href.startsWith('dsh-resource://')) {
+        ev.preventDefault()
+        ev.stopPropagation()
+        onOpenResourceRef.current?.(href)
+        return
+      }
+      if (busy) return
       if (ev.target === canvasRef.current || ev.target === mountRef.current) {
         editorRef.current?.commands?.focus?.('end')
       }
@@ -1980,6 +2123,7 @@ export function createSpecEditorViews(ctx) {
         fmtToolBtn(t('blkCode'), 'codeblock', editor.isActive('codeBlock'), () => editor.chain().focus().toggleCodeBlock().run()),
         fmtToolBtn(t('blkTable'), 'table', editor.isActive('table'), () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()),
         canUploadImage ? fmtToolBtn(t('insertImage'), 'image', false, triggerPickImage, uploadingCount > 0) : null,
+        canPickResource ? fmtToolBtn(t('insertResource'), 'canvas', false, () => triggerPickResource('canvas')) : null,
         outlineMenuItems.length >= 2 ? h(React.Fragment, null,
           h('span', { className: 'tbe-tool-sep', 'aria-hidden': true }),
           h(Menu, {
@@ -2221,12 +2365,19 @@ export function createSpecEditorViews(ctx) {
           wrapTip(t('srcCode'), h('button', { type: 'button', className: 'tbe-ctx-btn', disabled: busy, 'aria-label': t('srcCode'), onClick: () => insertSourceAction('code') }, h(IconGlyph, { kind: 'codeblock', size: 13 }))),
           wrapTip(t('srcLink'), h('button', { type: 'button', className: 'tbe-ctx-btn', disabled: busy, 'aria-label': t('srcLink'), onClick: () => insertSourceAction('link') }, h(IconGlyph, { kind: 'link', size: 13 }))),
           wrapTip(t('srcTable'), h('button', { type: 'button', className: 'tbe-ctx-btn', disabled: busy, 'aria-label': t('srcTable'), onClick: () => insertSourceAction('table') }, h(IconGlyph, { kind: 'table', size: 13 })))),
-        canUploadImage ? h('button', {
-          type: 'button',
-          className: 'tbe-ctx-btn',
-          disabled: busy || uploadingCount > 0,
-          onClick: triggerPickImage,
-        }, h(IconGlyph, { kind: 'image', size: 13 }), t('insertImage')) : null),
+        h('div', { className: 'tbe-source-group' },
+          canUploadImage ? h('button', {
+            type: 'button',
+            className: 'tbe-ctx-btn',
+            disabled: busy || uploadingCount > 0,
+            onClick: triggerPickImage,
+          }, h(IconGlyph, { kind: 'image', size: 13 }), t('insertImage')) : null,
+          canPickResource ? h('button', {
+            type: 'button',
+            className: 'tbe-ctx-btn',
+            disabled: busy,
+            onClick: () => triggerPickResource('canvas'),
+          }, h(IconGlyph, { kind: 'canvas', size: 13 }), t('insertResource')) : null)),
       h('textarea', {
         ref: sourceRef,
         className: 'tbe-source-ta',

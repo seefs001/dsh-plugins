@@ -13,9 +13,11 @@ import {
 } from './dsh-fs.js'
 import {
   DEFAULT_PROJECT_ID,
+  EVIDENCE_ATTACHMENT_KINDS,
   EVIDENCE_KIND_RE,
   LINK_KINDS,
   MAX_ACTIVE_TASKS,
+  MAX_ATTACHMENTS_PER_EVIDENCE,
   MAX_CADENCE_DAYS,
   MAX_DESC_BYTES,
   MAX_EVIDENCE_SUMMARY_LEN,
@@ -137,13 +139,14 @@ export const BOARD_SCHEMA_MD = [
   '- `stage`: stage ID or exact stage name within the task\'s project/global stages (`category` is one of `unstarted | started | completed | cancelled`; there is no `backlog` category).',
   '- `uid` is immutable; changing `project` or renaming a project `key` causes the host to rename `<KEY>-<N>.md` while keeping `uid`, `parent`, `sessionIds`, and `assets` intact.',
   '- `specRev` increments automatically only when `title` or Markdown spec body changes; `publishedSpecRev` is human-published and cannot be edited directly by agents (omitted when both are 1).',
-  '- `evidences[]`: structured verification proofs (max 16/task, omitted when empty); `kind` matches `^[a-z0-9][a-z0-9_-]{0,31}$`.',
+  '- `evidences[]`: structured verification proofs (max 16/task, omitted when empty); `kind` matches `^[a-z0-9][a-z0-9_-]{0,31}$`; optional `attachments[]` (max 6/evidence): `{ kind (image|canvas|memorial|file|url), ref, title?, subtype? (doc|board, memorial only), cwd? }`.',
   '- Completion gates: moving a task to a `completed` stage fails with `stale_spec` when the bound session has not synced the latest `publishedSpecRev` under `staleGate: block`, and fails with `missing_evidences` when project `requiredEvidences` are not all satisfied in `evidences[]`.',
   '- `links[].kind`: `memorial | canvas | file` (`subtype`: `doc | board` only when `kind: memorial`; relative `file` links include `cwd`).',
   '- `routineId`: optional routine ID on tasks spawned from a routine (omitted when null).',
   '- `routines/<id>.md` frontmatter: `rev`, `id`, `title`, `project?`, `priority`, `labels?`, `cadenceDays?` (`1-365`), `useWorktree?`, `modelSelection?` (`{ provider, model, reasoningEffort? }`), `pinned?`, `position`, `runCount?`, `lastRunAt?`, `lastTaskId?`, `createdAt`, `updatedAt`.',
   '- Keep `rev` intact on edits; host increments it on accept.',
   '- Close/cancel tasks by moving `stage` to a `completed` or `cancelled` category stage; do not `rm` task files.',
+  '- Subtasks are separate task files whose frontmatter sets `parent: <parent_uid>`; mark each completed subtask by setting its `stage` to a `completed` category stage (or via `board_write`).',
   '- Validation errors: sync tools fail with `DSH_FS_ERROR <json>` (containing `allowed`); external CLIs inspect `tasks/<KEY>-<N>.error.json` or `*.conflict.md`.',
   '',
 ].join('\n')
@@ -942,14 +945,26 @@ export function serializeTaskMd(state, task) {
     lines.push(`links:\n${formatYamlValue(serializedLinks, 2)}`)
   }
   if (Array.isArray(task.evidences) && task.evidences.length > 0) {
-    const serializedEvidences = task.evidences.map(ev => ({
-      id: ev.id,
-      kind: ev.kind,
-      summary: ev.summary,
-      ...(ev.uri ? { uri: ev.uri } : {}),
-      author: ev.author === 'agent' ? 'agent' : 'user',
-      verifiedAt: Number.isFinite(ev.verifiedAt) ? Math.trunc(ev.verifiedAt) : Date.now(),
-    }))
+    const serializedEvidences = task.evidences.map(ev => {
+      const attachments = Array.isArray(ev.attachments) && ev.attachments.length > 0
+        ? ev.attachments.map(att => ({
+            kind: att.kind,
+            ref: att.ref,
+            ...(att.kind === 'memorial' && att.subtype ? { subtype: att.subtype } : {}),
+            ...(att.title ? { title: att.title } : {}),
+            ...(att.cwd ? { cwd: att.cwd } : {}),
+          }))
+        : null
+      return {
+        id: ev.id,
+        kind: ev.kind,
+        summary: ev.summary,
+        ...(ev.uri ? { uri: ev.uri } : {}),
+        ...(attachments ? { attachments } : {}),
+        author: ev.author === 'agent' ? 'agent' : 'user',
+        verifiedAt: Number.isFinite(ev.verifiedAt) ? Math.trunc(ev.verifiedAt) : Date.now(),
+      }
+    })
     lines.push(`evidences:\n${formatYamlValue(serializedEvidences, 2)}`)
   }
   lines.push(`createdAt: ${Number.isFinite(task.createdAt) ? Math.trunc(task.createdAt) : Date.now()}`)
@@ -1541,8 +1556,181 @@ export function createBoardFsStore({
         })
       }
       seenIds.add(id)
+      const attachments = []
+      if (raw.attachments !== undefined && raw.attachments !== null) {
+        if (!Array.isArray(raw.attachments)) {
+          return makeErr(path, 'invalid_field', {
+            line,
+            field: 'evidences[].attachments',
+            got: typeof raw.attachments,
+            hint: 'evidences[].attachments must be an array of { kind, ref, title?, subtype?, cwd? }.',
+          })
+        }
+        if (raw.attachments.length > MAX_ATTACHMENTS_PER_EVIDENCE) {
+          return makeErr(path, 'size_limit_exceeded', {
+            line,
+            field: 'evidences[].attachments',
+            got: raw.attachments.length,
+            hint: `At most ${MAX_ATTACHMENTS_PER_EVIDENCE} attachments allowed per evidence.`,
+          })
+        }
+        const seenAttachments = new Set()
+        for (let j = 0; j < raw.attachments.length; j += 1) {
+          const attRaw = raw.attachments[j]
+          if (!isRecord(attRaw)) {
+            return makeErr(path, 'invalid_field', {
+              line,
+              field: `evidences[${i}].attachments[${j}]`,
+              got: attRaw,
+              hint: 'Each attachment must be an object with kind and ref.',
+            })
+          }
+          const attKind = typeof attRaw.kind === 'string' ? attRaw.kind.trim().toLowerCase() : ''
+          if (!EVIDENCE_ATTACHMENT_KINDS.includes(attKind)) {
+            return makeErr(path, 'invalid_field', {
+              line,
+              field: 'evidences[].attachments[].kind',
+              got: attRaw.kind ?? null,
+              allowed: EVIDENCE_ATTACHMENT_KINDS,
+              hint: `evidences[].attachments[].kind must be one of ${EVIDENCE_ATTACHMENT_KINDS.join(', ')}.`,
+            })
+          }
+          if (typeof attRaw.ref !== 'string' || !attRaw.ref.trim()) {
+            return makeErr(path, 'missing_field', {
+              line,
+              field: 'evidences[].attachments[].ref',
+              hint: 'Each evidence attachment requires a non-empty ref string.',
+            })
+          }
+          if (attRaw.ref.includes('\0') || hasControlChar(attRaw.ref.trim())) {
+            return makeErr(path, 'invalid_field', {
+              line,
+              field: 'evidences[].attachments[].ref',
+              got: attRaw.ref,
+              hint: 'Attachment ref cannot contain control characters or null bytes.',
+            })
+          }
+          let attRef = attRaw.ref.trim()
+          if (attKind === 'url') {
+            if (!/^https?:\/\/\S/i.test(attRef)) {
+              return makeErr(path, 'invalid_field', {
+                line,
+                field: 'evidences[].attachments[].ref',
+                got: attRef,
+                hint: 'URL attachment ref must start with http:// or https://.',
+              })
+            }
+          } else if (attKind === 'canvas' || attKind === 'file' || attKind === 'image') {
+            if (/^(?:javascript|data|vbscript):/i.test(attRef)) {
+              return makeErr(path, 'invalid_field', {
+                line,
+                field: 'evidences[].attachments[].ref',
+                got: attRef,
+                hint: 'Unsupported URL scheme in attachment ref.',
+              })
+            }
+            if (!attRef.startsWith('/task-board/asset?id=') && !/^https?:\/\//i.test(attRef)) {
+              attRef = attRef.replaceAll('\\', '/')
+              if (attRef.startsWith('./')) attRef = attRef.slice(2)
+              if (!attRef) {
+                return makeErr(path, 'missing_field', {
+                  line,
+                  field: 'evidences[].attachments[].ref',
+                  hint: 'Each evidence attachment requires a non-empty ref string.',
+                })
+              }
+            }
+          }
+          if (attRef.length > MAX_LINK_REF_LEN) {
+            return makeErr(path, 'size_limit_exceeded', {
+              line,
+              field: 'evidences[].attachments[].ref',
+              got: attRef.length,
+              hint: `Attachment ref exceeds ${MAX_LINK_REF_LEN} characters.`,
+            })
+          }
+          let attTitle
+          if (attRaw.title !== undefined && attRaw.title !== null && attRaw.title !== '') {
+            if (typeof attRaw.title !== 'string') {
+              return makeErr(path, 'invalid_field', {
+                line,
+                field: 'evidences[].attachments[].title',
+                got: typeof attRaw.title,
+                hint: 'Attachment title must be a string.',
+              })
+            }
+            const trimmedTitle = attRaw.title.trim()
+            if (trimmedTitle.length > MAX_LINK_TITLE_LEN) {
+              return makeErr(path, 'size_limit_exceeded', {
+                line,
+                field: 'evidences[].attachments[].title',
+                got: trimmedTitle.length,
+                hint: `Attachment title exceeds ${MAX_LINK_TITLE_LEN} characters.`,
+              })
+            }
+            if (trimmedTitle) attTitle = trimmedTitle
+          }
+          let attSubtype
+          if (attKind === 'memorial') {
+            if (attRaw.subtype !== undefined && attRaw.subtype !== null && attRaw.subtype !== '') {
+              if (typeof attRaw.subtype !== 'string' || !MEMORIAL_SUBTYPES.includes(attRaw.subtype.trim())) {
+                return makeErr(path, 'invalid_field', {
+                  line,
+                  field: 'evidences[].attachments[].subtype',
+                  got: attRaw.subtype,
+                  allowed: MEMORIAL_SUBTYPES,
+                  hint: `Memorial attachment subtype must be one of ${MEMORIAL_SUBTYPES.join(', ')}.`,
+                })
+              }
+              attSubtype = attRaw.subtype.trim() === 'board' ? 'board' : 'doc'
+            } else {
+              attSubtype = 'doc'
+            }
+          } else if (attRaw.subtype !== undefined && attRaw.subtype !== null && attRaw.subtype !== '') {
+            return makeErr(path, 'invalid_field', {
+              line,
+              field: 'evidences[].attachments[].subtype',
+              got: attRaw.subtype,
+              allowed: [],
+              hint: 'subtype is only allowed when attachment kind is "memorial".',
+            })
+          }
+          let attCwd = null
+          if (attRaw.cwd !== undefined && attRaw.cwd !== null && attRaw.cwd !== '') {
+            if (typeof attRaw.cwd !== 'string') {
+              return makeErr(path, 'invalid_field', {
+                line,
+                field: 'evidences[].attachments[].cwd',
+                got: typeof attRaw.cwd,
+                hint: 'Attachment cwd must be a string or null.',
+              })
+            }
+            if (attKind === 'canvas' || attKind === 'file' || attKind === 'image') {
+              attCwd = normalizeCwd(attRaw.cwd)
+            }
+          }
+          const attKey = `${attKind}:${attRef}`
+          if (seenAttachments.has(attKey)) continue
+          seenAttachments.add(attKey)
+          attachments.push({
+            kind: attKind,
+            ref: attRef,
+            ...(attTitle ? { title: attTitle } : {}),
+            ...(attSubtype ? { subtype: attSubtype } : {}),
+            ...(attCwd ? { cwd: attCwd } : {}),
+          })
+        }
+      }
       const verifiedAt = Number.isFinite(raw.verifiedAt) ? Math.trunc(raw.verifiedAt) : now
-      out.push({ id, kind, summary, uri, author, verifiedAt })
+      out.push({
+        id,
+        kind,
+        summary,
+        uri,
+        author,
+        verifiedAt,
+        ...(attachments.length > 0 ? { attachments } : {}),
+      })
     }
     return { ok: true, evidences: out }
   }

@@ -1,24 +1,56 @@
 const MAX_RUNTIME_ENTRIES = 300
 const DISMISSIBLE_ATTENTION_REASONS = new Set(['error', 'max_tokens', 'blocked'])
 
+function hasPendingInbox(agent) {
+  const inbox = agent?.inbox
+  if (!inbox) return false
+  if (inbox.hasPending === true) return true
+  return (inbox.nextTurn?.length ?? 0) > 0 || (inbox.nextStep?.length ?? 0) > 0
+}
+
+function hasActiveSubagents(ctx, agent) {
+  if (!agent || agent.session?.header?.origin === 'subagent') return false
+  const subagents = ctx.get?.('subagents')
+  if (typeof subagents?.capacityOf !== 'function') return false
+  try {
+    return (subagents.capacityOf(agent)?.running ?? 0) > 0
+  } catch {
+    return false
+  }
+}
+
 export function createRuntimeTracker(ctx, options = {}) {
   const entries = new Map()
   const attention = new Map()
   const erroredTurns = new Map()
+  const turnEpochs = new Map()
+  const waitingSubagents = new Map()
+  let disposed = false
+  const beforeTurnReady = typeof options.beforeTurnReady === 'function' ? options.beforeTurnReady : null
   const onTurnReady = typeof options.onTurnReady === 'function' ? options.onTurnReady : null
   const onChange = typeof options.onChange === 'function' ? options.onChange : null
 
+  const trimMap = map => {
+    while (map.size > MAX_RUNTIME_ENTRIES) {
+      const oldest = map.keys().next().value
+      if (oldest === undefined) break
+      map.delete(oldest)
+    }
+  }
+
   const trim = () => {
-    while (entries.size > MAX_RUNTIME_ENTRIES) {
-      const oldest = entries.keys().next().value
-      if (oldest === undefined) break
-      entries.delete(oldest)
-    }
-    while (erroredTurns.size > MAX_RUNTIME_ENTRIES) {
-      const oldest = erroredTurns.keys().next().value
-      if (oldest === undefined) break
-      erroredTurns.delete(oldest)
-    }
+    trimMap(entries)
+    trimMap(erroredTurns)
+    trimMap(turnEpochs)
+    trimMap(waitingSubagents)
+  }
+
+  const nextEpoch = sid => {
+    const next = (turnEpochs.get(sid) ?? 0) + 1
+    turnEpochs.delete(sid)
+    turnEpochs.set(sid, next)
+    trimMap(turnEpochs)
+    return next
   }
 
   const setEntry = (sid, next) => {
@@ -29,8 +61,70 @@ export function createRuntimeTracker(ctx, options = {}) {
     if (onChange) onChange(sid)
   }
 
+  const isRunning = (sid, live) => {
+    if (live?.status === 'running' || waitingSubagents.has(sid)) return true
+    const subagents = ctx.get?.('subagents')
+    if (typeof subagents?.waitForTreeWork !== 'function' && hasActiveSubagents(ctx, live)) return true
+    return false
+  }
+
+  const completeTurnReady = (sid, live = ctx.get?.('agents')?.get?.(sid)) => {
+    if (beforeTurnReady && beforeTurnReady(sid, live) === true) {
+      setEntry(sid, { state: 'running' })
+      return
+    }
+    setEntry(sid, { state: 'ready' })
+    if (onTurnReady) void onTurnReady(sid)
+  }
+
+  const deferForSubagents = (sid, agent, epoch) => {
+    const subagents = ctx.get?.('subagents')
+    if (typeof subagents?.waitForTreeWork !== 'function') {
+      setEntry(sid, { state: 'running' })
+      return
+    }
+    waitingSubagents.delete(sid)
+    waitingSubagents.set(sid, epoch)
+    trimMap(waitingSubagents)
+    setEntry(sid, { state: 'running' })
+    let waitPromise
+    try {
+      const waits = [Promise.resolve(subagents.waitForTreeWork(agent))]
+      if (typeof agent.whenIdle === 'function') waits.push(Promise.resolve(agent.whenIdle()))
+      waitPromise = Promise.all(waits)
+    } catch {
+      if (waitingSubagents.get(sid) === epoch) waitingSubagents.delete(sid)
+      return
+    }
+    void waitPromise.then(() => {
+      if (disposed) return
+      if (waitingSubagents.get(sid) === epoch) waitingSubagents.delete(sid)
+      if (turnEpochs.get(sid) !== epoch) return
+      if (attention.has(sid)) return
+      const live = ctx.get?.('agents')?.get?.(sid)
+      if (live !== agent) {
+        if (entries.get(sid)?.state === 'running') setEntry(sid, { state: 'idle' })
+        else if (onChange) onChange(sid)
+        return
+      }
+      if (live.status === 'running' || hasPendingInbox(live)) {
+        if (onChange) onChange(sid)
+        return
+      }
+      completeTurnReady(sid, live)
+    }, () => {
+      if (disposed) return
+      if (waitingSubagents.get(sid) === epoch) {
+        waitingSubagents.delete(sid)
+        if (onChange) onChange(sid)
+      }
+    })
+  }
+
   const addAttention = (sid, key, reason, detail) => {
     if (!sid) return
+    nextEpoch(sid)
+    waitingSubagents.delete(sid)
     let map = attention.get(sid)
     if (!map) {
       map = new Map()
@@ -51,7 +145,7 @@ export function createRuntimeTracker(ctx, options = {}) {
     }
     attention.delete(sid)
     const agents = ctx.get?.('agents')
-    const running = agents?.get?.(sid)?.status === 'running'
+    const running = isRunning(sid, agents?.get?.(sid))
     setEntry(sid, { state: running ? 'running' : 'idle' })
   }
 
@@ -81,20 +175,36 @@ export function createRuntimeTracker(ctx, options = {}) {
   ctx.on('agent/error', payload => {
     const sid = payload?.agent?.session?.id ?? payload?.agent?.id ?? ''
     if (!sid) return
+    nextEpoch(sid)
+    waitingSubagents.delete(sid)
     if (typeof payload?.turn === 'number') erroredTurns.set(sid, payload.turn)
     const message = payload?.error?.message ?? payload?.message ?? 'Agent error'
     setEntry(sid, { state: 'needs_attention', reason: 'error', detail: String(message).slice(0, 140) })
+  })
+
+  ctx.on('agent/disposed', ({ agent }) => {
+    const sid = agent?.session?.id ?? agent?.id ?? ''
+    if (!sid) return
+    nextEpoch(sid)
+    if (waitingSubagents.delete(sid)) {
+      if (entries.get(sid)?.state === 'running') setEntry(sid, { state: 'idle' })
+      else if (onChange) onChange(sid)
+    }
   })
 
   ctx.on('session/event', (session, event) => {
     const sid = session?.id ?? ''
     if (!sid || session?.header?.origin === 'subagent') return
     if (event?.type === 'turn/start') {
+      nextEpoch(sid)
+      waitingSubagents.delete(sid)
       if (!attention.has(sid)) setEntry(sid, { state: 'running' })
       return
     }
     if (event?.type !== 'turn/end') return
     if (attention.has(sid)) return
+    const epoch = nextEpoch(sid)
+    waitingSubagents.delete(sid)
     const reasonKind = event?.data?.reason?.kind
     if (reasonKind === 'error') {
       const prev = entries.get(sid)
@@ -119,8 +229,16 @@ export function createRuntimeTracker(ctx, options = {}) {
       erroredTurns.delete(sid)
       return
     }
-    setEntry(sid, { state: 'ready' })
-    if (onTurnReady) void onTurnReady(sid)
+    const live = ctx.get?.('agents')?.get?.(sid)
+    if (hasPendingInbox(live)) {
+      setEntry(sid, { state: 'running' })
+      return
+    }
+    if (hasActiveSubagents(ctx, live)) {
+      deferForSubagents(sid, live, epoch)
+      return
+    }
+    completeTurnReady(sid, live)
   })
 
   return {
@@ -145,7 +263,7 @@ export function createRuntimeTracker(ctx, options = {}) {
           continue
         }
         const live = agents?.get?.(sid)
-        if (live?.status === 'running') {
+        if (isRunning(sid, live)) {
           out[sid] = { state: 'running' }
           continue
         }
@@ -183,7 +301,7 @@ export function createRuntimeTracker(ctx, options = {}) {
           continue
         }
         const live = agents?.get?.(sid)
-        if (live?.status === 'running') {
+        if (isRunning(sid, live)) {
           out[sid] = { state: 'running', updatedAt }
           continue
         }
@@ -201,9 +319,12 @@ export function createRuntimeTracker(ctx, options = {}) {
       return out
     },
     dispose() {
+      disposed = true
       entries.clear()
       attention.clear()
       erroredTurns.clear()
+      turnEpochs.clear()
+      waitingSubagents.clear()
     },
   }
 }

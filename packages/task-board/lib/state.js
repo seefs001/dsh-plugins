@@ -7,6 +7,7 @@ export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
 export const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
 export const LINK_KINDS = ['memorial', 'canvas', 'file']
 export const MEMORIAL_SUBTYPES = ['doc', 'board']
+export const EVIDENCE_ATTACHMENT_KINDS = ['image', 'canvas', 'memorial', 'file', 'url']
 export const EVIDENCE_KIND_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 export const AS_BUILT_HEADING = '## As-built · Deviations from Plan'
 export const STAGE_COLORS = ['#6b7280', '#4f46e5', '#0891b2', '#16a34a', '#d97706', '#ea580c', '#dc2626', '#7c3aed', '#db2777']
@@ -32,6 +33,7 @@ export const MAX_LINK_REF_LEN = 512
 export const MAX_LINK_TITLE_LEN = 180
 export const MAX_REQUIRED_EVIDENCES = 8
 export const MAX_EVIDENCES_PER_TASK = 16
+export const MAX_ATTACHMENTS_PER_EVIDENCE = 6
 export const MAX_EVIDENCE_SUMMARY_LEN = 400
 export const MAX_EVIDENCE_URI_LEN = 512
 export const MAX_SESSION_LINKS = 400
@@ -364,6 +366,139 @@ export function normalizeRequiredEvidences(value, { strict = false } = {}) {
   return out
 }
 
+function hasControlChars(str) {
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i)
+    if (code < 32 || code === 127) return true
+  }
+  return false
+}
+
+export function normalizeEvidenceAttachment(raw, { strict = false } = {}) {
+  if (!isRecord(raw)) {
+    if (strict) throw new OpError('Evidence attachment must be an object', 'invalid_evidence_attachment')
+    return null
+  }
+  const kind = typeof raw.kind === 'string' ? raw.kind.trim().toLowerCase() : ''
+  if (!EVIDENCE_ATTACHMENT_KINDS.includes(kind)) {
+    if (strict) {
+      throw new OpError(
+        `Evidence attachment kind must be one of ${EVIDENCE_ATTACHMENT_KINDS.join(', ')}`,
+        'invalid_evidence_attachment_kind',
+      )
+    }
+    return null
+  }
+  if (typeof raw.ref !== 'string' || raw.ref.includes('\0')) {
+    if (strict) throw new OpError('Evidence attachment ref must be a valid non-empty string', 'invalid_evidence_attachment_ref')
+    return null
+  }
+  let ref = raw.ref.trim()
+  if (!ref || hasControlChars(ref)) {
+    if (strict) throw new OpError('Evidence attachment ref must be a valid non-empty string', 'invalid_evidence_attachment_ref')
+    return null
+  }
+  if (kind === 'url') {
+    if (!/^https?:\/\/\S/i.test(ref)) {
+      if (strict) throw new OpError('URL attachment ref must start with http:// or https://', 'invalid_evidence_attachment_ref')
+      return null
+    }
+  } else if (kind === 'canvas' || kind === 'file' || kind === 'image') {
+    if (/^(?:javascript|data|vbscript):/i.test(ref)) {
+      if (strict) throw new OpError('Unsupported URL scheme in attachment ref', 'invalid_evidence_attachment_ref')
+      return null
+    }
+    if (!ref.startsWith('/task-board/asset?id=') && !/^https?:\/\//i.test(ref)) {
+      ref = ref.replaceAll('\\', '/')
+      if (ref.startsWith('./')) ref = ref.slice(2)
+      if (!ref) {
+        if (strict) throw new OpError('Evidence attachment ref must be a non-empty string', 'invalid_evidence_attachment_ref')
+        return null
+      }
+    }
+  }
+  if (ref.length > MAX_LINK_REF_LEN) {
+    if (strict) {
+      throw new OpError(`Evidence attachment ref exceeds ${MAX_LINK_REF_LEN} characters`, 'invalid_evidence_attachment_ref')
+    }
+    ref = ref.slice(0, MAX_LINK_REF_LEN)
+  }
+  let title
+  if (raw.title !== undefined && raw.title !== null && raw.title !== '') {
+    if (typeof raw.title !== 'string') {
+      if (strict) throw new OpError('Evidence attachment title must be a string', 'invalid_evidence_attachment_title')
+    } else {
+      const cleanTitle = raw.title.trim().slice(0, MAX_LINK_TITLE_LEN)
+      if (cleanTitle) title = cleanTitle
+    }
+  }
+  let subtype
+  if (kind === 'memorial') {
+    if (raw.subtype !== undefined && raw.subtype !== null && raw.subtype !== '') {
+      if (typeof raw.subtype !== 'string' || !MEMORIAL_SUBTYPES.includes(raw.subtype.trim())) {
+        if (strict) {
+          throw new OpError(
+            `Memorial attachment subtype must be one of ${MEMORIAL_SUBTYPES.join(', ')}`,
+            'invalid_evidence_attachment_subtype',
+          )
+        }
+        subtype = 'doc'
+      } else {
+        subtype = raw.subtype.trim() === 'board' ? 'board' : 'doc'
+      }
+    } else {
+      subtype = 'doc'
+    }
+  } else if (raw.subtype !== undefined && raw.subtype !== null && raw.subtype !== '') {
+    if (strict) {
+      throw new OpError('Evidence attachment subtype is only allowed for memorial attachments', 'invalid_evidence_attachment_subtype')
+    }
+  }
+  let cwd = null
+  if (raw.cwd !== undefined && raw.cwd !== null && raw.cwd !== '') {
+    if (typeof raw.cwd !== 'string') {
+      if (strict) throw new OpError('Evidence attachment cwd must be a string or null', 'invalid_evidence_attachment_cwd')
+    } else if (kind === 'canvas' || kind === 'file' || kind === 'image') {
+      cwd = normalizeCwd(raw.cwd)
+    }
+  }
+  return {
+    kind,
+    ref,
+    ...(title ? { title } : {}),
+    ...(subtype ? { subtype } : {}),
+    ...(cwd ? { cwd } : {}),
+  }
+}
+
+export function normalizeEvidenceAttachments(rawList, { strict = false } = {}) {
+  if (rawList === undefined || rawList === null) return []
+  if (!Array.isArray(rawList)) {
+    if (strict) throw new OpError('Evidence attachments must be an array', 'invalid_evidence_attachments')
+    return []
+  }
+  const out = []
+  const seen = new Set()
+  for (const raw of rawList) {
+    const item = normalizeEvidenceAttachment(raw, { strict })
+    if (!item) continue
+    const key = `${item.kind}:${item.ref}`
+    if (seen.has(key)) continue
+    if (out.length >= MAX_ATTACHMENTS_PER_EVIDENCE) {
+      if (strict) {
+        throw new OpError(
+          `At most ${MAX_ATTACHMENTS_PER_EVIDENCE} attachments allowed per evidence`,
+          'max_evidence_attachments',
+        )
+      }
+      break
+    }
+    seen.add(key)
+    out.push(item)
+  }
+  return out
+}
+
 function normalizeEvidenceItem(raw, fallbackNow, { strict = false, defaultAuthor = 'user' } = {}) {
   if (!isRecord(raw)) {
     if (strict) throw new OpError('Evidence item must be an object', 'invalid_evidence')
@@ -388,10 +523,19 @@ function normalizeEvidenceItem(raw, fallbackNow, { strict = false, defaultAuthor
       uri = clean || null
     }
   }
+  const attachments = normalizeEvidenceAttachments(raw.attachments, { strict })
   const author = raw.author === 'agent' ? 'agent' : (raw.author === 'user' ? 'user' : defaultAuthor)
   const verifiedAt = Number.isFinite(raw.verifiedAt) ? Math.trunc(raw.verifiedAt) : fallbackNow
   const id = isId(raw.id) ? raw.id : makeId('evd')
-  return { id, kind, summary, uri, author, verifiedAt }
+  return {
+    id,
+    kind,
+    summary,
+    uri,
+    author,
+    verifiedAt,
+    ...(attachments.length > 0 ? { attachments } : {}),
+  }
 }
 
 function normalizeEvidencesList(rawList, fallbackNow) {
@@ -606,6 +750,12 @@ export function pruneState(state) {
       for (const id of extractTaskAssetIds(task.description)) referenced.add(id)
       for (const note of task.notes ?? []) {
         for (const id of extractTaskAssetIds(note.body)) referenced.add(id)
+      }
+      for (const ev of task.evidences ?? []) {
+        for (const id of extractTaskAssetIds(ev.uri)) referenced.add(id)
+        for (const att of ev.attachments ?? []) {
+          for (const id of extractTaskAssetIds(att.ref)) referenced.add(id)
+        }
       }
     }
     for (const routine of routines) {
@@ -2127,6 +2277,7 @@ export function applyOp(state, op, ctx = {}) {
         kind: op.evidenceKind ?? op.kind,
         summary: op.summary,
         uri: op.uri,
+        attachments: op.attachments,
         author: op.author ?? defaultAuthor,
         verifiedAt: op.verifiedAt ?? now,
       }, now, { strict: true, defaultAuthor })
@@ -2527,11 +2678,35 @@ function escapeXmlText(value) {
     .replaceAll('>', '&gt;')
 }
 
+function sortedSubtasksOf(state, taskId) {
+  return state.tasks
+    .filter(t => t.parentTaskId === taskId)
+    .toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
+}
+
+export function needsActiveSync(state, task) {
+  if (!state || !task) return false
+  const stage = state.stages.find(s => s.id === task.statusId)
+  if (!stage || !isClosedCategory(stage.category)) return true
+  const stageById = new Map(state.stages.map(s => [s.id, s]))
+  return state.tasks.some(sub => sub.parentTaskId === task.id && !isClosedCategory(stageById.get(sub.statusId)?.category))
+}
+
+function syncPolicyStages(state, task) {
+  const projectStages = stagesForProject(state, task.projectId)
+  const completedStage = projectStages.find(s => s.category === 'completed') ?? null
+  const reviewStage = reviewStageForProject(state, task.projectId)
+  return {
+    completedStageId: completedStage?.id ?? '',
+    reviewStageId: reviewStage?.id ?? '',
+  }
+}
+
 export function formatTaskSnapshot(state, task, { heading, tasksDir } = {}) {
   const stage = state.stages.find(s => s.id === task.statusId)
   const project = state.projects.find(p => p.id === task.projectId)
   const labelNames = task.labelIds.map(id => state.labels.find(l => l.id === id)?.name).filter(Boolean)
-  const subtasks = state.tasks.filter(t => t.parentTaskId === task.id)
+  const subtasks = sortedSubtasksOf(state, task.id)
   const stageById = new Map(state.stages.map(s => [s.id, s]))
   const ident = taskIdentifier(state, task)
   const taskPath = typeof tasksDir === 'string' && tasksDir ? join(tasksDir, `${ident}.md`) : null
@@ -2551,9 +2726,17 @@ export function formatTaskSnapshot(state, task, { heading, tasksDir } = {}) {
     lines.push(`Description: ${clampBytes(task.description, 3000)}`)
   }
   if (subtasks.length > 0) {
-    const items = subtasks.slice(0, 12).map(sub => {
-      const done = stageById.get(sub.statusId)?.category === 'completed'
-      return `  - [${done ? 'x' : ' '}] ${taskIdentifier(state, sub)} ${sub.title}`
+    const items = subtasks.slice(0, 16).map(sub => {
+      const subStage = stageById.get(sub.statusId)
+      const done = subStage?.category === 'completed'
+      const subIdent = taskIdentifier(state, sub)
+      const subPath = typeof tasksDir === 'string' && tasksDir ? join(tasksDir, `${subIdent}.md`) : null
+      const subMeta = [
+        `stage=${subStage?.name ?? sub.statusId}(${subStage?.category ?? 'unstarted'})`,
+        `rev=${sub.version}`,
+        subPath ? `path=${subPath}` : null,
+      ].filter(Boolean).join(' | ')
+      return `  - [${done ? 'x' : ' '}] ${subIdent} ${sub.title} (${subMeta})`
     })
     lines.push(`Subtasks (${subtasks.filter(s => stageById.get(s.statusId)?.category === 'completed').length}/${subtasks.length}):\n${items.join('\n')}`)
   }
@@ -2567,6 +2750,16 @@ export function formatTaskSnapshot(state, task, { heading, tasksDir } = {}) {
     })
     lines.push(`Linked resources (${links.length}):\n${items.join('\n')}`)
   }
+  const evidences = Array.isArray(task.evidences) ? task.evidences : []
+  if (evidences.length > 0) {
+    const items = evidences.slice(0, 8).map(ev => {
+      const attCount = Array.isArray(ev.attachments) ? ev.attachments.length : 0
+      const attSuffix = attCount > 0 ? ` (${attCount} ${attCount === 1 ? 'attachment' : 'attachments'})` : ''
+      const uriSuffix = ev.uri ? ` [${clampBytes(ev.uri, 120)}]` : ''
+      return `  - [${ev.kind}] ${clampBytes(ev.summary, 180)}${uriSuffix}${attSuffix}`
+    })
+    lines.push(`Evidences (${evidences.length}):\n${items.join('\n')}`)
+  }
   if (task.notes.length > 0) {
     const recent = task.notes.slice(-3).map(n => `  - (${n.author}) ${clampBytes(n.body, 300)}`)
     lines.push(`Recent notes:\n${recent.join('\n')}`)
@@ -2577,10 +2770,12 @@ export function formatTaskSnapshot(state, task, { heading, tasksDir } = {}) {
 export function formatTaskPointers(state, { activeTask, mentionedTasks, tasksDir } = {}) {
   const rows = []
   const seen = new Set()
-  const formatLine = (tag, task) => {
+  const stageById = new Map(state.stages.map(s => [s.id, s]))
+  const formatLine = (tag, task, extraAttrs = []) => {
     const ident = taskIdentifier(state, task)
     const filePath = typeof tasksDir === 'string' && tasksDir ? join(tasksDir, `${ident}.md`) : `${ident}.md`
     const attrs = [
+      ...extraAttrs,
       `uid="${escapeXmlAttr(task.id)}"`,
       `id="${escapeXmlAttr(ident)}"`,
       `stage="${escapeXmlAttr(task.statusId)}"`,
@@ -2592,7 +2787,30 @@ export function formatTaskPointers(state, { activeTask, mentionedTasks, tasksDir
   }
   if (activeTask) {
     seen.add(activeTask.id)
+    const activeIdent = taskIdentifier(state, activeTask)
     rows.push(formatLine('active-task', activeTask))
+    const subtasks = sortedSubtasksOf(state, activeTask.id).slice(0, 24)
+    for (const sub of subtasks) {
+      seen.add(sub.id)
+      const done = stageById.get(sub.statusId)?.category === 'completed'
+      rows.push(formatLine('subtask', sub, [
+        `parent="${escapeXmlAttr(activeIdent)}"`,
+        `done="${done ? 'true' : 'false'}"`,
+      ]))
+    }
+    if (needsActiveSync(state, activeTask)) {
+      const { completedStageId, reviewStageId } = syncPolicyStages(state, activeTask)
+      const policyAttrs = [
+        `task="${escapeXmlAttr(activeIdent)}"`,
+        reviewStageId ? `review-stage="${escapeXmlAttr(reviewStageId)}"` : null,
+        completedStageId ? `completed-stage="${escapeXmlAttr(completedStageId)}"` : null,
+      ].filter(Boolean).join(' ')
+      const subDirective = subtasks.length > 0
+        ? ` and mark each completed subtask done${completedStageId ? ` (set stage to ${completedStageId})` : ''}`
+        : ''
+      const policyText = `This session is bound to ${activeIdent}. Keep ${activeIdent} (stage, notes/evidences)${subDirective} in sync via task files or board_write as milestones complete and before ending your turn.`
+      rows.push(`  <sync-policy ${policyAttrs}>${escapeXmlText(policyText)}</sync-policy>`)
+    }
   }
   for (const task of (mentionedTasks ?? []).slice(0, MAX_CONTEXT_REFS)) {
     if (!task || seen.has(task.id)) continue
@@ -2601,6 +2819,21 @@ export function formatTaskPointers(state, { activeTask, mentionedTasks, tasksDir
   }
   if (rows.length === 0) return null
   return `<dsh-task-pointers rev="${escapeXmlAttr(state.rev)}">\n${rows.join('\n')}\n</dsh-task-pointers>`
+}
+
+export function formatMidTurnBindSyncNotice(state, task, { tasksDir = null, mode = 'bound' } = {}) {
+  if (!state || !task) return ''
+  const ident = taskIdentifier(state, task)
+  const stageById = new Map(state.stages.map(s => [s.id, s]))
+  const openSubs = sortedSubtasksOf(state, task.id).filter(sub => !isClosedCategory(stageById.get(sub.statusId)?.category))
+  const subHint = openSubs.length > 0
+    ? ` and mark any completed subtasks done (${openSubs.length} open subtask${openSubs.length === 1 ? '' : 's'} listed below)`
+    : ''
+  const lead = mode === 'subtasks'
+    ? `Subtasks for bound task [${ident}] were updated while your previous turn was running. Review your completed work, update [${ident}] (stage, notes/evidences if appropriate)${subHint}.`
+    : `Task [${ident}] was bound to this session while your previous turn was running. Review the work you just completed, update [${ident}] (stage, notes/evidences if appropriate)${subHint}.`
+  const pointers = formatTaskPointers(state, { activeTask: task, mentionedTasks: [], tasksDir })
+  return pointers ? `${lead}\n\n${pointers}` : lead
 }
 
 export function formatPreStepContext(state, { activeTask, mentionedTasks, tasksDir, compact = false } = {}) {
@@ -2618,9 +2851,15 @@ export function formatPreStepContext(state, { activeTask, mentionedTasks, tasksD
   }
   const sections = []
   let bytes = 0
-  const header = tasksDir
-    ? `Read-only DSH Task Board context for this session (edit task files under ${tasksDir} or use board_read / board_write):`
-    : 'Read-only DSH Task Board context for this session (use board_read / board_write to inspect or update):'
+  const activeSync = Boolean(activeTask && needsActiveSync(state, activeTask))
+  const activeIdent = activeTask ? taskIdentifier(state, activeTask) : ''
+  const header = activeSync
+    ? (tasksDir
+        ? `DSH Task Board context for this session (bound to ${activeIdent}; update task stage, notes/evidences, and mark completed subtasks done via task files under ${tasksDir} or board_write):`
+        : `DSH Task Board context for this session (bound to ${activeIdent}; update task stage, notes/evidences, and mark completed subtasks done via board_read / board_write):`)
+    : (tasksDir
+        ? `Read-only DSH Task Board context for this session (edit task files under ${tasksDir} or use board_read / board_write):`
+        : 'Read-only DSH Task Board context for this session (use board_read / board_write to inspect or update):')
   bytes += Buffer.byteLength(header, 'utf8')
   if (activeTask) {
     const block = formatTaskSnapshot(state, activeTask, { heading: 'Bound task', tasksDir })

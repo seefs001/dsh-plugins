@@ -789,7 +789,7 @@ function buildPrompt({
       : ['- Do NOT generate subtasks or output a `subtasks` field. Keep all actionable steps and acceptance criteria as a Markdown checklist inside `description`.']),
     '- Write a crisp imperative `title` and a structured Markdown Spec in `description` (goal/background, key decisions, scope, acceptance checklist). Never dump raw chat logs.',
     '- Pick a valid `projectId` from board metadata (prefer the `isCurrentWorkspace: true` project unless the conversation clearly targets another listed project).',
-    '- Pick a valid `statusId` from that project\'s stages: planning/not started -> `unstarted`, active work -> `started`, ready for review -> `Review` stage. NEVER choose a `completed` or `cancelled` stage for newly created tasks.',
+    '- Pick a valid `statusId` from that project\'s stages: planning/not started -> `unstarted`, active or already-in-flight implementation -> `started` (prefer `started` when the session is actively working), ready for review -> `Review` stage. NEVER choose a `completed` or `cancelled` stage for newly created tasks.',
     '- Pick a realistic `priority` (`urgent|high|medium|low|none`; do not overuse `urgent`).',
     '- Prefer existing `labelIds` from that project/global labels. Only include up to 2 `suggestedNewLabels` when genuinely needed.',
     '- Set `parentTaskId` ONLY if the task is clearly a child of an existing task listed in `activeSessionTask` or `mentionedTasks` within the SAME project; otherwise `null`.',

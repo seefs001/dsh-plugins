@@ -47,10 +47,16 @@ window.__ModuleLoader__.load({
     const NS = 'task-board-page'
     const PREFS_KEY = 'dsh-task-board.prefs.v3'
     const PREV_PREFS_KEY = 'dsh-task-board.prefs.v2'
-    const MIGRATED_PREF_KEYS = ['projectFilter', 'layout', 'groupBy', 'subGroupBy', 'sortBy', 'showSubtasks', 'collapsedCols']
+    const MIGRATED_PREF_KEYS = ['projectFilter', 'layout', 'groupBy', 'subGroupBy', 'sortBy', 'collapsedCols']
 
     const VALID_LAYOUTS = ['board', 'list', 'focus', 'routines']
     const VALID_ROUTINE_SORTS = ['smart', 'overdue', 'recent', 'title']
+    const VIEW_LIMITS = {
+      board: { open: 24, closed: 8, step: 20 },
+      swim: { open: 6, closed: 4, step: 12 },
+      list: { open: 12, closed: 8, step: 20 },
+      focus: { closed: 15, step: 20 },
+    }
     const CADENCE_PRESETS = [null, 1, 3, 7, 14, 30]
     const DAY_MS = 86_400_000
     const STARTER_ROUTINES = {
@@ -169,7 +175,17 @@ window.__ModuleLoader__.load({
       filterLabels: 'Labels',
       filterAll: 'All',
       showClosed: 'Show closed',
-      showSubtasks: 'Show subtasks',
+      compactMode: 'Compact density',
+      comfortableMode: 'Comfortable density',
+      showMoreTasks: 'Show {n} more',
+      showAllTasks: 'All ({n})',
+      showLessTasks: 'Show less',
+      focusClosedGroup: 'Completed ({n})',
+      focusActiveClear: 'No active tasks in this view',
+      expandSubtasks: 'Expand subtasks',
+      expandSubtasksTip: 'Expand subtasks',
+      collapseSubtasksTip: 'Collapse subtasks',
+      deleteSubtask: 'Delete subtask',
       clearFilters: 'Clear filters',
       addStage: 'Add stage',
       addTaskInCol: 'Add task',
@@ -416,17 +432,22 @@ window.__ModuleLoader__.load({
       sectionLinks: 'Linked Docs & Canvases',
       linkResourceBtn: 'Link doc / canvas',
       linkResourceModalTitle: 'Link Docs & Canvases',
+      pickResourceModalTitle: 'Insert canvas or resource',
+      pickResourceManualBtn: 'Insert path',
       linkTabMemorial: 'Memorials & Boards',
       linkTabCanvas: 'Canvases',
       linkTabFile: 'Workspace Files',
+      linkTabImage: 'Images',
       linkSearchPlaceholder: 'Filter by title or path…',
       linkLoading: 'Loading resources…',
       linkMemorialUnavailable: 'Memorial plugin is not installed or unavailable.',
       linkNoMemorials: 'No memorials or spatial boards yet.',
       linkNoCanvases: 'No canvases found in this workspace.',
       linkNoFiles: 'No matching workspace documents found.',
+      linkNoImages: 'No matching images found in this workspace.',
       linkManualCanvasPh: 'Canvas path (e.g. .dsh/canvases/demo.canvas.tsx)…',
       linkManualFilePh: 'Relative or absolute file path…',
+      linkManualImagePh: 'Image path (e.g. docs/screenshot.png)…',
       linkAddManual: 'Link path',
       linkAdded: 'Resource linked',
       linkRemoved: 'Resource unlinked',
@@ -435,6 +456,8 @@ window.__ModuleLoader__.load({
       linkTypeBoard: 'Board',
       linkTypeCanvas: 'Canvas',
       linkTypeFile: 'File',
+      linkTypeImage: 'Image',
+      linkTypeUrl: 'Link',
       linkCountTip: '{n} linked resources',
       linkCountOneTip: '1 linked resource',
       linkCopyPath: 'Copy path / ID',
@@ -450,6 +473,14 @@ window.__ModuleLoader__.load({
       previewRendered: 'Rendered',
       previewRaw: 'Source',
       previewCopyPath: 'Copy path',
+      previewZoomImage: 'Zoom image',
+      canvasPreviewTitle: 'Canvas Preview',
+      canvasTabPreview: 'Preview',
+      canvasTabSource: 'Source',
+      canvasOpenSidebar: 'Open in canvas sidebar',
+      canvasLoadFailed: 'Failed to load canvas',
+      canvasCompileErrors: '{n} compile error(s) in canvas',
+      canvasRuntimeError: 'Canvas runtime error',
       linkDone: 'Done',
       linkRefresh: 'Refresh',
       specHeading: 'Spec',
@@ -544,10 +575,18 @@ window.__ModuleLoader__.load({
       specEmptyLinksRow: 'Link a memorial, canvas, or workspace doc',
       specLinkAction: 'Link',
       sectionSpecImages: 'Spec images',
+      sectionVisualAssets: 'Visual assets',
       sectionTimeline: 'Activity & deliverables',
       specAddNoteTrigger: 'Log progress or deliverable note',
       specAddNoteBtn: 'Log progress',
       specNoteShortcutHint: '⌘↵ to post',
+      noteAttachImage: 'Image',
+      noteAttachResource: 'Canvas / Doc',
+      drawerFullViewBtn: 'Full view',
+      wsNavSpec: 'Spec',
+      wsNavSubtasks: 'Subtasks',
+      wsNavAcceptance: 'Verification & Deliverables',
+      wsNavActivity: 'Activity & Notes',
       specEditShortcut: 'Edit (E)',
       specFullscreenShortcut: 'Workspace (F)',
       specDrawerEmptyPrompt: 'Write a Spec, acceptance checklist, or paste screenshots…',
@@ -576,7 +615,15 @@ window.__ModuleLoader__.load({
       evidenceSummaryPh: 'Concise verification summary (command, result, scope)…',
       evidenceUriPh: 'Optional link, log path, or URL…',
       evidenceAdded: 'Verification evidence added',
+      evidenceUpdated: 'Verification evidence updated',
       evidenceDeleted: 'Verification evidence removed',
+      evidenceEdit: 'Edit evidence',
+      evidenceSaveBtn: 'Save evidence',
+      evidenceAttachImage: 'Image',
+      evidenceAttachResource: 'Canvas / Doc',
+      evidenceToggleUri: 'Add link / path',
+      evidenceAttachmentsMax: 'At most 6 attachments per evidence.',
+      evidenceRemoveAttachment: 'Remove attachment',
       evidenceCopyUri: 'Copy URI / path',
       evidenceOpenUri: 'Open link',
       evidenceRemove: 'Remove evidence',
@@ -586,12 +633,13 @@ window.__ModuleLoader__.load({
       forceCompleteTitle: 'Missing required evidences',
       forceCompleteDesc: '{id} is missing required verification evidences before moving to “{stage}”. Complete anyway?',
       forceCompleteConfirm: 'Complete anyway',
-      asBuiltWriteBtn: 'Write As-built',
-      asBuiltRefreshBtn: 'Refresh As-built',
-      asBuiltRunning: 'Generating As-built…',
-      asBuiltSavedLlm: 'As-built written to Spec (LLM distilled)',
-      asBuiltSavedFallback: 'As-built written to Spec (structured summary)',
-      asBuiltFailed: 'Failed to generate As-built',
+      asBuiltWriteBtn: 'Summarize changes',
+      asBuiltRefreshBtn: 'Refresh summary',
+      asBuiltRunning: 'Summarizing…',
+      asBuiltSavedLlm: 'Summary written to end of Spec',
+      asBuiltSavedFallback: 'Structured summary written to end of Spec',
+      asBuiltFailed: 'Failed to summarize changes',
+      asBuiltTip: 'Summarize workspace diffs, evidences, and session conclusions at the end of the Spec',
       projEvidencesBadge: '{n} req. ev.',
       saving: 'Saving…',
       modalTitle: 'Send to Task Board',
@@ -630,6 +678,7 @@ window.__ModuleLoader__.load({
       err_project_has_tasks: 'Select a target project to migrate existing tasks first.',
       err_worktree_error: 'Could not create Git worktree.',
       err_max_links: 'Linked resource limit reached.',
+      err_max_evidence_attachments: 'At most 6 attachments allowed per evidence.',
       err_invalid_link_kind: 'Unsupported resource type.',
       err_invalid_link_ref: 'Resource path or ID is required.',
       err_forbidden_path: 'File path is outside the allowed workspace.',
@@ -860,7 +909,17 @@ window.__ModuleLoader__.load({
       filterLabels: '标签',
       filterAll: '全部',
       showClosed: '显示已关闭',
-      showSubtasks: '显示子任务',
+      compactMode: '紧凑视图',
+      comfortableMode: '标准视图',
+      showMoreTasks: '展开更多 {n} 条',
+      showAllTasks: '全部 ({n})',
+      showLessTasks: '收起',
+      focusClosedGroup: '已关闭 ({n})',
+      focusActiveClear: '当前没有活跃任务',
+      expandSubtasks: '展开子任务',
+      expandSubtasksTip: '展开子任务',
+      collapseSubtasksTip: '收起子任务',
+      deleteSubtask: '删除子任务',
       clearFilters: '清除筛选',
       addStage: '添加阶段',
       addTaskInCol: '新建任务',
@@ -1107,17 +1166,22 @@ window.__ModuleLoader__.load({
       sectionLinks: '关联文档与画布',
       linkResourceBtn: '关联文档/画布',
       linkResourceModalTitle: '关联文档与画布',
+      pickResourceModalTitle: '插入画布或资源',
+      pickResourceManualBtn: '插入路径',
       linkTabMemorial: '奏折与画板',
       linkTabCanvas: '交互画布',
       linkTabFile: '工作区文件',
+      linkTabImage: '工作区图片',
       linkSearchPlaceholder: '按标题或路径筛选…',
       linkLoading: '正在加载资源…',
       linkMemorialUnavailable: '未安装或未启用奏折插件（dsh-memorial）。',
       linkNoMemorials: '暂无奏折或空间画板。',
       linkNoCanvases: '当前工作区下未发现交互画布。',
       linkNoFiles: '当前工作区下未找到匹配文档。',
+      linkNoImages: '当前工作区下未找到匹配图片。',
       linkManualCanvasPh: '输入画布路径（如 .dsh/canvases/demo.canvas.tsx）…',
       linkManualFilePh: '输入工作区相对路径或绝对路径…',
+      linkManualImagePh: '输入图片路径（如 docs/screenshot.png）…',
       linkAddManual: '关联路径',
       linkAdded: '已关联资源',
       linkRemoved: '已取消关联',
@@ -1126,6 +1190,8 @@ window.__ModuleLoader__.load({
       linkTypeBoard: '画板',
       linkTypeCanvas: '画布',
       linkTypeFile: '文件',
+      linkTypeImage: '图片',
+      linkTypeUrl: '链接',
       linkCountTip: '已关联 {n} 项文档/画布',
       linkCountOneTip: '已关联 1 项文档/画布',
       linkCopyPath: '复制路径 / ID',
@@ -1141,6 +1207,14 @@ window.__ModuleLoader__.load({
       previewRendered: '渲染',
       previewRaw: '源码',
       previewCopyPath: '复制路径',
+      previewZoomImage: '放大查看',
+      canvasPreviewTitle: '画布预览',
+      canvasTabPreview: '预览',
+      canvasTabSource: '源码',
+      canvasOpenSidebar: '在侧边栏画布打开',
+      canvasLoadFailed: '画布加载失败',
+      canvasCompileErrors: '画布存在 {n} 处编译错误',
+      canvasRuntimeError: '画布运行错误',
       linkDone: '完成',
       linkRefresh: '刷新',
       specHeading: 'Spec 描述',
@@ -1235,10 +1309,18 @@ window.__ModuleLoader__.load({
       specEmptyLinksRow: '关联奏折、画布或代码文档',
       specLinkAction: '关联',
       sectionSpecImages: 'Spec 图片',
+      sectionVisualAssets: '视觉成果',
       sectionTimeline: '交付动态与备注',
       specAddNoteTrigger: '记录交付进展或备注',
       specAddNoteBtn: '记录进展',
       specNoteShortcutHint: '⌘↵ 提交',
+      noteAttachImage: '插入图片',
+      noteAttachResource: '画布 / 文档',
+      drawerFullViewBtn: '大屏',
+      wsNavSpec: '需求说明',
+      wsNavSubtasks: '子任务',
+      wsNavAcceptance: '验收与成果',
+      wsNavActivity: '动态与备注',
       specEditShortcut: '编辑 (E)',
       specFullscreenShortcut: '全屏 (F)',
       specDrawerEmptyPrompt: '撰写 Spec、验收清单或粘贴截图…',
@@ -1267,7 +1349,15 @@ window.__ModuleLoader__.load({
       evidenceSummaryPh: '简明验证结论（命令、结果、范围）…',
       evidenceUriPh: '可选链接、日志路径或 URL…',
       evidenceAdded: '已添加验证证据',
+      evidenceUpdated: '已更新验证证据',
       evidenceDeleted: '已移除验证证据',
+      evidenceEdit: '编辑证据',
+      evidenceSaveBtn: '保存证据',
+      evidenceAttachImage: '图片',
+      evidenceAttachResource: '画布 / 文档',
+      evidenceToggleUri: '添加链接 / 路径',
+      evidenceAttachmentsMax: '每条证据最多附加 6 项交付物。',
+      evidenceRemoveAttachment: '移除附件',
       evidenceCopyUri: '复制链接 / 路径',
       evidenceOpenUri: '打开链接',
       evidenceRemove: '移除证据',
@@ -1277,12 +1367,13 @@ window.__ModuleLoader__.load({
       forceCompleteTitle: '缺少必填验证证据',
       forceCompleteDesc: '{id} 移入「{stage}」前尚缺以下必填验证证据，仍要标记完成吗？',
       forceCompleteConfirm: '仍标记完成',
-      asBuiltWriteBtn: '生成 As-built 回写',
-      asBuiltRefreshBtn: '更新 As-built',
-      asBuiltRunning: '正在生成 As-built…',
-      asBuiltSavedLlm: '已通过模型蒸馏并回写 As-built',
-      asBuiltSavedFallback: '已生成结构化 As-built 并回写',
-      asBuiltFailed: '生成 As-built 失败',
+      asBuiltWriteBtn: '总结实际改动',
+      asBuiltRefreshBtn: '更新改动总结',
+      asBuiltRunning: '正在总结改动…',
+      asBuiltSavedLlm: '已总结实际改动并写入详情末尾',
+      asBuiltSavedFallback: '已汇总变更并写入详情末尾（结构化摘要）',
+      asBuiltFailed: '生成改动总结失败',
+      asBuiltTip: '汇总代码变更、验证证据与会话结论，写入任务详情末尾',
       projEvidencesBadge: '{n} 项证据',
       saving: '保存中…',
       modalTitle: '发送到任务看板',
@@ -1321,6 +1412,7 @@ window.__ModuleLoader__.load({
       err_project_has_tasks: '请先选择迁移目标项目再删除。',
       err_worktree_error: '创建 Git Worktree 失败。',
       err_max_links: '关联文档/画布数量已达上限。',
+      err_max_evidence_attachments: '每条验证证据最多附加 6 项交付物。',
       err_invalid_link_kind: '不支持的资源类型。',
       err_invalid_link_ref: '请输入有效的资源路径或 ID。',
       err_forbidden_path: '文件路径超出工作区允许范围。',
@@ -1736,6 +1828,12 @@ window.__ModuleLoader__.load({
     h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 1.6 }),
     h('line', { x1: 7, y1: 2.5, x2: 7, y2: 13.5 }))
 
+    const IconCompact = ({ size = 14 }) => h('svg', {
+      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+      strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    },
+    h('path', { d: 'M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M2.5 12.5h11' }))
+
     const IconCheck = ({ size = 13 }) => h('svg', {
       width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
       strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
@@ -1758,7 +1856,69 @@ window.__ModuleLoader__.load({
       width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
     }, h('rect', { x: 2, y: 2.8, width: 12, height: 10.4, rx: 1.8 }), h('circle', { cx: 5.6, cy: 6.2, r: 1.1 }), h('path', { d: 'M2.5 11.4l3.1-3 2.4 2.2 2.2-2.2 3.3 3' }))
 
+    const MAX_ATTACHMENTS_PER_EVIDENCE = 6
+    const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg)$/i
+    const CANVAS_REF_RE = /\.canvas\.(?:tsx|html|svg)$/i
     const TASK_ASSET_URL_RE = /\/task-board\/asset\?id=([A-Za-z0-9%._:-]+)/g
+    const TASK_RAW_IMAGE_URL_RE = /\/task-board\/file-raw\?[^\s)"'<>]+/g
+
+    function resolveResourceAbsPath(ref, cwd) {
+      if (!ref) return ''
+      if (ref.startsWith('/') || ref.startsWith('~') || /^[A-Za-z]:[\\/]/.test(ref)) return ref
+      const base = typeof cwd === 'string' ? cwd.trim().replace(/\/+$/, '') : ''
+      if (!base) return ref
+      return `${base}/${ref.replace(/^\.?\//, '')}`
+    }
+
+    function encodeResourceUri({ kind, ref, title, subtype, cwd }) {
+      const k = String(kind || 'file').trim().toLowerCase()
+      const p = new URLSearchParams()
+      if (ref) p.set('ref', String(ref))
+      if (title) p.set('title', String(title))
+      if (k === 'memorial' && subtype) p.set('subtype', String(subtype))
+      if (cwd) p.set('cwd', String(cwd))
+      const qs = p.toString().replace(/\(/g, '%28').replace(/\)/g, '%29')
+      return `dsh-resource://${encodeURIComponent(k)}?${qs}`
+    }
+
+    function parseResourceUri(href) {
+      const raw = String(href ?? '').trim()
+      if (!raw.startsWith('dsh-resource://')) return null
+      const rest = raw.slice('dsh-resource://'.length)
+      const qIdx = rest.indexOf('?')
+      const kindRaw = (qIdx >= 0 ? rest.slice(0, qIdx) : rest).replace(/\/+$/, '')
+      let kind = kindRaw
+      try { kind = decodeURIComponent(kindRaw) } catch {}
+      kind = kind.trim().toLowerCase()
+      if (!['canvas', 'memorial', 'file', 'image', 'url'].includes(kind)) return null
+      const params = new URLSearchParams(qIdx >= 0 ? rest.slice(qIdx + 1) : '')
+      const ref = (params.get('ref') || '').trim()
+      if (!ref) return null
+      const title = (params.get('title') || '').trim()
+      const subtype = (params.get('subtype') || '').trim()
+      const cwd = (params.get('cwd') || '').trim()
+      return {
+        kind,
+        ref,
+        ...(title ? { title } : {}),
+        ...(kind === 'memorial' && subtype ? { subtype } : {}),
+        ...(cwd ? { cwd } : {}),
+      }
+    }
+
+    function resolveImageSrc(ref, cwd) {
+      const raw = String(ref ?? '').trim()
+      if (!raw) return ''
+      if (raw.startsWith('/task-board/asset?id=') || raw.startsWith('/task-board/file-raw?') || /^https?:\/\//i.test(raw)) {
+        return raw
+      }
+      const abs = resolveResourceAbsPath(raw, cwd)
+      if (!abs) return ''
+      const p = new URLSearchParams({ path: abs })
+      if (cwd && !abs.startsWith('/') && !abs.startsWith('~')) p.set('cwd', cwd)
+      return `/task-board/file-raw?${p.toString()}`
+    }
+
     function extractTaskAssetUrls(text) {
       if (typeof text !== 'string' || !text.includes('/task-board/asset?id=')) return []
       const seen = new Set()
@@ -1769,6 +1929,57 @@ window.__ModuleLoader__.load({
         if (seen.has(url)) continue
         seen.add(url)
         out.push(url)
+      }
+      return out
+    }
+
+    function extractInlineImageUrls(text) {
+      if (typeof text !== 'string' || !text) return []
+      const seen = new Set()
+      const out = []
+      const push = url => {
+        if (!url || seen.has(url)) return
+        seen.add(url)
+        out.push(url)
+      }
+      if (text.includes('/task-board/asset?id=')) {
+        TASK_ASSET_URL_RE.lastIndex = 0
+        for (const m of text.matchAll(TASK_ASSET_URL_RE)) push(m[0])
+      }
+      if (text.includes('/task-board/file-raw?')) {
+        TASK_RAW_IMAGE_URL_RE.lastIndex = 0
+        for (const m of text.matchAll(TASK_RAW_IMAGE_URL_RE)) push(m[0])
+      }
+      return out
+    }
+
+    function extractAllTaskImageUrls(task, activeSpecMd, projectCwd) {
+      const seen = new Set()
+      const out = []
+      const push = (src, alt = '') => {
+        if (!src || seen.has(src)) return
+        seen.add(src)
+        out.push({ src, alt })
+      }
+      for (const url of extractInlineImageUrls(activeSpecMd ?? task?.description ?? '')) {
+        push(url, '')
+      }
+      for (const ev of Array.isArray(task?.evidences) ? task.evidences : []) {
+        for (const att of Array.isArray(ev.attachments) ? ev.attachments : []) {
+          if (att.kind === 'image' || (att.kind === 'file' && IMAGE_EXT_RE.test(att.ref || ''))) {
+            push(resolveImageSrc(att.ref, att.cwd || projectCwd || ''), att.title || ev.kind || '')
+          }
+        }
+        if (typeof ev.uri === 'string' && ev.uri) {
+          if (ev.uri.startsWith('/task-board/asset?id=') || ev.uri.startsWith('/task-board/file-raw?') || IMAGE_EXT_RE.test(ev.uri)) {
+            push(resolveImageSrc(ev.uri, projectCwd || ''), ev.kind || '')
+          }
+        }
+      }
+      for (const note of Array.isArray(task?.notes) ? task.notes : []) {
+        for (const url of extractInlineImageUrls(note.body || '')) {
+          push(url, '')
+        }
       }
       return out
     }
@@ -1821,7 +2032,7 @@ window.__ModuleLoader__.load({
       resolve(value) {
         const raw = String(value ?? '').trim()
         if (!raw) return undefined
-        if (raw.startsWith('/task-board/asset?id=')) {
+        if (raw.startsWith('/task-board/asset?id=') || raw.startsWith('/task-board/file-raw?')) {
           try {
             if (typeof window !== 'undefined' && window.location?.origin) {
               return new URL(raw, window.location.origin).href
@@ -1959,6 +2170,16 @@ window.__ModuleLoader__.load({
           h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2 }),
           h('path', { d: 'M5 10.5 7.4 7.5 9.6 9.5 11.4 6.2' }),
           h('circle', { cx: 5.2, cy: 5.5, r: 0.9, fill: 'currentColor', stroke: 'none' }))
+      }
+      if (kind === 'image') {
+        return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
+          h('rect', { x: 2, y: 2.8, width: 12, height: 10.4, rx: 1.8 }),
+          h('circle', { cx: 5.6, cy: 6.2, r: 1.1 }),
+          h('path', { d: 'M2.5 11.4l3.1-3 2.4 2.2 2.2-2.2 3.3 3' }))
+      }
+      if (kind === 'url') {
+        return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
+          h('path', { d: 'M6.8 9.2l2.4-2.4M5.3 7.3L3.9 8.7a2.4 2.4 0 1 0 3.4 3.4l1.4-1.4M10.7 8.7l1.4-1.4a2.4 2.4 0 1 0-3.4-3.4L7.3 5.3' }))
       }
       return h('svg', { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, style: { flex: 'none' } },
         h('path', { d: 'M4 2.2h5.2L12.5 5.5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z' }),
@@ -2224,7 +2445,7 @@ window.__ModuleLoader__.load({
 
       async function fetchWorkspaceResources({ projectId, cwd, q }) {
         const fn = getFetch()
-        if (typeof fn !== 'function') return { cwd: cwd || '', canvases: [], files: [] }
+        if (typeof fn !== 'function') return { cwd: cwd || '', canvases: [], files: [], images: [] }
         const p = new URLSearchParams()
         if (projectId) p.set('projectId', projectId)
         if (cwd) p.set('cwd', cwd)
@@ -2239,6 +2460,7 @@ window.__ModuleLoader__.load({
           cwd: json.cwd || cwd || '',
           canvases: Array.isArray(json.canvases) ? json.canvases : [],
           files: Array.isArray(json.files) ? json.files : [],
+          images: Array.isArray(json.images) ? json.images : [],
         }
       }
 
@@ -2360,6 +2582,8 @@ window.__ModuleLoader__.load({
         onTelemetryChange,
         onCopyMarkdown,
         onPreviewImage,
+        onPickResource,
+        onOpenResource,
         showToast,
         autoFocus = false,
         editorApiRef,
@@ -2395,6 +2619,8 @@ window.__ModuleLoader__.load({
           canUploadImage,
           onUploadImage: uploadTaskImage,
           onPreviewImage,
+          onPickResource,
+          onOpenResource,
           onChange,
           onSave,
           onCancel,
@@ -2407,10 +2633,18 @@ window.__ModuleLoader__.load({
         })
       }
 
-      function SpecMarkdownView({ text, variant = 'body', className = 'tbp-spec-md', onPreviewImage }) {
+      function SpecMarkdownView({ text, variant = 'body', className = 'tbp-spec-md', onPreviewImage, onOpenResource }) {
         return h('div', {
           className,
           onClick: e => {
+            const anchor = e.target?.closest?.('a[href]')
+            const href = anchor?.getAttribute?.('href') || ''
+            if (href.startsWith('dsh-resource://')) {
+              e.preventDefault()
+              e.stopPropagation()
+              onOpenResource?.(href)
+              return
+            }
             const img = e.target?.closest?.('img')
             if (!img || !img.src) return
             if (img.closest?.('a, button')) return
@@ -2421,14 +2655,6 @@ window.__ModuleLoader__.load({
         MarkdownText
           ? h(MarkdownText, { text, variant, labels: markdownLabels(t), pathImages: specPathImages })
           : h('p', { className: 'tbp-note-body' }, text))
-      }
-
-      function resolveResourceAbsPath(ref, cwd) {
-        if (!ref) return ''
-        if (ref.startsWith('/') || ref.startsWith('~') || /^[A-Za-z]:[\\/]/.test(ref)) return ref
-        const base = typeof cwd === 'string' ? cwd.trim().replace(/\/+$/, '') : ''
-        if (!base) return ref
-        return `${base}/${ref.replace(/^\.?\//, '')}`
       }
 
       function isMemorialPluginInstalled() {
@@ -2580,6 +2806,12 @@ window.__ModuleLoader__.load({
         parentTask,
         labels,
         subCounts,
+        subtasks = [],
+        subtasksExpanded = false,
+        selectedTaskId = null,
+        stageById,
+        projectById,
+        subtasksByParent,
         rt,
         projectStages,
         showProjectBadge,
@@ -2591,6 +2823,9 @@ window.__ModuleLoader__.load({
         dropMode,
         onSelect,
         onSelectParent,
+        onToggleSubtasksExpand,
+        onToggleSubtask,
+        onDeleteSubtask,
         onChangeStage,
         onChangePriority,
         onMoveOrder,
@@ -2602,11 +2837,16 @@ window.__ModuleLoader__.load({
         onDrop,
         onDragEnd,
       }) {
+        const [confirmDelSubId, setConfirmDelSubId] = React.useState(null)
+        React.useEffect(() => {
+          if (!subtasksExpanded) setConfirmDelSubId(null)
+        }, [subtasksExpanded])
         const closed = stage ? isClosedCategory(stage.category) : false
         const dTone = dueTone(task.dueAt, closed)
         const hasSessions = task.sessionIds.length > 0
         const linksCount = Array.isArray(task.links) ? task.links.length : 0
-        const hasMeta = subCounts.total > 0 || showProjectBadge || Boolean(task.dueAt) || hasSessions || linksCount > 0
+        const hasSubs = subtasks.length > 0
+        const hasMeta = hasSubs || showProjectBadge || Boolean(task.dueAt) || hasSessions || linksCount > 0
         const stageItems = projectStages.map(st => ({
           key: st.id,
           label: st.name,
@@ -2694,6 +2934,7 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button',
           className: 'tbp-card-title-btn',
+          title: task.title,
           onClick: e => { e.stopPropagation(); onSelect(task.id) },
         }, task.title),
         labels.length > 0 ? h('div', { className: 'tbp-card-labels' },
@@ -2703,10 +2944,20 @@ window.__ModuleLoader__.load({
             style: { '--lbl-c': lbl.color },
           }, h('span', { className: 'tbp-label-dot' }), lbl.name))) : null,
         hasMeta ? h('div', { className: 'tbp-card-meta' },
-          subCounts.total > 0 ? h('span', {
-            className: 'tbp-meta-item',
-            'data-tone': subCounts.done === subCounts.total ? 'ok' : undefined,
-          }, h(IconChecklistOutlineRegular, { size: 12 }), `${subCounts.done}/${subCounts.total}`) : null,
+          hasSubs ? wrapTip(t(subtasksExpanded ? 'collapseSubtasksTip' : 'expandSubtasksTip'), h('button', {
+            type: 'button',
+            className: 'tbp-sub-toggle',
+            'data-tone': subCounts.total > 0 && subCounts.done === subCounts.total ? 'ok' : undefined,
+            'aria-expanded': subtasksExpanded,
+            'aria-label': `${t(subtasksExpanded ? 'collapseSubtasksTip' : 'expandSubtasksTip')} (${subCounts.total > 0 ? `${subCounts.done}/${subCounts.total}` : subtasks.length})`,
+            onClick: e => {
+              e.stopPropagation()
+              onToggleSubtasksExpand?.(task.id)
+            },
+          },
+          h(subtasksExpanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 11 }),
+          h(IconChecklistOutlineRegular, { size: 11 }),
+          subCounts.total > 0 ? `${subCounts.done}/${subCounts.total}` : String(subtasks.length)), 'top') : null,
           showProjectBadge && project ? h('span', { className: 'tbp-meta-item' },
             h('span', { className: 'tbp-dot', style: { background: project.color } }),
             project.key) : null,
@@ -2726,6 +2977,60 @@ window.__ModuleLoader__.load({
             },
           }, h(IconNewChatOutlineRegular, { size: 11 }),
           task.sessionIds.length === 1 ? t('chatCountOne') : tf('chatCountMany', { n: task.sessionIds.length })), 'top') : null) : null,
+        hasSubs && subtasksExpanded ? h('div', {
+          className: 'tbp-card-subs',
+          onClick: e => e.stopPropagation(),
+        },
+        subtasks.map(sub => {
+          const subStage = stageById?.get(sub.statusId)
+          const subDone = subStage?.category === 'completed'
+          const subCancelled = subStage?.category === 'cancelled'
+          const subProj = projectById?.get(sub.projectId) ?? project
+          const subIdent = `${subProj?.key ?? 'TASK'}-${sub.number}`
+          const subNested = (subtasksByParent?.get(sub.id)?.length ?? 0) > 0
+          const isConfirmDel = confirmDelSubId === sub.id
+          return h('div', {
+            key: sub.id,
+            'data-task-id': sub.id,
+            className: `tbp-card-sub-row${selectedTaskId === sub.id ? ' is-selected' : ''}${subCancelled ? ' is-cancelled' : ''}`,
+            onContextMenu: onContextMenu ? e => onContextMenu(e, sub) : undefined,
+          },
+          h('span', { className: 'tbp-card-sub-chk', onClick: e => e.stopPropagation() },
+            Checkbox
+              ? h(Checkbox, { checked: subDone, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => onToggleSubtask?.(sub) })
+              : h('input', { type: 'checkbox', checked: subDone, 'aria-label': sub.title, onChange: () => onToggleSubtask?.(sub) })),
+          h('span', { className: 'tbp-card-sub-id' }, subIdent),
+          h('button', {
+            type: 'button',
+            className: `tbp-card-sub-title${subDone || subCancelled ? ' is-done' : ''}`,
+            title: sub.title,
+            onClick: () => onSelect(sub.id),
+          }, sub.title),
+          isConfirmDel ? h('div', { className: 'tbp-sub-del-confirm' },
+            h('button', {
+              type: 'button',
+              className: 'tbp-sub-del-yes',
+              onClick: () => {
+                setConfirmDelSubId(null)
+                onDeleteSubtask?.(sub, { direct: true })
+              },
+            }, t('delete')),
+            h('button', {
+              type: 'button',
+              className: 'tbp-sub-del-no',
+              'aria-label': t('cancel'),
+              onClick: () => setConfirmDelSubId(null),
+            }, h(IconCloseOutlineRegular, { size: 11 })))
+            : wrapTip(t('deleteSubtask'), h('button', {
+              type: 'button',
+              className: 'tbp-sub-del-btn',
+              'aria-label': `${t('deleteSubtask')}: ${subIdent}`,
+              onClick: () => {
+                if (subNested) onDeleteSubtask?.(sub, { modal: true })
+                else setConfirmDelSubId(sub.id)
+              },
+            }, h(IconTrashOutlineRegular, { size: 11 })), 'top'))
+        })) : null,
         dropMode === 'nest' ? h('span', { className: 'tbp-nest-chip' }, t('nestAsSubtask')) : null)
       })
 
@@ -3502,6 +3807,7 @@ window.__ModuleLoader__.load({
         const [description, setDescription] = React.useState(initDesc)
         const manualTitle = React.useRef(Boolean(initTitle.trim() && initTitle.trim() !== deriveTitleFromDesc(initDesc)))
         const composerRef = React.useRef(null)
+        const noteComposerRef = React.useRef(null)
         const imageInputRef = React.useRef(null)
         const [priority, setPriority] = React.useState(initial?.priority ?? 'none')
         const [dueAt, setDueAt] = React.useState('')
@@ -3524,6 +3830,7 @@ window.__ModuleLoader__.load({
           return labelsForProject(state, projectId)
         }, [state, projectId])
         const attachedImages = React.useMemo(() => extractTaskAssetUrls(description), [description])
+        const attachedNoteImages = React.useMemo(() => extractTaskAssetUrls(note), [note])
 
         React.useEffect(() => {
           if (!projectTouched.current && defaultProjectId && !projectId) setProjectId(defaultProjectId)
@@ -3581,7 +3888,7 @@ window.__ModuleLoader__.load({
 
         const effectiveTitle = title.trim() || deriveTitleFromDesc(description)
 
-        const uploadComposerImages = async files => {
+        const uploadComposerImages = async (files, targetMode = mode) => {
           if (!canUploadImage || !files || files.length === 0 || busy) return
           setUploadingImg(true)
           try {
@@ -3599,20 +3906,28 @@ window.__ModuleLoader__.load({
             }
             if (snippets.length > 0) {
               const block = snippets.join('\n\n')
-              setDescription(prev => {
-                const next = prev.trim() ? `${prev.trimEnd()}\n\n${block}` : block
-                if (!manualTitle.current) setTitle(deriveTitleFromDesc(next))
-                return next
-              })
+              if (targetMode === 'note') {
+                setNote(prev => (prev.trim() ? `${prev.trimEnd()}\n\n${block}` : block))
+              } else {
+                setDescription(prev => {
+                  const next = prev.trim() ? `${prev.trimEnd()}\n\n${block}` : block
+                  if (!manualTitle.current) setTitle(deriveTitleFromDesc(next))
+                  return next
+                })
+              }
             }
           } finally {
             setUploadingImg(false)
           }
         }
 
-        const removeAttachedImage = url => {
+        const removeAttachedImage = (url, targetMode = 'create') => {
           const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
           const re = new RegExp(`!\\[[^\\]]*\\]\\(${escaped}\\)\\s*`, 'g')
+          if (targetMode === 'note') {
+            setNote(prev => prev.replace(re, '').replace(/\n{3,}/g, '\n\n').trim())
+            return
+          }
           setDescription(prev => {
             const next = prev.replace(re, '').replace(/\n{3,}/g, '\n\n').trim()
             if (!manualTitle.current) setTitle(deriveTitleFromDesc(next))
@@ -3711,6 +4026,18 @@ window.__ModuleLoader__.load({
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
             h(Button, { variant: 'primary', disabled: busy || loadingMsg || !canSubmit, onClick: submit }, busy ? t('saving') : (mode === 'create' ? t('create') : t('saveNote')))),
         }, h('form', { id: 'tbp-action-panel', className: 'tbp-form', onSubmit: submit },
+          canUploadImage ? h('input', {
+            ref: imageInputRef,
+            type: 'file',
+            accept: 'image/png,image/jpeg,image/webp,image/gif',
+            multiple: true,
+            style: { display: 'none' },
+            onChange: e => {
+              const files = Array.from(e.target.files ?? [])
+              e.target.value = ''
+              if (files.length > 0) void uploadComposerImages(files, mode)
+            },
+          }) : null,
           allowNote && SegmentedTabs ? h(SegmentedTabs, {
             size: 'sm',
             label: t('modalTitle'),
@@ -3732,22 +4059,10 @@ window.__ModuleLoader__.load({
                 const imgs = extractClipboardImageFiles(e.dataTransfer)
                 if (imgs.length > 0) {
                   e.preventDefault()
-                  void uploadComposerImages(imgs)
+                  void uploadComposerImages(imgs, 'create')
                 }
               },
             },
-              h('input', {
-                ref: imageInputRef,
-                type: 'file',
-                accept: 'image/png,image/jpeg,image/webp,image/gif',
-                multiple: true,
-                style: { display: 'none' },
-                onChange: e => {
-                  const files = Array.from(e.target.files ?? [])
-                  e.target.value = ''
-                  if (files.length > 0) void uploadComposerImages(files)
-                },
-              }),
               h('input', {
                 id: 'tbp-nt-title',
                 type: 'text',
@@ -3909,14 +4224,34 @@ window.__ModuleLoader__.load({
                   })),
               h('div', { className: 'tbp-field' },
                 h('label', { htmlFor: 'tbp-ta-note' }, t('fNote')),
-                h('div', { className: 'tbp-composer-box' },
+                h('div', {
+                  className: 'tbp-composer-box',
+                  onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
+                  onDrop: e => {
+                    if (!canUploadImage) return
+                    const imgs = extractClipboardImageFiles(e.dataTransfer)
+                    if (imgs.length > 0) {
+                      e.preventDefault()
+                      void uploadComposerImages(imgs, 'note')
+                    }
+                  },
+                },
                   h('textarea', {
+                    ref: noteComposerRef,
                     id: 'tbp-ta-note',
                     className: 'tbp-composer-input',
                     value: note,
                     disabled: busy,
                     'data-modal-autofocus': mode === 'note' ? true : undefined,
                     onChange: e => setNote(e.target.value),
+                    onPaste: e => {
+                      if (!canUploadImage) return
+                      const imgs = extractClipboardImageFiles(e.clipboardData)
+                      if (imgs.length > 0) {
+                        e.preventDefault()
+                        void uploadComposerImages(imgs, 'note')
+                      }
+                    },
                     onKeyDown: e => {
                       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !isComposingEvent(e)) {
                         e.preventDefault()
@@ -3924,8 +4259,28 @@ window.__ModuleLoader__.load({
                       }
                     },
                   }),
+                  attachedNoteImages.length > 0 ? h('div', { className: 'tbp-composer-imgs' },
+                    attachedNoteImages.map(url => h('div', { key: url, className: 'tbp-composer-thumb' },
+                      h('button', {
+                        type: 'button',
+                        className: 'tbp-composer-thumb-img',
+                        onClick: () => onPreviewImage?.({ src: url, alt: '' }),
+                      }, h('img', { src: url, alt: '' })),
+                      h('button', {
+                        type: 'button',
+                        className: 'tbp-composer-thumb-del',
+                        'aria-label': t('composerRemoveImage'),
+                        onClick: () => removeAttachedImage(url, 'note'),
+                      }, h(IconCloseOutlineRegular, { size: 10 }))))) : null,
                   h('div', { className: 'tbp-composer-bar' },
-                    h('span', null),
+                    h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                      canUploadImage ? h('button', {
+                        type: 'button',
+                        className: 'tbp-composer-slash-btn',
+                        disabled: busy || uploadingImg,
+                        onMouseDown: e => e.preventDefault(),
+                        onClick: () => imageInputRef.current?.click(),
+                      }, h(IconImageGlyph, { size: 13 }), uploadingImg ? t('composerUploadingImage') : t('composerAttachImage')) : null),
                     h('span', { className: 'tbp-composer-hint' }, '⌘↵')))))))
       }
 
@@ -5315,7 +5670,7 @@ window.__ModuleLoader__.load({
                   : h('div', { className: 'tbp-embed-status' }, h('span', null, t('loadingChat')))))
       }
 
-      function FilePreviewModal({ target, onClose, showToast }) {
+      function FilePreviewModal({ target, onPreviewImage, onClose, showToast }) {
         const [loading, setLoading] = React.useState(true)
         const [error, setError] = React.useState('')
         const [preview, setPreview] = React.useState(null)
@@ -5349,7 +5704,10 @@ window.__ModuleLoader__.load({
         }
 
         const displayPath = preview?.path || target.path
+        const isImage = Boolean(preview?.isImage && preview?.rawUrl)
+        const isSvgWithSource = Boolean(isImage && preview.ext === '.svg' && preview.content)
         const canRenderMd = Boolean(preview && !preview.binary && preview.isMarkdown && MarkdownText)
+        const canToggleRaw = canRenderMd || isSvgWithSource
 
         return h(Modal, {
           open: true,
@@ -5359,13 +5717,19 @@ window.__ModuleLoader__.load({
           className: 'tbp-modal tbp-modal-xl',
           contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
+            isImage && onPreviewImage ? h(Button, {
+              size: 'sm',
+              variant: 'outline',
+              icon: h(IconExpand, { size: 13 }),
+              onClick: () => onPreviewImage({ src: preview.rawUrl, alt: preview.name || target.title || '' }),
+            }, t('previewZoomImage')) : null,
             h(Button, { size: 'sm', variant: 'outline', icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => void copyPath() }, t('previewCopyPath')),
             h(Button, { size: 'sm', variant: 'primary', onClick: onClose }, t('close'))),
         }, h('div', { className: 'tbp-preview-wrap' },
           h('div', { className: 'tbp-preview-meta' },
             h('span', { className: 'tbp-preview-path', title: displayPath }, displayPath),
             preview?.size !== undefined ? h('span', { className: 'tbp-count-pill' }, formatBytes(preview.size)) : null,
-            canRenderMd && SegmentedTabs ? h(SegmentedTabs, {
+            canToggleRaw && SegmentedTabs ? h(SegmentedTabs, {
               size: 'sm',
               label: t('previewTitle'),
               value: rawMode ? 'raw' : 'rendered',
@@ -5377,30 +5741,170 @@ window.__ModuleLoader__.load({
             }) : null),
           loading ? h('div', { className: 'tbp-preview-empty', role: 'status' }, t('previewLoading')) : null,
           !loading && error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, `${t('previewFailed')}: ${error}`) : null,
-          !loading && !error && preview?.truncated ? h('div', { className: 'tbp-banner', 'data-tone': 'warn' },
+          !loading && !error && preview?.truncated && !isImage ? h('div', { className: 'tbp-banner', 'data-tone': 'warn' },
             tf('previewTruncated', { size: formatBytes(preview.size) })) : null,
-          !loading && !error && preview?.binary ? h('div', { className: 'tbp-preview-empty' }, t('previewBinary')) : null,
-          !loading && !error && preview && !preview.binary ? h('div', { id: 'tbp-pv-body', className: 'tbp-preview-body' },
-            canRenderMd && !rawMode
-              ? h('div', { className: 'tbp-preview-md' }, h(MarkdownText, { text: preview.content, variant: 'compact', labels: markdownLabels(t) }))
-              : h('pre', { className: 'tbp-preview-pre' }, preview.content)) : null))
+          !loading && !error && preview?.binary && !isImage ? h('div', { className: 'tbp-preview-empty' }, t('previewBinary')) : null,
+          !loading && !error && preview && (!preview.binary || isImage) ? h('div', { id: 'tbp-pv-body', className: 'tbp-preview-body' },
+            isImage && (!rawMode || !isSvgWithSource)
+              ? h('div', { className: 'tbp-preview-img-wrap' },
+                h('img', {
+                  src: preview.rawUrl,
+                  alt: preview.name || target.title || '',
+                  className: 'tbp-preview-img',
+                  onClick: () => onPreviewImage?.({ src: preview.rawUrl, alt: preview.name || target.title || '' }),
+                }))
+              : canRenderMd && !rawMode
+                ? h('div', { className: 'tbp-preview-md' }, h(MarkdownText, { text: preview.content, variant: 'compact', labels: markdownLabels(t), pathImages: specPathImages }))
+                : h('pre', { className: 'tbp-preview-pre' }, preview.content)) : null))
       }
 
-      function ResourcePickerModal({ task, project, onLink, onClose, showToast }) {
-        const [tab, setTab] = React.useState('memorial')
+      function CanvasPreviewModal({ target, sessionId = null, onOpenInSidebar, onPreviewImage, onClose, showToast }) {
+        const bridge = typeof window !== 'undefined' ? window.__DSH_CANVAS_PREVIEW__ : null
+        const hasBridge = Boolean(bridge?.Sandbox && typeof bridge.fetchDetail === 'function')
+        const [loading, setLoading] = React.useState(true)
+        const [error, setError] = React.useState('')
+        const [detail, setDetail] = React.useState(null)
+        const [runtimeErr, setRuntimeErr] = React.useState('')
+        const [tab, setTab] = React.useState('preview')
+        const [reloadTick, setReloadTick] = React.useState(0)
+        const [scheme, setScheme] = React.useState(() => ctx.get?.('theme')?.getTheme?.()?.active ?? 'light')
+
+        React.useEffect(() => {
+          if (!hasBridge) return undefined
+          const syncTheme = () => setScheme(ctx.get?.('theme')?.getTheme?.()?.active ?? 'light')
+          syncTheme()
+          return ctx.on?.('theme/change', syncTheme)
+        }, [hasBridge])
+
+        const absPath = resolveResourceAbsPath(target.path, target.cwd || '')
+        const effectiveCwd = (() => {
+          if (target.cwd) return target.cwd
+          if (absPath && absPath.startsWith('/')) {
+            const marker = '/.dsh/canvases/'
+            const idx = absPath.indexOf(marker)
+            if (idx > 0) return absPath.slice(0, idx)
+            const slash = absPath.lastIndexOf('/')
+            if (slash > 0) return absPath.slice(0, slash)
+          }
+          return ''
+        })()
+        React.useEffect(() => {
+          if (!hasBridge) return undefined
+          let active = true
+          setLoading(true)
+          setError('')
+          setRuntimeErr('')
+          void bridge.fetchDetail({
+            ...(effectiveCwd ? { cwd: effectiveCwd } : (sessionId ? { sessionId } : {})),
+            path: absPath || target.path,
+          }).then(
+            record => {
+              if (!active) return
+              setDetail(record)
+              setLoading(false)
+            },
+            err => {
+              if (!active) return
+              setDetail(null)
+              setError(String(err?.message ?? err ?? t('canvasLoadFailed')))
+              setLoading(false)
+            },
+          )
+          return () => { active = false }
+        }, [hasBridge, bridge, target.path, effectiveCwd, absPath, sessionId, reloadTick])
+
+        if (!hasBridge) {
+          return h(FilePreviewModal, { target, onPreviewImage, onClose, showToast })
+        }
+
+        const copyPath = async () => {
+          const toCopy = detail?.path || absPath || target.path
+          if (await copyToClipboard(toCopy)) showToast(t('linkCopiedPath'))
+          else showToast(t('opFailed'), 'error')
+        }
+
+        const displayPath = detail?.relativePath || detail?.path || target.path
+        const canOpenSidebar = Boolean(isCanvasPluginInstalled() && typeof onOpenInSidebar === 'function')
+        const firstDiag = Array.isArray(detail?.diagnostics) && detail.diagnostics.length > 0
+          ? (detail.diagnostics.find(d => d.severity === 'error') ?? detail.diagnostics[0])
+          : null
+
+        return h(Modal, {
+          open: true,
+          onClose,
+          title: target.title || detail?.title || detail?.name || t('canvasPreviewTitle'),
+          closeLabel: t('close'),
+          className: 'tbp-modal tbp-modal-xl',
+          contentClassName: 'tbp-modal-content',
+          footer: h(React.Fragment, null,
+            h(Button, { size: 'sm', variant: 'ghost', icon: h(IconRefreshOutlineRegular, { size: 13 }), onClick: () => setReloadTick(n => n + 1) }, t('refresh')),
+            h(Button, { size: 'sm', variant: 'outline', icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => void copyPath() }, t('previewCopyPath')),
+            canOpenSidebar ? h(Button, {
+              size: 'sm',
+              variant: 'outline',
+              icon: h(IconRightUpOutlineRegular, { size: 13 }),
+              onClick: () => {
+                onClose?.()
+                onOpenInSidebar(detail?.path || absPath || target.path, target.cwd || '')
+              },
+            }, t('canvasOpenSidebar')) : null,
+            h(Button, { size: 'sm', variant: 'primary', onClick: onClose }, t('close'))),
+        }, h('div', { className: 'tbp-preview-wrap' },
+          h('div', { className: 'tbp-preview-meta' },
+            h('span', { className: 'tbp-preview-path', title: detail?.path || displayPath }, displayPath),
+            detail?.kind ? h(Tag, { tone: 'info' }, detail.kind) : null,
+            detail && SegmentedTabs ? h(SegmentedTabs, {
+              size: 'sm',
+              label: t('canvasPreviewTitle'),
+              value: tab,
+              items: [
+                { id: 'tbp-cv-pv', panelId: 'tbp-cv-body', value: 'preview', label: t('canvasTabPreview') },
+                { id: 'tbp-cv-src', panelId: 'tbp-cv-body', value: 'source', label: t('canvasTabSource') },
+              ],
+              onChange: setTab,
+            }) : null),
+          loading ? h('div', { className: 'tbp-preview-empty', role: 'status' }, t('previewLoading')) : null,
+          !loading && error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, `${t('canvasLoadFailed')}: ${error}`) : null,
+          !loading && !error && detail?.errorCount > 0 ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' },
+            `${tf('canvasCompileErrors', { n: detail.errorCount })}${firstDiag?.message ? ` · ${firstDiag.message}` : ''}`) : null,
+          !loading && !error && runtimeErr ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' },
+            `${t('canvasRuntimeError')}: ${runtimeErr}`) : null,
+          !loading && !error && detail ? h('div', { id: 'tbp-cv-body', className: 'tbp-canvas-body' },
+            h('div', { className: 'tbp-canvas-stage', style: { display: tab === 'preview' ? 'flex' : 'none' } },
+              h(bridge.Sandbox, {
+                canvas: detail,
+                scheme,
+                visible: tab === 'preview',
+                queryData: subs => bridge.queryData({
+                  ...(effectiveCwd ? { cwd: effectiveCwd } : (sessionId ? { sessionId } : {})),
+                  path: detail.path,
+                  subscriptions: subs,
+                }),
+                onRuntimeError: msg => setRuntimeErr(msg || ''),
+                onEscape: onClose,
+              })),
+            tab === 'source' ? h('div', { className: 'tbp-preview-body' },
+              h('pre', { className: 'tbp-preview-pre' }, detail.source || '')) : null) : null))
+      }
+
+      function ResourcePickerModal({ task, project, mode = 'link', initialTab = 'memorial', allowImages = true, onLink, onPick, onClose, showToast }) {
+        const isPickMode = mode === 'pick'
+        const normalizedInitTab = initialTab === 'image' && !allowImages ? 'file' : (initialTab || 'memorial')
+        const [tab, setTab] = React.useState(normalizedInitTab)
         const [query, setQuery] = React.useState('')
         const [manualPath, setManualPath] = React.useState('')
         const [memState, setMemState] = React.useState({ loading: true, available: true, items: [] })
-        const [wsState, setWsState] = React.useState({ loading: true, error: '', cwd: project?.cwd || '', canvases: [], files: [] })
+        const [wsState, setWsState] = React.useState({ loading: true, error: '', cwd: project?.cwd || '', canvases: [], files: [], images: [] })
         const [linkingKey, setLinkingKey] = React.useState('')
 
         const linkedKeys = React.useMemo(() => {
           const set = new Set()
-          for (const item of Array.isArray(task.links) ? task.links : []) {
+          if (isPickMode) return set
+          for (const item of Array.isArray(task?.links) ? task.links : []) {
             set.add(`${item.kind}:${item.ref}`)
           }
           return set
-        }, [task.links])
+        }, [task?.links, isPickMode])
 
         const loadAll = React.useCallback(() => {
           setMemState(prev => ({ ...prev, loading: true }))
@@ -5408,11 +5912,11 @@ window.__ModuleLoader__.load({
           void fetchMemorialList().then(res => {
             setMemState({ loading: false, available: res.available, items: res.items })
           })
-          void fetchWorkspaceResources({ projectId: task.projectId, cwd: project?.cwd || '' }).then(
-            res => setWsState({ loading: false, error: '', cwd: res.cwd || project?.cwd || '', canvases: res.canvases, files: res.files }),
+          void fetchWorkspaceResources({ projectId: task?.projectId, cwd: project?.cwd || '' }).then(
+            res => setWsState({ loading: false, error: '', cwd: res.cwd || project?.cwd || '', canvases: res.canvases, files: res.files, images: res.images }),
             err => setWsState(prev => ({ ...prev, loading: false, error: String(err?.message ?? err) })),
           )
-        }, [task.projectId, project?.cwd])
+        }, [task?.projectId, project?.cwd])
 
         React.useEffect(() => {
           loadAll()
@@ -5429,13 +5933,24 @@ window.__ModuleLoader__.load({
         const filteredFiles = React.useMemo(() => wsState.files.filter(f => !q
           || f.title.toLowerCase().includes(q)
           || f.ref.toLowerCase().includes(q)), [wsState.files, q])
+        const filteredImages = React.useMemo(() => wsState.images.filter(img => !q
+          || img.title.toLowerCase().includes(q)
+          || img.ref.toLowerCase().includes(q)), [wsState.images, q])
 
-        const submitLink = async payload => {
-          const key = `${payload.kind}:${payload.ref}`
+        const submitChoice = async payload => {
+          if (isPickMode) {
+            onPick?.(payload)
+            onClose?.()
+            return
+          }
+          const linkPayload = payload.kind === 'image'
+            ? { kind: 'file', ref: payload.ref, title: payload.title, ...(payload.cwd ? { cwd: payload.cwd } : {}) }
+            : payload
+          const key = `${linkPayload.kind}:${linkPayload.ref}`
           if (linkingKey) return
           setLinkingKey(key)
           try {
-            const ok = await onLink(payload)
+            const ok = await onLink?.(linkPayload)
             if (ok) showToast(t('linkAdded'))
           } finally {
             setLinkingKey('')
@@ -5446,11 +5961,25 @@ window.__ModuleLoader__.load({
           e?.preventDefault?.()
           const raw = manualPath.trim()
           if (!raw || linkingKey) return
+          const resolvedCwd = wsState.cwd || project?.cwd || undefined
+          if (isPickMode) {
+            const kind = tab === 'canvas' ? 'canvas' : (tab === 'image' ? 'image' : 'file')
+            const title = raw.split(/[\\/]/).pop() || raw
+            onPick?.({
+              kind,
+              ref: raw,
+              title,
+              ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
+              ...(kind === 'image' ? { rawUrl: resolveImageSrc(raw, resolvedCwd || '') } : {}),
+            })
+            onClose?.()
+            return
+          }
           const kind = tab === 'canvas' ? 'canvas' : 'file'
-          const ok = await onLink({
+          const ok = await onLink?.({
             kind,
             ref: raw,
-            cwd: wsState.cwd || project?.cwd || undefined,
+            cwd: resolvedCwd,
           })
           if (ok) {
             setManualPath('')
@@ -5458,17 +5987,20 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const renderRow = ({ key, kind, subtype, title, subtitle, payload }) => {
-          const linked = linkedKeys.has(`${kind}:${payload.ref}`)
-          const isBusy = linkingKey === `${kind}:${payload.ref}`
+        const renderRow = ({ key, kind, subtype, title, subtitle, thumbUrl, payload }) => {
+          const checkKind = !isPickMode && kind === 'image' ? 'file' : kind
+          const linked = !isPickMode && linkedKeys.has(`${checkKind}:${payload.ref}`)
+          const isBusy = linkingKey === `${checkKind}:${payload.ref}`
           return h('button', {
             key,
             type: 'button',
             className: `tbp-res-item${linked ? ' is-linked' : ''}`,
             disabled: Boolean(linkingKey),
-            onClick: () => void submitLink(payload),
+            onClick: () => void submitChoice(payload),
           },
-          h('span', { className: 'tbp-res-ico' }, h(ResourceIcon, { kind, subtype, size: 15 })),
+          thumbUrl
+            ? h('span', { className: 'tbp-res-thumb' }, h('img', { src: thumbUrl, alt: '', loading: 'lazy' }))
+            : h('span', { className: 'tbp-res-ico' }, h(ResourceIcon, { kind, subtype, size: 15 })),
           h('span', { className: 'tbp-res-copy' },
             h('span', { className: 'tbp-res-title' }, title),
             subtitle ? h('span', { className: 'tbp-res-sub' }, subtitle) : null),
@@ -5478,26 +6010,29 @@ window.__ModuleLoader__.load({
             isBusy ? h('span', { className: 'tbp-count-pill' }, '…') : null))
         }
 
+        const tabItems = [
+          { id: 'tbp-lk-mem', panelId: 'tbp-lk-panel', value: 'memorial', label: t('linkTabMemorial') },
+          { id: 'tbp-lk-cv', panelId: 'tbp-lk-panel', value: 'canvas', label: t('linkTabCanvas') },
+          { id: 'tbp-lk-file', panelId: 'tbp-lk-panel', value: 'file', label: t('linkTabFile') },
+          ...(allowImages ? [{ id: 'tbp-lk-img', panelId: 'tbp-lk-panel', value: 'image', label: t('linkTabImage') }] : []),
+        ]
+
         return h(Modal, {
           open: true,
           onClose,
-          title: t('linkResourceModalTitle'),
+          title: t(isPickMode ? 'pickResourceModalTitle' : 'linkResourceModalTitle'),
           closeLabel: t('close'),
           className: 'tbp-modal tbp-modal-lg',
           contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { size: 'sm', variant: 'ghost', icon: h(IconRefreshOutlineRegular, { size: 13 }), onClick: loadAll }, t('linkRefresh')),
-            h(Button, { size: 'sm', variant: 'primary', onClick: onClose }, t('linkDone'))),
+            h(Button, { size: 'sm', variant: isPickMode ? 'outline' : 'primary', onClick: onClose }, t(isPickMode ? 'cancel' : 'linkDone'))),
         }, h('div', { className: 'tbp-picker' },
           SegmentedTabs ? h(SegmentedTabs, {
             size: 'sm',
-            label: t('linkResourceModalTitle'),
+            label: t(isPickMode ? 'pickResourceModalTitle' : 'linkResourceModalTitle'),
             value: tab,
-            items: [
-              { id: 'tbp-lk-mem', panelId: 'tbp-lk-panel', value: 'memorial', label: t('linkTabMemorial') },
-              { id: 'tbp-lk-cv', panelId: 'tbp-lk-panel', value: 'canvas', label: t('linkTabCanvas') },
-              { id: 'tbp-lk-file', panelId: 'tbp-lk-panel', value: 'file', label: t('linkTabFile') },
-            ],
+            items: tabItems,
             onChange: next => { setTab(next); setManualPath('') },
           }) : null,
           h('div', { className: 'tbp-picker-search' },
@@ -5561,18 +6096,40 @@ window.__ModuleLoader__.load({
                       subtitle: f.ref,
                       payload: { kind: 'file', ref: f.ref, title: f.title, cwd: f.cwd || wsState.cwd || undefined },
                     }))
+            ) : null,
+            tab === 'image' && allowImages ? (
+              wsState.loading
+                ? h('div', { className: 'tbp-picker-empty', role: 'status' }, t('linkLoading'))
+                : wsState.error
+                  ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, wsState.error)
+                  : filteredImages.length === 0
+                    ? h('div', { className: 'tbp-picker-empty' }, t('linkNoImages'))
+                    : filteredImages.map(img => renderRow({
+                      key: `img:${img.ref}`,
+                      kind: 'image',
+                      title: img.title,
+                      subtitle: img.ref,
+                      thumbUrl: img.rawUrl,
+                      payload: {
+                        kind: 'image',
+                        ref: img.ref,
+                        title: img.title,
+                        cwd: img.cwd || wsState.cwd || undefined,
+                        rawUrl: img.rawUrl,
+                      },
+                    }))
             ) : null),
           tab !== 'memorial' ? h('form', { className: 'tbp-inline-add', onSubmit: submitManual },
             h(Input, {
               className: 'tbp-input',
               value: manualPath,
               disabled: Boolean(linkingKey),
-              placeholder: tab === 'canvas' ? t('linkManualCanvasPh') : t('linkManualFilePh'),
-              'aria-label': tab === 'canvas' ? t('linkManualCanvasPh') : t('linkManualFilePh'),
+              placeholder: tab === 'canvas' ? t('linkManualCanvasPh') : (tab === 'image' ? t('linkManualImagePh') : t('linkManualFilePh')),
+              'aria-label': tab === 'canvas' ? t('linkManualCanvasPh') : (tab === 'image' ? t('linkManualImagePh') : t('linkManualFilePh')),
               onChange: e => setManualPath(e.target.value),
               onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void submitManual() } },
             }),
-            h(Button, { size: 'sm', variant: 'outline', disabled: Boolean(linkingKey) || !manualPath.trim(), onClick: () => void submitManual() }, t('linkAddManual'))) : null))
+            h(Button, { size: 'sm', variant: 'outline', disabled: Boolean(linkingKey) || !manualPath.trim(), onClick: () => void submitManual() }, t(isPickMode ? 'pickResourceManualBtn' : 'linkAddManual'))) : null))
       }
 
       function LabelManagerPopover({
@@ -5784,6 +6341,7 @@ window.__ModuleLoader__.load({
         onOpenParentPalette,
         onOpenSession,
         onTaskContextMenu,
+        onDeleteTask,
         confirmDelete = false,
         onCancelDelete,
         onDeleted,
@@ -5837,15 +6395,23 @@ window.__ModuleLoader__.load({
         const [editNoteId, setEditNoteId] = React.useState(null)
         const [editNoteText, setEditNoteText] = React.useState('')
         const [confirmDelNoteId, setConfirmDelNoteId] = React.useState(null)
+        const [confirmDelSubId, setConfirmDelSubId] = React.useState(null)
         const [linkChatOpen, setLinkChatOpen] = React.useState(false)
-        const [linkPickerOpen, setLinkPickerOpen] = React.useState(false)
+        const [pickerState, setPickerState] = React.useState(null)
         const [previewTarget, setPreviewTarget] = React.useState(null)
+        const [canvasPreviewTarget, setCanvasPreviewTarget] = React.useState(null)
         const [evComposerOpen, setEvComposerOpen] = React.useState(false)
+        const [evEditId, setEvEditId] = React.useState(null)
         const [evKind, setEvKind] = React.useState('check')
         const [evCustomKind, setEvCustomKind] = React.useState('')
         const [evSummary, setEvSummary] = React.useState('')
         const [evUri, setEvUri] = React.useState('')
+        const [evUriOpen, setEvUriOpen] = React.useState(false)
+        const [evAttachments, setEvAttachments] = React.useState([])
+        const [evUploading, setEvUploading] = React.useState(false)
         const [evError, setEvError] = React.useState(null)
+        const [noteUploading, setNoteUploading] = React.useState(false)
+        const [asBuiltFlash, setAsBuiltFlash] = React.useState(false)
         const [syncSpecBusy, setSyncSpecBusy] = React.useState(false)
         const [asBuiltBusy, setAsBuiltBusy] = React.useState(false)
         const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
@@ -5859,6 +6425,7 @@ window.__ModuleLoader__.load({
         const saveFlightRef = React.useRef({ inFlight: false, pending: null, waiters: [] })
         const autosaveTimerRef = React.useRef(null)
         const savedBadgeTimerRef = React.useRef(null)
+        const asBuiltFlashTimerRef = React.useRef(null)
         const specSaveStateRef = React.useRef('idle')
         const isSpecLayoutRef = React.useRef(isSpecLayout)
         const titleRef = React.useRef(title)
@@ -5868,9 +6435,14 @@ window.__ModuleLoader__.load({
         const editorApiRef = React.useRef(null)
         const subtaskInputRef = React.useRef(null)
         const noteInputRef = React.useRef(null)
+        const editNoteInputRef = React.useRef(null)
+        const noteFileInputRef = React.useRef(null)
+        const noteUploadTargetRef = React.useRef('new')
         const evSummaryInputRef = React.useRef(null)
+        const evFileInputRef = React.useRef(null)
         const specSecRef = React.useRef(null)
         const subtasksSecRef = React.useRef(null)
+        const acceptanceSecRef = React.useRef(null)
         const evidencesSecRef = React.useRef(null)
         const chatsSecRef = React.useRef(null)
         const linksSecRef = React.useRef(null)
@@ -5887,6 +6459,10 @@ window.__ModuleLoader__.load({
           if (savedBadgeTimerRef.current) {
             clearTimeout(savedBadgeTimerRef.current)
             savedBadgeTimerRef.current = null
+          }
+          if (asBuiltFlashTimerRef.current) {
+            clearTimeout(asBuiltFlashTimerRef.current)
+            asBuiltFlashTimerRef.current = null
           }
         }, [])
 
@@ -6088,13 +6664,21 @@ window.__ModuleLoader__.load({
             setNoteText('')
             setEditNoteId(null)
             setConfirmDelNoteId(null)
-            setLinkPickerOpen(false)
+            setConfirmDelSubId(null)
+            setPickerState(null)
             setPreviewTarget(null)
+            setCanvasPreviewTarget(null)
             setEvComposerOpen(false)
+            setEvEditId(null)
             setEvCustomKind('')
             setEvSummary('')
             setEvUri('')
+            setEvUriOpen(false)
+            setEvAttachments([])
+            setEvUploading(false)
             setEvError(null)
+            setNoteUploading(false)
+            setAsBuiltFlash(false)
             setPendingForceComplete(null)
           } else {
             const titleWasDirty = titleRef.current.trim() !== baseTitleRef.current
@@ -6347,6 +6931,30 @@ window.__ModuleLoader__.load({
               setActiveSpecMd(updated.description ?? '')
               onActiveSpecChange?.(updated.description ?? '')
               setEditorNonce(n => n + 1)
+              if (isSpecLayoutRef.current) {
+                if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+                  window.requestAnimationFrame(() => {
+                    window.requestAnimationFrame(() => {
+                      if (editorApiRef.current?.scrollToAsBuilt) editorApiRef.current.scrollToAsBuilt()
+                      else specSecRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
+                    })
+                  })
+                }
+              } else {
+                specSecRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+                if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+                  window.requestAnimationFrame(() => {
+                    const mdEl = specSecRef.current?.querySelector?.('.tbp-spec-preview-md')
+                    if (mdEl) mdEl.scrollTop = mdEl.scrollHeight
+                    setAsBuiltFlash(true)
+                    if (asBuiltFlashTimerRef.current) clearTimeout(asBuiltFlashTimerRef.current)
+                    asBuiltFlashTimerRef.current = setTimeout(() => {
+                      asBuiltFlashTimerRef.current = null
+                      setAsBuiltFlash(false)
+                    }, 1800)
+                  })
+                }
+              }
             }
             showToast(t(json?.source === 'llm' ? 'asBuiltSavedLlm' : 'asBuiltSavedFallback'))
             return true
@@ -6486,10 +7094,30 @@ window.__ModuleLoader__.load({
           return ordered
         }, [missingEvidences, requiredEvidences])
 
-        const openEvidenceComposer = preferredKind => {
-          const nextKind = preferredKind || missingEvidences[0] || requiredEvidences[0] || PRESET_EVIDENCE_KINDS[0]
-          setEvKind(nextKind)
-          setEvCustomKind('')
+        const openEvidenceComposer = (preferredKind, existingEv = null) => {
+          if (existingEv) {
+            setEvEditId(existingEv.id)
+            if (evidenceKindChoices.some(item => item.kind === existingEv.kind)) {
+              setEvKind(existingEv.kind)
+              setEvCustomKind('')
+            } else {
+              setEvKind('__custom__')
+              setEvCustomKind(existingEv.kind || '')
+            }
+            setEvSummary(existingEv.summary || '')
+            setEvUri(existingEv.uri || '')
+            setEvUriOpen(Boolean(existingEv.uri))
+            setEvAttachments(Array.isArray(existingEv.attachments) ? existingEv.attachments.map(a => ({ ...a })) : [])
+          } else {
+            const nextKind = preferredKind || missingEvidences[0] || requiredEvidences[0] || PRESET_EVIDENCE_KINDS[0]
+            setEvEditId(null)
+            setEvKind(nextKind)
+            setEvCustomKind('')
+            setEvSummary('')
+            setEvUri('')
+            setEvUriOpen(false)
+            setEvAttachments([])
+          }
           setEvError(null)
           setEvComposerOpen(true)
           const raf = typeof window !== 'undefined' && window.requestAnimationFrame
@@ -6498,8 +7126,69 @@ window.__ModuleLoader__.load({
           if (!raf) evSummaryInputRef.current?.focus({ preventScroll: true })
         }
 
+        const closeEvidenceComposer = () => {
+          setEvComposerOpen(false)
+          setEvEditId(null)
+          setEvSummary('')
+          setEvUri('')
+          setEvUriOpen(false)
+          setEvCustomKind('')
+          setEvAttachments([])
+          setEvError(null)
+        }
+
+        const addEvidenceAttachment = React.useCallback(item => {
+          if (!item || !item.ref) return
+          const kind = ['image', 'canvas', 'memorial', 'file', 'url'].includes(item.kind) ? item.kind : 'file'
+          const clean = {
+            kind,
+            ref: String(item.ref).trim(),
+            ...(item.title ? { title: String(item.title).trim() } : {}),
+            ...(kind === 'memorial' && item.subtype ? { subtype: item.subtype === 'board' ? 'board' : 'doc' } : {}),
+            ...((kind === 'canvas' || kind === 'file' || kind === 'image') && item.cwd ? { cwd: String(item.cwd).trim() } : {}),
+          }
+          if (!clean.ref) return
+          setEvAttachments(prev => {
+            const key = `${clean.kind}:${clean.ref}`
+            if (prev.some(x => `${x.kind}:${x.ref}` === key)) return prev
+            if (prev.length >= MAX_ATTACHMENTS_PER_EVIDENCE) {
+              showToast(t('evidenceAttachmentsMax'), 'error')
+              return prev
+            }
+            return [...prev, clean]
+          })
+        }, [showToast])
+
+        const removeEvidenceAttachment = idx => {
+          setEvAttachments(prev => prev.filter((_, i) => i !== idx))
+        }
+
+        const uploadEvidenceImages = async files => {
+          if (!canUploadImage || !files || files.length === 0 || busy) return
+          if (evAttachments.length >= MAX_ATTACHMENTS_PER_EVIDENCE) {
+            showToast(t('evidenceAttachmentsMax'), 'error')
+            return
+          }
+          setEvUploading(true)
+          try {
+            const room = Math.max(0, MAX_ATTACHMENTS_PER_EVIDENCE - evAttachments.length)
+            const batch = files.slice(0, room)
+            if (files.length > room) showToast(t('evidenceAttachmentsMax'), 'error')
+            for (const file of batch) {
+              try {
+                const asset = await uploadTaskImage(file)
+                addEvidenceAttachment({ kind: 'image', ref: asset.url, title: asset.name || '' })
+              } catch (err) {
+                showToast(`${t('composerImageFailed')}: ${err?.message || String(err)}`, 'error')
+              }
+            }
+          } finally {
+            setEvUploading(false)
+          }
+        }
+
         const submitEvidence = async () => {
-          if (busy) return
+          if (busy || evUploading) return
           const resolvedKind = (evKind === '__custom__' ? evCustomKind : evKind).trim().toLowerCase()
           if (!EVIDENCE_KIND_RE.test(resolvedKind)) {
             setEvError(t('customEvidenceInvalid'))
@@ -6508,21 +7197,87 @@ window.__ModuleLoader__.load({
           const summary = evSummary.trim()
           if (!summary) return
           setEvError(null)
+          const cleanAttachments = evAttachments.slice(0, MAX_ATTACHMENTS_PER_EVIDENCE).map(att => ({
+            kind: att.kind,
+            ref: att.ref,
+            ...(att.title ? { title: att.title } : {}),
+            ...(att.kind === 'memorial' && att.subtype ? { subtype: att.subtype } : {}),
+            ...((att.kind === 'canvas' || att.kind === 'file' || att.kind === 'image') && att.cwd ? { cwd: att.cwd } : {}),
+          }))
           const ok = await mutate({
             action: 'add_evidence',
             taskId: task.id,
             expectedVersion: latestVersionRef.current,
+            ...(evEditId ? { evidenceId: evEditId } : {}),
             kind: resolvedKind,
             summary,
-            ...(evUri.trim() ? { uri: evUri.trim() } : {}),
+            uri: evUri.trim() || null,
+            attachments: cleanAttachments,
             author: 'user',
-          }, t('evidenceAdded'))
-          if (ok) {
-            setEvSummary('')
-            setEvUri('')
-            setEvCustomKind('')
-            setEvComposerOpen(false)
+          }, t(evEditId ? 'evidenceUpdated' : 'evidenceAdded'))
+          if (ok) closeEvidenceComposer()
+        }
+
+        const insertNoteSnippet = (target, snippet) => {
+          if (!snippet) return
+          const el = target === 'edit' ? editNoteInputRef.current : noteInputRef.current
+          const setVal = target === 'edit' ? setEditNoteText : setNoteText
+          setVal(cur => {
+            if (el && typeof el.selectionStart === 'number') {
+              const start = el.selectionStart
+              const end = el.selectionEnd ?? start
+              const lead = start > 0 && !/[\s\n]/.test(cur[start - 1]) ? ' ' : ''
+              const trail = end < cur.length && !/[\s\n]/.test(cur[end]) ? ' ' : ''
+              const next = `${cur.slice(0, start)}${lead}${snippet}${trail}${cur.slice(end)}`
+              const nextPos = start + lead.length + snippet.length + trail.length
+              if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+                window.requestAnimationFrame(() => {
+                  el.focus()
+                  el.setSelectionRange(nextPos, nextPos)
+                })
+              }
+              return next
+            }
+            return cur.trim() ? `${cur.trimEnd()}\n\n${snippet}` : snippet
+          })
+        }
+
+        const uploadNoteImages = async (files, target) => {
+          if (!canUploadImage || !files || files.length === 0 || busy) return
+          setNoteUploading(target)
+          try {
+            const snippets = []
+            for (const file of files) {
+              try {
+                const asset = await uploadTaskImage(file)
+                const alt = String(asset.alt || asset.name || '').replace(/[[\]]/g, '')
+                snippets.push(`![${alt}](${asset.url})`)
+              } catch (err) {
+                showToast(`${t('composerImageFailed')}: ${err?.message || String(err)}`, 'error')
+              }
+            }
+            if (snippets.length > 0) insertNoteSnippet(target, snippets.join('\n\n'))
+          } finally {
+            setNoteUploading(false)
           }
+        }
+
+        const insertResourceIntoNote = (target, item) => {
+          if (!item || !item.ref) return
+          if (item.kind === 'image' && item.rawUrl) {
+            const alt = String(item.title || item.ref).replace(/[[\]]/g, '')
+            insertNoteSnippet(target, `![${alt}](${item.rawUrl})`)
+            return
+          }
+          const href = encodeResourceUri({
+            kind: item.kind,
+            ref: item.ref,
+            title: item.title,
+            subtype: item.subtype,
+            cwd: item.cwd,
+          })
+          const label = String(item.title || item.ref).replace(/([[\]])/g, '\\$1')
+          insertNoteSnippet(target, `[${label}](${href})`)
         }
 
         const handleDeleteEvidence = async evidenceId => {
@@ -6549,7 +7304,11 @@ window.__ModuleLoader__.load({
         const specChecklist = React.useMemo(() => extractSpecChecklist(activeSpecMd), [activeSpecMd])
         const specChecklistTotal = specTelemetry?.checklistTotal ?? specChecklist.length
         const specChecklistDone = specTelemetry?.checklistDone ?? specChecklist.filter(item => item.checked).length
-        const specImageUrls = React.useMemo(() => extractTaskAssetUrls(activeSpecMd), [activeSpecMd])
+        const specImageUrls = React.useMemo(() => extractInlineImageUrls(activeSpecMd), [activeSpecMd])
+        const allTaskImages = React.useMemo(
+          () => extractAllTaskImageUrls(task, activeSpecMd, project?.cwd || ''),
+          [task, activeSpecMd, project?.cwd],
+        )
 
         const importableChecklistItems = React.useMemo(() => {
           if (specChecklist.length === 0) return []
@@ -6602,10 +7361,39 @@ window.__ModuleLoader__.load({
           else showToast(t('opFailed'), 'error')
         }
 
-        const handleOpenLink = link => {
-          if (link.kind === 'memorial') {
+        const openCanvasInSidebar = React.useCallback((ref, cwd) => {
+          const sidebarRight = ctx.get?.('sidebarRight')
+          const targetSid = activeSessionId || task.primarySessionId || task.sessionIds[0] || null
+          const absPath = resolveResourceAbsPath(ref, cwd || project?.cwd || '')
+          if (isCanvasPluginInstalled() && typeof sidebarRight?.openTab === 'function') {
+            if (targetSid) onOpenSession?.(targetSid)
+            sidebarRight.openTab('dsh-canvas', { params: { path: absPath } })
+            return true
+          }
+          return false
+        }, [activeSessionId, task.primarySessionId, task.sessionIds, project?.cwd, onOpenSession])
+
+        const openRichResource = React.useCallback(item => {
+          if (!item || !item.ref) return
+          const baseCwd = item.cwd || project?.cwd || ''
+          if (item.kind === 'url') {
+            if (isHttpUrl(item.ref)) {
+              if (typeof window !== 'undefined' && typeof window.open === 'function') {
+                window.open(item.ref, '_blank', 'noopener,noreferrer')
+              }
+            } else {
+              void copyToClipboard(item.ref).then(() => showToast(t('linkCopiedPath')))
+            }
+            return
+          }
+          if (item.kind === 'image') {
+            const src = resolveImageSrc(item.ref, baseCwd)
+            if (src) onPreviewImage?.({ src, alt: item.title || item.ref })
+            return
+          }
+          if (item.kind === 'memorial') {
             if (isMemorialPluginInstalled() && typeof navigatePanel === 'function') {
-              navigatePanel('memorial', { memorialId: link.ref })
+              navigatePanel('memorial', { memorialId: item.ref })
               return
             }
             const layoutSvc = ctx.get?.('layout')
@@ -6613,24 +7401,40 @@ window.__ModuleLoader__.load({
               layoutSvc.selectPanel('memorial')
               return
             }
-            void copyToClipboard(link.ref).then(() => showToast(t('linkMemorialMissing')))
+            void copyToClipboard(item.ref).then(() => showToast(t('linkMemorialMissing')))
             return
           }
-          const baseCwd = link.cwd || project?.cwd || ''
-          if (link.kind === 'canvas') {
-            const sidebarRight = ctx.get?.('sidebarRight')
-            const targetSid = activeSessionId || task.primarySessionId || task.sessionIds[0] || null
-            if (targetSid && isCanvasPluginInstalled() && typeof sidebarRight?.openTab === 'function') {
-              const absPath = resolveResourceAbsPath(link.ref, baseCwd)
-              onOpenSession?.(targetSid)
-              sidebarRight.openTab('dsh-canvas', { params: { path: absPath } })
-              return
-            }
-            setPreviewTarget({ path: link.ref, cwd: baseCwd, title: link.title })
+          if (item.kind === 'canvas' || CANVAS_REF_RE.test(item.ref)) {
+            setCanvasPreviewTarget({ path: item.ref, cwd: baseCwd, title: item.title || item.ref })
             return
           }
-          setPreviewTarget({ path: link.ref, cwd: baseCwd, title: link.title })
-        }
+          setPreviewTarget({ path: item.ref, cwd: baseCwd, title: item.title || item.ref })
+        }, [project?.cwd, onPreviewImage, showToast])
+
+        const handleOpenResourceUri = React.useCallback(href => {
+          const parsed = parseResourceUri(href)
+          if (parsed) openRichResource(parsed)
+        }, [openRichResource])
+
+        const handlePickResourceForSpec = React.useCallback((initialTab, onPicked) => {
+          setPickerState({
+            mode: 'pick',
+            initialTab: initialTab || 'canvas',
+            allowImages: true,
+            onPicked: item => {
+              const href = encodeResourceUri({
+                kind: item.kind,
+                ref: item.ref,
+                title: item.title,
+                subtype: item.subtype,
+                cwd: item.cwd,
+              })
+              onPicked?.({ ...item, href })
+            },
+          })
+        }, [])
+
+        const handleOpenLink = link => openRichResource(link)
 
         const scrollToRef = ref => {
           ref?.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
@@ -6841,6 +7645,48 @@ window.__ModuleLoader__.load({
             specImageUrls.length === 1 ? t('specImageOne') : tf('specImageCount', { n: specImageUrls.length }))
           : null
 
+        const wsNavNode = isSpecLayout ? h('nav', { className: 'tbp-ws-nav', 'aria-label': t('drawerViewLabel') },
+          h('button', {
+            type: 'button',
+            className: 'tbp-ws-nav-btn',
+            onClick: () => scrollToRef(specSecRef),
+          },
+          h('span', null, t('wsNavSpec')),
+          specChecklistTotal > 0 ? h('span', {
+            className: 'tbp-ws-nav-cnt',
+            'data-tone': specChecklistDone === specChecklistTotal ? 'ok' : undefined,
+          }, `${specChecklistDone}/${specChecklistTotal}`) : null),
+          h('button', {
+            type: 'button',
+            className: 'tbp-ws-nav-btn',
+            onClick: () => scrollToRef(subtasksSecRef),
+          },
+          h('span', null, t('wsNavSubtasks')),
+          subtasks.length > 0 ? h('span', {
+            className: 'tbp-ws-nav-cnt',
+            'data-tone': subtasksDone === subtasks.length ? 'ok' : undefined,
+          }, `${subtasksDone}/${subtasks.length}`) : null),
+          h('button', {
+            type: 'button',
+            className: 'tbp-ws-nav-btn',
+            'data-tone': missingEvidences.length > 0 ? 'warn' : (requiredEvidences.length > 0 ? 'ok' : undefined),
+            onClick: () => scrollToRef(acceptanceSecRef),
+          },
+          h('span', null, t('wsNavAcceptance')),
+          (taskEvidences.length + taskLinks.length) > 0 || requiredEvidences.length > 0
+            ? h('span', {
+              className: 'tbp-ws-nav-cnt',
+              'data-tone': missingEvidences.length > 0 ? 'warn' : (requiredEvidences.length > 0 ? 'ok' : undefined),
+            }, taskEvidences.length + taskLinks.length)
+            : null),
+          h('button', {
+            type: 'button',
+            className: 'tbp-ws-nav-btn',
+            onClick: () => scrollToRef(timelineSecRef),
+          },
+          h('span', null, t('wsNavActivity')),
+          task.notes.length > 0 ? h('span', { className: 'tbp-ws-nav-cnt' }, task.notes.length) : null)) : null
+
         const specNode = isSpecLayout
           ? h('section', { ref: specSecRef, className: 'tbp-spec-doc-sec' },
             h(SpecEditorHost, {
@@ -6858,6 +7704,8 @@ window.__ModuleLoader__.load({
               onTelemetryChange: setSpecTelemetry,
               onCopyMarkdown: copySpecMarkdown,
               onPreviewImage,
+              onPickResource: handlePickResourceForSpec,
+              onOpenResource: handleOpenResourceUri,
               showToast,
               autoFocus: Boolean(initialEditSpec),
               editorApiRef,
@@ -6885,7 +7733,13 @@ window.__ModuleLoader__.load({
                   onClick: () => onOpenSpecView?.({ edit: false }),
                 }, t('specFullscreenShortcut')))),
             task.description
-              ? h(SpecMarkdownView, { text: task.description, variant: 'compact', className: 'tbp-spec-preview-md', onPreviewImage })
+              ? h(SpecMarkdownView, {
+                text: task.description,
+                variant: 'compact',
+                className: `tbp-spec-preview-md${asBuiltFlash ? ' is-asbuilt-flash' : ''}`,
+                onPreviewImage,
+                onOpenResource: handleOpenResourceUri,
+              })
               : h('button', {
                 type: 'button',
                 className: 'tbp-spec-preview-empty',
@@ -7244,6 +8098,14 @@ window.__ModuleLoader__.load({
                     isPrimary ? h(Tag, { tone: 'outline' }, t('primarySession')) : null) : null)
               })))
 
+        const attachmentTypeLabel = att => {
+          if (att.kind === 'memorial') return t(att.subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')
+          if (att.kind === 'canvas') return t('linkTypeCanvas')
+          if (att.kind === 'image') return t('linkTypeImage')
+          if (att.kind === 'url') return t('linkTypeUrl')
+          return t('linkTypeFile')
+        }
+
         const evidencesNode = h('section', { ref: evidencesSecRef, className: 'tbp-section' },
           h('div', { className: 'tbp-sec-head' },
             h('h3', { className: 'tbp-sec-title' },
@@ -7252,11 +8114,19 @@ window.__ModuleLoader__.load({
               requiredEvidences.length > 0
                 ? h(Tag, { tone: missingEvidences.length === 0 ? 'success' : 'warning' }, `${verifiedRequiredCount}/${requiredEvidences.length}`)
                 : (taskEvidences.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, taskEvidences.length) : null)),
-            (taskEvidences.length > 0 || requiredEvidences.length > 0) && !evComposerOpen ? h(Button, {
-              size: 'sm', variant: 'ghost', disabled: busy,
-              icon: h(IconPlusOutlineRegular, { size: 12 }),
-              onClick: () => openEvidenceComposer(),
-            }, t('addLabelBtn')) : null),
+            h('div', { className: 'tbp-sec-acts' },
+              canShowAsBuilt ? wrapTip(t('asBuiltTip'), h(Button, {
+                size: 'sm',
+                variant: 'outline',
+                disabled: asBuiltBusy || hardBusy,
+                icon: h(taskHasAsBuilt ? IconRefreshOutlineRegular : IconListPenOutlineRegular, { size: 12 }),
+                onClick: () => void handleGenerateAsBuilt(),
+              }, asBuiltBusy ? t('asBuiltRunning') : t(taskHasAsBuilt ? 'asBuiltRefreshBtn' : 'asBuiltWriteBtn'))) : null,
+              (taskEvidences.length > 0 || requiredEvidences.length > 0) && !evComposerOpen ? h(Button, {
+                size: 'sm', variant: 'ghost', disabled: busy,
+                icon: h(IconPlusOutlineRegular, { size: 12 }),
+                onClick: () => openEvidenceComposer(),
+              }, t('addLabelBtn')) : null)),
           missingEvidences.length > 0 ? h('div', { className: 'tbp-ev-missing-bar' },
             missingEvidences.map(kind => h('button', {
               key: kind,
@@ -7268,12 +8138,45 @@ window.__ModuleLoader__.load({
           taskEvidences.length > 0 ? h('div', { className: 'tbp-ev-list' },
             taskEvidences.map(ev => {
               const isReq = requiredEvidenceSet.has(ev.kind)
-              const hasUrl = Boolean(ev.uri && isHttpUrl(ev.uri))
-              return h('div', { key: ev.id, className: 'tbp-ev-row' },
+              const imgAtts = []
+              const resAtts = []
+              const seenKeys = new Set()
+              for (const att of Array.isArray(ev.attachments) ? ev.attachments : []) {
+                const key = `${att.kind}:${att.ref}`
+                if (seenKeys.has(key)) continue
+                seenKeys.add(key)
+                if (att.kind === 'image' || (att.kind === 'file' && IMAGE_EXT_RE.test(att.ref || ''))) {
+                  const src = resolveImageSrc(att.ref, att.cwd || project?.cwd || '')
+                  if (src) imgAtts.push({ ...att, src })
+                } else {
+                  resAtts.push(att)
+                }
+              }
+              if (ev.uri) {
+                const uri = String(ev.uri).trim()
+                const alreadyIn = [...seenKeys].some(k => k.endsWith(`:${uri}`))
+                if (uri && !alreadyIn) {
+                  if (uri.startsWith('/task-board/asset?id=') || uri.startsWith('/task-board/file-raw?') || IMAGE_EXT_RE.test(uri)) {
+                    const src = resolveImageSrc(uri, project?.cwd || '')
+                    if (src) imgAtts.push({ kind: 'image', ref: uri, title: ev.kind, src })
+                  } else if (isHttpUrl(uri)) {
+                    resAtts.push({ kind: 'url', ref: uri, title: uri })
+                  } else if (CANVAS_REF_RE.test(uri)) {
+                    resAtts.push({ kind: 'canvas', ref: uri, title: uri.split(/[\\/]/).pop() || uri, cwd: project?.cwd || '' })
+                  } else {
+                    resAtts.push({ kind: 'file', ref: uri, title: uri, cwd: project?.cwd || '' })
+                  }
+                }
+              }
+              return h('div', { key: ev.id, className: `tbp-ev-row${evEditId === ev.id && evComposerOpen ? ' is-editing' : ''}` },
                 h('div', { className: 'tbp-ev-top' },
                   h(Tag, { tone: isReq ? 'success' : 'neutral' }, ev.kind),
                   h('span', { className: 'tbp-ev-meta' }, `${t(ev.author === 'agent' ? 'authorAgent' : 'authorUser')} · ${formatAgo(ev.verifiedAt)}`),
                   h('div', { className: 'tbp-row-hover-acts tbp-tl-acts' },
+                    wrapTip(t('evidenceEdit'), h('button', {
+                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('evidenceEdit'),
+                      onClick: () => openEvidenceComposer(ev.kind, ev),
+                    }, h(IconEditOutlineRegular, { size: 12 })), 'top'),
                     ev.uri ? wrapTip(t('evidenceCopyUri'), h('button', {
                       type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('evidenceCopyUri'),
                       onClick: () => void handleCopyEvidenceUri(ev.uri),
@@ -7283,129 +8186,201 @@ window.__ModuleLoader__.load({
                       onClick: () => void handleDeleteEvidence(ev.id),
                     }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))),
                 h('div', { className: 'tbp-ev-summary' }, ev.summary),
-                ev.uri ? (hasUrl
-                  ? h('a', {
-                    href: ev.uri,
-                    target: '_blank',
-                    rel: 'noreferrer noopener',
-                    className: 'tbp-ev-uri',
-                    title: ev.uri,
-                  }, h(IconRightUpOutlineRegular, { size: 11 }), h('span', null, ev.uri))
-                  : h('button', {
+                imgAtts.length > 0 ? h('div', { className: `tbp-ev-thumbs${isSpecLayout ? ' is-wide' : ''}` },
+                  imgAtts.map((att, idx) => h('button', {
+                    key: `${att.ref}:${idx}`,
                     type: 'button',
-                    className: 'tbp-ev-uri',
-                    title: ev.uri,
-                    onClick: () => {
-                      if (project?.cwd && !ev.uri.startsWith('/')) {
-                        setPreviewTarget({ path: ev.uri, cwd: project.cwd, title: ev.uri })
-                      } else {
-                        void handleCopyEvidenceUri(ev.uri)
-                      }
-                    },
-                  }, h(IconCopyOutlineRegular, { size: 11 }), h('span', null, ev.uri))) : null)
-            })) : null,
-          evComposerOpen ? h('div', { className: 'tbp-ev-composer' },
-            h('div', { className: 'tbp-ev-form-row' },
-              h(PortalMenu, {
-                align: 'start',
-                selectedId: evKind,
-                items: [
-                  ...evidenceKindChoices.map(item => ({
-                    key: item.kind,
-                    label: item.required ? `${item.kind} (${t('evidenceRequiredTag')})` : item.kind,
-                    onSelect: () => { setEvKind(item.kind); setEvError(null) },
-                  })),
-                  '-',
-                  {
-                    key: '__custom__',
-                    label: t('evidenceKindCustom'),
-                    onSelect: () => { setEvKind('__custom__'); setEvError(null) },
+                    className: 'tbp-ev-thumb-btn',
+                    title: att.title || att.ref,
+                    onClick: () => onPreviewImage?.({ src: att.src, alt: att.title || ev.kind || '' }),
+                  }, h('img', { src: att.src, alt: att.title || '', loading: 'lazy' })))) : null,
+                resAtts.length > 0 ? h('div', { className: 'tbp-ev-atts' },
+                  resAtts.map((att, idx) => h('button', {
+                    key: `${att.kind}:${att.ref}:${idx}`,
+                    type: 'button',
+                    className: 'tbp-ev-att-chip',
+                    title: `${att.title || att.ref} (${att.ref})`,
+                    onClick: () => openRichResource(att),
                   },
-                ],
-                trigger: ({ toggle }) => h('button', {
-                  type: 'button',
-                  className: 'tbp-btn tbp-ev-kind-btn',
-                  disabled: busy,
-                  'aria-label': t('evidenceKindLabel'),
-                  onClick: toggle,
+                  h('span', { className: 'tbp-link-ico' }, h(ResourceIcon, { kind: att.kind, subtype: att.subtype, size: 13 })),
+                  h('span', { className: 'tbp-ev-att-title' }, att.title || att.ref),
+                  h(Tag, { tone: att.kind === 'canvas' ? 'info' : 'neutral' }, attachmentTypeLabel(att))))) : null)
+            })) : null,
+          evComposerOpen ? h('div', {
+            className: 'tbp-ev-composer',
+            onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
+            onDrop: e => {
+              if (!canUploadImage) return
+              const imgs = extractClipboardImageFiles(e.dataTransfer)
+              if (imgs.length > 0) {
+                e.preventDefault()
+                void uploadEvidenceImages(imgs)
+              }
+            },
+          },
+          canUploadImage ? h('input', {
+            ref: evFileInputRef,
+            type: 'file',
+            accept: 'image/png,image/jpeg,image/webp,image/gif',
+            multiple: true,
+            style: { display: 'none' },
+            onChange: e => {
+              const files = Array.from(e.target.files ?? [])
+              e.target.value = ''
+              if (files.length > 0) void uploadEvidenceImages(files)
+            },
+          }) : null,
+          h('div', { className: 'tbp-ev-form-row' },
+            h(PortalMenu, {
+              align: 'start',
+              selectedId: evKind,
+              items: [
+                ...evidenceKindChoices.map(item => ({
+                  key: item.kind,
+                  label: item.required ? `${item.kind} (${t('evidenceRequiredTag')})` : item.kind,
+                  onSelect: () => { setEvKind(item.kind); setEvError(null) },
+                })),
+                '-',
+                {
+                  key: '__custom__',
+                  label: t('evidenceKindCustom'),
+                  onSelect: () => { setEvKind('__custom__'); setEvError(null) },
                 },
-                h('span', { className: 'tbp-kv-mono' }, evKind === '__custom__' ? t('evidenceKindCustom') : evKind),
-                h(IconChevronDownOutlineRegular, { size: 11 })),
-              }),
-              evKind === '__custom__' ? h(Input, {
-                className: 'tbp-input',
-                value: evCustomKind,
+              ],
+              trigger: ({ toggle }) => h('button', {
+                type: 'button',
+                className: 'tbp-btn tbp-ev-kind-btn',
                 disabled: busy,
-                placeholder: t('customEvidencePh'),
-                'aria-label': t('customEvidencePh'),
-                onChange: e => { setEvCustomKind(e.target.value); if (evError) setEvError(null) },
-                onKeyDown: e => {
-                  if (isComposingEvent(e)) return
-                  if (e.key === 'Escape') { e.preventDefault(); setEvComposerOpen(false) }
-                },
-              }) : null),
-            h(Input, {
-              ref: evSummaryInputRef,
+                'aria-label': t('evidenceKindLabel'),
+                onClick: toggle,
+              },
+              h('span', { className: 'tbp-kv-mono' }, evKind === '__custom__' ? t('evidenceKindCustom') : evKind),
+              h(IconChevronDownOutlineRegular, { size: 11 })),
+            }),
+            evKind === '__custom__' ? h(Input, {
               className: 'tbp-input',
-              value: evSummary,
+              value: evCustomKind,
               disabled: busy,
-              placeholder: t('evidenceSummaryPh'),
-              'aria-label': t('evidenceSummaryPh'),
-              onChange: e => setEvSummary(e.target.value),
+              placeholder: t('customEvidencePh'),
+              'aria-label': t('customEvidencePh'),
+              onChange: e => { setEvCustomKind(e.target.value); if (evError) setEvError(null) },
               onKeyDown: e => {
                 if (isComposingEvent(e)) return
-                if (e.key === 'Enter' && evSummary.trim()) {
-                  e.preventDefault()
-                  void submitEvidence()
-                } else if (e.key === 'Escape') {
-                  e.preventDefault()
-                  setEvComposerOpen(false)
-                }
+                if (e.key === 'Escape') { e.preventDefault(); closeEvidenceComposer() }
               },
-            }),
-            h(Input, {
-              className: 'tbp-input',
-              value: evUri,
-              disabled: busy,
-              placeholder: t('evidenceUriPh'),
-              'aria-label': t('evidenceUriPh'),
-              onChange: e => setEvUri(e.target.value),
-              onKeyDown: e => {
-                if (isComposingEvent(e)) return
-                if (e.key === 'Enter' && evSummary.trim()) {
-                  e.preventDefault()
-                  void submitEvidence()
-                } else if (e.key === 'Escape') {
-                  e.preventDefault()
-                  setEvComposerOpen(false)
-                }
-              },
-            }),
-            evError ? h('span', { className: 'tbp-policy-err', role: 'alert' }, evError) : null,
-            h('div', { className: 'tbp-note-composer-foot' },
-              h('span', null),
-              h('div', { style: { display: 'flex', gap: 6 } },
-                h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setEvComposerOpen(false); setEvError(null) } }, t('cancel')),
-                h(Button, {
-                  size: 'sm',
-                  variant: 'primary',
-                  disabled: busy || !evSummary.trim() || (evKind === '__custom__' && !evCustomKind.trim()),
-                  onClick: () => void submitEvidence(),
-                }, t('evidenceAddBtn')))))
+            }) : null),
+          h('textarea', {
+            ref: evSummaryInputRef,
+            className: 'tbp-desc tbp-ev-summary-in',
+            rows: 2,
+            value: evSummary,
+            disabled: busy,
+            placeholder: t('evidenceSummaryPh'),
+            'aria-label': t('evidenceSummaryPh'),
+            onChange: e => setEvSummary(e.target.value),
+            onPaste: e => {
+              if (!canUploadImage) return
+              const imgs = extractClipboardImageFiles(e.clipboardData)
+              if (imgs.length > 0) {
+                e.preventDefault()
+                void uploadEvidenceImages(imgs)
+              }
+            },
+            onKeyDown: e => {
+              if (isComposingEvent(e)) return
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && evSummary.trim()) {
+                e.preventDefault()
+                void submitEvidence()
+              } else if (e.key === 'Escape') {
+                e.preventDefault()
+                closeEvidenceComposer()
+              }
+            },
+          }),
+          (evUriOpen || evUri) ? h(Input, {
+            className: 'tbp-input',
+            value: evUri,
+            disabled: busy,
+            placeholder: t('evidenceUriPh'),
+            'aria-label': t('evidenceUriPh'),
+            onChange: e => setEvUri(e.target.value),
+            onKeyDown: e => {
+              if (isComposingEvent(e)) return
+              if (e.key === 'Enter' && evSummary.trim()) {
+                e.preventDefault()
+                void submitEvidence()
+              } else if (e.key === 'Escape') {
+                e.preventDefault()
+                closeEvidenceComposer()
+              }
+            },
+          }) : null,
+          evAttachments.length > 0 ? h('div', { className: 'tbp-ev-staged' },
+            evAttachments.map((att, idx) => {
+              const isImg = att.kind === 'image' || (att.kind === 'file' && IMAGE_EXT_RE.test(att.ref || ''))
+              const src = isImg ? resolveImageSrc(att.ref, att.cwd || project?.cwd || '') : ''
+              if (isImg && src) {
+                return h('div', { key: `${att.kind}:${att.ref}:${idx}`, className: 'tbp-composer-thumb' },
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-composer-thumb-img',
+                    onClick: () => onPreviewImage?.({ src, alt: att.title || '' }),
+                  }, h('img', { src, alt: att.title || '' })),
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-composer-thumb-del',
+                    'aria-label': t('evidenceRemoveAttachment'),
+                    onClick: () => removeEvidenceAttachment(idx),
+                  }, h(IconCloseOutlineRegular, { size: 10 })))
+              }
+              return h('span', { key: `${att.kind}:${att.ref}:${idx}`, className: 'tbp-ev-stage-chip' },
+                h(ResourceIcon, { kind: att.kind, subtype: att.subtype, size: 12 }),
+                h('span', { className: 'tbp-ev-stage-title', title: att.ref }, att.title || att.ref),
+                h('button', {
+                  type: 'button',
+                  className: 'tbp-ev-stage-del',
+                  'aria-label': t('evidenceRemoveAttachment'),
+                  onClick: () => removeEvidenceAttachment(idx),
+                }, h(IconCloseOutlineRegular, { size: 10 })))
+            })) : null,
+          evError ? h('span', { className: 'tbp-policy-err', role: 'alert' }, evError) : null,
+          h('div', { className: 'tbp-note-composer-foot' },
+            h('div', { className: 'tbp-composer-tools' },
+              canUploadImage ? h('button', {
+                type: 'button',
+                className: 'tbp-composer-slash-btn',
+                disabled: busy || evUploading || evAttachments.length >= MAX_ATTACHMENTS_PER_EVIDENCE,
+                onMouseDown: e => e.preventDefault(),
+                onClick: () => evFileInputRef.current?.click(),
+              }, h(IconImageGlyph, { size: 12 }), evUploading ? t('composerUploadingImage') : t('evidenceAttachImage')) : null,
+              h('button', {
+                type: 'button',
+                className: 'tbp-composer-slash-btn',
+                disabled: busy || evAttachments.length >= MAX_ATTACHMENTS_PER_EVIDENCE,
+                onMouseDown: e => e.preventDefault(),
+                onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: addEvidenceAttachment }),
+              }, h(IconLinkOutlineRegular, { size: 12 }), t('evidenceAttachResource')),
+              (!evUriOpen && !evUri) ? h('button', {
+                type: 'button',
+                className: 'tbp-composer-slash-btn',
+                disabled: busy,
+                onMouseDown: e => e.preventDefault(),
+                onClick: () => setEvUriOpen(true),
+              }, t('evidenceToggleUri')) : null),
+            h('div', { style: { display: 'flex', gap: 6 } },
+              h(Button, { size: 'sm', variant: 'ghost', onClick: closeEvidenceComposer }, t('cancel')),
+              h(Button, {
+                size: 'sm',
+                variant: 'primary',
+                disabled: busy || evUploading || !evSummary.trim() || (evKind === '__custom__' && !evCustomKind.trim()),
+                onClick: () => void submitEvidence(),
+              }, t(evEditId ? 'evidenceSaveBtn' : 'evidenceAddBtn')))))
             : (taskEvidences.length === 0 && requiredEvidences.length === 0 ? h('button', {
               type: 'button',
               className: 'tbp-ghost-add-btn',
               disabled: busy,
               onClick: () => openEvidenceComposer(),
-            }, h(IconPlusOutlineRegular, { size: 12 }), h('span', null, t('evidenceAddTrigger'))) : null),
-          canShowAsBuilt ? h('div', { className: 'tbp-asbuilt-row' },
-            h(Button, {
-              size: 'sm',
-              variant: 'outline',
-              disabled: asBuiltBusy || hardBusy,
-              icon: h(taskHasAsBuilt ? IconRefreshOutlineRegular : IconListPenOutlineRegular, { size: 12 }),
-              onClick: () => void handleGenerateAsBuilt(),
-            }, asBuiltBusy ? t('asBuiltRunning') : t(taskHasAsBuilt ? 'asBuiltRefreshBtn' : 'asBuiltWriteBtn'))) : null)
+            }, h(IconPlusOutlineRegular, { size: 12 }), h('span', null, t('evidenceAddTrigger'))) : null))
 
         const linksNode = h('section', { ref: linksSecRef, className: 'tbp-section' },
           h('div', { className: 'tbp-sec-head' },
@@ -7414,16 +8389,16 @@ window.__ModuleLoader__.load({
             h(Button, {
               size: 'sm', variant: 'ghost', disabled: busy,
               icon: h(IconPlusOutlineRegular, { size: 12 }),
-              onClick: () => setLinkPickerOpen(true),
+              onClick: () => setPickerState({ mode: 'link', initialTab: 'memorial', allowImages: true }),
             }, t('specLinkAction'))),
           taskLinks.length === 0
             ? h('button', {
               type: 'button',
               className: 'tbp-empty-action-row',
               disabled: busy,
-              onClick: () => setLinkPickerOpen(true),
+              onClick: () => setPickerState({ mode: 'link', initialTab: 'memorial', allowImages: true }),
             }, h(IconPlusOutlineRegular, { size: 12 }), h('span', null, t('specEmptyLinksRow')))
-            : h('div', { className: 'tbp-links-list' },
+            : h('div', { className: `tbp-links-list${isSpecLayout ? ' is-grid' : ''}` },
               taskLinks.map(link => {
                 const typeLabel = link.kind === 'memorial'
                   ? t(link.subtype === 'board' ? 'linkTypeBoard' : 'linkTypeDoc')
@@ -7444,7 +8419,11 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'tbp-row-hover-acts' },
                     link.kind !== 'memorial' ? wrapTip(t('linkPreview'), h('button', {
                       type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkPreview'),
-                      onClick: () => setPreviewTarget({ path: link.ref, cwd: link.cwd || project?.cwd || '', title: link.title }),
+                      onClick: () => {
+                        const target = { path: link.ref, cwd: link.cwd || project?.cwd || '', title: link.title }
+                        if (link.kind === 'canvas') setCanvasPreviewTarget(target)
+                        else setPreviewTarget(target)
+                      },
                     }, h(IconRightUpOutlineRegular, { size: 12 })), 'top') : null,
                     wrapTip(t('linkCopyPath'), h('button', {
                       type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('linkCopyPath'),
@@ -7456,18 +8435,18 @@ window.__ModuleLoader__.load({
                     }, h(IconCloseOutlineRegular, { size: 12 })), 'top')))
               })))
 
-        const specImagesRailNode = specImageUrls.length > 0 ? h('section', { className: 'tbp-section tbp-spec-imgs-sec' },
+        const taskVisualsRailNode = allTaskImages.length > 0 ? h('section', { className: 'tbp-section tbp-spec-imgs-sec' },
           h('div', { className: 'tbp-sec-head' },
-            h('h3', { className: 'tbp-sec-title' }, h(IconImageGlyph, { size: 13 }), t('sectionSpecImages'),
-              h('span', { className: 'tbp-sec-cnt' }, specImageUrls.length))),
+            h('h3', { className: 'tbp-sec-title' }, h(IconImageGlyph, { size: 13 }), t('sectionVisualAssets'),
+              h('span', { className: 'tbp-sec-cnt' }, allTaskImages.length))),
           h('div', { className: 'tbp-spec-thumbs' },
-            specImageUrls.map((url, idx) => h('button', {
-              key: url,
+            allTaskImages.map((img, idx) => h('button', {
+              key: img.src,
               type: 'button',
               className: 'tbp-spec-thumb-btn',
               'aria-label': `${t('specLightboxDialog')} ${idx + 1}`,
-              onClick: () => onPreviewImage?.({ src: url, alt: '' }),
-            }, h('img', { src: url, alt: '', loading: 'lazy' }))))) : null
+              onClick: () => onPreviewImage?.({ src: img.src, alt: img.alt || '' }),
+            }, h('img', { src: img.src, alt: img.alt || '', loading: 'lazy' }))))) : null
 
         const subtasksNode = h('section', { ref: subtasksSecRef, className: 'tbp-section' },
           h('div', { className: 'tbp-sec-head' },
@@ -7486,30 +8465,56 @@ window.__ModuleLoader__.load({
               const subStage = stageById.get(sub.statusId)
               const done = subStage?.category === 'completed'
               const subProj = state.projects.find(p => p.id === sub.projectId)
+              const subIdent = `${subProj?.key ?? 'TASK'}-${sub.number}`
               const subRt = getTaskRuntime(sub, runtime)
-              return h('div', {
-                key: sub.id,
-                className: 'tbp-sub-row',
-                onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, sub) : undefined,
-              },
-                Checkbox
-                  ? h(Checkbox, { checked: done, disabled: busy, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => void toggleSubtask(sub) })
-                  : h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => void toggleSubtask(sub) }),
-                h('span', { className: 'tbp-card-id' }, `${subProj?.key ?? 'TASK'}-${sub.number}`),
-                h('button', {
-                  type: 'button',
-                  className: `tbp-sub-btn${done ? ' is-done' : ''}`,
-                  onClick: () => onSelectTask(sub.id),
-                }, sub.title),
-                h(RuntimeBadge, { rt: subRt }),
-                h('div', { className: 'tbp-row-hover-acts' },
-                  wrapTip(t('specStartSubtaskChat'), h('button', {
+              const subHasChildren = state.tasks.some(tk => tk.parentTaskId === sub.id)
+              const isConfirmDel = confirmDelSubId === sub.id
+              return h('div', { key: sub.id, className: 'tbp-sub-entry' },
+                h('div', {
+                  className: 'tbp-sub-row',
+                  onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, sub) : undefined,
+                },
+                  Checkbox
+                    ? h(Checkbox, { checked: done, disabled: busy, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => void toggleSubtask(sub) })
+                    : h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => void toggleSubtask(sub) }),
+                  h('span', { className: 'tbp-card-id' }, subIdent),
+                  h('button', {
                     type: 'button',
-                    className: 'tbp-btn',
-                    'data-ghost': 'true',
-                    'aria-label': t('specStartSubtaskChat'),
-                    onClick: e => { e.stopPropagation(); onOpenStartChat(sub) },
-                  }, h(IconPlayOutlineRegular, { size: 12 })), 'top')))
+                    className: `tbp-sub-btn${done ? ' is-done' : ''}`,
+                    onClick: () => onSelectTask(sub.id),
+                  }, sub.title),
+                  h(RuntimeBadge, { rt: subRt }),
+                  h('div', { className: 'tbp-row-hover-acts' },
+                    wrapTip(t('specStartSubtaskChat'), h('button', {
+                      type: 'button',
+                      className: 'tbp-btn',
+                      'data-ghost': 'true',
+                      'aria-label': t('specStartSubtaskChat'),
+                      onClick: e => { e.stopPropagation(); onOpenStartChat(sub) },
+                    }, h(IconPlayOutlineRegular, { size: 12 })), 'top'),
+                    wrapTip(t('deleteSubtask'), h('button', {
+                      type: 'button',
+                      className: 'tbp-btn tbp-sub-del-ghost',
+                      'data-ghost': 'true',
+                      disabled: busy,
+                      'aria-label': `${t('deleteSubtask')}: ${subIdent}`,
+                      onClick: e => {
+                        e.stopPropagation()
+                        if (subHasChildren && onDeleteTask) onDeleteTask(sub)
+                        else setConfirmDelSubId(cur => (cur === sub.id ? null : sub.id))
+                      },
+                    }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))),
+                isConfirmDel ? h('div', { className: 'tbp-confirm-bar' },
+                  h('span', null, tf('deleteTaskConfirm', { id: subIdent })),
+                  h('div', { style: { display: 'flex', gap: 6 } },
+                    h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelSubId(null) }, t('cancel')),
+                    h(Button, {
+                      size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy,
+                      onClick: async () => {
+                        const ok = await mutate({ action: 'delete_task', taskId: sub.id, expectedVersion: sub.version }, t('taskDeleted'))
+                        if (ok) setConfirmDelSubId(null)
+                      },
+                    }, t('delete')))) : null)
             })) : null,
           (subtaskComposerOpen || newSubtaskText)
             ? h('div', { className: 'tbp-inline-add' },
@@ -7548,6 +8553,18 @@ window.__ModuleLoader__.load({
             }, h(IconPlusOutlineRegular, { size: 12 }), h('span', null, t('specAddSubtaskTrigger'))))
 
         const notesNode = h('section', { ref: timelineSecRef, className: 'tbp-section' },
+          canUploadImage ? h('input', {
+            ref: noteFileInputRef,
+            type: 'file',
+            accept: 'image/png,image/jpeg,image/webp,image/gif',
+            multiple: true,
+            style: { display: 'none' },
+            onChange: e => {
+              const files = Array.from(e.target.files ?? [])
+              e.target.value = ''
+              if (files.length > 0) void uploadNoteImages(files, noteUploadTargetRef.current)
+            },
+          }) : null,
           h('div', { className: 'tbp-sec-head' },
             h('h3', { className: 'tbp-sec-title' }, h(IconListPenOutlineRegular, { size: 14 }), t('sectionTimeline'),
               task.notes.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, task.notes.length) : null),
@@ -7605,59 +8622,128 @@ window.__ModuleLoader__.load({
                           if (ok) setConfirmDelNoteId(null)
                         },
                       }, t('delete')))) : null,
-                  isEditing ? h('div', { className: 'tbp-note-composer' },
-                    h('textarea', {
-                      className: 'tbp-desc',
-                      style: { minHeight: 64 },
-                      value: editNoteText,
-                      disabled: busy,
-                      onChange: e => setEditNoteText(e.target.value),
-                      onKeyDown: e => {
-                        if (isComposingEvent(e)) return
-                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                          e.preventDefault()
-                          void saveEditNote(note.id)
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault()
-                          setEditNoteId(null)
-                          setEditNoteText('')
-                        }
-                      },
-                    }),
-                    h('div', { className: 'tbp-note-composer-foot' },
-                      h('span', { className: 'tbp-composer-hint' }, t('specNoteShortcutHint')),
-                      h('div', { style: { display: 'flex', gap: 6 } },
-                        h(Button, { size: 'sm', variant: 'outline', onClick: () => { setEditNoteId(null); setEditNoteText('') } }, t('cancel')),
-                        h(Button, { size: 'sm', variant: 'primary', disabled: busy || !editNoteText.trim(), onClick: () => void saveEditNote(note.id) }, t('save')))))
-                    : h(SpecMarkdownView, { text: note.body, variant: 'compact', className: 'tbp-note-md', onPreviewImage })))
+                  isEditing ? h('div', {
+                    className: 'tbp-note-composer',
+                    onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
+                    onDrop: e => {
+                      if (!canUploadImage) return
+                      const imgs = extractClipboardImageFiles(e.dataTransfer)
+                      if (imgs.length > 0) {
+                        e.preventDefault()
+                        void uploadNoteImages(imgs, 'edit')
+                      }
+                    },
+                  },
+                  h('textarea', {
+                    ref: editNoteInputRef,
+                    className: 'tbp-desc',
+                    style: { minHeight: 64 },
+                    value: editNoteText,
+                    disabled: busy,
+                    onChange: e => setEditNoteText(e.target.value),
+                    onPaste: e => {
+                      if (!canUploadImage) return
+                      const imgs = extractClipboardImageFiles(e.clipboardData)
+                      if (imgs.length > 0) {
+                        e.preventDefault()
+                        void uploadNoteImages(imgs, 'edit')
+                      }
+                    },
+                    onKeyDown: e => {
+                      if (isComposingEvent(e)) return
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                        e.preventDefault()
+                        void saveEditNote(note.id)
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        setEditNoteId(null)
+                        setEditNoteText('')
+                      }
+                    },
+                  }),
+                  h('div', { className: 'tbp-note-composer-foot' },
+                    h('div', { className: 'tbp-composer-tools' },
+                      canUploadImage ? h('button', {
+                        type: 'button',
+                        className: 'tbp-composer-slash-btn',
+                        disabled: busy || noteUploading === 'edit',
+                        onMouseDown: e => e.preventDefault(),
+                        onClick: () => { noteUploadTargetRef.current = 'edit'; noteFileInputRef.current?.click() },
+                      }, h(IconImageGlyph, { size: 12 }), noteUploading === 'edit' ? t('composerUploadingImage') : t('noteAttachImage')) : null,
+                      h('button', {
+                        type: 'button',
+                        className: 'tbp-composer-slash-btn',
+                        disabled: busy,
+                        onMouseDown: e => e.preventDefault(),
+                        onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: item => insertResourceIntoNote('edit', item) }),
+                      }, h(IconLinkOutlineRegular, { size: 12 }), t('noteAttachResource')),
+                      h('span', { className: 'tbp-composer-hint' }, t('specNoteShortcutHint'))),
+                    h('div', { style: { display: 'flex', gap: 6 } },
+                      h(Button, { size: 'sm', variant: 'outline', onClick: () => { setEditNoteId(null); setEditNoteText('') } }, t('cancel')),
+                      h(Button, { size: 'sm', variant: 'primary', disabled: busy || !editNoteText.trim(), onClick: () => void saveEditNote(note.id) }, t('save')))))
+                    : h(SpecMarkdownView, { text: note.body, variant: 'compact', className: 'tbp-note-md', onPreviewImage, onOpenResource: handleOpenResourceUri })))
             })) : null,
           (noteComposerOpen || noteText)
-            ? h('div', { className: 'tbp-note-composer' },
-              h('textarea', {
-                ref: noteInputRef,
-                className: 'tbp-desc',
-                style: { minHeight: 68 },
-                value: noteText,
-                disabled: busy,
-                placeholder: t('notePlaceholder'),
-                'aria-label': t('notePlaceholder'),
-                onChange: e => setNoteText(e.target.value),
-                onKeyDown: e => {
-                  if (isComposingEvent(e)) return
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                    e.preventDefault()
-                    void addNote()
-                  } else if (e.key === 'Escape' && !noteText.trim()) {
-                    e.preventDefault()
-                    setNoteComposerOpen(false)
-                  }
-                },
-              }),
-              h('div', { className: 'tbp-note-composer-foot' },
-                h('span', { className: 'tbp-composer-hint' }, t('specNoteShortcutHint')),
-                h('div', { style: { display: 'flex', gap: 6 } },
-                  h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setNoteText(''); setNoteComposerOpen(false) } }, t('cancel')),
-                  h(Button, { size: 'sm', variant: 'primary', disabled: busy || !noteText.trim(), onClick: () => void addNote() }, t('addNote')))))
+            ? h('div', {
+              className: 'tbp-note-composer',
+              onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
+              onDrop: e => {
+                if (!canUploadImage) return
+                const imgs = extractClipboardImageFiles(e.dataTransfer)
+                if (imgs.length > 0) {
+                  e.preventDefault()
+                  void uploadNoteImages(imgs, 'new')
+                }
+              },
+            },
+            h('textarea', {
+              ref: noteInputRef,
+              className: 'tbp-desc',
+              style: { minHeight: 68 },
+              value: noteText,
+              disabled: busy,
+              placeholder: t('notePlaceholder'),
+              'aria-label': t('notePlaceholder'),
+              onChange: e => setNoteText(e.target.value),
+              onPaste: e => {
+                if (!canUploadImage) return
+                const imgs = extractClipboardImageFiles(e.clipboardData)
+                if (imgs.length > 0) {
+                  e.preventDefault()
+                  void uploadNoteImages(imgs, 'new')
+                }
+              },
+              onKeyDown: e => {
+                if (isComposingEvent(e)) return
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault()
+                  void addNote()
+                } else if (e.key === 'Escape' && !noteText.trim()) {
+                  e.preventDefault()
+                  setNoteComposerOpen(false)
+                }
+              },
+            }),
+            h('div', { className: 'tbp-note-composer-foot' },
+              h('div', { className: 'tbp-composer-tools' },
+                canUploadImage ? h('button', {
+                  type: 'button',
+                  className: 'tbp-composer-slash-btn',
+                  disabled: busy || noteUploading === 'new',
+                  onMouseDown: e => e.preventDefault(),
+                  onClick: () => { noteUploadTargetRef.current = 'new'; noteFileInputRef.current?.click() },
+                }, h(IconImageGlyph, { size: 12 }), noteUploading === 'new' ? t('composerUploadingImage') : t('noteAttachImage')) : null,
+                h('button', {
+                  type: 'button',
+                  className: 'tbp-composer-slash-btn',
+                  disabled: busy,
+                  onMouseDown: e => e.preventDefault(),
+                  onClick: () => setPickerState({ mode: 'pick', initialTab: 'canvas', allowImages: true, onPicked: item => insertResourceIntoNote('new', item) }),
+                }, h(IconLinkOutlineRegular, { size: 12 }), t('noteAttachResource')),
+                h('span', { className: 'tbp-composer-hint' }, t('specNoteShortcutHint'))),
+              h('div', { style: { display: 'flex', gap: 6 } },
+                h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setNoteText(''); setNoteComposerOpen(false) } }, t('cancel')),
+                h(Button, { size: 'sm', variant: 'primary', disabled: busy || !noteText.trim(), onClick: () => void addNote() }, t('addNote')))))
             : h('button', {
               type: 'button',
               className: 'tbp-ghost-add-btn',
@@ -7666,15 +8752,28 @@ window.__ModuleLoader__.load({
             }, h(IconPlusOutlineRegular, { size: 12 }), h('span', null, t('specAddNoteTrigger'))))
 
         const modalsNode = h(React.Fragment, null,
-          linkPickerOpen ? h(ResourcePickerModal, {
+          pickerState ? h(ResourcePickerModal, {
             task,
             project,
+            mode: pickerState.mode,
+            initialTab: pickerState.initialTab,
+            allowImages: pickerState.allowImages !== false,
             onLink: handleLinkResource,
-            onClose: () => setLinkPickerOpen(false),
+            onPick: pickerState.onPicked,
+            onClose: () => setPickerState(null),
+            showToast,
+          }) : null,
+          canvasPreviewTarget ? h(CanvasPreviewModal, {
+            target: canvasPreviewTarget,
+            sessionId: activeSessionId || task.primarySessionId || task.sessionIds[0] || null,
+            onOpenInSidebar: (activeSessionId || task.primarySessionId || task.sessionIds[0]) ? openCanvasInSidebar : null,
+            onPreviewImage,
+            onClose: () => setCanvasPreviewTarget(null),
             showToast,
           }) : null,
           previewTarget ? h(FilePreviewModal, {
             target: previewTarget,
+            onPreviewImage,
             onClose: () => setPreviewTarget(null),
             showToast,
           }) : null,
@@ -7745,15 +8844,17 @@ window.__ModuleLoader__.load({
               h('article', { className: 'tbp-spec-paper' },
                 bannersNode,
                 titleNode,
+                wsNavNode,
                 specNode,
                 subtasksNode,
+                h('div', { ref: acceptanceSecRef, className: 'tbp-ws-acceptance' },
+                  evidencesNode,
+                  linksNode),
                 notesNode)),
             railOpen ? h('aside', { className: 'tbp-spec-rail' },
               railInspectorNode,
               chatsNode,
-              evidencesNode,
-              linksNode,
-              specImagesRailNode) : null,
+              taskVisualsRailNode) : null,
             modalsNode)
         }
 
@@ -7792,6 +8893,7 @@ window.__ModuleLoader__.load({
         onOpenParentPalette,
         onOpenSession,
         onTaskContextMenu,
+        onDeleteTask,
         onSaveAsRoutine,
         showToast,
       }) {
@@ -7926,9 +9028,9 @@ window.__ModuleLoader__.load({
                 onClick: () => onChangeDrawerMode?.(effectiveMode === 'split' ? 'chat' : 'split'),
               }, h(IconSplit, { size: 14 }))) : null,
               wrapTip(t('specFullscreenShortcut'), h('button', {
-                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('specExpand'),
+                type: 'button', className: 'tbp-btn tbp-drawer-full-btn', 'data-ghost': 'true', 'aria-label': t('specExpand'),
                 onClick: () => onOpenSpecView?.({ edit: false }),
-              }, h(IconExpand, { size: 14 }))),
+              }, h(IconExpand, { size: 13 }), h('span', { className: 'tbp-drawer-full-lbl' }, t('drawerFullViewBtn')))),
               h(PortalMenu, {
                 align: 'end',
                 items: overflowItems,
@@ -7960,6 +9062,7 @@ window.__ModuleLoader__.load({
                 onOpenParentPalette,
                 onOpenSession,
                 onTaskContextMenu,
+                onDeleteTask,
                 confirmDelete,
                 onCancelDelete: () => setConfirmDelete(false),
                 onDeleted: onClose,
@@ -8008,6 +9111,7 @@ window.__ModuleLoader__.load({
                 onOpenParentPalette,
                 onOpenSession,
                 onTaskContextMenu,
+                onDeleteTask,
                 confirmDelete,
                 onCancelDelete: () => setConfirmDelete(false),
                 onDeleted: onClose,
@@ -8039,6 +9143,7 @@ window.__ModuleLoader__.load({
         onOpenParentPalette,
         onOpenSession,
         onTaskContextMenu,
+        onDeleteTask,
         onSaveAsRoutine,
         onDirtyChange,
         leaveRef,
@@ -8116,9 +9221,9 @@ window.__ModuleLoader__.load({
 
         React.useEffect(() => {
           if (!leaveRef) return undefined
-          leaveRef.current = () => guardAction(() => onCollapseToDrawer?.())
+          leaveRef.current = () => guardAction(() => onCloseTask?.())
           return () => { leaveRef.current = null }
-        }, [leaveRef, guardAction, onCollapseToDrawer])
+        }, [leaveRef, guardAction, onCloseTask])
 
         React.useEffect(() => {
           if (chatTriggerNonce === lastChatTriggerRef.current) return
@@ -8365,7 +9470,7 @@ window.__ModuleLoader__.load({
                 className: 'tbp-btn tbp-spec-back-btn',
                 'data-ghost': 'true',
                 'aria-label': t('specBackToBoard'),
-                onClick: () => guardAction(() => onCollapseToDrawer?.()),
+                onClick: () => guardAction(() => onCloseTask?.()),
               }, h(IconChevronLeftOutlineRegular, { size: 13 }), h('span', null, t('specBoardShort'))),
               h('span', { className: 'tbp-vsep', 'aria-hidden': true }),
               h('div', { className: 'tbp-crumb' },
@@ -8474,6 +9579,7 @@ window.__ModuleLoader__.load({
                   onOpenParentPalette,
                   onOpenSession,
                   onTaskContextMenu,
+                  onDeleteTask,
                   confirmDelete,
                   onCancelDelete: () => setConfirmDelete(false),
                   onDeleted: onCloseTask,
@@ -8543,8 +9649,14 @@ window.__ModuleLoader__.load({
         tasksById,
         capabilities,
         subtasksCount,
+        subtasksByParent,
+        isParentExpanded,
+        onToggleParentExpand,
+        onToggleSubtask,
+        onDeleteSubtask,
         projectStagesCache,
         projectFilter,
+        hasActiveFacet = false,
         activeSessionId,
         onSelectSessionId,
         detailsOpen,
@@ -8564,9 +9676,17 @@ window.__ModuleLoader__.load({
         onOpenParentPalette,
         onOpenSession,
         onTaskContextMenu,
+        onDeleteTask,
         showToast,
       }) {
         const isWide = useMediaQuery('(min-width: 1240px)', false)
+        const [confirmDelSubId, setConfirmDelSubId] = React.useState(null)
+        const [closedOpen, setClosedOpen] = React.useState(false)
+        const [closedLimit, setClosedLimit] = React.useState(VIEW_LIMITS.focus.closed)
+
+        React.useEffect(() => {
+          setClosedLimit(VIEW_LIMITS.focus.closed)
+        }, [projectFilter])
 
         const selectedProject = selectedTask ? projectById.get(selectedTask.projectId) : null
         const selectedIdent = selectedTask ? `${selectedProject?.key ?? 'TASK'}-${selectedTask.number}` : ''
@@ -8578,6 +9698,164 @@ window.__ModuleLoader__.load({
 
         const mobileCls = selectedTask && !mobileQueueMode ? ' is-mobile-work' : ' is-mobile-queue'
 
+        const { openTasks, closedTasks } = React.useMemo(() => {
+          const open = []
+          const closed = []
+          for (const tk of tasks) {
+            const st = stageById.get(tk.statusId)
+            if (st && isClosedCategory(st.category)) closed.push(tk)
+            else open.push(tk)
+          }
+          return { openTasks: open, closedTasks: closed }
+        }, [tasks, stageById])
+
+        const selectedClosedIdx = React.useMemo(() => {
+          if (!selectedTask || closedTasks.length === 0) return -1
+          let root = selectedTask
+          const seen = new Set([root.id])
+          while (root.parentTaskId && tasksById.has(root.parentTaskId) && !seen.has(root.parentTaskId)) {
+            seen.add(root.parentTaskId)
+            root = tasksById.get(root.parentTaskId)
+          }
+          return closedTasks.findIndex(tk => tk.id === root.id)
+        }, [selectedTask, tasksById, closedTasks])
+
+        React.useEffect(() => {
+          if (selectedClosedIdx >= 0) setClosedOpen(true)
+        }, [selectedTask?.id, selectedClosedIdx])
+
+        const showClosedList = closedOpen || hasActiveFacet
+        const effClosedLimit = hasActiveFacet
+          ? closedTasks.length
+          : (closedLimit === Infinity ? closedTasks.length : Math.max(closedLimit, selectedClosedIdx >= 0 ? selectedClosedIdx + 1 : 0))
+        const shownClosedTasks = closedTasks.length > effClosedLimit ? closedTasks.slice(0, effClosedLimit) : closedTasks
+        const hiddenClosedCount = Math.max(0, closedTasks.length - shownClosedTasks.length)
+        const nextClosedStep = Math.min(hiddenClosedCount, VIEW_LIMITS.focus.step)
+        const closedExpanded = !hasActiveFacet && closedLimit > VIEW_LIMITS.focus.closed && closedTasks.length > VIEW_LIMITS.focus.closed
+
+        const renderFocusItem = tk => {
+          const st = stageById.get(tk.statusId)
+          const proj = projectById.get(tk.projectId)
+          const rt = getTaskRuntime(tk, runtime)
+          const subCounts = subtasksCount.get(tk.id) ?? { total: 0, done: 0 }
+          const childSubs = subtasksByParent?.get(tk.id) ?? []
+          const hasSubs = childSubs.length > 0
+          const subExpanded = hasSubs && Boolean(isParentExpanded?.(tk.id))
+          const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
+          const selected = selectedTask?.id === tk.id
+          const focused = focusedTaskId === tk.id
+          const linksCount = Array.isArray(tk.links) ? tk.links.length : 0
+          const hasMeta = projectFilter === 'all' || hasSubs || tk.sessionIds.length > 0 || linksCount > 0 || Boolean(tk.dueAt)
+          return h('div', { key: tk.id, className: 'tbp-focus-group' },
+            h('div', {
+              'data-task-id': tk.id,
+              className: `tbp-focus-item${selected ? ' is-selected' : ''}${focused ? ' is-focused' : ''}`,
+              'aria-current': selected ? 'true' : undefined,
+              onClick: () => {
+                onSelectTask(tk.id)
+                onSetMobileQueueMode(false)
+              },
+              onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, tk) : undefined,
+            },
+            h('div', { className: 'tbp-focus-item-top' },
+              h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 }),
+              h('span', { className: 'tbp-card-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
+              h(RuntimeBadge, { rt }),
+              h('span', { className: 'tbp-focus-item-top-end' },
+                h(PriorityIcon, { priority: tk.priority, size: 12 }))),
+            h('button', {
+              type: 'button',
+              className: 'tbp-focus-item-title-btn',
+              title: tk.title,
+              onClick: e => {
+                e.stopPropagation()
+                onSelectTask(tk.id)
+                onSetMobileQueueMode(false)
+              },
+            }, tk.title),
+            hasMeta ? h('div', { className: 'tbp-focus-item-meta' },
+              projectFilter === 'all' && proj ? h('span', { className: 'tbp-meta-item' },
+                h('span', { className: 'tbp-dot', style: { background: proj.color } }),
+                proj.key) : null,
+              hasSubs ? h('button', {
+                type: 'button',
+                className: 'tbp-sub-toggle',
+                'data-tone': subCounts.total > 0 && subCounts.done === subCounts.total ? 'ok' : undefined,
+                'aria-expanded': subExpanded,
+                'aria-label': `${t(subExpanded ? 'collapseSubtasksTip' : 'expandSubtasksTip')} (${subCounts.total > 0 ? `${subCounts.done}/${subCounts.total}` : childSubs.length})`,
+                onClick: e => {
+                  e.stopPropagation()
+                  onToggleParentExpand?.(tk.id)
+                },
+              },
+              h(subExpanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 11 }),
+              h(IconChecklistOutlineRegular, { size: 11 }),
+              subCounts.total > 0 ? `${subCounts.done}/${subCounts.total}` : String(childSubs.length)) : null,
+              tk.sessionIds.length > 0 ? h('span', { className: 'tbp-meta-item' },
+                h(IconNewChatOutlineRegular, { size: 11 }), tk.sessionIds.length) : null,
+              linksCount > 0 ? h('span', { className: 'tbp-meta-item' },
+                h(IconLinkOutlineRegular, { size: 11 }), linksCount) : null,
+              tk.dueAt ? h('span', {
+                className: 'tbp-meta-item',
+                'data-tone': dTone ?? undefined,
+              }, h(IconClockOutlineRegular, { size: 11 }), tk.dueAt) : null) : null),
+            subExpanded ? h('div', { className: 'tbp-focus-subs' },
+              childSubs.map(sub => {
+                const subSt = stageById.get(sub.statusId)
+                const subDone = subSt?.category === 'completed'
+                const subCancelled = subSt?.category === 'cancelled'
+                const subProj = projectById.get(sub.projectId) ?? proj
+                const subIdent = `${subProj?.key ?? 'TASK'}-${sub.number}`
+                const subSelected = selectedTask?.id === sub.id
+                const subNested = (subtasksByParent?.get(sub.id)?.length ?? 0) > 0
+                const isConfirmDel = confirmDelSubId === sub.id
+                return h('div', {
+                  key: sub.id,
+                  'data-task-id': sub.id,
+                  className: `tbp-card-sub-row tbp-focus-sub-row${subSelected ? ' is-selected' : ''}${subCancelled ? ' is-cancelled' : ''}`,
+                  onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, sub) : undefined,
+                },
+                h('span', { className: 'tbp-card-sub-chk', onClick: e => e.stopPropagation() },
+                  Checkbox
+                    ? h(Checkbox, { checked: subDone, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => onToggleSubtask?.(sub) })
+                    : h('input', { type: 'checkbox', checked: subDone, 'aria-label': sub.title, onChange: () => onToggleSubtask?.(sub) })),
+                h('span', { className: 'tbp-card-sub-id' }, subIdent),
+                h('button', {
+                  type: 'button',
+                  className: `tbp-card-sub-title${subDone || subCancelled ? ' is-done' : ''}`,
+                  title: sub.title,
+                  onClick: () => {
+                    onSelectTask(sub.id)
+                    onSetMobileQueueMode(false)
+                  },
+                }, sub.title),
+                isConfirmDel ? h('div', { className: 'tbp-sub-del-confirm' },
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-sub-del-yes',
+                    onClick: () => {
+                      setConfirmDelSubId(null)
+                      onDeleteSubtask?.(sub, { direct: true })
+                    },
+                  }, t('delete')),
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-sub-del-no',
+                    'aria-label': t('cancel'),
+                    onClick: () => setConfirmDelSubId(null),
+                  }, h(IconCloseOutlineRegular, { size: 11 })))
+                  : wrapTip(t('deleteSubtask'), h('button', {
+                    type: 'button',
+                    className: 'tbp-sub-del-btn',
+                    'aria-label': `${t('deleteSubtask')}: ${subIdent}`,
+                    onClick: () => {
+                      if (subNested) onDeleteSubtask?.(sub, { modal: true })
+                      else setConfirmDelSubId(sub.id)
+                    },
+                  }, h(IconTrashOutlineRegular, { size: 11 })), 'top'))
+              })) : null)
+        }
+
         return h('div', { className: `tbp-focus${mobileCls}` },
           h('aside', { className: 'tbp-focus-rail', 'aria-label': t('layoutFocus') },
             tasks.length === 0
@@ -8585,52 +9863,37 @@ window.__ModuleLoader__.load({
                 h(IconFlatListOutlineRegular, { size: 22 }),
                 h('p', { style: { fontWeight: 500, color: 'var(--tbp-t2)' } }, t('focusEmptyTitle')),
                 h('p', { style: { fontSize: 12 } }, t('focusEmptyHint')))
-              : tasks.map(tk => {
-                const st = stageById.get(tk.statusId)
-                const proj = projectById.get(tk.projectId)
-                const rt = getTaskRuntime(tk, runtime)
-                const subCounts = subtasksCount.get(tk.id) ?? { total: 0, done: 0 }
-                const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
-                const selected = selectedTask?.id === tk.id
-                const focused = focusedTaskId === tk.id
-                const linksCount = Array.isArray(tk.links) ? tk.links.length : 0
-                const hasMeta = projectFilter === 'all' || subCounts.total > 0 || tk.sessionIds.length > 0 || linksCount > 0 || Boolean(tk.dueAt)
-                return h('button', {
-                  key: tk.id,
-                  type: 'button',
-                  'data-task-id': tk.id,
-                  className: `tbp-focus-item${selected ? ' is-selected' : ''}${focused ? ' is-focused' : ''}`,
-                  'aria-current': selected ? 'true' : undefined,
-                  onClick: () => {
-                    onSelectTask(tk.id)
-                    onSetMobileQueueMode(false)
+              : h(React.Fragment, null,
+                openTasks.length === 0 && closedTasks.length > 0
+                  ? h('div', { className: 'tbp-focus-clear-note' }, t('focusActiveClear'))
+                  : openTasks.map(renderFocusItem),
+                closedTasks.length > 0 ? h(React.Fragment, null,
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-focus-closed-toggle',
+                    'aria-expanded': showClosedList,
+                    onClick: () => setClosedOpen(v => !v),
                   },
-                  onContextMenu: onTaskContextMenu ? e => onTaskContextMenu(e, tk) : undefined,
-                },
-                h('div', { className: 'tbp-focus-item-top' },
-                  h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 }),
-                  h('span', { className: 'tbp-card-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
-                  h(RuntimeBadge, { rt }),
-                  h('span', { className: 'tbp-focus-item-top-end' },
-                    h(PriorityIcon, { priority: tk.priority, size: 12 }))),
-                h('span', { className: 'tbp-focus-item-title' }, tk.title),
-                hasMeta ? h('div', { className: 'tbp-focus-item-meta' },
-                  projectFilter === 'all' && proj ? h('span', { className: 'tbp-meta-item' },
-                    h('span', { className: 'tbp-dot', style: { background: proj.color } }),
-                    proj.key) : null,
-                  subCounts.total > 0 ? h('span', {
-                    className: 'tbp-meta-item',
-                    'data-tone': subCounts.done === subCounts.total ? 'ok' : undefined,
-                  }, h(IconChecklistOutlineRegular, { size: 11 }), `${subCounts.done}/${subCounts.total}`) : null,
-                  tk.sessionIds.length > 0 ? h('span', { className: 'tbp-meta-item' },
-                    h(IconNewChatOutlineRegular, { size: 11 }), tk.sessionIds.length) : null,
-                  linksCount > 0 ? h('span', { className: 'tbp-meta-item' },
-                    h(IconLinkOutlineRegular, { size: 11 }), linksCount) : null,
-                  tk.dueAt ? h('span', {
-                    className: 'tbp-meta-item',
-                    'data-tone': dTone ?? undefined,
-                  }, h(IconClockOutlineRegular, { size: 11 }), tk.dueAt) : null) : null)
-              })),
+                  h(showClosedList ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 12 }),
+                  h('span', null, tf('focusClosedGroup', { n: closedTasks.length }))),
+                  showClosedList ? h(React.Fragment, null,
+                    shownClosedTasks.map(renderFocusItem),
+                    (hiddenClosedCount > 0 || closedExpanded) ? h('div', { className: 'tbp-more-bar' },
+                      hiddenClosedCount > 0 ? h('button', {
+                        type: 'button',
+                        className: 'tbp-more-btn',
+                        onClick: () => setClosedLimit(prev => (prev === Infinity ? Infinity : prev + VIEW_LIMITS.focus.step)),
+                      }, tf('showMoreTasks', { n: nextClosedStep })) : null,
+                      hiddenClosedCount > nextClosedStep ? h('button', {
+                        type: 'button',
+                        className: 'tbp-more-btn is-muted',
+                        onClick: () => setClosedLimit(Infinity),
+                      }, tf('showAllTasks', { n: closedTasks.length })) : null,
+                      closedExpanded ? h('button', {
+                        type: 'button',
+                        className: 'tbp-more-btn is-muted',
+                        onClick: () => setClosedLimit(VIEW_LIMITS.focus.closed),
+                      }, t('showLessTasks')) : null) : null) : null) : null)),
           h('section', { className: 'tbp-focus-work', 'aria-label': selectedIdent || t('layoutFocus') },
             !selectedTask
               ? h('div', { className: 'tbp-empty-state', style: { flex: 1 } },
@@ -8738,6 +10001,7 @@ window.__ModuleLoader__.load({
                     onOpenParentPalette,
                     onOpenSession,
                     onTaskContextMenu,
+                    onDeleteTask,
                     showToast,
                     className: isWide ? 'tbp-focus-details-side' : 'tbp-focus-details-full',
                   }) : null))))
@@ -9946,7 +11210,12 @@ window.__ModuleLoader__.load({
         const [pinBusyId, setPinBusyId] = React.useState(null)
         const [addingStarterKey, setAddingStarterKey] = React.useState(null)
         const [showClosed, setShowClosed] = React.useState(initialPrefs.showClosed !== false)
-        const [showSubtasks, setShowSubtasks] = React.useState(initialPrefs.showSubtasks === true)
+        const [compact, setCompact] = React.useState(initialPrefs.compact === true)
+        const [expandAllSubtasks, setExpandAllSubtasks] = React.useState(initialPrefs.expandAllSubtasks === true)
+        const [expandedParents, setExpandedParents] = React.useState(() => new Set())
+        const [collapsedParents, setCollapsedParents] = React.useState(() => new Set())
+        const [expandedLimits, setExpandedLimits] = React.useState(() => ({}))
+        const [listDelSubId, setListDelSubId] = React.useState(null)
         const [search, setSearch] = React.useState('')
         const [attentionOnly, setAttentionOnly] = React.useState(false)
         const [priorityFilter, setPriorityFilter] = React.useState('all')
@@ -9960,6 +11229,7 @@ window.__ModuleLoader__.load({
         const [expandedListDefaults, setExpandedListDefaults] = React.useState(() => new Set())
         const [mobileColKey, setMobileColKey] = React.useState(null)
         const [drawerMode, setDrawerMode] = React.useState('details')
+        const [detailSurface, setDetailSurface] = React.useState(initialPrefs.detailSurface === 'drawer' ? 'drawer' : 'full')
         const [specView, setSpecView] = React.useState(null)
         const [lightbox, setLightbox] = React.useState(null)
         const specDirtyRef = React.useRef(false)
@@ -9994,6 +11264,7 @@ window.__ModuleLoader__.load({
         const [dropTarget, setDropTarget] = React.useState(null)
         const ctxMenuSeqRef = React.useRef(0)
         const dragMetaRef = React.useRef(null)
+        const pendingScrollIdRef = React.useRef(null)
         const rootRef = React.useRef(null)
         const searchRef = React.useRef(null)
 
@@ -10010,10 +11281,16 @@ window.__ModuleLoader__.load({
             sortBy,
             routineSort,
             showClosed,
-            showSubtasks,
+            compact,
+            expandAllSubtasks,
+            detailSurface,
             collapsedCols: [...collapsedCols],
           })
-        }, [projectFilter, layout, groupBy, subGroupBy, sortBy, routineSort, showClosed, showSubtasks, collapsedCols])
+        }, [projectFilter, layout, groupBy, subGroupBy, sortBy, routineSort, showClosed, compact, expandAllSubtasks, detailSurface, collapsedCols])
+
+        React.useEffect(() => {
+          setExpandedLimits({})
+        }, [projectFilter, layout, groupBy, subGroupBy, sortBy])
 
         React.useEffect(() => {
           if (selectedTaskId) setSelectedRoutineId(null)
@@ -10044,8 +11321,18 @@ window.__ModuleLoader__.load({
         React.useEffect(() => {
           if (!focusedTaskId || !rootRef.current) return
           const el = rootRef.current.querySelector(`[data-task-id="${focusedTaskId}"]`)
-          el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+          if (el) el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
         }, [focusedTaskId])
+
+        React.useEffect(() => {
+          const targetId = pendingScrollIdRef.current
+          if (!targetId || !rootRef.current) return
+          const el = rootRef.current.querySelector(`[data-task-id="${targetId}"]`)
+          if (el) {
+            pendingScrollIdRef.current = null
+            el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+          }
+        }, [expandedLimits, collapsedCols, expandedDefaults, collapsedListGroups, expandedListDefaults, collapsedLanes])
 
         const stageById = React.useMemo(() => new Map((state?.stages ?? []).map(s => [s.id, s])), [state])
         const projectById = React.useMemo(() => new Map((state?.projects ?? []).map(p => [p.id, p])), [state])
@@ -10157,6 +11444,23 @@ window.__ModuleLoader__.load({
           })
         }, [scopedRoutines, effectiveRoutineFilter, search, routineSort, routineTasksMap, projectById, labelById, routinesNow])
 
+        const subtasksByParent = React.useMemo(() => {
+          const map = new Map()
+          for (const tk of state?.tasks ?? []) {
+            if (!tk.parentTaskId) continue
+            let list = map.get(tk.parentTaskId)
+            if (!list) {
+              list = []
+              map.set(tk.parentTaskId, list)
+            }
+            list.push(tk)
+          }
+          for (const [pid, list] of map.entries()) {
+            map.set(pid, list.toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt)))
+          }
+          return map
+        }, [state])
+
         const subtasksCount = React.useMemo(() => {
           const map = new Map()
           for (const tk of state?.tasks ?? []) {
@@ -10207,14 +11511,18 @@ window.__ModuleLoader__.load({
           })
         }, [sortBy])
 
-        const visibleTasks = React.useMemo(() => {
-          if (!state) return []
+        const visibleView = React.useMemo(() => {
+          if (!state) return { tasks: [], autoExpanded: new Set() }
           const q = search.trim().toLowerCase()
-          const filtered = state.tasks.filter(tk => {
+          const hasFacetFilter = Boolean(q || attentionOnly || priorityFilter !== 'all' || labelFilters.length > 0)
+          const passesScope = tk => {
             if (projectFilter !== 'all' && tk.projectId !== projectFilter) return false
             const st = stageById.get(tk.statusId)
             if (!showClosed && st && isClosedCategory(st.category)) return false
-            if (!showSubtasks && !q && !attentionOnly && tk.parentTaskId && tasksById.has(tk.parentTaskId)) return false
+            return true
+          }
+          const matchesTask = tk => {
+            if (!passesScope(tk)) return false
             if (priorityFilter !== 'all' && tk.priority !== priorityFilter) return false
             if (labelFilters.length > 0 && !labelFilters.every(id => tk.labelIds.includes(id))) return false
             if (attentionOnly) {
@@ -10232,25 +11540,92 @@ window.__ModuleLoader__.load({
               if (!hitTitle && !hitDesc && !hitId && !hitProj && !hitLabel) return false
             }
             return true
+          }
+          const includedIds = new Set()
+          const autoExpanded = new Set()
+          for (const tk of state.tasks) {
+            if (!matchesTask(tk)) continue
+            if (!tk.parentTaskId || !tasksById.has(tk.parentTaskId)) {
+              includedIds.add(tk.id)
+              continue
+            }
+            const chain = []
+            let cur = tasksById.get(tk.parentTaskId)
+            let scopeBroken = false
+            const seen = new Set([tk.id])
+            while (cur && !seen.has(cur.id)) {
+              seen.add(cur.id)
+              if (!passesScope(cur)) {
+                scopeBroken = true
+                break
+              }
+              chain.push(cur)
+              cur = cur.parentTaskId ? tasksById.get(cur.parentTaskId) ?? null : null
+            }
+            if (scopeBroken || chain.length === 0) {
+              includedIds.add(tk.id)
+            } else {
+              const root = chain[chain.length - 1]
+              includedIds.add(root.id)
+              if (hasFacetFilter) {
+                for (const ancestor of chain) autoExpanded.add(ancestor.id)
+              }
+            }
+          }
+          const topList = state.tasks.filter(tk => includedIds.has(tk.id))
+          return { tasks: sortTaskList(topList), autoExpanded }
+        }, [state, projectFilter, showClosed, priorityFilter, labelFilters, attentionOnly, search, stageById, projectById, labelById, tasksById, runtime, sortTaskList])
+
+        const visibleTasks = visibleView.tasks
+        const autoExpandedParents = visibleView.autoExpanded
+
+        const isParentExpanded = React.useCallback(taskId => {
+          if (expandAllSubtasks || autoExpandedParents.has(taskId)) return !collapsedParents.has(taskId)
+          return expandedParents.has(taskId)
+        }, [expandAllSubtasks, autoExpandedParents, collapsedParents, expandedParents])
+
+        const toggleParentExpand = React.useCallback(taskId => {
+          if (expandAllSubtasks || autoExpandedParents.has(taskId)) {
+            setCollapsedParents(prev => {
+              const next = new Set(prev)
+              if (next.has(taskId)) next.delete(taskId)
+              else next.add(taskId)
+              return next
+            })
+            return
+          }
+          setExpandedParents(prev => {
+            const next = new Set(prev)
+            if (next.has(taskId)) next.delete(taskId)
+            else next.add(taskId)
+            return next
           })
-          return sortTaskList(filtered)
-        }, [state, projectFilter, showClosed, showSubtasks, priorityFilter, labelFilters, attentionOnly, search, stageById, projectById, labelById, tasksById, runtime, sortTaskList])
+        }, [expandAllSubtasks, autoExpandedParents])
+
+        const hasActiveFacet = Boolean(search.trim() || attentionOnly || priorityFilter !== 'all' || labelFilters.length > 0)
 
         const columns = React.useMemo(() => {
           if (!state) return []
+          const sortClosedRecent = list => list.toSorted((a, b) => (
+            ((b.completedAt ?? b.updatedAt ?? 0) - (a.completedAt ?? a.updatedAt ?? 0))
+            || (b.number - a.number)
+          ))
           if (groupBy === 'stage') {
             if (projectFilter !== 'all') {
               const list = stagesForProject(state, projectFilter).filter(s => showClosed || !isClosedCategory(s.category))
-              return list.map(s => ({
-                key: s.id,
-                id: s.id,
-                title: s.name,
-                stage: s,
-                isStage: true,
-                stageIds: new Set([s.id]),
-                stageKey: stageKeyOf(s),
-                tasks: visibleTasks.filter(tk => tk.statusId === s.id),
-              }))
+              return list.map(s => {
+                const raw = visibleTasks.filter(tk => tk.statusId === s.id)
+                return {
+                  key: s.id,
+                  id: s.id,
+                  title: s.name,
+                  stage: s,
+                  isStage: true,
+                  stageIds: new Set([s.id]),
+                  stageKey: stageKeyOf(s),
+                  tasks: sortBy === 'manual' && isClosedCategory(s.category) ? sortClosedRecent(raw) : raw,
+                }
+              })
             }
             const globals = sortStages(state.stages.filter(s => s.projectId === null))
             const byKey = new Map()
@@ -10296,6 +11671,11 @@ window.__ModuleLoader__.load({
               const hit = cols.find(c => c.stageIds.has(tk.statusId))
               if (hit) hit.tasks.push(tk)
             }
+            if (sortBy === 'manual') {
+              for (const col of cols) {
+                if (isClosedCategory(col.stage.category)) col.tasks = sortClosedRecent(col.tasks)
+              }
+            }
             return cols
           }
           if (groupBy === 'priority') {
@@ -10333,7 +11713,7 @@ window.__ModuleLoader__.load({
             tasks: visibleTasks.filter(tk => tk.labelIds.length === 0),
           })
           return cols
-        }, [state, groupBy, projectFilter, showClosed, visibleTasks])
+        }, [state, groupBy, projectFilter, showClosed, sortBy, visibleTasks])
 
         const lanes = React.useMemo(() => {
           if (!state || layout !== 'board' || subGroupBy === 'none') return null
@@ -10375,21 +11755,127 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const isListGroupDefaultCollapsed = col => Boolean(
+          col.stage?.collapsedByDefault
+          || (col.isStage && isClosedCategory(col.stage?.category)),
+        )
+
         const isListGroupCollapsed = col => {
           if (collapsedListGroups.has(col.key)) return true
-          if (col.stage?.collapsedByDefault && !expandedListDefaults.has(col.key)) return true
+          if (hasActiveFacet && col.tasks.length > 0) return false
+          if (isListGroupDefaultCollapsed(col) && !expandedListDefaults.has(col.key)) return true
           return false
         }
 
         const toggleListGroupCollapse = col => {
           if (isListGroupCollapsed(col)) {
             setCollapsedListGroups(prev => { const next = new Set(prev); next.delete(col.key); return next })
-            if (col.stage?.collapsedByDefault) {
+            if (isListGroupDefaultCollapsed(col)) {
               setExpandedListDefaults(prev => { const next = new Set(prev); next.add(col.key); return next })
             }
           } else {
             setCollapsedListGroups(prev => { const next = new Set(prev); next.add(col.key); return next })
           }
+        }
+
+        const limitForContainer = React.useCallback((containerKey, baseLimit, total) => {
+          if (hasActiveFacet) return total
+          const custom = expandedLimits[containerKey]
+          if (custom === Infinity) return total
+          return Number.isFinite(custom) ? custom : baseLimit
+        }, [hasActiveFacet, expandedLimits])
+
+        const bumpContainerLimit = React.useCallback((containerKey, baseLimit, step, targetLimit = null) => {
+          setExpandedLimits(prev => {
+            const cur = prev[containerKey]
+            if (targetLimit === Infinity) return cur === Infinity ? prev : { ...prev, [containerKey]: Infinity }
+            const curNum = cur === Infinity ? Infinity : (Number.isFinite(cur) ? cur : baseLimit)
+            const nextVal = Number.isFinite(targetLimit) ? Math.max(curNum, targetLimit) : (curNum + step)
+            if (cur === nextVal) return prev
+            return { ...prev, [containerKey]: nextVal }
+          })
+        }, [])
+
+        const resetContainerLimit = React.useCallback(containerKey => {
+          setExpandedLimits(prev => {
+            if (!(containerKey in prev)) return prev
+            const next = { ...prev }
+            delete next[containerKey]
+            return next
+          })
+        }, [])
+
+        const sliceContainer = (list, containerKey, baseLimit, step) => {
+          const limit = limitForContainer(containerKey, baseLimit, list.length)
+          const shown = list.length > limit ? list.slice(0, limit) : list
+          const hidden = Math.max(0, list.length - shown.length)
+          const expanded = !hasActiveFacet && (containerKey in expandedLimits) && list.length > baseLimit
+          return { shown, hidden, total: list.length, nextStep: Math.min(hidden, step), expanded, baseLimit, step, containerKey }
+        }
+
+        const revealTaskInView = targetTaskId => {
+          const tk = tasksById.get(targetTaskId)
+          if (!tk) return false
+          let root = tk
+          const seen = new Set([root.id])
+          while (root.parentTaskId && tasksById.has(root.parentTaskId) && !seen.has(root.parentTaskId)) {
+            seen.add(root.parentTaskId)
+            root = tasksById.get(root.parentTaskId)
+          }
+          let changed = false
+          if (layout === 'list') {
+            const col = columns.find(c => c.tasks.some(item => item.id === root.id))
+            if (!col) return false
+            if (isListGroupCollapsed(col)) {
+              toggleListGroupCollapse(col)
+              changed = true
+            }
+            const idx = col.tasks.findIndex(item => item.id === root.id)
+            const isClosedCol = Boolean(col.isStage && isClosedCategory(col.stage?.category))
+            const base = isClosedCol ? VIEW_LIMITS.list.closed : VIEW_LIMITS.list.open
+            const cKey = `list:${col.key}`
+            if (idx >= limitForContainer(cKey, base, col.tasks.length)) {
+              bumpContainerLimit(cKey, base, VIEW_LIMITS.list.step, idx + 1)
+              changed = true
+            }
+            return changed
+          }
+          if (layout === 'board') {
+            const col = columns.find(c => c.tasks.some(item => item.id === root.id))
+            if (!col) return false
+            if (isColCollapsed(col)) {
+              toggleColCollapse(col)
+              changed = true
+            }
+            const isClosedCol = Boolean(col.isStage && isClosedCategory(col.stage?.category))
+            if (lanes) {
+              const lane = lanes.find(l => l.match(root))
+              if (lane) {
+                if (collapsedLanes.has(lane.key)) {
+                  setCollapsedLanes(prev => { const next = new Set(prev); next.delete(lane.key); return next })
+                  changed = true
+                }
+                const cellTasks = col.tasks.filter(lane.match)
+                const idx = cellTasks.findIndex(item => item.id === root.id)
+                const base = isClosedCol ? VIEW_LIMITS.swim.closed : VIEW_LIMITS.swim.open
+                const cKey = `swim:${lane.key}:${col.key}`
+                if (idx >= limitForContainer(cKey, base, cellTasks.length)) {
+                  bumpContainerLimit(cKey, base, VIEW_LIMITS.swim.step, idx + 1)
+                  changed = true
+                }
+              }
+              return changed
+            }
+            const idx = col.tasks.findIndex(item => item.id === root.id)
+            const base = isClosedCol ? VIEW_LIMITS.board.closed : VIEW_LIMITS.board.open
+            const cKey = `board:${col.key}`
+            if (idx >= limitForContainer(cKey, base, col.tasks.length)) {
+              bumpContainerLimit(cKey, base, VIEW_LIMITS.board.step, idx + 1)
+              changed = true
+            }
+            return changed
+          }
+          return false
         }
 
         const triageUrgencyOf = React.useCallback(tk => {
@@ -10425,7 +11911,37 @@ window.__ModuleLoader__.load({
           if (projectFilter !== 'all' && tk.projectId !== projectFilter) { setProjectFilter('all'); relaxed = true }
           const st = stageById.get(tk.statusId)
           if (!showClosed && st && isClosedCategory(st.category)) { setShowClosed(true); relaxed = true }
-          if (!showSubtasks && tk.parentTaskId && tasksById.has(tk.parentTaskId)) { setShowSubtasks(true); relaxed = true }
+          if (tk.parentTaskId && tasksById.has(tk.parentTaskId)) {
+            const ancestors = []
+            const seen = new Set([tk.id])
+            let cur = tasksById.get(tk.parentTaskId)
+            while (cur && !seen.has(cur.id)) {
+              seen.add(cur.id)
+              ancestors.push(cur)
+              const aSt = stageById.get(cur.statusId)
+              if (!showClosed && aSt && isClosedCategory(aSt.category)) { setShowClosed(true); relaxed = true }
+              cur = cur.parentTaskId ? tasksById.get(cur.parentTaskId) ?? null : null
+            }
+            if (ancestors.length > 0) {
+              const needExpand = ancestors.some(a => !isParentExpanded(a.id))
+              if (needExpand) {
+                setExpandedParents(prev => {
+                  const next = new Set(prev)
+                  for (const a of ancestors) next.add(a.id)
+                  return next
+                })
+                setCollapsedParents(prev => {
+                  let changed = false
+                  const next = new Set(prev)
+                  for (const a of ancestors) {
+                    if (next.delete(a.id)) changed = true
+                  }
+                  return changed ? next : prev
+                })
+                relaxed = true
+              }
+            }
+          }
           if (priorityFilter !== 'all' && tk.priority !== priorityFilter) { setPriorityFilter('all'); relaxed = true }
           if (labelFilters.length > 0 && !labelFilters.every(id => tk.labelIds.includes(id))) { setLabelFilters([]); relaxed = true }
           if (attentionOnly) {
@@ -10441,11 +11957,19 @@ window.__ModuleLoader__.load({
           }
           setFocusedTaskId(tk.id)
           setFocusQueueMobileMode(false)
+          if (layout !== 'focus' && detailSurface === 'full') {
+            specNonceRef.current += 1
+            setSpecView(prev => prev ?? { edit: false, nonce: specNonceRef.current, chatTriggerNonce: 0 })
+          }
           if (relaxed) return
+          if (revealTaskInView(tk.id)) {
+            pendingScrollIdRef.current = tk.id
+            return
+          }
           lastHandledNavSeqRef.current = navSeq
           const el = rootRef.current?.querySelector?.(`[data-task-id="${tk.id}"]`)
           el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-        }, [navSeq, selectedTaskId, state, tasksById, stageById, projectById, runtime, layout, projectFilter, showClosed, showSubtasks, priorityFilter, labelFilters, attentionOnly, search])
+        }, [navSeq, selectedTaskId, state, tasksById, stageById, projectById, runtime, layout, detailSurface, projectFilter, showClosed, isParentExpanded, priorityFilter, labelFilters, attentionOnly, search, columns, lanes, expandedLimits, collapsedCols, expandedDefaults, collapsedListGroups, expandedListDefaults, collapsedLanes])
 
         React.useEffect(() => {
           if (layout !== 'focus' || !state) return
@@ -10467,8 +11991,14 @@ window.__ModuleLoader__.load({
         }, [runtime])
 
         const openSpecView = React.useCallback(({ edit = false } = {}) => {
+          setDetailSurface('full')
           specNonceRef.current += 1
           setSpecView(prev => ({ edit: Boolean(edit), nonce: specNonceRef.current, chatTriggerNonce: prev?.chatTriggerNonce ?? 0 }))
+        }, [])
+
+        const collapseToDrawer = React.useCallback(() => {
+          setDetailSurface('drawer')
+          setSpecView(null)
         }, [])
 
         const handleSpecDirtyChange = React.useCallback(dirty => {
@@ -10487,7 +12017,11 @@ window.__ModuleLoader__.load({
           setFocusedTaskId(id)
           if (!selectedTaskId && drawerMode === 'chat') setDrawerMode('details')
           store.selectTask(id)
-        }, [selectedTaskId, drawerMode])
+          if (id && layout !== 'focus' && detailSurface === 'full') {
+            specNonceRef.current += 1
+            setSpecView(prev => prev ?? { edit: false, nonce: specNonceRef.current, chatTriggerNonce: 0 })
+          }
+        }, [selectedTaskId, drawerMode, layout, detailSurface])
 
         const handleSelectRoutine = React.useCallback(id => {
           if (id) {
@@ -10608,10 +12142,13 @@ window.__ModuleLoader__.load({
           store.selectTask(task.id)
           if (layout === 'focus') {
             setFocusQueueMobileMode(false)
+          } else if (detailSurface === 'full') {
+            specNonceRef.current += 1
+            setSpecView(prev => ({ edit: false, nonce: prev?.nonce ?? specNonceRef.current, chatTriggerNonce: (prev?.chatTriggerNonce ?? 0) + 1 }))
           } else {
             setDrawerMode(prev => (prev === 'split' ? 'split' : 'chat'))
           }
-        }, [canEmbedChat, handleOpenSession, layout])
+        }, [canEmbedChat, handleOpenSession, layout, detailSurface])
 
         const runMutate = React.useCallback(async (op, toastMsg = null) => {
           const isMoveOp = Boolean(op && (op.action === 'update_task' || op.action === 'move_task') && op.statusId && op.forceComplete !== true)
@@ -10695,6 +12232,32 @@ window.__ModuleLoader__.load({
           void runMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, priority })
         }, [runMutate])
 
+        const handleToggleSubtask = React.useCallback(sub => {
+          if (!state || !sub) return
+          const subStages = projectStagesCache.get(sub.projectId) ?? stagesForProject(state, sub.projectId)
+          const curStage = stageById.get(sub.statusId)
+          const isDone = curStage?.category === 'completed'
+          const target = isDone
+            ? (subStages.find(s => s.category === 'unstarted') ?? subStages[0])
+            : (subStages.find(s => s.category === 'completed') ?? subStages[subStages.length - 1])
+          if (!target || target.id === sub.statusId) return
+          void runMutate({ action: 'update_task', taskId: sub.id, expectedVersion: sub.version, statusId: target.id })
+        }, [state, projectStagesCache, stageById, runMutate])
+
+        const handleDeleteSubtask = React.useCallback(async (sub, opts = {}) => {
+          if (!sub) return
+          if (opts.modal || (subtasksByParent.get(sub.id)?.length ?? 0) > 0) {
+            setDeleteTaskTarget(sub)
+            return
+          }
+          const ok = await runMutate({ action: 'delete_task', taskId: sub.id, expectedVersion: sub.version }, t('taskDeleted'))
+          if (ok) {
+            if (selectedTaskId === sub.id) store.selectTask(null)
+            if (focusedTaskId === sub.id) setFocusedTaskId(null)
+            setListDelSubId(prev => (prev === sub.id ? null : prev))
+          }
+        }, [subtasksByParent, runMutate, selectedTaskId, focusedTaskId])
+
         const handleMoveOrder = React.useCallback((task, dir) => {
           if (!state) return
           const peers = state.tasks
@@ -10734,13 +12297,14 @@ window.__ModuleLoader__.load({
 
           items.push({ id: 'open', label: t('openDetails'), icon: h(IconEditOutlineRegular, { size: 13 }) })
           handlers.set('open', () => {
-            setFocusedTaskId(task.id)
-            store.selectTask(task.id)
             if (layout === 'focus') {
+              setFocusedTaskId(task.id)
+              store.selectTask(task.id)
               setFocusDetailsOpen(true)
               setFocusQueueMobileMode(false)
             } else {
               setDrawerMode(prev => (prev === 'split' ? 'split' : 'details'))
+              handleSelectTask(task.id)
             }
           })
 
@@ -11227,7 +12791,9 @@ window.__ModuleLoader__.load({
               const curIdx = flat.findIndex(tk => tk.id === focusedTaskId)
               const dir = (lower === 'j' || e.key === 'ArrowDown') ? 1 : -1
               const nextIdx = curIdx < 0 ? 0 : Math.max(0, Math.min(flat.length - 1, curIdx + dir))
-              setFocusedTaskId(flat[nextIdx].id)
+              const nextId = flat[nextIdx].id
+              if (revealTaskInView(nextId)) pendingScrollIdRef.current = nextId
+              setFocusedTaskId(nextId)
               return
             }
 
@@ -11236,28 +12802,35 @@ window.__ModuleLoader__.load({
             const colIdx = activeCols.findIndex(c => c.tasks.some(tk => tk.id === focusedTaskId))
             const rowIdx = colIdx >= 0 ? activeCols[colIdx].tasks.findIndex(tk => tk.id === focusedTaskId) : -1
             if (colIdx < 0) {
-              setFocusedTaskId(activeCols[0].tasks[0].id)
+              const firstId = activeCols[0].tasks[0].id
+              if (revealTaskInView(firstId)) pendingScrollIdRef.current = firstId
+              setFocusedTaskId(firstId)
               return
             }
             if (isVert) {
               const dir = (lower === 'j' || e.key === 'ArrowDown') ? 1 : -1
               const list = activeCols[colIdx].tasks
               const nextRow = Math.max(0, Math.min(list.length - 1, rowIdx + dir))
-              setFocusedTaskId(list[nextRow].id)
+              const nextId = list[nextRow].id
+              if (revealTaskInView(nextId)) pendingScrollIdRef.current = nextId
+              setFocusedTaskId(nextId)
             } else {
               const dir = e.key === 'ArrowRight' ? 1 : -1
               const nextCol = Math.max(0, Math.min(activeCols.length - 1, colIdx + dir))
               const list = activeCols[nextCol].tasks
               const nextRow = Math.min(rowIdx, list.length - 1)
-              setFocusedTaskId(list[nextRow].id)
+              const nextId = list[nextRow].id
+              if (revealTaskInView(nextId)) pendingScrollIdRef.current = nextId
+              setFocusedTaskId(nextId)
             }
           }
           document.addEventListener('keydown', onKeyDown)
           return () => document.removeEventListener('keydown', onKeyDown)
         }, [
           palette, quickAddColKey, newTaskInitial, startChatTask, newProjectOpen, manageOpen, stageFormState, deleteStageState,
-          deleteTaskTarget, pendingDrop, ctxMenu, selectedTaskId, focusedTaskId, tasksById, handleQuickChat, handleSelectTask, layout, columns,
-          collapsedListGroups, expandedListDefaults, projectFilter, collapsedCols, expandedDefaults, triageTasks, focusDetailsOpen,
+          deleteTaskTarget, pendingDrop, ctxMenu, selectedTaskId, focusedTaskId, tasksById, handleQuickChat, handleSelectTask, layout, columns, lanes,
+          collapsedListGroups, expandedListDefaults, projectFilter, collapsedCols, expandedDefaults, collapsedLanes, expandedLimits, hasActiveFacet,
+          triageTasks, focusDetailsOpen,
           specView, lightbox, openSpecView, routineFormState, runRoutineTarget, deleteRoutineTarget, selectedRoutineId, openNewRoutineModal,
         ])
 
@@ -11282,11 +12855,13 @@ window.__ModuleLoader__.load({
           const parent = tk.parentTaskId ? tasksById.get(tk.parentTaskId) ?? null : null
           const lbls = tk.labelIds.map(id => labelById.get(id)).filter(Boolean)
           const subCounts = subtasksCount.get(tk.id) ?? { total: 0, done: 0 }
+          const childSubs = subtasksByParent.get(tk.id) ?? []
           const rt = getTaskRuntime(tk, runtime)
           const dropMode = dropTarget && dropTarget.targetTaskId === tk.id && dropTarget.colKey === col.key && dropTarget.laneKey === laneKey
             ? dropTarget.mode
             : null
-          const allowOrder = sortBy === 'manual' && groupBy === 'stage' && !lanes
+          const isClosedCol = Boolean(col.isStage && isClosedCategory(col.stage?.category))
+          const allowOrder = sortBy === 'manual' && groupBy === 'stage' && !lanes && !isClosedCol
           return h(TaskCard, {
             key: `${col.key}:${tk.id}`,
             task: tk,
@@ -11296,6 +12871,12 @@ window.__ModuleLoader__.load({
             parentTask: parent,
             labels: lbls,
             subCounts,
+            subtasks: childSubs,
+            subtasksExpanded: childSubs.length > 0 && isParentExpanded(tk.id),
+            selectedTaskId,
+            stageById,
+            projectById,
+            subtasksByParent,
             rt,
             projectStages: projectStagesCache.get(tk.projectId) ?? [],
             showProjectBadge: projectFilter === 'all',
@@ -11307,6 +12888,9 @@ window.__ModuleLoader__.load({
             dropMode,
             onSelect: handleSelectTask,
             onSelectParent: handleSelectTask,
+            onToggleSubtasksExpand: toggleParentExpand,
+            onToggleSubtask: handleToggleSubtask,
+            onDeleteSubtask: handleDeleteSubtask,
             onChangeStage: handleChangeStage,
             onChangePriority: handleChangePriority,
             onMoveOrder: handleMoveOrder,
@@ -11325,9 +12909,39 @@ window.__ModuleLoader__.load({
           })
         }
 
+        const renderMoreBar = (slice, cls = '') => {
+          if (slice.hidden === 0 && !slice.expanded) return null
+          return h('div', { className: `tbp-more-bar${cls ? ` ${cls}` : ''}` },
+            slice.hidden > 0 ? h('button', {
+              type: 'button',
+              className: 'tbp-more-btn',
+              onClick: e => {
+                e.stopPropagation()
+                bumpContainerLimit(slice.containerKey, slice.baseLimit, slice.step)
+              },
+            }, tf('showMoreTasks', { n: slice.nextStep })) : null,
+            slice.hidden > slice.nextStep ? h('button', {
+              type: 'button',
+              className: 'tbp-more-btn is-muted',
+              onClick: e => {
+                e.stopPropagation()
+                bumpContainerLimit(slice.containerKey, slice.baseLimit, slice.step, Infinity)
+              },
+            }, tf('showAllTasks', { n: slice.total })) : null,
+            slice.expanded ? h('button', {
+              type: 'button',
+              className: 'tbp-more-btn is-muted',
+              onClick: e => {
+                e.stopPropagation()
+                resetContainerLimit(slice.containerKey)
+              },
+            }, t('showLessTasks')) : null)
+        }
+
         const renderQuickAdd = col => {
+          const quickCls = col.tasks.length > 0 ? 'tbp-col-quick has-items' : 'tbp-col-quick'
           if (quickAddColKey === col.key) {
-            return h('div', { className: 'tbp-col-quick' },
+            return h('div', { className: quickCls },
               h(Input, {
                 className: 'tbp-input',
                 value: quickAddTitle,
@@ -11348,7 +12962,7 @@ window.__ModuleLoader__.load({
                 onClick: () => { setQuickAddColKey(null); setQuickAddTitle('') },
               }, h(IconCloseOutlineRegular, { size: 12 })))
           }
-          return h('div', { className: 'tbp-col-quick' },
+          return h('div', { className: quickCls },
             h('button', {
               type: 'button',
               className: 'tbp-col-quick-btn',
@@ -11372,7 +12986,10 @@ window.__ModuleLoader__.load({
             onClick: () => setManageOpen(true),
           }, t('manage')))
         const showTools = !isMobileFocus || mobileToolsOpen
-        return h('div', { className: 'tbp-root', ref: rootRef },
+        const mainCls = layout === 'focus'
+          ? 'tbp-main is-focus'
+          : (layout === 'board' && !lanes ? 'tbp-main is-board' : 'tbp-main')
+        return h('div', { className: 'tbp-root', 'data-density': compact ? 'compact' : undefined, ref: rootRef },
           h('header', { className: 'tbp-top', 'data-window-drag': '', 'data-focus-work': layout === 'focus' && selectedTask && !focusQueueMobileMode ? true : undefined },
             h('div', { className: 'tbp-row-head' },
               h('div', { className: 'tbp-brand' },
@@ -11507,6 +13124,13 @@ window.__ModuleLoader__.load({
                       trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
                         `${t('sortBy')}: ${t(`sort_${sortBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
                     }),
+                    wrapTip(t(compact ? 'comfortableMode' : 'compactMode'), h('button', {
+                      type: 'button',
+                      className: 'tbp-btn tbp-density-btn',
+                      'aria-pressed': compact,
+                      'aria-label': t('compactMode'),
+                      onClick: () => setCompact(v => !v),
+                    }, h(IconCompact, { size: 14 }))),
                     h('button', {
                       type: 'button',
                       className: 'tbp-btn',
@@ -11538,8 +13162,16 @@ window.__ModuleLoader__.load({
                 })) : null,
               h('div', { className: 'tbp-filter-end' },
                 h('label', { className: 'tbp-switch-row' },
-                  h(Switch, { checked: showSubtasks, onChange: setShowSubtasks, label: t('showSubtasks') }),
-                  h('span', null, t('showSubtasks'))),
+                  h(Switch, {
+                    checked: expandAllSubtasks,
+                    onChange: next => {
+                      setExpandAllSubtasks(next)
+                      setExpandedParents(new Set())
+                      setCollapsedParents(new Set())
+                    },
+                    label: t('expandSubtasks'),
+                  }),
+                  h('span', null, t('expandSubtasks'))),
                 h('label', { className: 'tbp-switch-row' },
                   h(Switch, { checked: showClosed, onChange: setShowClosed, label: t('showClosed') }),
                   h('span', null, t('showClosed'))),
@@ -11563,8 +13195,8 @@ window.__ModuleLoader__.load({
               onClick: () => setMobileColKey(col.key),
             }, renderColIcon(col), col.title, h('span', { style: { color: 'var(--tbp-t3)' } }, col.tasks.length)))) : null,
           h('div', { className: 'tbp-body' },
-            h('main', { id: 'tbp-main-view', className: layout === 'focus' ? 'tbp-main is-focus' : 'tbp-main' },
-              snap?.error ? h('div', { style: { padding: '12px 16px' } },
+            h('main', { id: 'tbp-main-view', className: mainCls },
+              snap?.error ? h('div', { className: 'tbp-error-wrap', style: { padding: '12px 16px' } },
                 h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' },
                   h(IconWarningTriangleOutlineRegular, { size: 15 }),
                   h('span', { style: { flex: 1 } }, `${t('loadFailed')}: ${snap.error}`),
@@ -11608,6 +13240,13 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'tbp-col-vert' }, col.title))
                     }
                   }
+                  const isClosedCol = Boolean(col.isStage && isClosedCategory(col.stage?.category))
+                  const colSlice = sliceContainer(
+                    col.tasks,
+                    `board:${col.key}`,
+                    isClosedCol ? VIEW_LIMITS.board.closed : VIEW_LIMITS.board.open,
+                    VIEW_LIMITS.board.step,
+                  )
                   const isAppendTarget = dropTarget?.mode === 'append' && dropTarget.colKey === col.key && dropTarget.laneKey === null
                   return h('section', {
                     key: col.key,
@@ -11641,7 +13280,9 @@ window.__ModuleLoader__.load({
                   },
                   col.tasks.length === 0
                     ? h('div', { className: 'tbp-col-empty' }, t('emptyColumn'))
-                    : col.tasks.map((tk, idx) => renderCardNode(tk, col, null, idx, col.tasks.length))),
+                    : h(React.Fragment, null,
+                      colSlice.shown.map((tk, idx) => renderCardNode(tk, col, null, idx, col.tasks.length)),
+                      renderMoreBar(colSlice))),
                   renderQuickAdd(col))
                 }),
                 groupBy === 'stage' ? h('button', {
@@ -11702,6 +13343,13 @@ window.__ModuleLoader__.load({
                         const colCollapsed = isColCollapsed(col)
                         const mobileHidden = col.key !== effectiveMobileColKey
                         const cellTasks = col.tasks.filter(lane.match)
+                        const isClosedCol = Boolean(col.isStage && isClosedCategory(col.stage?.category))
+                        const cellSlice = sliceContainer(
+                          cellTasks,
+                          `swim:${lane.key}:${col.key}`,
+                          isClosedCol ? VIEW_LIMITS.swim.closed : VIEW_LIMITS.swim.open,
+                          VIEW_LIMITS.swim.step,
+                        )
                         const isAppendTarget = dropTarget?.mode === 'append' && dropTarget.colKey === col.key && dropTarget.laneKey === lane.key
                         const cellDropActive = zoneDropState(col.key, lane.key)
                         return h('div', {
@@ -11721,7 +13369,9 @@ window.__ModuleLoader__.load({
                           ? h('span', null, cellTasks.length)
                           : cellTasks.length === 0
                             ? h('div', { className: 'tbp-col-empty' }, t('emptyColumn'))
-                            : cellTasks.map((tk, idx) => renderCardNode(tk, col, lane.key, idx, cellTasks.length)))
+                            : h(React.Fragment, null,
+                              cellSlice.shown.map((tk, idx) => renderCardNode(tk, col, lane.key, idx, cellTasks.length)),
+                              renderMoreBar(cellSlice)))
                       })) : null)
                 })) : null,
               state && layout === 'list' ? h('div', { className: 'tbp-list' },
@@ -11732,8 +13382,15 @@ window.__ModuleLoader__.load({
                     h('p', { style: { fontSize: 12 } }, t('emptyBoardHint')))
                   : columns.map(col => {
                     const collapsed = isListGroupCollapsed(col)
-                    const allowOrder = sortBy === 'manual' && groupBy === 'stage'
+                    const isClosedCol = Boolean(col.isStage && isClosedCategory(col.stage?.category))
+                    const allowOrder = sortBy === 'manual' && groupBy === 'stage' && !isClosedCol
                     const listDropActive = zoneDropState(col.key, null)
+                    const listSlice = sliceContainer(
+                      col.tasks,
+                      `list:${col.key}`,
+                      isClosedCol ? VIEW_LIMITS.list.closed : VIEW_LIMITS.list.open,
+                      VIEW_LIMITS.list.step,
+                    )
                     return h('section', {
                       key: col.key,
                       className: `tbp-list-group${collapsed ? ' is-collapsed' : ''}`,
@@ -11764,12 +13421,15 @@ window.__ModuleLoader__.load({
                       !collapsed ? h('div', { className: 'tbp-list-rows' },
                         col.tasks.length === 0
                           ? h('div', { className: 'tbp-col-empty' }, t('emptyColumn'))
-                          : col.tasks.map((tk, idx) => {
+                          : listSlice.shown.map((tk, idx) => {
                             const st = stageById.get(tk.statusId)
                             const proj = projectById.get(tk.projectId)
                             const parent = tk.parentTaskId ? tasksById.get(tk.parentTaskId) ?? null : null
                             const lbls = tk.labelIds.map(id => labelById.get(id)).filter(Boolean)
                             const subCounts = subtasksCount.get(tk.id) ?? { total: 0, done: 0 }
+                            const childSubs = subtasksByParent.get(tk.id) ?? []
+                            const hasSubs = childSubs.length > 0
+                            const subExpanded = hasSubs && isParentExpanded(tk.id)
                             const linksCount = Array.isArray(tk.links) ? tk.links.length : 0
                             const rt = getTaskRuntime(tk, runtime)
                             const dTone = dueTone(tk.dueAt, st ? isClosedCategory(st.category) : false)
@@ -11780,94 +13440,179 @@ window.__ModuleLoader__.load({
                             const rowDropMode = dropTarget && dropTarget.targetTaskId === tk.id && dropTarget.colKey === col.key && dropTarget.laneKey === null
                               ? dropTarget.mode
                               : null
-                            return h('div', {
-                              key: `${col.key}:${tk.id}`,
-                              'data-task-id': tk.id,
-                              'data-drop': rowDropMode ?? undefined,
-                              draggable: true,
-                              className: `tbp-list-row${draggingId === tk.id ? ' is-dragging' : ''}${selectedTaskId === tk.id ? ' is-selected' : ''}${focusedTaskId === tk.id ? ' is-focused' : ''}`,
-                              onClick: () => handleSelectTask(tk.id),
-                              onContextMenu: e => openTaskContextMenu(e, tk, { canMoveUp, canMoveDown }),
-                              onDragStart: e => handleCardDragStart(e, tk, col.key, null),
-                              onDragOver: e => handleCardDragOver(e, tk, col.key, null),
-                              onDrop: e => {
-                                e.preventDefault()
-                                e.stopPropagation()
-                                const mode = dropTarget?.targetTaskId === tk.id ? dropTarget.mode : 'after'
-                                void executeDrop(col, null, mode, tk)
+                            return h(React.Fragment, { key: `${col.key}:${tk.id}` },
+                              h('div', {
+                                'data-task-id': tk.id,
+                                'data-drop': rowDropMode ?? undefined,
+                                draggable: true,
+                                className: `tbp-list-row${draggingId === tk.id ? ' is-dragging' : ''}${selectedTaskId === tk.id ? ' is-selected' : ''}${focusedTaskId === tk.id ? ' is-focused' : ''}`,
+                                onClick: () => handleSelectTask(tk.id),
+                                onContextMenu: e => openTaskContextMenu(e, tk, { canMoveUp, canMoveDown }),
+                                onDragStart: e => handleCardDragStart(e, tk, col.key, null),
+                                onDragOver: e => handleCardDragOver(e, tk, col.key, null),
+                                onDrop: e => {
+                                  e.preventDefault()
+                                  e.stopPropagation()
+                                  const mode = dropTarget?.targetTaskId === tk.id ? dropTarget.mode : 'after'
+                                  void executeDrop(col, null, mode, tk)
+                                },
+                                onDragEnd: handleCardDragEnd,
                               },
-                              onDragEnd: handleCardDragEnd,
-                            },
-                            h(PortalMenu, {
-                              selectedId: tk.statusId,
-                              items: pStages.map(s => ({
-                                key: s.id,
-                                label: s.name,
-                                icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
-                                onSelect: () => handleChangeStage(tk, s.id),
-                              })),
-                              trigger: ({ toggle }) => wrapTip(st?.name ?? t('propStage'), h('button', {
-                                type: 'button',
-                                className: 'tbp-inline-trigger',
-                                'aria-label': st?.name ?? t('propStage'),
-                                onClick: toggle,
-                              }, h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 })), 'top'),
-                            }),
-                            h('span', { className: 'tbp-card-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
-                            h('div', { className: 'tbp-list-main' },
-                              parent ? h('button', {
-                                type: 'button',
-                                className: 'tbp-parent-crumb',
-                                style: { flex: 'none', maxWidth: 160 },
-                                onClick: e => { e.stopPropagation(); handleSelectTask(parent.id) },
-                              }, `${parent.title} ›`) : null,
-                              h('button', {
-                                type: 'button',
-                                className: 'tbp-list-title-btn',
-                                onClick: e => { e.stopPropagation(); handleSelectTask(tk.id) },
-                              }, tk.title)),
-                            h('div', { className: 'tbp-list-end' },
-                              lbls.slice(0, 3).map(lbl => h('span', {
-                                key: lbl.id,
-                                className: 'tbp-label-pill',
-                                style: { '--lbl-c': lbl.color },
-                              }, h('span', { className: 'tbp-label-dot' }), lbl.name)),
-                              linksCount > 0 ? wrapTip(linksCount === 1 ? t('linkCountOneTip') : tf('linkCountTip', { n: linksCount }), h('span', {
-                                className: 'tbp-meta-item',
-                              }, h(IconLinkOutlineRegular, { size: 11 }), linksCount), 'top') : null,
-                              subCounts.total > 0 ? h('span', {
-                                className: 'tbp-meta-item',
-                                'data-tone': subCounts.done === subCounts.total ? 'ok' : undefined,
-                              }, h(IconChecklistOutlineRegular, { size: 12 }), `${subCounts.done}/${subCounts.total}`) : null,
                               h(PortalMenu, {
-                                align: 'end',
-                                selectedId: tk.priority,
-                                items: PRIORITY_ORDER.map(p => ({
-                                  key: p,
-                                  label: t(`prio_${p}`),
-                                  icon: h(PriorityIcon, { priority: p, size: 12 }),
-                                  onSelect: () => handleChangePriority(tk, p),
+                                selectedId: tk.statusId,
+                                items: pStages.map(s => ({
+                                  key: s.id,
+                                  label: s.name,
+                                  icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
+                                  onSelect: () => handleChangeStage(tk, s.id),
                                 })),
-                                trigger: ({ toggle }) => wrapTip(t(`prio_${tk.priority}`), h('button', {
+                                trigger: ({ toggle }) => wrapTip(st?.name ?? t('propStage'), h('button', {
                                   type: 'button',
                                   className: 'tbp-inline-trigger',
-                                  'aria-label': t(`prio_${tk.priority}`),
+                                  'aria-label': st?.name ?? t('propStage'),
                                   onClick: toggle,
-                                }, h(PriorityIcon, { priority: tk.priority, size: 12 })), 'top'),
+                                }, h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 })), 'top'),
                               }),
-                              tk.dueAt ? h('span', {
-                                className: 'tbp-meta-item',
-                                'data-tone': dTone ?? undefined,
-                              }, h(IconClockOutlineRegular, { size: 11 }), tk.dueAt) : null,
-                              h(RuntimeBadge, { rt }),
-                              wrapTip(hasSessions ? t('openChat') : t('startChat'), h('button', {
-                                type: 'button',
-                                className: 'tbp-inline-trigger tbp-quick-chat',
-                                'aria-label': hasSessions ? t('openChat') : t('startChat'),
-                                onClick: e => { e.stopPropagation(); handleQuickChat(tk, e) },
-                              }, h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 })), 'top')),
-                            rowDropMode === 'nest' ? h('span', { className: 'tbp-nest-chip' }, t('nestAsSubtask')) : null)
+                              h('span', { className: 'tbp-card-id' }, `${proj?.key ?? 'TASK'}-${tk.number}`),
+                              h('div', { className: 'tbp-list-main' },
+                                parent ? h('button', {
+                                  type: 'button',
+                                  className: 'tbp-parent-crumb',
+                                  style: { flex: 'none', maxWidth: 160 },
+                                  onClick: e => { e.stopPropagation(); handleSelectTask(parent.id) },
+                                }, `${parent.title} ›`) : null,
+                                h('button', {
+                                  type: 'button',
+                                  className: 'tbp-list-title-btn',
+                                  title: tk.title,
+                                  onClick: e => { e.stopPropagation(); handleSelectTask(tk.id) },
+                                }, tk.title)),
+                              h('div', { className: 'tbp-list-end' },
+                                lbls.slice(0, 3).map(lbl => h('span', {
+                                  key: lbl.id,
+                                  className: 'tbp-label-pill',
+                                  style: { '--lbl-c': lbl.color },
+                                }, h('span', { className: 'tbp-label-dot' }), lbl.name)),
+                                linksCount > 0 ? wrapTip(linksCount === 1 ? t('linkCountOneTip') : tf('linkCountTip', { n: linksCount }), h('span', {
+                                  className: 'tbp-meta-item',
+                                }, h(IconLinkOutlineRegular, { size: 11 }), linksCount), 'top') : null,
+                                hasSubs ? wrapTip(t(subExpanded ? 'collapseSubtasksTip' : 'expandSubtasksTip'), h('button', {
+                                  type: 'button',
+                                  className: 'tbp-sub-toggle',
+                                  'data-tone': subCounts.total > 0 && subCounts.done === subCounts.total ? 'ok' : undefined,
+                                  'aria-expanded': subExpanded,
+                                  'aria-label': `${t(subExpanded ? 'collapseSubtasksTip' : 'expandSubtasksTip')} (${subCounts.total > 0 ? `${subCounts.done}/${subCounts.total}` : childSubs.length})`,
+                                  onClick: e => { e.stopPropagation(); toggleParentExpand(tk.id) },
+                                },
+                                h(subExpanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 11 }),
+                                h(IconChecklistOutlineRegular, { size: 11 }),
+                                subCounts.total > 0 ? `${subCounts.done}/${subCounts.total}` : String(childSubs.length)), 'top') : null,
+                                h(PortalMenu, {
+                                  align: 'end',
+                                  selectedId: tk.priority,
+                                  items: PRIORITY_ORDER.map(p => ({
+                                    key: p,
+                                    label: t(`prio_${p}`),
+                                    icon: h(PriorityIcon, { priority: p, size: 12 }),
+                                    onSelect: () => handleChangePriority(tk, p),
+                                  })),
+                                  trigger: ({ toggle }) => wrapTip(t(`prio_${tk.priority}`), h('button', {
+                                    type: 'button',
+                                    className: 'tbp-inline-trigger',
+                                    'aria-label': t(`prio_${tk.priority}`),
+                                    onClick: toggle,
+                                  }, h(PriorityIcon, { priority: tk.priority, size: 12 })), 'top'),
+                                }),
+                                tk.dueAt ? h('span', {
+                                  className: 'tbp-meta-item',
+                                  'data-tone': dTone ?? undefined,
+                                }, h(IconClockOutlineRegular, { size: 11 }), tk.dueAt) : null,
+                                h(RuntimeBadge, { rt }),
+                                wrapTip(hasSessions ? t('openChat') : t('startChat'), h('button', {
+                                  type: 'button',
+                                  className: 'tbp-inline-trigger tbp-quick-chat',
+                                  'aria-label': hasSessions ? t('openChat') : t('startChat'),
+                                  onClick: e => { e.stopPropagation(); handleQuickChat(tk, e) },
+                                }, h(hasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 13 })), 'top')),
+                              rowDropMode === 'nest' ? h('span', { className: 'tbp-nest-chip' }, t('nestAsSubtask')) : null),
+                              subExpanded ? h('div', { className: 'tbp-list-subs' },
+                                childSubs.map(sub => {
+                                  const subSt = stageById.get(sub.statusId)
+                                  const subProj = projectById.get(sub.projectId) ?? proj
+                                  const subIdent = `${subProj?.key ?? 'TASK'}-${sub.number}`
+                                  const subDone = subSt?.category === 'completed'
+                                  const subCancelled = subSt?.category === 'cancelled'
+                                  const subStages = projectStagesCache.get(sub.projectId) ?? pStages
+                                  const subRt = getTaskRuntime(sub, runtime)
+                                  const subHasSessions = sub.sessionIds.length > 0
+                                  const subNested = (subtasksByParent.get(sub.id)?.length ?? 0) > 0
+                                  const isConfirmDel = listDelSubId === sub.id
+                                  return h('div', {
+                                    key: sub.id,
+                                    'data-task-id': sub.id,
+                                    className: `tbp-list-row is-subtask${selectedTaskId === sub.id ? ' is-selected' : ''}${focusedTaskId === sub.id ? ' is-focused' : ''}${subCancelled ? ' is-cancelled' : ''}`,
+                                    onClick: () => handleSelectTask(sub.id),
+                                    onContextMenu: e => openTaskContextMenu(e, sub),
+                                  },
+                                  h('span', { className: 'tbp-card-sub-chk', onClick: e => e.stopPropagation() },
+                                    Checkbox
+                                      ? h(Checkbox, { checked: subDone, label: '', 'aria-label': `${t('toggleSubtask')}: ${sub.title}`, onChange: () => handleToggleSubtask(sub) })
+                                      : h('input', { type: 'checkbox', checked: subDone, 'aria-label': sub.title, onChange: () => handleToggleSubtask(sub) })),
+                                  h(PortalMenu, {
+                                    selectedId: sub.statusId,
+                                    items: subStages.map(s => ({
+                                      key: s.id,
+                                      label: s.name,
+                                      icon: h(StageIcon, { category: s.category, color: s.color, size: 12 }),
+                                      onSelect: () => handleChangeStage(sub, s.id),
+                                    })),
+                                    trigger: ({ toggle }) => wrapTip(subSt?.name ?? t('propStage'), h('button', {
+                                      type: 'button',
+                                      className: 'tbp-inline-trigger',
+                                      'aria-label': subSt?.name ?? t('propStage'),
+                                      onClick: toggle,
+                                    }, h(StageIcon, { category: subSt?.category ?? 'unstarted', color: subSt?.color, size: 12 })), 'top'),
+                                  }),
+                                  h('span', { className: 'tbp-card-id' }, subIdent),
+                                  h('div', { className: 'tbp-list-main' },
+                                    h('button', {
+                                      type: 'button',
+                                      className: `tbp-list-title-btn${subDone || subCancelled ? ' is-done' : ''}`,
+                                      onClick: e => { e.stopPropagation(); handleSelectTask(sub.id) },
+                                    }, sub.title)),
+                                  h('div', { className: 'tbp-list-end', onClick: e => e.stopPropagation() },
+                                    h(RuntimeBadge, { rt: subRt }),
+                                    isConfirmDel ? h('div', { className: 'tbp-sub-del-confirm' },
+                                      h('button', {
+                                        type: 'button',
+                                        className: 'tbp-sub-del-yes',
+                                        onClick: () => void handleDeleteSubtask(sub, { direct: true }),
+                                      }, t('delete')),
+                                      h('button', {
+                                        type: 'button',
+                                        className: 'tbp-sub-del-no',
+                                        'aria-label': t('cancel'),
+                                        onClick: () => setListDelSubId(null),
+                                      }, h(IconCloseOutlineRegular, { size: 11 })))
+                                      : h(React.Fragment, null,
+                                        wrapTip(subHasSessions ? t('openChat') : t('startChat'), h('button', {
+                                          type: 'button',
+                                          className: 'tbp-inline-trigger tbp-quick-chat',
+                                          'aria-label': subHasSessions ? t('openChat') : t('startChat'),
+                                          onClick: e => { e.stopPropagation(); handleQuickChat(sub, e) },
+                                        }, h(subHasSessions ? IconNewChatOutlineRegular : IconPlayOutlineRegular, { size: 12 })), 'top'),
+                                        wrapTip(t('deleteSubtask'), h('button', {
+                                          type: 'button',
+                                          className: 'tbp-sub-del-btn',
+                                          'aria-label': `${t('deleteSubtask')}: ${subIdent}`,
+                                          onClick: () => {
+                                            if (subNested) void handleDeleteSubtask(sub, { modal: true })
+                                            else setListDelSubId(sub.id)
+                                          },
+                                        }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))))
+                                })) : null)
                           }),
+                        renderMoreBar(listSlice, 'is-list'),
                         renderQuickAdd(col)) : null)
                   })) : null,
               state && layout === 'focus' ? h(TriageFocusView, {
@@ -11881,8 +13626,14 @@ window.__ModuleLoader__.load({
                 tasksById,
                 capabilities,
                 subtasksCount,
+                subtasksByParent,
+                isParentExpanded,
+                onToggleParentExpand: toggleParentExpand,
+                onToggleSubtask: handleToggleSubtask,
+                onDeleteSubtask: handleDeleteSubtask,
                 projectStagesCache,
                 projectFilter,
+                hasActiveFacet,
                 activeSessionId: selectedTask ? (activeSessionByTask[selectedTask.id] ?? null) : null,
                 onSelectSessionId: sid => {
                   if (selectedTask) setActiveSessionByTask(prev => ({ ...prev, [selectedTask.id]: sid }))
@@ -11904,6 +13655,7 @@ window.__ModuleLoader__.load({
                 onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
                 onOpenSession: handleOpenSession,
                 onTaskContextMenu: openTaskContextMenu,
+                onDeleteTask: tk => setDeleteTaskTarget(tk),
                 showToast,
               }) : null,
               state && layout === 'routines' ? h(RoutinesView, {
@@ -11962,6 +13714,7 @@ window.__ModuleLoader__.load({
               onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
               onOpenSession: handleOpenSession,
               onTaskContextMenu: openTaskContextMenu,
+              onDeleteTask: tk => setDeleteTaskTarget(tk),
               onSaveAsRoutine: openSaveTaskAsRoutine,
               showToast,
             }) : null,
@@ -11998,7 +13751,7 @@ window.__ModuleLoader__.load({
             canEmbedChat,
             SessionProvider,
             renderSlot,
-            onCollapseToDrawer: () => setSpecView(null),
+            onCollapseToDrawer: collapseToDrawer,
             onCloseTask: () => { setSpecView(null); store.selectTask(null) },
             onSelectTask: handleSelectTask,
             onPreviewImage: setLightbox,
@@ -12007,6 +13760,7 @@ window.__ModuleLoader__.load({
             onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
             onOpenSession: handleOpenSession,
             onTaskContextMenu: openTaskContextMenu,
+            onDeleteTask: tk => setDeleteTaskTarget(tk),
             onSaveAsRoutine: openSaveTaskAsRoutine,
             onDirtyChange: handleSpecDirtyChange,
             leaveRef: specLeaveRef,
@@ -13515,7 +15269,7 @@ textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;lin
 [role="dialog"].tbp-modal.tbp-modal-gen{width:min(680px,100%)}
 .tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-tpl-card,.tbp-tpl-card *,.tbp-tpl-card *::before,.tbp-tpl-card *::after{box-sizing:border-box}
-.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible),.tbp-gen-tab-btn:focus-visible,.tbp-gen-revert:focus-visible,.tbp-gen-add-btn:focus-visible,.tbp-gen-del-btn:focus-visible,.tbp-rc-body-btn:focus-visible,.tbp-rc-active-chip:focus-visible,.tbp-starter-body-btn:focus-visible,.tbp-rd-run-row:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-more-btn:focus-visible,.tbp-focus-closed-toggle:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-sub-toggle:focus-visible,.tbp-card-sub-title:focus-visible,.tbp-sub-del-btn:focus-visible,.tbp-sub-del-yes:focus-visible,.tbp-sub-del-no:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-focus-item-title-btn:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible),.tbp-gen-tab-btn:focus-visible,.tbp-gen-revert:focus-visible,.tbp-gen-add-btn:focus-visible,.tbp-gen-del-btn:focus-visible,.tbp-rc-body-btn:focus-visible,.tbp-rc-active-chip:focus-visible,.tbp-starter-body-btn:focus-visible,.tbp-rd-run-row:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .tbp-input.tbp-input{display:flex;width:100%;min-width:0}
@@ -13545,6 +15299,7 @@ textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;lin
 .tbp-btn:disabled{opacity:.4;cursor:default}
 .tbp-btn[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1)}
 .tbp-btn[data-ghost=true]{border-color:transparent;padding:0 5px;height:24px;min-width:24px}
+.tbp-density-btn{padding:0 7px}
 span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-select-trigger{display:flex;align-items:center;justify-content:space-between;gap:6px;height:32px;width:100%;min-width:0;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:border-color .12s,background-color .12s}
 .tbp-select-trigger[aria-expanded=true]{border-color:var(--tbp-ac)}
@@ -13566,8 +15321,10 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-mobile-cols::-webkit-scrollbar{display:none}
 .tbp-body{flex:1;min-height:0;display:flex;overflow:hidden;position:relative}
 .tbp-main{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;position:relative}
-.tbp-board{display:flex;align-items:stretch;gap:10px;padding:12px 16px 24px;min-height:100%;width:max-content;min-width:100%}
-.tbp-col{display:flex;flex-direction:column;width:clamp(220px,calc((100cqw - 136px) / 4),300px);min-width:0;flex:0 0 auto;min-height:240px;border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);transition:border-color .14s,background-color .14s,box-shadow .14s}
+.tbp-main.is-board{display:flex;flex-direction:column;align-items:flex-start;overflow-x:auto;overflow-y:hidden;scrollbar-gutter:auto}
+.tbp-main.is-board>.tbp-error-wrap{width:100%;flex:none}
+.tbp-board{display:flex;align-items:stretch;gap:10px;padding:12px 16px 14px;flex:1 1 0;min-height:0;width:max-content;min-width:100%}
+.tbp-col{display:flex;flex-direction:column;width:clamp(220px,calc((100cqw - 136px) / 4),300px);min-width:0;flex:0 0 auto;height:100%;max-height:100%;min-height:0;overflow:hidden;border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);transition:border-color .14s,background-color .14s,box-shadow .14s}
 .tbp-col[data-drop-active=target]{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 10%,var(--tbp-col-bg));box-shadow:inset 0 0 0 1.5px var(--tbp-ac),0 0 0 2px color-mix(in srgb,var(--tbp-ac) 16%,transparent)}
 .tbp-col[data-drop-active=target] .tbp-col-head{background:color-mix(in srgb,var(--tbp-ac) 12%,transparent);border-bottom-color:color-mix(in srgb,var(--tbp-ac) 35%,transparent)}
 .tbp-col[data-drop-active=same]{border-color:color-mix(in srgb,var(--tbp-ac) 55%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tbp-ac) 40%,transparent)}
@@ -13579,12 +15336,19 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-col-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:600;color:var(--tbp-t1)}
 .tbp-col-count{flex:none;font-size:11px;color:var(--tbp-t3);font-variant-numeric:tabular-nums;padding:0 4px}
 .tbp-col-acts{display:flex;align-items:center;gap:2px;flex:none}
-.tbp-col-body{flex:1;display:flex;flex-direction:column;gap:6px;padding:8px;min-height:100px;border-radius:0 0 var(--dsw-radius-md,12px) var(--dsw-radius-md,12px);transition:background-color .12s,box-shadow .12s}
+.tbp-col-body{flex:0 1 auto;display:flex;flex-direction:column;gap:6px;padding:8px;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-gutter:stable;transition:background-color .12s,box-shadow .12s}
 .tbp-col-body[data-drop=append]{background:color-mix(in srgb,var(--tbp-ac) 7%,transparent)}
-.tbp-col-empty{padding:16px 8px;text-align:center;font-size:11.5px;color:var(--tbp-t3)}
-.tbp-col-quick{display:flex;align-items:center;gap:5px;padding:0 8px 8px}
+.tbp-col-empty{padding:18px 8px;text-align:center;font-size:11.5px;color:var(--tbp-t3)}
+.tbp-col-quick{flex:none;display:flex;align-items:center;gap:5px;padding:6px 8px 8px}
+.tbp-col-quick.has-items{border-top:.5px solid var(--tbp-b1)}
 .tbp-col-quick-btn{display:flex;align-items:center;gap:5px;width:100%;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12px;cursor:pointer;text-align:left;transition:background-color .12s,color .12s}
-.tbp-add-stage-col{flex:0 0 180px;height:40px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:.5px dashed var(--tbp-b2);border-radius:var(--dsw-radius-md,12px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12.5px;cursor:pointer;transition:background-color .12s,color .12s,border-color .12s}
+.tbp-add-stage-col{flex:0 0 180px;align-self:flex-start;height:40px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:.5px dashed var(--tbp-b2);border-radius:var(--dsw-radius-md,12px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12.5px;cursor:pointer;transition:background-color .12s,color .12s,border-color .12s}
+.tbp-more-bar{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;padding:4px 2px 2px}
+.tbp-more-bar.is-list{justify-content:flex-start;padding:6px 10px;border-top:.5px solid var(--tbp-b1);background:color-mix(in srgb,var(--tbp-col-bg) 55%,var(--tbp-card))}
+.tbp-more-btn{display:inline-flex;align-items:center;justify-content:center;height:26px;padding:0 10px;border:.5px solid var(--tbp-b2);border-radius:999px;background:var(--tbp-card);color:var(--tbp-t2);font:inherit;font-size:11.5px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-more-btn.is-muted{border-color:transparent;background:transparent;color:var(--tbp-t3);font-weight:400;padding:0 7px}
+.tbp-focus-clear-note{padding:12px 10px;text-align:center;font-size:12px;color:var(--tbp-t3)}
+.tbp-focus-closed-toggle{display:flex;align-items:center;gap:6px;width:100%;height:32px;margin-top:4px;padding:0 8px;border:0;border-top:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;font-weight:500;text-align:left;cursor:pointer;transition:background-color .12s,color .12s}
 .tbp-swim-wrap{display:flex;flex-direction:column;min-width:max-content;padding:12px 16px 24px;gap:10px}
 .tbp-swim-cols-head{display:flex;gap:10px;position:sticky;top:0;z-index:5;background:var(--dsw-alias-bg-base);padding:4px 0 8px;border-bottom:.5px solid var(--tbp-b1)}
 .tbp-swim-col-h{width:clamp(220px,calc((100cqw - 136px) / 4),300px);flex:0 0 auto;display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);min-width:0;transition:border-color .14s,background-color .14s}
@@ -13594,12 +15358,12 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-lane-head{display:flex;align-items:center;gap:7px;height:36px;padding:0 12px;border:0;background:transparent;color:var(--tbp-t1);font:inherit;font-size:12.5px;font-weight:600;text-align:left;cursor:pointer;border-bottom:.5px solid var(--tbp-b1)}
 .tbp-lane.is-collapsed .tbp-lane-head{border-bottom:0}
 .tbp-lane-row{display:flex;gap:10px;padding:8px}
-.tbp-lane-cell{width:clamp(220px,calc((100cqw - 136px) / 4),300px);flex:0 0 auto;min-height:86px;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);transition:border-color .14s,background-color .14s,box-shadow .14s}
+.tbp-lane-cell{width:clamp(220px,calc((100cqw - 136px) / 4),300px);flex:0 0 auto;min-height:86px;max-height:460px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);transition:border-color .14s,background-color .14s,box-shadow .14s}
 .tbp-lane-cell.is-collapsed{width:42px;flex:0 0 42px;align-items:center;justify-content:center;color:var(--tbp-t3);font-size:11px}
 .tbp-lane-cell[data-drop-active=target]{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 11%,var(--dsw-alias-bg-base));box-shadow:inset 0 0 0 1.5px var(--tbp-ac),0 0 0 2px color-mix(in srgb,var(--tbp-ac) 15%,transparent)}
 .tbp-lane-cell[data-drop-active=same]{border-color:color-mix(in srgb,var(--tbp-ac) 55%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tbp-ac) 40%,transparent)}
 .tbp-lane-cell[data-drop=append]{background:color-mix(in srgb,var(--tbp-ac) 12%,var(--dsw-alias-bg-base))}
-.tbp-card{position:relative;display:flex;flex-direction:column;gap:5px;padding:10px 11px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-card);cursor:pointer;user-select:none;transition:border-color .12s,background-color .12s,box-shadow .12s,opacity .12s}
+.tbp-card{position:relative;display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-card);cursor:pointer;user-select:none;transition:border-color .12s,background-color .12s,box-shadow .12s,opacity .12s}
 .tbp-card.is-dragging{opacity:.42}
 .tbp-card.is-selected{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 6%,var(--tbp-card))}
 .tbp-card.is-focused{box-shadow:0 0 0 1.5px var(--tbp-ac)}
@@ -13620,7 +15384,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-rt-pill[data-rt=needs_attention]{background:var(--tbp-wn-bg);color:var(--tbp-wn)}
 .tbp-rt-pill[data-rt=ready]{background:var(--tbp-ok-bg);color:var(--tbp-ok)}
 .tbp-parent-crumb{display:inline-flex;align-items:center;gap:3px;max-width:100%;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t3);font:inherit;font-size:11px;line-height:15px;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.tbp-card-title-btn{display:block;width:100%;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:13px;line-height:18px;font-weight:500;text-align:left;cursor:pointer;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tbp-card-title-btn{display:block;width:100%;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:13px;line-height:18px;font-weight:500;text-align:left;cursor:pointer;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .tbp-card-labels{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .tbp-label-pill{display:inline-flex;align-items:center;gap:4px;height:18px;max-width:140px;min-width:0;padding:0 6px;border-radius:999px;border:.5px solid color-mix(in srgb,var(--lbl-c) 35%,transparent);background:color-mix(in srgb,var(--lbl-c) 12%,transparent);color:var(--tbp-t1);font-size:10.5px;line-height:16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .tbp-label-dot{width:5.5px;height:5.5px;border-radius:50%;flex:none;background:var(--lbl-c)}
@@ -13630,12 +15394,39 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-meta-item[data-tone=warn]{color:var(--tbp-wn);font-weight:500}
 .tbp-meta-item[data-tone=ok]{color:var(--tbp-ok)}
 .tbp-meta-btn{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border:.5px solid var(--tbp-b1);border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:10.5px;cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s}
+.tbp-sub-toggle{display:inline-flex;align-items:center;gap:3px;height:19px;padding:0 6px 0 4px;border:.5px solid var(--tbp-b1);border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:10.5px;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-sub-toggle[data-tone=ok]{color:var(--tbp-ok);border-color:color-mix(in srgb,var(--tbp-ok) 32%,transparent);background:var(--tbp-ok-bg)}
+.tbp-sub-toggle[aria-expanded=true]{border-color:var(--tbp-b3);color:var(--tbp-t1)}
+.tbp-card-subs{display:flex;flex-direction:column;gap:1px;margin-top:4px;padding-top:6px;border-top:.5px solid var(--tbp-b1);max-height:240px;overflow-y:auto;overscroll-behavior:contain}
+.tbp-card-sub-row{display:flex;align-items:center;gap:5px;min-height:24px;padding:2px 4px;margin:0 -4px;border-radius:var(--dsw-radius-xs,4px);min-width:0;transition:background-color .1s}
+.tbp-card-sub-row.is-selected{background:color-mix(in srgb,var(--tbp-ac) 10%,transparent)}
+.tbp-card-sub-row.is-cancelled{opacity:.65}
+.tbp-card-sub-chk{display:inline-flex;align-items:center;justify-content:center;flex:none}
+.tbp-card-sub-id{font-family:var(--tbp-mono);font-size:10px;color:var(--tbp-t3);flex:none}
+.tbp-card-sub-title{flex:1 1 auto;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:11.5px;line-height:16px;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-card-sub-title.is-done,.tbp-list-title-btn.is-done{color:var(--tbp-t3);text-decoration:line-through}
+.tbp-sub-del-btn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;padding:0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--tbp-t3);cursor:pointer;opacity:0;transition:opacity .12s,background-color .12s,color .12s}
+.tbp-card-sub-row:focus-within .tbp-sub-del-btn,.tbp-list-row.is-subtask:focus-within .tbp-sub-del-btn{opacity:1}
+.tbp-sub-del-confirm{display:inline-flex;align-items:center;gap:3px;flex:none}
+.tbp-sub-del-yes{height:20px;padding:0 7px;border:0;border-radius:var(--dsw-radius-xs,4px);background:var(--tbp-er);color:var(--dsw-alias-label-primary-foreground);font:inherit;font-size:10.5px;font-weight:500;line-height:1;white-space:nowrap;cursor:pointer}
+.tbp-sub-del-no{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-xs,4px);background:var(--tbp-card);color:var(--tbp-t2);cursor:pointer}
+.tbp-list-subs{display:flex;flex-direction:column;position:relative;background:color-mix(in srgb,var(--tbp-col-bg) 55%,var(--tbp-card))}
+.tbp-list-subs::before{content:'';position:absolute;left:18px;top:0;bottom:8px;width:1px;background:var(--tbp-b1);pointer-events:none}
+.tbp-list-row.is-subtask{min-height:32px;padding:3px 10px 3px 32px}
+.tbp-list-row.is-subtask.is-cancelled{opacity:.65}
+.tbp-focus-group{display:flex;flex-direction:column;gap:2px}
+.tbp-focus-item-title-btn{width:100%;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:12.5px;line-height:17px;font-weight:500;text-align:left;cursor:pointer;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tbp-focus-subs{display:flex;flex-direction:column;gap:1px;margin:0 2px 2px 14px;padding:4px 6px 4px 10px;border-left:1px solid var(--tbp-b2)}
+.tbp-focus-sub-row{min-height:26px}
+.tbp-sub-entry{display:flex;flex-direction:column;gap:4px;border-bottom:.5px solid var(--tbp-b1)}
+.tbp-sub-entry:last-child{border-bottom:0}
+.tbp-sub-entry>.tbp-sub-row{border-bottom:0}
 .tbp-list{display:flex;flex-direction:column;padding:12px 16px 32px;gap:12px;max-width:1180px;margin:0 auto;width:100%}
 .tbp-list-group{border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-card);transition:border-color .14s,background-color .14s,box-shadow .14s}
 .tbp-list-group[data-drop-active=target]{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 7%,var(--tbp-card));box-shadow:inset 0 0 0 1.5px var(--tbp-ac),0 0 0 2px color-mix(in srgb,var(--tbp-ac) 16%,transparent)}
 .tbp-list-group[data-drop-active=target] .tbp-list-ghead{background:color-mix(in srgb,var(--tbp-ac) 14%,var(--tbp-col-bg));border-bottom-color:color-mix(in srgb,var(--tbp-ac) 35%,transparent)}
 .tbp-list-group[data-drop-active=same]{border-color:color-mix(in srgb,var(--tbp-ac) 55%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tbp-ac) 40%,transparent)}
-.tbp-list-ghead{display:flex;align-items:center;gap:7px;height:36px;padding:0 10px;background:var(--tbp-col-bg);border-bottom:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px) var(--dsw-radius-md,12px) 0 0;transition:background-color .14s,border-color .14s}
+.tbp-list-ghead{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:7px;height:36px;padding:0 10px;background:var(--tbp-col-bg);border-bottom:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px) var(--dsw-radius-md,12px) 0 0;transition:background-color .14s,border-color .14s}
 .tbp-list-group.is-collapsed .tbp-list-ghead{border-bottom:0;border-radius:var(--dsw-radius-md,12px)}
 .tbp-list-gtoggle{display:inline-flex;align-items:center;gap:7px;flex:1;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:12.5px;font-weight:600;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap}
 .tbp-list-rows{display:flex;flex-direction:column}
@@ -13725,9 +15516,13 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-spec-meta-pill{display:inline-flex;align-items:center;gap:3px;height:19px;padding:0 6px;border-radius:999px;background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--tbp-t2);white-space:nowrap}
 .tbp-spec-meta-pill[data-tone=ok]{color:var(--tbp-ok);background:var(--tbp-ok-bg);border-color:color-mix(in srgb,var(--tbp-ok) 30%,transparent)}
 .tbp-spec-preview-md{font-size:13px;line-height:20px;max-height:360px;overflow-y:auto;overscroll-behavior:contain}
-.tbp-spec-preview-md img,.tbp-spec-doc-md img{max-width:100%;height:auto;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);cursor:zoom-in}
+.tbp-spec-preview-md.is-asbuilt-flash{border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-state-business-tertiary);transition:background-color .6s ease}
+.tbp-spec-preview-md img,.tbp-spec-doc-md img,.tbp-note-md img{max-width:100%;height:auto;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);cursor:zoom-in}
 .tbp-spec-preview-md img{max-height:220px}
+.tbp-note-md img{max-height:280px;margin:6px 0}
 .tbp-spec-doc-md img{max-height:520px;margin:10px 0}
+:is(.tbp-spec-preview-md,.tbp-note-md,.tbp-spec-md) a[href^="dsh-resource://"]{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;margin:0 1px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,6px);background:var(--tbp-col-bg);color:var(--tbp-t1);text-decoration:none;font-size:.92em;line-height:1.45;cursor:pointer;vertical-align:baseline;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-drawer-full-btn{padding:0 7px;gap:4px;font-size:12px;font-weight:500}
 .tbp-spec-preview-empty{display:inline-flex;align-items:center;gap:6px;width:100%;padding:8px 6px;margin:0 -6px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;transition:background-color .12s,color .12s}
 .tbp-spec-view{position:absolute;inset:0;z-index:40;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base);overflow:hidden}
 .tbp-spec-top{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px;min-height:48px;padding:7px 14px;border-bottom:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base)}
@@ -13742,9 +15537,17 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-spec-split-chat{flex:1 1 46%;min-width:380px;min-height:0;display:flex;flex-direction:column;overflow:hidden;border-left:.5px solid var(--tbp-b1)}
 .tbp-spec-chat-wrap{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .tbp-spec-body{flex:1;min-height:0;display:flex;overflow:hidden;width:100%}
-.tbp-spec-main{flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:28px 46px 72px}
-.tbp-spec-paper{width:100%;max-width:780px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
-.tbp-spec-rail{width:min(308px,100%);flex:0 0 min(308px,100%);min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border-left:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);padding:14px 16px 36px;display:flex;flex-direction:column;gap:16px}
+.tbp-spec-main{flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:24px 40px 72px}
+.tbp-spec-paper{width:100%;max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.tbp-spec-rail{width:min(292px,100%);flex:0 0 min(292px,100%);min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border-left:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);padding:14px 16px 36px;display:flex;flex-direction:column;gap:16px}
+.tbp-ws-nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-bottom:8px;border-bottom:.5px solid var(--tbp-b1)}
+.tbp-ws-nav-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border:.5px solid var(--tbp-b1);border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-ws-nav-btn[data-tone=warn]{border-color:color-mix(in srgb,var(--tbp-wn) 42%,transparent);background:var(--tbp-wn-bg);color:var(--tbp-wn)}
+.tbp-ws-nav-btn[data-tone=ok]{border-color:color-mix(in srgb,var(--tbp-ok) 34%,transparent);background:var(--tbp-ok-bg);color:var(--tbp-ok)}
+.tbp-ws-nav-cnt{font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--tbp-t3)}
+.tbp-ws-nav-cnt[data-tone=warn]{color:var(--tbp-wn)}
+.tbp-ws-nav-cnt[data-tone=ok]{color:var(--tbp-ok)}
+.tbp-ws-acceptance{display:flex;flex-direction:column;gap:16px}
 .tbp-spec-doc-sec{display:flex;flex-direction:column;gap:10px}
 .tbp-spec-doc-md{font-size:14.5px;line-height:1.72;color:var(--tbp-t1)}
 .tbp-spec-loading{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:18px 16px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg);color:var(--tbp-t2);font-size:13px}
@@ -13908,7 +15711,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-gen-ck{gap:0;line-height:0}
 .tbp-gen-ck>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .tbp-section{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:.5px solid var(--tbp-b1)}
-.tbp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px}
+.tbp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px;flex-wrap:wrap}
 .tbp-sec-title{margin:0;font-size:12px;font-weight:600;color:var(--tbp-t2);display:inline-flex;align-items:center;gap:6px}
 .tbp-sec-cnt{font-size:11px;font-weight:500;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
 .tbp-sec-acts{display:inline-flex;align-items:center;gap:2px;flex:none}
@@ -13926,6 +15729,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-sess-id{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--tbp-t1)}
 .tbp-sess-id[data-mono=true]{font-family:var(--tbp-mono);font-size:11.5px;color:var(--tbp-t2)}
 .tbp-links-list{display:flex;flex-direction:column;gap:2px}
+.tbp-links-list.is-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tbp-links-list.is-grid .tbp-link-row{margin:0;padding:8px 10px;border-color:var(--tbp-b1);background:var(--tbp-col-bg)}
 .tbp-link-row{display:flex;align-items:center;gap:6px;padding:6px 7px;margin:0 -7px;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,7px);background:transparent;min-width:0;transition:border-color .12s,background-color .12s}
 .tbp-spec-thumbs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .tbp-spec-thumb-btn{display:block;width:100%;aspect-ratio:16/10;padding:0;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,7px);background:var(--tbp-col-bg);overflow:hidden;cursor:zoom-in;transition:border-color .12s,transform .12s}
@@ -13943,6 +15748,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-res-item:disabled{opacity:.55;cursor:default}
 .tbp-res-item.is-linked{border-color:color-mix(in srgb,var(--tbp-ok) 45%,transparent);background:color-mix(in srgb,var(--tbp-ok) 6%,var(--dsw-alias-bg-layer-1))}
 .tbp-res-ico{flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--tbp-t2)}
+.tbp-res-thumb{flex:none;width:34px;height:24px;border-radius:var(--dsw-radius-xs,4px);border:.5px solid var(--tbp-b1);background:var(--tbp-col-bg);overflow:hidden;display:inline-flex;align-items:center;justify-content:center}
+.tbp-res-thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .tbp-res-copy{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
 .tbp-res-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:500;color:var(--tbp-t1)}
 .tbp-res-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--tbp-mono);font-size:11px;color:var(--tbp-t3)}
@@ -13953,6 +15760,11 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-preview-body{max-height:min(60dvh,520px);overflow:auto;overscroll-behavior:contain;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg)}
 .tbp-preview-md{padding:14px 16px;font-size:13px;line-height:20px}
 .tbp-preview-pre{margin:0;padding:12px 14px;font-family:var(--tbp-mono);font-size:12px;line-height:18px;color:var(--tbp-t1);white-space:pre-wrap;overflow-wrap:anywhere}
+.tbp-preview-img-wrap{display:flex;align-items:center;justify-content:center;padding:16px;min-height:220px;background:var(--tbp-col-bg)}
+.tbp-preview-img{max-width:100%;max-height:min(56dvh,480px);width:auto;height:auto;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);cursor:zoom-in;display:block}
+.tbp-canvas-body{display:flex;flex-direction:column;min-height:0}
+.tbp-canvas-stage{display:flex;flex-direction:column;height:min(66dvh,620px);min-height:360px;overflow:hidden;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base)}
+.tbp-canvas-stage>.cv-frame-wrap{flex:1 1 0;min-height:0}
 .tbp-preview-empty{padding:28px 12px;text-align:center;font-size:12.5px;color:var(--tbp-t3)}
 .tbp-progress{height:3px;width:100%;border-radius:999px;background:var(--tbp-b1);overflow:hidden}
 .tbp-progress-fill{height:100%;border-radius:999px;background:var(--tbp-ok);transition:width .18s}
@@ -14047,10 +15859,24 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-ev-missing-btn{display:inline-flex;align-items:center;gap:3px;height:21px;padding:0 7px;border:.5px dashed color-mix(in srgb,var(--tbp-wn) 48%,transparent);border-radius:999px;background:var(--tbp-wn-bg);color:var(--tbp-wn);font:inherit;font-family:var(--tbp-mono);font-size:10.5px;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s}
 .tbp-ev-missing-btn:disabled{opacity:.45;cursor:default}
 .tbp-ev-list{display:flex;flex-direction:column;gap:4px}
-.tbp-ev-row{display:flex;flex-direction:column;gap:4px;padding:7px 8px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,7px);background:var(--tbp-col-bg);min-width:0;transition:border-color .12s,background-color .12s}
+.tbp-ev-row{display:flex;flex-direction:column;gap:5px;padding:8px 10px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,7px);background:var(--tbp-col-bg);min-width:0;transition:border-color .12s,background-color .12s}
+.tbp-ev-row.is-editing{border-color:var(--tbp-ac)}
 .tbp-ev-top{display:flex;align-items:center;gap:6px;min-width:0}
 .tbp-ev-meta{font-size:11px;color:var(--tbp-t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.tbp-ev-summary{font-size:12.5px;line-height:18px;color:var(--tbp-t1);overflow-wrap:anywhere}
+.tbp-ev-summary{font-size:12.5px;line-height:18px;color:var(--tbp-t1);white-space:pre-wrap;overflow-wrap:anywhere}
+.tbp-ev-summary-in{min-height:56px}
+.tbp-ev-thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px;padding-top:3px}
+.tbp-ev-thumbs.is-wide{grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px}
+.tbp-ev-thumb-btn{display:block;width:100%;aspect-ratio:16/10;padding:0;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,7px);background:var(--dsw-alias-bg-base);overflow:hidden;cursor:zoom-in;transition:border-color .12s}
+.tbp-ev-thumb-btn img{width:100%;height:100%;object-fit:cover;display:block}
+.tbp-ev-atts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:3px}
+.tbp-ev-att-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;padding:4px 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,7px);background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font:inherit;font-size:12px;cursor:pointer;overflow:hidden;white-space:nowrap;transition:border-color .12s,background-color .12s}
+.tbp-ev-att-title{min-width:0;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-ev-staged{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:2px}
+.tbp-ev-stage-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;min-width:0;height:26px;padding:0 5px 0 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,7px);background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font-size:11.5px;overflow:hidden;white-space:nowrap}
+.tbp-ev-stage-title{min-width:0;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-ev-stage-del{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;padding:0;border:0;border-radius:999px;background:transparent;color:var(--tbp-t3);cursor:pointer}
+.tbp-composer-tools{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
 .tbp-ev-uri{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;max-width:100%;min-width:0;padding:0;border:0;background:none;color:var(--tbp-ac);font:inherit;font-family:var(--tbp-mono);font-size:11px;text-decoration:none;cursor:pointer;overflow:hidden;white-space:nowrap}
 .tbp-ev-uri>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-ev-composer{display:flex;flex-direction:column;gap:7px;padding:8px 9px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg)}
@@ -14118,16 +15944,31 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-rd-run-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-rd-run-time{flex:none;font-size:11px;color:var(--tbp-t3);font-variant-numeric:tabular-nums;white-space:nowrap}
 @media (hover:hover){.tbp-routine-card:hover,.tbp-starter-card:hover{border-color:var(--tbp-b3)}.tbp-routine-card:hover .tbp-rc-pin{opacity:1}.tbp-rc-active-chip:hover,.tbp-rd-run-row:hover{border-color:var(--tbp-b3);background:var(--tbp-hv)}}
-@container (max-width:720px){.tbp-routine-grid,.tbp-starter-grid{grid-template-columns:minmax(0,1fr)}}
-@media (hover:hover){.tbp-ev-row:hover{border-color:var(--tbp-b3)}.tbp-ev-row:hover .tbp-row-hover-acts{opacity:1}.tbp-ev-missing-btn:hover:not(:disabled){border-color:var(--tbp-wn)}.tbp-ev-uri:hover{text-decoration:underline}}
-@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover,.tbp-res-item:hover:not(:disabled),.tbp-kv-btn:hover:not(:disabled),.tbp-kv-due-wrap:hover,.tbp-lbl-pop-row:hover,.tbp-lbl-pop-create:hover:not(:disabled),.tbp-spec-preview-empty:hover:not(:disabled),.tbp-ghost-add-btn:hover:not(:disabled),.tbp-sub-row:hover,.tbp-sess-row:hover,.tbp-link-row:hover,.tbp-pipe-cur-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled),.tbp-id-pill:hover,.tbp-pipe-next:hover:not(:disabled),.tbp-pulse-pill:hover,.tbp-prop-pill:hover:not(:disabled),.tbp-kv-add-lbl:hover:not(:disabled),.tbp-empty-action-row:hover:not(:disabled),.tbp-tl-sess-chip:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-spec-live-btn:hover,.tbp-chain-pill:hover:not(:disabled){filter:brightness(1.06)}.tbp-pipe-step:hover:not(:disabled){opacity:.85;height:6px}.tbp-card:hover,.tbp-focus-item:hover,.tbp-res-item:hover:not(:disabled),.tbp-spec-thumb-btn:hover{border-color:var(--tbp-b3)}.tbp-link-main:hover .tbp-link-title{text-decoration:underline}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat,.tbp-sub-row:hover .tbp-row-hover-acts,.tbp-sess-row:hover .tbp-row-hover-acts,.tbp-link-row:hover .tbp-row-hover-acts,.tbp-tl-item:hover .tbp-row-hover-acts,.tbp-kv-row:hover .tbp-kv-clear,.tbp-lbl-pop-row:hover .tbp-lbl-pop-del{opacity:1}.tbp-kv-clear:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-kv-label-x:hover:not(:disabled),.tbp-lbl-pop-del:hover:not(:disabled){opacity:1;background:var(--tbp-er-bg);color:var(--tbp-er)}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover:not(:focus):not(:disabled){background:var(--tbp-hv)}}
+@container (max-width:720px){.tbp-routine-grid,.tbp-starter-grid,.tbp-links-list.is-grid{grid-template-columns:minmax(0,1fr)}}
+@media (hover:hover){.tbp-ev-row:hover{border-color:var(--tbp-b3)}.tbp-ev-row:hover .tbp-row-hover-acts{opacity:1}.tbp-ev-missing-btn:hover:not(:disabled){border-color:var(--tbp-wn)}.tbp-ev-uri:hover{text-decoration:underline}.tbp-ws-nav-btn:hover,.tbp-ev-att-chip:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-ev-thumb-btn:hover{border-color:var(--tbp-b3)}.tbp-ev-stage-del:hover{background:var(--tbp-er-bg);color:var(--tbp-er)}:is(.tbp-spec-preview-md,.tbp-note-md,.tbp-spec-md) a[href^="dsh-resource://"]:hover{background:var(--tbp-hv);border-color:var(--tbp-b3);color:var(--tbp-ac)}}
+.tbp-root[data-density=compact] .tbp-col-body{gap:4px;padding:6px}
+.tbp-root[data-density=compact] .tbp-lane-cell{gap:4px;padding:5px}
+.tbp-root[data-density=compact] .tbp-card{padding:6px 8px;gap:2px}
+.tbp-root[data-density=compact] .tbp-card-top{gap:4px;font-size:10.5px;line-height:15px}
+.tbp-root[data-density=compact] .tbp-card .tbp-inline-trigger{width:18px;height:18px}
+.tbp-root[data-density=compact] .tbp-card-title-btn{font-size:12.5px;line-height:16.5px;-webkit-line-clamp:1}
+.tbp-root[data-density=compact] .tbp-card-labels{gap:3px}
+.tbp-root[data-density=compact] .tbp-label-pill{height:16px;padding:0 5px;font-size:10px;line-height:14px}
+.tbp-root[data-density=compact] .tbp-card-meta{gap:5px;padding-top:1px;font-size:10.5px;line-height:14px}
+.tbp-root[data-density=compact] .tbp-list-row{min-height:30px;padding:2px 10px;gap:6px}
+.tbp-root[data-density=compact] .tbp-list-row.is-subtask{min-height:26px;padding:2px 10px 2px 30px}
+.tbp-root[data-density=compact] .tbp-focus-rail{gap:4px;padding:6px}
+.tbp-root[data-density=compact] .tbp-focus-item{padding:6px 8px;gap:2px}
+.tbp-root[data-density=compact] .tbp-focus-item-title-btn{font-size:12px;line-height:16px;-webkit-line-clamp:1}
+@media (hover:hover){.tbp-more-btn:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-more-btn.is-muted:hover{border-color:transparent;background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-focus-closed-toggle:hover{background:var(--tbp-hv);color:var(--tbp-t1)}}
+@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-sub-toggle:hover,.tbp-card-sub-row:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover,.tbp-res-item:hover:not(:disabled),.tbp-kv-btn:hover:not(:disabled),.tbp-kv-due-wrap:hover,.tbp-lbl-pop-row:hover,.tbp-lbl-pop-create:hover:not(:disabled),.tbp-spec-preview-empty:hover:not(:disabled),.tbp-ghost-add-btn:hover:not(:disabled),.tbp-sub-row:hover,.tbp-sess-row:hover,.tbp-link-row:hover,.tbp-pipe-cur-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled),.tbp-id-pill:hover,.tbp-pipe-next:hover:not(:disabled),.tbp-pulse-pill:hover,.tbp-prop-pill:hover:not(:disabled),.tbp-kv-add-lbl:hover:not(:disabled),.tbp-empty-action-row:hover:not(:disabled),.tbp-tl-sess-chip:hover,.tbp-sub-del-no:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-spec-live-btn:hover,.tbp-chain-pill:hover:not(:disabled){filter:brightness(1.06)}.tbp-pipe-step:hover:not(:disabled){opacity:.85;height:6px}.tbp-card:hover,.tbp-focus-item:hover,.tbp-res-item:hover:not(:disabled),.tbp-spec-thumb-btn:hover{border-color:var(--tbp-b3)}.tbp-link-main:hover .tbp-link-title{text-decoration:underline}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat,.tbp-card-sub-row:hover .tbp-sub-del-btn,.tbp-list-row.is-subtask:hover .tbp-sub-del-btn,.tbp-sub-row:hover .tbp-row-hover-acts,.tbp-sess-row:hover .tbp-row-hover-acts,.tbp-link-row:hover .tbp-row-hover-acts,.tbp-tl-item:hover .tbp-row-hover-acts,.tbp-kv-row:hover .tbp-kv-clear,.tbp-lbl-pop-row:hover .tbp-lbl-pop-del{opacity:1}.tbp-kv-clear:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-kv-label-x:hover:not(:disabled),.tbp-lbl-pop-del:hover:not(:disabled),.tbp-sub-del-btn:hover,.tbp-sub-del-ghost:hover:not(:disabled){opacity:1;background:var(--tbp-er-bg);color:var(--tbp-er)}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover:not(:focus):not(:disabled){background:var(--tbp-hv)}}
 @media (max-width:1120px){.tbp-spec-top{display:flex;flex-wrap:wrap;justify-content:space-between}.tbp-spec-split-chat{min-width:0}}
 @media (max-width:900px){.tbp-spec-body{flex-direction:column}.tbp-spec-main{padding:16px 14px 36px}.tbp-spec-rail{width:100%;flex:none;border-left:0;border-top:.5px solid var(--tbp-b1);max-height:46dvh}}
 @media (max-width:768px){.tbp-focus-rail{width:100%;flex:1 1 auto;border-right:0}.tbp-focus.is-mobile-work .tbp-focus-rail{display:none}.tbp-focus.is-mobile-queue .tbp-focus-work{display:none}.tbp-focus-back{display:inline-flex}.tbp-focus-bar{flex-wrap:wrap;gap:6px}.tbp-col,.tbp-swim-col-h,.tbp-lane-cell{width:min(280px,calc(100vw - 32px))}}
 @media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbp-composer-input,.tbp-composer-title,.tbc-in{font-size:16px}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbc-in{min-height:36px}.tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}}
 @media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row,.tbc-g2{grid-template-columns:minmax(0,1fr)}.tbp-gen-subrow{flex-wrap:wrap}.tbp-gen-sub-prio{width:100%}}
-@media (max-width:600px){.tbp-routines{padding:10px 10px 28px}.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
-@container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-kbd{display:none}}
+@media (max-width:600px){.tbp-routines{padding:10px 10px 28px}.tbp-mobile-cols{display:flex}.tbp-main.is-board{overflow:hidden}.tbp-board{width:100%;min-width:0;padding:8px 10px 10px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
+@container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-main.is-board{overflow:hidden}.tbp-board{width:100%;min-width:0;padding:8px 10px 10px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-kbd{display:none}}
 @media (max-width:768px){
 .tbp-root{container-type:normal}
 .tbp-top,[data-platform=darwin] .tbp-top{padding:8px 10px;gap:6px;max-height:60dvh;overflow-y:auto;overscroll-behavior:contain}
@@ -14150,14 +15991,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-spec-view{position:fixed;inset:0;width:100%;height:100dvh;z-index:66;padding-bottom:env(safe-area-inset-bottom);overscroll-behavior:contain}
 .tbp-spec-top,[data-platform=darwin] .tbp-spec-top{display:flex;flex-wrap:wrap;padding:max(10px,env(safe-area-inset-top)) 12px 10px max(12px,var(--dsh-frame-leading-clearance,0px))}
 .tbp-spec-top-center{order:3;width:100%;display:flex;justify-content:center}
-.tbp-routine-grid,.tbp-starter-grid{grid-template-columns:minmax(0,1fr)}
+.tbp-routine-grid,.tbp-starter-grid,.tbp-links-list.is-grid{grid-template-columns:minmax(0,1fr)}
 .tbp-routines{padding:12px 10px 28px}
 }
 @media (max-width:600px){.tbp-form-grid.tbp-create-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
-@media (max-width:460px){.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project,.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project-sep,.tbp-spec-top .tbp-crumb-project,.tbp-spec-top .tbp-crumb-project-sep{display:none}}
+@media (max-width:460px){.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project,.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project-sep,.tbp-spec-top .tbp-crumb-project,.tbp-spec-top .tbp-crumb-project-sep,.tbp-drawer-full-lbl{display:none}}
 @media (pointer:coarse){
 .tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}
-.tbp-row-hover-acts,.tbp-kv-clear,.tbp-lbl-pop-del,.tbp-rc-pin{opacity:1}
+.tbp-row-hover-acts,.tbp-kv-clear,.tbp-lbl-pop-del,.tbp-rc-pin,.tbp-sub-del-btn{opacity:1}
 .tbp-switch-card.is-compact{min-height:36px;height:auto}
 .tbp-top button,.tbp-mobile-cols button,.tbp-drawer-head button,.tbp-spec-top button,.tbp-focus-bar button,.tbp-modal button:not(.tbp-swatch):not(.tbp-composer-thumb-del),.tbp-embed-tab,.tbp-kv-btn,.tbp-prop-pill:not(.is-icon),.tbp-rc-active-chip,.tbp-rd-run-row,.tbp-routines-strip button,.tbp-rc-foot button,.tbp-starter-foot button{min-height:36px}
 .tbp-root :is(input,textarea),.tbp-modal :is(input,textarea),.tbp-tpl-card :is(input,textarea){font-size:16px}

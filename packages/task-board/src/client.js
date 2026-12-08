@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
       Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, Menu, Modal, TextShimmer, Toast, Tooltip,
       IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular,
       IconEllipsisOutlineRegular, IconInspectOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular,
-      IconRightUpOutlineRegular, IconSparkleRegular, IconWarningTriangleOutlineRegular,
+      IconRightUpOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'task-board'
@@ -52,6 +52,8 @@ window.__ModuleLoader__.load({
       p_high: 'High',
       p_urgent: 'Urgent',
       subtasks: 'Subtasks',
+      delSub: 'Delete subtask',
+      del: 'Delete',
       openBoard: 'Open on Board',
       unlink: 'Unlink',
       unlinkTitle: 'Unlink {id} from this chat?',
@@ -136,6 +138,8 @@ window.__ModuleLoader__.load({
       p_high: '高',
       p_urgent: '紧急',
       subtasks: '子任务',
+      delSub: '删除子任务',
+      del: '删除',
       openBoard: '看板打开',
       unlink: '取消关联',
       unlinkTitle: '取消关联任务 {id}？',
@@ -1086,6 +1090,7 @@ window.__ModuleLoader__.load({
           const [subsExpanded, setSubsExpanded] = React.useState(false)
           const [mentionsExpanded, setMentionsExpanded] = React.useState(false)
           const [hoverBusyId, setHoverBusyId] = React.useState('')
+          const [delSubId, setDelSubId] = React.useState('')
           const [busy, setBusy] = React.useState(false)
           const [err, setErr] = React.useState('')
           const [isConflict, setIsConflict] = React.useState(false)
@@ -1096,6 +1101,7 @@ window.__ModuleLoader__.load({
             setSubsExpanded(false)
             setMentionsExpanded(false)
             setHoverBusyId('')
+            setDelSubId('')
             if (modalState?.kind === 'unlink' && modalState.sessionId !== sessionId) setModal(null)
             setErr('')
             setIsConflict(false)
@@ -1327,6 +1333,7 @@ window.__ModuleLoader__.load({
                 h('ul', { className: 'tbc-ls' },
                   shownSubs.map(sub => {
                     const done = stageById.get(sub.statusId)?.category === 'completed'
+                    const isDel = delSubId === sub.id
                     const subRow = panelRow({
                       kind: 'subtask',
                       lead: h('span', { className: 'tbc-ckw' },
@@ -1336,8 +1343,27 @@ window.__ModuleLoader__.load({
                       title: sub.title,
                       titleCls: done ? 'tbc-dn' : undefined,
                       onClick: () => openOnBoard(sub.id),
+                      trailProps: {
+                        className: isDel ? 'tbc-ra is-open' : 'tbc-ra',
+                        onPointerEnter: () => setHoverBusyId(sub.id),
+                        onPointerLeave: () => setHoverBusyId(cur => (cur === sub.id ? '' : cur)),
+                      },
+                      trail: isDel
+                        ? h(React.Fragment, null,
+                          h('button', {
+                            type: 'button', className: 'tbc-bb tbc-bb-d', disabled: busy,
+                            onClick: e => { e.stopPropagation(); setHoverBusyId(''); void runOp({ action: 'delete_task', taskId: sub.id, expectedVersion: sub.version }, () => setDelSubId('')) },
+                          }, tr('del')),
+                          h('button', {
+                            type: 'button', className: 'tbc-dx', 'aria-label': tr('cancel'),
+                            onClick: e => { e.stopPropagation(); setDelSubId('') },
+                          }, h(IconCloseOutlineRegular, { size: 12 })))
+                        : wrapTip(tr('delSub'), h('button', {
+                          type: 'button', className: 'tbc-dx tbc-dx-d', disabled: busy, 'aria-label': `${tr('delSub')} ${sub.title}`,
+                          onClick: e => { e.stopPropagation(); setHoverBusyId(''); setDelSubId(sub.id) },
+                        }, h(IconTrashOutlineRegular, { size: 13 })), 'top'),
                     })
-                    return h('li', { key: sub.id }, wrapHover(subRow, renderTaskDetails(sub)))
+                    return h('li', { key: sub.id }, wrapHover(subRow, renderTaskDetails(sub), hoverBusyId === sub.id || isDel))
                   }),
                   subsFoldable ? renderFold('subs-fold', tr('subtasks'), subsExpanded, subs.length - PANEL_FOLD_LIMIT, () => setSubsExpanded(v => !v)) : null)) : null)
               : h(React.Fragment, null,
@@ -1987,7 +2013,7 @@ window.__ModuleLoader__.load({
 .tbc-gr{margin-top:4px;padding-top:4px;border-top:.5px solid var(--b1)}.tbc-ls{margin:0;padding:0;list-style:none}
 .tbc-sh{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;padding:0 6px 2px;font:var(--dsw-font-xxs-12);color:var(--c3);font-variant-numeric:tabular-nums}.tbc-scn{flex:none;opacity:.85}
 .tbc-ckw{position:relative;z-index:1;flex:none;width:16px;height:16px}.tbc-ck{gap:0;line-height:0}.tbc-ra{gap:4px}
-.tbc-bb{height:22px;padding:0 8px;border:.5px solid var(--b2);border-radius:var(--dsw-radius-xs);background:var(--bg1);color:var(--c2);font:var(--dsw-font-xxs-12);font-weight:500;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color 120ms,border-color 120ms,color 120ms}.tbc-bb:disabled{opacity:.45;cursor:default}
+.tbc-bb{height:22px;padding:0 8px;border:.5px solid var(--b2);border-radius:var(--dsw-radius-xs);background:var(--bg1);color:var(--c2);font:var(--dsw-font-xxs-12);font-weight:500;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color 120ms,border-color 120ms,color 120ms}.tbc-bb:disabled{opacity:.45;cursor:default}.tbc-bb-d{border-color:transparent;background:var(--er);color:var(--dsw-alias-label-primary-foreground)}
 .tbc-quick{gap:6px;margin:2px 0 4px;padding:6px;border:.5px solid var(--b1);border-radius:var(--dsw-radius-md);background:var(--bg1)}
 .tbc-quick-acts{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 [role="presentation"]:has(>.tbc-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
@@ -2007,7 +2033,7 @@ window.__ModuleLoader__.load({
 .tbc-hm-item{display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--c1);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}.tbc-hm-item[aria-selected=true]{background:var(--hv)}
 .tbc-hm-hash{flex:none;width:18px;text-align:center;color:var(--dsw-alias-menu-icon,var(--c3))}.tbc-hm-name{flex:none;max-width:55%}
 .tbc-hm-meta{flex:none;gap:4px;font-size:12px;color:var(--c3)}.tbc-hm-desc{flex:1;text-align:right;font-size:12px;color:var(--c3)}
-@media (hover:hover){[data-inspect-scope]:hover .tbc-ins{opacity:1}[data-task-board-section] .tbc-tr:hover{color:var(--c1)}[data-task-board-section] .tbc-tr:hover [data-row-part=icon]{color:var(--c2)}[data-tbc-row=mentioned] .tbc-ra,[data-tbc-row=gen-act] .tbc-ra{display:none}[data-tbc-row=mentioned]:hover .tbc-ra,[data-tbc-row=mentioned]:focus-within .tbc-ra,[data-tbc-row=gen-act]:hover .tbc-ra,[data-tbc-row=gen-act]:focus-within .tbc-ra{display:inline-flex}.tbc-bb:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--hv);color:var(--c1)}.tbc-tv-pill:hover,.tbc-ins:hover,.tbc-pill-sel:hover,.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--hv);color:var(--c1)}}
+@media (hover:hover){[data-inspect-scope]:hover .tbc-ins{opacity:1}[data-task-board-section] .tbc-tr:hover{color:var(--c1)}[data-task-board-section] .tbc-tr:hover [data-row-part=icon]{color:var(--c2)}[data-tbc-row=mentioned] .tbc-ra,[data-tbc-row=gen-act] .tbc-ra,[data-tbc-row=subtask] .tbc-ra:not(.is-open){display:none}[data-tbc-row=mentioned]:hover .tbc-ra,[data-tbc-row=mentioned]:focus-within .tbc-ra,[data-tbc-row=gen-act]:hover .tbc-ra,[data-tbc-row=gen-act]:focus-within .tbc-ra,[data-tbc-row=subtask]:hover .tbc-ra,[data-tbc-row=subtask]:focus-within .tbc-ra{display:inline-flex}.tbc-bb:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--hv);color:var(--c1)}.tbc-bb-d:hover:not(:disabled){border-color:transparent;background:color-mix(in srgb,var(--er) 86%,var(--c1));color:var(--dsw-alias-label-primary-foreground)}.tbc-tv-pill:hover,.tbc-ins:hover,.tbc-pill-sel:hover,.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--hv);color:var(--c1)}.tbc-dx-d:hover{background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--er)}}
 @media (pointer:coarse){.tbc-bb{height:26px;padding:0 10px}}
 @media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-input{min-height:36px}.tbc-input input{font-size:16px}}
 @media (max-width:768px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}
