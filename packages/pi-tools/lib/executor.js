@@ -305,7 +305,8 @@ export class PiExecutor {
     }
     try {
       const native = await invoke(definition, args, current, context)
-      let result = withCodemodeSyntaxGuidance(native, nested.nextId, current.signal)
+      const sourceCode = typeof args === 'string' ? args : args?.code
+      let result = withCodemodeSyntaxGuidance(native, nested.nextId, current.signal, sourceCode)
       let persistedWrites
       const activeKeys = new Set(Object.keys(store))
       if (writes && !result.isError) {

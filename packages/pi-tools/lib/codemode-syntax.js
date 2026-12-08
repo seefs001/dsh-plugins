@@ -17,23 +17,70 @@ export const CODEMODE_STRING_GUIDANCE = [
   'For a single operation with an already available direct tool, avoid an unnecessary codemode wrapper. Direct tool arguments are plain JSON values, not JavaScript literal syntax; do not add codemode escaping. Neither route permits enabling tools or changing permissions to work around a denial.',
 ].join('\n')
 
-export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal) {
-  if (!result.isError || signal.aborted || attemptedCalls !== 0 || result.details?.calls?.length !== 0) return result
-  const error = result.content.find(block => block.type === 'text'
-    && /^Script error:\n(?:SyntaxError|ReferenceError):/m.test(block.text))
+const NODE_GLOBAL_REFERENCE_RE = /^Script error:\nReferenceError:\s*(?:require|module|exports|process|Buffer|__dirname|__filename|setTimeout|setInterval|clearTimeout|clearInterval|fetch|fs|path|os)\s+is not defined/m
+const MISSING_TOOL_PROXY_RE = /^Script error:\nTypeError:\s*tools\.\S+\s+does not exist/m
+const RUNTIME_SHAPE_TYPEERROR_RE = /^Script error:\nTypeError:\s*(?:.+ is not a function|Cannot read properties of undefined)/m
+
+export function withCodemodeSyntaxGuidance(result, attemptedCalls, signal, code = '') {
+  if (!result.isError || signal?.aborted) return result
+  const error = result.content.find(block => block.type === 'text' && /^Script error:\n/m.test(block.text))
   if (!error) return result
-  const reference = /^Script error:\nReferenceError:/m.test(error.text)
-  return {
-    ...result,
-    content: [...result.content, {
-      type: 'text',
-      text: (reference ? 'Codemode JavaScript reference recovery\n' : 'Codemode JavaScript syntax recovery\n')
-        + 'No nested tool calls were made. '
-        + (reference
-          ? 'Check undeclared JavaScript names. If ${...} was intended as literal tool input, prevent JavaScript interpolation; String.raw still evaluates it. '
-          : 'Use the reported location to correct the JavaScript source, or the input to JSON.parse/eval if the error arose there. ')
-        + 'Correct the cause before resubmitting codemode with its existing input; do not repeat unchanged code, enable tools, or change permissions.\n\n'
-        + CODEMODE_STRING_GUIDANCE,
-    }],
+  const zeroCalls = attemptedCalls === 0 && result.details?.calls?.length === 0
+  if (zeroCalls && /^Script error:\n(?:SyntaxError|ReferenceError):/m.test(error.text)) {
+    if (NODE_GLOBAL_REFERENCE_RE.test(error.text)) {
+      return {
+        ...result,
+        content: [...result.content, {
+          type: 'text',
+          text: 'Codemode sandbox environment recovery\n'
+            + 'No nested tool calls were made. MoeJS codemode is a pure JavaScript sandbox with no Node or Web APIs (no require, import, fs, path, os, process, Buffer, fetch, or timers). '
+            + 'Use await tools.read, tools.ls, tools.find, tools.grep, tools.edit, tools.write, or tools.bash for all I/O '
+            + '(read/ls/find/grep/edit/write resolve to strings; bash resolves to { output, exit_code, truncated, full_output_path? }, not .stdout). '
+            + 'Correct the cause before resubmitting codemode; do not repeat unchanged code, enable tools, or change permissions.',
+        }],
+      }
+    }
+    const reference = /^Script error:\nReferenceError:/m.test(error.text)
+    const rawBacktickHint = !reference && typeof code === 'string' && code.includes('String.raw`')
+      ? 'Inner backticks (`) terminate String.raw`...` early and ${...} is still evaluated. Prefer tools.read/grep/find + pure JS over bash node -e, or avoid backticks inside embedded scripts and build multiline commands with [...].join("\\n"). '
+      : ''
+    return {
+      ...result,
+      content: [...result.content, {
+        type: 'text',
+        text: (reference ? 'Codemode JavaScript reference recovery\n' : 'Codemode JavaScript syntax recovery\n')
+          + 'No nested tool calls were made. '
+          + (reference
+            ? 'Check undeclared JavaScript names. If ${...} was intended as literal tool input, prevent JavaScript interpolation; String.raw still evaluates it. '
+            : `Use the reported location to correct the JavaScript source, or the input to JSON.parse/eval if the error arose there. ${rawBacktickHint}`)
+          + 'Correct the cause before resubmitting codemode with its existing input; do not repeat unchanged code, enable tools, or change permissions.\n\n'
+          + CODEMODE_STRING_GUIDANCE,
+      }],
+    }
   }
+  if (MISSING_TOOL_PROXY_RE.test(error.text)) {
+    return {
+      ...result,
+      content: [...result.content, {
+        type: 'text',
+        text: 'Codemode tool lookup recovery\n'
+          + 'Reading a missing property on tools throws TypeError even with optional chaining (?.). '
+          + 'Use "name" in tools or await searchTools(query) / ALL_TOOLS to check availability first. '
+          + 'searchTools, describeTool, describeNamespace, ALL_TOOLS, store, load, text, image, and exit are top-level globals (not properties on tools).',
+      }],
+    }
+  }
+  if (RUNTIME_SHAPE_TYPEERROR_RE.test(error.text)) {
+    return {
+      ...result,
+      content: [...result.content, {
+        type: 'text',
+        text: 'Codemode return-shape recovery\n'
+          + 'Built-in return shapes: tools.read (text), tools.ls, tools.find, tools.grep, tools.edit, and tools.write resolve to strings (split ls/find/grep by "\\n"); '
+          + 'tools.bash resolves to { output, exit_code, truncated, full_output_path? } (not .stdout); '
+          + 'text() returns undefined. Use Promise.allSettled for speculative reads or paths.',
+      }],
+    }
+  }
+  return result
 }

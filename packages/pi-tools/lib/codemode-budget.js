@@ -11,6 +11,14 @@ const ITEM_HEADER = /^(?:==> text \d+\/\d+ <==|<console_output>|Script error:)\n
 function describe(description) {
   return description
     .replace('QuickJS sandbox', 'MoeJS sandbox')
+    .replace(
+      'No Node, file system, network, or timers.',
+      'No Node, file system, network, or timers (no `require`, `import`, `fs`, `path`, `os`, `process`, `Buffer`, or `fetch`).',
+    )
+    .replace(
+      'Calls still running when the script ends are cancelled.',
+      'Calls still running when the script ends are cancelled. Built-ins: `read` (text), `ls`, `find`, `grep`, `edit`, `write` resolve to strings (split `ls`/`find`/`grep` by `"\\n"`); `bash` resolves to `{ output, exit_code, truncated, full_output_path? }` (not `.stdout`). Accessing a missing `tools.<name>` throws `TypeError` even with `?.`; check `"name" in tools` first.',
+    )
     .replace('"max_output_tokens": 10000', `"max_output_tokens": ${DEFAULT_TOKENS}`)
     .replace(
       '- Optional first line:',
@@ -18,7 +26,11 @@ function describe(description) {
     )
     .replace(
       '- `store(key, value)` and `load(key)` keep JSON values across codemode calls.',
-      '- `store(key, value)` and `load(key)` keep JSON values across codemode calls; reuse them instead of re-reading unchanged files.',
+      '- `store(key, value)` and `load(key)` keep small JSON values across codemode calls (<=16 KB per key persists across turns; 256 KB max in-run); reuse them instead of re-reading unchanged files.',
+    )
+    .replace(
+      '- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name)`: find unlisted tools, such as MCP tools.',
+      '- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name)`: top-level globals (NOT on `tools.*`) to find unlisted tools, such as MCP tools.',
     )
 }
 

@@ -7,7 +7,7 @@ export const HOST_TOOLS_SERVER_NAME = 'dsh_tools'
 export const CODEMODE_SERVER_NAME = 'dsh_codemode'
 export const CODEMODE_TOOL_NAME = 'codemode'
 const CODEMODE_BRIDGE_KEY = Symbol.for('dsh-plugins.codemode-bridge.v1')
-const CODEMODE_SERVER_INSTRUCTIONS = 'DSH MoeJS codemode sandbox. Call codemode({ code }) to run JavaScript that batches Pi file/shell tools (read, edit, write, grep, find, ls, bash) together with DSH host tools and DSH MCP tools in one turn. Use await searchTools(query) or await describeTool(name) inside the script to discover tool parameters, and store(key, value)/load(key) to reuse state across calls.'
+const CODEMODE_SERVER_INSTRUCTIONS = 'DSH MoeJS codemode sandbox (no Node/Web APIs: no require, import, fs, path, os, process, Buffer, fetch, or timers). Call codemode({ code }) to run JavaScript that batches Pi file/shell tools (read, edit, write, grep, find, ls return strings; bash returns { output, exit_code, truncated }) together with DSH host tools and DSH MCP tools in one turn. Use top-level await searchTools(query) or await describeTool(name) (not on tools.*) to discover tool parameters, and store(key, value)/load(key) (<=16 KB persisted per key) to reuse state across calls.'
 export const MCP_MODERN_PROTOCOL_VERSION = '2026-07-28'
 export const MCP_LEGACY_PROTOCOL_VERSION = '2025-03-26'
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [

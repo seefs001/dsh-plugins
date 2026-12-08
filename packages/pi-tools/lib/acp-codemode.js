@@ -401,7 +401,7 @@ function buildRuntime(ctx, config, createDirectTools) {
     }
     try {
       const native = await invoke(definition, { code }, parentExec, context)
-      let result = withCodemodeSyntaxGuidance(native, nested.nextId, combinedSignal)
+      let result = withCodemodeSyntaxGuidance(native, nested.nextId, combinedSignal, code)
       if (writes && !result.isError) {
         stores.applyWrites(sessionId, writes)
       }
