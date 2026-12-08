@@ -47,14 +47,15 @@ pnpm run check      # build:clients:check + oxlint + validate.mjs + node:test
 - `dsh/no-comments`: comments are disallowed except shebangs, top-of-file license headers, single-line URLs, and single-line `// external: <reason>` notes for external dependency, platform, or DSH host constraints we cannot reshape.
 - `dsh/no-suppression-comments`: `oxlint-disable`, `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, and `@ts-nocheck` are disallowed.
 - `dsh/no-legacy-compat`: removed pre-release compatibility tokens are disallowed.
-- DSH 0.2.3 contract & performance rules (`dsh/no-removed-host-apis`, `dsh/require-declared-inject`, `dsh/no-withdraw-view-node`, `dsh/safe-slot-shadowing`, `dsh/require-switch-label`, `dsh/safe-storage-domain-open`, `dsh/require-command-available`, `dsh/no-direct-model-selection-fields`, `dsh/no-root-theme-computed-style`, `dsh/locale-dict-parity`, `dsh/no-broad-session-subscription`, `dsh/require-mobile-backdrop-fallback`, `dsh/no-unconstrained-nowrap`, `dsh/safe-intervals`, `dsh/no-new-always-on-observers`, `dsh/no-server-hot-sync-fs`).
+- DSH 0.2.3 contract, UI, and performance rules (`dsh/no-removed-host-apis`, `dsh/valid-host-event-handlers`, `dsh/require-declared-inject`, `dsh/no-withdraw-view-node`, `dsh/safe-slot-shadowing`, `dsh/valid-ui-primitives`, `dsh/require-switch-label`, `dsh/safe-modal-css`, `dsh/no-imperative-style-tag`, `dsh/valid-dsw-tokens`, `dsh/require-hover-media-guard`, `dsh/no-100vh-mobile`, `dsh/no-focus-outline-none`, `dsh/safe-storage-domain-open`, `dsh/require-command-available`, `dsh/no-direct-model-selection-fields`, `dsh/no-root-theme-computed-style`, `dsh/locale-dict-parity`, `dsh/safe-non-https-apis`, `dsh/require-ime-guard`, `dsh/no-broad-session-subscription`, `dsh/require-mobile-backdrop-fallback`, `dsh/no-unconstrained-nowrap`, `dsh/safe-intervals`, `dsh/no-new-always-on-observers`, `dsh/no-server-hot-sync-fs`).
 
 `pnpm run validate` checks:
 
 - Package name `dsh-<directory>`, valid version, `repository.directory`, `type: "module"`, `keywords` containing `dsh-plugin`, `engines.dsh`, zero cross-plugin sibling dependencies, existing `files` entries, and no internal design docs (`DESIGN.md`, `ARCHITECTURE.md`, `PASEO-PARITY.md`).
-- `dsh.bundle.patch` exists and inserts a row named after the package; `exports` resolve to files; `./client` parity, `__ModuleLoader__` id match `pkg.name`, `dsh.client.immediately` is not `true`, client size budgets, and `test/client.test.js` coverage for new web plugins.
+- `dsh.bundle.patch` exists and inserts a row named after the package; `exports` resolve to files; `./client` parity, `__ModuleLoader__` id match `pkg.name`, `dsh.client.immediately` is not `true`, client size budgets (`scripts/dsh-contract.mjs`), `test/client.test.js` coverage for new web plugins, full-repo Node smoke check (`apply(ctx)`, slot labels, distinct `meta().stylesheets` keys across chunks, strict `inject` & primitive export proxies), and zero cross-plugin slot `(key, priority)` or `id` collisions.
+- Vendored `packages/*/lib/dsh-fs.js` shared helper parity across all DSH-FS plugins, and zero stale entries in `LINT_ALLOWLISTS`.
 - `locale/en.json` and `locale/zh.json` exist with identical `meta` keys (`title`, `description`).
-- Full parity across `packages/*`, `apps/docs/lib/plugins.ts`, `apps/docs/content/docs/plugins/*.mdx`, `apps/docs/content/docs/plugins/meta.json`, `README.md`, and `README.zh.md`.
+- Full parity across `packages/*`, `apps/docs/lib/plugins.ts`, `apps/docs/content/docs/plugins/*.mdx`, `apps/docs/content/docs/plugins/meta.json`, `README.md`, `README.zh.md`, and stated plugin counts in READMEs and `apps/docs/content/docs/index.mdx`.
 
 ## Local development
 

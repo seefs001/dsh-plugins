@@ -37,12 +37,14 @@ pnpm run build:clients:check  # 逐字节核对压缩产物与 src/client*.js �
 
 本地 `pnpm run check` 与 GitHub Actions CI（`.github/workflows/ci.yml`）都会强制执行 `pnpm run build:clients:check`，确保仓库中的压缩产物始终可由开源 `src/client*.js` 精确重现，不存在与源码脱节的产物。修改浏览器端代码时，请编辑 `src/client*.js`，再运行 `pnpm run build:clients` 刷新页面生效。
 
-以下 4 个包还包含额外的专用构建步骤：
+以下 6 个包还包含额外的专用构建步骤（其中 `memorial`、`message-actions`、`task-board` 已接入根目录 `pnpm run build:clients` 与 `--check`）：
 
 - `canvas`：修改 `src/` 下画布运行时代码后运行 `pnpm --filter dsh-canvas build` 重新打包 `lib/client.runtime.js`。
 - `diagram-preview`：升级图表库后运行 `pnpm --filter dsh-diagram-preview build` 重新生成懒加载渲染器分片。
 - `pi-tools`：浏览器端压缩产物在根目录 `client.js`（由 `pnpm run build:clients` 从 `src/client.js` 生成）；改动 Go runner 或 Pi 依赖后运行 `pnpm --filter dsh-pi-tools build:runner:all`。
+- `memorial`：打包 `lib/client*.js`（含懒加载编辑器与导出分包），运行 `pnpm --filter dsh-memorial build`。
 - `message-actions`：由自身构建脚本打包 `src/` 生成 `lib/client.js` 与 `lib/client.markdown.js`，运行 `pnpm --filter dsh-message-actions build`。
+- `task-board`：打包 `lib/client*.js`（含看板与富文本编辑器分包），运行 `pnpm --filter dsh-task-board build`。
 
 ## 本地链接调试
 
@@ -64,9 +66,10 @@ pnpm run pack:dry  # 演练所有包的 npm pack
   - `dsh/no-comments`：禁止注释，仅放行 shebang、文件头开源协议声明、单行 URL 与单行 `// external: <原因>`（记录不可改动的外部依赖或宿主限制）；
   - `dsh/no-suppression-comments`：禁止 `oxlint-disable`、`eslint-disable`、`@ts-ignore`、`@ts-expect-error`、`@ts-nocheck`；
   - `dsh/no-legacy-compat`：禁止残留旧版兼容标识。
-- **清单与文档校验（`scripts/validate.mjs`）**：
+- **清单、运行时烟雾与文档校验（`scripts/validate.mjs` + `scripts/dsh-contract.mjs`）**：
   - 校验包名、版本、目录、`engines.dsh`、`files`、`exports`、`cordis.patch.yml`、`dsh.client` 与 `locale/{en,zh}.json`；
-  - 校验 `apps/docs/lib/plugins.ts`、`apps/docs/content/docs/plugins/*.mdx`、`meta.json` 与根目录 `README.md` / `README.zh.md` 同步。
+  - 对全部客户端产物及懒分包执行 Node 烟雾加载（校验 `apply(ctx)`、严格 `inject`、原语导出、槽位标签、样式表键唯一性），并校验跨插件槽位 `(key, priority)` / `id` 零冲突与内嵌 `lib/dsh-fs.js` 共享函数一致；
+  - 校验 `apps/docs/lib/plugins.ts`、`apps/docs/content/docs/plugins/*.mdx`、`meta.json`、`README.md` / `README.zh.md` 与文档站插件总数同步。
 
 ## 文档站
 
