@@ -718,7 +718,6 @@ window.__ModuleLoader__.load({
           const badge = h('span', {
             className: 'mmc-bd', role: 'img', 'aria-label': tipText,
             'data-wide': wide ? '' : undefined,
-            'data-tone': counts.decision > 0 ? 'decision' : 'unread',
           }, counts.total > 99 ? '99+' : String(counts.total))
           return wrapTip(tipText, badge, 'right')
         }
@@ -991,7 +990,7 @@ window.__ModuleLoader__.load({
 .mmc-loading[data-error]{color:var(--dsw-alias-state-error-primary)}
 .mmc-ref-wrap{display:inline-flex;vertical-align:middle}
 .mmc-ref-btn{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer}
-.mmc-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
+.mmc-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:50%;background:var(--dsw-alias-label-caption)}
 .mmc-sum{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .mmc-sum.is-e,.mmc-t[data-error]{color:var(--dsw-alias-state-error-primary)}
 .mmc-sum.is-s{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
@@ -1001,17 +1000,17 @@ window.__ModuleLoader__.load({
 .mmc-is{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
 .mmc-is::-webkit-scrollbar{width:6px;height:6px}
 .mmc-is::-webkit-scrollbar-track{margin:6px 0;background:transparent}
-.mmc-is::-webkit-scrollbar-thumb{border-radius:3px;background:var(--dsw-alias-border-l2)}
+.mmc-is::-webkit-scrollbar-thumb{border-radius:999px;background:var(--dsw-alias-border-l2)}
 .mmc-idv{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}
 .mmc-il{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .mmc-t{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .mmc-ins{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;opacity:0;transition:opacity 120ms,background-color 120ms,color 120ms}
-[data-inspect-scope]:is(:hover,:focus-within) .mmc-ins,.mmc-ins:focus-visible{opacity:1}
+[data-inspect-scope]:focus-within .mmc-ins,.mmc-ins:focus-visible{opacity:1}
 @media (pointer:coarse){.mmc-ins{opacity:1}}
-@media (hover:hover){.mmc-ins:hover,.mmc-ref-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media (prefers-reduced-motion:reduce){.mmc-ins{transition:none}}
+@media (hover:hover){[data-inspect-scope]:hover .mmc-ins{opacity:1}.mmc-ins:hover,.mmc-ref-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .mmc-ins:focus-visible,.mmc-ref-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.mmc-bd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-weight:600;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
-.mmc-bd[data-tone=decision]{background:var(--dsw-alias-state-error-tertiary,var(--dsw-alias-state-warn-tertiary));color:var(--dsw-alias-state-error-primary)}
+.mmc-bd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-weight:500;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
 .mmc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}
 ` },
     },

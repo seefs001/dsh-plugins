@@ -1,6 +1,7 @@
 import React from 'react'
-import { Editor, Node, mergeAttributes, wrappingInputRule } from '@tiptap/core'
-import { TextSelection } from '@tiptap/pm/state'
+import { Editor, Extension, Node, mergeAttributes, wrappingInputRule } from '@tiptap/core'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
 import { Placeholder } from '@tiptap/extensions'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
@@ -14,30 +15,35 @@ const {
   Button,
   Menu,
   Modal,
-  SegmentedTabs,
+  Tooltip,
   IconCheckOutlineRegular,
   IconChevronDownOutlineRegular,
+  IconChevronLeftOutlineRegular,
   IconCloseOutlineRegular,
   IconTrashOutlineRegular,
 } = primitives
 
 const h = React.createElement
 const NS_EDITOR = 'memorial-editor'
+const MAX_DOC_BYTES = 64 * 1024
+const WARN_DOC_BYTES = 48 * 1024
+const IS_MAC = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '')
 
 const EN = {
   modeLabel: 'Editor mode',
-  modeRich: 'Rich Editor',
-  modeMarkdown: 'Markdown',
-  editingVersion: 'Editing v{v}',
-  newDocument: 'New Document',
+  modeVisual: 'Visual',
+  modeSource: 'Source',
+  backToRead: 'Back',
+  newDocument: 'New Memorial',
   unsavedChanges: 'Unsaved',
   cancel: 'Cancel',
   save: 'Save',
   saveVersion: 'Save v{v}',
   saving: 'Saving…',
+  saveShortcut: 'Save ({key})',
   titlePlaceholder: 'Untitled Memorial',
   titleAria: 'Document title',
-  bodyPlaceholder: "Type '/' for commands…",
+  bodyPlaceholder: "Write here, or type '/' to insert blocks…",
   sourcePlaceholder: 'Write Markdown…',
   sourceAria: 'Markdown source',
   discardTitle: 'Discard unsaved changes?',
@@ -46,10 +52,19 @@ const EN = {
   conflictErr: 'Document changed elsewhere since you started editing. Copy your draft and reload the latest version.',
   tooLargeErr: 'Document exceeds the 64 KiB limit.',
   copyDraft: 'Copy draft',
+  copySource: 'Copy',
+  copyCode: 'Copy',
   copied: 'Copied',
   copyFailed: 'Copy failed',
+  undo: 'Undo',
+  redo: 'Redo',
+  insertMenu: 'Insert',
+  fmtToolbar: 'Formatting toolbar',
   slashHeader: 'Insert block',
   slashEmpty: 'No matching blocks',
+  grpBasic: 'Basic',
+  grpList: 'Lists',
+  grpAdvanced: 'Blocks & diagrams',
   blkText: 'Text',
   blkTextDesc: 'Plain paragraph',
   blkH1: 'Heading 1',
@@ -59,25 +74,25 @@ const EN = {
   blkH3: 'Heading 3',
   blkH3Desc: 'Small subsection title',
   blkBullet: 'Bullet list',
-  blkBulletDesc: 'Simple unordered list',
+  blkBulletDesc: 'Unordered item list',
   blkOrdered: 'Numbered list',
   blkOrderedDesc: 'Ordered step list',
   blkTask: 'To-do list',
-  blkTaskDesc: 'Interactive checklist items',
+  blkTaskDesc: 'Interactive checklist',
   blkQuote: 'Blockquote',
-  blkQuoteDesc: 'Highlight a citation or note',
+  blkQuoteDesc: 'Citation or excerpt',
   blkCallout: 'Callout',
-  blkCalloutDesc: 'Accent box for key takeaways',
+  blkCalloutDesc: 'Accent box for takeaways',
   blkCode: 'Code block',
-  blkCodeDesc: 'Fenced monospace snippet',
+  blkCodeDesc: 'Monospace code snippet',
   blkTable: 'Table',
-  blkTableDesc: 'Structured rows and columns',
+  blkTableDesc: 'Structured rows & columns',
   blkHr: 'Divider',
   blkHrDesc: 'Horizontal section rule',
   blkMermaid: 'Mermaid diagram',
-  blkMermaidDesc: 'Flowchart rendered inline',
+  blkMermaidDesc: 'Rendered flowchart in reader',
   blkChart: 'Data chart',
-  blkChartDesc: 'Bar or metric visualization',
+  blkChartDesc: 'Rendered bar chart in reader',
   turnInto: 'Turn into',
   duplicateBlock: 'Duplicate',
   moveUp: 'Move up',
@@ -96,35 +111,42 @@ const EN = {
   linkRemove: 'Remove',
   codeLanguage: 'Code language',
   langPlain: 'Plain text',
-  tableBar: 'Table',
   tableAddRow: '+ Row',
   tableAddCol: '+ Col',
   tableDelRow: '− Row',
   tableDelCol: '− Col',
   tableDel: 'Delete table',
-  calloutBar: 'Callout tone',
   calloutNote: 'Note',
   calloutTip: 'Tip',
   calloutWarning: 'Warning',
   calloutImportant: 'Important',
   calloutCaution: 'Caution',
-  shortcutHint: "Type '/' for blocks · Select text to format · ⌘/Ctrl+S to save",
+  statWords: '{n} words',
+  statLines: '{n} lines',
+  statBytes: '{kb} / 64 KiB',
+  srcHeading: 'Heading',
+  srcBold: 'Bold',
+  srcCode: 'Code block',
+  srcLink: 'Link',
+  srcTable: 'Table',
+  srcCallout: 'Callout',
 }
 
 const ZH = {
   modeLabel: '编辑模式',
-  modeRich: '富文本块',
-  modeMarkdown: 'Markdown 源码',
-  editingVersion: '编辑 v{v}',
+  modeVisual: '编辑',
+  modeSource: '源码',
+  backToRead: '返回',
   newDocument: '新建奏折',
   unsavedChanges: '未保存',
   cancel: '取消',
   save: '保存',
   saveVersion: '保存 v{v}',
   saving: '保存中…',
+  saveShortcut: '保存（{key}）',
   titlePlaceholder: '无标题奏折',
   titleAria: '奏折标题',
-  bodyPlaceholder: "输入 '/' 插入内容块…",
+  bodyPlaceholder: "开始撰写，或输入 '/' 插入内容块…",
   sourcePlaceholder: '在此撰写 Markdown…',
   sourceAria: 'Markdown 源码',
   discardTitle: '放弃未保存的改动？',
@@ -133,10 +155,19 @@ const ZH = {
   conflictErr: '在你编辑期间文档已被其他操作更新。请先复制草稿，刷新后再合并。',
   tooLargeErr: '文档内容超出 64 KiB 上限。',
   copyDraft: '复制草稿',
+  copySource: '复制',
+  copyCode: '复制',
   copied: '已复制',
   copyFailed: '复制失败',
+  undo: '撤销',
+  redo: '重做',
+  insertMenu: '插入',
+  fmtToolbar: '格式工具栏',
   slashHeader: '插入内容块',
   slashEmpty: '未找到匹配的内容块',
+  grpBasic: '基础排版',
+  grpList: '列表',
+  grpAdvanced: '结构与图表',
   blkText: '正文',
   blkTextDesc: '普通段落文本',
   blkH1: '一级标题',
@@ -183,23 +214,33 @@ const ZH = {
   linkRemove: '移除',
   codeLanguage: '代码语言',
   langPlain: '纯文本',
-  tableBar: '表格操作',
   tableAddRow: '+ 行',
   tableAddCol: '+ 列',
   tableDelRow: '− 行',
   tableDelCol: '− 列',
   tableDel: '删除表格',
-  calloutBar: '提示框样式',
   calloutNote: '说明',
   calloutTip: '建议',
   calloutWarning: '注意',
   calloutImportant: '重点',
   calloutCaution: '警示',
-  shortcutHint: "输入 '/' 插入块 · 选中文字浮出格式栏 · ⌘/Ctrl+S 保存",
+  statWords: '{n} 字',
+  statLines: '{n} 行',
+  statBytes: '{kb} / 64 KiB',
+  srcHeading: '标题',
+  srcBold: '加粗',
+  srcCode: '代码块',
+  srcLink: '链接',
+  srcTable: '表格',
+  srcCallout: '提示框',
 }
 
 const tf = (t, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), t(key))
 const isImeComposing = e => Boolean(e?.isComposing || e?.nativeEvent?.isComposing || e?.keyCode === 229)
+
+const wrapTip = (label, child, side = 'bottom') => (Tooltip
+  ? h(Tooltip, { label, side, portal: true, delayMs: 320 }, child)
+  : child)
 
 const CODE_LANGUAGES = [
   { value: '', labelKey: 'langPlain' },
@@ -217,12 +258,49 @@ const CODE_LANGUAGES = [
 ]
 
 const CALLOUT_TONES = [
-  { value: 'note', key: 'calloutNote' },
-  { value: 'tip', key: 'calloutTip' },
-  { value: 'warning', key: 'calloutWarning' },
-  { value: 'important', key: 'calloutImportant' },
-  { value: 'caution', key: 'calloutCaution' },
+  { value: 'note', key: 'calloutNote', color: 'var(--dsw-alias-state-business-primary)' },
+  { value: 'tip', key: 'calloutTip', color: 'var(--dsw-alias-state-success-primary)' },
+  { value: 'warning', key: 'calloutWarning', color: 'var(--dsw-alias-state-warn-primary)' },
+  { value: 'important', key: 'calloutImportant', color: 'var(--dsw-alias-state-error-primary)' },
+  { value: 'caution', key: 'calloutCaution', color: 'var(--dsw-alias-state-error-primary)' },
 ]
+
+const codeLangPluginKey = new PluginKey('mmeCodeLangMeta')
+
+function buildCodeLangDecorations(doc) {
+  const decos = []
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'codeBlock') {
+      const lang = String(node.attrs?.language || '').trim() || 'text'
+      decos.push(Decoration.node(pos, pos + node.nodeSize, { 'data-language': lang }))
+    }
+  })
+  return DecorationSet.create(doc, decos)
+}
+
+const CodeBlockLangMeta = Extension.create({
+  name: 'codeBlockLangMeta',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: codeLangPluginKey,
+        state: {
+          init(_cfg, state) {
+            return buildCodeLangDecorations(state.doc)
+          },
+          apply(tr, prev) {
+            return tr.docChanged ? buildCodeLangDecorations(tr.doc) : prev
+          },
+        },
+        props: {
+          decorations(state) {
+            return this.getState(state)
+          },
+        },
+      }),
+    ]
+  },
+})
 
 const CalloutNode = Node.create({
   name: 'callout',
@@ -277,12 +355,10 @@ const MemorialImage = Image.extend({
 function IconEditorGlyph({ kind, size = 14 }) {
   const base = {
     width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
-    stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round',
+    stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round',
     'aria-hidden': true,
   }
-  if (kind === 'plus') {
-    return h('svg', base, h('path', { d: 'M8 3v10M3 8h10' }))
-  }
+  if (kind === 'plus') return h('svg', base, h('path', { d: 'M8 3v10M3 8h10' }))
   if (kind === 'grip') {
     return h('svg', { ...base, stroke: 'none', fill: 'currentColor' },
       h('circle', { cx: 5.5, cy: 4, r: 1.1 }),
@@ -292,29 +368,54 @@ function IconEditorGlyph({ kind, size = 14 }) {
       h('circle', { cx: 5.5, cy: 12, r: 1.1 }),
       h('circle', { cx: 10.5, cy: 12, r: 1.1 }))
   }
+  if (kind === 'undo') return h('svg', base, h('path', { d: 'M5.5 4L2.5 7l3 3' }), h('path', { d: 'M2.5 7h7a4 4 0 0 1 0 8H7' }))
+  if (kind === 'redo') return h('svg', base, h('path', { d: 'M10.5 4l3 3-3 3' }), h('path', { d: 'M13.5 7h-7a4 4 0 0 0 0 8H9' }))
+  if (kind === 'bold') return h('svg', { ...base, strokeWidth: 1.75 }, h('path', { d: 'M4.5 3.2h4a2.4 2.4 0 0 1 0 4.8h-4z' }), h('path', { d: 'M4.5 8h4.6a2.4 2.4 0 0 1 0 4.8H4.5z' }))
+  if (kind === 'italic') return h('svg', base, h('path', { d: 'M6.5 3h5M4.5 13h5M9.5 3L6.5 13' }))
+  if (kind === 'strike') return h('svg', base, h('path', { d: 'M2.5 8h11' }), h('path', { d: 'M11 4.8C10.6 3.7 9.5 3 8 3c-1.8 0-3 1-3 2.3 0 .8.4 1.4 1.3 1.8' }), h('path', { d: 'M5 11.2c.4 1.1 1.5 1.8 3 1.8 1.9 0 3.2-1 3.2-2.4' }))
+  if (kind === 'code') return h('svg', base, h('path', { d: 'M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5' }))
+  if (kind === 'highlight') return h('svg', base, h('path', { d: 'M2.5 13.2h11' }), h('path', { d: 'M5.2 10.4L10.6 5l2.1 2.1-5.4 5.4H5.2v-2.1z' }))
   if (kind === 'link') {
     return h('svg', base,
       h('path', { d: 'M6.5 9.5l3-3' }),
       h('path', { d: 'M8.7 5.3l1.1-1.1a2.4 2.4 0 0 1 3.4 3.4l-1.1 1.1' }),
       h('path', { d: 'M7.3 10.7l-1.1 1.1a2.4 2.4 0 0 1-3.4-3.4l1.1-1.1' }))
   }
-  if (kind === 'highlight') {
-    return h('svg', base,
-      h('path', { d: 'M3 13h10' }),
-      h('path', { d: 'M5.5 10L10.5 5l2 2-5 5H5.5v-2Z' }))
-  }
-  if (kind === 'duplicate') {
-    return h('svg', base,
-      h('rect', { x: 5.5, y: 5.5, width: 7.5, height: 7.5, rx: 1.5 }),
-      h('path', { d: 'M3 10.5V4a1 1 0 0 1 1-1h6.5' }))
-  }
-  if (kind === 'up') {
-    return h('svg', base, h('path', { d: 'M8 12.5V3.5M4.5 7L8 3.5 11.5 7' }))
-  }
-  if (kind === 'down') {
-    return h('svg', base, h('path', { d: 'M8 3.5v9M4.5 9L8 12.5 11.5 9' }))
-  }
+  if (kind === 'ul') return h('svg', base, h('circle', { cx: 3.3, cy: 4.5, r: .9, fill: 'currentColor', stroke: 'none' }), h('circle', { cx: 3.3, cy: 8, r: .9, fill: 'currentColor', stroke: 'none' }), h('circle', { cx: 3.3, cy: 11.5, r: .9, fill: 'currentColor', stroke: 'none' }), h('path', { d: 'M6.5 4.5h7M6.5 8h7M6.5 11.5h7' }))
+  if (kind === 'ol') return h('svg', base, h('path', { d: 'M2.8 4.2h1.2v2.4M2.5 10.2c.4-.4 1.5-.5 1.7.2.2.6-.7 1.1-1.7 1.9h1.8' }), h('path', { d: 'M7 4.5h6.5M7 8h6.5M7 11.5h6.5' }))
+  if (kind === 'task') return h('svg', base, h('rect', { x: 2.3, y: 3, width: 4.2, height: 4.2, rx: 1 }), h('path', { d: 'M3.2 5.1l.9.9 1.6-1.7' }), h('rect', { x: 2.3, y: 9.2, width: 4.2, height: 4.2, rx: 1 }), h('path', { d: 'M8.5 5.1h5M8.5 11.3h5' }))
+  if (kind === 'quote') return h('svg', base, h('path', { d: 'M3 3.5v9' }), h('path', { d: 'M6.5 5.5h6.5M6.5 8.5h5M6.5 11.5h3.5' }))
+  if (kind === 'callout') return h('svg', base, h('rect', { x: 2.2, y: 2.8, width: 11.6, height: 10.4, rx: 2.2 }), h('path', { d: 'M8 6.2v2.5' }), h('circle', { cx: 8, cy: 10.9, r: .7, fill: 'currentColor', stroke: 'none' }))
+  if (kind === 'codeblock') return h('svg', base, h('rect', { x: 2.2, y: 2.8, width: 11.6, height: 10.4, rx: 2 }), h('path', { d: 'M6 6.2L4.2 8 6 9.8M10 6.2L11.8 8 10 9.8' }))
+  if (kind === 'table') return h('svg', base, h('rect', { x: 2.2, y: 2.8, width: 11.6, height: 10.4, rx: 1.8 }), h('path', { d: 'M2.2 6.4h11.6M2.2 9.8h11.6M6.8 6.4v6.8' }))
+  if (kind === 'hr') return h('svg', base, h('path', { d: 'M2.5 8h11' }))
+  if (kind === 'mermaid') return h('svg', base, h('rect', { x: 2, y: 3, width: 4.2, height: 3.4, rx: 1 }), h('rect', { x: 9.8, y: 3, width: 4.2, height: 3.4, rx: 1 }), h('rect', { x: 5.9, y: 9.8, width: 4.2, height: 3.4, rx: 1 }), h('path', { d: 'M6.2 4.7h3.6M4.1 6.4v1.7h7.8V6.4M8 8.1v1.7' }))
+  if (kind === 'chart') return h('svg', base, h('path', { d: 'M2.5 13h11' }), h('rect', { x: 3.3, y: 7.8, width: 2.2, height: 5.2, rx: .6 }), h('rect', { x: 6.9, y: 4.2, width: 2.2, height: 8.8, rx: .6 }), h('rect', { x: 10.5, y: 6.2, width: 2.2, height: 6.8, rx: .6 }))
+  if (kind === 'text') return h('svg', base, h('path', { d: 'M3.5 3.8h9M8 3.8v9' }))
+  if (kind === 'h1') return h('svg', base, h('path', { d: 'M2.5 3.8v8.4M7.5 3.8v8.4M2.5 8h5M11 5.2l1.6-1.2v8.2' }))
+  if (kind === 'h2') return h('svg', base, h('path', { d: 'M2.3 3.8v8.4M7 3.8v8.4M2.3 8H7M10 5.6c.4-.9 1.2-1.4 2.1-1.4 1.1 0 1.8.7 1.8 1.6 0 1-.8 1.8-3.8 4.4v2h4' }))
+  if (kind === 'h3') return h('svg', base, h('path', { d: 'M2.3 3.8v8.4M7 3.8v8.4M2.3 8H7M10.1 4.6h3.4l-1.9 2.7c1.3.1 2.2.9 2.2 2.1 0 1.3-1 2.2-2.4 2.2-.8 0-1.4-.3-1.8-.8' }))
+  if (kind === 'duplicate') return h('svg', base, h('rect', { x: 5.5, y: 5.5, width: 7.5, height: 7.5, rx: 1.5 }), h('path', { d: 'M3 10.5V4a1 1 0 0 1 1-1h6.5' }))
+  if (kind === 'up') return h('svg', base, h('path', { d: 'M8 12.5V3.5M4.5 7L8 3.5 11.5 7' }))
+  if (kind === 'down') return h('svg', base, h('path', { d: 'M8 3.5v9M4.5 9L8 12.5 11.5 9' }))
+  if (kind === 'copy') return h('svg', base, h('rect', { x: 5.2, y: 5.2, width: 8, height: 8, rx: 1.6 }), h('path', { d: 'M3 10.5V3.8A1 1 0 0 1 4 2.8h6.7' }))
+  if (kind === 'visual') return h('svg', base, h('path', { d: 'M3.2 4.5h9.6M3.2 8h7.2M3.2 11.5h8.4' }))
+  if (kind === 'source') return h('svg', base, h('path', { d: 'M5.2 4.5L2 8l3.2 3.5M10.8 4.5L14 8l-3.2 3.5M8.8 3.5l-1.6 9' }))
   return null
+}
+
+function countDocumentWords(text) {
+  const s = String(text ?? '').trim()
+  if (!s) return 0
+  const cjk = s.match(/[\u3400-\u9fff\uf900-\ufaff]/g)?.length ?? 0
+  const latin = s.replace(/[\u3400-\u9fff\uf900-\ufaff]/g, ' ').match(/[A-Za-z0-9_]+/g)?.length ?? 0
+  return cjk + latin
+}
+
+function utf8ByteLength(str) {
+  const s = String(str ?? '')
+  if (typeof TextEncoder === 'function') return new TextEncoder().encode(s).length
+  return s.length
 }
 
 function listTopBlocks(editor) {
@@ -326,6 +427,43 @@ function listTopBlocks(editor) {
     blocks.push({ node, pos: offset, end: offset + node.nodeSize, index, dom })
   })
   return blocks
+}
+
+function findContextBlock(editor, canvasEl) {
+  if (!editor || editor.isDestroyed || !canvasEl) return null
+  const { $from } = editor.state.selection
+  for (let d = $from.depth; d > 0; d -= 1) {
+    const name = $from.node(d).type.name
+    if (name === 'codeBlock' || name === 'table' || name === 'callout') {
+      const pos = $from.before(d)
+      let dom = null
+      try { dom = editor.view.nodeDOM(pos) } catch {}
+      const el = dom instanceof Element ? dom : null
+      if (!el) return null
+      const cRect = canvasEl.getBoundingClientRect()
+      const r = el.getBoundingClientRect()
+      return {
+        kind: name,
+        pos,
+        node: $from.node(d),
+        top: Math.round(r.top - cRect.top),
+      }
+    }
+  }
+  return null
+}
+
+function computeGutterTop(el, canvasRect) {
+  const r = el.getBoundingClientRect()
+  const baseTop = r.top - canvasRect.top
+  const tag = el.tagName
+  if (tag === 'H1') return Math.max(0, baseTop + 7)
+  if (tag === 'H2') return Math.max(0, baseTop + 4)
+  if (tag === 'H3') return Math.max(0, baseTop + 2)
+  if (tag === 'PRE') return Math.max(0, baseTop + 4)
+  if (el.classList?.contains('mme-callout')) return Math.max(0, baseTop + 6)
+  if (el.classList?.contains('tableWrapper')) return Math.max(0, baseTop + 6)
+  return Math.max(0, baseTop + 1)
 }
 
 function moveTopBlock(editor, srcIdx, destIdx) {
@@ -384,67 +522,80 @@ function currentBlockLabel(editor, t) {
 function buildSlashCommands(t) {
   return [
     {
-      id: 'paragraph', badge: 'T', title: t('blkText'), desc: t('blkTextDesc'),
+      id: 'paragraph', group: 'grpBasic', glyph: 'text', hint: '',
+      title: t('blkText'), desc: t('blkTextDesc'),
       keywords: 'text paragraph p zhengwen duanluo 正文 段落',
       run: editor => editor.chain().focus().setParagraph().run(),
     },
     {
-      id: 'h1', badge: 'H1', title: t('blkH1'), desc: t('blkH1Desc'),
+      id: 'h1', group: 'grpBasic', glyph: 'h1', hint: '#',
+      title: t('blkH1'), desc: t('blkH1Desc'),
       keywords: 'h1 heading title 1 biaoti yiji 一级标题 标题',
       run: editor => editor.chain().focus().setHeading({ level: 1 }).run(),
     },
     {
-      id: 'h2', badge: 'H2', title: t('blkH2'), desc: t('blkH2Desc'),
+      id: 'h2', group: 'grpBasic', glyph: 'h2', hint: '##',
+      title: t('blkH2'), desc: t('blkH2Desc'),
       keywords: 'h2 heading subtitle 2 biaoti erji 二级标题 标题',
       run: editor => editor.chain().focus().setHeading({ level: 2 }).run(),
     },
     {
-      id: 'h3', badge: 'H3', title: t('blkH3'), desc: t('blkH3Desc'),
+      id: 'h3', group: 'grpBasic', glyph: 'h3', hint: '###',
+      title: t('blkH3'), desc: t('blkH3Desc'),
       keywords: 'h3 heading 3 biaoti sanji 三级标题 标题',
       run: editor => editor.chain().focus().setHeading({ level: 3 }).run(),
     },
     {
-      id: 'bulletList', badge: '•', title: t('blkBullet'), desc: t('blkBulletDesc'),
+      id: 'bulletList', group: 'grpList', glyph: 'ul', hint: '-',
+      title: t('blkBullet'), desc: t('blkBulletDesc'),
       keywords: 'ul bullet list item liebiao wuxu 无序列表 列表',
       run: editor => editor.chain().focus().toggleBulletList().run(),
     },
     {
-      id: 'orderedList', badge: '1.', title: t('blkOrdered'), desc: t('blkOrderedDesc'),
+      id: 'orderedList', group: 'grpList', glyph: 'ol', hint: '1.',
+      title: t('blkOrdered'), desc: t('blkOrderedDesc'),
       keywords: 'ol ordered numbered list steps youxu 有序列表 步骤',
       run: editor => editor.chain().focus().toggleOrderedList().run(),
     },
     {
-      id: 'taskList', badge: '☑', title: t('blkTask'), desc: t('blkTaskDesc'),
+      id: 'taskList', group: 'grpList', glyph: 'task', hint: '[]',
+      title: t('blkTask'), desc: t('blkTaskDesc'),
       keywords: 'todo task check checklist checkbox daiban renwu 待办 任务 清单',
       run: editor => editor.chain().focus().toggleTaskList().run(),
     },
     {
-      id: 'blockquote', badge: '”', title: t('blkQuote'), desc: t('blkQuoteDesc'),
+      id: 'blockquote', group: 'grpAdvanced', glyph: 'quote', hint: '>',
+      title: t('blkQuote'), desc: t('blkQuoteDesc'),
       keywords: 'quote blockquote cite yinyong 引用',
       run: editor => editor.chain().focus().toggleBlockquote().run(),
     },
     {
-      id: 'callout', badge: '!', title: t('blkCallout'), desc: t('blkCalloutDesc'),
+      id: 'callout', group: 'grpAdvanced', glyph: 'callout', hint: '[!]',
+      title: t('blkCallout'), desc: t('blkCalloutDesc'),
       keywords: 'callout note tip warning alert box tishi 提示 重点',
       run: editor => editor.chain().focus().setCallout({ kind: 'note' }).run(),
     },
     {
-      id: 'codeBlock', badge: '</>', title: t('blkCode'), desc: t('blkCodeDesc'),
+      id: 'codeBlock', group: 'grpAdvanced', glyph: 'codeblock', hint: '```',
+      title: t('blkCode'), desc: t('blkCodeDesc'),
       keywords: 'code snippet pre fence daima 代码',
       run: editor => editor.chain().focus().setCodeBlock().run(),
     },
     {
-      id: 'table', badge: '⊞', title: t('blkTable'), desc: t('blkTableDesc'),
+      id: 'table', group: 'grpAdvanced', glyph: 'table', hint: '| |',
+      title: t('blkTable'), desc: t('blkTableDesc'),
       keywords: 'table grid matrix rows columns biaoge 表格',
       run: editor => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
     },
     {
-      id: 'hr', badge: '—', title: t('blkHr'), desc: t('blkHrDesc'),
+      id: 'hr', group: 'grpAdvanced', glyph: 'hr', hint: '---',
+      title: t('blkHr'), desc: t('blkHrDesc'),
       keywords: 'hr divider line rule separator fengexian 分割线',
       run: editor => editor.chain().focus().setHorizontalRule().run(),
     },
     {
-      id: 'mermaid', badge: '◇', title: t('blkMermaid'), desc: t('blkMermaidDesc'),
+      id: 'mermaid', group: 'grpAdvanced', glyph: 'mermaid', hint: 'mmd',
+      title: t('blkMermaid'), desc: t('blkMermaidDesc'),
       keywords: 'mermaid flowchart diagram graph liuchengtu 流程图 图表',
       run: editor => editor.chain().focus().insertContent({
         type: 'codeBlock',
@@ -453,7 +604,8 @@ function buildSlashCommands(t) {
       }).run(),
     },
     {
-      id: 'chart', badge: '▮', title: t('blkChart'), desc: t('blkChartDesc'),
+      id: 'chart', group: 'grpAdvanced', glyph: 'chart', hint: 'bar',
+      title: t('blkChart'), desc: t('blkChartDesc'),
       keywords: 'chart bar graph data metric tubiao 柱状图 图表',
       run: editor => editor.chain().focus().insertContent({
         type: 'codeBlock',
@@ -481,6 +633,57 @@ function normalizeLinkUrl(raw) {
   if (/^(?:javascript|vbscript|data):/i.test(clean)) return ''
   if (/^(?:https?:\/\/|mailto:|#|\/|\.\.?\/)/i.test(clean)) return clean
   return `https://${clean}`
+}
+
+function applySourceSnippet(textarea, currentValue, kind) {
+  const start = textarea ? textarea.selectionStart : currentValue.length
+  const end = textarea ? textarea.selectionEnd : currentValue.length
+  const selected = currentValue.slice(start, end)
+  let replacement = ''
+  let selStart = start
+  let selEnd = start
+  if (kind === 'bold') {
+    const inner = selected || 'text'
+    replacement = `**${inner}**`
+    selStart = start + 2
+    selEnd = selStart + inner.length
+  } else if (kind === 'italic') {
+    const inner = selected || 'text'
+    replacement = `*${inner}*`
+    selStart = start + 1
+    selEnd = selStart + inner.length
+  } else if (kind === 'inlineCode') {
+    const inner = selected || 'code'
+    replacement = `\`${inner}\``
+    selStart = start + 1
+    selEnd = selStart + inner.length
+  } else if (kind === 'heading') {
+    const inner = selected || 'Section'
+    replacement = `## ${inner}`
+    selStart = start + 3
+    selEnd = selStart + inner.length
+  } else if (kind === 'code') {
+    const inner = selected || ''
+    replacement = `\`\`\`\n${inner}\n\`\`\``
+    selStart = start + 4
+    selEnd = selStart + inner.length
+  } else if (kind === 'link') {
+    const label = selected || 'label'
+    replacement = `[${label}](https://)`
+    selStart = start + label.length + 3
+    selEnd = selStart + 8
+  } else if (kind === 'table') {
+    replacement = '| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |'
+    selStart = start + 2
+    selEnd = start + 10
+  } else if (kind === 'callout') {
+    const inner = selected || 'Key takeaway'
+    replacement = `> [!NOTE]\n> ${inner}`
+    selStart = start + 11
+    selEnd = selStart + inner.length
+  }
+  const next = `${currentValue.slice(0, start)}${replacement}${currentValue.slice(end)}`
+  return { next, selStart, selEnd }
 }
 
 export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUrl }) {
@@ -511,6 +714,8 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
     const [title, setTitle] = React.useState(initialTitle)
     const [markdownBody, setMarkdownBody] = React.useState(initialBody)
     const [copyStatus, setCopyStatus] = React.useState('')
+    const [codeCopyStatus, setCodeCopyStatus] = React.useState(false)
+    const [sourceCopyStatus, setSourceCopyStatus] = React.useState(false)
     const [confirmDiscard, setConfirmDiscard] = React.useState(false)
     const [, setEditorTick] = React.useState(0)
 
@@ -518,19 +723,24 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
     const [slashIdx, setSlashIdx] = React.useState(0)
     const [bubbleState, setBubbleState] = React.useState(null)
     const [bubbleBlockMenuOpen, setBubbleBlockMenuOpen] = React.useState(false)
+    const [topBlockMenuOpen, setTopBlockMenuOpen] = React.useState(false)
+    const [insertMenuOpen, setInsertMenuOpen] = React.useState(false)
     const [linkEdit, setLinkEdit] = React.useState(null)
     const [hoveredBlock, setHoveredBlock] = React.useState(null)
     const [blockMenu, setBlockMenu] = React.useState(null)
     const [dragState, setDragState] = React.useState(null)
     const [langMenuOpen, setLangMenuOpen] = React.useState(false)
+    const [ctxBlock, setCtxBlock] = React.useState(null)
 
     const mountRef = React.useRef(null)
     const editorRef = React.useRef(null)
     const canvasRef = React.useRef(null)
     const titleRef = React.useRef(null)
+    const sourceRef = React.useRef(null)
     const linkInputRef = React.useRef(null)
     const slashListRef = React.useRef(null)
     const blurTimerRef = React.useRef(0)
+    const copyTimerRef = React.useRef(0)
     const modeRef = React.useRef('rich')
     const markdownRef = React.useRef(initialBody)
     const slashDismissedRef = React.useRef(-1)
@@ -573,8 +783,12 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
       : markdownBody !== initialBody
     const titleDirty = title.trim() !== initialTitle.trim()
     const dirty = isNew ? Boolean(title.trim() || markdownBody.trim()) : (bodyDirty || titleDirty)
+    const docBytes = React.useMemo(() => utf8ByteLength(markdownBody), [markdownBody])
+    const wordCount = React.useMemo(() => countDocumentWords(markdownBody), [markdownBody])
+    const lineCount = React.useMemo(() => (markdownBody ? markdownBody.split('\n').length : 1), [markdownBody])
+    const tooLarge = docBytes > MAX_DOC_BYTES
     const conflict = error?.code === 'document_conflict'
-    const canSave = !busy && !conflict && Boolean(markdownBody.trim()) && (isNew || dirty)
+    const canSave = !busy && !conflict && !tooLarge && Boolean(markdownBody.trim()) && (isNew || dirty)
 
     React.useEffect(() => {
       onDirtyChange?.(dirty)
@@ -592,8 +806,16 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
       const el = titleRef.current
       if (!el) return
       el.style.height = 'auto'
-      el.style.height = `${Math.max(38, el.scrollHeight)}px`
+      el.style.height = `${Math.max(36, el.scrollHeight)}px`
     }, [title])
+
+    React.useEffect(() => {
+      if (mode !== 'markdown') return
+      const el = sourceRef.current
+      if (!el) return
+      el.style.height = 'auto'
+      el.style.height = `${Math.max(460, el.scrollHeight)}px`
+    }, [mode, markdownBody])
 
     const executeSlashCommand = React.useCallback(cmd => {
       const editor = editorRef.current
@@ -610,6 +832,7 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
 
     const syncFloatingUi = React.useCallback(editor => {
       if (!editor || editor.isDestroyed) return
+      setCtxBlock(findContextBlock(editor, canvasRef.current))
       const { selection } = editor.state
       const { $from, from, to, empty } = selection
 
@@ -625,9 +848,9 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
             if (coords) {
               const vh = typeof window !== 'undefined' ? window.innerHeight : 800
               const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
-              const flipAbove = coords.bottom + 328 > vh && coords.top > 340
-              const left = Math.max(12, Math.min(vw - 312, coords.left))
-              const top = flipAbove ? Math.max(12, coords.top - 326) : Math.min(vh - 12, coords.bottom + 6)
+              const flipAbove = coords.bottom + 356 > vh && coords.top > 360
+              const left = Math.max(12, Math.min(vw - 328, coords.left))
+              const top = flipAbove ? Math.max(12, coords.top - 352) : Math.min(vh - 12, coords.bottom + 6)
               setSlashState(prev => {
                 if (prev && prev.from === slashFrom && prev.to === from && prev.query === m[1]) {
                   return { ...prev, left, top }
@@ -658,9 +881,9 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
         if (startCoords && endCoords) {
           const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
           const centerX = (startCoords.left + endCoords.right) / 2
-          const left = Math.max(170, Math.min(vw - 170, centerX))
+          const left = Math.max(176, Math.min(vw - 176, centerX))
           const topAbove = Math.min(startCoords.top, endCoords.top) - 46
-          const top = topAbove < 52 ? Math.max(startCoords.bottom, endCoords.bottom) + 10 : topAbove
+          const top = topAbove < 94 ? Math.max(startCoords.bottom, endCoords.bottom) + 10 : topAbove
           setBubbleState({ left, top })
           return
         }
@@ -682,6 +905,7 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
             link: { openOnClick: false, autolink: true },
             dropcursor: { color: 'var(--dsw-alias-state-business-primary)', width: 2 },
           }),
+          CodeBlockLangMeta,
           Placeholder.configure({
             placeholder: t('bodyPlaceholder'),
             includeChildren: false,
@@ -753,7 +977,7 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
           clearTimeout(blurTimerRef.current)
           blurTimerRef.current = setTimeout(() => {
             if (!editorRef.current || editorRef.current.isFocused) return
-            if (document.activeElement?.closest?.('.mme-bubble,.mme-slash,.mme-block-menu')) return
+            if (document.activeElement?.closest?.('.mme-bubble,.mme-slash,.mme-block-menu,.mme-block-ctx,.mme-fmtbar')) return
             setSlashState(null)
             setBubbleState(null)
             setLinkEdit(null)
@@ -768,6 +992,7 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
       }
       return () => {
         clearTimeout(blurTimerRef.current)
+        clearTimeout(copyTimerRef.current)
         editorRef.current = null
         editor.destroy()
       }
@@ -794,6 +1019,16 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
       return () => window.removeEventListener('pointerdown', onDown, true)
     }, [blockMenu])
 
+    React.useEffect(() => {
+      if (!ctxBlock || mode !== 'rich') return undefined
+      const onResize = () => {
+        const ed = editorRef.current
+        if (ed && !ed.isDestroyed) setCtxBlock(findContextBlock(ed, canvasRef.current))
+      }
+      window.addEventListener('resize', onResize)
+      return () => window.removeEventListener('resize', onResize)
+    }, [Boolean(ctxBlock), mode])
+
     const switchMode = nextMode => {
       if (nextMode === mode) return
       const editor = editorRef.current
@@ -807,7 +1042,10 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
         setBubbleState(null)
         setBlockMenu(null)
         setHoveredBlock(null)
+        setCtxBlock(null)
+        setLinkEdit(null)
         setMode('markdown')
+        setTimeout(() => sourceRef.current?.focus?.({ preventScroll: true }), 20)
         return
       }
       if (editor && !editor.isDestroyed) {
@@ -816,7 +1054,13 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
         setEditorTick(n => n + 1)
       }
       setMode('rich')
-      setTimeout(() => editorRef.current?.commands?.focus?.(), 20)
+      setTimeout(() => {
+        const ed = editorRef.current
+        if (ed && !ed.isDestroyed) {
+          ed.commands.focus()
+          setCtxBlock(findContextBlock(ed, canvasRef.current))
+        }
+      }, 20)
     }
 
     const triggerSave = () => {
@@ -825,7 +1069,7 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
       const latestBody = mode === 'rich' && editor && !editor.isDestroyed
         ? proseMirrorDocToMarkdown(editor.getJSON())
         : markdownRef.current
-      if (!latestBody.trim()) return
+      if (!latestBody.trim() || utf8ByteLength(latestBody) > MAX_DOC_BYTES) return
       void onSave?.({ title: title.trim(), body: latestBody })
     }
 
@@ -835,12 +1079,60 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
       else onCancel?.()
     }
 
+    const openLinkEditor = () => {
+      const editor = editorRef.current
+      if (!editor || editor.isDestroyed) return
+      const existing = editor.getAttributes('link')?.href || ''
+      if (!bubbleState) {
+        let coords = null
+        try { coords = editor.view.coordsAtPos(editor.state.selection.from) } catch {}
+        if (coords) {
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
+          const left = Math.max(176, Math.min(vw - 176, coords.left))
+          const topAbove = coords.top - 46
+          const top = topAbove < 94 ? coords.bottom + 10 : topAbove
+          setBubbleState({ left, top })
+        }
+      }
+      setLinkEdit({ value: existing, hasLink: Boolean(existing) })
+      setTimeout(() => { linkInputRef.current?.focus?.(); linkInputRef.current?.select?.() }, 20)
+    }
+
+    const commitLink = () => {
+      const editor = editorRef.current
+      if (!editor || !linkEdit) return
+      const href = normalizeLinkUrl(linkEdit.value)
+      if (href) {
+        if (editor.state.selection.empty && !editor.isActive('link')) {
+          editor.chain().focus().insertContent({
+            type: 'text',
+            text: href,
+            marks: [{ type: 'link', attrs: { href } }],
+          }).run()
+        } else {
+          editor.chain().focus().extendMarkRange('link').setLink({ href }).run()
+        }
+      } else {
+        editor.chain().focus().extendMarkRange('link').unsetLink().run()
+      }
+      setLinkEdit(null)
+    }
+
     const onShellKeyDown = e => {
       if (isImeComposing(e)) return
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
-        e.preventDefault()
-        e.stopPropagation()
-        if (!e.repeat && !confirmDiscard) triggerSave()
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        const key = e.key.toLowerCase()
+        if (key === 's') {
+          e.preventDefault()
+          e.stopPropagation()
+          if (!e.repeat && !confirmDiscard) triggerSave()
+          return
+        }
+        if (key === 'k' && modeRef.current === 'rich' && editorRef.current?.isFocused) {
+          e.preventDefault()
+          e.stopPropagation()
+          openLinkEditor()
+        }
       }
     }
 
@@ -849,9 +1141,53 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
       if (e.key === 'Enter') {
         e.preventDefault()
         if (mode === 'rich') editorRef.current?.commands?.focus?.('start')
+        else sourceRef.current?.focus?.()
       } else if (e.key === 'Escape') {
         e.preventDefault()
         requestCancel()
+      }
+    }
+
+    const onModeTabKeyDown = e => {
+      if (isImeComposing(e)) return
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault()
+        switchMode(mode === 'rich' ? 'markdown' : 'rich')
+      }
+    }
+
+    const insertSourceAction = kind => {
+      const el = sourceRef.current
+      const { next, selStart, selEnd } = applySourceSnippet(el, markdownRef.current, kind)
+      markdownRef.current = next
+      setMarkdownBody(next)
+      if (copyStatus) setCopyStatus('')
+      setTimeout(() => {
+        if (!sourceRef.current) return
+        sourceRef.current.focus()
+        sourceRef.current.setSelectionRange(selStart, selEnd)
+      }, 0)
+    }
+
+    const onSourceKeyDown = e => {
+      if (isImeComposing(e)) return
+      if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault()
+        const el = e.currentTarget
+        const start = el.selectionStart
+        const end = el.selectionEnd
+        const next = `${markdownRef.current.slice(0, start)}  ${markdownRef.current.slice(end)}`
+        markdownRef.current = next
+        setMarkdownBody(next)
+        setTimeout(() => { el.setSelectionRange(start + 2, start + 2) }, 0)
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        const key = e.key.toLowerCase()
+        if (key === 'b') { e.preventDefault(); insertSourceAction('bold'); return }
+        if (key === 'i') { e.preventDefault(); insertSourceAction('italic'); return }
+        if (key === 'e') { e.preventDefault(); insertSourceAction('inlineCode'); return }
+        if (key === 'k') { e.preventDefault(); insertSourceAction('link') }
       }
     }
 
@@ -868,12 +1204,19 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
         if (!el) continue
         const r = el.getBoundingClientRect()
         if (e.clientY >= r.top - 8 && e.clientY <= r.bottom + 8) {
-          hit = { index: blk.index, pos: blk.pos, end: blk.end, top: Math.max(0, r.top - cRect.top + 2) }
+          hit = { index: blk.index, pos: blk.pos, end: blk.end, top: computeGutterTop(el, cRect) }
           break
         }
       }
       if (hit) {
         setHoveredBlock(prev => (prev && prev.index === hit.index && Math.abs(prev.top - hit.top) < 2 ? prev : hit))
+      }
+    }
+
+    const handleCanvasClick = e => {
+      if (mode !== 'rich' || busy) return
+      if (e.target === canvasRef.current || e.target === mountRef.current) {
+        editorRef.current?.commands?.focus?.('end')
       }
     }
 
@@ -960,7 +1303,7 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
         }
         const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
         const vh = typeof window !== 'undefined' ? window.innerHeight : 800
-        const left = Math.max(12, Math.min(vw - 232, triggerRect.left))
+        const left = Math.max(12, Math.min(vw - 228, triggerRect.left))
         const top = Math.max(12, Math.min(vh - 360, triggerRect.bottom + 6))
         setBlockMenu(prev => (prev && prev.index === srcIndex ? null : { index: srcIndex, left, top }))
       }
@@ -1013,34 +1356,13 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
       }
     }
 
-    const openLinkEditor = () => {
-      const editor = editorRef.current
-      if (!editor) return
-      const existing = editor.getAttributes('link')?.href || ''
-      setLinkEdit({ value: existing, hasLink: Boolean(existing) })
-      setTimeout(() => { linkInputRef.current?.focus?.(); linkInputRef.current?.select?.() }, 20)
-    }
-
-    const commitLink = () => {
-      const editor = editorRef.current
-      if (!editor || !linkEdit) return
-      const href = normalizeLinkUrl(linkEdit.value)
-      if (href) {
-        editor.chain().focus().extendMarkRange('link').setLink({ href }).run()
-      } else {
-        editor.chain().focus().extendMarkRange('link').unsetLink().run()
-      }
-      setLinkEdit(null)
-    }
-
     const editor = editorRef.current
-    const inCodeBlock = mode === 'rich' && Boolean(editor?.isActive('codeBlock'))
-    const inTable = mode === 'rich' && Boolean(editor?.isActive('table'))
-    const inCallout = mode === 'rich' && Boolean(editor?.isActive('callout'))
-    const codeLang = inCodeBlock ? (editor.getAttributes('codeBlock')?.language || '') : ''
-    const calloutKind = inCallout ? (editor.getAttributes('callout')?.kind || 'note') : 'note'
+    const codeLang = ctxBlock?.kind === 'codeBlock' ? (editor?.getAttributes('codeBlock')?.language || '') : ''
+    const calloutKind = ctxBlock?.kind === 'callout' ? (editor?.getAttributes('callout')?.kind || 'note') : 'note'
     const currentLangObj = CODE_LANGUAGES.find(item => item.value === codeLang)
     const codeLangLabel = currentLangObj ? (currentLangObj.label || t(currentLangObj.labelKey)) : (codeLang || t('langPlain'))
+    const canUndo = Boolean(editor && !editor.isDestroyed && editor.can().undo())
+    const canRedo = Boolean(editor && !editor.isDestroyed && editor.can().redo())
 
     const blockTransformItems = [
       { id: 'paragraph', label: t('blkText') },
@@ -1055,36 +1377,168 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
       { id: 'codeBlock', label: t('blkCode') },
     ]
 
-    const paperStyle = { '--mme-paper-w': paperMaxWidth === 'full' ? 'none' : `${paperMaxWidth}px` }
+    const insertMenuItems = [
+      { id: 'callout', label: t('blkCallout') },
+      { id: 'codeBlock', label: t('blkCode') },
+      { id: 'table', label: t('blkTable') },
+      { id: 'hr', label: t('blkHr') },
+      { id: 'mermaid', label: t('blkMermaid') },
+      { id: 'chart', label: t('blkChart') },
+    ]
 
-    return h('div', { className: 'mme-shell', onKeyDownCapture: onShellKeyDown },
-      h('header', { className: 'mme-topbar' },
-        h('div', { className: 'mme-topbar-group' },
-          h(SegmentedTabs, {
-            size: 'sm',
-            label: t('modeLabel'),
-            value: mode,
-            onChange: switchMode,
-            items: [
-              { value: 'rich', label: t('modeRich'), id: `${tabId}-rich`, panelId: `${tabId}-rich-panel` },
-              { value: 'markdown', label: t('modeMarkdown'), id: `${tabId}-md`, panelId: `${tabId}-md-panel` },
-            ],
-          }),
-          h('span', { className: 'mme-ver-badge' }, isNew ? t('newDocument') : tf(t, 'editingVersion', { v: expectedVersion })),
-          dirty ? h('span', { className: 'mme-dirty-dot' }, t('unsavedChanges')) : null),
-        h('div', { className: 'mme-topbar-group' },
-          h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: requestCancel }, t('cancel')),
-          h(Button, {
-            size: 'sm',
-            variant: 'primary',
-            disabled: !canSave,
-            icon: h(IconCheckOutlineRegular, { size: 13 }),
-            onClick: triggerSave,
-          }, busy ? t('saving') : (isNew || !bodyDirty ? t('save') : tf(t, 'saveVersion', { v: expectedVersion + 1 }))))),
+    const runInsertItem = id => {
+      setInsertMenuOpen(false)
+      const cmd = allSlashCommands.find(item => item.id === id)
+      if (cmd && editor && !editor.isDestroyed) cmd.run(editor)
+    }
 
-      error ? h('div', { className: 'mme-banner', role: 'alert' },
-        h('span', null, conflict ? t('conflictErr') : (error.code === 'body_too_large' ? t('tooLargeErr') : (error.message || String(error)))),
-        conflict ? h('div', { className: 'mme-topbar-group' },
+    const groupedSlash = React.useMemo(() => {
+      const groups = []
+      let current = null
+      filteredSlash.forEach((item, idx) => {
+        if (!current || current.key !== item.group) {
+          current = { key: item.group, items: [] }
+          groups.push(current)
+        }
+        current.items.push({ item, idx })
+      })
+      return groups
+    }, [filteredSlash])
+
+    const shellStyle = {
+      '--mme-paper-w': paperMaxWidth === 'full' ? 'none' : `${paperMaxWidth}px`,
+      '--mme-co-note': JSON.stringify(t('calloutNote')),
+      '--mme-co-tip': JSON.stringify(t('calloutTip')),
+      '--mme-co-warning': JSON.stringify(t('calloutWarning')),
+      '--mme-co-important': JSON.stringify(t('calloutImportant')),
+      '--mme-co-caution': JSON.stringify(t('calloutCaution')),
+    }
+
+    const kbText = (docBytes / 1024).toFixed(1)
+    const statLabel = docBytes >= WARN_DOC_BYTES ? tf(t, 'statBytes', { kb: kbText }) : tf(t, 'statWords', { n: wordCount })
+    const statCls = `mme-stat-pill${tooLarge ? ' is-err' : (docBytes >= WARN_DOC_BYTES ? ' is-warn' : '')}`
+    const saveShortcutKey = IS_MAC ? '⌘S' : 'Ctrl+S'
+
+    const fmtBtn = (label, glyph, active, onClick, disabled = false) => wrapTip(label, h('button', {
+      type: 'button',
+      className: `mme-fmt-btn${active ? ' is-active' : ''}`,
+      'aria-label': label,
+      'aria-pressed': active || undefined,
+      disabled: busy || disabled,
+      onMouseDown: e => e.preventDefault(),
+      onClick,
+    }, h(IconEditorGlyph, { kind: glyph, size: 14 })))
+
+    return h('div', { className: 'mme-shell', style: shellStyle, onKeyDownCapture: onShellKeyDown },
+      h('div', { className: 'mme-sticky-head' },
+        h('header', { className: 'mme-topbar' },
+          h('div', { className: 'mme-topbar-left' },
+            h(Button, {
+              size: 'sm',
+              variant: 'ghost',
+              disabled: busy,
+              icon: h(IconChevronLeftOutlineRegular, { size: 14 }),
+              onClick: requestCancel,
+            }, isNew ? t('cancel') : t('backToRead')),
+            h('span', { className: 'mme-topbar-sep', 'aria-hidden': true }),
+            h('span', { className: 'mme-ver-badge' }, isNew ? t('newDocument') : `v${expectedVersion}`),
+            dirty ? h('span', { className: 'mme-dirty-dot' }, t('unsavedChanges')) : null),
+          h('div', { className: 'mme-topbar-right' },
+            h('div', {
+              className: 'mme-mode-switch',
+              role: 'tablist',
+              'aria-label': t('modeLabel'),
+              onKeyDown: onModeTabKeyDown,
+            },
+            h('button', {
+              id: `${tabId}-rich`,
+              type: 'button',
+              role: 'tab',
+              'aria-selected': mode === 'rich',
+              'aria-controls': `${tabId}-rich-panel`,
+              tabIndex: mode === 'rich' ? 0 : -1,
+              className: `mme-mode-btn${mode === 'rich' ? ' is-active' : ''}`,
+              onClick: () => switchMode('rich'),
+            }, h(IconEditorGlyph, { kind: 'visual', size: 13 }), t('modeVisual')),
+            h('button', {
+              id: `${tabId}-md`,
+              type: 'button',
+              role: 'tab',
+              'aria-selected': mode === 'markdown',
+              'aria-controls': `${tabId}-md-panel`,
+              tabIndex: mode === 'markdown' ? 0 : -1,
+              className: `mme-mode-btn${mode === 'markdown' ? ' is-active' : ''}`,
+              onClick: () => switchMode('markdown'),
+            }, h(IconEditorGlyph, { kind: 'source', size: 13 }), t('modeSource'))),
+            h('span', { className: statCls }, statLabel),
+            wrapTip(tf(t, 'saveShortcut', { key: saveShortcutKey }), h(Button, {
+              size: 'sm',
+              variant: 'primary',
+              disabled: !canSave,
+              icon: h(IconCheckOutlineRegular, { size: 13 }),
+              onClick: triggerSave,
+            }, busy ? t('saving') : (isNew || !bodyDirty ? t('save') : tf(t, 'saveVersion', { v: expectedVersion + 1 })))))),
+
+        mode === 'rich' ? h('div', { className: 'mme-fmtbar', role: 'toolbar', 'aria-label': t('fmtToolbar') },
+          h('div', { className: 'mme-fmtbar-inner' },
+            fmtBtn(t('undo'), 'undo', false, () => editor?.chain().focus().undo().run(), !canUndo),
+            fmtBtn(t('redo'), 'redo', false, () => editor?.chain().focus().redo().run(), !canRedo),
+            h('span', { className: 'mme-fmt-sep', 'aria-hidden': true }),
+            h(Menu, {
+              open: topBlockMenuOpen,
+              onClose: () => setTopBlockMenuOpen(false),
+              portal: true,
+              dense: true,
+              anchor: h('button', {
+                type: 'button',
+                className: 'mme-fmt-btn is-label',
+                disabled: busy,
+                onMouseDown: e => e.preventDefault(),
+                onClick: () => setTopBlockMenuOpen(v => !v),
+              }, currentBlockLabel(editor, t), h(IconChevronDownOutlineRegular, { size: 11 })),
+              items: blockTransformItems,
+              onSelect: id => {
+                setTopBlockMenuOpen(false)
+                if (editor && !editor.isDestroyed) applyBlockTransform(editor, id)
+              },
+            }),
+            h('span', { className: 'mme-fmt-sep', 'aria-hidden': true }),
+            fmtBtn(t('bold'), 'bold', Boolean(editor?.isActive('bold')), () => editor?.chain().focus().toggleBold().run()),
+            fmtBtn(t('italic'), 'italic', Boolean(editor?.isActive('italic')), () => editor?.chain().focus().toggleItalic().run()),
+            fmtBtn(t('strike'), 'strike', Boolean(editor?.isActive('strike')), () => editor?.chain().focus().toggleStrike().run()),
+            fmtBtn(t('inlineCode'), 'code', Boolean(editor?.isActive('code')), () => editor?.chain().focus().toggleCode().run()),
+            fmtBtn(t('highlight'), 'highlight', Boolean(editor?.isActive('highlight')), () => editor?.chain().focus().toggleHighlight().run()),
+            fmtBtn(t('link'), 'link', Boolean(editor?.isActive('link')), openLinkEditor),
+            h('span', { className: 'mme-fmt-sep', 'aria-hidden': true }),
+            fmtBtn(t('blkBullet'), 'ul', Boolean(editor?.isActive('bulletList')), () => editor?.chain().focus().toggleBulletList().run()),
+            fmtBtn(t('blkOrdered'), 'ol', Boolean(editor?.isActive('orderedList')), () => editor?.chain().focus().toggleOrderedList().run()),
+            fmtBtn(t('blkTask'), 'task', Boolean(editor?.isActive('taskList')), () => editor?.chain().focus().toggleTaskList().run()),
+            fmtBtn(t('blkQuote'), 'quote', Boolean(editor?.isActive('blockquote')), () => editor?.chain().focus().toggleBlockquote().run()),
+            fmtBtn(t('blkCallout'), 'callout', Boolean(editor?.isActive('callout')), () => editor?.chain().focus().toggleCallout({ kind: 'note' }).run()),
+            fmtBtn(t('blkCode'), 'codeblock', Boolean(editor?.isActive('codeBlock')), () => editor?.chain().focus().toggleCodeBlock().run()),
+            fmtBtn(t('blkTable'), 'table', Boolean(editor?.isActive('table')), () => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()),
+            h('span', { className: 'mme-fmt-spacer', 'aria-hidden': true }),
+            h(Menu, {
+              open: insertMenuOpen,
+              onClose: () => setInsertMenuOpen(false),
+              portal: true,
+              dense: true,
+              anchor: h('button', {
+                type: 'button',
+                className: 'mme-fmt-btn is-label',
+                disabled: busy,
+                onMouseDown: e => e.preventDefault(),
+                onClick: () => setInsertMenuOpen(v => !v),
+              }, h(IconEditorGlyph, { kind: 'plus', size: 13 }), t('insertMenu'), h(IconChevronDownOutlineRegular, { size: 11 })),
+              items: insertMenuItems,
+              onSelect: runInsertItem,
+            }))) : null),
+
+      (error || tooLarge) ? h('div', { className: 'mme-banner', role: 'alert' },
+        h('span', null, tooLarge
+          ? t('tooLargeErr')
+          : (conflict ? t('conflictErr') : (error.code === 'body_too_large' ? t('tooLargeErr') : (error.message || String(error))))),
+        conflict ? h('div', { className: 'mme-topbar-right' },
           h(Button, {
             size: 'sm',
             variant: 'outline',
@@ -1099,7 +1553,7 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
           copyStatus ? h('span', { role: 'status' }, t(copyStatus)) : null) : null) : null,
 
       h('div', { className: 'mme-scroll' },
-        h('article', { className: 'mme-paper', style: paperStyle },
+        h('article', { className: 'mme-paper' },
           h('div', { className: 'mme-title-wrap' },
             h('textarea', {
               ref: titleRef,
@@ -1113,61 +1567,89 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
               onKeyDown: onTitleKeyDown,
             })),
 
-          inCodeBlock ? h('div', { className: 'mme-ctx-bar' },
-            h('span', null, t('codeLanguage')),
-            h(Menu, {
-              open: langMenuOpen,
-              onClose: () => setLangMenuOpen(false),
-              portal: true,
-              dense: true,
-              selectedId: codeLang || '__plain__',
-              anchor: h(Button, {
-                size: 'sm',
-                variant: 'outline',
-                onClick: () => setLangMenuOpen(v => !v),
-              }, codeLangLabel, h(IconChevronDownOutlineRegular, { size: 12 })),
-              items: CODE_LANGUAGES.map(item => ({
-                id: item.value || '__plain__',
-                label: item.label || t(item.labelKey),
-              })),
-              onSelect: id => {
-                setLangMenuOpen(false)
-                const nextLang = id === '__plain__' ? null : id
-                editor?.chain().focus().updateAttributes('codeBlock', { language: nextLang }).run()
-              },
-            })) : null,
-
-          inTable ? h('div', { className: 'mme-ctx-bar' },
-            h('span', null, t('tableBar')),
-            h('div', { className: 'mme-ctx-bar-btns' },
-              h('button', { type: 'button', className: 'mme-ctx-chip', onMouseDown: e => e.preventDefault(), onClick: () => editor?.chain().focus().addRowAfter().run() }, t('tableAddRow')),
-              h('button', { type: 'button', className: 'mme-ctx-chip', onMouseDown: e => e.preventDefault(), onClick: () => editor?.chain().focus().addColumnAfter().run() }, t('tableAddCol')),
-              h('button', { type: 'button', className: 'mme-ctx-chip', onMouseDown: e => e.preventDefault(), onClick: () => editor?.chain().focus().deleteRow().run() }, t('tableDelRow')),
-              h('button', { type: 'button', className: 'mme-ctx-chip', onMouseDown: e => e.preventDefault(), onClick: () => editor?.chain().focus().deleteColumn().run() }, t('tableDelCol')),
-              h('button', { type: 'button', className: 'mme-ctx-chip is-danger', onMouseDown: e => e.preventDefault(), onClick: () => editor?.chain().focus().deleteTable().run() }, t('tableDel')))) : null,
-
-          inCallout ? h('div', { className: 'mme-ctx-bar' },
-            h('span', null, t('calloutBar')),
-            h('div', { className: 'mme-ctx-bar-btns' },
-              CALLOUT_TONES.map(tone => h('button', {
-                key: tone.value,
-                type: 'button',
-                className: `mme-ctx-chip${calloutKind === tone.value ? ' is-active' : ''}`,
-                'aria-pressed': calloutKind === tone.value,
-                onMouseDown: e => e.preventDefault(),
-                onClick: () => editor?.chain().focus().updateAttributes('callout', { kind: tone.value }).run(),
-              }, t(tone.key))))) : null,
-
           h('div', {
             id: `${tabId}-rich-panel`,
             role: 'tabpanel',
             'aria-labelledby': `${tabId}-rich`,
             hidden: mode !== 'rich',
             ref: canvasRef,
-            className: `mme-canvas${dragState ? ' is-dragging' : ''}`,
+            className: `mme-canvas${mode !== 'rich' ? ' is-hidden' : ''}${dragState ? ' is-dragging' : ''}`,
             onPointerMove: handleCanvasPointerMove,
             onPointerLeave: () => { if (!dragState && !blockMenu) setHoveredBlock(null) },
+            onClick: handleCanvasClick,
           },
+          ctxBlock && mode === 'rich' && !busy && ctxBlock.kind === 'codeBlock' ? h('div', {
+            className: 'mme-block-ctx is-code',
+            style: { top: `${Math.max(3, ctxBlock.top + 3)}px` },
+            onMouseDown: e => e.preventDefault(),
+          },
+          h(Menu, {
+            open: langMenuOpen,
+            onClose: () => setLangMenuOpen(false),
+            portal: true,
+            dense: true,
+            selectedId: codeLang || '__plain__',
+            anchor: h('button', {
+              type: 'button',
+              className: 'mme-ctx-btn',
+              onClick: () => setLangMenuOpen(v => !v),
+            }, codeLangLabel, h(IconChevronDownOutlineRegular, { size: 11 })),
+            items: CODE_LANGUAGES.map(item => ({
+              id: item.value || '__plain__',
+              label: item.label || t(item.labelKey),
+            })),
+            onSelect: id => {
+              setLangMenuOpen(false)
+              const nextLang = id === '__plain__' ? null : id
+              editor?.chain().focus().updateAttributes('codeBlock', { language: nextLang }).run()
+            },
+          }),
+          h('button', {
+            type: 'button',
+            className: 'mme-ctx-btn',
+            onClick: async () => {
+              const codeText = ctxBlock.node?.textContent ?? ''
+              const ok = await copyToClipboard?.(codeText)
+              if (ok) {
+                setCodeCopyStatus(true)
+                clearTimeout(copyTimerRef.current)
+                copyTimerRef.current = setTimeout(() => setCodeCopyStatus(false), 1500)
+              }
+            },
+          }, codeCopyStatus ? h(IconCheckOutlineRegular, { size: 12 }) : h(IconEditorGlyph, { kind: 'copy', size: 12 }), codeCopyStatus ? t('copied') : t('copyCode'))) : null,
+
+          ctxBlock && mode === 'rich' && !busy && ctxBlock.kind === 'callout' ? h('div', {
+            className: 'mme-block-ctx is-callout',
+            style: { top: `${Math.max(6, ctxBlock.top + 7)}px` },
+            onMouseDown: e => e.preventDefault(),
+          },
+          CALLOUT_TONES.map(tone => wrapTip(t(tone.key), h('button', {
+            key: tone.value,
+            type: 'button',
+            className: `mme-tone-dot${calloutKind === tone.value ? ' is-active' : ''}`,
+            style: { '--tone': tone.color },
+            'aria-label': t(tone.key),
+            'aria-pressed': calloutKind === tone.value,
+            onClick: () => editor?.chain().focus().updateAttributes('callout', { kind: tone.value }).run(),
+          }), 'top'))) : null,
+
+          ctxBlock && mode === 'rich' && !busy && ctxBlock.kind === 'table' ? h('div', {
+            className: 'mme-block-ctx is-table',
+            style: { top: `${ctxBlock.top - 34}px` },
+            onMouseDown: e => e.preventDefault(),
+          },
+          h('button', { type: 'button', className: 'mme-ctx-btn', onClick: () => editor?.chain().focus().addRowAfter().run() }, t('tableAddRow')),
+          h('button', { type: 'button', className: 'mme-ctx-btn', onClick: () => editor?.chain().focus().addColumnAfter().run() }, t('tableAddCol')),
+          h('button', { type: 'button', className: 'mme-ctx-btn', onClick: () => editor?.chain().focus().deleteRow().run() }, t('tableDelRow')),
+          h('button', { type: 'button', className: 'mme-ctx-btn', onClick: () => editor?.chain().focus().deleteColumn().run() }, t('tableDelCol')),
+          h('span', { className: 'mme-ctx-sep', 'aria-hidden': true }),
+          wrapTip(t('tableDel'), h('button', {
+            type: 'button',
+            className: 'mme-ctx-btn is-danger',
+            'aria-label': t('tableDel'),
+            onClick: () => editor?.chain().focus().deleteTable().run(),
+          }, h(IconTrashOutlineRegular, { size: 13 })), 'top')) : null,
+
           hoveredBlock && mode === 'rich' && !busy ? h('div', {
             className: 'mme-gutter',
             style: { top: `${hoveredBlock.top}px` },
@@ -1190,29 +1672,52 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
           dragState ? h('div', { className: 'mme-drop-line', style: { top: `${dragState.lineTop}px` } }) : null,
           h('div', { ref: mountRef, className: 'mme-pm' })),
 
-          h('div', {
+          mode === 'markdown' ? h('div', {
             id: `${tabId}-md-panel`,
             role: 'tabpanel',
             'aria-labelledby': `${tabId}-md`,
-            hidden: mode !== 'markdown',
-            className: 'mme-source-wrap',
+            className: 'mme-source-card',
           },
+          h('div', { className: 'mme-source-bar' },
+            h('div', { className: 'mme-source-group' },
+              h('span', { className: 'mme-source-tag' }, 'MARKDOWN'),
+              wrapTip(t('srcHeading'), h('button', { type: 'button', className: 'mme-ctx-btn', disabled: busy, onClick: () => insertSourceAction('heading') }, h(IconEditorGlyph, { kind: 'h2', size: 13 }))),
+              wrapTip(t('srcBold'), h('button', { type: 'button', className: 'mme-ctx-btn', disabled: busy, onClick: () => insertSourceAction('bold') }, h(IconEditorGlyph, { kind: 'bold', size: 13 }))),
+              wrapTip(t('srcCode'), h('button', { type: 'button', className: 'mme-ctx-btn', disabled: busy, onClick: () => insertSourceAction('code') }, h(IconEditorGlyph, { kind: 'codeblock', size: 13 }))),
+              wrapTip(t('srcLink'), h('button', { type: 'button', className: 'mme-ctx-btn', disabled: busy, onClick: () => insertSourceAction('link') }, h(IconEditorGlyph, { kind: 'link', size: 13 }))),
+              wrapTip(t('srcTable'), h('button', { type: 'button', className: 'mme-ctx-btn', disabled: busy, onClick: () => insertSourceAction('table') }, h(IconEditorGlyph, { kind: 'table', size: 13 }))),
+              wrapTip(t('srcCallout'), h('button', { type: 'button', className: 'mme-ctx-btn', disabled: busy, onClick: () => insertSourceAction('callout') }, h(IconEditorGlyph, { kind: 'callout', size: 13 })))),
+            h('button', {
+              type: 'button',
+              className: 'mme-ctx-btn',
+              onClick: async () => {
+                const ok = await copyToClipboard?.(markdownRef.current)
+                if (ok) {
+                  setSourceCopyStatus(true)
+                  clearTimeout(copyTimerRef.current)
+                  copyTimerRef.current = setTimeout(() => setSourceCopyStatus(false), 1500)
+                }
+              },
+            }, sourceCopyStatus ? h(IconCheckOutlineRegular, { size: 12 }) : h(IconEditorGlyph, { kind: 'copy', size: 12 }), sourceCopyStatus ? t('copied') : t('copySource'))),
           h('textarea', {
+            ref: sourceRef,
             className: 'mme-source-ta',
             value: markdownBody,
             readOnly: busy,
+            spellCheck: false,
             placeholder: t('sourcePlaceholder'),
             'aria-label': t('sourceAria'),
+            onKeyDown: onSourceKeyDown,
             onChange: e => {
               const v = e.target.value
               markdownRef.current = v
               setMarkdownBody(v)
               if (copyStatus) setCopyStatus('')
             },
-          })),
-
-          h('div', { className: 'mme-hint-bar' },
-            h('span', null, t('shortcutHint'))))),
+          }),
+          h('div', { className: 'mme-source-foot' },
+            h('span', null, `${tf(t, 'statLines', { n: lineCount })} · ${tf(t, 'statWords', { n: wordCount })}`),
+            h('span', { className: tooLarge ? 'mme-stat-pill is-err' : '' }, tf(t, 'statBytes', { kb: kbText })))) : null)),
 
       bubbleState && mode === 'rich' && editor ? h('div', {
         className: 'mme-bubble',
@@ -1276,37 +1781,37 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
             className: `mme-bubble-btn${editor.isActive('bold') ? ' is-active' : ''}`,
             title: t('bold'), 'aria-label': t('bold'), 'aria-pressed': editor.isActive('bold'),
             onClick: () => editor.chain().focus().toggleBold().run(),
-          }, h('strong', null, 'B')),
+          }, h(IconEditorGlyph, { kind: 'bold', size: 14 })),
           h('button', {
             type: 'button',
             className: `mme-bubble-btn${editor.isActive('italic') ? ' is-active' : ''}`,
             title: t('italic'), 'aria-label': t('italic'), 'aria-pressed': editor.isActive('italic'),
             onClick: () => editor.chain().focus().toggleItalic().run(),
-          }, h('em', null, 'I')),
+          }, h(IconEditorGlyph, { kind: 'italic', size: 14 })),
           h('button', {
             type: 'button',
             className: `mme-bubble-btn${editor.isActive('strike') ? ' is-active' : ''}`,
             title: t('strike'), 'aria-label': t('strike'), 'aria-pressed': editor.isActive('strike'),
             onClick: () => editor.chain().focus().toggleStrike().run(),
-          }, h('s', null, 'S')),
+          }, h(IconEditorGlyph, { kind: 'strike', size: 14 })),
           h('button', {
             type: 'button',
             className: `mme-bubble-btn${editor.isActive('code') ? ' is-active' : ''}`,
             title: t('inlineCode'), 'aria-label': t('inlineCode'), 'aria-pressed': editor.isActive('code'),
             onClick: () => editor.chain().focus().toggleCode().run(),
-          }, '</>'),
+          }, h(IconEditorGlyph, { kind: 'code', size: 14 })),
           h('button', {
             type: 'button',
             className: `mme-bubble-btn${editor.isActive('highlight') ? ' is-active' : ''}`,
             title: t('highlight'), 'aria-label': t('highlight'), 'aria-pressed': editor.isActive('highlight'),
             onClick: () => editor.chain().focus().toggleHighlight().run(),
-          }, h(IconEditorGlyph, { kind: 'highlight', size: 13 })),
+          }, h(IconEditorGlyph, { kind: 'highlight', size: 14 })),
           h('button', {
             type: 'button',
             className: `mme-bubble-btn${editor.isActive('link') ? ' is-active' : ''}`,
             title: t('link'), 'aria-label': t('link'), 'aria-pressed': editor.isActive('link'),
             onClick: openLinkEditor,
-          }, h(IconEditorGlyph, { kind: 'link', size: 13 })))) : null,
+          }, h(IconEditorGlyph, { kind: 'link', size: 14 })))) : null,
 
       slashState && mode === 'rich' ? h('div', {
         className: 'mme-slash',
@@ -1320,20 +1825,23 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
       h('div', { ref: slashListRef, className: 'mme-slash-list' },
         filteredSlash.length === 0
           ? h('div', { className: 'mme-slash-empty' }, t('slashEmpty'))
-          : filteredSlash.map((item, idx) => h('button', {
-            key: item.id,
-            type: 'button',
-            role: 'option',
-            'data-slash-idx': idx,
-            'aria-selected': idx === slashIdx,
-            className: `mme-slash-item${idx === slashIdx ? ' is-active' : ''}`,
-            onMouseEnter: () => setSlashIdx(idx),
-            onClick: () => executeSlashCommand(item),
-          },
-          h('span', { className: 'mme-slash-badge', 'aria-hidden': true }, item.badge),
-          h('span', { className: 'mme-slash-meta' },
-            h('span', { className: 'mme-slash-title' }, item.title),
-            h('span', { className: 'mme-slash-desc' }, item.desc)))))) : null,
+          : groupedSlash.map(group => h(React.Fragment, { key: group.key },
+            h('div', { className: 'mme-slash-group' }, t(group.key)),
+            group.items.map(({ item, idx }) => h('button', {
+              key: item.id,
+              type: 'button',
+              role: 'option',
+              'data-slash-idx': idx,
+              'aria-selected': idx === slashIdx,
+              className: `mme-slash-item${idx === slashIdx ? ' is-active' : ''}`,
+              onMouseEnter: () => setSlashIdx(idx),
+              onClick: () => executeSlashCommand(item),
+            },
+            h('span', { className: 'mme-slash-badge', 'aria-hidden': true }, h(IconEditorGlyph, { kind: item.glyph, size: 14 })),
+            h('span', { className: 'mme-slash-meta' },
+              h('span', { className: 'mme-slash-title' }, item.title),
+              h('span', { className: 'mme-slash-desc' }, item.desc)),
+            item.hint ? h('span', { className: 'mme-slash-kbd', 'aria-hidden': true }, item.hint) : null)))))) : null,
 
       blockMenu && mode === 'rich' ? h('div', {
         className: 'mme-block-menu',
