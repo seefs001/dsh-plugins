@@ -548,47 +548,57 @@ function parseSimpleMermaidFlow(code) {
   }
   const sortedLayers = [...columns.entries()].toSorted((a, b) => a[0] - b[0])
   const positions = new Map()
+  const pad = 24
   const gx = horizontal ? 52 : 28
   const gy = horizontal ? 24 : 48
   let maxW = 0
   let maxH = 0
   if (horizontal) {
-    let cursorX = 24
-    for (const [, list] of sortedLayers) {
+    const colHeights = sortedLayers.map(([, list]) => list.reduce((sum, n) => sum + n.h, 0) + gy * Math.max(0, list.length - 1))
+    const contentH = Math.max(0, ...colHeights)
+    let cursorX = pad
+    sortedLayers.forEach(([, list], idx) => {
       const colW = Math.max(...list.map(n => n.w))
-      let cursorY = 24
+      let cursorY = pad + Math.round((contentH - colHeights[idx]) / 2)
       for (const node of list) {
         const x = cursorX + Math.round((colW - node.w) / 2)
         const y = cursorY
         positions.set(node.id, { ...node, x, y, cx: x + node.w / 2, cy: y + node.h / 2 })
         cursorY += node.h + gy
-        maxW = Math.max(maxW, x + node.w + 24)
-        maxH = Math.max(maxH, y + node.h + 24)
+        maxW = Math.max(maxW, x + node.w + pad)
+        maxH = Math.max(maxH, y + node.h + pad)
       }
       cursorX += colW + gx
-    }
+    })
   } else {
-    let cursorY = 24
-    for (const [, list] of sortedLayers) {
+    const rowWidths = sortedLayers.map(([, list]) => list.reduce((sum, n) => sum + n.w, 0) + gx * Math.max(0, list.length - 1))
+    const contentW = Math.max(0, ...rowWidths)
+    let cursorY = pad
+    sortedLayers.forEach(([, list], idx) => {
       const rowH = Math.max(...list.map(n => n.h))
-      let cursorX = 24
+      let cursorX = pad + Math.round((contentW - rowWidths[idx]) / 2)
       for (const node of list) {
         const x = cursorX
         const y = cursorY + Math.round((rowH - node.h) / 2)
         positions.set(node.id, { ...node, x, y, cx: x + node.w / 2, cy: y + node.h / 2 })
         cursorX += node.w + gx
-        maxW = Math.max(maxW, x + node.w + 24)
-        maxH = Math.max(maxH, y + node.h + 24)
+        maxW = Math.max(maxW, x + node.w + pad)
+        maxH = Math.max(maxH, y + node.h + pad)
       }
       cursorY += rowH + gy
-    }
+    })
   }
-  return { horizontal, positions, edges, width: Math.max(320, maxW), height: Math.max(108, maxH) }
+  return { horizontal, positions, edges, width: Math.max(120, maxW), height: Math.max(90, maxH) }
 }
 
-function renderMermaidSvg(code, palette, uid) {
+function normalizeMermaidAlign(value) {
+  return value === 'left' || value === 'right' || value === 'center' ? value : 'center'
+}
+
+function renderMermaidSvg(code, palette, uid, mermaidAlign = 'center') {
   const parsed = parseSimpleMermaidFlow(code)
   if (!parsed) return ''
+  const align = normalizeMermaidAlign(mermaidAlign)
   const markerId = `m-arr-${uid}`
   const edgeSvg = parsed.edges.map(e => {
     const a = parsed.positions.get(e.from)
@@ -618,7 +628,7 @@ function renderMermaidSvg(code, palette, uid) {
     return `<g><rect x="${node.x}" y="${node.y}" width="${node.w}" height="${node.h}" rx="${rx}" fill="${palette.surface}" stroke="${stroke}" stroke-width="1.35"/>${textEl}</g>`
   }).join('')
 
-  return `<figure class="m-vis"><figcaption class="m-vis-cap">Mermaid</figcaption><div class="m-vis-scroll"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${parsed.width} ${parsed.height}" width="${parsed.width}" height="${parsed.height}" role="img" aria-label="Mermaid diagram"><defs><marker id="${markerId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${palette.muted}"/></marker></defs>${edgeSvg}${nodeSvg}</svg></div></figure>`
+  return `<figure class="m-vis" data-mermaid-align="${align}"><figcaption class="m-vis-cap">Mermaid</figcaption><div class="m-vis-scroll"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${parsed.width} ${parsed.height}" width="${parsed.width}" height="${parsed.height}" class="m-mermaid-svg is-align-${align}" role="img" aria-label="Mermaid diagram"><defs><marker id="${markerId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${palette.muted}"/></marker></defs>${edgeSvg}${nodeSvg}</svg></div></figure>`
 }
 
 function renderChartSvg(code, palette) {
@@ -885,7 +895,7 @@ function renderMarkdownBlocksHtml(markdown, opts = {}) {
       const code = codeLines.join('\n')
       uid += 1
       if (lang === 'mermaid' || lang === 'mmd') {
-        const rendered = renderMermaidSvg(code, palette, uid)
+        const rendered = renderMermaidSvg(code, palette, uid, opts.mermaidAlign)
         if (rendered) { out.push(rendered); continue }
       }
       if (lang === 'chart') {
@@ -1186,13 +1196,13 @@ function buildDocumentArticleXhtml(memorial, opts = {}) {
     const boardMd = buildBoardMarkdown(memorial, { locale })
     const stripped = boardMd.replace(/^# [^\n]*\n+(?:> [^\n]*\n+)?/, '')
     if (stripped.trim()) {
-      bodyBlocks.push(renderMarkdownBlocksHtml(stripped, { locale, palette, inlineImages: opts.inlineImages }))
+      bodyBlocks.push(renderMarkdownBlocksHtml(stripped, { locale, palette, inlineImages: opts.inlineImages, mermaidAlign: opts.mermaidAlign }))
     }
   } else {
     const rawBody = stripLeadingH1(revision?.body || '', memorial?.title || '')
     const cleanBody = sanitizeMarkdownBody(rawBody)
     if (cleanBody) {
-      bodyBlocks.push(renderMarkdownBlocksHtml(cleanBody, { locale, palette, inlineImages: opts.inlineImages }))
+      bodyBlocks.push(renderMarkdownBlocksHtml(cleanBody, { locale, palette, inlineImages: opts.inlineImages, mermaidAlign: opts.mermaidAlign }))
     } else if (revision?.summary) {
       const sum = revision.summary
       const parts = []
@@ -1207,7 +1217,7 @@ function buildDocumentArticleXhtml(memorial, opts = {}) {
       if (!sec || sec.type === 'decision') continue
       if (sec.type === 'markdown' && sec.body) {
         if (!cleanBody || !cleanBody.includes(sec.body.slice(0, 40))) {
-          bodyBlocks.push(`<section class="m-section"><h2>${escapeHtml(sec.title || '')}</h2>${renderMarkdownBlocksHtml(sanitizeMarkdownBody(sec.body), { locale, palette, inlineImages: opts.inlineImages })}</section>`)
+          bodyBlocks.push(`<section class="m-section"><h2>${escapeHtml(sec.title || '')}</h2>${renderMarkdownBlocksHtml(sanitizeMarkdownBody(sec.body), { locale, palette, inlineImages: opts.inlineImages, mermaidAlign: opts.mermaidAlign })}</section>`)
         }
       } else if (sec.type === 'comparison' && Array.isArray(sec.candidates) && sec.candidates.length > 0) {
         const dims = Array.isArray(sec.dimensions) ? sec.dimensions : []
@@ -1324,6 +1334,10 @@ th{background:var(--surface-alt);font-weight:650}
 .m-vis-cap{font-size:12px;font-weight:650;color:var(--muted);margin-bottom:10px}
 .m-vis-scroll{overflow-x:auto}
 .m-vis svg{display:block;max-width:100%;height:auto}
+.m-mermaid-svg{margin:0 auto}
+.m-mermaid-svg.is-align-left{margin:0 auto 0 0}
+.m-mermaid-svg.is-align-center{margin:0 auto}
+.m-mermaid-svg.is-align-right{margin:0 0 0 auto}
 .m-section{margin-top:24px}
 .m-ev-list{list-style:none;padding:0;margin:10px 0;display:flex;flex-direction:column;gap:8px}
 .m-ev-item{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-alt)}

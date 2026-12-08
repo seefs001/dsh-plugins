@@ -239,6 +239,10 @@ window.__ModuleLoader__.load({
       chartSource: 'Source',
       chartPreview: 'Chart',
       chartParseErr: 'Could not render chart JSON',
+      mermaidAlignLabel: 'Mermaid alignment',
+      mermaidAlignLeft: 'Align left',
+      mermaidAlignCenter: 'Align center',
+      mermaidAlignRight: 'Align right',
       decisionTitle: 'Decision',
       decisionLocalHint: 'Select preference, then send back when ready',
       decisionRecommended: 'Recommended',
@@ -567,6 +571,10 @@ window.__ModuleLoader__.load({
       chartSource: '源码',
       chartPreview: '图表',
       chartParseErr: '无法解析图表 JSON',
+      mermaidAlignLabel: 'Mermaid 对齐',
+      mermaidAlignLeft: '左对齐',
+      mermaidAlignCenter: '居中',
+      mermaidAlignRight: '右对齐',
       decisionTitle: '待决策',
       decisionLocalHint: '选择方案后，点「发回修改」。',
       decisionRecommended: '推荐',
@@ -680,12 +688,20 @@ window.__ModuleLoader__.load({
     const SHAPE_COLORS = Object.keys(COLOR_LABELS)
     const MEMORIAL_DRAG_MIME = 'application/x-dsh-memorial'
     const STORAGE_WIDTH = 'dsh.memorial.paperWidth'
+    const STORAGE_MERMAID_ALIGN = 'dsh.memorial.mermaidAlign'
     const STORAGE_TOOLBAR_POS = 'dsh.memorial.toolbarPos'
     const STORAGE_NOTE_POS = 'dsh.memorial.noteCardPos'
     const STORAGE_TOC_OPEN = 'dsh.memorial.tocOpen'
     const STORAGE_SIDEBAR_COLLAPSED = 'dsh.memorial.sidebarCollapsed'
     const STORAGE_SIDEBAR_WIDTH = 'dsh.memorial.sidebarWidth'
     const STORAGE_INBOX_GROUP = 'dsh-memorial-inbox-group'
+    const MERMAID_ALIGN_DEFAULT = 'center'
+    const MERMAID_ALIGNS = ['left', 'center', 'right']
+    const MERMAID_ALIGN_PRESETS = [
+      { id: 'left', key: 'mermaidAlignLeft', icon: 'align-left' },
+      { id: 'center', key: 'mermaidAlignCenter', icon: 'align-center' },
+      { id: 'right', key: 'mermaidAlignRight', icon: 'align-right' },
+    ]
     const SIDEBAR_DEFAULT = 328
     const SIDEBAR_MIN = 256
     const SIDEBAR_MAX = 460
@@ -797,6 +813,44 @@ window.__ModuleLoader__.load({
         if (value == null) localStorage.removeItem(key)
         else localStorage.setItem(key, String(value))
       } catch {}
+    }
+
+    function normalizeMermaidAlign(raw) {
+      return MERMAID_ALIGNS.includes(raw) ? raw : MERMAID_ALIGN_DEFAULT
+    }
+
+    function readStoredMermaidAlign() {
+      if (typeof localStorage === 'undefined') return MERMAID_ALIGN_DEFAULT
+      try {
+        return normalizeMermaidAlign(localStorage.getItem(STORAGE_MERMAID_ALIGN))
+      } catch {}
+      return MERMAID_ALIGN_DEFAULT
+    }
+
+    const mermaidAlignListeners = new Set()
+    let cachedMermaidAlign = null
+
+    function getMermaidAlignSnapshot() {
+      if (cachedMermaidAlign === null) cachedMermaidAlign = readStoredMermaidAlign()
+      return cachedMermaidAlign
+    }
+
+    function setMermaidAlignPreference(next) {
+      const clean = normalizeMermaidAlign(next)
+      if (cachedMermaidAlign === clean) return
+      cachedMermaidAlign = clean
+      writeStored(STORAGE_MERMAID_ALIGN, clean)
+      for (const fn of mermaidAlignListeners) fn()
+    }
+
+    function subscribeMermaidAlign(fn) {
+      if (mermaidAlignListeners.size === 0) cachedMermaidAlign = readStoredMermaidAlign()
+      mermaidAlignListeners.add(fn)
+      return () => mermaidAlignListeners.delete(fn)
+    }
+
+    function useMermaidAlign() {
+      return React.useSyncExternalStore(subscribeMermaidAlign, getMermaidAlignSnapshot, () => MERMAID_ALIGN_DEFAULT)
     }
     const COLOR_CSS = {
       vermilion: 'var(--dsw-alias-state-error-primary)',
@@ -1207,42 +1261,47 @@ window.__ModuleLoader__.load({
       }
       const sortedLayers = [...columns.entries()].toSorted((a, b) => a[0] - b[0])
       const positions = new Map()
+      const pad = 24
       const gx = horizontal ? 52 : 28
       const gy = horizontal ? 24 : 48
       let maxW = 0
       let maxH = 0
       if (horizontal) {
-        let cursorX = 24
-        for (const [, list] of sortedLayers) {
+        const colHeights = sortedLayers.map(([, list]) => list.reduce((sum, n) => sum + n.h, 0) + gy * Math.max(0, list.length - 1))
+        const contentH = Math.max(0, ...colHeights)
+        let cursorX = pad
+        sortedLayers.forEach(([, list], idx) => {
           const colW = Math.max(...list.map(n => n.w))
-          let cursorY = 24
+          let cursorY = pad + Math.round((contentH - colHeights[idx]) / 2)
           for (const node of list) {
             const x = cursorX + Math.round((colW - node.w) / 2)
             const y = cursorY
             positions.set(node.id, { ...node, x, y, cx: x + node.w / 2, cy: y + node.h / 2 })
             cursorY += node.h + gy
-            maxW = Math.max(maxW, x + node.w + 24)
-            maxH = Math.max(maxH, y + node.h + 24)
+            maxW = Math.max(maxW, x + node.w + pad)
+            maxH = Math.max(maxH, y + node.h + pad)
           }
           cursorX += colW + gx
-        }
+        })
       } else {
-        let cursorY = 24
-        for (const [, list] of sortedLayers) {
+        const rowWidths = sortedLayers.map(([, list]) => list.reduce((sum, n) => sum + n.w, 0) + gx * Math.max(0, list.length - 1))
+        const contentW = Math.max(0, ...rowWidths)
+        let cursorY = pad
+        sortedLayers.forEach(([, list], idx) => {
           const rowH = Math.max(...list.map(n => n.h))
-          let cursorX = 24
+          let cursorX = pad + Math.round((contentW - rowWidths[idx]) / 2)
           for (const node of list) {
             const x = cursorX
             const y = cursorY + Math.round((rowH - node.h) / 2)
             positions.set(node.id, { ...node, x, y, cx: x + node.w / 2, cy: y + node.h / 2 })
             cursorX += node.w + gx
-            maxW = Math.max(maxW, x + node.w + 24)
-            maxH = Math.max(maxH, y + node.h + 24)
+            maxW = Math.max(maxW, x + node.w + pad)
+            maxH = Math.max(maxH, y + node.h + pad)
           }
           cursorY += rowH + gy
-        }
+        })
       }
-      return { horizontal, positions, edges, width: Math.max(320, maxW), height: Math.max(108, maxH) }
+      return { horizontal, positions, edges, width: Math.max(120, maxW), height: Math.max(90, maxH) }
     }
 
     function ChartBlock({ code, t }) {
@@ -1391,6 +1450,7 @@ window.__ModuleLoader__.load({
       const [showSource, setShowSource] = React.useState(false)
       const parsed = React.useMemo(() => parseSimpleMermaidFlow(code), [code])
       const markerId = React.useId()
+      const align = useMermaidAlign()
       const summaryAttr = parsed
         ? `Mermaid diagram: ${[...parsed.positions.values()].map(n => n.label).join(' -> ')}`
         : 'Mermaid diagram'
@@ -1401,19 +1461,33 @@ window.__ModuleLoader__.load({
             parsed ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => setShowSource(false) }, t('chartPreview')) : null),
           h(CodeBlock, { code, lang: 'mermaid', showHeader: false, copyLabel: t('copyCode'), copiedLabel: t('copiedCode') }))
       }
-      return h('figure', { className: 'mmp-vis', 'data-chart-summary': summaryAttr },
+      return h('figure', { className: 'mmp-vis', 'data-chart-summary': summaryAttr, 'data-mermaid-align': align },
         h('figcaption', { className: 'mmp-vis-bar' },
           h('span', { className: 'mmp-vis-title' }, 'Mermaid'),
-          h(Button, {
-            size: 'sm', variant: 'ghost', icon: h(IconCodeOutlineRegular, { size: 13 }),
-            onClick: () => setShowSource(true),
-          }, t('chartSource'))),
+          h('div', { className: 'mmp-vis-acts' },
+            h('div', { className: 'mmp-align-grp', role: 'group', 'aria-label': t('mermaidAlignLabel') },
+              MERMAID_ALIGN_PRESETS.map(p => {
+                const active = align === p.id
+                const btn = h('button', {
+                  ...(Tooltip ? {} : { key: p.id }),
+                  type: 'button',
+                  className: `mmp-align-btn${active ? ' is-active' : ''}`,
+                  'aria-label': t(p.key),
+                  'aria-pressed': active,
+                  onClick: () => setMermaidAlignPreference(p.id),
+                }, h(IconTool, { kind: p.icon, size: 13 }))
+                return Tooltip ? h(Tooltip, { key: p.id, label: t(p.key), side: 'top', portal: true, delayMs: 300 }, btn) : btn
+              })),
+            h(Button, {
+              size: 'sm', variant: 'ghost', icon: h(IconCodeOutlineRegular, { size: 13 }),
+              onClick: () => setShowSource(true),
+            }, t('chartSource')))),
         h('div', { className: 'mmp-svg-scroll' },
           h('svg', {
             viewBox: `0 0 ${parsed.width} ${parsed.height}`,
             width: parsed.width,
             height: parsed.height,
-            className: 'mmp-mermaid-svg',
+            className: `mmp-mermaid-svg is-align-${align}`,
             role: 'img',
             'aria-label': 'Mermaid diagram',
           },
@@ -2065,6 +2139,9 @@ window.__ModuleLoader__.load({
       if (kind === 'html') return h('svg', common, h('path', { d: 'M5.5 4.8L2.5 8l3 3.2M10.5 4.8L13.5 8l-3 3.2M8.8 3.6l-1.6 8.8' }))
       if (kind === 'printer') return h('svg', common, h('path', { d: 'M4.5 6V2.8h7V6M4.5 11.2H3.2A1.2 1.2 0 0 1 2 10V7.2A1.2 1.2 0 0 1 3.2 6h9.6A1.2 1.2 0 0 1 14 7.2V10a1.2 1.2 0 0 1-1.2 1.2h-1.3' }), h('rect', { x: 4.5, y: 9.2, width: 7, height: 4.2, rx: 0.8 }))
       if (kind === 'group') return h('svg', common, h('rect', { x: 2.2, y: 2.5, width: 11.6, height: 4.5, rx: 1.2 }), h('rect', { x: 2.2, y: 9, width: 11.6, height: 4.5, rx: 1.2 }), h('path', { d: 'M5 4.75h6M5 11.25h4' }))
+      if (kind === 'align-left') return h('svg', common, h('path', { d: 'M2.5 4h11M2.5 8h7.5M2.5 12h9.5' }))
+      if (kind === 'align-center') return h('svg', common, h('path', { d: 'M2.5 4h11M4.25 8h7.5M3.25 12h9.5' }))
+      if (kind === 'align-right') return h('svg', common, h('path', { d: 'M2.5 4h11M6 8h7.5M4 12h9.5' }))
       return h(IconPinOutlineRegular, { size })
     }
 
@@ -3021,6 +3098,7 @@ window.__ModuleLoader__.load({
         const [toast, setToast] = React.useState(null)
         const [paperWidth, setPaperWidth] = React.useState(760)
         const [paperMaxWidth, setPaperMaxWidth] = React.useState(readStoredPaperWidth)
+        const mermaidAlign = useMermaidAlign()
         const [resizingWidth, setResizingWidth] = React.useState(false)
         const [toolbarCollapsed, setToolbarCollapsed] = React.useState(true)
         const [toolbarPos, setToolbarPos] = React.useState(readStoredToolbarPos)
@@ -4088,6 +4166,9 @@ window.__ModuleLoader__.load({
           ...(!isBoard ? [
             { type: 'label', id: 'width-label', text: t('widthMenuLabel') },
             ...WIDTH_PRESETS.map(p => ({ id: `width:${p.id}`, label: `${t(p.key)} · ${p.detail}${paperMaxWidth === p.value ? ' ✓' : ''}` })),
+            { type: 'separator', id: 'sep-mermaid-align' },
+            { type: 'label', id: 'mermaid-align-label', text: t('mermaidAlignLabel') },
+            ...MERMAID_ALIGN_PRESETS.map(p => ({ id: `mermaid-align:${p.id}`, label: `${t(p.key)}${mermaidAlign === p.id ? ' ✓' : ''}` })),
           ] : []),
         ]
         const moreItems = [
@@ -4167,6 +4248,8 @@ window.__ModuleLoader__.load({
             const presetId = id.slice(6)
             const picked = WIDTH_PRESETS.find(p => p.id === presetId)
             if (picked) updatePaperMaxWidth(picked.value)
+          } else if (id.startsWith('mermaid-align:')) {
+            setMermaidAlignPreference(id.slice(14))
           } else if (id.startsWith('att:')) {
             const hit = attachments.find(a => `att:${a.id}` === id)
             if (hit) openAttachmentInSidebar(memorial, hit)
@@ -4203,6 +4286,7 @@ window.__ModuleLoader__.load({
               version: viewedVersion,
               includeAnnotations: exportIncludeAnn,
               includeDecisions: exportIncludeDec,
+              mermaidAlign,
               locale,
               sourceEl,
             }
@@ -6574,8 +6658,13 @@ window.__ModuleLoader__.load({
 .mmp-lightbox-fallback{display:block;max-width:100%;max-height:70dvh;margin:0 auto;border-radius:var(--dsw-radius-sm,8px)}
 
 .mmp-vis{min-width:0;max-width:100%;box-sizing:border-box;margin:4px 0;padding:14px 16px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
-.mmp-vis-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.mmp-vis-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap}
 .mmp-vis-title{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-secondary)}
+.mmp-vis-acts{display:inline-flex;align-items:center;gap:6px;flex:none}
+.mmp-align-grp{display:inline-flex;align-items:center;gap:1px;padding:2px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2);flex:none}
+.mmp-align-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:22px;padding:0;border:.5px solid transparent;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:background-color 110ms,border-color 110ms,color 110ms}
+.mmp-align-btn.is-active{background:var(--dsw-alias-bg-base);border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}
+.mmp-align-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
 .mmp-hbar-list{display:flex;flex-direction:column;gap:8px}
 .mmp-hbar-row{display:grid;grid-template-columns:minmax(72px,140px) minmax(0,1fr) auto;align-items:center;gap:10px;font-size:13px;padding:2px 4px;border-radius:var(--dsw-radius-xs,4px)}
 .mmp-hbar-row.is-hi{background:var(--dsw-alias-interactive-bg-hover)}
@@ -6585,7 +6674,10 @@ window.__ModuleLoader__.load({
 .mmp-hbar-val{font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .mmp-svg-scroll{width:100%;min-width:0;max-width:100%;box-sizing:border-box;overflow-x:auto;padding-bottom:8px;overscroll-behavior-x:contain}
 .mmp-chart-svg{display:block;width:100%;max-height:300px;height:auto}
-.mmp-mermaid-svg{display:block;flex:none;max-width:none}
+.mmp-mermaid-svg{display:block;flex:none;max-width:none;margin:0 auto}
+.mmp-mermaid-svg.is-align-left{margin:0 auto 0 0}
+.mmp-mermaid-svg.is-align-center{margin:0 auto}
+.mmp-mermaid-svg.is-align-right{margin:0 0 0 auto}
 .mmp-svg-val{font-size:11px;font-weight:600;fill:var(--dsw-alias-label-primary)}
 .mmp-svg-lbl{font-size:11px;fill:var(--dsw-alias-label-tertiary)}
 .mmp-svg-node{font-size:12.5px;font-weight:500;fill:var(--dsw-alias-label-primary)}
@@ -6739,6 +6831,7 @@ window.__ModuleLoader__.load({
   .mmp-margin-card:not(.is-editing):hover{border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
   .mmp-margin-card:hover .mmp-margin-acts{opacity:1}
   .mmp-toc-btn:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover{color:var(--dsw-alias-label-primary)}
+  .mmp-align-btn:not(.is-active):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
   .mmp-pin-badge:hover{transform:scale(1.12)}
   .mmp-width-rail:hover::after,.mmp-side-resizer:hover::after{background:var(--dsw-alias-border-l2)}
 }
@@ -6785,6 +6878,7 @@ window.__ModuleLoader__.load({
 }
 @media (pointer:coarse){
   .mmp-side-actions button,.mmp-doc-topbar button,.mmp-reply-bar button,.mmp-side-controls button,.mmp-set-head button{min-width:36px;min-height:36px}
+  .mmp-align-btn{min-width:30px;min-height:30px}
   .mmp-width-rail,.mmp-side-resizer{display:none}
   .mmp-margin-acts{opacity:1}
 }
