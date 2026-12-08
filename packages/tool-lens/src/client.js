@@ -402,8 +402,75 @@ window.__ModuleLoader__.load({
           }, h(IconSidePanel), t('lens.openFile'))))
     }
 
+    function getPanelNavBus() {
+      const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+      if (!root) return null
+      const key = Symbol.for('dsh-plugins.panel-nav.v1')
+      if (!root[key]) {
+        let seq = 0
+        const latest = new Map()
+        const listeners = new Map()
+        root[key] = {
+          version: 1,
+          navigate(panelId, target = null) {
+            if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+            seq += 1
+            const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+            latest.set(panelId, entry)
+            let handled = false
+            const set = listeners.get(panelId)
+            if (set) {
+              for (const fn of Array.from(set)) {
+                try {
+                  if (fn(entry) === true) handled = true
+                } catch {}
+              }
+            }
+            return { seq, handled }
+          },
+          peek(panelId) {
+            return latest.get(panelId) ?? null
+          },
+          subscribe(panelId, fn) {
+            if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+            let set = listeners.get(panelId)
+            if (!set) { set = new Set(); listeners.set(panelId, set) }
+            set.add(fn)
+            return () => {
+              set.delete(fn)
+              if (set.size === 0) listeners.delete(panelId)
+            }
+          },
+        }
+      }
+      return root[key]
+    }
+
+    function parseDshFsCommits(block) {
+      const text = resultText(block)
+      if (typeof text !== 'string' || !text.includes('DSH_FS_COMMIT ')) return []
+      const commits = []
+      for (const line of text.split(/\r?\n/u)) {
+        const trimmed = line.trim()
+        let idx = -1
+        let source = line
+        if (trimmed.startsWith('DSH_FS_COMMIT ')) {
+          idx = 0
+          source = trimmed
+        } else {
+          const pos = line.indexOf('DSH_FS_COMMIT ')
+          if (pos > 0 && /\s/u.test(line[pos - 1])) idx = pos
+        }
+        if (idx < 0) continue
+        const raw = source.slice(idx + 'DSH_FS_COMMIT '.length).trim()
+        const parsed = parseJsonObject(raw)
+        if (parsed) commits.push(parsed)
+      }
+      return commits
+    }
+
     function PaseoSyncRow(props) {
-      const { phase, block, cwd, home, inspect, sessionId, openFile, openLocalPath, t, useDisclosure, useContextMenu } = props
+      const { phase, block, cwd, home, inspect, sessionId, openFile, openLocalPath, openPaseoHub, t, useDisclosure, useContextMenu } = props
       const { expanded, toggle } = useDisclosure()
       const { getTriggerProps } = useContextMenu()
 
@@ -479,17 +546,28 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dtl-io-text', 'data-error': state === 'error' || undefined }, outputBody)) : null) : null,
           inspect === undefined ? null : h(InspectButton, { label: t('row.inspect'), onClick: inspect })) : null))
 
-      if (!filePath) return card
+      const triggerName = nonEmptyText(args?.trigger, args?.name, payload?.trigger?.name, payload?.trigger)
+      const hasHubBtn = typeof openPaseoHub === 'function'
+      if (!filePath && !hasHubBtn) return card
       return h('div', { className: 'dtl-wrap', 'data-tool-lens': 'paseo_sync' },
         card,
         h('div', { className: 'dtl-float', role: 'toolbar', 'aria-label': t('lens.actions') },
-          h('button', {
+          hasHubBtn ? h('button', {
+            type: 'button',
+            className: 'dtl-chip',
+            title: t('lens.openPaseoTitle'),
+            onClick: event => {
+              event.stopPropagation()
+              openPaseoHub(triggerName)
+            },
+          }, h(IconHubOutlineRegular, { size: 12 }), t('lens.openPaseo')) : null,
+          filePath ? h('button', {
             type: 'button',
             className: 'dtl-chip',
             title: `${t('lens.openFile')}: ${filePath}`,
             ...contextProps,
             onClick: openReturned,
-          }, h(IconSidePanel), t('lens.openFile'))))
+          }, h(IconSidePanel), t('lens.openFile')) : null))
     }
 
     const LENSES = [
@@ -890,6 +968,27 @@ window.__ModuleLoader__.load({
     }
 
     function fileToolTargetPath(toolName, block) {
+      if (toolName === 'apply_patch') {
+        const { args } = parseArgs(block)
+        const obj = args && !Array.isArray(args) ? args : null
+        const patch = nonEmptyText(obj?.input, fallbackArgText(block, ['input']))
+        if (!patch) return ''
+        let target = ''
+        for (const line of patch.split(/\r?\n/u)) {
+          const header = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/u.exec(line)
+          if (header) {
+            target = header[1].trim()
+            continue
+          }
+          const move = /^\*\*\* Move to:\s*(.+)$/u.exec(line)
+          if (move && target) {
+            target = move[1].trim()
+            break
+          }
+          if (target) break
+        }
+        return target
+      }
       if (toolName !== 'read' && toolName !== 'write' && toolName !== 'edit') return ''
       const meta = metaOf(block)
       const fromMeta = nonEmptyText(meta?.piFile?.path, meta?.path)
@@ -903,12 +1002,87 @@ window.__ModuleLoader__.load({
       return fromArgs ? firstLine(fromArgs).trim() : ''
     }
 
-    function dshPanelTarget(rawPath) {
+    function lastMatchingCommit(commits, predicate) {
+      if (!Array.isArray(commits) || commits.length === 0) return null
+      for (let i = commits.length - 1; i >= 0; i -= 1) {
+        if (predicate(commits[i])) return commits[i]
+      }
+      return null
+    }
+
+    function dshPanelTarget(rawPath, commits = []) {
       if (typeof rawPath !== 'string' || !rawPath) return null
       const norm = rawPath.replace(/\\/g, '/')
-      if (/(?:^|\/)\.dsh\/fs\/board(?:\/|$)/.test(norm)) return { kind: 'board', panelId: 'task-board' }
-      if (/(?:^|\/)\.dsh\/fs\/memorials(?:\/|$)/.test(norm)) return { kind: 'memorial', panelId: 'memorial' }
+      if (/(?:^|\/)\.dsh\/fs\/board(?:\/|$)/.test(norm)) {
+        const tm = /(?:^|\/)\.dsh\/fs\/board\/tasks\/([^/]+?)(?:\.notes\.jsonl|\.md)$/.exec(norm)
+        const rawStem = tm?.[1] ?? ''
+        const pathTaskId = rawStem && !rawStem.startsWith('_') && !rawStem.startsWith('new-') && !rawStem.endsWith('.conflict') ? rawStem : ''
+        const commit = lastMatchingCommit(commits, c => (typeof c?.uid === 'string' && c.uid) || (typeof c?.id === 'string' && c.id))
+        const uid = typeof commit?.uid === 'string' && commit.uid ? commit.uid : ''
+        const taskId = (typeof commit?.id === 'string' && commit.id ? commit.id : '') || pathTaskId
+        return {
+          kind: 'board',
+          panelId: 'task-board',
+          ...(taskId ? { taskId } : {}),
+          ...(uid ? { uid } : {}),
+        }
+      }
+      if (/(?:^|\/)\.dsh\/fs\/memorials(?:\/|$)/.test(norm)) {
+        const mm = /(?:^|\/)\.dsh\/fs\/memorials\/([^/]+)(?:\/(.*))?$/.exec(norm)
+        const seg = mm?.[1] ?? ''
+        const sub = mm?.[2] ?? ''
+        const pathMemId = seg && !seg.startsWith('_') && !seg.startsWith('new-') && !seg.endsWith('.error.json') && !seg.endsWith('.conflict.md') ? seg : ''
+        const revMatch = /^revisions\/v(\d+)\.md$/.exec(sub)
+        const pathVersion = revMatch ? Number(revMatch[1]) : 0
+        const commit = lastMatchingCommit(commits, c => typeof c?.id === 'string' && c.id)
+        const memorialId = (typeof commit?.id === 'string' && commit.id ? commit.id : '') || pathMemId
+        const version = Number.isInteger(commit?.version) && commit.version > 0 ? commit.version : (pathVersion > 0 ? pathVersion : 0)
+        return {
+          kind: 'memorial',
+          panelId: 'memorial',
+          ...(memorialId ? { memorialId } : {}),
+          ...(version > 0 ? { version } : {}),
+        }
+      }
       if (/(?:^|\/)\.dsh\/canvases(?:\/|$)/.test(norm)) return { kind: 'canvas', tabId: 'dsh-canvas', path: rawPath }
+      if (/(?:^|\/)\.dsh\/fs\/roles(?:\/|$)/.test(norm)) {
+        const rm = /(?:^|\/)\.dsh\/fs\/roles\/([^/]+)(?:\/(?:ROLE\.md|skills\/([^/]+)\/SKILL\.md))?$/.exec(norm)
+        const seg = rm?.[1] ?? ''
+        const pathRoleId = seg && seg !== 'sessions' && !seg.startsWith('_') && !seg.endsWith('.error.json') && !seg.endsWith('.conflict.md') ? seg : ''
+        const pathSkill = rm?.[2] ?? ''
+        const commit = lastMatchingCommit(commits, c => typeof c?.roleId === 'string' && c.roleId)
+        const roleId = (typeof commit?.roleId === 'string' && commit.roleId ? commit.roleId : '') || pathRoleId
+        const skill = (typeof commit?.skill === 'string' && commit.skill ? commit.skill : '') || pathSkill
+        return {
+          kind: 'roles',
+          panelId: 'roles',
+          ...(roleId ? { roleId } : {}),
+          ...(skill ? { skill } : {}),
+        }
+      }
+      if (/(?:^|\/)\.dsh\/fs\/snippets(?:\/|$)/.test(norm)) {
+        const sm = /(?:^|\/)\.dsh\/fs\/snippets\/([^/]+)\.md$/.exec(norm)
+        const rawStem = sm?.[1] ?? ''
+        const pathSnippetId = rawStem && !rawStem.startsWith('_') && !rawStem.endsWith('.conflict') ? rawStem : ''
+        const commit = lastMatchingCommit(commits, c => (typeof c?.id === 'string' && c.id) || (typeof c?.safeId === 'string' && c.safeId))
+        const snippetId = (typeof commit?.id === 'string' && commit.id ? commit.id : '')
+          || (typeof commit?.safeId === 'string' && commit.safeId ? commit.safeId : '')
+          || pathSnippetId
+        return {
+          kind: 'snippets',
+          panelId: 'prompt-shortcut',
+          ...(snippetId ? { snippetId } : {}),
+        }
+      }
+      if (/(?:^|\/)\.dsh\/fs\/paseo(?:\/|$)/.test(norm)) {
+        const pm = /(?:^|\/)\.dsh\/fs\/paseo\/triggers\/([^/]+)\.ya?ml$/.exec(norm)
+        const trigger = pm?.[1] ?? ''
+        return {
+          kind: 'paseo',
+          panelId: 'paseo-hub',
+          ...(trigger ? { trigger } : {}),
+        }
+      }
       return null
     }
 
@@ -1216,11 +1390,16 @@ window.__ModuleLoader__.load({
         const edits = hasForge && (toolName === 'edit' || toolName === 'write' || toolName === 'apply_patch')
           ? editedFiles(toolName, block) : []
         const fileTarget = fileToolTargetPath(toolName, block)
-        const panelTarget = fileTarget ? dshPanelTarget(fileTarget) : null
+        const commits = fileTarget ? parseDshFsCommits(block) : []
+        const panelTarget = fileTarget ? dshPanelTarget(fileTarget, commits) : null
         const hasSlotKey = (slotName, key) => {
           const entries = ctx.slots?.entries?.(slotName)
           if (!Array.isArray(entries) || entries.length === 0) return true
           return entries.some(entry => (entry?.options?.id ?? entry?.options?.key ?? entry?.id ?? entry?.key) === key)
+        }
+        const navigatePanel = (panelId, target) => {
+          const res = getPanelNavBus()?.navigate(panelId, target)
+          if (!res?.handled) ctx.get?.('layout')?.selectPanel?.(panelId)
         }
         const triggerGitChange = rawPath => {
           openGitChange(sessionId, cwd, rawPath).then(ok => {
@@ -1229,22 +1408,78 @@ window.__ModuleLoader__.load({
         }
         const actions = []
         if (panelTarget) {
-          if ((panelTarget.kind === 'board' || panelTarget.kind === 'memorial')
+          if (panelTarget.kind === 'board'
             && typeof ctx.get?.('layout')?.selectPanel === 'function'
             && hasSlotKey('sidebar.panellist', panelTarget.panelId)) {
-            const isBoard = panelTarget.kind === 'board'
             actions.push(h(Action, {
               key: 'panel',
-              icon: isBoard ? h(IconChecklistOutlineRegular, { size: 12 }) : h(IconBrowseOutlineRegular, { size: 12 }),
-              label: tt(isBoard ? 'lens.openBoard' : 'lens.openMemorial'),
-              title: tt(isBoard ? 'lens.openBoardTitle' : 'lens.openMemorialTitle'),
-              onClick: () => ctx.get?.('layout')?.selectPanel?.(panelTarget.panelId),
+              icon: h(IconChecklistOutlineRegular, { size: 12 }),
+              label: tt('lens.openBoard'),
+              title: tt('lens.openBoardTitle'),
+              onClick: () => navigatePanel(panelTarget.panelId, {
+                ...(panelTarget.uid ? { uid: panelTarget.uid } : {}),
+                ...(panelTarget.taskId ? { taskId: panelTarget.taskId } : {}),
+                ...(sessionId ? { sessionId } : {}),
+              }),
+            }))
+          } else if (panelTarget.kind === 'memorial'
+            && typeof ctx.get?.('layout')?.selectPanel === 'function'
+            && hasSlotKey('sidebar.panellist', panelTarget.panelId)) {
+            actions.push(h(Action, {
+              key: 'panel',
+              icon: h(IconBrowseOutlineRegular, { size: 12 }),
+              label: tt('lens.openMemorial'),
+              title: tt('lens.openMemorialTitle'),
+              onClick: () => navigatePanel(panelTarget.panelId, {
+                ...(panelTarget.memorialId ? { memorialId: panelTarget.memorialId } : {}),
+                ...(panelTarget.version ? { version: panelTarget.version } : {}),
+                ...(sessionId ? { sessionId } : {}),
+              }),
+            }))
+          } else if (panelTarget.kind === 'roles'
+            && typeof ctx.get?.('layout')?.selectPanel === 'function'
+            && hasSlotKey('sidebar.panellist', panelTarget.panelId)) {
+            actions.push(h(Action, {
+              key: 'panel',
+              icon: h(IconUsersOutlineRegular, { size: 12 }),
+              label: tt('lens.openRole'),
+              title: tt('lens.openRoleTitle'),
+              onClick: () => navigatePanel(panelTarget.panelId, {
+                ...(panelTarget.roleId ? { roleId: panelTarget.roleId } : {}),
+                ...(panelTarget.skill ? { skill: panelTarget.skill, tab: 'skills' } : {}),
+              }),
+            }))
+          } else if (panelTarget.kind === 'paseo'
+            && typeof ctx.get?.('layout')?.selectPanel === 'function'
+            && hasSlotKey('sidebar.panellist', panelTarget.panelId)) {
+            actions.push(h(Action, {
+              key: 'panel',
+              icon: h(IconHubOutlineRegular, { size: 12 }),
+              label: tt('lens.openPaseo'),
+              title: tt('lens.openPaseoTitle'),
+              onClick: () => navigatePanel(panelTarget.panelId, {
+                tab: 'api',
+                ...(panelTarget.trigger ? { trigger: panelTarget.trigger } : {}),
+              }),
+            }))
+          } else if (panelTarget.kind === 'snippets'
+            && hasSlotKey('conversation.input.left', panelTarget.panelId)) {
+            actions.push(h(Action, {
+              key: 'panel',
+              icon: h(IconEditOutlineRegular, { size: 12 }),
+              label: tt('lens.openSnippet'),
+              title: tt('lens.openSnippetTitle'),
+              onClick: () => getPanelNavBus()?.navigate(panelTarget.panelId, {
+                ...(panelTarget.snippetId ? { snippetId: panelTarget.snippetId } : {}),
+                ...(sessionId ? { sessionId } : {}),
+              }),
             }))
           } else if (panelTarget.kind === 'canvas'
             && typeof ctx.sidebarRight?.openTab === 'function'
             && hasSlotKey('sidebar.right.pane.tab', panelTarget.tabId)) {
-            const isMeta = panelTarget.path.replace(/\\/g, '/').includes('/.dsh/canvases/.meta/')
-            const resolved = isMeta ? '' : resolveFilePathFor(cwd, panelTarget.path)
+            const normCanvas = panelTarget.path.replace(/\\/g, '/')
+            const isMetaIndex = /(?:^|\/)\.dsh\/canvases\/(?:_SCHEMA\.md|\.meta\/(?:index\.json|\.gitignore)|\.meta\/?)$/.test(normCanvas)
+            const resolved = isMetaIndex ? '' : resolveFilePathFor(cwd, panelTarget.path, home)
             actions.push(h(Action, {
               key: 'panel',
               icon: h(IconLayersOutlineRegular, { size: 12 }),
@@ -1434,6 +1669,12 @@ window.__ModuleLoader__.load({
         'lens.openMemorialTitle': 'Switch to the Memorials panel',
         'lens.openCanvas': 'Canvas',
         'lens.openCanvasTitle': 'Open the Canvas side panel',
+        'lens.openRole': 'Role',
+        'lens.openRoleTitle': 'Open in the Roles panel',
+        'lens.openSnippet': 'Snippet',
+        'lens.openSnippetTitle': 'Open in Prompt Shortcuts',
+        'lens.openPaseo': 'Paseo Hub',
+        'lens.openPaseoTitle': 'Open in the Paseo Hub panel',
         'row.input': 'IN',
         'row.output': 'OUT',
         'row.inspect': 'Inspect',
@@ -1489,6 +1730,12 @@ window.__ModuleLoader__.load({
         'lens.openMemorialTitle': '切换到奏折面板',
         'lens.openCanvas': '打开画布',
         'lens.openCanvasTitle': '在右侧打开画布面板',
+        'lens.openRole': '打开角色',
+        'lens.openRoleTitle': '切换到角色面板并定位该角色',
+        'lens.openSnippet': '打开话术',
+        'lens.openSnippetTitle': '打开快捷话术并定位该条目',
+        'lens.openPaseo': '打开 Paseo',
+        'lens.openPaseoTitle': '切换到 Paseo Hub 面板',
         'row.input': '输入',
         'row.output': '输出',
         'row.inspect': '查看',
@@ -1571,7 +1818,21 @@ window.__ModuleLoader__.load({
             },
           }),
           github_fetch: openLocalInject,
-          paseo_sync: openLocalInject,
+          paseo_sync: sessionId => {
+            const entries = ctx.slots?.entries?.('sidebar.panellist')
+            const hasHub = (!Array.isArray(entries) || entries.length === 0)
+              || entries.some(entry => (entry?.options?.id ?? entry?.options?.key ?? entry?.id ?? entry?.key) === 'paseo-hub')
+            const canOpenHub = hasHub && typeof ctx.get?.('layout')?.selectPanel === 'function'
+            return {
+              ...openLocalInject(sessionId),
+              ...(canOpenHub ? {
+                openPaseoHub(trigger) {
+                  const res = getPanelNavBus()?.navigate('paseo-hub', { tab: 'api', ...(trigger ? { trigger } : {}) })
+                  if (!res?.handled) ctx.get?.('layout')?.selectPanel?.('paseo-hub')
+                },
+              } : {}),
+            }
+          },
         }
 
         for (const lens of LENSES) {
@@ -1654,9 +1915,12 @@ window.__ModuleLoader__.load({
       }
       return `${prefix}${parts.join('/')}`
     }
-    function resolveFilePathFor(cwd, path) {
+    function resolveFilePathFor(cwd, path, home) {
       if (typeof path !== 'string' || !path) return ''
       const normalized = path.replace(/\\/g, '/')
+      if (normalized.startsWith('~/') && typeof home === 'string' && home) {
+        return joinCwd(home, normalized.slice(2))
+      }
       const absolute = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized) || normalized.startsWith('//')
       return absolute ? normalized : joinCwd(cwd, normalized)
     }

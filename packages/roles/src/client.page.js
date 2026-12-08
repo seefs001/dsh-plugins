@@ -635,13 +635,16 @@ window.__ModuleLoader__.load({
           const navSeq = React.useSyncExternalStore(navStore.subscribe, navStore.get)
           const [note, setNote] = React.useState(null)
 
-          React.useEffect(() => { if (nav.roleId) ui.set({ selected: nav.roleId, query: '', filter: 'all' }) }, [navSeq])
+          React.useEffect(() => {
+            if (nav.roleId) ui.set({ selected: nav.roleId, query: '', filter: 'all', ...(nav.tab ? { tab: nav.tab } : {}) })
+          }, [navSeq])
 
           const newKeys = Object.keys(drafts).filter(isNewKey)
           const exists = key => isNewKey(key) ? drafts[key] !== undefined : roles.some(r => r.id === key)
           React.useEffect(() => {
             if (status !== 'ready') return
             if (selected !== null && exists(selected)) return
+            if (nav.waitingFetch && selected !== null && selected === nav.roleId) return
             const fallback = roles[0]?.id ?? newKeys[0] ?? null
             if (fallback !== selected) ui.set({ selected: fallback })
           })

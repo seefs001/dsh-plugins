@@ -343,7 +343,66 @@ window.__ModuleLoader__.load({
       return hub
     }
 
-    function Panel({ t, span, useInput, inputActions, dismiss }) {
+    function getPanelNavBus() {
+      const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+      if (!root) return null
+      const key = Symbol.for('dsh-plugins.panel-nav.v1')
+      if (!root[key]) {
+        let seq = 0
+        const latest = new Map()
+        const listeners = new Map()
+        root[key] = {
+          version: 1,
+          navigate(panelId, target = null) {
+            if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+            seq += 1
+            const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+            latest.set(panelId, entry)
+            let handled = false
+            const set = listeners.get(panelId)
+            if (set) {
+              for (const fn of Array.from(set)) {
+                try {
+                  if (fn(entry) === true) handled = true
+                } catch {}
+              }
+            }
+            return { seq, handled }
+          },
+          peek(panelId) {
+            return latest.get(panelId) ?? null
+          },
+          subscribe(panelId, fn) {
+            if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+            let set = listeners.get(panelId)
+            if (!set) { set = new Set(); listeners.set(panelId, set) }
+            set.add(fn)
+            return () => {
+              set.delete(fn)
+              if (set.size === 0) listeners.delete(panelId)
+            }
+          },
+        }
+      }
+      return root[key]
+    }
+
+    function matchSnippetByTarget(rows, target) {
+      if (!target || !Array.isArray(rows) || rows.length === 0) return null
+      const exact = rows.find(r => r.id === target)
+      if (exact) return exact
+      const lower = target.toLowerCase()
+      const byLower = rows.find(r => typeof r.id === 'string' && r.id.toLowerCase() === lower)
+      if (byLower) return byLower
+      const stem = lower.replace(/-[0-9a-f]{8}$/, '')
+      return rows.find(r => {
+        if (typeof r.id !== 'string') return false
+        const norm = r.id.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^[^a-zA-Z0-9]+|[-._]+$/g, '').toLowerCase()
+        return norm === lower || (stem && norm === stem)
+      }) ?? null
+    }
+
+    function Panel({ t, span, focusSnippetId, focusSeq, useInput, inputActions, dismiss }) {
       const primary = useRef(null)
       const bodyField = useRef(null)
       const fileInput = useRef(null)
@@ -498,9 +557,26 @@ window.__ModuleLoader__.load({
         }
       }, [hostSynced])
 
+      const handledFocusRef = useRef(0)
+      useEffect(() => {
+        if (!focusSnippetId || !focusSeq || handledFocusRef.current === focusSeq || !ready) return
+        const hit = matchSnippetByTarget(rows, focusSnippetId)
+        if (!hit) return
+        handledFocusRef.current = focusSeq
+        setQuery('')
+        setForm(null)
+        setHighlight(hit.id)
+        setMore(hit.id)
+        requestAnimationFrame(() => {
+          const el = rowRefs.current.get(hit.id)
+          el?.scrollIntoView?.({ block: 'nearest' })
+          el?.focus?.({ preventScroll: true })
+        })
+      }, [focusSnippetId, focusSeq, ready, rows])
+
       useLayoutEffect(() => {
-        if (ready && modalOpen) (editing ? bodyField.current : primary.current)?.focus()
-      }, [editing, hasItems, modalOpen, ready])
+        if (ready && modalOpen && !focusSnippetId) (editing ? bodyField.current : primary.current)?.focus()
+      }, [editing, hasItems, modalOpen, ready, focusSnippetId])
 
       useEffect(() => {
         if (!saved) return undefined
@@ -861,11 +937,14 @@ window.__ModuleLoader__.load({
 
     function Launcher(props) {
       const [span, setSpan] = useState(null)
+      const [focusTarget, setFocusTarget] = useState({ id: '', seq: 0 })
       const anchor = useRef(null)
       const pressed = useRef(null)
       useEffect(() => {
         const onOpen = event => {
           if (event?.detail?.sessionId && event.detail.sessionId !== props.sessionId) return
+          const snippetId = typeof event?.detail?.snippetId === 'string' ? event.detail.snippetId.trim() : ''
+          setFocusTarget(prev => ({ id: snippetId, seq: snippetId ? prev.seq + 1 : 0 }))
           setSpan(props.inputActions.captureInsertion())
         }
         window.addEventListener(OPEN_EVENT, onOpen)
@@ -885,11 +964,12 @@ window.__ModuleLoader__.load({
             onPointerDown: () => { pressed.current = props.inputActions.captureInsertion() },
             onMouseDown: e => e.preventDefault(),
             onClick: e => {
+              setFocusTarget({ id: '', seq: 0 })
               setSpan(span ? null : (e.detail > 0 && pressed.current) || props.inputActions.captureInsertion())
               pressed.current = null
             },
           }, h('span', { className: 'ps-trigger-label' }, props.t('title')))),
-        span && h(Panel, { ...props, span, dismiss: () => setSpan(null) }))
+        span && h(Panel, { ...props, span, focusSnippetId: focusTarget.id, focusSeq: focusTarget.seq, dismiss: () => { setSpan(null); setFocusTarget({ id: '', seq: 0 }) } }))
     }
 
     return {
@@ -897,6 +977,16 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         for (const [lang, dict] of Object.entries(dicts)) ctx.effect(() => ctx.locale.register(NS, lang, dict))
         const translate = ctx.locale.bind(NS)
+        const navBus = getPanelNavBus()
+        if (navBus) {
+          ctx.effect(() => navBus.subscribe(NS, entry => {
+            if (typeof window === 'undefined') return false
+            const target = entry?.target ?? {}
+            const snippetId = typeof target.snippetId === 'string' ? target.snippetId : (typeof target.id === 'string' ? target.id : '')
+            window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { sessionId: target.sessionId, snippetId } }))
+            return true
+          }), 'prompt-shortcut: panel nav')
+        }
         ctx.inject?.(['commandUi'], scope => scope.effect(() => scope.commandUi.register({
           name: 'snippets',
           label: () => translate('title'),

@@ -3,8 +3,8 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      DisclosureRow, TextShimmer,
-      IconApiOutlineRegular, InspectButton, IconPlayOutlineRegular,
+      Button, DisclosureRow, TextShimmer,
+      IconApiOutlineRegular, InspectButton, IconPlayOutlineRegular, IconRightUpOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'paseo-hub'
@@ -20,6 +20,7 @@ window.__ModuleLoader__.load({
       tvInspect: 'Inspect',
       tvInput: 'IN',
       tvOutput: 'OUT',
+      tvOpen: 'Open in Paseo Hub',
       tvCount_projects: '{n} projects',
       tvCount_triggers: '{n} triggers',
       tvCount_items: '{n} items',
@@ -40,6 +41,7 @@ window.__ModuleLoader__.load({
       tvInspect: '查看',
       tvInput: '输入',
       tvOutput: '输出',
+      tvOpen: '打开 Paseo Hub',
       tvCount_projects: '{n} 个项目',
       tvCount_triggers: '{n} 个触发器',
       tvCount_items: '{n} 项',
@@ -60,6 +62,50 @@ window.__ModuleLoader__.load({
     h('circle', { cx: 12, cy: 17, r: 3 }),
     h('path', { d: 'M8 8.5l2.6 5.6M16 8.5l-2.6 5.6' }))
 
+    function getPanelNavBus() {
+      const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+      if (!root) return null
+      const key = Symbol.for('dsh-plugins.panel-nav.v1')
+      if (!root[key]) {
+        let seq = 0
+        const latest = new Map()
+        const listeners = new Map()
+        root[key] = {
+          version: 1,
+          navigate(panelId, target = null) {
+            if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+            seq += 1
+            const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+            latest.set(panelId, entry)
+            let handled = false
+            const set = listeners.get(panelId)
+            if (set) {
+              for (const fn of Array.from(set)) {
+                try {
+                  if (fn(entry) === true) handled = true
+                } catch {}
+              }
+            }
+            return { seq, handled }
+          },
+          peek(panelId) {
+            return latest.get(panelId) ?? null
+          },
+          subscribe(panelId, fn) {
+            if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+            let set = listeners.get(panelId)
+            if (!set) { set = new Set(); listeners.set(panelId, set) }
+            set.add(fn)
+            return () => {
+              set.delete(fn)
+              if (set.size === 0) listeners.delete(panelId)
+            }
+          },
+        }
+      }
+      return root[key]
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
@@ -70,6 +116,31 @@ window.__ModuleLoader__.load({
           while (cleanups.length) cleanups.pop()?.()
         }, 'paseo-hub: cleanup')
         const t = ctx.locale.bind(NS)
+        const nav = { tab: null, trigger: null, seq: 0, listeners: new Set() }
+        const navStore = {
+          subscribe: fn => { nav.listeners.add(fn); return () => nav.listeners.delete(fn) },
+          get: () => nav.seq,
+        }
+        const openHub = (target = null, switchPanel = true) => {
+          const trigger = typeof target?.trigger === 'string' && target.trigger
+            ? target.trigger
+            : (typeof target?.name === 'string' && target.name ? target.name : null)
+          const tab = typeof target?.tab === 'string' && target.tab ? target.tab : (trigger ? 'api' : null)
+          nav.tab = tab
+          nav.trigger = trigger
+          nav.seq += 1
+          nav.listeners.forEach(fn => fn())
+          if (switchPanel) ctx.get?.('layout')?.selectPanel?.(PANEL_ID)
+        }
+        const navBus = getPanelNavBus()
+        if (navBus) {
+          cleanups.push(navBus.subscribe(PANEL_ID, entry => {
+            openHub(entry?.target ?? null, true)
+            return true
+          }))
+          const pendingNav = navBus.peek(PANEL_ID)
+          if (pendingNav && Date.now() - pendingNav.ts < 15000) openHub(pendingNav.target ?? null, false)
+        }
 
         function parseHubCall(phase, block) {
           const settled = phase === 'result' && block && 'kind' in block
@@ -119,6 +190,11 @@ window.__ModuleLoader__.load({
           const write = toolName === 'paseo_hub_write'
           const detail = parsed.state === 'stopped' ? t('tvStopped') : hubSummary(parsed)
           const summary = parsed.state === 'error' || parsed.state === 'stopped' ? detail : [parsed.action, detail].filter(Boolean).join(' · ')
+          const triggerName = typeof parsed.args.trigger === 'string' && parsed.args.trigger
+            ? parsed.args.trigger
+            : (typeof parsed.args.name === 'string' && parsed.args.name
+              ? parsed.args.name
+              : (typeof parsed.payload?.trigger?.name === 'string' ? parsed.payload.trigger.name : ''))
           const inputText = Object.keys(parsed.args).length > 0 ? JSON.stringify(parsed.args, null, 2) : ''
           const outputText = parsed.payload !== null ? JSON.stringify(parsed.payload, null, 2) : parsed.text
           const expandable = parsed.state !== 'preparing' && Boolean(inputText || outputText)
@@ -140,6 +216,16 @@ window.__ModuleLoader__.load({
                   h(TextShimmer, null, summary))),
             },
             open ? h('div', { className: 'ph-tv-body' },
+              triggerName ? h('div', { className: 'ph-tv-actions' },
+                h(Button, {
+                  size: 'sm',
+                  variant: 'outline',
+                  icon: h(IconRightUpOutlineRegular, { size: 13 }),
+                  onClick: e => {
+                    e?.stopPropagation?.()
+                    openHub({ tab: 'api', trigger: triggerName })
+                  },
+                }, t('tvOpen'))) : null,
               h('div', { className: 'ph-tv-io' },
                 inputText ? h('div', { className: 'ph-tv-io-sec' },
                   h('span', { className: 'ph-tv-io-label' }, t('tvInput')),
@@ -156,7 +242,7 @@ window.__ModuleLoader__.load({
         const listeners = new Set()
         const initPage = mod => {
           if (!PageComp) {
-            const built = mod.createHubPage(ctx, IconHub)
+            const built = mod.createHubPage(ctx, IconHub, { nav, navStore })
             PageComp = built.HubPage
             if (typeof built.dispose === 'function') cleanups.push(built.dispose)
           }
@@ -219,6 +305,7 @@ window.__ModuleLoader__.load({
 .ph-tv-summary.is-err{color:var(--dsw-alias-state-error-primary)}
 .ph-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .ph-tv-body{display:flex;flex-direction:column;min-width:0}
+.ph-tv-actions{display:flex;align-items:center;gap:6px;margin:4px 0 2px 4px}
 .ph-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
 .ph-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
 .ph-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}

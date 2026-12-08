@@ -2844,9 +2844,12 @@ window.__ModuleLoader__.load({
         }
         if (att.kind === 'canvas' && att.path) {
           const tabs = ctx.get?.('sidebarRightTabs')
-          const hasCanvas = Boolean(tabs && (tabs.has?.('canvas') || tabs.get?.('canvas') || tabs.list?.().some(i => i?.key === 'canvas')))
+          const hasCanvas = Boolean(
+            (tabs && (tabs.has?.('dsh-canvas') || tabs.get?.('dsh-canvas') || tabs.list?.().some(i => i?.key === 'dsh-canvas' || i?.id === 'dsh-canvas')))
+            || ctx.slots?.entries?.('sidebar.right.pane.tab')?.some(e => e?.options?.key === 'dsh-canvas'),
+          )
           if (hasCanvas && typeof ctx.sidebarRight?.openTab === 'function') {
-            ctx.sidebarRight.openTab('canvas', { params: { path: att.path } })
+            ctx.sidebarRight.openTab('dsh-canvas', { params: { path: att.path } })
             return
           }
         }
@@ -6396,6 +6399,29 @@ window.__ModuleLoader__.load({
           }
         }, [filter, query, sessionFilter?.id])
         const filtered = React.useMemo(() => snap.memorials.filter(matchesFilter), [snap.memorials, matchesFilter])
+        const lastNavSeqRef = React.useRef(0)
+        React.useEffect(() => {
+          const target = snap.focusTarget
+          if (!target?.navigate || !target.memorialId || !(target.seq > lastNavSeqRef.current)) return
+          const hit = snap.memorials.find(m => m.id === target.memorialId)
+          if (!hit) return
+          lastNavSeqRef.current = target.seq
+          if (!matchesFilter(hit)) {
+            setFilter('all')
+            setQuery('')
+            setSessionFilter(null)
+          }
+          setMobileView('detail')
+          const scrollCard = () => {
+            if (typeof document === 'undefined') return
+            document.getElementById(`mmp-card-${hit.id}`)?.scrollIntoView?.({ block: 'nearest' })
+          }
+          if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+            window.requestAnimationFrame(scrollCard)
+          } else {
+            scrollCard()
+          }
+        }, [snap.focusTarget?.seq, snap.focusTarget?.memorialId, snap.focusTarget?.navigate, snap.memorials, matchesFilter])
         const editorCtrl = useInlineDocumentEditor(t, saved => {
           if (!matchesFilter(saved)) { setFilter('all'); setQuery(''); setSessionFilter(null) }
           store.selectMemorial(saved.id)

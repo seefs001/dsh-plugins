@@ -489,8 +489,52 @@ window.__ModuleLoader__.load({
       return false
     }
 
+    function getPanelNavBus() {
+      const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+      if (!root) return null
+      const key = Symbol.for('dsh-plugins.panel-nav.v1')
+      if (!root[key]) {
+        let seq = 0
+        const latest = new Map()
+        const listeners = new Map()
+        root[key] = {
+          version: 1,
+          navigate(panelId, target = null) {
+            if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+            seq += 1
+            const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+            latest.set(panelId, entry)
+            let handled = false
+            const set = listeners.get(panelId)
+            if (set) {
+              for (const fn of Array.from(set)) {
+                try {
+                  if (fn(entry) === true) handled = true
+                } catch {}
+              }
+            }
+            return { seq, handled }
+          },
+          peek(panelId) {
+            return latest.get(panelId) ?? null
+          },
+          subscribe(panelId, fn) {
+            if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+            let set = listeners.get(panelId)
+            if (!set) { set = new Set(); listeners.set(panelId, set) }
+            set.add(fn)
+            return () => {
+              set.delete(fn)
+              if (set.size === 0) listeners.delete(panelId)
+            }
+          },
+        }
+      }
+      return root[key]
+    }
+
     function createBoardStore(ctx) {
-      let snap = { loaded: false, loading: false, error: null, rev: 0, state: null, runtime: {}, capabilities: {}, selectedTaskId: null, sessionContexts: {} }
+      let snap = { loaded: false, loading: false, error: null, rev: 0, state: null, runtime: {}, capabilities: {}, selectedTaskId: null, pendingTaskRef: null, navSeq: 0, sessionContexts: {} }
       const listeners = new Set()
       let channel = null
       let unsubFs = null
@@ -507,6 +551,16 @@ window.__ModuleLoader__.load({
       const d = hasDoc() ? document : null
       const emit = next => { snap = next; for (const fn of listeners) fn() }
       const getFetch = () => (isFn(globalThis.fetch) ? globalThis.fetch : (ctx.get?.('fetch') ?? null))
+      const resolveTaskId = (state, ref) => {
+        if (!ref || !state?.tasks) return null
+        const s = String(ref).trim()
+        if (!s) return null
+        const exact = state.tasks.find(tk => tk.id === s)
+        if (exact) return exact.id
+        const up = s.toUpperCase()
+        const byIdent = state.tasks.find(tk => taskIdent(state, tk).toUpperCase() === up)
+        return byIdent ? byIdent.id : null
+      }
       const broadcast = rev => {
         if (channel && isFn(globalThis.BroadcastChannel)) {
           try { BroadcastChannel.prototype.postMessage.call(channel, { type: 'sync', rev }) } catch {}
@@ -528,6 +582,17 @@ window.__ModuleLoader__.load({
             [csid]: { ...snap.sessionContexts[csid], activeTaskId: nextState.sessionLinks[csid]?.activeTaskId ?? null },
           }
         }
+        let nextSelected = snap.selectedTaskId
+        let nextPending = snap.pendingTaskRef
+        if (nextPending && nextState) {
+          const resolved = resolveTaskId(nextState, nextPending)
+          if (resolved) {
+            nextSelected = resolved
+            nextPending = null
+          } else if (!json.unchanged) {
+            nextPending = null
+          }
+        }
         emit({
           ...snap,
           loaded: true,
@@ -537,6 +602,8 @@ window.__ModuleLoader__.load({
           state: nextState,
           runtime: json.runtime && typeof json.runtime === 'object' ? json.runtime : snap.runtime,
           capabilities: json.capabilities && typeof json.capabilities === 'object' ? json.capabilities : snap.capabilities,
+          selectedTaskId: nextSelected,
+          pendingTaskRef: nextPending,
           sessionContexts: nextCtx,
         })
       }
@@ -661,12 +728,23 @@ window.__ModuleLoader__.load({
 
       function selectTask(taskId) {
         const nextId = taskId ?? null
-        if (snap.selectedTaskId !== nextId) emit({ ...snap, selectedTaskId: nextId })
+        if (snap.selectedTaskId !== nextId || snap.pendingTaskRef !== null) {
+          emit({ ...snap, selectedTaskId: nextId, pendingTaskRef: null })
+        }
       }
 
-      function openBoard(taskId) {
-        if (taskId) selectTask(taskId)
-        ctx.get('layout')?.selectPanel?.(PANEL_ID)
+      function openBoard(taskRef, switchPanel = true) {
+        if (taskRef) {
+          const resolved = resolveTaskId(snap.state, taskRef)
+          emit({
+            ...snap,
+            selectedTaskId: resolved ?? taskRef,
+            pendingTaskRef: resolved ? null : taskRef,
+            navSeq: snap.navSeq + 1,
+          })
+          if (!resolved || !snap.loaded) void refresh({ force: true, sessionId: activeSessionId })
+        }
+        if (switchPanel) ctx.get('layout')?.selectPanel?.(PANEL_ID)
       }
 
       const onFsEvent = ev => {
@@ -731,6 +809,18 @@ window.__ModuleLoader__.load({
         const cleanups = []
         const store = createBoardStore(ctx)
         cleanups.push(() => store.dispose())
+        const navBus = getPanelNavBus()
+        const applyNavEntry = (entry, switchPanel) => {
+          const target = entry?.target ?? {}
+          const ref = target.uid || target.taskId || target.id || null
+          store.openBoard(ref, switchPanel)
+          return true
+        }
+        if (navBus) {
+          cleanups.push(navBus.subscribe(PANEL_ID, entry => applyNavEntry(entry, true)))
+          const pendingNav = navBus.peek(PANEL_ID)
+          if (pendingNav && Date.now() - pendingNav.ts < 15000) applyNavEntry(pendingNav, false)
+        }
         const syncedCalls = new Set()
 
         let modalState = null
@@ -1548,6 +1638,11 @@ window.__ModuleLoader__.load({
           t, tf, cwdOf, resolveSession, openTasksOf, taskIdent, useSlice,
           formatOpError: (err, tr) => formatOpError(err, tr ?? t),
           convSlot: CONV_SLOT, retainSession, listConversationViews, subscribeConversationViews,
+          navigatePanel: (panelId, target) => {
+            const res = getPanelNavBus()?.navigate(panelId, target)
+            if (!res?.handled) ctx.get?.('layout')?.selectPanel?.(panelId)
+            return Boolean(res?.handled)
+          },
         }
         const initViews = mod => {
           if (!viewsObj) {
@@ -1637,7 +1732,14 @@ window.__ModuleLoader__.load({
           }
           scope.effect(() => reg('board', 'task-board', {
             label: () => t('panel'), description: () => t('cmdBoard'), icon: IconBoard, available: () => true,
-            ui: { kind: 'action', run: () => { store.openBoard() } },
+            ui: {
+              kind: 'action',
+              run: session => {
+                const sid = session?.sessionId ?? ''
+                const aid = sid ? (store.getSnapshot().state?.sessionLinks?.[sid]?.activeTaskId ?? null) : null
+                store.openBoard(aid)
+              },
+            },
           }), 'task-board: /board')
           scope.effect(() => reg('task', 'board-task', {
             label: () => t('cmdTask'), description: () => t('cmdTaskD'), icon: IconBoard, available: () => true,

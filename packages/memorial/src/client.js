@@ -634,8 +634,9 @@ window.__ModuleLoader__.load({
       }
 
       function openPanel(memorialId, target = null) {
-        if (target) setFocusTarget({ ...target, memorialId: memorialId || target.memorialId })
-        else if (memorialId) selectMemorial(memorialId)
+        const nextId = memorialId || target?.memorialId || null
+        if (nextId) setFocusTarget({ ...target, memorialId: nextId, navigate: true })
+        else if (target) setFocusTarget({ ...target, navigate: true })
         ctx.layout?.selectPanel?.(PANEL_ID)
         void refresh({ force: true })
       }
@@ -652,8 +653,9 @@ window.__ModuleLoader__.load({
 
       function jumpToMemorial({ memorialId, version, focusIds = [], sessionId = '', convActions = null, viewLabel = '' }) {
         const existing = (snap.state?.memorials ?? []).find(m => m.id === memorialId)
-        const targetSid = sessionId || existing?.sessionId || ''
-        setFocusTarget({ memorialId, version, focusIds, ...(targetSid ? { sessionId: targetSid } : {}) })
+        const targetSid = existing ? (existing.sessionId || '') : (sessionId || '')
+        const baseTarget = { memorialId, version, focusIds, navigate: true }
+        setFocusTarget({ ...baseTarget, ...(targetSid ? { sessionId: targetSid } : {}) })
         if (targetSid) {
           try {
             const uiWorkspace = ctx.get?.('uiWorkspace')
@@ -661,7 +663,15 @@ window.__ModuleLoader__.load({
             const switched = switchConversationView(targetSid, VIEW_ID, memorialId || '', convActions, viewLabel)
             if (switched) {
               ctx.layout?.selectPanel?.('conversation')
-              void refresh({ force: true, sessionId: targetSid })
+              const capturedSeq = focusSeq
+              void refresh({ force: true, sessionId: targetSid }).then(nextSnap => {
+                if (disposed || focusSeq !== capturedSeq || !memorialId) return
+                const found = (nextSnap?.state?.memorials ?? []).find(m => m.id === memorialId)
+                if (found && found.sessionId !== targetSid) {
+                  if (found.sessionId) jumpToMemorial({ memorialId, version, focusIds, sessionId: found.sessionId, viewLabel })
+                  else openPanel(memorialId, baseTarget)
+                }
+              }).catch(() => {})
               return
             }
             if (typeof document === 'undefined' && ctx.get?.('uiConversation')?.binding) {
@@ -671,7 +681,7 @@ window.__ModuleLoader__.load({
             }
           } catch {}
         }
-        openPanel(memorialId, { memorialId, version, focusIds })
+        openPanel(memorialId, baseTarget)
       }
 
       const onWake = () => {
@@ -758,6 +768,50 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function getPanelNavBus() {
+      const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+      if (!root) return null
+      const key = Symbol.for('dsh-plugins.panel-nav.v1')
+      if (!root[key]) {
+        let seq = 0
+        const latest = new Map()
+        const listeners = new Map()
+        root[key] = {
+          version: 1,
+          navigate(panelId, target = null) {
+            if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+            seq += 1
+            const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+            latest.set(panelId, entry)
+            let handled = false
+            const set = listeners.get(panelId)
+            if (set) {
+              for (const fn of Array.from(set)) {
+                try {
+                  if (fn(entry) === true) handled = true
+                } catch {}
+              }
+            }
+            return { seq, handled }
+          },
+          peek(panelId) {
+            return latest.get(panelId) ?? null
+          },
+          subscribe(panelId, fn) {
+            if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+            let set = listeners.get(panelId)
+            if (!set) { set = new Set(); listeners.set(panelId, set) }
+            set.add(fn)
+            return () => {
+              set.delete(fn)
+              if (set.size === 0) listeners.delete(panelId)
+            }
+          },
+        }
+      }
+      return root[key]
+    }
+
     return {
       name: 'dsh-memorial',
       inject: ['slots', 'locale', 'layout', 'sidebarRight'],
@@ -768,6 +822,30 @@ window.__ModuleLoader__.load({
         const cleanups = []
         const store = createMemorialStore(ctx)
         cleanups.push(() => store.dispose())
+        const navBus = getPanelNavBus()
+        const applyNavEntry = (entry, switchPanel) => {
+          const target = entry?.target ?? {}
+          const memorialId = typeof target.memorialId === 'string' && target.memorialId
+            ? target.memorialId
+            : (typeof target.id === 'string' && target.id ? target.id : null)
+          const version = Number.isInteger(target.version) && target.version > 0 ? target.version : undefined
+          const focusIds = Array.isArray(target.focusIds) ? target.focusIds : []
+          const payload = memorialId
+            ? { memorialId, ...(version ? { version } : {}), ...(focusIds.length ? { focusIds } : {}), navigate: true }
+            : null
+          if (switchPanel) {
+            store.openPanel(memorialId, payload)
+          } else if (payload) {
+            store.setFocusTarget(payload)
+            void store.refresh({ force: true })
+          }
+          return true
+        }
+        if (navBus) {
+          cleanups.push(navBus.subscribe(PANEL_ID, entry => applyNavEntry(entry, true)))
+          const pendingNav = navBus.peek(PANEL_ID)
+          if (pendingNav && Date.now() - pendingNav.ts < 15000) applyNavEntry(pendingNav, false)
+        }
         const syncedCalls = new Set()
         const markSyncedAndRefresh = (cid, sid = '') => {
           if (!cid || syncedCalls.has(cid)) return

@@ -60,6 +60,18 @@ const SHARED_SYMBOL_PARITY = [
     consts: ['DEFAULT_KICKOFF_TEMPLATES'],
     functions: ['replaceKickoffVars', 'renderKickoffTemplate'],
   },
+  {
+    scope: 'panel-nav bus',
+    files: [
+      'packages/memorial/src/client.js',
+      'packages/paseo-hub/src/client.js',
+      'packages/prompt-shortcut/src/client.js',
+      'packages/roles/src/client.js',
+      'packages/task-board/src/client.js',
+      'packages/tool-lens/src/client.js',
+    ],
+    functions: ['getPanelNavBus'],
+  },
 ]
 
 const errors = []

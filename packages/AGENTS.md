@@ -22,7 +22,7 @@
 | 主题令牌仅限宿主已定义 `--dsw-*`；`:hover` 须包在 `@media (hover: hover)`；禁裸 `100vh`；`:focus-visible` 去 `outline` 须提供可见替代环；`backdrop-filter` 须配移动端降级；`min-width:0` + `nowrap` 须配 `overflow:hidden` | `dsh/valid-dsw-tokens`、`dsh/require-hover-media-guard`、`dsh/no-100vh-mobile`、`dsh/no-focus-outline-none`、`dsh/require-mobile-backdrop-fallback`、`dsh/no-unconstrained-nowrap` |
 | 客户端内联 `en`/`zh` 词典键集合一致；文本输入 `Enter`/`Escape` 须守卫 IME 组合态；非 HTTPS 兼容 `writeClipboard` / `crypto.randomUUID` | `dsh/locale-dict-parity`、`dsh/require-ime-guard`、`dsh/safe-non-https-apis` |
 | 服务端 `storageDomain.open()` 须含 `already-open` 有界重试；`setInterval` 服务端须 `.unref?.()` 且写流前判关闭、客户端须判 `document.hidden`；`async` 服务端禁同步 `fs.*Sync`；禁整表订阅会话与白名单外常驻 `EventSource` / `document.body` 观察器 | `dsh/safe-storage-domain-open`、`dsh/safe-intervals`、`dsh/no-server-hot-sync-fs`、`dsh/no-broad-session-subscription`、`dsh/no-new-always-on-observers` |
-| 各包独立内嵌的 `packages/*/lib/dsh-fs.js` 共享函数（含 `isProtectedReadOnlyPath`、`resolveMainRepoRoot`、`resolveMountGrantDir`）及包内跨端镜像模板逻辑（如 `task-board` 的 `DEFAULT_KICKOFF_TEMPLATES`、`replaceKickoffVars`、`renderKickoffTemplate`）须逐字节语义一致 | `scripts/validate.mjs` |
+| 各包独立内嵌的 `packages/*/lib/dsh-fs.js` 共享函数（含 `isProtectedReadOnlyPath`、`resolveMainRepoRoot`、`resolveMountGrantDir`）、跨插件面板深链总线 `getPanelNavBus` 及包内跨端镜像模板逻辑（如 `task-board` 的 `DEFAULT_KICKOFF_TEMPLATES`、`replaceKickoffVars`、`renderKickoffTemplate`）须逐字节语义一致 | `scripts/validate.mjs` |
 | 客户端产物与源码一致、单包体积预算（`scripts/dsh-contract.mjs`）、全仓 `apply(ctx)`/槽位标签/懒分包烟雾检查、零跨包硬依赖、禁 `immediately: true`、白名单自动收紧、文档目录与插件计数同步 | `scripts/build-clients.mjs --check`、`scripts/validate.mjs`、`scripts/dsh-contract.mjs` |
 
 ## 宿主边界（人工判断要点）

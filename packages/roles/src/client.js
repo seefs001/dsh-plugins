@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const {
       Button, DisclosureRow, Menu, ReferenceChip, TextShimmer, Tooltip,
       IconCheckOutlineRegular, IconChevronRightOutlineRegular,
-      InspectButton,
+      InspectButton, IconRightUpOutlineRegular,
       IconUsersOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -260,6 +260,7 @@ window.__ModuleLoader__.load({
       tvInspect: 'Inspect',
       tvInput: 'IN',
       tvOutput: 'OUT',
+      tvOpen: 'Open role',
       tvCount: '{n} roles',
       hashTitle: 'Mention role (this message)',
       clearRole: 'No role / Clear',
@@ -387,6 +388,7 @@ window.__ModuleLoader__.load({
       tvInspect: '查看',
       tvInput: '输入',
       tvOutput: '输出',
+      tvOpen: '打开角色',
       tvCount: '{n} 个角色',
       hashTitle: '本条消息引用角色',
       clearRole: '无角色 / 清除',
@@ -511,6 +513,50 @@ window.__ModuleLoader__.load({
       h('path', { key: 'c', d: 'M4.4 8.6q1.35 1 2.7 0M9 12.2q1.35-1 2.7 0' }),
     ])
 
+    function getPanelNavBus() {
+      const root = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : null)
+      if (!root) return null
+      const key = Symbol.for('dsh-plugins.panel-nav.v1')
+      if (!root[key]) {
+        let seq = 0
+        const latest = new Map()
+        const listeners = new Map()
+        root[key] = {
+          version: 1,
+          navigate(panelId, target = null) {
+            if (typeof panelId !== 'string' || !panelId) return { seq: 0, handled: false }
+            seq += 1
+            const entry = { panelId, target: target && typeof target === 'object' ? { ...target } : null, seq, ts: Date.now() }
+            latest.set(panelId, entry)
+            let handled = false
+            const set = listeners.get(panelId)
+            if (set) {
+              for (const fn of Array.from(set)) {
+                try {
+                  if (fn(entry) === true) handled = true
+                } catch {}
+              }
+            }
+            return { seq, handled }
+          },
+          peek(panelId) {
+            return latest.get(panelId) ?? null
+          },
+          subscribe(panelId, fn) {
+            if (typeof panelId !== 'string' || !panelId || typeof fn !== 'function') return () => {}
+            let set = listeners.get(panelId)
+            if (!set) { set = new Set(); listeners.set(panelId, set) }
+            set.add(fn)
+            return () => {
+              set.delete(fn)
+              if (set.size === 0) listeners.delete(panelId)
+            }
+          },
+        }
+      }
+      return root[key]
+    }
+
     return {
       inject: ['slots', 'locale', 'layout', 'inputTriggers', 'sessions', 'uiConversation'],
       apply(ctx) {
@@ -521,6 +567,51 @@ window.__ModuleLoader__.load({
         }, 'roles: cleanup')
         const t = ctx.locale.bind(NS)
         const useLocale = () => React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
+        const nav = { roleId: null, tab: null, waitingFetch: false, seq: 0, listeners: new Set() }
+        const navStore = {
+          subscribe: fn => { nav.listeners.add(fn); return () => nav.listeners.delete(fn) },
+          get: () => nav.seq,
+        }
+        const openManager = (roleId = null, tab = null, switchPanel = true) => {
+          const targetId = typeof roleId === 'string' && roleId ? roleId : null
+          nav.roleId = targetId
+          nav.tab = tab === 'skills' || tab === 'prompt' || tab === 'preview' ? tab : null
+          nav.waitingFetch = false
+          if (targetId && !store.get().roles.some(r => r.id === targetId)) {
+            nav.waitingFetch = true
+            store.fetchState(true)
+            const req = store.inflight
+            if (req && typeof req.finally === 'function') {
+              req.finally(() => {
+                if (nav.roleId === targetId) {
+                  nav.waitingFetch = false
+                  nav.seq++
+                  nav.listeners.forEach(fn => fn())
+                }
+              })
+            } else {
+              nav.waitingFetch = false
+            }
+          }
+          nav.seq++
+          nav.listeners.forEach(fn => fn())
+          if (switchPanel) ctx.layout.selectPanel(PANEL_ID)
+        }
+        const navBus = getPanelNavBus()
+        const applyNavEntry = (entry, switchPanel) => {
+          const target = entry?.target ?? {}
+          const roleId = typeof target.roleId === 'string' && target.roleId
+            ? target.roleId
+            : (typeof target.id === 'string' && target.id ? target.id : null)
+          const tab = target.tab || (target.skill ? 'skills' : null)
+          openManager(roleId, tab, switchPanel)
+          return true
+        }
+        if (navBus) {
+          cleanups.push(navBus.subscribe(PANEL_ID, entry => applyNavEntry(entry, true)))
+          const pendingNav = navBus.peek(PANEL_ID)
+          if (pendingNav && Date.now() - pendingNav.ts < 15000) applyNavEntry(pendingNav, false)
+        }
 
         ctx.effect(() => ctx.inputTriggers.registerSource({
           trigger: '@', name: ROLE_REF_SOURCE, showGroupTitle: false, order: 1001,
@@ -533,9 +624,14 @@ window.__ModuleLoader__.load({
         }), 'roles: reference codec source')
 
         ctx.uiConversation.userText.register(roleSentRule)
-        function SentRoleReference({ node, raw }) {
+        function SentRoleReference({ node, raw, interactive }) {
           const { roles } = useRoles()
-          return h(ReferenceChip, { label: roleChipLabel(node.data, roles), title: raw })
+          const roleId = node?.data?.id
+          return h(ReferenceChip, {
+            label: roleChipLabel(node.data, roles),
+            title: raw,
+            onActivate: interactive === false || !roleId ? undefined : () => openManager(roleId),
+          })
         }
         ctx.slots.inject('conversation.user.text.node', () => ctx.slots.register({
           name: 'conversation.user.text.node', key: 'role', priority: 100,
@@ -747,17 +843,6 @@ window.__ModuleLoader__.load({
           label: () => t('hashTitle'),
           inject: sessionId => ({ sessionId }),
         }, HashMenu))
-        const nav = { roleId: null, seq: 0, listeners: new Set() }
-        const navStore = {
-          subscribe: fn => { nav.listeners.add(fn); return () => nav.listeners.delete(fn) },
-          get: () => nav.seq,
-        }
-        const openManager = (roleId = null) => {
-          nav.roleId = roleId
-          nav.seq++
-          nav.listeners.forEach(fn => fn())
-          ctx.layout.selectPanel(PANEL_ID)
-        }
 
         function RoleOption({ sessionId, useSession, locked, dismiss, reportFailure }) {
           useLocale()
@@ -1000,6 +1085,11 @@ window.__ModuleLoader__.load({
             else if (Array.isArray(payload?.roles)) detail = t('tvCount', { n: payload.roles.length })
           }
           const summary = state === 'error' || state === 'stopped' ? detail : [action, detail].filter(Boolean).join(' · ')
+          const targetRoleId = typeof args.roleId === 'string' && args.roleId
+            ? args.roleId
+            : (typeof payload?.role?.id === 'string' && payload.role.id
+              ? payload.role.id
+              : (typeof payload?.roleId === 'string' && payload.roleId ? payload.roleId : ''))
           const inputText = Object.keys(args).length > 0 ? JSON.stringify(args, null, 2) : ''
           const outputText = payload !== null ? JSON.stringify(payload, null, 2) : text
           const expandable = state !== 'preparing' && Boolean(inputText || outputText)
@@ -1021,6 +1111,16 @@ window.__ModuleLoader__.load({
                   h(TextShimmer, null, summary))),
             },
             open ? h('div', { className: 'rl-tv-body' },
+              targetRoleId ? h('div', { className: 'rl-tv-actions' },
+                h(Button, {
+                  size: 'sm',
+                  variant: 'outline',
+                  icon: h(IconRightUpOutlineRegular, { size: 13 }),
+                  onClick: e => {
+                    e?.stopPropagation?.()
+                    openManager(targetRoleId)
+                  },
+                }, t('tvOpen'))) : null,
               h('div', { className: 'rl-tv-io' },
                 inputText ? h('div', { className: 'rl-tv-io-sec' },
                   h('span', { className: 'rl-tv-io-label' }, t('tvInput')),
@@ -1094,6 +1194,7 @@ window.__ModuleLoader__.load({
 .rl-tv-summary.is-err{color:var(--dsw-alias-state-error-primary)}
 .rl-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .rl-tv-body{display:flex;flex-direction:column;min-width:0}
+.rl-tv-actions{display:flex;align-items:center;gap:6px;margin:4px 0 2px 4px}
 .rl-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
 .rl-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}
 .rl-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}

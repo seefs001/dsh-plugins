@@ -1279,7 +1279,7 @@ window.__ModuleLoader__.load({
     function createBoardPage(api) {
       const {
         ctx, store, openSession, IconBoard, sessionTitleOf: hostSessionTitle, listRecentSessions, formatOpError,
-        convSlot, retainSession, listConversationViews, subscribeConversationViews,
+        convSlot, retainSession, listConversationViews, subscribeConversationViews, navigatePanel,
       } = api
       const disposeEn = ctx.locale.register(NS, 'en', EN)
       const disposeZh = ctx.locale.register(NS, 'zh', ZH)
@@ -1723,21 +1723,6 @@ window.__ModuleLoader__.load({
         } catch {
           return false
         }
-      }
-
-      function focusMemorialCardInDom(memorialId) {
-        if (typeof document === 'undefined' || !memorialId) return
-        let attempts = 0
-        const trySelect = () => {
-          const el = document.getElementById(`mmp-card-${memorialId}`)
-          if (el && typeof el.click === 'function') {
-            el.click()
-            return
-          }
-          attempts += 1
-          if (attempts < 12) setTimeout(trySelect, 120)
-        }
-        setTimeout(trySelect, 60)
       }
 
       async function execOp(op) {
@@ -5347,10 +5332,13 @@ window.__ModuleLoader__.load({
 
         const handleOpenLink = link => {
           if (link.kind === 'memorial') {
+            if (isMemorialPluginInstalled() && typeof navigatePanel === 'function') {
+              navigatePanel('memorial', { memorialId: link.ref })
+              return
+            }
             const layoutSvc = ctx.get?.('layout')
             if (isMemorialPluginInstalled() && typeof layoutSvc?.selectPanel === 'function') {
               layoutSvc.selectPanel('memorial')
-              focusMemorialCardInDom(link.ref)
               return
             }
             void copyToClipboard(link.ref).then(() => showToast(t('linkMemorialMissing')))
@@ -7185,6 +7173,9 @@ window.__ModuleLoader__.load({
         const runtime = snap?.runtime ?? {}
         const capabilities = snap?.capabilities ?? {}
         const selectedTaskId = snap?.selectedTaskId ?? null
+        const pendingTaskRef = snap?.pendingTaskRef ?? null
+        const navSeq = snap?.navSeq ?? 0
+        const lastHandledNavSeqRef = React.useRef(0)
 
         React.useEffect(() => {
           void store.refresh?.({ force: false })
@@ -7551,7 +7542,38 @@ window.__ModuleLoader__.load({
         }, [layout, sortBy, visibleTasks, stageById, triageUrgencyOf])
 
         React.useEffect(() => {
+          if (!state || !selectedTaskId || !(navSeq > lastHandledNavSeqRef.current)) return
+          const tk = tasksById.get(selectedTaskId)
+          if (!tk) return
+          let relaxed = false
+          if (projectFilter !== 'all' && tk.projectId !== projectFilter) { setProjectFilter('all'); relaxed = true }
+          const st = stageById.get(tk.statusId)
+          if (!showClosed && st && isClosedCategory(st.category)) { setShowClosed(true); relaxed = true }
+          if (!showSubtasks && tk.parentTaskId && tasksById.has(tk.parentTaskId)) { setShowSubtasks(true); relaxed = true }
+          if (priorityFilter !== 'all' && tk.priority !== priorityFilter) { setPriorityFilter('all'); relaxed = true }
+          if (labelFilters.length > 0 && !labelFilters.every(id => tk.labelIds.includes(id))) { setLabelFilters([]); relaxed = true }
+          if (attentionOnly) {
+            const rt = getTaskRuntime(tk, runtime)
+            if (rt.state !== 'needs_attention' && rt.state !== 'ready') { setAttentionOnly(false); relaxed = true }
+          }
+          if (search.trim()) {
+            const q = search.trim().toLowerCase()
+            const proj = projectById.get(tk.projectId)
+            const ident = `${proj?.key ?? 'TASK'}-${tk.number}`.toLowerCase()
+            const hit = ident.includes(q) || tk.title.toLowerCase().includes(q) || (tk.description || '').toLowerCase().includes(q)
+            if (!hit) { setSearch(''); relaxed = true }
+          }
+          setFocusedTaskId(tk.id)
+          setFocusQueueMobileMode(false)
+          if (relaxed) return
+          lastHandledNavSeqRef.current = navSeq
+          const el = rootRef.current?.querySelector?.(`[data-task-id="${tk.id}"]`)
+          el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+        }, [navSeq, selectedTaskId, state, tasksById, stageById, projectById, runtime, projectFilter, showClosed, showSubtasks, priorityFilter, labelFilters, attentionOnly, search])
+
+        React.useEffect(() => {
           if (layout !== 'focus' || !state) return
+          if (pendingTaskRef || (selectedTaskId && navSeq > lastHandledNavSeqRef.current)) return
           if (triageTasks.length === 0) return
           if (focusQueueMobileMode && isMobileFocus) return
           const hasValid = Boolean(selectedTaskId && triageTasks.some(tk => tk.id === selectedTaskId))
@@ -7560,7 +7582,7 @@ window.__ModuleLoader__.load({
             setFocusedTaskId(firstId)
             store.selectTask(firstId)
           }
-        }, [layout, state, triageTasks, selectedTaskId, focusQueueMobileMode, isMobileFocus])
+        }, [layout, state, triageTasks, selectedTaskId, pendingTaskRef, navSeq, focusQueueMobileMode, isMobileFocus])
 
         const handleOpenSession = React.useCallback(sid => {
           if (!sid) return

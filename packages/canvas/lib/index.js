@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { compileArtifact, formatDiagnosticsSummary, getSdkDeclarations } from './compiler.js'
 import {
@@ -21,7 +22,7 @@ import {
   readGitHostData,
   staticPrefixOfGlob,
 } from './data.js'
-import { createCanvasMetaWriter, relativeCanvasPath, resolveCanvasMetaPaths } from './meta.js'
+import { canvasMetaKey, createCanvasMetaWriter, relativeCanvasPath, resolveCanvasMetaPaths } from './meta.js'
 import {
   buildSystemPromptSection,
   CANVAS_TEMPLATES,
@@ -1304,7 +1305,21 @@ export function apply(ctx) {
       }
 
       if (op.action === 'select') {
-        const nextPath = typeof op.path === 'string' ? op.path : ''
+        const rawPath = typeof op.path === 'string' ? op.path.trim() : ''
+        let nextPath = rawPath
+        if (nextPath) {
+          const normalized = nextPath.replaceAll('\\', '/')
+          const metaHit = /(?:^|\/)\.dsh\/canvases\/\.meta\/([^/]+)(?:\/|$)/.exec(normalized)
+          if (metaHit && cwd) {
+            const metaKey = metaHit[1]
+            const discovered = await discoverCanvasFiles(cwd)
+            const matched = discovered.find(filePath => canvasMetaKey(relativeCanvasPath(cwd, filePath)) === metaKey)
+            nextPath = matched ?? ''
+          } else {
+            const expanded = normalized.startsWith('~/') ? join(homedir(), normalized.slice(2)) : nextPath
+            nextPath = isAbsolute(expanded) ? resolve(expanded) : (cwd ? resolve(cwd, expanded) : expanded)
+          }
+        }
         await saveSessionEntry(sessionId, { activePath: nextPath, ...(cwd ? { cwd } : {}) })
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastSession(sessionId)

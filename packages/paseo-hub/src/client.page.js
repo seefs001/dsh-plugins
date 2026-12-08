@@ -623,7 +623,7 @@ window.__ModuleLoader__.load({
     const IconLatency = ({ size = 12 }) => h('svg', svgProps(size), h('path', { d: 'M3 12h4l2.5-6 5 12 2.5-6H21' }))
 
 
-    function createHubPage(ctx, IconHub) {
+    function createHubPage(ctx, IconHub, navApi = null) {
       const disposeEn = ctx.locale.register(NS, 'en', EN)
       const disposeZh = ctx.locale.register(NS, 'zh', ZH)
       const t = ctx.locale.bind(NS)
@@ -1208,7 +1208,7 @@ window.__ModuleLoader__.load({
         return result
       }
 
-      function ApiConsole({ data }) {
+      function ApiConsole({ data, initial }) {
         const { confirm, copy, nonce, goto } = useApp()
         const [saved, setSaved] = React.useState(data.api ?? { configured: false })
         const [showConfig, setShowConfig] = React.useState(() => !data.api?.configured)
@@ -1290,6 +1290,15 @@ window.__ModuleLoader__.load({
           setEditor(true)
           setResult(null)
         })
+        const handledInitialSeqRef = React.useRef(0)
+        React.useEffect(() => {
+          if (!initial?.trigger || !initial?.seq || handledInitialSeqRef.current === initial.seq) return
+          if (!saved.configured) return
+          handledInitialSeqRef.current = initial.seq
+          setSection('triggers')
+          setQuery('')
+          void openTrigger({ id: initial.trigger, name: initial.trigger })
+        }, [initial?.trigger, initial?.seq, saved.configured])
         const save = e => {
           e.preventDefault()
           void job(async () => {
@@ -1645,6 +1654,21 @@ window.__ModuleLoader__.load({
         React.useEffect(() => setFast(data?.state === 'signing_in' || data?.state === 'connecting'), [data?.state])
         const [tab, setTab] = React.useState(() => (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('paseo-hub:tab') : null) || 'overview')
         const [tabArgs, setTabArgs] = React.useState(null)
+        const navSeq = React.useSyncExternalStore(
+          fn => (navApi?.navStore ? navApi.navStore.subscribe(fn) : () => {}),
+          () => (navApi?.navStore ? navApi.navStore.get() : 0),
+        )
+        const handledNavSeqRef = React.useRef(0)
+        React.useEffect(() => {
+          if (!navApi?.nav || !(navSeq > handledNavSeqRef.current)) return
+          handledNavSeqRef.current = navSeq
+          const nextTab = navApi.nav.tab && TABS.includes(navApi.nav.tab) ? navApi.nav.tab : (navApi.nav.trigger ? 'api' : null)
+          if (nextTab) {
+            if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('paseo-hub:tab', nextTab)
+            setTab(nextTab)
+          }
+          if (navApi.nav.trigger) setTabArgs({ trigger: navApi.nav.trigger, seq: navSeq })
+        }, [navSeq])
         const [dialog, setDialog] = React.useState(null)
         const [toast, setToast] = React.useState(null)
         const [, tick] = React.useReducer(n => n + 1, 0)
@@ -1719,7 +1743,7 @@ window.__ModuleLoader__.load({
               current === 'overview' && enrolled ? h(Overview, { data, goto: app.goto }) : null,
               current === 'runs' ? h(RunsTab, { initial: tabArgs }) : null,
               current === 'activity' ? h(ActivityTab, { initial: tabArgs }) : null,
-              current === 'api' ? h(ApiConsole, { data }) : null,
+              current === 'api' ? h(ApiConsole, { data, initial: tabArgs }) : null,
               current === 'setup' ? h(SetupTab, { data }) : null) : null,
             toast && Toast ? h(Toast, {
               key: toast.id,
