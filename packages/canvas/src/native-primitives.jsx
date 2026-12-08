@@ -327,6 +327,7 @@ export function SegmentedControl({ value, onChange, items = [], size = 'sm', lab
           background: theme.fill.secondary,
           border: `1px solid ${theme.stroke.tertiary}`,
           maxWidth: '100%',
+          overflowX: 'auto',
         },
         style,
       )}
@@ -346,6 +347,7 @@ export function SegmentedControl({ value, onChange, items = [], size = 'sm', lab
               alignItems: 'center',
               justifyContent: 'center',
               gap: 5,
+              flexShrink: 0,
               height,
               padding: size === 'md' ? '0 11px' : '0 9px',
               borderRadius: theme.radius.xs,
@@ -577,7 +579,7 @@ export function DisclosureRow({
     onOpenChange?.(next)
   }
   return (
-    <div style={mergeStyle({ borderRadius: theme.radius.sm, border: `1px solid ${theme.stroke.secondary}`, background: theme.bg.chrome, overflow: 'hidden' }, style)}>
+    <div style={mergeStyle({ borderRadius: theme.radius.sm, border: `1px solid ${theme.stroke.secondary}`, background: theme.bg.chrome, overflow: 'hidden', flexShrink: 0 }, style)}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', minHeight: 34 }}>
         <button
           type="button"
@@ -882,7 +884,7 @@ export function JsonTree({
   }
 
   return (
-    <div style={mergeStyle({ borderRadius: theme.radius.md, border: `1px solid ${theme.stroke.secondary}`, background: theme.bg.chrome, overflow: 'hidden' }, style)}>
+    <div style={mergeStyle({ borderRadius: theme.radius.md, border: `1px solid ${theme.stroke.secondary}`, background: theme.bg.chrome, overflow: 'hidden', flexShrink: 0 }, style)}>
       {(label || copyable || inspectable) ? (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 10px', borderBottom: `1px solid ${theme.stroke.tertiary}`, background: theme.bg.elevated }}>
           <span style={{ fontSize: 11.5, fontWeight: 600, color: theme.text.secondary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -922,7 +924,7 @@ export function DetailDocument({ content = '', title, subtitle, path, copyable =
   }
 
   return (
-    <section style={mergeStyle({ borderRadius: theme.radius.md, border: `1px solid ${theme.stroke.secondary}`, background: theme.bg.chrome, overflow: 'hidden' }, style)}>
+    <section style={mergeStyle({ borderRadius: theme.radius.md, border: `1px solid ${theme.stroke.secondary}`, background: theme.bg.chrome, overflow: 'hidden', flexShrink: 0 }, style)}>
       {(title || path || copyable) ? (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '8px 12px', borderBottom: `1px solid ${theme.stroke.tertiary}`, background: theme.bg.elevated }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
@@ -1015,6 +1017,7 @@ export function Zoomable({ initialZoom = 1, min = 0.4, max = 3, height = 380, st
           border: `1px solid ${theme.stroke.secondary}`,
           background: theme.bg.chrome,
           overflow: 'hidden',
+          flexShrink: 0,
         },
         style,
       )}
@@ -1100,6 +1103,7 @@ export function VirtualList({ items = [], itemHeight = 38, height = 360, gap = 4
           border: `1px solid ${theme.stroke.secondary}`,
           background: theme.bg.editor,
           padding: 4,
+          flexShrink: 0,
         },
         style,
       )}
@@ -1214,6 +1218,9 @@ export function DockTabs({ panes = [], initialActiveId, initialSecondaryId, init
         {
           display: 'flex',
           height,
+          maxWidth: '100%',
+          minWidth: 0,
+          flexShrink: 0,
           borderRadius: theme.radius.md,
           border: `1px solid ${theme.stroke.secondary}`,
           background: theme.bg.editor,

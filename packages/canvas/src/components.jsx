@@ -144,6 +144,7 @@ export function Card({ variant = 'default', size = 'md', style, children }) {
           border: isBorderless ? 'none' : `1px solid ${theme.stroke.secondary}`,
           overflow: 'hidden',
           minWidth: 0,
+          flexShrink: 0,
         },
         style,
       )}
@@ -185,6 +186,7 @@ export function Callout({ tone = 'info', title, style, children }) {
           color: theme.text.primary,
           fontSize: 12.5,
           lineHeight: '19px',
+          flexShrink: 0,
         },
         style,
       )}
@@ -199,7 +201,7 @@ export function CollapsibleSection({ title, subtitle, trailing, defaultOpen = fa
   const theme = useHostTheme()
   const [open, setOpen] = React.useState(Boolean(defaultOpen))
   return (
-    <div style={mergeStyle({ borderTop: `1px solid ${theme.stroke.tertiary}` }, style)}>
+    <div style={mergeStyle({ borderTop: `1px solid ${theme.stroke.tertiary}`, flexShrink: 0 }, style)}>
       <button
         type="button"
         onClick={() => setOpen(v => !v)}
@@ -497,7 +499,7 @@ export function Toggle({ checked = false, onChange, label, disabled = false, sty
 export function Tabs({ value, onChange, items = [], style }) {
   const theme = useHostTheme()
   return (
-    <div role="tablist" style={mergeStyle({ display: 'inline-flex', gap: 2, padding: 2, borderRadius: theme.radius.sm, background: theme.fill.secondary, border: `1px solid ${theme.stroke.tertiary}` }, style)}>
+    <div role="tablist" style={mergeStyle({ display: 'inline-flex', gap: 2, padding: 2, borderRadius: theme.radius.sm, background: theme.fill.secondary, border: `1px solid ${theme.stroke.tertiary}`, maxWidth: '100%', overflowX: 'auto' }, style)}>
       {items.map(item => {
         const active = item.value === value
         return (
@@ -516,6 +518,8 @@ export function Tabs({ value, onChange, items = [], style }) {
               fontSize: 12,
               fontWeight: active ? 600 : 400,
               cursor: 'pointer',
+              flexShrink: 0,
+              whiteSpace: 'nowrap',
               background: active ? theme.bg.editor : 'transparent',
               color: active ? theme.text.primary : theme.text.secondary,
             }}

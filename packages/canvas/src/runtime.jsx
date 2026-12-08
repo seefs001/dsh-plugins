@@ -358,7 +358,7 @@ function CanvasShell({ store }) {
         <DataContext.Provider value={dataContext}>
           <ActionContext.Provider value={store.dispatchAction}>
             <BridgeContext.Provider value={bridgeContext}>
-              <div style={{ padding: '18px 20px 32px', minHeight: '100vh', boxSizing: 'border-box', background: theme.bg.editor, color: theme.text.primary }}>
+              <div style={{ padding: '18px 20px 32px', width: '100%', maxWidth: '100%', minWidth: 0, overflowX: 'clip', minHeight: '100vh', boxSizing: 'border-box', background: theme.bg.editor, color: theme.text.primary }}>
                 {revisions.map(revision => (
                   <CanvasErrorBoundary key={revision.key} theme={theme} onError={error => store.failPreview(revision, error)}>
                     <PreviewRevision revision={revision} store={store} />

@@ -86,6 +86,7 @@ export function CodeBlock({ code, language = '', showLineNumbers = false, maxHei
         border: `1px solid ${theme.stroke.secondary}`,
         background: theme.bg.chrome,
         overflow: 'hidden',
+        flexShrink: 0,
         ...style,
       }}
     >
@@ -451,11 +452,13 @@ export function SplitPane({
   const [ratio, setRatio] = React.useState(initialRatio)
   const [wide, setWide] = React.useState(true)
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!resizable) return undefined
     const el = wrapRef.current
     if (!el) return undefined
-    const sync = () => setWide((el.clientWidth || 640) >= minLeft + minRight + 24)
+    const sync = () => {
+      if (el.clientWidth > 0) setWide(el.clientWidth >= minLeft + minRight + 24)
+    }
     sync()
     if (typeof ResizeObserver === 'function') {
       const ro = new ResizeObserver(sync)
@@ -465,11 +468,20 @@ export function SplitPane({
     return undefined
   }, [resizable, minLeft, minRight])
 
-  if (!resizable || !wide) {
+  if (resizable && !wide) {
     return (
-      <div ref={wrapRef} style={{ display: 'flex', gap, alignItems: 'stretch', flexWrap: 'wrap', ...style }}>
-        <div style={{ flex: `0 1 ${leftWidth}`, minWidth: minLeft, minHeight: 0 }}>{left}</div>
-        <div style={{ flex: '1 1 320px', minWidth: minRight, minHeight: 0 }}>{right}</div>
+      <div ref={wrapRef} style={{ display: 'flex', flexDirection: 'column', gap, width: '100%', maxWidth: '100%', minWidth: 0, flexShrink: 0, ...style }}>
+        <div style={{ width: '100%', minWidth: 0, minHeight: 0 }}>{left}</div>
+        <div style={{ width: '100%', minWidth: 0, minHeight: 0 }}>{right}</div>
+      </div>
+    )
+  }
+
+  if (!resizable) {
+    return (
+      <div ref={wrapRef} style={{ display: 'flex', gap, alignItems: 'stretch', flexWrap: 'wrap', width: '100%', maxWidth: '100%', minWidth: 0, flexShrink: 0, ...style }}>
+        <div style={{ flex: `1 1 ${leftWidth}`, minWidth: `min(100%, ${minLeft}px)`, minHeight: 0 }}>{left}</div>
+        <div style={{ flex: '1 1 320px', minWidth: `min(100%, ${minRight}px)`, minHeight: 0 }}>{right}</div>
       </div>
     )
   }
@@ -496,7 +508,7 @@ export function SplitPane({
   }
 
   return (
-    <div ref={wrapRef} style={{ display: 'flex', alignItems: 'stretch', minWidth: 0, ...style }}>
+    <div ref={wrapRef} style={{ display: 'flex', alignItems: 'stretch', width: '100%', maxWidth: '100%', minWidth: 0, flexShrink: 0, ...style }}>
       <div style={{ flex: `0 0 ${ratio * 100}%`, minWidth: minLeft, minHeight: 0, paddingRight: Math.max(4, Math.floor(gap / 2)) }}>{left}</div>
       <div
         role="separator"
