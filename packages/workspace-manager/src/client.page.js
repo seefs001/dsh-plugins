@@ -323,7 +323,8 @@ window.__ModuleLoader__.load({
                     onClick: () => void run('cleanup'),
                   }, tf('cleanup', { n: counts.invalid }))
                   : h(Button, {
-                    size: 'sm', variant: 'ghost',
+                    size: 'sm', variant: 'outline',
+                    icon: h(IconTrashOutlineRegular, { size: 14 }),
                     disabled: disabled || list.items.length === 0,
                     onClick: () => void run('cleanup'),
                   }, t('cleanupIdle')))),
@@ -370,24 +371,25 @@ window.__ModuleLoader__.load({
                 'aria-label': t('search'),
                 onChange: event => setQuery(event.target.value),
               }),
-              Menu ? h(Menu, {
-                open: sortOpen,
-                portal: true,
-                minWidthFromAnchor: true,
-                autoFocus: true,
-                align: 'end',
-                selectedId: sortBy,
-                items: sortOptions,
-                onSelect: id => { setSortBy(id); setSortOpen(false) },
-                onClose: () => setSortOpen(false),
-                anchor: sortTrigger,
-              }) : sortTrigger,
-              rows.length > 0
-                ? h(Button, {
-                  size: 'sm', variant: 'ghost', disabled,
-                  onClick: () => setSelected(new Set(rows.map(r => r.workspaceId))),
-                }, t('selectAll'))
-                : null),
+              h('div', { className: 'wm-toolbar-controls' },
+                Menu ? h(Menu, {
+                  open: sortOpen,
+                  portal: true,
+                  minWidthFromAnchor: true,
+                  autoFocus: true,
+                  align: 'end',
+                  selectedId: sortBy,
+                  items: sortOptions,
+                  onSelect: id => { setSortBy(id); setSortOpen(false) },
+                  onClose: () => setSortOpen(false),
+                  anchor: sortTrigger,
+                }) : sortTrigger,
+                rows.length > 0
+                  ? h(Button, {
+                    size: 'sm', variant: 'ghost', disabled,
+                    onClick: () => setSelected(new Set(rows.map(r => r.workspaceId))),
+                  }, t('selectAll'))
+                  : null)),
 
             selectedIds.length > 0
               ? h('div', { className: 'wm-batch', role: 'region', 'aria-live': 'polite' },
@@ -451,11 +453,11 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'wm-details' },
                       h('div', { className: 'wm-row-top' },
                         h('span', { className: 'wm-name' }, row.title),
-                        h(Tag, { tone: STATUS_TAG[status] ?? 'outline' },
+                        status !== 'directory' ? h(Tag, { tone: STATUS_TAG[status] ?? 'outline' },
                           h('span', { className: 'wm-tag-inner' },
                             h(StateDot, { state: view.scanning && status === 'unchecked' ? 'ongoing' : STATUS_DOT[status] ?? 'idle', size: 7 }),
                             t(status),
-                            status === 'unavailable' && check?.code ? ` (${check.code})` : '')),
+                            status === 'unavailable' && check?.code ? ` (${check.code})` : '')) : null,
                         h(Tag, { tone: 'quiet' }, sessionCount === 1 ? t('sessionOne') : tf('sessions', { n: sessionCount }))),
                       h('div', { className: 'wm-path-row' },
                         h(PathLabel, { path: row.path, className: 'wm-path' }))),
@@ -516,19 +518,20 @@ window.__ModuleLoader__.load({
 .wm-page :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .wm-inner{display:flex;flex-direction:column;gap:18px;width:100%;max-width:calc(960px + 2 * clamp(24px,4vw,48px));margin:0 auto;padding:28px clamp(24px,4vw,48px) 48px}
 [data-platform=darwin] .wm-inner{padding-top:calc(28px + var(--dsh-frame-top-clearance,0px))}
-@media (max-width:767px){.wm-inner{padding:20px 20px 48px}[data-platform=darwin] .wm-inner{padding-top:calc(20px + var(--dsh-frame-top-clearance,0px))}}
+@media (max-width:768px){.wm-inner,[data-platform=darwin] .wm-inner{padding:8px 16px calc(36px + env(safe-area-inset-bottom,0px));gap:14px}}
 .wm-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .wm-head-copy{display:flex;flex-direction:column;gap:4px;flex:1 1 280px;min-width:0}
-.wm-title{margin:0;font-size:20px;line-height:28px;font-weight:500}
+.wm-title{margin:0;font-size:20px;line-height:28px;font-weight:600}
 .wm-note{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .wm-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
+.wm-head-actions button{white-space:nowrap;flex-shrink:0}
 .wm-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 @container (max-width:680px){.wm-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.wm-stat{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-card-fill);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color .15s,border-color .15s}
+.wm-stat{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color .15s,border-color .15s}
 @media (hover:hover){.wm-stat:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .wm-stat[aria-pressed=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2))}
 .wm-stat-top{display:flex;align-items:center;gap:6px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.wm-stat-val{font-size:20px;line-height:26px;font-weight:500;font-variant-numeric:tabular-nums}
+.wm-stat-val{font-size:20px;line-height:28px;font-weight:600;font-variant-numeric:tabular-nums}
 .wm-stat[data-tone=danger] .wm-stat-val{color:var(--dsw-alias-state-error-primary)}
 .wm-stat[data-tone=warning] .wm-stat-val{color:var(--dsw-alias-state-warn-primary)}
 .wm-banner{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
@@ -539,6 +542,7 @@ window.__ModuleLoader__.load({
 .wm-banner[data-tone=warn]>svg{color:var(--dsw-alias-state-warn-primary)}
 .wm-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .wm-search{flex:1 1 240px;min-width:0}
+.wm-toolbar-controls{display:flex;align-items:center;gap:8px;flex:none}
 .wm-sort-btn.wm-sort-btn{gap:6px}
 .wm-batch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-state-warn-tertiary);border:.5px solid var(--dsw-alias-state-warn-secondary);font-size:12px}
 .wm-batch-count{flex:1 1 auto;font-weight:500}
@@ -561,10 +565,13 @@ window.__ModuleLoader__.load({
 .wm-empty p{margin:0}
 .wm-confirm{display:flex;flex-direction:column;gap:10px}
 .wm-confirm p{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
-.wm-confirm-paths{margin:0;padding:8px 10px;list-style:none;max-height:36vh;overflow:auto;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.wm-confirm-paths{margin:0;padding:8px 10px;list-style:none;max-height:36vh;overflow:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
 .wm-confirm-paths li+li{margin-top:4px;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .wm-confirm-paths li{overflow-wrap:anywhere}
 .wm-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+@container (max-width:560px){.wm-search{flex:1 1 100%}.wm-toolbar-controls{width:100%;justify-content:space-between}.wm-row{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:4px 10px}.wm-details{min-width:0}.wm-row-actions{grid-column:2;justify-content:flex-end;padding-top:2px}}
+@media (pointer:coarse){.wm-page input,.wm-page textarea,.wm-page select{font-size:16px}.wm-page button{min-height:36px}}
+@media (prefers-reduced-motion:reduce){.wm-stat,.wm-row{transition:none}}
 ` },
     },
   }),

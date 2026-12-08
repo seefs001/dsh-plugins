@@ -28,7 +28,7 @@ window.__ModuleLoader__.load({
         same: '跟随会话', missing: '（不可用）', loading: '加载中…',
         reload: '重新加载', retry: '重试', save: '保存', saving: '保存中…', saved: '已保存。',
         loadFailed: '无法加载标题设置：', saveFailed: '保存失败：',
-        catalogFailed: '无法加载模型：', partial: '部分 provider 的模型加载失败。',
+        catalogFailed: '无法加载模型：', partial: '部分供应商的模型加载失败。',
         empty: '未启用标题生成器。先在 DSH 设置中开启「首条消息标题」或「随对话更新标题」，再点重新加载。',
         note: '直接写入原生标题生成器配置（停用插件不会还原），仅对后续生成的标题生效。',
         tvStopped: '已中止', tvInspect: '查看', tvInput: '输入', tvOutput: '输出', tvCount: '{n} 个生成器',
@@ -135,19 +135,20 @@ window.__ModuleLoader__.load({
           }
 
           return h('section', { className: 'dsh-title-model__form' },
-            h('h4', null, t(generator.strategy === 'first-prompt' ? 'first' : 'all')),
-            h('div', { className: 'dsh-title-model__row' }, h('span', null, t('model')),
-              h(NativeSelect, {
-                value,
-                options,
-                disabled: busy,
-                ariaLabel: t('model'),
-                onChange: next => { setValue(next); setStatus({ kind: 'idle' }) },
-              })),
-            h('div', { className: 'dsh-title-model__actions' },
-              h(Button, { variant: 'primary', size: 'sm', disabled: saving || !dirty || !known(value), onClick: save }, t(busy ? 'saving' : 'save')),
-              h('span', { role: status.kind === 'error' ? 'alert' : 'status', className: status.kind === 'error' ? 'error' : 'success' },
-                status.kind === 'ok' ? t('saved') : status.kind === 'error' ? `${t('saveFailed')}${status.message}` : '')))
+            h('h3', null, t(generator.strategy === 'first-prompt' ? 'first' : 'all')),
+            h('div', { className: 'dsh-title-model__card' },
+              h('div', { className: 'dsh-title-model__row' }, h('span', null, t('model')),
+                h(NativeSelect, {
+                  value,
+                  options,
+                  disabled: busy,
+                  ariaLabel: t('model'),
+                  onChange: next => { setValue(next); setStatus({ kind: 'idle' }) },
+                })),
+              h('div', { className: 'dsh-title-model__actions' },
+                h('span', { role: status.kind === 'error' ? 'alert' : 'status', className: status.kind === 'error' ? 'error' : 'success' },
+                  status.kind === 'ok' ? t('saved') : status.kind === 'error' ? `${t('saveFailed')}${status.message}` : ''),
+                h(Button, { variant: 'primary', size: 'sm', disabled: saving || !dirty || !known(value), onClick: save }, t(busy ? 'saving' : 'save')))))
         }
 
         function Settings() {
@@ -182,8 +183,8 @@ window.__ModuleLoader__.load({
           }, [epoch])
 
           return h('div', { className: 'dsh-title-model' },
-            h('h4', null, t('title')), h('p', null, t('hint')),
-            h('div', { className: 'dsh-title-model__actions' },
+            h('header', { className: 'dsh-title-model__header' },
+              h('div', null, h('h2', null, t('title')), h('p', null, t('hint'))),
               h(Button, {
                 variant: 'outline',
                 size: 'sm',
@@ -270,7 +271,7 @@ window.__ModuleLoader__.load({
         function SettingsIcon({ size = 16 }) {
           return h('svg', {
             width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+            strokeWidth: 1, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
           },
           h('path', { d: 'M2.75 3h10.5v7.75h-6L4 13.25v-2.5H2.75Z' }),
           h('path', { d: 'M5.5 5.75h5M8 5.75v3.25' }))
@@ -294,29 +295,35 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.css': { text: () => `
 .dsh-title-model{display:flex;flex-direction:column;gap:12px;min-width:0;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
-.dsh-title-model h4{margin:0;font-size:14px;line-height:20px;font-weight:500}
-.dsh-title-model p{margin:0;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
-.dsh-title-model__form{display:flex;flex-direction:column;gap:12px;padding-top:14px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
-.dsh-title-model__row{display:grid;grid-template-columns:132px minmax(0,380px);gap:8px;align-items:center}
-.dsh-title-model__row>span{color:var(--dsw-alias-label-secondary)}
+.dsh-title-model__header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.dsh-title-model__header>div{min-width:0}
+.dsh-title-model__header>button{white-space:nowrap;flex-shrink:0}
+.dsh-title-model h2{margin:0;font-size:18px;font-weight:600;line-height:24px}
+.dsh-title-model__header p{margin:4px 0 0}
+.dsh-title-model p{margin:0;font-size:13px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.dsh-title-model__form{min-width:0}
+.dsh-title-model__form h3{margin:4px 0 6px;font-size:13px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.dsh-title-model__card{padding:14px 16px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
+.dsh-title-model__row{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,55%);gap:12px;align-items:center}
 .dtm-select-menu{width:100%;min-width:0}
 .dtm-select-btn.dtm-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
 .dtm-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dtm-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
-.dsh-title-model__actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.dsh-title-model__actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:12px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l2);overflow-wrap:anywhere}
 .dsh-title-model .error{color:var(--dsw-alias-state-error-primary)}
 .dsh-title-model .warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .dsh-title-model .success{color:var(--dsw-alias-state-success-primary)}
-@media(max-width:560px){.dsh-title-model__row{grid-template-columns:1fr}}
+@media(max-width:767px){.dsh-title-model__header{flex-wrap:wrap}.dsh-title-model__row{grid-template-columns:minmax(0,1fr);gap:6px}}
+@media(pointer:coarse){.dsh-title-model button{min-height:44px}.dtm-select-btn.dtm-select-btn{font-size:16px}}
 .dtm-tv{display:flex;flex-direction:column}
 .dtm-tv-row{min-width:0}
-.dtm-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
+.dtm-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-caption)}
 .dtm-tv-summary{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .dtm-tv-summary.is-err{color:var(--dsw-alias-state-error-primary)}
 .dtm-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .dtm-tv-body{display:flex;flex-direction:column;min-width:0}
 .dtm-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
-.dtm-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
+.dtm-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}
 .dtm-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}
 .dtm-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}
 .dtm-tv-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}

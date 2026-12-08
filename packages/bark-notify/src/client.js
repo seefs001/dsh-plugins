@@ -21,18 +21,20 @@ window.__ModuleLoader__.load({
 
     const en = {
       title: 'Bark notifications',
-      hint: 'Sends a Bark push notification when a DSH agent pauses for your answer, plan review, or tool approval. The device key is stored only in Host credentials, never in cordis.patch.yml.',
+      hint: 'Get Bark notifications when an agent needs your attention.',
+      keyPrivacy: 'The device key is encrypted in the local credential store and is never exported with regular settings.',
+      connection: 'Connection',
       importTitle: 'Quick fill from Bark URL',
-      importPlaceholder: 'Paste https://your-bark-host/DEVICE_KEY/{{title}}/{{content}}?sound=alarm&group=...',
+      importPlaceholder: 'https://api.day.app/DEVICE_KEY',
       importApply: 'Fill fields',
       importInvalid: 'Could not find a server URL and device key in that URL.',
-      importFilled: 'Fields filled. Click Save to store the device key in Host credentials.',
+      importFilled: 'Fields filled. Click Save to apply.',
       enabled: 'Enabled',
       serverUrl: 'Server URL',
       deviceKey: 'Device key',
       keyPlaceholderSet: 'Leave blank to keep the saved key',
       keyPlaceholderEmpty: 'Enter your Bark device key',
-      keyStatusCreds: 'Saved in Host credentials ({masked})',
+      keyStatusCreds: 'Saved locally ({masked})',
       keyStatusEnv: 'Using DSH_BARK_KEY ({masked})',
       keyStatusNone: 'No device key configured yet',
       clearKey: 'Clear saved key',
@@ -40,14 +42,14 @@ window.__ModuleLoader__.load({
       cancel: 'Cancel',
       loading: 'Loading settings…',
       method: 'Request mode',
-      methodGet: 'GET path template (/<key>/<title>/<content>)',
-      methodPost: 'POST JSON (/<key>)',
+      methodGet: 'GET (URL path)',
+      methodPost: 'POST (JSON body)',
       triggersTitle: 'Notify on',
       notifyQuestions: 'Questions, plan reviews, and UI approvals',
       notifyApprovals: 'Tool permission approvals',
-      notifyErrors: 'Agent turn errors',
-      notifyFinished: 'Top-level turn completions',
-      notifyAcp: 'External ACP CLI approvals and questions',
+      notifyErrors: 'Agent errors',
+      notifyFinished: 'Conversation completions',
+      notifyAcp: 'External ACP agent approvals and questions',
       delay: 'Delay',
       delayOff: 'Off',
       delaySeconds: 'Delay in seconds',
@@ -74,18 +76,20 @@ window.__ModuleLoader__.load({
 
     const zh = {
       title: 'Bark 通知',
-      hint: '当 DSH 智能体提问、提交计划审阅或请求工具权限审批时，顺便向手机发送 Bark 推送。Device Key 只保存在本机 Host 凭据中，不会写入 cordis.patch.yml。',
+      hint: '当智能体需要你处理时，接收 Bark 推送。',
+      keyPrivacy: 'Device Key 仅加密保存在本机凭据库，不会导出到普通配置。',
+      connection: '连接',
       importTitle: '从 Bark URL 快速填入',
-      importPlaceholder: '粘贴 https://你的域名/DEVICE_KEY/{{title}}/{{content}}?sound=alarm&group=...',
+      importPlaceholder: 'https://api.day.app/DEVICE_KEY',
       importApply: '解析填入',
       importInvalid: '未能从该 URL 解析出服务器地址和 Device Key。',
-      importFilled: '已填入表单，请点击「保存」将 Device Key 写入 Host 凭据。',
+      importFilled: '已填入表单，请点击「保存」使其生效。',
       enabled: '启用通知',
       serverUrl: '服务器地址',
       deviceKey: 'Device Key',
       keyPlaceholderSet: '留空则保留当前已存 Key',
       keyPlaceholderEmpty: '输入 Bark Device Key',
-      keyStatusCreds: '已保存在 Host 凭据中（{masked}）',
+      keyStatusCreds: '已保存在本机凭据库（{masked}）',
       keyStatusEnv: '当前读取环境变量 DSH_BARK_KEY（{masked}）',
       keyStatusNone: '尚未配置 Device Key',
       clearKey: '清除已存 Key',
@@ -93,14 +97,14 @@ window.__ModuleLoader__.load({
       cancel: '取消',
       loading: '正在读取配置…',
       method: '请求方式',
-      methodGet: 'GET 路径模板 (/<key>/<title>/<content>)',
-      methodPost: 'POST JSON (/<key>)',
+      methodGet: 'GET（路径参数）',
+      methodPost: 'POST（JSON 请求体）',
       triggersTitle: '触发场景',
       notifyQuestions: '提问、计划审阅与界面授权',
       notifyApprovals: '工具权限审批',
-      notifyErrors: 'Agent 运行出错',
-      notifyFinished: '主会话轮次完成',
-      notifyAcp: '外部 ACP CLI 审批与提问',
+      notifyErrors: '智能体运行出错',
+      notifyFinished: '主对话回复完成',
+      notifyAcp: '外部 ACP 智能体审批与提问',
       delay: '延迟推送',
       delayOff: '关闭',
       delaySeconds: '延迟秒数',
@@ -109,7 +113,7 @@ window.__ModuleLoader__.load({
       advanced: '高级选项',
       sound: '铃声',
       soundDefault: '默认',
-      group: '分组 (group)',
+      group: '分组',
       includeContent: '正文包含问题或审批摘要',
       openUrl: '点击通知跳转链接（可选）',
       openUrlPlaceholder: '例如 http://127.0.0.1:3080',
@@ -350,11 +354,15 @@ window.__ModuleLoader__.load({
           const canTest = Boolean(saved?.hasKey || deviceKey.trim() !== '')
 
           return h('div', { className: 'bn' },
-            h('h4', { className: 'bn-title' }, t('title')),
-            h('div', { className: 'bn-hint' }, t('hint')),
+            h('div', { className: 'bn-header' },
+              h('div', null,
+                h('h2', { className: 'bn-title' }, t('title')),
+                h('div', { className: 'bn-hint' }, t('hint'))),
+              h(Button, { className: 'bn-save', variant: 'primary', size: 'sm', disabled: busy || !dirty, onClick: save },
+                status.kind === 'saving' ? t('saving') : t('save'))),
 
+            h('div', { className: 'bn-group-label' }, t('importTitle')),
             h('div', { className: 'bn-section' },
-              h('div', { className: 'bn-hint' }, t('importTitle')),
               h('div', { className: 'bn-import' },
                 h(Input, {
                   icon: h(IconLinkOutlineRegular, { size: 14 }),
@@ -374,8 +382,9 @@ window.__ModuleLoader__.load({
                 }),
                 h(Button, { variant: 'outline', size: 'sm', disabled: busy || importText.trim() === '', onClick: applyImport }, t('importApply')))),
 
+            h('div', { className: 'bn-group-label' }, t('connection')),
             h('div', { className: 'bn-section' },
-              h('label', { className: 'bn-row' },
+              h('label', { className: 'bn-switch-row' },
                 h('span', null, t('enabled')),
                 h(Switch, { checked: val.enabled, disabled: busy, label: t('enabled'), onChange: enabled => patch({ enabled }) })),
               h('div', { className: 'bn-fields' },
@@ -396,6 +405,7 @@ window.__ModuleLoader__.load({
                   hint: saved?.hasKey ? t('keyPlaceholderSet') : t('keyPlaceholderEmpty'),
                   onEdit: next => { setDeviceKey(next); setStatus({ kind: 'idle' }) },
                 })),
+              h('div', { className: 'bn-hint' }, t('keyPrivacy')),
               saved?.keySource === 'credentials'
                 ? h('div', { className: 'bn-actions' },
                   confirmingClear
@@ -405,8 +415,8 @@ window.__ModuleLoader__.load({
                     : h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: () => setConfirmingClear(true) }, t('clearKey')))
                 : null),
 
+            h('div', { className: 'bn-group-label' }, t('triggersTitle')),
             h('div', { className: 'bn-section' },
-              h('div', { className: 'bn-hint' }, t('triggersTitle')),
               h('label', { className: 'bn-switch-row' },
                 h('span', null, t('notifyQuestions')),
                 h(Switch, { checked: val.notifyQuestions, disabled: busy, label: t('notifyQuestions'), onChange: notifyQuestions => patch({ notifyQuestions }) })),
@@ -502,8 +512,6 @@ window.__ModuleLoader__.load({
                 : null)),
 
             h('div', { className: 'bn-actions' },
-              h(Button, { variant: 'primary', size: 'sm', disabled: busy || !dirty, onClick: save },
-                status.kind === 'saving' ? t('saving') : t('save')),
               h(Tooltip, { label: keyStatus, side: 'top', portal: true, disabled: canTest },
                 h('span', { className: 'bn-tip-wrap' },
                   h(Button, { variant: 'outline', size: 'sm', disabled: busy || !canTest, onClick: testPush },
@@ -518,7 +526,7 @@ window.__ModuleLoader__.load({
         function SettingsIcon({ size = 16 }) {
           return h('svg', {
             width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+            strokeWidth: 1, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
           },
           h('path', { d: 'M8 2.25a3.75 3.75 0 0 0-3.75 3.75v3l-1.5 1.85v.9h10.5v-.9L11.75 9V6A3.75 3.75 0 0 0 8 2.25Z' }),
           h('path', { d: 'M6.4 13a1.75 1.75 0 0 0 3.2 0' }))
@@ -541,31 +549,38 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.bn{display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
-.bn-title{margin:0;font-size:14px;line-height:20px;font-weight:500}
+.bn{display:flex;flex-direction:column;min-width:0;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.bn-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.bn-header>div{min-width:0}
+.bn-header .bn-hint{margin:4px 0 0;font-size:13px}
+.bn-save{flex-shrink:0;white-space:nowrap}
+.bn-title{margin:0;font-size:18px;line-height:24px;font-weight:600}
+.bn-group-label{font-size:13px;font-weight:500;color:var(--dsw-alias-label-secondary);margin:4px 0 6px}
 .bn-hint,.bn-note{color:var(--dsw-alias-label-secondary);line-height:20px}
 .bn-note.ok{color:var(--dsw-alias-state-success-primary)}
 .bn-note.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .bn-note.err{color:var(--dsw-alias-state-error-primary)}
-.bn-row{display:grid;grid-template-columns:132px minmax(0,380px);gap:8px;align-items:center}
-.bn-row>span{color:var(--dsw-alias-label-secondary)}
-.bn-fields{max-width:520px}
-.bn-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:520px;min-height:28px;cursor:pointer}
-.bn-row:has([role=switch]){cursor:pointer}
-.bn-switch-row:has([role=switch]:disabled),.bn-row:has([role=switch]:disabled){cursor:default}
-.bn-delay{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.bn-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,55%);gap:12px;align-items:center;min-width:0}
+.bn-row>span{color:var(--dsw-alias-label-primary)}
+.bn-fields{min-width:0}
+.bn-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;cursor:pointer}
+.bn-switch-row>[role=switch]{flex-shrink:0}
+.bn-switch-row:has([role=switch]:disabled){cursor:default}
+.bn-switch-row+.bn-switch-row,.bn-switch-row+.bn-fields,.bn-switch-row+.bn-row,.bn-hint+.bn-row,.bn-row+.bn-fields,.bn-row+.bn-row{border-top:.5px solid var(--dsw-alias-border-l2);padding-top:10px}
+.bn-delay{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;min-width:0}
 .bn-delay-input{width:84px}
 .bn-select-menu{width:100%;min-width:0}
 .bn-select-btn.bn-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
 .bn-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bn-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
 .bn-advanced-body{padding-top:10px}
-.bn-import{display:flex;gap:8px;align-items:center;max-width:520px}
+.bn-import{display:flex;gap:8px;align-items:center}
 .bn-import-input{flex:1;min-width:0}
-.bn-section{display:flex;flex-direction:column;gap:10px;padding-top:14px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
+.bn-section{display:flex;flex-direction:column;gap:10px;padding:14px 16px;margin-bottom:12px;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2))}
 .bn-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .bn-tip-wrap{display:inline-flex}
-@media (max-width:580px){.bn-row{grid-template-columns:1fr}.bn-import{flex-direction:column;align-items:stretch}}
+@media (max-width:767px){.bn-header{flex-wrap:wrap}.bn-row{grid-template-columns:minmax(0,1fr);gap:6px}.bn-delay{justify-content:flex-start}.bn-import{flex-direction:column;align-items:stretch}}
+@media (pointer:coarse){.bn button:not([role=switch]),.bn-switch-row{min-height:44px}.bn input,.bn textarea,.bn-select-btn.bn-select-btn{font-size:16px}}
 ` },
     },
   }),

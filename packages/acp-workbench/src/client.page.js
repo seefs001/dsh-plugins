@@ -249,7 +249,7 @@ window.__ModuleLoader__.load({
                 ? h('span', { className: 'aw-pill', 'data-tone': 'error' }, tt('quotaStatusRejected'))
                 : sub?.liveRateLimit?.status === 'allowed_warning'
                   ? h('span', { className: 'aw-pill', 'data-tone': 'fast' }, tt('quotaStatusWarn')) : null),
-            (methods.length > 0 || canLogout) ? h('div', { className: 'aw-row' },
+            (methods.length > 0 || canLogout) ? h('div', { className: 'aw-row aw-auth-bar' },
               methods.length > 0 && onAuthenticate ? h(React.Fragment, null,
                 h(NativeSelect, {
                   ariaLabel: tt('authMethodLabel'),
@@ -260,14 +260,14 @@ window.__ModuleLoader__.load({
                 }),
                 h(Button, {
                   size: 'sm',
-                  variant: 'ghost',
+                  variant: 'outline',
                   disabled: busy || authBusy || !(selectedMethod || methods[0]?.id),
                   onClick: () => onAuthenticate(selectedMethod || methods[0].id),
                 }, authBusy === 'login' ? tt('authSigningIn') : tt('authSignIn'))) : null,
               canLogout && onLogout ? h(Button, {
                 size: 'sm',
                 variant: 'ghost',
-                className: 'aw-danger-text',
+                className: 'aw-logout',
                 disabled: busy || authBusy,
                 onClick: onLogout,
               }, authBusy === 'logout' ? tt('authSigningOut') : tt('authSignOut')) : null) : null,
@@ -380,18 +380,17 @@ window.__ModuleLoader__.load({
         }
         const probeErrorLine = (active, probe) => active?.connected > 0 || probe?.status !== 'error' || typeof probe.error !== 'string' ? ''
           : probe.error.split(/\r?\n/u).find(line => line.trim())?.trim() ?? ''
-        function EngineStatusRow({ provider, active, probe, showId = false }) {
+        function EngineStatusRow({ provider, active, probe, detail = false }) {
           const tt = useT()
           const family = engineFamilyOf(provider)
           const readiness = engineReadiness(provider, active, probe, tt)
           const latencyText = probe?.status === 'ready' && Number.isFinite(probe.latencyMs) ? formatLatencyMs(probe.latencyMs) : ''
-          return h('span', { className: 'aw-engine-row', 'data-engine': family, 'data-engine-status': readiness.tone },
+          return h('span', { className: detail ? 'aw-engine-meta' : 'aw-engine-row', 'data-engine': family, 'data-engine-status': readiness.tone },
             h('span', { className: 'aw-engine-rail' }, h(StateDot, { state: readiness.dotState, size: 7 })),
-            h('span', { className: 'aw-engine-badge', 'data-engine': family, title: provider.id }, h(EngineGlyph, { family, size: 13 })),
+            detail ? null : h('span', { className: 'aw-engine-badge', 'data-engine': family, title: provider.id }, h(EngineGlyph, { family, size: 13 })),
             h('span', { className: 'aw-engine-main' },
-              h('span', { className: 'aw-strong aw-ellipsis' }, provider.label),
-              showId ? h(Tag, { tone: 'quiet' }, provider.id) : null,
-              h('span', { className: 'aw-engine-sep', 'aria-hidden': true }, '·'),
+              detail ? null : h('span', { className: 'aw-strong aw-ellipsis' }, provider.label),
+              detail ? null : h('span', { className: 'aw-engine-sep', 'aria-hidden': true }, '·'),
               h('span', { className: 'aw-engine-state', 'data-tone': readiness.tone, title: probe?.error || undefined }, readiness.label)),
             latencyText ? h('span', { className: 'aw-engine-latency', title: tt('probeLatency') }, latencyText) : null)
         }
@@ -519,7 +518,7 @@ window.__ModuleLoader__.load({
                   h('span', null, tt('ctxPolicySystemPromptAppend')),
                   h(Switch, { checked: policy.systemPromptAppend, disabled: busy, label: tt('ctxPolicySystemPromptAppend'), onChange: checked => onPolicyChange('systemPromptAppend', checked) })))) : null,
             h('div', { className: 'aw-row' },
-              h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy }, tt('save')),
+              h(Button, { type: 'submit', size: 'sm', variant: 'primary', className: 'aw-primary', disabled: busy }, tt('save')),
               saved ? h(Button, { type: 'button', size: 'sm', variant: 'ghost', className: 'aw-danger-text', disabled: busy, onClick: onRemove }, tt('remove')) : null,
               notice ? h('span', { className: notice === tt('saved') ? 'aw-note' : 'aw-error', role: notice === tt('saved') ? 'status' : 'alert' }, notice) : null))
         }
@@ -790,7 +789,7 @@ window.__ModuleLoader__.load({
                   h('span', null, total ? tt('modelsBadgeCount', { shown, total }) : tt('modelsNotFetched')),
                   railPlan ? h('span', null, `· ${railPlan}`) : null,
                   peakPct >= 0 ? h('span', null, `· ${peakPct}%`) : null),
-                h('span', { className: 'aw-prov-sub aw-mono aw-ellipsis' }, [provider.command, ...provider.args].join(' ')))
+                h('span', { className: 'aw-prov-sub aw-mono aw-ellipsis', title: [provider.command, ...provider.args].join(' ') }, [provider.command.split(/[\\/]/u).at(-1), ...provider.args].join(' ')))
               })),
             h('div', { className: 'aw-stack' },
               creating || !saved
@@ -805,13 +804,12 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'aw-hero-top' },
                       h('div', { className: 'aw-hero-title' },
                         h('h2', null, saved.label),
-                        h('span', { className: 'aw-hero-cmd aw-mono aw-ellipsis' }, [saved.command, ...saved.args].join(' '))),
+                        h(EngineStatusRow, { provider: saved, active: activeByProvider?.[saved.id], probe: probeByProvider?.[saved.id], detail: true })),
                       h('div', { className: 'aw-hero-actions' },
                         h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: refreshModels }, tt('refreshModels')),
                         h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: checkCapabilities }, tt('diagnose')),
                         h(Button, { size: 'sm', variant: showConfig ? 'outline' : 'ghost', 'aria-expanded': showConfig, disabled: busy, onClick: () => setShowConfig(v => !v) }, tt(showConfig ? 'hideConfig' : 'providerConfig')))),
-                    h('div', { className: 'aw-hero-status' },
-                      h(EngineStatusRow, { provider: saved, active: activeByProvider?.[saved.id], probe: probeByProvider?.[saved.id], showId: true })),
+                    h('code', { className: 'aw-hero-cmd aw-mono' }, [saved.command, ...saved.args].join(' ')),
                     heroProbeError ? h('div', { className: 'aw-engine-error-row', role: 'status' },
                       h('span', { className: 'aw-engine-error', title: probeByProvider?.[saved.id]?.error }, heroProbeError),
                       h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: retryProbe }, tt('probeRetry'))) : null,
@@ -843,13 +841,14 @@ window.__ModuleLoader__.load({
                     onCancel: () => setShowConfig(false),
                   }) : null,
                   report ? h(CapabilityReport, { info: report, onClose: () => setReport(null) }) : null,
-                  h('section', { className: 'aw-stack', 'aria-label': tt('visibleModels') },
+                  h('section', { className: 'aw-box', 'aria-label': tt('visibleModels') },
                     h('div', { className: 'aw-catalog-head' },
                       h('div', { className: 'aw-row' },
                         h('strong', { className: 'aw-grow' }, tt('visibleModels')),
-                        allModels.length ? h('span', { className: 'aw-note' }, tt('modelCountShown', { shown: visibleCount, total: allModels.length })) : null,
-                        allModels.length ? h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !hiddenCount, onClick: () => setHiddenModels([]) }, tt('showAllModels')) : null,
-                        allModels.length ? h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !visibleCount, onClick: () => setHiddenModels(allModels.map(m => m.id)) }, tt('hideAllModels')) : null),
+                        allModels.length ? h('div', { className: 'aw-row', style: { flexWrap: 'nowrap', gap: 6 } },
+                          h('span', { className: 'aw-note', style: { whiteSpace: 'nowrap' } }, tt('modelCountShown', { shown: visibleCount, total: allModels.length })),
+                          h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !hiddenCount, onClick: () => setHiddenModels([]) }, tt('showAllModels')),
+                          h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !visibleCount, onClick: () => setHiddenModels(allModels.map(m => m.id)) }, tt('hideAllModels'))) : null),
                       allModels.length ? h('div', { className: 'aw-catalog-bar' },
                         h(Input, { type: 'search', className: 'aw-input', value: modelQuery, placeholder: tt('modelSearch'), 'aria-label': tt('modelSearch'), onChange: event => setModelQuery(event.target.value) }),
                         h('div', { className: 'aw-chips', role: 'group', 'aria-label': tt('visibleModels') },
@@ -860,12 +859,12 @@ window.__ModuleLoader__.load({
                       isDirty ? h('div', { className: 'aw-dirty', role: 'status' },
                         h('span', { className: 'aw-grow' }, tt('unsavedChanges', { n: changedCount })),
                         h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy, onClick: () => setHiddenModels(savedHidden) }, tt('revertChanges')),
-                        h(Button, { type: 'button', size: 'sm', variant: 'primary', disabled: busy, onClick: saveVisibility }, tt('saveChanges'))) : null),
+                        h(Button, { type: 'button', size: 'sm', variant: 'primary', className: 'aw-primary', disabled: busy, onClick: saveVisibility }, tt('saveChanges'))) : null),
                     !allModels.length
                       ? h('div', { className: 'aw-empty-card' },
                         h('p', null, tt('noModelsYet')),
                         h('p', { className: 'aw-note' }, tt('modelsHint')),
-                        h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: refreshModels }, tt('fetchModelsNow')))
+                        h(Button, { size: 'sm', variant: 'primary', className: 'aw-primary', disabled: busy, onClick: refreshModels }, tt('fetchModelsNow')))
                       : !filteredModels.length
                         ? h('div', { className: 'aw-empty-card' },
                           h('p', null, tt('noMatchingModels')),
@@ -899,7 +898,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'aw-grow' }, h('h1', null, tt('panel')), h('p', { className: 'aw-note' }, tt('panelHint'))),
               h('div', { className: 'aw-head-actions' },
                 h('span', { className: 'aw-live', role: 'status' }, h(StateDot, { state: online === 'live' ? 'done' : 'warning', size: 8 }), tt(online)),
-                h(Button, { size: 'sm', variant: 'outline', icon: h(IconPlusOutlineRegular, { size: 14 }), disabled: busy, onClick: () => setCreating(true) }, tt('addProvider')))),
+                h(Button, { size: 'sm', variant: 'primary', className: 'aw-primary', icon: h(IconPlusOutlineRegular, { size: 14 }), disabled: busy, onClick: () => setCreating(true) }, tt('addProvider')))),
             view.data.storageError ? h('div', { className: 'aw-banner', 'data-tone': 'error', role: 'alert' }, h(IconWarningTriangleOutlineRegular, { size: 14 }), tt('storageError', { message: view.data.storageError })) : null,
             problem ? h('div', { className: 'aw-banner', 'data-tone': 'error', role: 'alert' }, h(IconWarningTriangleOutlineRegular, { size: 14 }), problem, view.error ? h(Button, { size: 'sm', variant: 'ghost', onClick: view.refresh }, tt('retry')) : null) : null,
             !view.ready

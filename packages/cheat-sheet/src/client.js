@@ -329,7 +329,7 @@ window.__ModuleLoader__.load({
 .dcs-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .dcs-tv-body{display:flex;flex-direction:column;min-width:0}
 .dcs-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
-.dcs-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
+.dcs-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}
 .dcs-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}
 .dcs-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}
 .dcs-tv-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}
@@ -337,9 +337,10 @@ window.__ModuleLoader__.load({
 .dcs-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .dcs-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
 .dcs-tv-inspect{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;margin:2px 0 0 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.dcs-tv:hover .dcs-tv-inspect,.dcs-tv:focus-within .dcs-tv-inspect{opacity:1}
+.dcs-tv:focus-within .dcs-tv-inspect{opacity:1}
 @media (hover:none){.dcs-tv-inspect{opacity:1}}
-@media (hover:hover){.dcs-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media (hover:hover){.dcs-tv:hover .dcs-tv-inspect{opacity:1}.dcs-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media (prefers-reduced-motion:reduce){.dcs-trigger,.dcs-tv-inspect{transition:none}}
 ` },
     },
   }),

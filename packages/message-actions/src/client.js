@@ -27,7 +27,7 @@ const EN = {
   generate: 'Explain', regenerate: 'Regenerate', stop: 'Stop', generating: 'Generating…', loading: 'Loading…', retry: 'Retry',
   result: 'Explanation',
   stopped: 'Stopped', copy: 'Copy', copied: 'Copied', copyFailed: 'Copy failed. Select the text and copy it manually.',
-  settingsTitle: 'Explanation model',
+  settingsTitle: 'Explanation model', settingsHint: 'Choose a separate model for “Wait, what?” and other message actions.', modelGroup: 'Model selection',
   followOriginal: 'Use each original reply’s model', selectModel: 'Model', effort: 'Reasoning effort', modelDefault: 'Model default',
   unavailable: '(unavailable)', save: 'Save model', saveAndExplain: 'Save and explain', saving: 'Saving…', saved: 'Model saved',
   refresh: 'Refresh models', unsaved: 'Unsaved changes',
@@ -40,7 +40,7 @@ const ZH = {
   generate: '解释', regenerate: '重新生成', stop: '停止', generating: '正在生成…', loading: '正在加载…', retry: '重试',
   result: '解释',
   stopped: '已停止', copy: '复制', copied: '已复制', copyFailed: '复制失败，请选中文字手动复制。',
-  settingsTitle: '解释模型',
+  settingsTitle: '解释模型', settingsHint: '为「没看懂？」等消息操作指定独立模型。', modelGroup: '模型选择',
   followOriginal: '沿用每条原回复的模型', selectModel: '模型', effort: '推理强度', modelDefault: '模型默认',
   unavailable: '（不可用）', save: '保存模型', saveAndExplain: '保存并解释', saving: '正在保存…', saved: '模型已保存',
   refresh: '刷新模型列表', unsaved: '未保存',
@@ -214,10 +214,17 @@ export default {
         return () => { alive.current = false; active.current?.abort() }
       }, [])
       const busy = phase !== 'idle'
-      if (!draft) return h('section', { className: 'dma-settings' },
-        h('h4', null, t('settingsTitle')),
-        error ? h('p', { className: 'dma-error', role: 'alert' }, error) : h('p', { className: 'dma-note', role: 'status' }, t('loading')),
-        error ? h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), disabled: busy, onClick: load }, t('retry')) : null)
+      const header = h('header', { className: 'dma-settings-header' },
+        h('div', null, h('h2', null, t('settingsTitle')), h('p', null, t('settingsHint'))),
+        h(Button, {
+          variant: 'outline',
+          size: 'sm',
+          icon: h(IconRefreshOutlineRegular, { size: 14 }),
+          disabled: busy,
+          onClick: load,
+        }, t(!draft && error ? 'retry' : 'refresh')))
+      if (!draft) return h('section', { className: 'dma-settings', 'aria-busy': busy },
+        header, error ? h('p', { className: 'dma-error', role: 'alert' }, error) : h('p', { className: 'dma-note', role: 'status' }, t('loading')))
 
       const groups = data.groups
       const key = draft.provider ? JSON.stringify([draft.provider, draft.model]) : ''
@@ -254,39 +261,34 @@ export default {
         effortOptions.push({ value: draft.reasoningEffort, label: `${draft.reasoningEffort} ${t('unavailable')}` })
       }
       return h('section', { className: 'dma-settings', 'aria-busy': busy },
-        h('h4', null, t('settingsTitle')),
-        h('div', { className: `dma-fields${hasEffort ? ' has-effort' : ''}` },
-          h('div', { className: 'dma-field' }, h('span', null, t('selectModel')), h(NativeSelect, {
-            value: key,
-            options: modelOptions,
-            disabled: busy,
-            ariaLabel: t('selectModel'),
-            onChange: next => { const [provider = '', model = ''] = next ? JSON.parse(next) : []; edit({ provider, model, reasoningEffort: '' }) },
-          })),
-          hasEffort ? h('div', { className: 'dma-field' }, h('span', null, t('effort')), h(NativeSelect, {
-            value: draft.reasoningEffort,
-            options: effortOptions,
-            disabled: busy,
-            ariaLabel: t('effort'),
-            onChange: reasoningEffort => edit({ reasoningEffort }),
-          })) : null),
+        header,
+        h('section', { className: 'dma-settings-group' },
+          h('h3', null, t('modelGroup')),
+          h('div', { className: 'dma-fields' },
+            h('div', { className: 'dma-field' }, h('span', null, t('selectModel')), h(NativeSelect, {
+              value: key,
+              options: modelOptions,
+              disabled: busy,
+              ariaLabel: t('selectModel'),
+              onChange: next => { const [provider = '', model = ''] = next ? JSON.parse(next) : []; edit({ provider, model, reasoningEffort: '' }) },
+            })),
+            hasEffort ? h('div', { className: 'dma-field' }, h('span', null, t('effort')), h(NativeSelect, {
+              value: draft.reasoningEffort,
+              options: effortOptions,
+              disabled: busy,
+              ariaLabel: t('effort'),
+              onChange: reasoningEffort => edit({ reasoningEffort }),
+            })) : null)),
         data.failures.map(f => h('p', { key: f.id, className: 'dma-error', role: 'alert' }, `${f.name}: ${f.message}`)),
         error ? h('p', { className: 'dma-error', role: 'alert' }, error) : null,
         h('div', { className: 'dma-buttons' },
+          dirty || notice ? h('p', { className: 'dma-status', role: 'status' }, dirty ? t('unsaved') : notice) : null,
           h(Button, {
             variant: 'primary',
             size: 'sm',
             disabled: busy || !dirty || Boolean(key && !selected),
             onClick: save,
-          }, t(phase === 'saving' ? 'saving' : onSaved ? 'saveAndExplain' : 'save')),
-          h(Button, {
-            variant: 'ghost',
-            size: 'sm',
-            icon: h(IconRefreshOutlineRegular, { size: 14 }),
-            disabled: busy,
-            onClick: load,
-          }, t('refresh'))),
-        dirty || notice ? h('p', { className: 'dma-status', role: 'status' }, dirty ? t('unsaved') : notice) : null)
+          }, t(phase === 'saving' ? 'saving' : onSaved ? 'saveAndExplain' : 'save'))))
     }
 
     function Dialog({ sessionId, messageId, onClose }) {

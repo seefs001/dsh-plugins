@@ -67,10 +67,10 @@ window.__ModuleLoader__.load({
       copiedPath: 'Copied',
       generatedHeading: 'Generated images',
       title: 'Image generation',
-      hint: 'Each image tool calls the hosted image_generation tool through one of your local Responses models. The endpoint and key come from that model\'s provider.',
-      onlyResponses: 'Only models on openai-responses providers are listed.',
-      openaiTitle: 'OpenAI image (openai_image)',
-      grokTitle: 'Grok image (grok_image)',
+      hint: 'Choose a Responses model for each image tool and where to save the images.',
+      storage: 'Image files',
+      openaiTitle: 'OpenAI image',
+      grokTitle: 'Grok image',
       enabled: 'Enabled',
       model: 'Model',
       loading: 'Loading models…',
@@ -104,10 +104,10 @@ window.__ModuleLoader__.load({
       copiedPath: '已复制',
       generatedHeading: '生成的图片',
       title: '画图',
-      hint: '每个画图工具都通过一个本地 Responses 模型调用托管的 image_generation 工具。地址和 key 取自该模型所在的 provider。',
-      onlyResponses: '只列出 openai-responses 类型 provider 下的模型。',
-      openaiTitle: 'OpenAI 画图（openai_image）',
-      grokTitle: 'Grok 画图（grok_image）',
+      hint: '为每个画图工具选择 Responses 模型，并设置图片保存位置。',
+      storage: '图片文件',
+      openaiTitle: 'OpenAI 画图',
+      grokTitle: 'Grok 画图',
       enabled: '启用',
       model: '模型',
       loading: '正在加载模型…',
@@ -552,50 +552,54 @@ window.__ModuleLoader__.load({
             }
             const st = saved?.status?.[kind]
             const unchanged = saved !== null && same(saved[kind], value)
-            return h('div', { className: 'ig-section', key: kind },
-              h('h4', { className: 'ig-title' }, t(kind === 'grok' ? 'grokTitle' : 'openaiTitle')),
-              h('label', { className: 'ig-row' },
-                h('span', null, t('enabled')),
-                h(Switch, { checked: value.enabled, disabled: busy, label: t('enabled'), onChange: enabled => patchKind(kind, { enabled }) })),
-              h('div', { className: 'ig-row' },
-                h('span', null, t('model')),
-                h(NativeSelect, { value: key, options, disabled: busy || !value.enabled, ariaLabel: t('model'), onChange: onModel })),
-              unchanged && st && st !== 'disabled'
-                ? h('div', { className: `ig-note ${st === 'ready' ? 'ok' : 'warn'}` }, st === 'ready' ? t('ready') : t(notReadyKey(st)))
-                : null)
+            return h('section', { className: 'ig-group', key: kind },
+              h('h3', { className: 'ig-group-title' }, t(kind === 'grok' ? 'grokTitle' : 'openaiTitle')),
+              h('div', { className: 'ig-settings-card' },
+                h('label', { className: 'ig-row' },
+                  h('span', null, t('enabled')),
+                  h(Switch, { checked: value.enabled, disabled: busy, label: t('enabled'), onChange: enabled => patchKind(kind, { enabled }) })),
+                h('div', { className: 'ig-row' },
+                  h('span', null, t('model')),
+                  h(NativeSelect, { value: key, options, disabled: busy || !value.enabled, ariaLabel: t('model'), onChange: onModel })),
+                unchanged && st && st !== 'disabled'
+                  ? h('div', { className: `ig-note ${st === 'ready' ? 'ok' : 'warn'}` }, st === 'ready' ? t('ready') : t(notReadyKey(st)))
+                  : null))
           }
 
           return h('div', { className: 'ig' },
-            h('h4', { className: 'ig-title' }, t('title')),
-            h('div', { className: 'ig-hint' }, t('hint'), ' ', t('onlyResponses')),
+            h('header', { className: 'ig-header' },
+              h('div', null,
+                h('h2', { className: 'ig-title' }, t('title')),
+                h('p', { className: 'ig-hint' }, t('hint'))),
+              h(Button, { variant: dirty ? 'primary' : 'outline', size: 'sm', disabled: busy || !dirty, onClick: save },
+                status.kind === 'saving' ? t('saving') : t('save'))),
             catalog.status === 'loading' ? h('div', { className: 'ig-note' }, t('loading')) : null,
             catalog.status === 'error' ? h('div', { className: 'ig-note err', role: 'alert' }, t('loadFailed'), ' ',
               h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadCatalog }, t('retry'))) : null,
             catalog.status === 'ready' && saved !== null && groups.length === 0 ? h('div', { className: 'ig-note warn', role: 'status' }, t('noResponses')) : null,
-            h('div', { className: 'ig-fields' },
-              h(SettingsValueField, {
-                id: 'ig-output-dir',
-                label: t('outputDir'),
-                hint: t('outputDirHint'),
-                text: draft?.outputDir ?? '',
-                disabled: busy,
-                onEdit: outputDir => patch({ outputDir }),
-              })),
+            h('section', { className: 'ig-group' },
+              h('h3', { className: 'ig-group-title' }, t('storage')),
+              h('div', { className: 'ig-settings-card' },
+                h(SettingsValueField, {
+                  id: 'ig-output-dir',
+                  label: t('outputDir'),
+                  hint: t('outputDirHint'),
+                  text: draft?.outputDir ?? '',
+                  disabled: busy,
+                  onEdit: outputDir => patch({ outputDir }),
+                }))),
             section('openai'),
             section('grok'),
-            h('div', { className: 'ig-actions' },
-              h(Button, { variant: 'primary', size: 'sm', disabled: busy || !dirty, onClick: save },
-                status.kind === 'saving' ? t('saving') : t('save')),
-              status.kind === 'ok' ? h('span', { className: 'ig-note ok', role: 'status' }, t('saved')) : null,
-              status.kind === 'loadError' ? h('span', { className: 'ig-note err', role: 'alert' }, t('loadFailed'), ' ', status.message, ' ',
-                h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadState }, t('retry'))) : null,
-              status.kind === 'err' ? h('span', { className: 'ig-note err', role: 'alert' }, t('saveFailed') + status.message) : null))
+            status.kind === 'ok' ? h('span', { className: 'ig-note ok', role: 'status' }, t('saved')) : null,
+            status.kind === 'loadError' ? h('span', { className: 'ig-note err', role: 'alert' }, t('loadFailed'), ' ', status.message, ' ',
+              h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadState }, t('retry'))) : null,
+            status.kind === 'err' ? h('span', { className: 'ig-note err', role: 'alert' }, t('saveFailed') + status.message) : null)
         }
 
         function SettingsIcon({ size = 16 }) {
           return h('svg', {
             width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-            strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+            strokeWidth: 1, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
           },
           h('rect', { x: 2.25, y: 3, width: 11.5, height: 10, rx: 2 }),
           h('path', { d: 'm3.5 11.5 3-3.2 2.2 2.2 1.6-1.6 2.2 2.6' }),
@@ -620,27 +624,32 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.ig{display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
-.ig-title{margin:0;font-size:14px;line-height:20px;font-weight:500}
-.ig-hint,.ig-note{color:var(--dsw-alias-label-secondary);line-height:20px}
+.ig{display:flex;flex-direction:column;gap:16px;min-width:0;padding:8px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.ig-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ig-header>div{min-width:0}
+.ig-header>button{flex-shrink:0;white-space:nowrap}
+.ig-title{margin:0;font-size:18px;font-weight:600;line-height:24px}
+.ig-hint{margin:4px 0 0;font-size:13px;color:var(--dsw-alias-label-secondary)}
+.ig-note{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.ig-group{min-width:0}
+.ig-group-title{margin:4px 0 6px;font-size:13px;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.ig-settings-card{min-width:0;padding:14px 16px;background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl,16px)}
+.ig-settings-card>*+*{margin-top:10px;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l2)}
+.ig-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,min(65%,380px));align-items:center;gap:12px;min-width:0}
+label.ig-row{display:flex;justify-content:space-between;cursor:pointer}
+label.ig-row:has(:disabled){cursor:default}
 .ig-note.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .ig-note.err{color:var(--dsw-alias-state-error-primary)}
 .ig-note.ok{color:var(--dsw-alias-state-success-primary)}
-.ig-row{display:grid;grid-template-columns:132px minmax(0,380px);gap:8px;align-items:center}
-.ig-row:has([role=switch]){cursor:pointer}
-.ig-row:has([role=switch]:disabled){cursor:default}
-.ig-row>span{color:var(--dsw-alias-label-secondary)}
-.ig-fields{max-width:520px}
 .ig-select-menu{width:100%;min-width:0}
 .ig-select-btn.ig-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
 .ig-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ig-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
-.ig-section{display:flex;flex-direction:column;gap:12px;padding-top:14px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
-.ig-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-@media (max-width:560px){.ig-row{grid-template-columns:1fr}}
+@media (max-width:767px){.ig-header{flex-wrap:wrap}.ig-row{grid-template-columns:minmax(0,1fr);gap:6px}}
+@media (pointer:coarse){.ig button:not([role=switch]),label.ig-row{min-height:44px}.ig-settings-card input,.ig-select-btn.ig-select-btn{font-size:16px}.ig-settings-card input{min-height:44px}}
 .ig-card{display:flex;flex-direction:column}
 .ig-tool-row{min-width:0}
-.ig-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
+.ig-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-caption)}
 .ig-summary{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .ig-summary.ig-err{color:var(--dsw-alias-state-error-primary)}
 .ig-summary.ig-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
@@ -652,7 +661,7 @@ window.__ModuleLoader__.load({
 .ig-meta-line{display:flex;align-items:center;gap:8px;min-width:0}
 .ig-meta-line .ig-file-link{min-width:0}
 .ig-copy.ig-copy{flex:none;height:22px;padding:0 8px;font-size:11px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
-.ig-file-link{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:0;border:0;border-radius:4px;background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}
+.ig-file-link{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:none;color:inherit;font:inherit;cursor:pointer;text-align:left}
 .ig-file-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .ig-file-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ig-file-size{flex:none;color:var(--dsw-alias-label-caption)}
@@ -660,14 +669,14 @@ window.__ModuleLoader__.load({
 .ig-revised{margin-top:2px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xs-13);overflow-wrap:anywhere}
 .ig-revised-label{color:var(--dsw-alias-label-caption);margin-right:6px}
 .ig-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
-.ig-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
+.ig-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}
 .ig-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}
 .ig-io-sec::-webkit-scrollbar-track{margin:6px 0}
 .ig-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .ig-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-state-error-primary)}
 .ig-tail{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .ig-tail-files{display:flex;flex-wrap:wrap;gap:6px}
-.ig-tail-chip{display:inline-flex;align-items:center;gap:5px;max-width:300px;height:22px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer}
+.ig-tail-chip{display:inline-flex;align-items:center;gap:5px;max-width:300px;height:22px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-xl);corner-shape:round;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;cursor:pointer}
 .ig-tail-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .ig-tail-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (hover:hover){.ig-tail-chip:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--dsw-alias-label-primary)}}

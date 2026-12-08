@@ -15,6 +15,9 @@ window.__ModuleLoader__.load({
 [data-chat-flow][data-chat-motion]>*{transition:none!important}
 [data-composer-card],[data-composer-input],[data-sidebar-list-area] [data-row-key]{touch-action:manipulation}
 [data-composer-card]{box-shadow:0 0 0 .5px var(--dsw-alias-border-l2)}
+}
+@media (prefers-reduced-motion:reduce){
+[data-sidebar-drawer],[data-sidebar-drawer] *,[data-chat-flow]>*{transition:none!important;animation:none!important}
 }`
 
     function mountStyles(doc = typeof document !== 'undefined' ? document : null) {

@@ -875,8 +875,17 @@ window.__ModuleLoader__.load({
               || Date.now() < composingUntil
               || card.querySelector('[data-composer-input]')?.hasAttribute('data-composer-composing'),
             )
+            const getTriggers = () => {
+              const actx = ctx.sessions.scope(sessionId)
+              return actx && ctx.get('inputTriggers')?.sessionOf(actx)
+            }
+            const hasBlockingOverlay = (rootCard, triggers) => Boolean(
+              triggers?.menu?.getSnapshot?.()?.open
+              || document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')
+              || rootCard?.querySelector('[data-composer-input][aria-expanded="true"], [aria-haspopup][aria-expanded="true"]'),
+            )
             const onKeyDown = e => {
-              if (isIme(e)) return
+              if (e.defaultPrevented || isIme(e)) return
               const target = e.target
               const inInput = target instanceof Element && Boolean(target.closest('[data-composer-input]'))
               if (e.key === 'Enter' && inInput) {
@@ -884,17 +893,21 @@ window.__ModuleLoader__.load({
                 if (e.shiftKey && !e.ctrlKey && !e.metaKey) return
                 if (e.shiftKey && (e.ctrlKey || e.metaKey)) return
                 if (e.ctrlKey && e.metaKey) return
+                if (document.querySelector('[role="dialog"], [role="menu"]')) return
+                const triggers = getTriggers()
+                const menuOpen = Boolean(triggers?.menu?.getSnapshot?.()?.open)
                 e.preventDefault()
                 e.stopPropagation()
                 e.stopImmediatePropagation()
-                const actx = ctx.sessions.scope(sessionId)
-                const triggers = actx && ctx.get('inputTriggers')?.sessionOf(actx)
                 if (triggers && triggers.arbitrate('enter', false) !== 'pass') return
+                if (menuOpen
+                  || document.querySelector('[role="listbox"]')
+                  || card.querySelector('[data-composer-input][aria-expanded="true"], [aria-haspopup][aria-expanded="true"]')) return
                 if (!e.repeat) void submitRef.current()
                 return
               }
               if (e.key === 'Escape') {
-                if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return
+                if (hasBlockingOverlay(card, getTriggers())) return
                 e.preventDefault()
                 e.stopPropagation()
                 e.stopImmediatePropagation()
@@ -952,8 +965,14 @@ window.__ModuleLoader__.load({
               : t(editState.mode === 'clear' ? 'submitClear' : editState.clearLater ? 'submitTrim' : 'submitKeep')
 
             const onDockKeyDown = e => {
-              if (e.nativeEvent?.isComposing || e.keyCode === 229) return
+              if (e.defaultPrevented || e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229) return
               if (e.key === 'Escape') {
+                const actx = ctx.sessions.scope(sessionId)
+                const triggers = actx && ctx.get('inputTriggers')?.sessionOf(actx)
+                const seatCard = dockRef.current?.closest('[data-composer-seat]')?.querySelector('[data-composer-card]')
+                if (triggers?.menu?.getSnapshot?.()?.open
+                  || document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')
+                  || seatCard?.querySelector('[data-composer-input][aria-expanded="true"], [aria-haspopup][aria-expanded="true"]')) return
                 e.preventDefault()
                 e.stopPropagation()
                 cancelEdit(sessionId)
@@ -1340,7 +1359,7 @@ window.__ModuleLoader__.load({
 @keyframes dme-flash{0%{background:var(--dsw-alias-interactive-bg-active)}100%{background:transparent}}
 .dme-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;min-height:calc(28px + var(--dsh-content-font-delta,0px));color:var(--dsw-alias-label-tertiary)}
 .dme-time,.dme-badge{font-size:var(--dsh-content-font-size-secondary,13px);line-height:24px;white-space:nowrap}
-.dme-badge-editing{padding:0 7px;border-radius:var(--dsw-radius-pill,999px);background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary);font-size:12px;font-weight:500;line-height:20px}
+.dme-badge-editing{padding:0 7px;border-radius:999px;background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary);font-size:12px;font-weight:500;line-height:20px}
 .dme-time{padding-right:8px}
 .dme-action.dme-action{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));padding:6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:inherit;cursor:pointer}
 .dme-action.is-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary)}
@@ -1353,7 +1372,7 @@ window.__ModuleLoader__.load({
 [data-composer-card][data-dme-editing]{--dsw-elevation-stroke-color:var(--dsw-alias-state-business-primary)}
 .dme-dock{box-sizing:border-box;flex:none;width:calc(100% - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-dock-inset,12px) - var(--dsh-composer-dock-inset,12px));max-width:calc(var(--dsh-composer-card-max-width,820px) - var(--dsh-composer-dock-inset,12px) - var(--dsh-composer-dock-inset,12px));margin:0 auto calc(0px - var(--dsh-composer-stack-gap,8px) - 3px);padding:0 var(--dsh-composer-dock-inset,12px)}
 .dme-panel{position:relative;isolation:isolate;overflow:hidden;box-sizing:border-box;width:100%;padding:8px 10px 9px;border-radius:var(--dsw-radius-lg,14px) var(--dsw-radius-lg,14px) 0 0;display:flex;flex-direction:column;gap:7px;color:var(--dsw-alias-label-primary)}
-.dme-panel::before{position:absolute;z-index:-1;inset:0;border-radius:inherit;background:var(--dsw-specific-menu,var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base)));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);content:'';pointer-events:none}
+.dme-panel::before{position:absolute;z-index:-1;inset:0;border-radius:inherit;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2,var(--dsw-alias-card-fill)));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);content:'';pointer-events:none}
 .dme-panel::after{position:absolute;inset:0;border:.5px solid var(--dsw-alias-border-l2);border-bottom:none;border-radius:inherit;content:'';pointer-events:none}
 .dme-panel-edit::after{border-color:var(--dsw-alias-state-business-primary);opacity:.55}
 .dme-panel-failure::after{border-color:var(--dsw-alias-state-error-primary);opacity:.4}
@@ -1379,7 +1398,7 @@ window.__ModuleLoader__.load({
 .dme-failure-code{flex:none;padding:0 5px;border-radius:4px;background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:18px}
 .dme-error{margin:0;padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
 .dme-dock-error{margin-top:0}
-.dme-retry-confirm{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;padding:2px 6px 2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base))}
+.dme-retry-confirm{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;padding:2px 6px 2px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-card-fill))}
 .dme-retry-confirm-text{font-size:12px;line-height:20px;color:var(--dsw-alias-label-primary)}
 .dme-retry-confirm-btn.dme-retry-confirm-btn,.dme-retry-cancel-btn.dme-retry-cancel-btn{height:22px;padding:0 8px;font-size:12px}
 .dme-danger.dme-danger{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color,#fff)}
@@ -1389,7 +1408,9 @@ window.__ModuleLoader__.load({
 .dme-seg-btn:hover:not(:disabled):not(.is-active){color:var(--dsw-alias-label-primary)}
 .dme-danger.dme-danger:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}
 @media(hover:none){.dme-kbd{display:none}}
-@media(max-width:768px),(pointer:coarse){.dme-panel::before{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--dsw-alias-bg-elevated,var(--dsw-alias-bg-base))}}
+@media(max-width:768px),(pointer:coarse){.dme-panel::before{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-card-fill))}}
+@media(prefers-reduced-motion:reduce){.dme-row,.dme-actions,.dme-seg-btn{transition:none}.dme-row[data-dme-flash]{animation:none}}
+@media(pointer:coarse){.dme-action.dme-action{min-width:36px;min-height:36px}.dme-seg-btn{min-height:36px}}
 @media(max-width:600px){.dme-dock{width:calc(100% - var(--dsh-composer-side-clearance,12px) - var(--dsh-composer-side-clearance,12px));padding:0}
 .dme-bar-head{flex-wrap:wrap;gap:6px}
 .dme-bar-actions{margin-left:auto}

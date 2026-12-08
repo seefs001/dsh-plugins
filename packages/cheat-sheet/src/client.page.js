@@ -455,7 +455,7 @@ window.__ModuleLoader__.load({
             },
             h('span', { className: 'dcs-line' },
               h('span', { className: 'dcs-row-name' }, `/${skill.name}`),
-              skill.modelInvocable === false ? h('span', { className: 'dcs-badge', title: t('userOnlyHint') }, t('userOnly')) : null,
+              showAutomatic && skill.modelInvocable === false ? h('span', { className: 'dcs-badge', title: t('userOnlyHint') }, t('userOnly')) : null,
               usageReady
                 ? h('span', { className: 'dcs-count', 'data-active': count > 0 || undefined, title: t('loadsHint') }, loadsText(count))
                 : h('span', { className: 'dcs-count', title: t('countUnknown') }, h('span', { 'aria-hidden': true }, '—'), h('span', { className: 'dcs-sr' }, t('countUnknown')))),
@@ -628,12 +628,16 @@ window.__ModuleLoader__.load({
           : null,
         h('div', { style: { display: 'contents' }, 'aria-busy': waiting }, body),
         h('div', { className: 'dcs-foot' },
-          h('p', { role: 'status', 'aria-live': 'polite' }, statusText),
-          h('p', null, t('usage')),
-          usageReady ? h('p', null, t('countsNote')) : null,
-          h('p', { className: 'dcs-hint' }, t('keyHint')),
-          h('p', { className: 'dcs-feedback', role: 'status' }, feedback && !feedback.error ? t(feedback.key, feedback.params) : null),
-          h('p', { className: 'dcs-feedback', role: 'alert', 'data-error': true }, feedback?.error ? t(feedback.key, feedback.params) : null)))
+          h('div', { className: 'dcs-foot-main' },
+            h('span', { className: 'dcs-foot-status', role: 'status', 'aria-live': 'polite', title: usageReady ? t('countsNote') : undefined }, statusText),
+            feedback
+              ? h('span', {
+                className: 'dcs-feedback',
+                role: feedback.error ? 'alert' : 'status',
+                'data-error': feedback.error || undefined,
+              }, t(feedback.key, feedback.params))
+              : h('span', { className: 'dcs-foot-usage' }, t('usage'))),
+          h('span', { className: 'dcs-hint' }, t('keyHint'))))
         return Portal ? h(Portal, null, dialogEl) : dialogEl
       }
       return {
@@ -654,12 +658,15 @@ window.__ModuleLoader__.load({
 .dcs-dialog [aria-disabled=true]{opacity:.5;cursor:default}
 .dcs-dialog [data-busy]{cursor:progress}
 .dcs-dialog :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.dcs-dialog{box-sizing:border-box;width:min(1080px,calc(100vw - 32px));max-width:none;height:min(680px,calc(100dvh - 48px));max-height:none;margin:auto;padding:0;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);font:inherit;font-size:14px;line-height:1.5;overflow:hidden}
+.dcs-search-input input:focus,.dcs-search-input input:focus-visible{outline:none;border:0;box-shadow:none}
+.dcs-search-input:has(input):focus-within{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
+.dcs-dialog{box-sizing:border-box;width:min(1080px,calc(100vw - 32px));max-width:none;height:min(680px,calc(100dvh - 48px));max-height:none;margin:auto;padding:0;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);font:inherit;font-size:14px;line-height:1.5;overflow:hidden}
+[data-platform=darwin] .dcs-dialog{inset-block-start:var(--dsh-frame-top-clearance,0px);height:min(680px,calc(100dvh - 48px - var(--dsh-frame-top-clearance,0px)))}
 .dcs-dialog[open]{display:flex;flex-direction:column}
 .dcs-dialog::backdrop{background:var(--dsw-alias-bg-mask-1)}
 .dcs-head{display:flex;align-items:flex-start;gap:16px;padding:18px 20px 12px}
 .dcs-heading{flex:1;min-width:0}
-.dcs-title{margin:0;font-size:16px;line-height:24px;font-weight:500}
+.dcs-title{margin:0;font-size:20px;line-height:28px;font-weight:600}
 .dcs-intro{margin:4px 0 0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
 .dcs-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:0 20px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .dcs-search-input{flex:1 1 260px;min-width:0}
@@ -699,16 +706,20 @@ window.__ModuleLoader__.load({
 .dcs-empty{margin:0;padding:28px 10px;color:var(--dsw-alias-label-secondary);font-size:13px;text-align:center}
 .dcs-empty p{margin:0}
 .dcs-empty-btn{margin-top:12px}
-.dcs-foot{flex:none;display:flex;flex-direction:column;gap:2px;padding:10px 20px 12px;border-top:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
-.dcs-foot p{margin:0}
-.dcs-foot .dcs-hint{color:var(--dsw-alias-label-tertiary)}
-.dcs-feedback{overflow-wrap:anywhere;color:var(--dsw-alias-label-primary)}
+.dcs-foot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px 16px;flex-wrap:wrap;padding:10px 20px calc(10px + env(safe-area-inset-bottom,0px));border-top:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.dcs-foot-main{display:flex;align-items:center;gap:6px 10px;flex:1 1 240px;min-width:0;flex-wrap:wrap}
+.dcs-foot-status{flex:none;font-weight:500;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dcs-foot-usage{min-width:0;overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary)}
+.dcs-foot .dcs-hint{flex:none;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.dcs-feedback{min-width:0;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary)}
 .dcs-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .dcs-feedback[data-error]{color:var(--dsw-alias-state-error-primary)}
 @media(hover:hover){.dcs-row:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-@media(pointer:coarse){.dcs-icon-button.dcs-icon-button{width:36px;height:36px}}
+@media(hover:none){.dcs-foot .dcs-hint{display:none}}
+@media(pointer:coarse){.dcs-icon-button.dcs-icon-button{width:36px;height:36px}.dcs-dialog button,.dcs-dialog [role=tab]{min-height:36px}.dcs-dialog input,.dcs-search-input,.dcs-search-input input{font-size:16px}}
 .dcs-mobile-back.dcs-mobile-back{display:none;margin-bottom:10px}
-@media(max-width:720px){.dcs-dialog{width:calc(100vw - 16px);height:calc(100dvh - 24px)}.dcs-intro{display:none}.dcs-main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.dcs-list-pane{border-right:0}.dcs-detail{max-height:none;border-top:0;padding:12px 12px 16px}.dcs-main[data-mobile-view=list] .dcs-detail{display:none}.dcs-main[data-mobile-view=detail] .dcs-list-pane{display:none}.dcs-mobile-back.dcs-mobile-back{display:inline-flex}.dcs-head{padding:12px 12px 8px}.dcs-toolbar{padding:0 12px 8px}.dcs-banner{padding:8px 12px}.dcs-foot{padding:8px 12px}.dcs-foot p:not([role]){display:none}.dcs-foot .dcs-hint{display:none}}
+@media(max-width:768px){.dcs-dialog,[data-platform=darwin] .dcs-dialog{inset-block-start:0;width:calc(100vw - 16px);height:calc(100dvh - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));margin:auto}.dcs-intro{display:none}.dcs-main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.dcs-list-pane{border-right:0}.dcs-detail{max-height:none;border-top:0;padding:12px 12px 16px}.dcs-main[data-mobile-view=list] .dcs-detail{display:none}.dcs-main[data-mobile-view=detail] .dcs-list-pane{display:none}.dcs-mobile-back.dcs-mobile-back{display:inline-flex}.dcs-head{padding:8px 12px}.dcs-toolbar{padding:0 12px 8px}.dcs-banner{padding:8px 12px}.dcs-foot{padding:8px 12px calc(8px + env(safe-area-inset-bottom,0px))}.dcs-foot-usage,.dcs-foot .dcs-hint{display:none}}
+@media(prefers-reduced-motion:reduce){.dcs-dialog *,.dcs-dialog *::before,.dcs-dialog *::after{transition:none!important;animation:none!important}}
 ` },
     },
   }),

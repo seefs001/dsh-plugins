@@ -1330,7 +1330,7 @@ window.__ModuleLoader__.load({
 }
 .dsh-diagram-canvas[data-paper=true] {
   color-scheme: only light;
-  background: #ffffff;
+  background: var(--dsw-static-neutral-00);
   padding: 14px;
   box-shadow: inset 0 0 0 var(--dsh-hairline-width, .5px) rgba(15, 17, 21, .08);
 }
@@ -1551,7 +1551,7 @@ window.__ModuleLoader__.load({
 }
 .dsh-diagram-sheet-frame[data-paper=true] {
   color-scheme: only light;
-  background: #ffffff;
+  background: var(--dsw-static-neutral-00);
   padding: 18px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, .08);
 }
@@ -1572,7 +1572,8 @@ window.__ModuleLoader__.load({
   gap: 4px;
   padding: 4px 6px;
   border-radius: var(--dsw-radius-lg, 12px);
-  border: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l3);
+  border: 0;
+  --dsw-elevation-stroke-color: var(--dsw-alias-border-l3);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
@@ -1582,7 +1583,8 @@ window.__ModuleLoader__.load({
   position: absolute;
   left: 0;
   top: 0;
-  width: 960px;
+  width: min(960px, 100%);
+  max-width: 100%;
   height: 640px;
   border: 0;
   visibility: hidden;

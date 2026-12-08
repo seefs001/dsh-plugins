@@ -171,6 +171,8 @@ window.__ModuleLoader__.load({
 .st-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .st-btn.st-btn[data-active=true]{color:var(--dsw-alias-state-warn-primary)}
 @media (hover:hover){.st-btn.st-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.st-btn.st-btn[data-active=true]:hover:not(:disabled){color:var(--dsw-alias-state-warn-primary)}}
+@media (prefers-reduced-motion:reduce){.st-btn.st-btn{transition:none}}
+@media (pointer:coarse){.st-btn.st-btn{width:36px;height:36px}}
 ` },
     },
   }),

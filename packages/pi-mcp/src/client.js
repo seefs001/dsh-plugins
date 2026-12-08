@@ -18,6 +18,7 @@ window.__ModuleLoader__.load({
         title: 'Pi MCP Servers',
         hint: 'Mirrors servers from your Pi mcp.json into DSH. Toggle servers on or off immediately without editing YAML.',
         sourceFile: 'Source file',
+        servers: 'Servers',
         reload: 'Reload',
         loading: 'Loading MCP servers…',
         loadFailed: 'Could not load Pi MCP state: ',
@@ -36,6 +37,7 @@ window.__ModuleLoader__.load({
         title: 'Pi MCP 服务器',
         hint: '将 Pi 的 mcp.json 中的服务器镜像到 DSH。直接切换开关即可实时生效，无需手改 YAML。',
         sourceFile: '配置文件',
+        servers: '服务器列表',
         reload: '重新加载',
         loading: '正在读取 MCP 服务器…',
         loadFailed: '读取 Pi MCP 状态失败：',
@@ -110,7 +112,9 @@ window.__ModuleLoader__.load({
 
           return h('div', { className: 'pm-wrap' },
             h('div', { className: 'pm-head' },
-              h('h4', { className: 'pm-title' }, t('title')),
+              h('div', null,
+                h('h2', { className: 'pm-title' }, t('title')),
+                h('div', { className: 'pm-hint' }, t('hint'))),
               h(Tooltip, { label: t('reload'), side: 'bottom', portal: true },
                 h(Button, {
                   size: 'sm',
@@ -119,43 +123,44 @@ window.__ModuleLoader__.load({
                   disabled: busy,
                   onClick: () => void load(true),
                 }, t('reload')))),
-            h('div', { className: 'pm-hint' }, t('hint')),
             state?.file && h('div', { className: 'pm-file' }, `${t('sourceFile')}: ${state.file}`),
             error && h('div', { className: 'pm-error', role: 'alert' }, error),
             state?.error && h('div', { className: 'pm-error', role: 'alert' }, state.error),
             !state && !error && h('div', { className: 'pm-hint' }, t('loading')),
             state && !state.exists && !state.error && h('div', { className: 'pm-hint' }, t('fileMissing')),
             state && state.exists && !state.error && state.servers.length === 0 && h('div', { className: 'pm-hint' }, t('empty')),
-            state && state.servers.length > 0 && h('div', { className: 'pm-list' }, state.servers.map(server => {
-              const locked = server.disabledByEnv || server.disabledInFile
-              const checked = !server.disabledByConfig && !locked
-              return h('div', { key: server.name, className: 'pm-row' },
-                h('div', { className: 'pm-row-main' },
-                  h('div', { className: 'pm-row-top' },
-                    h('span', { className: 'pm-name' }, server.name),
-                    server.transport && h('span', { className: 'pm-transport' }, server.transport),
-                    server.active && h(Tag, { tone: 'success' }, t('active')),
-                    server.disabledByEnv && h(Tag, { tone: 'quiet' }, t('disabledEnv')),
-                    server.disabledInFile && h(Tag, { tone: 'quiet' }, t('disabledFile')),
-                    !server.active && server.disabledByConfig && h(Tag, { tone: 'quiet' }, t('disabled')),
-                    server.skippedReason && h(Tag, { tone: 'danger' }, t('skipped'))),
-                  server.disabledByEnv && h('div', { className: 'pm-lock' }, t('lockedEnv')),
-                  !server.disabledByEnv && server.disabledInFile && h('div', { className: 'pm-lock' }, t('lockedFile')),
-                  server.skippedReason && h('div', { className: 'pm-reason' }, server.skippedReason)),
-                h(Tooltip, {
-                  label: server.disabledByEnv ? t('disabledEnv') : t('disabledFile'),
-                  side: 'left',
-                  portal: true,
-                  disabled: !locked,
-                },
-                h('span', { className: 'pm-switch-wrap' },
-                  h(Switch, {
-                    checked,
-                    disabled: busy || locked,
-                    label: server.name,
-                    onChange: next => void toggleServer(server.name, next),
-                  }))))
-            })))
+            state && state.servers.length > 0 && h('div', null,
+              h('h3', { className: 'pm-group-label' }, t('servers')),
+              h('div', { className: 'pm-list' }, state.servers.map(server => {
+                const locked = server.disabledByEnv || server.disabledInFile
+                const checked = !server.disabledByConfig && !locked
+                return h('div', { key: server.name, className: 'pm-row' },
+                  h('div', { className: 'pm-row-main' },
+                    h('div', { className: 'pm-row-top' },
+                      h('span', { className: 'pm-name' }, server.name),
+                      server.transport && h('span', { className: 'pm-transport' }, server.transport),
+                      server.active && h(Tag, { tone: 'success' }, t('active')),
+                      server.disabledByEnv && h(Tag, { tone: 'quiet' }, t('disabledEnv')),
+                      server.disabledInFile && h(Tag, { tone: 'quiet' }, t('disabledFile')),
+                      !server.active && server.disabledByConfig && h(Tag, { tone: 'quiet' }, t('disabled')),
+                      server.skippedReason && h(Tag, { tone: 'danger' }, t('skipped'))),
+                    server.disabledByEnv && h('div', { className: 'pm-lock' }, t('lockedEnv')),
+                    !server.disabledByEnv && server.disabledInFile && h('div', { className: 'pm-lock' }, t('lockedFile')),
+                    server.skippedReason && h('div', { className: 'pm-reason' }, server.skippedReason)),
+                  h(Tooltip, {
+                    label: server.disabledByEnv ? t('disabledEnv') : t('disabledFile'),
+                    side: 'left',
+                    portal: true,
+                    disabled: !locked,
+                  },
+                  h('span', { className: 'pm-switch-wrap' },
+                    h(Switch, {
+                      checked,
+                      disabled: busy || locked,
+                      label: server.name,
+                      onChange: next => void toggleServer(server.name, next),
+                    }))))
+              }))))
         }
 
         const translate = ctx.locale.bind(NS)
@@ -182,20 +187,27 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.css': { text: () => `
 .pm-wrap{display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}
-.pm-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.pm-title{margin:0;font:var(--dsw-font-sm-14);font-weight:500}
+.pm-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pm-head>div:first-child{min-width:0}
+.pm-head .pm-hint{margin:4px 0 0}
+.pm-head>:last-child{white-space:nowrap;flex-shrink:0}
+.pm-title{margin:0;font-size:18px;font-weight:600;line-height:24px}
+.pm-group-label{margin:4px 0 6px;font-size:13px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 .pm-hint{color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
 .pm-file{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
-.pm-list{display:flex;flex-direction:column;gap:6px}
-.pm-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-md,12px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill)}
+.pm-list{min-width:0;padding:14px 16px;background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl,16px)}
+.pm-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pm-row+.pm-row{margin-top:12px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l2)}
 .pm-row-main{display:flex;flex-direction:column;gap:3px;min-width:0}
 .pm-row-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.pm-name{font-weight:500}
+.pm-name{font-size:14px;font-weight:500;overflow-wrap:anywhere}
 .pm-transport{font-size:11px;color:var(--dsw-alias-label-tertiary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
 .pm-lock{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .pm-reason{font-size:12px;color:var(--dsw-alias-state-warn-primary)}
 .pm-error{font-size:12px;color:var(--dsw-alias-state-error-primary)}
-.pm-switch-wrap{display:inline-flex;flex:none}
+.pm-switch-wrap{display:inline-flex;flex:none;margin-inline-start:auto}
+@media (max-width:767px){.pm-head{flex-wrap:wrap}.pm-row{gap:8px}.pm-row-main{overflow-wrap:anywhere}}
+@media (pointer:coarse){.pm-head button{min-height:44px}.pm-row{min-height:44px}.pm-switch-wrap button{position:relative}.pm-switch-wrap button::after{content:"";position:absolute;inset:50% auto auto 50%;width:max(100%,44px);height:44px;transform:translate(-50%,-50%)}}
 ` },
     },
   }),

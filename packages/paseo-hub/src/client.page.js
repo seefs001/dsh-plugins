@@ -691,6 +691,7 @@ window.__ModuleLoader__.load({
           onClose()
         }
         return h(Modal, {
+          className: 'ph-modal',
           open: true,
           onClose: () => { if (!busy) onClose() },
           title,
@@ -700,7 +701,7 @@ window.__ModuleLoader__.load({
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', disabled: busy, 'data-modal-autofocus': destructive || undefined, onClick: onClose }, t('cancel')),
             h(Button, {
-              variant: 'primary',
+              variant: 'primary', 'data-primary': true,
               className: destructive ? 'ph-danger-fill' : undefined,
               disabled: busy, 'aria-busy': busy,
               'data-modal-autofocus': !destructive || undefined,
@@ -726,6 +727,7 @@ window.__ModuleLoader__.load({
         })
         if (!Menu) return trigger
         return h(Menu, {
+          listClassName: 'ph-menu',
           open,
           portal: true,
           autoFocus: true,
@@ -759,6 +761,7 @@ window.__ModuleLoader__.load({
         if (!Menu) return trigger
         return h(Menu, {
           className: fullWidth ? 'ph-select-wrap ph-select-wrap-full' : 'ph-select-wrap',
+          listClassName: 'ph-menu',
           open: open && !disabled,
           portal: true,
           minWidthFromAnchor: true,
@@ -858,14 +861,14 @@ window.__ModuleLoader__.load({
           h('span', { className: 'ph-status-item', 'data-part': 'host', title: hostMeta || undefined },
             h(IconMachine, { kind: machineKind, size: 13 }),
             h('span', { className: 'ph-status-strong' }, t(`machine_${machineKind}`)),
-            hostMeta ? h('span', { className: 'ph-status-muted' }, hostMeta) : null),
-          channel ? h(React.Fragment, null,
-            h('span', { className: 'ph-status-sep', 'aria-hidden': true }),
-            h('span', { className: 'ph-status-item', 'data-part': 'channel', title: channelEndpoint ?? undefined },
-              h(IconChannel, { kind: channelKind, size: 12 }),
-              h('span', { className: 'ph-status-strong' }, t(`channel_${channelKind}`)),
-              channel.protocol ? h('span', { className: 'ph-status-proto' }, channel.protocol) : null,
-              channelEndpoint ? h('span', { className: 'ph-status-muted' }, channelEndpoint) : null)) : null,
+            osLabel ? h('span', { className: 'ph-status-muted' }, osLabel) : null,
+            osLabel && host.hostname ? h('span', { className: 'ph-sep', 'aria-hidden': true }, '·') : null,
+            host.hostname ? h('span', { className: 'ph-status-muted' }, host.hostname) : null),
+          channel ? h('span', { className: 'ph-status-item', 'data-part': 'channel', title: channelEndpoint ?? undefined },
+            h(IconChannel, { kind: channelKind, size: 12 }),
+            h('span', { className: 'ph-status-strong' }, t(`channel_${channelKind}`)),
+            channel.protocol ? h('span', { className: 'ph-status-proto' }, channel.protocol) : null,
+            channelEndpoint ? h('span', { className: 'ph-status-muted' }, channelEndpoint) : null) : null,
           h('span', { className: 'ph-status-item ph-status-latency', 'data-part': 'latency', 'data-tone': tone, title: latencyTitle },
             h(IconLatency, { size: 12 }),
             h('span', null, `${t('latency')} ${latencyText}`)))
@@ -899,8 +902,8 @@ window.__ModuleLoader__.load({
           h('dl', { className: 'ph-facts-grid' },
             h('div', { className: 'ph-fact' },
               h('dt', null, t('daemonId')),
-              h('dd', null,
-                h('code', { className: 'ph-code' }, data.daemonId),
+              h('dd', { className: 'ph-daemon-id' },
+                h('code', { className: 'ph-code', title: data.daemonId }, data.daemonId),
                 h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCopyOutlineRegular, { size: 12 }), 'aria-label': t('copy'), title: t('copy'), onClick: () => copy(data.daemonId) }))),
             h('div', { className: 'ph-fact' },
               h('dt', null, t('since')),
@@ -925,7 +928,7 @@ window.__ModuleLoader__.load({
         ]
         return h('div', { className: 'ph-stats' }, items.map(([key, filter, value, tone]) =>
           h('button', { key, type: 'button', className: 'ph-stat', 'data-tone': tone, onClick: () => onPick(filter) },
-            h('b', null, value), h('span', null, t(`stat_${key}`)))))
+            h('span', null, t(`stat_${key}`)), h('b', null, value))))
       }
 
       function Overview({ data, goto }) {
@@ -1003,10 +1006,10 @@ window.__ModuleLoader__.load({
                 h('dt', null, t('model')),
                 h('dd', null, run.model ?? t('deploymentDefault'))),
               run.thinkingOptionId ? h('div', { className: 'ph-fact' }, h('dt', null, t('effort')), h('dd', null, run.thinkingOptionId)) : null,
-              run.worktree ? h('div', { className: 'ph-fact' }, h('dt', null, t('worktree')), h('dd', null, `${run.worktree.branch} · ${run.worktree.path}`)) : null,
+              run.worktree ? h('div', { className: 'ph-fact' }, h('dt', null, t('worktree')), h('dd', null, run.worktree.branch, h('span', { className: 'ph-sep', 'aria-hidden': true }, '·'), run.worktree.path)) : null,
               h('div', { className: 'ph-fact' }, h('dt', null, t('hubTools')), h('dd', null, run.hubTools ? t('mounted') : t('notMounted'))),
               h('div', { className: 'ph-fact' }, h('dt', null, t('createdAt')), h('dd', null, fmt(run.createdAt))),
-              h('div', { className: 'ph-fact' }, h('dt', null, t('lastActivity')), h('dd', null, run.lastActivityAt ? `${fmt(run.lastActivityAt)} · ${tf('turns', { n: run.turns })}` : '—')),
+              h('div', { className: 'ph-fact' }, h('dt', null, t('lastActivity')), h('dd', null, run.lastActivityAt ? h(React.Fragment, null, fmt(run.lastActivityAt), h('span', { className: 'ph-sep', 'aria-hidden': true }, '·'), tf('turns', { n: run.turns })) : '—')),
               run.finishedAt ? h('div', { className: 'ph-fact' }, h('dt', null, t('finishedAt')), h('dd', null, fmt(run.finishedAt))) : null,
               run.lastError ? h('div', { className: 'ph-fact ph-detail-span' }, h('dt', null, t('lastError')), h('dd', { className: 'ph-error' }, run.lastError)) : null)) : null)
       }
@@ -1058,7 +1061,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ph-event-meta' },
               h('span', null, t(`group_${event.kind.split('.')[0]}`) || event.kind),
               event.sessionId ? h(React.Fragment, null,
-                h('span', { 'aria-hidden': true }, '·'),
+                h('span', { className: 'ph-sep', 'aria-hidden': true }, '·'),
                 h('button', { type: 'button', className: 'ph-textlink', title: t('runActivity'), onClick: () => goto('activity', { sessionId: event.sessionId }) }, event.sessionId.replace(/^session-/, '').slice(0, 8)),
                 canOpen() ? h('button', { type: 'button', className: 'ph-textlink', onClick: () => openSession(event.sessionId) }, t('openSession')) : null) : null),
             event.kind === 'api.dispatch' && event.detail
@@ -1384,7 +1387,7 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'ph-note' }, t('apiToolHint'))),
                 h(Switch, { checked: toolWrites, onChange: setToolWrites, label: t('apiToolWrites') })),
               h('div', { className: 'ph-actions' },
-                h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy }, t('apiSave')),
+                h(Button, { type: 'submit', size: 'sm', variant: 'primary', 'data-primary': true, disabled: busy }, t('apiSave')),
                 saved.configured ? h(Button, {
                   size: 'sm', variant: 'ghost', className: 'ph-danger-text', disabled: busy,
                   onClick: () => confirm({
@@ -1403,7 +1406,7 @@ window.__ModuleLoader__.load({
             h('p', { className: 'ph-note' }, t('apiSecretHint')),
             h('code', { className: 'ph-secret-value' }, secret.value),
             h('div', { className: 'ph-actions' },
-              h(Button, { size: 'sm', variant: 'primary', icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => copy(secret.value) }, t('copy')),
+              h(Button, { size: 'sm', variant: 'primary', 'data-primary': true, icon: h(IconCopyOutlineRegular, { size: 13 }), onClick: () => copy(secret.value) }, t('copy')),
               h(Button, { size: 'sm', variant: 'outline', onClick: () => setSecret(null) }, t('apiSecretSaved')))) : null,
 
           notice ? h('div', { className: 'ph-banner', 'data-tone': 'ok', role: 'status' },
@@ -1411,13 +1414,13 @@ window.__ModuleLoader__.load({
             h(Button, { size: 'sm', variant: 'ghost', icon: h(IconCloseOutlineRegular, { size: 12 }), 'aria-label': t('cancel'), onClick: () => setNotice('') })) : null,
 
           saved.configured ? h(React.Fragment, null,
-            h(SegmentedTabs, {
+            h('div', { className: 'ph-tabs' }, h(SegmentedTabs, {
               size: 'sm',
               label: t('apiSections'),
               value: section,
               onChange: next => { setSection(next); setError(null); setResult(null); setNotice('') },
               items: sectionItems,
-            }),
+            })),
 
             h('div', { id: 'ph-api-panel', role: 'tabpanel', className: 'ph-stack' },
               section === 'triggers' ? h('div', { className: 'ph-api-split' },
@@ -1425,7 +1428,7 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'ph-filters' },
                     h(SearchBox, { value: query, onChange: setQuery, inputRef, placeholder: t('apiSearch') }),
                     h(Button, { size: 'sm', variant: 'outline', icon: h(IconRefreshOutlineRegular, { size: 13 }), disabled: busy, title: t('refresh'), 'aria-label': t('refresh'), onClick: () => void job(reloadList) }),
-                    h(Button, { size: 'sm', variant: 'primary', icon: h(IconPlusOutlineRegular, { size: 13 }), disabled: busy, onClick: makeTemplate }, t('apiNew'))),
+                    h(Button, { size: 'sm', variant: 'primary', 'data-primary': true, icon: h(IconPlusOutlineRegular, { size: 13 }), disabled: busy, onClick: makeTemplate }, t('apiNew'))),
                   list && list.total === 0 ? h('div', { className: 'ph-empty' }, h('p', null, t('noMatches'))) : null,
                   list && list.items.length > 0 ? h('ul', { className: 'ph-trig-list' }, list.items.map(item => h('li', { key: item.id },
                     h('button', {
@@ -1455,7 +1458,7 @@ window.__ModuleLoader__.load({
                         h('span', { className: 'ph-mono' }, `${change.kind === 'added' ? '+' : change.kind === 'removed' ? '-' : '~'} ${change.path}`))))) : null,
                   h('div', { className: 'ph-actions' },
                     h(Button, { size: 'sm', variant: 'outline', disabled: busy || !yaml.trim(), onClick: () => void validate() }, t('apiValidate')),
-                    h(Button, { size: 'sm', variant: 'primary', disabled: busy || validated !== yaml, onClick: install }, t('apiInstall')),
+                    h(Button, { size: 'sm', variant: 'primary', 'data-primary': true, disabled: busy || validated !== yaml, onClick: install }, t('apiInstall')),
                     selectedTrigger && /\bwebhook\.received\b/u.test(yaml)
                       ? h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: rotateWebhookSecret }, t('apiRotateWebhookSecret'))
                       : null))
@@ -1509,7 +1512,7 @@ window.__ModuleLoader__.load({
                       h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => { setDeliveryKey(randomUuid()); setResult(null) } }, t('apiNewDeliveryKey'))),
                     h('p', { className: 'ph-note' }, t('apiDeliveryHint'))),
                   h('div', { className: 'ph-actions' },
-                    h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy || (triggerOptions.length > 0 && !trigger) }, t('apiDispatch')))),
+                    h(Button, { type: 'submit', size: 'sm', variant: 'primary', 'data-primary': true, disabled: busy || (triggerOptions.length > 0 && !trigger) }, t('apiDispatch')))),
                 h('form', { className: 'ph-form', onSubmit: readRunJournal, style: { paddingTop: 12, marginTop: 12, borderTop: '.5px solid var(--dsw-alias-border-l1)' } },
                   h('strong', null, t('apiRunJournal')),
                   h('p', { className: 'ph-note' }, t('apiRunJournalHint')),
@@ -1528,7 +1531,7 @@ window.__ModuleLoader__.load({
                 h('textarea', { className: 'ph-editor', 'aria-label': t('apiLegacyBundle'), spellCheck: false, value: bundle, disabled: busy, onChange: e => { setBundle(e.target.value); setValidatedBundle(null) } }),
                 h('div', { className: 'ph-actions' },
                   h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => void job(async () => { const args = JSON.parse(bundle); setValidatedBundle(null); setResult(await apiRequest({ ...args, action: 'validate-configuration' })); setValidatedBundle(bundle); setNotice(t('apiValid')) }) }, t('apiValidate')),
-                  h(Button, { size: 'sm', variant: 'primary', disabled: busy || validatedBundle !== bundle, onClick: () => confirm({ title: t('apiInstallTitle'), text: `${saved.origin}\n${t('apiLegacyInstallText')}`, confirmLabel: t('apiInstall'), onConfirm: () => job(async () => { setResult(await apiRequest({ ...JSON.parse(bundle), action: 'install-configuration' })); setNotice(t('apiInstalled')) }) }) }, t('apiInstall')))) : null)) : null,
+                  h(Button, { size: 'sm', variant: 'primary', 'data-primary': true, disabled: busy || validatedBundle !== bundle, onClick: () => confirm({ title: t('apiInstallTitle'), text: `${saved.origin}\n${t('apiLegacyInstallText')}`, confirmLabel: t('apiInstall'), onConfirm: () => job(async () => { setResult(await apiRequest({ ...JSON.parse(bundle), action: 'install-configuration' })); setNotice(t('apiInstalled')) }) }) }, t('apiInstall')))) : null)) : null,
 
           result ? h('section', { className: 'ph-box ph-box-pad' },
             h('div', { className: 'ph-hero-top' },
@@ -1570,7 +1573,7 @@ window.__ModuleLoader__.load({
               h(IconWarningTriangleOutlineRegular, { size: 14 }),
               h('p', { className: 'ph-banner-body' }, error ?? data.lastError)) : null,
             h('div', { className: 'ph-actions' },
-              h(Button, { type: 'submit', variant: 'primary', disabled: !origin.trim() || busy, 'aria-busy': busy }, t('signIn')))))
+              h(Button, { type: 'submit', variant: 'primary', 'data-primary': true, disabled: !origin.trim() || busy, 'aria-busy': busy }, t('signIn')))))
       }
 
       function Pending({ data }) {
@@ -1673,13 +1676,13 @@ window.__ModuleLoader__.load({
               h(IconWarningTriangleOutlineRegular, { size: 14 }),
               h('p', { className: 'ph-banner-body' }, `${t('loadFailed')}: ${state.error}`),
               h(Button, { size: 'sm', variant: 'outline', onClick: refresh }, t('retry'))) : null,
-            data ? h(SegmentedTabs, {
+            data ? h('div', { className: 'ph-tabs' }, h(SegmentedTabs, {
               size: 'sm',
               label: t('tabsLabel'),
               value: current,
               onChange: next => app.goto(next),
               items: tabItems,
-            }) : null,
+            })) : null,
             data && current === 'overview' && !enrolled && data.state === 'signing_in' ? h(Pending, { data }) : null,
             data && current === 'overview' && !enrolled && data.state !== 'signing_in' ? h(SignIn, { data }) : null,
             data ? h('div', { id: 'ph-tabpanel', role: 'tabpanel', 'aria-labelledby': `ph-tab-${current}`, className: 'ph-stack' },
@@ -1717,13 +1720,15 @@ window.__ModuleLoader__.load({
 .ph-page :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .ph-inner{display:flex;flex-direction:column;gap:20px;width:100%;max-width:calc(960px + 2 * clamp(24px,4vw,48px));margin:0 auto;padding:28px clamp(24px,4vw,48px) 48px}
 [data-platform=darwin] .ph-inner{padding-top:calc(28px + var(--dsh-frame-top-clearance,0px))}
-@media (max-width:767px){.ph-inner{padding:20px 20px 48px}[data-platform=darwin] .ph-inner{padding-top:calc(20px + var(--dsh-frame-top-clearance,0px))}}
+@media (max-width:768px){.ph-inner,[data-platform=darwin] .ph-inner{padding:8px 16px calc(36px + env(safe-area-inset-bottom,0px));gap:14px}}
 .ph-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px 16px}
 .ph-heading{min-width:0;flex:1 1 300px;display:flex;flex-direction:column;gap:4px}
 .ph-titlerow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.ph-h1{margin:0;font-size:20px;line-height:28px;font-weight:500}
+.ph-h1{margin:0;font-size:20px;line-height:28px;font-weight:600}
 .ph-intro{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
 .ph-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
+.ph-toolbar button{white-space:nowrap;flex-shrink:0}
+@media (max-width:768px){.ph-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}.ph-heading,.ph-toolbar{display:contents}.ph-toolbar button{grid-column:2;grid-row:1}.ph-intro,.ph-updated{grid-column:1/-1}.ph-intro{grid-row:2}}
 .ph-updated{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .ph-stack{display:flex;flex-direction:column;gap:16px;min-width:0}
 .ph-hero{display:flex;flex-direction:column;gap:14px;padding:16px 18px;border-radius:var(--dsw-radius-xl,16px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);min-width:0}
@@ -1747,22 +1752,25 @@ window.__ModuleLoader__.load({
 .ph-banner-body{flex:1;min-width:0;margin:0;overflow-wrap:anywhere;white-space:pre-wrap;font:inherit}
 .ph-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ph-facts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 16px;margin:0;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.ph-status-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:7px 10px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);min-width:0}
+.ph-status-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;padding:7px 10px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);min-width:0}
 .ph-status-item{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%}
 .ph-status-item>svg{flex:none;color:var(--dsw-alias-label-tertiary)}
 .ph-status-strong{color:var(--dsw-alias-label-primary);font-weight:500;white-space:nowrap}
 .ph-status-muted{color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ph-status-proto{padding:0 5px;border-radius:var(--dsw-radius-xs,4px);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-module-platform);font-family:var(--ph-mono);font-size:10.5px;line-height:16px;text-transform:uppercase;color:var(--dsw-alias-label-secondary);flex:none}
-.ph-status-sep{width:1px;height:12px;background:var(--dsw-alias-border-l1);flex:none}
-.ph-status-latency{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
-.ph-status-latency[data-tone=ok]{color:var(--dsw-alias-state-success-primary)}
-.ph-status-latency[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}
-.ph-status-latency[data-tone=slow]{color:var(--dsw-alias-state-error-primary)}
-.ph-status-latency[data-tone=idle]{color:var(--dsw-alias-label-tertiary)}
+.ph-status-latency{margin-left:auto;padding:1px 8px;border-radius:999px;background:var(--dsw-alias-bg-module-platform);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ph-status-latency[data-tone=ok]{color:var(--dsw-alias-state-success-primary);background:var(--dsw-alias-state-success-tertiary)}
+.ph-status-latency[data-tone=warn]{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));background:var(--dsw-alias-state-warn-tertiary)}
+.ph-status-latency>svg{color:inherit}
+.ph-status-latency[data-tone=slow]{color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-interactive-bg-hover-danger)}
+.ph-status-latency[data-tone=idle]{color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-module-platform)}
 @container (max-width:560px){.ph-status-latency{margin-left:0}}
 .ph-fact{display:flex;flex-direction:column;gap:3px;min-width:0}
 .ph-fact dt{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .ph-fact dd{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:0;font-size:12.5px;line-height:18px;min-width:0;overflow-wrap:anywhere}
+.ph-fact .ph-daemon-id{display:flex;align-items:center;flex-wrap:nowrap;white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.ph-daemon-id code{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph-daemon-id button{flex:none}
 .ph-code{padding:1px 6px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-module-platform);font-family:var(--ph-mono);font-size:12px;box-decoration-break:clone;overflow-wrap:anywhere}
 .ph-link{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));text-decoration:none;font-size:12px;overflow-wrap:anywhere}
 @media (hover:hover){.ph-link:hover{text-decoration:underline;text-underline-offset:3px}}
@@ -1770,9 +1778,9 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.ph-extbtn:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .ph-extbtn[data-primary=true]{border-color:transparent;background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary));color:var(--dsw-alias-label-primary-foreground,var(--dsw-alias-bg-base));height:32px;padding:0 14px;font-size:13px}
 .ph-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px}
-.ph-stat{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-card-fill);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color .15s,border-color .15s}
+.ph-stat{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color .15s,border-color .15s}
 @media (hover:hover){.ph-stat:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2))}}
-.ph-stat b{font-size:20px;line-height:28px;font-weight:500;font-variant-numeric:tabular-nums}
+.ph-stat b{font-size:20px;line-height:28px;font-weight:600;font-variant-numeric:tabular-nums}
 .ph-stat span{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .ph-stat[data-tone=danger] b{color:var(--dsw-alias-state-error-primary)}
 .ph-stat[data-tone=info] b{color:var(--dsw-alias-state-business-primary)}
@@ -1866,11 +1874,16 @@ window.__ModuleLoader__.load({
 .ph-danger-text{color:var(--dsw-alias-state-error-primary)}
 .ph-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
 .ph-mono-input input{font-family:var(--ph-mono);font-size:12.5px}
-@media (max-width:640px){.ph-rowmeta>span:not(:first-child),.ph-rowmeta>.ph-sep,.ph-kbd{display:none}}
-.ph-page [role=tablist]{max-width:100%;overflow-x:auto;scrollbar-width:none}
-.ph-page [role=tablist]::-webkit-scrollbar{display:none}
+@media (max-width:640px){.ph-rowmeta>span:not(:first-child),.ph-sep,.ph-kbd{display:none}}
+.ph-tabs{width:fit-content;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.ph-tabs::-webkit-scrollbar{display:none}
+.ph-tabs [role=tablist]{width:max-content}
 .ph-page [role=tab]{white-space:nowrap;flex:none}
-@media (pointer:coarse){.ph-editor{font-size:16px}}
+@media (max-width:768px){.ph-tabs,.ph-tabs [role=tablist]{width:100%}.ph-tabs [role=tab]{flex:1 1 auto;min-width:0;padding-inline:6px;font-size:12px;justify-content:center}}
+[role=presentation]:has(>.ph-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
+.ph-menu[data-anchor-side]{margin-bottom:env(safe-area-inset-bottom,0px)}
+@media (pointer:coarse){.ph-menu[data-anchor-side]{--dsh-menu-row-height:36px}.ph-page button,.ph-page [role=tab],.ph-extbtn,.ph-modal button{min-height:36px;min-width:36px}.ph-page [data-primary=true],.ph-modal [data-primary=true]{min-height:40px}.ph-page input,.ph-page textarea,.ph-page select,.ph-page .ph-mono-input input,.ph-page .ph-select-btn{font-size:16px}}
+@media (prefers-reduced-motion:reduce){.ph-stat,.ph-chip,.ph-extbtn,.ph-trig-item{transition:none}}
 ` },
     },
   }),

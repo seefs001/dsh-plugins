@@ -23,6 +23,7 @@ window.__ModuleLoader__.load({
 
     const en = {
       title: 'Auto review model',
+      modelGroup: 'Model selection',
       hint: 'Pick the model that judges Auto review tool calls. "Same as session" keeps the built-in behavior.',
       model: 'Model',
       effort: 'Reasoning effort',
@@ -37,7 +38,7 @@ window.__ModuleLoader__.load({
       saving: 'Saving…',
       saved: 'Saved.',
       saveFailed: 'Save failed: ',
-      warning: 'The reviewer must return strict JSON; invalid output blocks the tool call.',
+      warning: 'The review model must support structured JSON output; invalid responses block tool calls.',
       promptTitle: 'Review prompt',
       promptMode: 'Mode',
       modeDefault: 'Built-in',
@@ -49,7 +50,7 @@ window.__ModuleLoader__.load({
       loadDefault: 'Load built-in prompt',
       defaultUnknown: 'Available after Auto review runs once.',
       ruleTitle: 'Rule pre-check',
-      ruleHint: 'Read-only calls inside the session workspace (read, grep, glob, runtime queries) are low risk under the built-in policy.',
+      ruleHint: 'Read-only operations inside the workspace (reading files, searching, and status checks) are treated as low risk.',
       ruleMode: 'Mode',
       ruleOff: 'Off',
       ruleShadow: 'Record only',
@@ -95,7 +96,7 @@ window.__ModuleLoader__.load({
       effective_cancel: 'cancelled',
       logMore: 'Show older ({n} more)',
       logJump: 'Jump to this tool call',
-      logJumpPtc: 'Jump to the run_code call that made this call',
+      logJumpPtc: 'Jump to the code execution that made this call',
       logJumpMissing: 'This call is not in the loaded conversation. Scroll up to load older messages, then try again.',
       risk_low: 'low',
       risk_medium: 'medium',
@@ -103,7 +104,8 @@ window.__ModuleLoader__.load({
     }
     const zh = {
       title: '自动审查模型',
-      hint: '选择负责 Auto review 工具调用审查的模型；「跟随会话」沿用默认行为。',
+      modelGroup: '模型选择',
+      hint: '选择负责自动审查工具调用的模型；「跟随会话」沿用默认行为。',
       model: '模型',
       effort: '推理强度',
       sameAsSession: '跟随会话',
@@ -111,25 +113,25 @@ window.__ModuleLoader__.load({
       unavailable: '（不可用）',
       loading: '正在加载模型…',
       loadFailed: '无法加载模型列表。',
-      partial: '部分 provider 的模型加载失败。',
+      partial: '部分供应商的模型加载失败。',
       retry: '重试',
       save: '保存',
       saving: '保存中…',
       saved: '已保存。',
       saveFailed: '保存失败：',
-      warning: '审查模型必须严格输出 JSON；回复不合规时会拦截工具调用。',
+      warning: '审查模型需支持结构化 JSON 输出，回复格式异常时会拦截工具调用。',
       promptTitle: '审查提示词',
       promptMode: '模式',
       modeDefault: '内置',
       modeAppend: '追加规则',
       modeReplace: '替换',
-      appendHint: '接在内置规则末尾，沿用原有风险分级和 JSON 格式要求。',
-      replaceHint: '整段替换内置规则。插件会自动追加 JSON 输出格式要求，审查模型仍会按合规格式作答。',
-      appendPlaceholder: '例如：\n- git push 一律视为 medium，除非我点名了分支。\n- 删除 /tmp 下的文件视为低风险。',
+      appendHint: '追加到内置策略末尾，保留原有风险分级与输出格式要求。',
+      replaceHint: '替换内置策略。系统会自动附带输出格式要求，确保审查结果可正常解析。',
+      appendPlaceholder: '例如：\n- git push 一律视为中风险，除非我点名了分支。\n- 删除 /tmp 下的文件视为低风险。',
       loadDefault: '载入内置提示词',
       defaultUnknown: '自动审查运行过一次后即可载入。',
       ruleTitle: '规则预审',
-      ruleHint: '会话工作区内的只读调用（read、grep、glob、运行时查询）在内置策略中属于低风险。',
+      ruleHint: '工作区内的只读操作（读取文件、搜索与状态查询）在内置策略中视为低风险。',
       ruleMode: '模式',
       ruleOff: '关闭',
       ruleShadow: '仅记录',
@@ -142,7 +144,7 @@ window.__ModuleLoader__.load({
       chipSession: '跟随会话',
       chipTitle: '自动审查模型：{model}',
       chipTitleSession: '自动审查使用当前会话的模型。',
-      chipMissing: 'Provider「{provider}」不可用，已回退到会话模型。',
+      chipMissing: '供应商「{provider}」不可用，已回退到会话模型。',
       chipPrompt: '审查提示词：{mode}',
       chipOpenLog: '点击查看本会话的审查记录。',
       chipCount: '{total} 次审查中拦截 {denied} 次（拒绝或失败）',
@@ -175,7 +177,7 @@ window.__ModuleLoader__.load({
       effective_cancel: '已取消',
       logMore: '显示更早的（还有 {n} 条）',
       logJump: '跳转到这次工具调用',
-      logJumpPtc: '跳转到发起这次调用的 run_code',
+      logJumpPtc: '跳转到发起此次调用的代码执行',
       logJumpMissing: '这次调用不在已加载的对话里，向上滚动加载更早消息后再试。',
       risk_low: '低风险',
       risk_medium: '中风险',
@@ -692,50 +694,56 @@ window.__ModuleLoader__.load({
 
           const busy = status.kind === 'saving' || saved === null
           return h('div', { className: 'arm' },
-            h('h4', { className: 'arm-title' }, t('title')),
-            h('div', { className: 'arm-hint' }, t('hint')),
-            h('div', { className: 'arm-row' },
-              h('span', null, t('model')),
-              h(NativeSelect, { value: key, options: modelOptions, onChange: onModel, disabled: busy, ariaLabel: t('model') })),
-            value.provider === '' ? null : h('div', { className: 'arm-row' },
-              h('span', null, t('effort')),
-              h(NativeSelect, { value: value.reasoningEffort, options: effortOptions, onChange: onEffort, disabled: busy || (efforts.length === 0 && value.reasoningEffort === ''), ariaLabel: t('effort') })),
-            catalog.status === 'loading' ? h('div', { className: 'arm-note' }, t('loading')) : null,
-            catalog.status === 'error' ? h('div', { className: 'arm-note err', role: 'alert' }, t('loadFailed'), ' ',
-              h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadCatalog }, t('retry'))) : null,
-            catalog.partial ? h('div', { className: 'arm-note warn' }, t('partial')) : null,
-            value.provider === '' ? null : h('div', { className: 'arm-note warn' }, t('warning')),
-            h('div', { className: 'arm-section' },
-              h('h4', { className: 'arm-title' }, t('ruleTitle')),
-              h('div', { className: 'arm-hint' }, t('ruleHint')),
-              h('div', { className: 'arm-row' },
-                h('span', null, t('ruleMode')),
-                h(NativeSelect, { value: value.ruleMode, options: ruleOptions, onChange: onRule, disabled: busy, ariaLabel: t('ruleTitle') })),
-              h('div', { className: 'arm-hint' }, t(`ruleHint_${value.ruleMode}`))),
-            h('div', { className: 'arm-section' },
-              h('h4', { className: 'arm-title' }, t('promptTitle')),
-              h('div', { className: 'arm-row' },
-                h('span', null, t('promptMode')),
-                h(NativeSelect, { value: value.promptMode, options: modeOptions, onChange: onMode, disabled: busy, ariaLabel: t('promptMode') })),
-              value.promptMode === 'default' ? null : h('div', { className: value.promptMode === 'replace' ? 'arm-note warn' : 'arm-hint' },
-                t(value.promptMode === 'replace' ? 'replaceHint' : 'appendHint')),
-              value.promptMode === 'default' ? null : h('textarea', {
-                value: value.prompt, onChange: onPrompt, disabled: busy, spellCheck: false,
-                'aria-label': t('promptTitle'),
-                'aria-invalid': replaceEmpty || undefined,
-                placeholder: value.promptMode === 'append' ? t('appendPlaceholder') : '',
-                rows: value.promptMode === 'replace' ? 18 : 8,
-              }),
-              value.promptMode !== 'replace' ? null : h('div', { className: 'arm-actions' },
-                h(Button, { variant: 'outline', size: 'sm', disabled: busy || !saved?.defaultPrompt, onClick: loadDefault }, t('loadDefault')),
-                saved?.defaultPrompt ? null : h('span', { className: 'arm-note' }, t('defaultUnknown')))),
-            h('div', { className: 'arm-actions' },
+            h('header', { className: 'arm-header' },
+              h('div', null,
+                h('h2', { className: 'arm-title' }, t('title')),
+                h('div', { className: 'arm-hint' }, t('hint'))),
               h(Tooltip, { label: t('replaceHint'), side: 'top', portal: true, disabled: !replaceEmpty },
                 h('span', { className: 'arm-tip-wrap' },
-                  h(Button, { variant: 'primary', size: 'sm', disabled: busy || !dirty || replaceEmpty, onClick: save },
-                    status.kind === 'saving' ? t('saving') : t('save')))),
-              status.kind === 'ok' ? h('span', { className: 'arm-note ok', role: 'status' }, t('saved')) : null,
-              status.kind === 'err' ? h('span', { className: 'arm-note err', role: 'alert' }, t('saveFailed') + status.message) : null))
+                  h(Button, { className: 'arm-save', variant: 'primary', size: 'sm', disabled: busy || !dirty || replaceEmpty, onClick: save },
+                    status.kind === 'saving' ? t('saving') : t('save'))))),
+            status.kind === 'ok' ? h('span', { className: 'arm-note ok', role: 'status' }, t('saved')) : null,
+            status.kind === 'err' ? h('span', { className: 'arm-note err', role: 'alert' }, t('saveFailed') + status.message) : null,
+            h('section', { className: 'arm-group' },
+              h('h3', { className: 'arm-group-title' }, t('modelGroup')),
+              h('div', { className: 'arm-card' },
+                h('div', { className: 'arm-row' },
+                  h('span', null, t('model')),
+                  h(NativeSelect, { value: key, options: modelOptions, onChange: onModel, disabled: busy, ariaLabel: t('model') })),
+                value.provider === '' ? null : h('div', { className: 'arm-row' },
+                  h('span', null, t('effort')),
+                  h(NativeSelect, { value: value.reasoningEffort, options: effortOptions, onChange: onEffort, disabled: busy || (efforts.length === 0 && value.reasoningEffort === ''), ariaLabel: t('effort') })),
+                catalog.status === 'loading' ? h('div', { className: 'arm-note' }, t('loading')) : null,
+                catalog.status === 'error' ? h('div', { className: 'arm-note err', role: 'alert' }, t('loadFailed'), ' ',
+                  h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadCatalog }, t('retry'))) : null,
+                catalog.partial ? h('div', { className: 'arm-note warn' }, t('partial')) : null,
+                value.provider === '' ? null : h('div', { className: 'arm-note warn' }, t('warning')))),
+            h('section', { className: 'arm-group' },
+              h('h3', { className: 'arm-group-title' }, t('ruleTitle')),
+              h('div', { className: 'arm-card' },
+                h('div', { className: 'arm-hint' }, t('ruleHint')),
+                h('div', { className: 'arm-row' },
+                  h('span', null, t('ruleMode')),
+                  h(NativeSelect, { value: value.ruleMode, options: ruleOptions, onChange: onRule, disabled: busy, ariaLabel: t('ruleTitle') })),
+                h('div', { className: 'arm-hint' }, t(`ruleHint_${value.ruleMode}`)))),
+            h('section', { className: 'arm-group' },
+              h('h3', { className: 'arm-group-title' }, t('promptTitle')),
+              h('div', { className: 'arm-card' },
+                h('div', { className: 'arm-row' },
+                  h('span', null, t('promptMode')),
+                  h(NativeSelect, { value: value.promptMode, options: modeOptions, onChange: onMode, disabled: busy, ariaLabel: t('promptMode') })),
+                value.promptMode === 'default' ? null : h('div', { className: value.promptMode === 'replace' ? 'arm-note warn' : 'arm-hint' },
+                  t(value.promptMode === 'replace' ? 'replaceHint' : 'appendHint')),
+                value.promptMode === 'default' ? null : h('textarea', {
+                  value: value.prompt, onChange: onPrompt, disabled: busy, spellCheck: false,
+                  'aria-label': t('promptTitle'),
+                  'aria-invalid': replaceEmpty || undefined,
+                  placeholder: value.promptMode === 'append' ? t('appendPlaceholder') : '',
+                  rows: value.promptMode === 'replace' ? 18 : 8,
+                }),
+                value.promptMode !== 'replace' ? null : h('div', { className: 'arm-actions' },
+                  h(Button, { variant: 'outline', size: 'sm', disabled: busy || !saved?.defaultPrompt, onClick: loadDefault }, t('loadDefault')),
+                  saved?.defaultPrompt ? null : h('span', { className: 'arm-note' }, t('defaultUnknown'))))))
         }
 
         function SettingsIcon({ size = 16 }) {
@@ -759,14 +767,20 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.arm{--arm-line:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);--arm-r:var(--dsw-radius-sm,8px);display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
-.arm-title{margin:0;font-size:14px;line-height:20px;font-weight:500}
-.arm-hint,.arm-note{color:var(--dsw-alias-label-secondary);line-height:20px}
+.arm{--arm-line:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l3);--arm-r:var(--dsw-radius-sm,8px);display:flex;flex-direction:column;gap:12px;min-width:0;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.arm-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.arm-header>div{min-width:0}
+.arm-header .arm-hint{margin:4px 0 0}
+.arm-save{flex-shrink:0;white-space:nowrap}
+.arm-title{margin:0;font-size:18px;line-height:24px;font-weight:600}
+.arm-group{min-width:0}
+.arm-group-title{margin:4px 0 6px;font-size:13px;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.arm-hint,.arm-note{color:var(--dsw-alias-label-secondary);line-height:20px;overflow-wrap:anywhere}
 .arm-note.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .arm-note.err{color:var(--dsw-alias-state-error-primary)}
 .arm-note.ok{color:var(--dsw-alias-state-success-primary)}
-.arm-row{display:grid;grid-template-columns:132px minmax(0,360px);gap:8px;align-items:center}
-.arm-row>span{color:var(--dsw-alias-label-secondary)}
+.arm-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,55%);gap:12px;align-items:center;min-width:0}
+.arm-row>span{color:var(--dsw-alias-label-primary)}
 .arm-select-menu{width:100%;min-width:0}
 .arm-select-btn.arm-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
 .arm-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -774,12 +788,13 @@ window.__ModuleLoader__.load({
 .arm textarea:disabled{opacity:.6;cursor:default}
 .arm textarea{min-height:160px;padding:8px 10px;border:var(--arm-line);border-radius:var(--arm-r);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-bg-module-platform));color:var(--dsw-alias-label-primary);font:12px/1.6 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);resize:vertical}
 .arm textarea:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.arm-section{display:flex;flex-direction:column;gap:12px;padding-top:16px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
+.arm-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:14px 16px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
+.arm-row+.arm-row{border-top:.5px solid var(--dsw-alias-border-l2);padding-top:12px}
 .arm-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.arm-tip-wrap{display:inline-flex}
-.arm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
-@media (pointer:coarse){.arm textarea{font-size:16px}}
-@media (max-width:560px){.arm-row{grid-template-columns:1fr}}
+.arm-tip-wrap{display:inline-flex;flex-shrink:0}
+.arm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
+@media (pointer:coarse){.arm textarea,.arm-select-btn.arm-select-btn{font-size:16px}.arm button{min-height:44px}}
+@media (max-width:767px){.arm-header{flex-wrap:wrap}.arm-row{grid-template-columns:minmax(0,1fr);gap:6px}}
 
 .arm-chip{display:inline-flex;align-items:center;gap:5px;max-width:220px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:default;user-select:none}
 button.arm-chip{background:transparent;font:inherit;font-size:13px;font-weight:500;cursor:pointer;transition:background-color .15s,color .15s}
@@ -790,17 +805,17 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 @container (max-width:460px){.arm-chip{max-width:120px}.arm-chip-prefix{display:none}}
 .arm-chip.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .arm-chip.warn b{color:inherit}
-.arm-chip-count{min-width:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-module-platform);font-size:11px;line-height:16px;text-align:center}
-.arm-chip-count.err{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color,#fff)}
-.arm-pop{position:fixed;z-index:200;display:flex;flex-direction:column;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow:hidden}
+.arm-chip-count{min-width:16px;padding:0 5px;border-radius:var(--dsw-radius-xl);corner-shape:round;background:var(--dsw-alias-bg-module-platform);font-size:11px;line-height:16px;text-align:center}
+.arm-chip-count.err{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color)}
+.arm-pop{position:fixed;z-index:95;display:flex;flex-direction:column;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow:hidden}
 @media (max-width:768px),(pointer:coarse){.arm-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
 .arm-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px 8px 12px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
 .arm-pop-title{font-size:13px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .arm-pop-actions{display:flex;gap:4px;flex:none}
 .arm-pop-btn.arm-pop-btn{height:24px;padding:0 10px;font-size:12px}
 .arm-pop-empty{padding:16px 12px;color:var(--dsw-alias-label-secondary)}
-.arm-pop-foot{padding:6px 12px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-size:11px}
-.arm-log{margin:0;padding:4px 0;list-style:none;overflow-y:auto;min-height:0;flex:1}
+.arm-pop-foot{padding:6px 12px max(6px,env(safe-area-inset-bottom));border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-size:11px}
+.arm-log{margin:0;padding:4px 0;list-style:none;overflow-y:auto;overscroll-behavior:contain;min-height:0;flex:1}
 .arm-log-row{padding:0 4px}
 .arm-log-line{display:flex;align-items:center;gap:2px}
 .arm-log-more{display:flex;justify-content:center;padding:6px 0 4px}
@@ -809,7 +824,8 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 .arm-log-jump.arm-log-jump{flex:none;width:24px;height:24px;padding:0;color:var(--dsw-alias-label-secondary)}
 .arm-log-jump svg{flex:none}
 .arm-log-reason.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
-[data-arm-flash]{border-radius:8px;animation:arm-flash 1600ms ease-out forwards}
+[data-arm-flash]{border-radius:var(--dsw-radius-sm,8px);animation:arm-flash 1600ms ease-out forwards}
+@media (prefers-reduced-motion:reduce){[data-arm-flash]{animation:none;outline:2px solid var(--dsw-alias-state-business-primary)}button.arm-chip{transition:none}}
 @keyframes arm-flash{0%,40%{box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary)}100%{box-shadow:0 0 0 2px transparent}}
 .arm-log-head{display:grid;grid-template-columns:58px minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;padding:5px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .arm-log-time,.arm-log-dim{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
@@ -822,7 +838,7 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 .arm-log-reason.full{padding:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .arm-log-detail{display:flex;flex-direction:column;gap:4px;padding:2px 8px 8px 74px}
 .arm-log-meta{color:var(--dsw-alias-label-secondary)}
-.arm-log-args.arm-log-args,.arm-log-args.arm-log-args:not(:last-child){margin:0;max-height:160px;overflow:auto;font-size:11px}
+.arm-log-args.arm-log-args,.arm-log-args.arm-log-args:not(:last-child){margin:0;max-height:160px;overflow:auto;overscroll-behavior:contain;font-size:11px}
 .arm-log-args pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 @media (hover:hover){button.arm-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.arm-log-head:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 ` },

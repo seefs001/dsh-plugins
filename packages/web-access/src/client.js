@@ -29,19 +29,18 @@ window.__ModuleLoader__.load({
       searchInspect: 'Inspect',
       searchError: 'Error',
       title: 'Web access',
-      hint: 'Each search tool calls a hosted search through one of your local Responses models. The endpoint and key come from that model\'s provider.',
-      grokTitle: 'Grok search (grok_search)',
-      openaiTitle: 'OpenAI search (openai_search)',
+      hint: 'Choose a Responses model for each search tool and set where Grok searches.',
+      grokTitle: 'Grok search',
+      openaiTitle: 'OpenAI search',
       enabled: 'Enabled',
       model: 'Model',
       searchType: 'Search type',
       none: 'Not set',
       unavailable: '(unavailable)',
-      typeWeb: 'Web (web_search)',
-      typeX: 'X (x_search)',
+      typeWeb: 'Web',
+      typeX: 'X',
       typeBoth: 'Web + X',
-      typeWebOnly: 'Web (web_search) only',
-      onlyResponses: 'Only models on openai-responses providers are listed.',
+      typeWebOnly: 'Web only',
       ready: 'Ready',
       notReady: 'Not available to the model yet. Check the selected model and its provider.',
       notReadyNoModel: 'Not available yet: pick a model above.',
@@ -66,19 +65,18 @@ window.__ModuleLoader__.load({
       searchInspect: '查看',
       searchError: '错误',
       title: '联网搜索',
-      hint: '每个搜索工具都通过一个本地 Responses 模型调用托管搜索。地址和 key 取自该模型所在的 provider。',
-      grokTitle: 'Grok 搜索（grok_search）',
-      openaiTitle: 'OpenAI 搜索（openai_search）',
+      hint: '为每个搜索工具选择 Responses 模型，并设置 Grok 的搜索范围。',
+      grokTitle: 'Grok 搜索',
+      openaiTitle: 'OpenAI 搜索',
       enabled: '启用',
       model: '模型',
       searchType: '搜索类型',
       none: '未设置',
       unavailable: '（不可用）',
-      typeWeb: '网页（web_search）',
-      typeX: 'X（x_search）',
+      typeWeb: '网页',
+      typeX: 'X',
       typeBoth: '网页 + X',
-      typeWebOnly: '仅网页（web_search）',
-      onlyResponses: '只列出 openai-responses 类型 provider 下的模型。',
+      typeWebOnly: '仅网页',
       ready: '可用',
       notReady: '暂未提供给模型，请检查所选模型及其供应商。',
       notReadyNoModel: '暂不可用：请在上方选择模型。',
@@ -384,44 +382,46 @@ window.__ModuleLoader__.load({
               : [{ value: 'web', label: t('typeWebOnly') }]
             const st = saved?.status?.[kind]
             const unchanged = saved !== null && same(saved[kind], value)
-            return h('div', { className: 'wa-section', key: kind },
-              h('h4', { className: 'wa-title' }, t(kind === 'grok' ? 'grokTitle' : 'openaiTitle')),
-              h('label', { className: 'wa-row' },
-                h('span', null, t('enabled')),
-                h(Switch, { checked: value.enabled, disabled: busy, label: t('enabled'), onChange: enabled => patch(kind, { enabled }) })),
-              h('div', { className: 'wa-row' },
-                h('span', null, t('model')),
-                h(NativeSelect, { value: key, options, onChange: onModel, disabled: busy || !value.enabled, ariaLabel: t('model') })),
-              h('div', { className: 'wa-row' },
-                h('span', null, t('searchType')),
-                h(NativeSelect, {
-                  value: kind === 'grok' ? typeValue : 'web',
-                  options: typeOptions,
-                  onChange: kind === 'grok' ? onType : undefined,
-                  disabled: kind === 'grok' ? (busy || !value.enabled) : true,
-                  ariaLabel: t('searchType'),
-                })),
-              unchanged && st && st !== 'disabled'
-                ? h('div', { className: `wa-note ${st === 'ready' ? 'ok' : 'warn'}` }, st === 'ready' ? t('ready') : t(notReadyKey(st)))
-                : null)
+            return h('section', { className: 'wa-group', key: kind },
+              h('h3', { className: 'wa-group-title' }, t(kind === 'grok' ? 'grokTitle' : 'openaiTitle')),
+              h('div', { className: 'wa-settings-card' },
+                h('label', { className: 'wa-row' },
+                  h('span', null, t('enabled')),
+                  h(Switch, { checked: value.enabled, disabled: busy, label: t('enabled'), onChange: enabled => patch(kind, { enabled }) })),
+                h('div', { className: 'wa-row' },
+                  h('span', null, t('model')),
+                  h(NativeSelect, { value: key, options, onChange: onModel, disabled: busy || !value.enabled, ariaLabel: t('model') })),
+                h('div', { className: 'wa-row' },
+                  h('span', null, t('searchType')),
+                  h(NativeSelect, {
+                    value: kind === 'grok' ? typeValue : 'web',
+                    options: typeOptions,
+                    onChange: kind === 'grok' ? onType : undefined,
+                    disabled: kind === 'grok' ? (busy || !value.enabled) : true,
+                    ariaLabel: t('searchType'),
+                  })),
+                unchanged && st && st !== 'disabled'
+                  ? h('div', { className: `wa-note ${st === 'ready' ? 'ok' : 'warn'}` }, st === 'ready' ? t('ready') : t(notReadyKey(st)))
+                  : null))
           }
 
           return h('div', { className: 'wa' },
-            h('h4', { className: 'wa-title' }, t('title')),
-            h('div', { className: 'wa-hint' }, t('hint'), ' ', t('onlyResponses')),
+            h('header', { className: 'wa-header' },
+              h('div', null,
+                h('h2', { className: 'wa-title' }, t('title')),
+                h('p', { className: 'wa-hint' }, t('hint'))),
+              h(Button, { variant: dirty ? 'primary' : 'outline', size: 'sm', disabled: busy || !dirty, onClick: save },
+                status.kind === 'saving' ? t('saving') : t('save'))),
             catalog.status === 'loading' ? h('div', { className: 'wa-note' }, t('loading')) : null,
             catalog.status === 'error' ? h('div', { className: 'wa-note err', role: 'alert' }, t('loadFailed'), ' ',
               h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadCatalog }, t('retry'))) : null,
             catalog.status === 'ready' && saved !== null && groups.length === 0 ? h('div', { className: 'wa-note warn', role: 'status' }, t('noResponses')) : null,
             section('grok'),
             section('openai'),
-            h('div', { className: 'wa-actions' },
-              h(Button, { variant: 'primary', size: 'sm', disabled: busy || !dirty, onClick: save },
-                status.kind === 'saving' ? t('saving') : t('save')),
-              status.kind === 'ok' ? h('span', { className: 'wa-note ok', role: 'status' }, t('saved')) : null,
-              status.kind === 'loadError' ? h('span', { className: 'wa-note err', role: 'alert' }, t('loadFailed'), ' ', status.message, ' ',
-                h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadState }, t('retry'))) : null,
-              status.kind === 'err' ? h('span', { className: 'wa-note err', role: 'alert' }, t('saveFailed') + status.message) : null))
+            status.kind === 'ok' ? h('span', { className: 'wa-note ok', role: 'status' }, t('saved')) : null,
+            status.kind === 'loadError' ? h('span', { className: 'wa-note err', role: 'alert' }, t('loadFailed'), ' ', status.message, ' ',
+              h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: loadState }, t('retry'))) : null,
+            status.kind === 'err' ? h('span', { className: 'wa-note err', role: 'alert' }, t('saveFailed') + status.message) : null)
         }
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({
@@ -442,26 +442,32 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.wa{display:flex;flex-direction:column;gap:12px;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
-.wa-title{margin:0;font-size:14px;line-height:20px;font-weight:500}
-.wa-hint,.wa-note{color:var(--dsw-alias-label-secondary);line-height:20px}
+.wa{display:flex;flex-direction:column;gap:16px;min-width:0;padding:8px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.wa-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.wa-header>div{min-width:0}
+.wa-header>button{flex-shrink:0;white-space:nowrap}
+.wa-title{margin:0;font-size:18px;font-weight:600;line-height:24px}
+.wa-hint{margin:4px 0 0;font-size:13px;color:var(--dsw-alias-label-secondary)}
+.wa-note{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.wa-group{min-width:0}
+.wa-group-title{margin:4px 0 6px;font-size:13px;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.wa-settings-card{min-width:0;padding:14px 16px;background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-xl,16px)}
+.wa-settings-card>*+*{margin-top:10px;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l2)}
+.wa-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,min(65%,380px));align-items:center;gap:12px;min-width:0}
+label.wa-row{display:flex;justify-content:space-between;cursor:pointer}
+label.wa-row:has(:disabled){cursor:default}
 .wa-note.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .wa-note.err{color:var(--dsw-alias-state-error-primary)}
 .wa-note.ok{color:var(--dsw-alias-state-success-primary)}
-.wa-row{display:grid;grid-template-columns:132px minmax(0,380px);gap:8px;align-items:center}
-.wa-row:has([role=switch]){cursor:pointer}
-.wa-row:has([role=switch]:disabled){cursor:default}
-.wa-row>span{color:var(--dsw-alias-label-secondary)}
 .wa-select-menu{width:100%;min-width:0}
 .wa-select-btn.wa-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
 .wa-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wa-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
-.wa-section{display:flex;flex-direction:column;gap:12px;padding-top:14px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
-.wa-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-@media (max-width:560px){.wa-row{grid-template-columns:1fr}}
+@media (max-width:767px){.wa-header{flex-wrap:wrap}.wa-row{grid-template-columns:minmax(0,1fr);gap:6px}}
+@media (pointer:coarse){.wa button:not([role=switch]),label.wa-row{min-height:44px}.wa-select-btn.wa-select-btn{font-size:16px}}
 .wa-card{display:flex;flex-direction:column}
 .wa-tool-row{min-width:0}
-.wa-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
+.wa-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-caption)}
 .wa-summary{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .wa-summary.wa-err{color:var(--dsw-alias-state-error-primary)}
 .wa-summary.wa-stop{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
@@ -472,7 +478,7 @@ window.__ModuleLoader__.load({
 .wa-body{display:flex;flex-direction:column;min-width:0}
 .wa-web{margin:4px 0 4px 4px}
 .wa-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
-.wa-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
+.wa-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto;overscroll-behavior:contain}
 .wa-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-sm)}
 .wa-io-sec::-webkit-scrollbar-track{margin:6px 0}
 .wa-io-div{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}

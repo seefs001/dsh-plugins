@@ -71,15 +71,15 @@ window.__ModuleLoader__.load({
       justNow: 'just now', dismiss: 'Dismiss',
       archived: 'Archived “{name}”.', undo: 'Undo', undoFailed: 'Could not restore side chat', restored: 'Side chat restored.',
       quoteSelection: 'Quote selection', noSelection: 'Select text in the chat first.',
-      btwLabel: '/btw', btwTitle: 'Quick /btw', btwDesc: 'Ask a temporary side question reusing the main chat prefix cache',
-      btwAsk: 'Quick /btw', btwPlaceholder: 'Ask a quick side question (Enter to send, Shift+Enter for newline)…',
-      btwIntro: 'Reuses the main chat prefix and tools without mutating them. Stays off the session list.',
+      btwLabel: '/btw', btwTitle: 'Quick /btw', btwDesc: 'Ask without interrupting this conversation',
+      btwAsk: 'Quick /btw', btwPlaceholder: 'Ask a quick side question…',
+      btwIntro: 'Ask a quick side question without interrupting, saving to this conversation, or running tools.',
       btwSend: 'Ask', btwStop: 'Stop', btwClear: 'Clear', btwClose: 'Close /btw',
       btwPromote: 'Continue in Side Chat', btwSync: 'Sync latest', btwSyncPending: 'Will sync latest',
       btwMainUpdated: 'Main chat updated', btwThinking: 'Reasoning', btwStreaming: 'Thinking…',
       btwCopy: 'Copy', btwCopied: 'Copied', btwInsertDraft: 'Quote to draft',
       btwInserted: 'Inserted into main draft.',
-      btwToolBlocked: 'Tool call blocked to keep /btw read-only and preserve prefix cache.',
+      btwToolBlocked: 'Tools are disabled in /btw. Continue in Side Chat if you need actions.',
       btwTruncated: 'This answer hit the output token limit and is incomplete.',
       btwCacheHit: '{pct}% cached',
       btwCacheDetail: '{read} cached · {fresh} new · {out} out',
@@ -100,15 +100,15 @@ window.__ModuleLoader__.load({
       justNow: '刚刚', dismiss: '关闭提示',
       archived: '已归档「{name}」。', undo: '撤销', undoFailed: '恢复侧聊失败', restored: '已恢复侧聊。',
       quoteSelection: '引用选中文本', noSelection: '请先在对话中选中一段文字。',
-      btwLabel: '/btw', btwTitle: '临时插问 /btw', btwDesc: '复用主会话前缀缓存的临时插问，不落盘、不打断主聊',
-      btwAsk: '插问 /btw', btwPlaceholder: '临时插问一句（Enter 发送，Shift+Enter 换行）…',
-      btwIntro: '原样复用主会话前缀与工具定义，尾部追加只读约束，不写盘、不进会话列表。',
+      btwLabel: '/btw', btwTitle: '临时插问 /btw', btwDesc: '不打断当前对话，快速追问',
+      btwAsk: '插问 /btw', btwPlaceholder: '临时插问一句…',
+      btwIntro: '临时旁白提问，不打断当前对话，不写入会话记录，也不会调用工具。',
       btwSend: '提问', btwStop: '停止', btwClear: '清空', btwClose: '关闭 /btw',
       btwPromote: '转为侧聊', btwSync: '同步最新', btwSyncPending: '下轮同步最新',
       btwMainUpdated: '主聊有新内容', btwThinking: '思考过程', btwStreaming: '思考中…',
       btwCopy: '复制', btwCopied: '已复制', btwInsertDraft: '引用到主聊',
       btwInserted: '已插入主聊草稿。',
-      btwToolBlocked: '已拦截工具调用，保持 /btw 只读并保留前缀缓存。',
+      btwToolBlocked: '临时插问不支持调用工具，如需执行操作可转为侧聊继续。',
       btwTruncated: '回答达到输出上限，内容不完整。',
       btwCacheHit: '{pct}% 缓存命中',
       btwCacheDetail: '命中 {read} · 新增 {fresh} · 输出 {out}',
@@ -1297,7 +1297,7 @@ window.__ModuleLoader__.load({
 .sc-tab-icon{flex:none;color:var(--dsw-alias-label-tertiary)}
 .sc-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:var(--dsw-alias-state-business-primary);animation:sc-pulse 1.4s ease-in-out infinite}
 @keyframes sc-pulse{50%{opacity:.35}}
-@media (prefers-reduced-motion:reduce){.sc-dot{animation:none}}
+@media (prefers-reduced-motion:reduce){.sc-dot{animation:none}.sc-compose{transition:none}}
 .sc-count{color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
 
 .sc-page{container-type:inline-size;box-sizing:border-box;display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;
@@ -1332,27 +1332,27 @@ window.__ModuleLoader__.load({
   color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 .sc-state-error{color:var(--dsw-alias-state-error-primary);max-width:340px;overflow-wrap:anywhere}
 
-.sc-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:18px 20px 24px;display:flex;flex-direction:column;gap:22px}
+.sc-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:18px 20px calc(24px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:22px}
 .sc-section{display:flex;flex-direction:column;gap:8px;min-width:0}
 .sc-heading{display:flex;align-items:center;gap:6px;font-size:13px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-primary)}
 .sc-intro{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 
 .sc-compose{display:flex;flex-direction:column;border-radius:var(--dsw-radius-md,12px);border:.5px solid var(--dsw-alias-border-l2);
-  background:var(--dsw-specific-input-major,var(--dsw-alias-card-fill));transition:border-color .12s,box-shadow .12s}
-.sc-compose:focus-within{border-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));box-shadow:0 0 0 1px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+  background:var(--dsw-specific-input-major,var(--dsw-alias-card-fill));transition:border-color .12s}
+.sc-compose:focus-within{border-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .sc-quote{position:relative;display:flex;align-items:flex-start;gap:6px;margin:10px 10px 0;padding:7px 8px 7px 12px;
   border-radius:var(--dsw-radius-sm,8px);background:color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .sc-quote::before{content:'';position:absolute;left:4px;top:7px;bottom:7px;width:2.5px;border-radius:2px;background:var(--dsw-alias-brand-primary);opacity:.75}
-.sc-quote-text{flex:1;min-width:0;max-height:7.5em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.sc-quote-text{flex:1;min-width:0;max-height:7.5em;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere}
 .sc-compose textarea{display:block;width:100%;min-height:84px;max-height:220px;resize:vertical;padding:10px 12px 6px;border:0;outline:0;
   background:transparent;color:var(--dsw-alias-label-primary);font:inherit;line-height:20px}
-.sc-compose textarea:focus-visible{outline:none}
+.sc-compose textarea:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;border-radius:var(--dsw-radius-md,12px)}
 .sc-compose textarea::placeholder{color:var(--dsw-alias-label-tertiary)}
 .sc-compose-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px 8px 12px}
 .sc-compose-left{display:flex;align-items:center;gap:6px;min-width:0}
 .sc-hint{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 @media (hover:none),(pointer:coarse){.sc-hint{display:none}}
-@media (pointer:coarse){.sc-compose textarea{font-size:16px}.sc-btw-input{font-size:16px}.sc-icon-btn.sc-icon-btn{width:32px;height:32px}.sc-trigger{min-height:28px}}
+@media (pointer:coarse){.sc-compose textarea{font-size:16px}.sc-icon-btn.sc-icon-btn{width:36px;height:36px}.sc-row{min-height:42px}.sc-btn{min-height:36px}.sc-btw-mini.sc-btw-mini{min-height:32px}.sc-trigger{min-height:30px}}
 
 .sc-rows{display:flex;flex-direction:column;gap:2px}
 .sc-row{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);
@@ -1374,7 +1374,7 @@ window.__ModuleLoader__.load({
   color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;
   --dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
 @media (max-width:600px),(hover:none),(pointer:coarse){
-  .sc-btw{backdrop-filter:none;background:var(--dsw-alias-bg-layer-2);width:calc(100% - 16px)}
+  .sc-btw{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));width:calc(100% - 16px)}
 }
 .sc-btw-head{display:flex;align-items:center;gap:8px;padding:7px 10px 7px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);min-width:0}
 .sc-btw-title{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary)}
@@ -1384,10 +1384,10 @@ window.__ModuleLoader__.load({
   padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent);
   color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
 .sc-btw-pill[data-tone=cached]{color:var(--dsw-alias-state-success-primary);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 12%,transparent)}
-.sc-btw-pill[data-tone=warn]{color:var(--dsw-alias-state-warning-primary,var(--dsw-alias-label-secondary))}
+.sc-btw-pill[data-tone=warn]{color:var(--dsw-alias-state-warn-primary,var(--dsw-alias-label-secondary))}
 .sc-btw-actions{flex:none;display:flex;align-items:center;gap:2px}
 
-.sc-btw-body{max-height:290px;overflow-y:auto;overscroll-behavior:contain;padding:10px 12px;display:flex;flex-direction:column;gap:12px}
+.sc-btw-body{max-height:min(290px,calc(45dvh - env(safe-area-inset-top,0px)));overflow-y:auto;overscroll-behavior:contain;padding:10px 12px;display:flex;flex-direction:column;gap:12px}
 .sc-btw-empty{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .sc-btw-turn{display:flex;flex-direction:column;gap:6px;min-width:0}
 .sc-btw-turn+.sc-btw-turn{padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l1)}
@@ -1398,7 +1398,7 @@ window.__ModuleLoader__.load({
 .sc-btw-a{display:flex;flex-direction:column;gap:6px;min-width:0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 .sc-btw-reason{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .sc-btw-reason-toggle{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
-.sc-btw-reason-body{margin-top:4px;padding:6px 8px;border-left:2px solid var(--dsw-alias-border-l2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:140px;overflow:auto}
+.sc-btw-reason-body{margin-top:4px;padding:6px 8px;border-left:2px solid var(--dsw-alias-border-l2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:140px;overflow:auto;overscroll-behavior:contain}
 .sc-btw-md{min-width:0;overflow-wrap:anywhere}
 .sc-btw-md-fallback{white-space:pre-wrap}
 .sc-btw-blocked{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:var(--dsw-radius-sm,8px);
@@ -1416,6 +1416,9 @@ window.__ModuleLoader__.load({
   border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-specific-input-major,var(--dsw-alias-card-fill));
   color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:19px;outline:0}
 .sc-btw-input:focus{border-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.sc-btw-input:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+@media (max-width:600px){.sc-btw-input{min-height:40px;padding:9px 10px;line-height:20px}}
+@media (pointer:coarse){.sc-btw-input{min-height:44px;padding:10px 12px;font-size:16px;line-height:22px}}
 .sc-btw-input::placeholder{color:var(--dsw-alias-label-tertiary)}
 .sc-btw-err{padding:5px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary);border-top:.5px solid var(--dsw-alias-border-l1)}
 
@@ -1424,7 +1427,7 @@ window.__ModuleLoader__.load({
   .sc-btw-pill[data-hide-narrow]{display:none}
 }
 @container (max-width:340px){
-  .sc-list{padding:14px 14px 20px}
+  .sc-list{padding:14px 14px calc(20px + env(safe-area-inset-bottom,0px))}
   .sc-bring-text,.sc-hint{display:none}
 }
 ` },
