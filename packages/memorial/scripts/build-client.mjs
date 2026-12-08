@@ -49,10 +49,11 @@ function validateChunkOutput(fileName, code) {
   }
 }
 
-const [clientJs, pageJs, boardJs, editorResult, exportResult] = await Promise.all([
+const [clientJs, pageJs, boardJs, diffJs, editorResult, exportResult] = await Promise.all([
   minifyClientSource('src/client.js'),
   minifyClientSource('src/client.page.js'),
   minifyClientSource('src/client.board.js'),
+  minifyClientSource('src/client.diff.js'),
   build({ ...sharedBundleOpts, legalComments: 'eof', entryPoints: ['src/client.editor.js'] }),
   build({ ...sharedBundleOpts, legalComments: 'none', entryPoints: ['src/client.export.js'] }),
 ])
@@ -122,6 +123,7 @@ const chunkOutputs = [
   ['client.js', clientJs],
   ['client.page.js', pageJs],
   ['client.board.js', boardJs],
+  ['client.diff.js', diffJs],
   ['client.editor.js', editorChunk],
   ['client.export.js', exportChunk],
 ]

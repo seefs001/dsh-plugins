@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
       IconCheckCircleOutlineRegular, IconCheckOutlineRegular, IconChevronDownOutlineRegular,
       IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular,
       IconEditOutlineRegular, IconEllipsisOutlineRegular,
-      IconEyeOffOutlineRegular, IconEyeOutlineRegular,
+      IconEyeOffOutlineRegular, IconEyeOutlineRegular, IconFilesDiffOutlineRegular,
       IconNewChatOutlineRegular, IconPaperPlaneOutlineRegular, IconPaperclipOutlineRegular,
       IconPinOutlineRegular,
       IconQuestionOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular,
@@ -160,6 +160,13 @@ window.__ModuleLoader__.load({
       rtIdle: 'Idle',
       rtUnlinked: 'Standalone',
       versionSwitchLabel: 'v{v}',
+      compareBtn: 'Compare',
+      compareVersionsItem: 'Compare versions…',
+      viewChangesBtn: 'View changes',
+      diffLoading: 'Loading version comparison…',
+      authorAgent: 'AI',
+      authorUser: 'You',
+      authorCollected: 'Collected',
       newVersionBanner: 'New revision v{latest} arrived while viewing v{viewed}.',
       revisionNotes: 'Addressed annotations:',
       switchToLatest: 'View v{latest}',
@@ -499,6 +506,13 @@ window.__ModuleLoader__.load({
       rtIdle: '空闲',
       rtUnlinked: '独立',
       versionSwitchLabel: 'v{v}',
+      compareBtn: '对比',
+      compareVersionsItem: '对比版本…',
+      viewChangesBtn: '查看改动',
+      diffLoading: '正在加载版本对比…',
+      authorAgent: 'AI',
+      authorUser: '你',
+      authorCollected: '整理',
       newVersionBanner: '新版本 v{latest} 已呈递（当前正看 v{viewed}）。',
       revisionNotes: '本版已处理的朱批：',
       switchToLatest: '查看 v{latest}',
@@ -982,6 +996,12 @@ window.__ModuleLoader__.load({
       const hours = Math.floor(mins / 60)
       if (hours < 24) return tf(t, 'hoursAgo', { n: hours })
       return tf(t, 'daysAgo', { n: Math.floor(hours / 24) })
+    }
+
+    function formatAuthorLabel(author, t) {
+      if (author === 'user') return t('authorUser')
+      if (author === 'collected') return t('authorCollected')
+      return t('authorAgent')
     }
 
     const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/i
@@ -2739,6 +2759,23 @@ window.__ModuleLoader__.load({
         return exportPromise
       }
 
+      let diffViews = null
+      let diffPromise = null
+      const initDiff = mod => {
+        if (!diffViews) {
+          const factory = mod?.createDiffViews ?? mod?.default?.createDiffViews
+          if (typeof factory === 'function') diffViews = factory({ ctx, copyToClipboard, stripLeadingH1 })
+        }
+        return diffViews
+      }
+      const loadDiff = () => {
+        if (diffViews) return Promise.resolve(diffViews)
+        if (!diffPromise) {
+          diffPromise = require.async('./client.diff.js').then(initDiff, err => { diffPromise = null; throw err })
+        }
+        return diffPromise
+      }
+
       function BoardHost({ memorial, onToast, t }) {
         const [, setReady] = React.useState(0)
         const [err, setErr] = React.useState('')
@@ -2754,6 +2791,35 @@ window.__ModuleLoader__.load({
           Workspace
             ? h(Workspace, { key: memorial.id, memorial, onToast })
             : h('div', { className: 'mmp-board-loading' }, err || t('boardLoading')))
+      }
+
+      function DiffHost({ memorial, fromVersion, toVersion, paperMaxWidth, isConvView, shellWidth, onChangePair, onExit, onJumpAnnotation, onToast, t }) {
+        const [, setReady] = React.useState(0)
+        const [err, setErr] = React.useState('')
+        const synced = !diffViews && typeof require.syncChunk === 'function' ? initDiff(require.syncChunk('./client.diff.js')) : diffViews
+        React.useEffect(() => {
+          if (synced) return undefined
+          let alive = true
+          loadDiff().then(() => { if (alive) setReady(n => n + 1) }, e => { if (alive) setErr(e?.message || String(e)) })
+          return () => { alive = false }
+        }, [synced])
+        const DiffView = synced?.MemorialDiffView
+        return h('div', { className: `mmp-diff-host${isConvView ? ' is-conv' : ''}` },
+          DiffView
+            ? h(DiffView, {
+              key: memorial.id,
+              memorial,
+              fromVersion,
+              toVersion,
+              paperMaxWidth,
+              isConvView,
+              shellWidth,
+              onChangePair,
+              onExit,
+              onJumpAnnotation,
+              onToast,
+            })
+            : h('div', { className: 'mmp-board-loading' }, err ? h('span', { className: 'mmp-err' }, err) : t('diffLoading')))
       }
 
       const hasSideChatTab = () => {
@@ -3590,6 +3656,7 @@ window.__ModuleLoader__.load({
 
       function MemorialReader({ memorial, openDocumentEditor, sessionMemorials = [], onSelectSessionMemorial = null, onAfterMarkReviewed = null, rt, onBack, showInboxLink, onExpandSidebar, focusTarget, generatingInfo, newGeneratingInfo = null, t }) {
         const [viewedVersionById, setViewedVersionById] = React.useState({})
+        const [diffState, setDiffState] = React.useState(null)
         const [versionMenuOpen, setVersionMenuOpen] = React.useState(false)
         const [moreMenuOpen, setMoreMenuOpen] = React.useState(false)
         const [exportOpen, setExportOpen] = React.useState(false)
@@ -3807,6 +3874,53 @@ window.__ModuleLoader__.load({
           : memorial.currentVersion
         const revision = revisions.find(r => r.version === viewedVersion) ?? latestRev
         const hasNewerVersion = memorial.currentVersion > viewedVersion
+        const canCompare = memorial.kind !== 'board' && revisions.length > 1
+        const activeDiff = React.useMemo(() => {
+          if (!diffState || diffState.memorialId !== memorial.id || !canCompare) return null
+          const versions = revisions.map(r => r.version)
+          const latestV = versions[versions.length - 1]
+          const toV = versions.includes(diffState.toVersion) ? diffState.toVersion : latestV
+          const fromV = versions.includes(diffState.fromVersion)
+            ? diffState.fromVersion
+            : (versions.filter(v => v < toV).at(-1) ?? versions[0])
+          return { memorialId: memorial.id, fromVersion: fromV, toVersion: toV }
+        }, [diffState, memorial.id, canCompare, revisions])
+        const isDiffOpen = Boolean(activeDiff)
+        const openVersionDiff = React.useCallback((fromV, toV) => {
+          if (!canCompare) return
+          const versions = revisions.map(r => r.version)
+          const latestV = versions[versions.length - 1]
+          let targetV = toV
+          let baseV = fromV
+          if (!Number.isInteger(targetV) || !versions.includes(targetV)) {
+            targetV = viewedVersion < memorial.currentVersion ? memorial.currentVersion : viewedVersion
+            if (!versions.includes(targetV)) targetV = latestV
+          }
+          if (!Number.isInteger(baseV) || !versions.includes(baseV)) {
+            if (viewedVersion < targetV && versions.includes(viewedVersion)) {
+              baseV = viewedVersion
+            } else {
+              const targetRev = revisions.find(r => r.version === targetV)
+              if (targetRev?.baseVersion && versions.includes(targetRev.baseVersion)) {
+                baseV = targetRev.baseVersion
+              } else {
+                const idx = versions.indexOf(targetV)
+                baseV = idx > 0 ? versions[idx - 1] : versions[0]
+              }
+            }
+          }
+          setEditingAnnId(null)
+          setSelectedAnnId(null)
+          setSelectionPill(null)
+          setTocPopoverOpen(false)
+          setDiffState({ memorialId: memorial.id, fromVersion: baseV, toVersion: targetV })
+        }, [canCompare, revisions, viewedVersion, memorial.currentVersion, memorial.id])
+        const exitVersionDiff = React.useCallback(nextVersion => {
+          setDiffState(null)
+          if (Number.isInteger(nextVersion) && revisions.some(r => r.version === nextVersion)) {
+            setViewedVersionById(prev => ({ ...prev, [memorial.id]: nextVersion }))
+          }
+        }, [memorial.id, revisions])
         const attachments = revision?.attachments ?? []
         const visualAssets = React.useMemo(
           () => attachments.map(att => ({ att, visualKind: classifyVisualAsset(att) })).filter(item => Boolean(item.visualKind)),
@@ -3846,6 +3960,7 @@ window.__ModuleLoader__.load({
           setRemoveAttTarget(null)
           setDragOver(false)
           dragDepthRef.current = 0
+          setDiffState(null)
           setTool('read')
         }, [memorial.id, focusTarget?.seq])
 
@@ -4010,6 +4125,13 @@ window.__ModuleLoader__.load({
           if (memorial.kind === 'board' || typeof window === 'undefined') return undefined
           const onKeyDown = e => {
             if (shellRef.current?.getClientRects().length === 0 || shouldIgnoreShortcut(e)) return
+            if (isDiffOpen) {
+              if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'escape') {
+                e.preventDefault()
+                exitVersionDiff(activeDiff?.toVersion)
+              }
+              return
+            }
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
               if (draftAnns.length > 0) { e.preventDefault(); undoLastDraft() }
               return
@@ -4044,7 +4166,7 @@ window.__ModuleLoader__.load({
           }
           window.addEventListener('keydown', onKeyDown)
           return () => window.removeEventListener('keydown', onKeyDown)
-        }, [draftAnns.length, undoLastDraft, selectedAnnId, editingAnnId, removeAnn, tocPopoverOpen, expandToolbar, memorial.kind])
+        }, [draftAnns.length, undoLastDraft, selectedAnnId, editingAnnId, removeAnn, tocPopoverOpen, expandToolbar, memorial.kind, isDiffOpen, activeDiff?.toVersion, exitVersionDiff])
 
         const getPaperPoint = e => {
           const el = paperRef.current
@@ -4993,6 +5115,7 @@ window.__ModuleLoader__.load({
         const hasFloatingBar = !toolbarCollapsed && !toolbarPos
 
         const jumpToAnnotation = item => {
+          setDiffState(null)
           setViewedVersionById(prev => ({ ...prev, [memorial.id]: item.observedVersion }))
           setShowLayer(true)
           setTool('read')
@@ -5173,16 +5296,44 @@ window.__ModuleLoader__.load({
                   onClose: () => setVersionMenuOpen(false),
                   portal: true,
                   dense: true,
-                  selectedId: `v:${viewedVersion}`,
+                  selectedId: isDiffOpen ? undefined : `v:${viewedVersion}`,
                   anchor: h(Button, { size: 'sm', variant: 'ghost', onClick: () => setVersionMenuOpen(v => !v) },
                     tf(t, 'versionSwitchLabel', { v: viewedVersion }), h(IconChevronDownOutlineRegular, { size: 12 })),
-                  items: revisions.toReversed().map(r => ({ id: `v:${r.version}`, label: `v${r.version} · ${formatRelTime(r.capturedAt, t)}` })),
+                  items: [
+                    ...revisions.toReversed().map(r => {
+                      const rel = formatRelTime(r.capturedAt, t)
+                      const parts = [`v${r.version}`, formatAuthorLabel(r.author, t), rel].filter(Boolean)
+                      return { id: `v:${r.version}`, label: parts.join(' · ') }
+                    }),
+                    ...(canCompare ? [
+                      { type: 'separator', id: 'sep-compare' },
+                      { id: 'compare', label: t('compareVersionsItem'), icon: h(IconFilesDiffOutlineRegular, { size: 13 }) },
+                    ] : []),
+                  ],
                   onSelect: itemId => {
                     setVersionMenuOpen(false)
+                    if (itemId === 'compare') {
+                      openVersionDiff()
+                      return
+                    }
                     const nextV = Number.parseInt(itemId.replace(/^v:/, ''), 10)
-                    if (Number.isInteger(nextV)) setViewedVersionById(prev => ({ ...prev, [memorial.id]: nextV }))
+                    if (Number.isInteger(nextV)) {
+                      setDiffState(null)
+                      setViewedVersionById(prev => ({ ...prev, [memorial.id]: nextV }))
+                    }
                   },
                 }) : h('span', { className: 'mmp-ver-pill' }, `v${viewedVersion}`),
+                canCompare ? wrapTip(t('compareBtn'), h(Button, {
+                  size: 'sm',
+                  variant: isDiffOpen ? 'outline' : 'ghost',
+                  'aria-pressed': isDiffOpen,
+                  'aria-label': t('compareBtn'),
+                  icon: h(IconFilesDiffOutlineRegular, { size: 14 }),
+                  onClick: () => {
+                    if (isDiffOpen) exitVersionDiff(activeDiff.toVersion)
+                    else openVersionDiff()
+                  },
+                }, h('span', { className: 'mmp-hide-sm' }, t('compareBtn'))), 'bottom') : null,
                 h(Tag, {
                   tone: memorial.reviewStatus === 'done' ? 'success' : (awaitingRevision ? 'neutral' : (memorial.reviewStatus === 'needs-decision' ? 'warning' : 'neutral')),
                   className: awaitingRevision ? 'is-awaiting' : undefined,
@@ -5194,14 +5345,14 @@ window.__ModuleLoader__.load({
 
               h('div', { className: 'mmp-doc-acts' },
                 h('div', { className: 'mmp-doc-act-primary' },
-                  !isBoard && revision?.version === memorial.currentVersion ? h(Button, {
+                  !isBoard && !isDiffOpen && revision?.version === memorial.currentVersion ? h(Button, {
                     size: 'sm', variant: 'primary',
                     onClick: () => openDocumentEditor({
                       memorialId: memorial.id, expectedVersion: revision.version, title: memorial.title,
                       workspacePath: memorial.workspacePath, body: revision.body ?? revision.summary?.conclusion ?? '',
                     }),
                   }, t('editDocument')) : null,
-                  isBoard ? null : h(Button, {
+                  isBoard || isDiffOpen ? null : h(Button, {
                     size: 'sm',
                     variant: toolbarCollapsed ? 'ghost' : 'outline',
                     'aria-pressed': !toolbarCollapsed,
@@ -5317,7 +5468,7 @@ window.__ModuleLoader__.load({
                   onSelect: onMoreSelect,
                 })))),
 
-            !isBoard && isConvView && (hasPendingFeedback || allAnns.length > 0 || trayOpen) ? h('div', { className: 'mmp-conv-dispatch' },
+            !isBoard && !isDiffOpen && isConvView && (hasPendingFeedback || allAnns.length > 0 || trayOpen) ? h('div', { className: 'mmp-conv-dispatch' },
               h('div', { className: 'mmp-conv-dispatch-inner', style: alignedContainerStyle },
                 h('div', { className: 'mmp-row mmp-min0 mmp-wrap' },
                   (draftAnns.length > 0 || sentAnns.length > 0 || trayOpen) ? h(Button, {
@@ -5346,13 +5497,20 @@ window.__ModuleLoader__.load({
                     onClick: () => void handleQuickDispatch('revise'),
                   }, sending ? t('sending') : t('sendRevise'))))) : null,
 
-            isConvView && trayOpen ? renderTraySheet() : null,
+            !isDiffOpen && isConvView && trayOpen ? renderTraySheet() : null,
 
-            hasNewerVersion ? h('div', { className: 'mmp-update-strip', role: 'status' },
+            hasNewerVersion && !isDiffOpen ? h('div', { className: 'mmp-update-strip', role: 'status' },
               h('div', { className: 'mmp-col' },
                 h('span', null, tf(t, 'newVersionBanner', { latest: memorial.currentVersion, viewed: viewedVersion })),
                 renderRevisionNotes(latestRev)),
-              h(Button, { size: 'sm', variant: 'primary', onClick: () => setViewedVersionById(prev => ({ ...prev, [memorial.id]: memorial.currentVersion })) }, tf(t, 'switchToLatest', { latest: memorial.currentVersion }))) : null,
+              h('div', { className: 'mmp-update-acts' },
+                canCompare ? h(Button, {
+                  size: 'sm',
+                  variant: 'outline',
+                  icon: h(IconFilesDiffOutlineRegular, { size: 13 }),
+                  onClick: () => openVersionDiff(viewedVersion, memorial.currentVersion),
+                }, t('viewChangesBtn')) : null,
+                h(Button, { size: 'sm', variant: 'primary', onClick: () => setViewedVersionById(prev => ({ ...prev, [memorial.id]: memorial.currentVersion })) }, tf(t, 'switchToLatest', { latest: memorial.currentVersion })))) : null,
 
             generatingInfo?.error ? h('div', { className: 'mmp-err-strip', role: 'alert' },
               h('span', null, generatingInfo.error),
@@ -5362,7 +5520,7 @@ window.__ModuleLoader__.load({
               h('span', null, newGeneratingInfo.error),
               h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('close'), icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(`new:${memorial.sessionId}`) })) : null,
 
-            !isBoard && !toolbarCollapsed ? h('div', {
+            !isBoard && !isDiffOpen && !toolbarCollapsed ? h('div', {
               ref: dockRef,
               className: 'mmp-tool-dock',
             },
@@ -5428,7 +5586,7 @@ window.__ModuleLoader__.load({
               icon: h(IconTool, { kind: 'collapse', size: 14 }),
               onClick: toggleToolbarCollapse,
             }), 'bottom'))) : null,
-            !isBoard && hasToc ? h('div', { className: `mmp-toc-anchor${tocPopoverVisible ? ' is-pop' : ''}` },
+            !isBoard && !isDiffOpen && hasToc ? h('div', { className: `mmp-toc-anchor${tocPopoverVisible ? ' is-pop' : ''}` },
               tocDockedVisible || tocPopoverVisible ? h('nav', {
                 className: `mmp-toc-card${tocPopoverVisible ? ' is-popover' : ' is-docked'}${hasFloatingBar && !tocPopoverVisible ? ' is-with-bar' : ''}${hasSessionStrip && !tocPopoverVisible ? ' is-with-strip' : ''}`,
                 'aria-label': t('tocTitle'),
@@ -5462,7 +5620,19 @@ window.__ModuleLoader__.load({
                 className: `mmp-toc-tick is-l${item.level}${activeHeadingIdx === item.index ? ' is-active' : ''}`,
               }))), 'right') : null) : null),
 
-          isBoard ? h(BoardHost, { memorial, onToast: showToast, t }) : h('div', {
+          isBoard ? h(BoardHost, { memorial, onToast: showToast, t }) : (isDiffOpen ? h(DiffHost, {
+            memorial,
+            fromVersion: activeDiff.fromVersion,
+            toVersion: activeDiff.toVersion,
+            paperMaxWidth,
+            isConvView,
+            shellWidth,
+            onChangePair: (fromV, toV) => setDiffState({ memorialId: memorial.id, fromVersion: fromV, toVersion: toV }),
+            onExit: exitVersionDiff,
+            onJumpAnnotation: jumpToAnnotation,
+            onToast: showToast,
+            t,
+          }) : h('div', {
             ref: scrollRef,
             className: `mmp-doc-scroll${isConvView ? ' is-conv' : ''}${hasFloatingBar ? ' has-float-bar' : ''}`,
           },
@@ -5854,9 +6024,9 @@ window.__ModuleLoader__.load({
               onEnter: () => setHoveredAnnId(card.ann.id),
               onLeave: () => setHoveredAnnId(cur => (cur === card.ann.id ? null : cur)),
               t,
-            })))) : null),
+            })))) : null)),
 
-          !isConvView && !isBoard ? h('footer', { className: 'mmp-reply-dock' },
+          !isConvView && !isBoard && !isDiffOpen ? h('footer', { className: 'mmp-reply-dock' },
             trayOpen ? renderTraySheet() : null,
             h('div', { className: 'mmp-reply-bar', style: alignedContainerStyle },
               h(Button, {
@@ -7082,6 +7252,7 @@ window.__ModuleLoader__.load({
           disposeZh?.()
           boardViews?.dispose?.()
           editorViews?.dispose?.()
+          diffViews?.dispose?.()
         },
       }
     }
@@ -7207,6 +7378,7 @@ window.__ModuleLoader__.load({
 .mmp-revision-notes{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:12px;color:var(--dsw-alias-label-secondary)}
 .mmp-revision-notes button{border:0;border-radius:var(--dsw-radius-xs,4px);padding:2px 4px;font:inherit;text-decoration:underline;color:var(--dsw-alias-state-business-primary);background:transparent;cursor:pointer}
 .mmp-update-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 18px;background:var(--dsw-alias-state-warn-tertiary);font-size:12.5px;color:var(--dsw-alias-label-primary)}
+.mmp-update-acts{display:inline-flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap}
 .mmp-err-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 18px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,var(--dsw-alias-bg-layer-1));font-size:12.5px;color:var(--dsw-alias-state-error-primary)}
 
 .mmp-tool-dock{position:relative;z-index:32;display:flex;justify-content:center;align-items:flex-start;height:0;overflow:visible;pointer-events:none}
@@ -7242,6 +7414,8 @@ window.__ModuleLoader__.load({
 
 .mmp-board-host{position:relative;display:flex;flex:1 1 auto;min-height:0;min-width:0}
 .mmp-board-host>*{flex:1 1 auto;min-height:0;min-width:0}
+.mmp-diff-host{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0;overflow:hidden}
+.mmp-diff-host.is-conv{flex:1 0 auto;min-height:auto;overflow:visible}
 .mmp-board-loading{display:flex;align-items:center;justify-content:center;flex:1 1 auto;color:var(--dsw-alias-label-tertiary);font-size:13px}
 .mmp-doc-scroll{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:18px 32px calc(156px + env(safe-area-inset-bottom))}
 .mmp-doc-scroll.has-float-bar{padding-top:58px}
@@ -7488,7 +7662,7 @@ window.__ModuleLoader__.load({
 @container mmp-reader (max-width:600px){
   .mmp-doc-topbar{padding:6px 8px;gap:4px}
   .mmp-doc-topbar>.mmp-row{flex-wrap:wrap;gap:2px}
-  .mmp-doc-topbar .mmp-caption,.mmp-rt-pill .mmp-hide-sm,.mmp-conv-dispatch .mmp-hide-sm{display:none}
+  .mmp-doc-topbar .mmp-caption,.mmp-doc-topbar .mmp-hide-sm,.mmp-rt-pill .mmp-hide-sm,.mmp-conv-dispatch .mmp-hide-sm{display:none}
   .mmp-tool-pill{gap:0;max-width:calc(100% - 8px);padding:3px;box-sizing:border-box}
   .mmp-update-strip{align-items:flex-start;flex-wrap:wrap}
   .mmp-assets-grid{grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),1fr))}
