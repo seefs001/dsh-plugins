@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
       Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, Menu, Modal, TextShimmer, Toast, Tooltip,
       IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular,
       IconEllipsisOutlineRegular, IconInspectOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular,
-      IconRightUpOutlineRegular, IconWarningTriangleOutlineRegular,
+      IconRightUpOutlineRegular, IconSparkleRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'task-board'
@@ -65,7 +65,6 @@ window.__ModuleLoader__.load({
       linkOrNew: 'Link or create task…',
       newPh: 'New task title…',
       create: 'Create',
-      saving: 'Saving…',
       cancel: 'Cancel',
       reload: 'Reload',
       linkEx: 'Link existing task',
@@ -75,20 +74,7 @@ window.__ModuleLoader__.load({
       cnt1: '1 task',
       toBoard: 'To Board',
       toBoardTip: 'Create task or save note on Task Board',
-      modalTitle: 'Send to Task Board',
-      loadingMsg: 'Loading message…',
-      mCreate: 'Create Task',
-      mNote: 'Save as Note',
-      fPrjAuto: 'Current workspace (auto)',
-      fTask: 'Target task',
-      fNote: 'Note',
       bindThis: 'Bind to this chat',
-      bindReplaceHint: 'Currently bound to {id}; binding replaces it.',
-      noTasks: 'No tasks yet.',
-      saveNote: 'Save note',
-      noteSaved: 'Note saved',
-      reqNote: 'Note is required.',
-      reqTask: 'Select a task.',
       cmdBoard: 'Open Task Board',
       cmdTask: 'Task',
       cmdTaskD: 'Link, open, or create a task',
@@ -106,36 +92,19 @@ window.__ModuleLoader__.load({
       gClosed: 'Closed tasks',
       hashTitle: 'Tasks',
       hashAria: 'Hash references',
-      setTitle: 'Task Board',
-      setDesc: 'Configure automatic board behavior across DSH conversations.',
-      setAutoReview: 'Auto-move In Progress task to Review on turn end',
-      setAutoReviewHint: 'When a linked chat finishes a turn without errors, moves bound open tasks currently in the first In Progress stage to Review.',
-      setOpenBoard: 'Open Task Board',
-      setSaved: 'Saved',
       err_version_conflict: 'Updated elsewhere (version conflict). Reload and try again.',
-      err_duplicate_project_key: 'Project key already exists.',
-      err_duplicate_project_cwd: 'Another project already tracks this directory.',
-      err_duplicate_stage: 'A stage with this name already exists.',
-      err_duplicate_label: 'A label with this name already exists.',
-      err_max_projects: 'Project limit reached.',
-      err_max_stages: 'Stage limit reached.',
-      err_max_labels: 'Label limit reached.',
       err_max_active_tasks: 'Active task limit reached.',
-      err_invalid_due_date: 'Due date must use YYYY-MM-DD format.',
-      err_invalid_project_key: 'Project key must be 2 to 12 uppercase letters, digits, or underscores starting with a letter.',
-      err_stage_not_in_project: 'Selected stage does not belong to this project.',
-      err_cross_project_parent: 'Parent task must belong to the same project.',
-      err_invalid_parent: 'Cannot nest a task under itself or its descendant.',
-      err_last_stage: 'Cannot delete the last stage.',
-      err_last_project: 'Cannot delete the last project.',
-      err_stage_has_tasks: 'Select a target stage to migrate existing tasks first.',
-      err_project_has_tasks: 'Select a target project to migrate existing tasks first.',
       err_not_found: 'Target item no longer exists.',
-      err_worktree_error: 'Could not create Git worktree.',
-      err_max_links: 'Linked resource limit reached.',
-      err_invalid_link_kind: 'Unsupported resource type.',
-      err_invalid_link_ref: 'Resource path or ID is required.',
-      err_forbidden_path: 'File path is outside the allowed workspace.',
+      genFromChat: 'Generate tasks from chat',
+      genWithFocus: 'Generate with instructions…',
+      genRunningShort: 'Generating…',
+      genWorking: 'Generating task draft…',
+      genReady: 'Draft ready ({n})',
+      genReadyUpd: 'Update ready for {id}',
+      genRetry: 'Retry',
+      genUpdate: 'Update task from chat',
+      genNew: 'Generate new task from chat',
+      dismiss: 'Dismiss',
     }
 
     const ZH = {
@@ -178,7 +147,6 @@ window.__ModuleLoader__.load({
       linkOrNew: '关联或新建任务…',
       newPh: '输入新任务标题…',
       create: '创建',
-      saving: '保存中…',
       cancel: '取消',
       reload: '刷新',
       linkEx: '关联已有任务',
@@ -188,20 +156,7 @@ window.__ModuleLoader__.load({
       cnt1: '1 个任务',
       toBoard: '转到看板',
       toBoardTip: '创建任务或保存为任务笔记',
-      modalTitle: '发送到任务看板',
-      loadingMsg: '正在读取消息正文…',
-      mCreate: '创建任务',
-      mNote: '存为笔记',
-      fPrjAuto: '当前工作区（自动）',
-      fTask: '目标任务',
-      fNote: '笔记',
       bindThis: '绑定当前对话',
-      bindReplaceHint: '当前已绑定 {id}，勾选将替换为新任务。',
-      noTasks: '暂无任务。',
-      saveNote: '保存笔记',
-      noteSaved: '已保存笔记',
-      reqNote: '请输入笔记。',
-      reqTask: '请选择任务。',
       cmdBoard: '打开任务看板',
       cmdTask: '任务',
       cmdTaskD: '关联、打开或新建任务',
@@ -219,36 +174,19 @@ window.__ModuleLoader__.load({
       gClosed: '已关闭任务',
       hashTitle: '任务',
       hashAria: '任务与引用菜单',
-      setTitle: '任务看板',
-      setDesc: '配置任务看板与对话的联动行为。',
-      setAutoReview: 'Agent 回合结束时自动移入 Review',
-      setAutoReviewHint: '关联对话正常结束且无错误时，自动将处于首个进行中（In Progress）阶段的开放任务移入 Review。',
-      setOpenBoard: '打开任务看板',
-      setSaved: '已保存',
       err_version_conflict: '该内容已在别处更新（版本冲突），请刷新后重试。',
-      err_duplicate_project_key: '项目代号已存在。',
-      err_duplicate_project_cwd: '已有项目关联了该工作目录。',
-      err_duplicate_stage: '同名阶段已存在。',
-      err_duplicate_label: '同名标签已存在。',
-      err_max_projects: '项目数量已达上限。',
-      err_max_stages: '阶段数量已达上限。',
-      err_max_labels: '标签数量已达上限。',
       err_max_active_tasks: '开放任务数量已达上限。',
-      err_invalid_due_date: '截止日期须使用 YYYY-MM-DD 格式。',
-      err_invalid_project_key: '项目代号须为 2 到 12 位以字母开头的大写字母、数字或下划线。',
-      err_stage_not_in_project: '所选阶段不属于该项目。',
-      err_cross_project_parent: '父任务须属于同一项目。',
-      err_invalid_parent: '不能将任务设为自身或其子任务的父级。',
-      err_last_stage: '无法删除最后一个阶段。',
-      err_last_project: '无法删除最后一个项目。',
-      err_stage_has_tasks: '请先选择迁移目标阶段再删除。',
-      err_project_has_tasks: '请先选择迁移目标项目再删除。',
       err_not_found: '目标项已不存在。',
-      err_worktree_error: '创建 Git Worktree 失败。',
-      err_max_links: '关联文档/画布数量已达上限。',
-      err_invalid_link_kind: '不支持的资源类型。',
-      err_invalid_link_ref: '请输入有效的资源路径或 ID。',
-      err_forbidden_path: '文件路径超出工作区允许范围。',
+      genFromChat: '从对话生成任务',
+      genWithFocus: '带说明生成…',
+      genRunningShort: '生成中…',
+      genWorking: '正在生成任务草稿…',
+      genReady: '草稿就绪（{n} 项）',
+      genReadyUpd: '{id} 更新草稿就绪',
+      genRetry: '重试',
+      genUpdate: '从对话更新此任务',
+      genNew: '从对话生成新任务',
+      dismiss: '关闭',
     }
 
 
@@ -528,8 +466,9 @@ window.__ModuleLoader__.load({
     }
 
     function createBoardStore(ctx) {
-      let snap = { loaded: false, loading: false, error: null, rev: 0, state: null, runtime: {}, capabilities: {}, selectedTaskId: null, pendingTaskRef: null, navSeq: 0, sessionContexts: {} }
+      let snap = { loaded: false, loading: false, error: null, rev: 0, state: null, runtime: {}, capabilities: {}, selectedTaskId: null, pendingTaskRef: null, navSeq: 0, sessionContexts: {}, genBySession: {} }
       const listeners = new Set()
+      const genControllers = new Map()
       let channel = null
       let unsubFs = null
       let lastAt = 0
@@ -604,10 +543,10 @@ window.__ModuleLoader__.load({
 
       const toHttpErr = (res, json) => Object.assign(new Error(json?.message || json?.error || `HTTP ${res.status}`), { status: res.status, code: json?.code })
 
-      async function post(url, body) {
+      async function post(url, body, signal) {
         const fn = getFetch()
         if (typeof fn !== 'function') throw new Error('fetch unavailable')
-        const res = await fn(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) })
+        const res = await fn(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}), ...(signal ? { signal } : {}) })
         const json = await res.json().catch(() => null)
         if (!res.ok || json?.ok === false) throw toHttpErr(res, json)
         return json
@@ -741,6 +680,66 @@ window.__ModuleLoader__.load({
         if (switchPanel) ctx.get('layout')?.selectPanel?.(PANEL_ID)
       }
 
+      const setGen = (sid, entry) => {
+        if (!sid) return
+        const next = { ...snap.genBySession }
+        if (entry) {
+          delete next[sid]
+          next[sid] = entry
+          const keys = Object.keys(next)
+          if (keys.length > 32) {
+            for (const k of keys.slice(0, keys.length - 32)) delete next[k]
+          }
+        } else {
+          if (!(sid in next)) return
+          delete next[sid]
+        }
+        emit({ ...snap, genBySession: next })
+      }
+
+      function cancelGenerate(sessionId) {
+        const ac = genControllers.get(sessionId)
+        if (ac) { genControllers.delete(sessionId); try { ac.abort() } catch {} }
+        setGen(sessionId, null)
+      }
+
+      async function generateFromSession({ sessionId, mode = 'create', targetTaskId = '', focus = '', lang = 'zh', cwd = '' } = {}) {
+        if (!sessionId) return null
+        const prev = genControllers.get(sessionId)
+        if (prev) { genControllers.delete(sessionId); try { prev.abort() } catch {} }
+        const ac = new AbortController()
+        genControllers.set(sessionId, ac)
+        const cleanFocus = typeof focus === 'string' ? focus.trim().slice(0, 600) : ''
+        setGen(sessionId, { status: 'running', mode, targetTaskId, focus: cleanFocus, startedAt: Date.now() })
+        try {
+          const json = await post('task-board/generate-from-session', {
+            sessionId,
+            mode,
+            ...(targetTaskId ? { targetTaskId } : {}),
+            ...(cleanFocus ? { focus: cleanFocus } : {}),
+            lang,
+            ...(cwd ? { cwd } : {}),
+          }, ac.signal)
+          if (disposed || genControllers.get(sessionId) !== ac) return null
+          genControllers.delete(sessionId)
+          setGen(sessionId, {
+            status: 'ready',
+            mode: json.mode || mode,
+            targetTaskId: json.draft?.taskId || targetTaskId,
+            focus: cleanFocus,
+            result: json,
+            generatedAt: json.generatedAt || Date.now(),
+          })
+          return json
+        } catch (err) {
+          if (ac.signal.aborted || err?.name === 'AbortError') return null
+          if (disposed || genControllers.get(sessionId) !== ac) return null
+          genControllers.delete(sessionId)
+          setGen(sessionId, { status: 'error', mode, targetTaskId, focus: cleanFocus, error: errMsg(err) })
+          return null
+        }
+      }
+
       const onFsEvent = ev => {
         if (disposed || (typeof ev?.rev === 'number' && ev.rev === snap.rev)) return
         if (d?.hidden) { dirty = true; return }
@@ -780,9 +779,12 @@ window.__ModuleLoader__.load({
           return () => { listeners.delete(fn); syncFsSub() }
         },
         refresh, scheduleRefresh, operate, startSession, ackRuntime, fetchMessageText, setActiveSession, selectTask, openBoard, openSession,
+        generateFromSession, cancelGenerate, clearGenerate: cancelGenerate, getActiveSession: () => activeSessionId,
         dispose() {
           disposed = true
           if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null }
+          for (const ac of genControllers.values()) { try { ac.abort() } catch {} }
+          genControllers.clear()
           listeners.clear()
           syncFsSub()
           w?.removeEventListener?.('focus', onWake)
@@ -800,6 +802,10 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, 'zh', ZH), 'task-board: zh')
         const t = ctx.locale.bind(NS)
         const tf = (tr, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), tr(key))
+        const getLang = () => {
+          const s = ctx.locale.getSnapshot?.()
+          return String(s?.active || s?.language || s?.locale || '').startsWith('zh') ? 'zh' : 'en'
+        }
         const cleanups = []
         const store = createBoardStore(ctx)
         cleanups.push(() => store.dispose())
@@ -1018,6 +1024,7 @@ window.__ModuleLoader__.load({
         function SessionPanelActions({ sessionId, t: stT }) {
           const tr = stT ?? t
           const txt = useSlice(store, snap => {
+            if (snap.genBySession?.[sessionId]?.status === 'running') return tr('genRunningShort')
             const { activeTask, mentionedTasks } = resolveSession(snap, sessionId)
             if (activeTask) {
               const id = taskIdent(snap.state, activeTask)
@@ -1031,15 +1038,20 @@ window.__ModuleLoader__.load({
 
         function SessionPanelSection({ sessionId, dismissOverlay, renderFactorySlot, t: stT }) {
           const tr = stT ?? t
-          useSlice(store, snap => {
+          const { genState, canGen } = useSlice(store, snap => {
             const { activeTask, mentionedTasks } = resolveSession(snap, sessionId)
             return {
               loaded: snap.loaded,
               rev: snap.rev,
               activeId: activeTask?.id ?? '',
               mentionSig: mentionedTasks.map(m => m.id).join('|'),
+              genState: snap.genBySession?.[sessionId] ?? null,
+              canGen: snap.capabilities?.generate !== false,
             }
           }, shallowEq)
+          const sidRef = React.useRef(sessionId)
+          sidRef.current = sessionId
+          React.useEffect(() => () => { sidRef.current = '' }, [])
 
           const [quickOpen, setQuickOpen] = React.useState(false)
           const [draft, setDraft] = React.useState('')
@@ -1080,6 +1092,15 @@ window.__ModuleLoader__.load({
           const openOnBoard = taskId => {
             dismissOverlay?.()
             store.openBoard(taskId)
+          }
+
+          const startGen = (mode, targetTaskId = '', focus = '') => {
+            const sid = sessionId
+            void store.generateFromSession({ sessionId: sid, mode, targetTaskId, focus, lang: getLang(), cwd: cwdOf(sid) }).then(res => {
+              if (res && !modalState && (sidRef.current === sid || store.getActiveSession() === sid)) {
+                setModal({ kind: 'generate', sessionId: sid })
+              }
+            })
           }
 
           const runOp = async (op, ok) => {
@@ -1186,14 +1207,53 @@ window.__ModuleLoader__.load({
                 type: 'button', 'aria-label': tr('moreActs'), 'aria-haspopup': 'menu', 'aria-expanded': actMenuOpen,
                 onClick: e => { e.stopPropagation(); setActMenuOpen(v => !v) },
               }, h(IconEllipsisOutlineRegular, { size: 16 })),
-              items: taskMenuItems(tr, busy),
+              items: taskMenuItems(tr, busy, canGen),
               onSelect: id => {
                 setActMenuOpen(false)
                 if (id === 'open') openOnBoard(activeTask.id)
+                else if (id === 'gen_update') startGen('update', activeTask.id)
+                else if (id === 'gen_create') startGen('create')
                 else if (id === 'unlink') setModal({ kind: 'unlink', sessionId, taskId: activeTask.id, ident: activeIdent, title: activeTask.title })
               },
             }),
           }) : null
+
+          const sparkle = IconSparkleRegular ? h(IconSparkleRegular, { size: 16 }) : null
+          const dismissBtn = stop => h('button', {
+            type: 'button', className: 'tbc-dx', 'aria-label': tr('dismiss'),
+            onClick: e => { if (stop) e.stopPropagation(); store.clearGenerate(sessionId) },
+          }, h(IconCloseOutlineRegular, { size: 12 }))
+          const genDraft = genState?.result?.draft
+          const genRow = !genState ? null
+            : genState.status === 'running' ? panelRow({
+              kind: 'gen',
+              cls: 'tbc-gen',
+              icon: sparkle,
+              title: h(TextShimmer, null, tr('genWorking')),
+              onClick: () => setModal({ kind: 'generate', sessionId }),
+              trail: h('button', {
+                type: 'button', className: 'tbc-bb',
+                onClick: e => { e.stopPropagation(); store.cancelGenerate(sessionId) },
+              }, tr('cancel')),
+            })
+              : genState.status === 'ready' ? panelRow({
+                kind: 'gen',
+                cls: 'tbc-gen is-ready',
+                icon: sparkle,
+                title: genDraft?.kind === 'update'
+                  ? tf(tr, 'genReadyUpd', { id: genDraft.identifier || activeIdent })
+                  : tf(tr, 'genReady', { n: genDraft?.tasks?.length ?? 0 }),
+                onClick: () => setModal({ kind: 'generate', sessionId }),
+                trail: dismissBtn(true),
+              })
+                : genState.status === 'error' ? h('div', { className: 'tbc-gen-err', role: 'alert' },
+                  h('span', { className: 'tbc-er tbc-e', style: { flex: 1 } }, genState.error),
+                  h('button', {
+                    type: 'button', className: 'tbc-bb',
+                    onClick: () => startGen(genState.mode || 'create', genState.targetTaskId || '', genState.focus || ''),
+                  }, tr('genRetry')),
+                  dismissBtn(false))
+                  : null
 
           const body = h('div', { className: 'tbc-c tbc-sc', 'data-task-board-section': '' },
             err ? h('div', { className: 'tbc-r', style: { padding: '2px 6px' } },
@@ -1202,6 +1262,7 @@ window.__ModuleLoader__.load({
                 size: 'sm', variant: 'outline', disabled: busy,
                 onClick: () => { setErr(''); setIsConflict(false); void store.refresh({ force: true, sessionId }) },
               }, tr('reload')) : null) : null,
+            genRow,
             activeTask ? h(React.Fragment, null,
               wrapHover(activeRow, renderTaskDetails(activeTask, subs.length > 0 ? `${tr('subtasks')} ${subDone}/${subs.length}` : ''), actMenuOpen),
               h('div', { className: 'tbc-props' },
@@ -1252,6 +1313,18 @@ window.__ModuleLoader__.load({
                   }),
                   subsFoldable ? renderFold('subs-fold', tr('subtasks'), subsExpanded, subs.length - PANEL_FOLD_LIMIT, () => setSubsExpanded(v => !v)) : null)) : null)
               : h(React.Fragment, null,
+                canGen && genState?.status !== 'running' ? panelRow({
+                  kind: 'gen-act',
+                  cls: 'tbc-gen-act',
+                  icon: sparkle,
+                  title: tr('genFromChat'),
+                  onClick: () => startGen('create'),
+                  trailProps: { className: 'tbc-ra' },
+                  trail: wrapTip(tr('genWithFocus'), h('button', {
+                    type: 'button', className: 'tbc-dx', 'aria-label': tr('genWithFocus'),
+                    onClick: e => { e.stopPropagation(); setModal({ kind: 'generate', sessionId, mode: 'create', promptFirst: true }) },
+                  }, h(IconEditOutlineRegular, { size: 13 })), 'top'),
+                }) : null,
                 panelRow({
                   cls: 'tbc-tr',
                   icon: h(IconPlusOutlineRegular, { size: 16 }),
@@ -1323,10 +1396,17 @@ window.__ModuleLoader__.load({
           return HoverCardGroup ? h(HoverCardGroup, null, body) : body
         }
 
-        const taskMenuItems = (tr, disabled = false) => [
-          { id: 'open', label: tr('openBoard'), icon: h(IconRightUpOutlineRegular, { size: 14 }) },
-          { id: 'unlink', label: tr('unlink'), icon: h(IconCloseOutlineRegular, { size: 14 }), danger: true, ...(disabled ? { disabled: true } : {}) },
-        ]
+        const taskMenuItems = (tr, disabled = false, canGen = false) => {
+          const sp = IconSparkleRegular ? h(IconSparkleRegular, { size: 14 }) : null
+          return [
+            { id: 'open', label: tr('openBoard'), icon: h(IconRightUpOutlineRegular, { size: 14 }) },
+            ...(canGen ? [
+              { id: 'gen_update', label: tr('genUpdate'), icon: sp, ...(disabled ? { disabled: true } : {}) },
+              { id: 'gen_create', label: tr('genNew'), icon: sp, ...(disabled ? { disabled: true } : {}) },
+            ] : []),
+            { id: 'unlink', label: tr('unlink'), icon: h(IconCloseOutlineRegular, { size: 14 }), danger: true, ...(disabled ? { disabled: true } : {}) },
+          ]
+        }
 
         function UnlinkConfirmModal({ sessionId, taskId, ident, title, onClose, t: stT }) {
           const tr = stT ?? t
@@ -1435,7 +1515,9 @@ window.__ModuleLoader__.load({
           const modalNode = !active ? null
             : active.kind === 'unlink'
               ? h(UnlinkConfirmModal, { ...active, onClose: () => setModal(null), t: stT ?? t })
-              : h(LazyTaskActionModal, { sessionId: active.sessionId ?? '', initialTitle: active.initialTitle ?? '', allowNote: false, onNotice: showOverlayToast, onClose: () => setModal(null), t: stT ?? t })
+              : active.kind === 'generate'
+                ? h(LazyTaskGenerateModal, { ...active, onNotice: showOverlayToast, onClose: () => setModal(null), t: stT ?? t })
+                : h(LazyTaskActionModal, { sessionId: active.sessionId ?? '', initialTitle: active.initialTitle ?? '', allowNote: false, onNotice: showOverlayToast, onClose: () => setModal(null), t: stT ?? t })
           const toastNode = toast && Toast ? h(Toast, {
             key: `tbc-toast-${toast.id}`,
             text: toast.text,
@@ -1716,6 +1798,7 @@ window.__ModuleLoader__.load({
         }
         const LazyBoardPage = createLazyView('BoardPage')
         const LazyTaskActionModal = createLazyView('TaskActionModal', true)
+        const LazyTaskGenerateModal = createLazyView('TaskGenerateModal', true)
         const LazySettingsSection = createLazyView('SettingsSection')
 
         const bus = hashMenuBus()
@@ -1845,8 +1928,8 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.tbc-c,.tbc-bd,.tbc-pg,.tbc-dk,.tbc-ac,.tbc-set,.tbc-hm-menu,.tbc-modal{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--dsw-alias-interactive-bg-hover);--er:var(--dsw-alias-state-error-primary)}
-.tbc-c,.tbc-gr,.tbc-ls,.tbc-tv-body,.tbc-quick,.tbc-set,.tbc-set-head,.tbc-set-copy{display:flex;flex-direction:column;min-width:0}
+      'client.css': { text: () => `.tbc-c,.tbc-bd,.tbc-pg,.tbc-dk,.tbc-ac,.tbc-hm-menu,.tbc-modal{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--dsw-alias-interactive-bg-hover);--er:var(--dsw-alias-state-error-primary)}
+.tbc-c,.tbc-gr,.tbc-ls,.tbc-tv-body,.tbc-quick{display:flex;flex-direction:column;min-width:0}
 .tbc-r{display:flex;align-items:center;gap:6px;min-width:0}
 .tbc-e,.tbc-hm-name,.tbc-hm-desc{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .tbc-tv-pill,.tbc-ins,.tbc-bd,.tbc-pill-sel,.tbc-ckw,.tbc-ra,.tbc-bb,.tbc-dk,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-meta{display:inline-flex;align-items:center}
@@ -1870,7 +1953,7 @@ window.__ModuleLoader__.load({
 .tbc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}
 .tbc-sc{gap:0;color:var(--c1)}.tbc-pg{font:var(--dsw-font-xxs-12);color:var(--c3);font-variant-numeric:tabular-nums}
 .tbc-dt{width:7px;height:7px;flex:none;border-radius:50%}.tbc-dt-row{width:8px;height:8px}
-[data-task-board-section] .tbc-tr{color:var(--c2)}[data-task-board-section] .tbc-tr [data-row-part=icon]{color:var(--c3)}[data-tbc-row] [data-row-part=detail]{font-variant-numeric:tabular-nums}[data-task-board-section] .tbc-dn{color:var(--c3);text-decoration:line-through}
+[data-task-board-section] .tbc-tr{color:var(--c2)}[data-task-board-section] .tbc-tr [data-row-part=icon]{color:var(--c3)}[data-task-board-section] .tbc-gen-act [data-row-part=icon],[data-task-board-section] .tbc-gen [data-row-part=icon]{color:var(--dsw-alias-state-business-primary)}[data-task-board-section] .tbc-gen.is-ready{background:var(--dsw-alias-state-business-tertiary);border-radius:var(--dsw-radius-sm)}.tbc-gen-err{display:flex;align-items:center;gap:6px;padding:4px 6px;margin-bottom:2px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-interactive-bg-hover-danger);min-width:0}[data-tbc-row] [data-row-part=detail]{font-variant-numeric:tabular-nums}[data-task-board-section] .tbc-dn{color:var(--c3);text-decoration:line-through}
 .tbc-pill-sel{gap:5px;height:22px;padding:0 7px;border:.5px solid var(--b2);border-radius:var(--dsw-radius-xs);background:var(--bg1);color:var(--c1);font:var(--dsw-font-xxs-12);line-height:1;cursor:pointer;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
 .tbc-pill-sel.is-muted{color:var(--c3)}.tbc-props{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0 6px 4px 30px}
 .tbc-gr{margin-top:4px;padding-top:4px;border-top:.5px solid var(--b1)}.tbc-ls{margin:0;padding:0;list-style:none}
@@ -1890,16 +1973,13 @@ window.__ModuleLoader__.load({
 .tbc-di{flex:none;white-space:nowrap;font-weight:500;color:var(--c2)}.tbc-sp{flex:none;color:var(--b2)}.tbc-ds{flex:none}
 .tbc-dx,.tbc-ac{padding:0;border:0;background:transparent;color:var(--c3);cursor:pointer}
 .tbc-dx{flex:none;width:20px;height:20px;border-radius:var(--dsw-radius-xs)}.tbc-ac{width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));border-radius:var(--dsw-radius-sm)}
-.tbc-er,.tbc-mt{margin:0;font-size:12px}.tbc-mt{color:var(--c3)}
-.tbc-set{gap:14px;max-width:560px}.tbc-set-head{gap:4px}.tbc-set-head h3{margin:0;font-size:18px;font-weight:700;color:var(--c1)}.tbc-set-head p{margin:0;font-size:13px;color:var(--c2)}
-.tbc-set-card{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4));border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
-.tbc-set-copy{gap:3px}.tbc-set-copy strong{font-size:13px;font-weight:500;color:var(--c1)}.tbc-set-copy span{font-size:12px;color:var(--c3);line-height:1.45}
+.tbc-er{margin:0;font-size:12px}
 .tbc-hm-anchor{display:none}.tbc-hm-menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:68;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:var(--dsw-radius-md);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--b1)}
 .tbc-hm-title{padding:5px 8px 2px;font-size:11px;line-height:15px;color:var(--c3)}.tbc-hm-title:not(:first-child){margin-top:4px;padding-top:7px;border-top:.5px solid var(--b1)}
 .tbc-hm-item{display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--c1);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}.tbc-hm-item[aria-selected=true]{background:var(--hv)}
 .tbc-hm-hash{flex:none;width:18px;text-align:center;color:var(--dsw-alias-menu-icon,var(--c3))}.tbc-hm-name{flex:none;max-width:55%}
 .tbc-hm-meta{flex:none;gap:4px;font-size:12px;color:var(--c3)}.tbc-hm-desc{flex:1;text-align:right;font-size:12px;color:var(--c3)}
-@media (hover:hover){[data-inspect-scope]:hover .tbc-ins{opacity:1}[data-task-board-section] .tbc-tr:hover{color:var(--c1)}[data-task-board-section] .tbc-tr:hover [data-row-part=icon]{color:var(--c2)}[data-tbc-row=mentioned] .tbc-ra{display:none}[data-tbc-row=mentioned]:hover .tbc-ra,[data-tbc-row=mentioned]:focus-within .tbc-ra{display:inline-flex}.tbc-bb:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--hv);color:var(--c1)}.tbc-tv-pill:hover,.tbc-ins:hover,.tbc-pill-sel:hover,.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--hv);color:var(--c1)}}
+@media (hover:hover){[data-inspect-scope]:hover .tbc-ins{opacity:1}[data-task-board-section] .tbc-tr:hover{color:var(--c1)}[data-task-board-section] .tbc-tr:hover [data-row-part=icon]{color:var(--c2)}[data-tbc-row=mentioned] .tbc-ra,[data-tbc-row=gen-act] .tbc-ra{display:none}[data-tbc-row=mentioned]:hover .tbc-ra,[data-tbc-row=mentioned]:focus-within .tbc-ra,[data-tbc-row=gen-act]:hover .tbc-ra,[data-tbc-row=gen-act]:focus-within .tbc-ra{display:inline-flex}.tbc-bb:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--hv);color:var(--c1)}.tbc-tv-pill:hover,.tbc-ins:hover,.tbc-pill-sel:hover,.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--hv);color:var(--c1)}}
 @media (pointer:coarse){.tbc-bb{height:26px;padding:0 10px}}
 @media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-input{min-height:36px}.tbc-input input{font-size:16px}}
 @media (max-width:768px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}

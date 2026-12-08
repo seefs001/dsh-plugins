@@ -6,6 +6,7 @@ import { basename, extname, isAbsolute, join, relative, resolve as resolvePath, 
 import { promisify } from 'node:util'
 import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir } from './dsh-fs.js'
 import { createBoardFsStore } from './fs-store.js'
+import { generateTasksFromSession } from './generator.js'
 import { createRuntimeTracker } from './runtime.js'
 import {
   ASSET_MEDIA_TYPES,
@@ -54,6 +55,7 @@ export const FILE_PREVIEW_PATH = '/task-board/file-preview'
 export const SKILLS_PATH = '/task-board/skills'
 export const UPLOAD_PATH = '/task-board/upload'
 export const ASSET_PATH = '/task-board/asset'
+export const GENERATE_PATH = '/task-board/generate-from-session'
 export const READ_TOOL = 'board_read'
 export const WRITE_TOOL = 'board_write'
 export const SOURCE_KIND = 'task-board'
@@ -100,6 +102,7 @@ const PRUNE_INTERVAL_MS = 10 * 60_000
 const PROMPT_TIMEOUT_MS = 30_000
 const AS_BUILT_TIMEOUT_MS = 25_000
 const AS_BUILT_MAX_CHARS = 1500
+const GENERATE_TIMEOUT_MS = 90_000
 const GIT_TIMEOUT_MS = 5_000
 const READ_ACK_TOOL_NAMES = new Set(['read', 'read_file', 'view', 'board_read'])
 const MUTATING_TOOL_NAMES = new Set([
@@ -122,6 +125,7 @@ const RUNTIME_FLUSH_ACTIONS = new Set([
   'link_session',
   'unlink_session',
   'set_session_active_task',
+  'commit_generated_draft',
   'update_project',
   'delete_task',
   'delete',
@@ -1252,9 +1256,19 @@ export function apply(ctx) {
         : null
       const sessionId = (params.get('sessionId') ?? '').trim()
       const runtimeSnap = buildRuntimeSnapshot(state, collectRuntimeSessionIds(state, sessionId ? [sessionId] : []))
+      const llmSvc = ctx.get?.('llm')
       const capabilities = {
         worktrees: Boolean(ctx.get?.('worktrees')),
         attachments: Boolean(ctx.get?.('attachments')),
+        generate: Boolean(
+          typeof llmSvc?.stream === 'function'
+          && typeof llmSvc?.resolveCallConfig === 'function'
+          && (
+            typeof ctx.get?.('sessionQuery')?.readSession === 'function'
+            || ctx.get?.('sessions')
+            || ctx.get?.('agents')
+          ),
+        ),
       }
       const sessionContext = sessionId ? await buildSessionContext(state, sessionId) : null
       if (sinceRev !== null && sinceRev === state.rev) {
@@ -1917,6 +1931,96 @@ export function apply(ctx) {
       }
     },
   }), `task-board: POST ${AS_BUILT_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: GENERATE_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'POST only' }, { allow: 'POST' })
+      }
+      const body = await readJsonObject(req, res)
+      if (!body) return
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+      if (!sessionId || sessionId.length > 200) {
+        return sendJson(res, 400, { ok: false, code: 'invalid_session', message: 'sessionId is required' })
+      }
+      const mode = body.mode === undefined || body.mode === null || body.mode === '' ? 'create' : body.mode
+      if (mode !== 'create' && mode !== 'update') {
+        return sendJson(res, 400, { ok: false, code: 'invalid_mode', message: 'mode must be "create" or "update"' })
+      }
+      const targetTaskId = typeof body.targetTaskId === 'string' && body.targetTaskId.trim()
+        ? body.targetTaskId.trim()
+        : null
+      const focus = typeof body.focus === 'string' ? body.focus.trim().slice(0, 600) : ''
+      const lang = body.lang === 'zh' ? 'zh' : (body.lang === 'en' ? 'en' : '')
+      const bodyCwd = typeof body.cwd === 'string' ? normalizeCwd(body.cwd) : null
+
+      const controller = new AbortController()
+      const onClose = () => {
+        if (!res.writableEnded) controller.abort(new OpError('Request aborted by client', 'aborted', 499))
+      }
+      res.on?.('close', onClose)
+      const timer = setTimeout(() => {
+        controller.abort(new OpError('Task generation timed out', 'generate_timeout', 504))
+      }, GENERATE_TIMEOUT_MS)
+      timer.unref?.()
+
+      try {
+        const state = await readState()
+        const sessionInfo = await resolveSessionInfo(sessionId)
+        let events = Array.isArray(sessionInfo.events) ? sessionInfo.events : null
+        let sessionCwd = sessionInfo.cwd || ''
+        if (events === null) {
+          const sq = ctx.get?.('sessionQuery')
+          if (typeof sq?.readSession === 'function') {
+            try {
+              const record = await sq.readSession(sessionId)
+              if (Array.isArray(record?.events)) events = record.events
+              if (!sessionCwd) {
+                sessionCwd = events?.findLast(e => e?.type === 'workspace-root/change')?.data?.cwd ?? record?.session?.cwd ?? ''
+              }
+            } catch {}
+          }
+        }
+        const effectiveCwd = normalizeCwd(sessionCwd) ?? bodyCwd ?? normalizeCwd(ctx.workingDirectory?.defaultDirectory) ?? null
+        const generated = await generateTasksFromSession(ctx, {
+          state,
+          sessionId,
+          events: Array.isArray(events) ? events : [],
+          cwd: effectiveCwd,
+          dshHome,
+          mode,
+          targetTaskId,
+          focus,
+          lang,
+          signal: controller.signal,
+        })
+        return sendJson(res, 200, {
+          ok: true,
+          mode,
+          sessionId,
+          generatedAt: Date.now(),
+          route: generated.route,
+          routeLabel: generated.routeLabel,
+          summary: generated.summary,
+          draft: generated.draft,
+        })
+      } catch (error) {
+        if (controller.signal.aborted && (res.writableEnded || res.destroyed)) return
+        if (controller.signal.aborted && controller.signal.reason instanceof OpError) {
+          if (controller.signal.reason.code === 'aborted') return
+          return sendOpError(res, controller.signal.reason, 'generate_timeout')
+        }
+        if (controller.signal.aborted) return
+        sendOpError(res, error, 'generate_failed')
+      } finally {
+        clearTimeout(timer)
+        res.off?.('close', onClose)
+      }
+    },
+  }), `task-board: POST ${GENERATE_PATH}`)
 
   ctx.on?.('agent/pre-step', async ({ agent, signal }, next) => {
     const decision = await next()

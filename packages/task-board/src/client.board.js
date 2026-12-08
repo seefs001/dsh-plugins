@@ -6,13 +6,13 @@ window.__ModuleLoader__.load({
     let ReactDOM = null
     try { ReactDOM = require('react-dom') } catch {}
     const {
-      Button, Checkbox, ImageLightbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, Toast, Tooltip, writeClipboard,
+      Button, Checkbox, ImageLightbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, TextShimmer, Toast, Tooltip, writeClipboard,
       IconBranchOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
       IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
       IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular, IconFlatListOutlineRegular,
       IconLinkOutlineRegular, IconListPenOutlineRegular, IconNewChatOutlineRegular, IconPlayOutlineRegular,
       IconPlusOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular,
-      IconSlidersTwoOutlineRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
+      IconSlidersTwoOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const memo = typeof React.memo === 'function' ? React.memo : fn => fn
@@ -542,6 +542,114 @@ window.__ModuleLoader__.load({
       asBuiltSavedFallback: 'As-built written to Spec (structured summary)',
       asBuiltFailed: 'Failed to generate As-built',
       projEvidencesBadge: '{n} req. ev.',
+      saving: 'Saving…',
+      modalTitle: 'Send to Task Board',
+      quickTitle: 'New Task',
+      loadingMsg: 'Loading message…',
+      mCreate: 'Create Task',
+      mNote: 'Save as Note',
+      fTitle: 'Title',
+      fDesc: 'Description',
+      fPrj: 'Project',
+      fPrjAuto: 'Current workspace (auto)',
+      fTask: 'Target task',
+      fNote: 'Note',
+      bindReplaceHint: 'Currently bound to {id}; binding replaces it.',
+      noTasks: 'No tasks yet.',
+      saveNote: 'Save note',
+      noteSaved: 'Note saved',
+      reqTitle: 'Title is required.',
+      reqNote: 'Note is required.',
+      reqTask: 'Select a task.',
+      err_duplicate_project_key: 'Project key already exists.',
+      err_duplicate_project_cwd: 'Another project already tracks this directory.',
+      err_duplicate_stage: 'A stage with this name already exists.',
+      err_duplicate_label: 'A label with this name already exists.',
+      err_max_projects: 'Project limit reached.',
+      err_max_stages: 'Stage limit reached.',
+      err_max_labels: 'Label limit reached.',
+      err_invalid_due_date: 'Due date must use YYYY-MM-DD format.',
+      err_invalid_project_key: 'Project key must be 2 to 12 uppercase letters, digits, or underscores starting with a letter.',
+      err_stage_not_in_project: 'Selected stage does not belong to this project.',
+      err_cross_project_parent: 'Parent task must belong to the same project.',
+      err_invalid_parent: 'Cannot nest a task under itself or its descendant.',
+      err_last_stage: 'Cannot delete the last stage.',
+      err_last_project: 'Cannot delete the last project.',
+      err_stage_has_tasks: 'Select a target stage to migrate existing tasks first.',
+      err_project_has_tasks: 'Select a target project to migrate existing tasks first.',
+      err_worktree_error: 'Could not create Git worktree.',
+      err_max_links: 'Linked resource limit reached.',
+      err_invalid_link_kind: 'Unsupported resource type.',
+      err_invalid_link_ref: 'Resource path or ID is required.',
+      err_forbidden_path: 'File path is outside the allowed workspace.',
+      setTitle: 'Task Board',
+      setDesc: 'Configure automatic board behavior across DSH conversations.',
+      setAutoReview: 'Auto-move In Progress task to Review on turn end',
+      setAutoReviewHint: 'When a linked chat finishes a turn without errors, moves bound open tasks currently in the first In Progress stage to Review.',
+      setOpenBoard: 'Open Task Board',
+      setSaved: 'Saved',
+      genTitle: 'Generate tasks from chat',
+      genUpdateTitle: 'Update task from chat',
+      genUpdateTitleId: 'Update {id} from chat',
+      genPreflightHint: 'Optional instructions to steer how tasks are extracted or updated from this conversation.',
+      genModeLabel: 'Generation mode',
+      genModeCreate: 'Create new task(s)',
+      genModeUpdate: 'Update {id}',
+      genFocusLabel: 'Instructions (optional)',
+      genFocusPh: 'e.g. Split into backend & frontend tasks, focus on API contract…',
+      genStartBtn: 'Start generating',
+      genRunningTitle: 'Analyzing conversation and drafting tasks…',
+      genRunningHint: 'You can close this dialog and keep working; a ready banner will appear in the sidebar.',
+      genKeepBg: 'Continue in background',
+      genCancelBtn: 'Cancel generation',
+      genRefinePh: 'Refine instructions and regenerate…',
+      genRegenerate: 'Regenerate',
+      genEmptyDraft: 'No tasks were extracted from this conversation. Add instructions above and regenerate.',
+      genSelectedCount: '{m} of {n} selected',
+      genTaskNum: 'Task {n}',
+      genNoParent: 'None (top-level task)',
+      genBoundTag: 'Current chat',
+      genNewLabelPrefix: 'New: ',
+      genSpecLabel: 'Spec (Markdown)',
+      genSpecPh: 'Task details, context, acceptance criteria…',
+      genAddSubtask: 'Add subtask',
+      genSubtaskPh: 'Subtask title…',
+      genRemoveSubtask: 'Remove subtask',
+      genBindSession: 'Create and bind current conversation',
+      genDiscard: 'Discard draft',
+      genLater: 'Review later',
+      genCreateOne: 'Create task',
+      genCreateMany: 'Create {n} tasks',
+      genApplyUpdate: 'Apply updates',
+      genSubmitting: 'Applying…',
+      genNeedTitle: 'All selected tasks require a title.',
+      genNeedSelection: 'Select at least one task to create.',
+      genRevert: 'Revert',
+      genChangedPrefix: 'Changed',
+      genNewSubtasks: 'New subtasks',
+      genNewLinks: 'New linked resources',
+      genAppendNote: 'Append task note',
+      genNotePh: 'Summary or decision to record as a note…',
+      genNoChanges: 'No changes to apply.',
+      genConflictRegen: 'Refresh & regenerate',
+      genField_title: 'Title',
+      genField_description: 'Spec',
+      genField_projectId: 'Project',
+      genField_statusId: 'Stage',
+      genField_priority: 'Priority',
+      genField_dueAt: 'Due date',
+      genField_labels: 'Labels',
+      genField_subtasks: 'Subtasks',
+      genField_links: 'Links',
+      genField_note: 'Note',
+      genModelTitle: 'Conversation-to-task model',
+      genModelHint: 'Model used when generating or updating tasks from a conversation. Defaults to following the current chat model.',
+      genModelAuto: 'Follow current conversation (default)',
+      genModelLoading: 'Follow current conversation (loading models…)',
+      genModelUnavailable: 'Follow current conversation (choices unavailable)',
+      genRetry: 'Retry',
+      genDismiss: 'Dismiss',
+      genBindThis: 'Bind to this chat',
     }
 
     const ZH = {
@@ -1005,6 +1113,114 @@ window.__ModuleLoader__.load({
       asBuiltSavedFallback: '已生成结构化 As-built 并回写',
       asBuiltFailed: '生成 As-built 失败',
       projEvidencesBadge: '{n} 项证据',
+      saving: '保存中…',
+      modalTitle: '发送到任务看板',
+      quickTitle: '新建任务',
+      loadingMsg: '正在读取消息正文…',
+      mCreate: '创建任务',
+      mNote: '存为笔记',
+      fTitle: '标题',
+      fDesc: '描述',
+      fPrj: '项目',
+      fPrjAuto: '当前工作区（自动）',
+      fTask: '目标任务',
+      fNote: '笔记',
+      bindReplaceHint: '当前已绑定 {id}，勾选将替换为新任务。',
+      noTasks: '暂无任务。',
+      saveNote: '保存笔记',
+      noteSaved: '已保存笔记',
+      reqTitle: '请输入标题。',
+      reqNote: '请输入笔记。',
+      reqTask: '请选择任务。',
+      err_duplicate_project_key: '项目代号已存在。',
+      err_duplicate_project_cwd: '已有项目关联了该工作目录。',
+      err_duplicate_stage: '同名阶段已存在。',
+      err_duplicate_label: '同名标签已存在。',
+      err_max_projects: '项目数量已达上限。',
+      err_max_stages: '阶段数量已达上限。',
+      err_max_labels: '标签数量已达上限。',
+      err_invalid_due_date: '截止日期须使用 YYYY-MM-DD 格式。',
+      err_invalid_project_key: '项目代号须为 2 到 12 位以字母开头的大写字母、数字或下划线。',
+      err_stage_not_in_project: '所选阶段不属于该项目。',
+      err_cross_project_parent: '父任务须属于同一项目。',
+      err_invalid_parent: '不能将任务设为自身或其子任务的父级。',
+      err_last_stage: '无法删除最后一个阶段。',
+      err_last_project: '无法删除最后一个项目。',
+      err_stage_has_tasks: '请先选择迁移目标阶段再删除。',
+      err_project_has_tasks: '请先选择迁移目标项目再删除。',
+      err_worktree_error: '创建 Git Worktree 失败。',
+      err_max_links: '关联文档/画布数量已达上限。',
+      err_invalid_link_kind: '不支持的资源类型。',
+      err_invalid_link_ref: '请输入有效的资源路径或 ID。',
+      err_forbidden_path: '文件路径超出工作区允许范围。',
+      setTitle: '任务看板',
+      setDesc: '配置任务看板与对话的联动行为。',
+      setAutoReview: 'Agent 回合结束时自动移入 Review',
+      setAutoReviewHint: '关联对话正常结束且无错误时，自动将处于首个进行中（In Progress）阶段的开放任务移入 Review。',
+      setOpenBoard: '打开任务看板',
+      setSaved: '已保存',
+      genTitle: '从对话生成任务',
+      genUpdateTitle: '从对话更新任务',
+      genUpdateTitleId: '从对话更新 {id}',
+      genPreflightHint: '可选补充说明，用于引导从当前对话提取或更新任务的方式。',
+      genModeLabel: '生成模式',
+      genModeCreate: '新建任务',
+      genModeUpdate: '更新 {id}',
+      genFocusLabel: '生成说明（可选）',
+      genFocusPh: '例如：拆分为前后端任务、聚焦某项需求或指定目标项目（可选）…',
+      genStartBtn: '开始生成',
+      genRunningTitle: '正在分析对话并生成任务草稿…',
+      genRunningHint: '可先关闭弹窗继续工作，生成完成后右侧任务栏会出现就绪提示。',
+      genKeepBg: '后台继续',
+      genCancelBtn: '取消生成',
+      genRefinePh: '补充或调整说明，回车重新生成…',
+      genRegenerate: '重新生成',
+      genEmptyDraft: '未能从当前对话提取出任务，可在上方补充说明后重新生成。',
+      genSelectedCount: '已选 {m} / {n} 项',
+      genTaskNum: '任务 {n}',
+      genNoParent: '无（顶级任务）',
+      genBoundTag: '当前对话',
+      genNewLabelPrefix: '新建：',
+      genSpecLabel: '任务描述（Markdown）',
+      genSpecPh: '任务背景、具体要求与验收标准…',
+      genAddSubtask: '添加子任务',
+      genSubtaskPh: '输入子任务标题…',
+      genRemoveSubtask: '移除子任务',
+      genBindSession: '创建并绑定当前对话',
+      genDiscard: '丢弃草稿',
+      genLater: '稍后处理',
+      genCreateOne: '创建任务',
+      genCreateMany: '创建 {n} 个任务',
+      genApplyUpdate: '应用更新',
+      genSubmitting: '正在提交…',
+      genNeedTitle: '所有已勾选的任务均须填写标题。',
+      genNeedSelection: '请至少勾选一个要创建的任务。',
+      genRevert: '还原',
+      genChangedPrefix: '变更',
+      genNewSubtasks: '新增子任务',
+      genNewLinks: '新增关联资源',
+      genAppendNote: '追加任务笔记',
+      genNotePh: '要记录为任务笔记的进展或决策摘要…',
+      genNoChanges: '当前没有需要应用的变更。',
+      genConflictRegen: '刷新并重新生成',
+      genField_title: '标题',
+      genField_description: '描述',
+      genField_projectId: '项目',
+      genField_statusId: '阶段',
+      genField_priority: '优先级',
+      genField_dueAt: '截止日期',
+      genField_labels: '标签',
+      genField_subtasks: '子任务',
+      genField_links: '关联',
+      genField_note: '笔记',
+      genModelTitle: '对话生成任务模型',
+      genModelHint: '从对话自动生成或更新任务草稿时使用的模型，默认自动跟随当前会话。',
+      genModelAuto: '自动跟随当前会话（默认）',
+      genModelLoading: '自动跟随当前会话（正在加载模型…）',
+      genModelUnavailable: '自动跟随当前会话（可选模型暂不可用）',
+      genRetry: '重试',
+      genDismiss: '关闭',
+      genBindThis: '绑定当前对话',
     }
 
 
@@ -1406,7 +1622,7 @@ window.__ModuleLoader__.load({
 
     function createBoardPage(api) {
       const {
-        ctx, store, openSession, IconBoard, sessionTitleOf: hostSessionTitle, listRecentSessions, formatOpError,
+        ctx, store, openSession, IconBoard, sessionTitleOf: hostSessionTitle, listRecentSessions, formatOpError: hostFormatOpError,
         convSlot, retainSession, listConversationViews, subscribeConversationViews, navigatePanel,
       } = api
       const disposeEn = ctx.locale.register(NS, 'en', EN)
@@ -1414,8 +1630,20 @@ window.__ModuleLoader__.load({
 
       const t = ctx.locale.bind(NS)
       const tf = (key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), t(key))
+      const formatOpError = (err, fallbackTr) => {
+        const code = err?.code
+        if (typeof code === 'string' && code) {
+          const key = `err_${code}`
+          const local = t(key)
+          if (local && local !== key) return local
+        }
+        return hostFormatOpError ? hostFormatOpError(err, fallbackTr) : String(err?.message ?? err ?? t('opFailed'))
+      }
       const useLocale = () => React.useSyncExternalStore(fn => ctx.locale.subscribe(fn), () => ctx.locale.getSnapshot())
-      const activeLang = () => (ctx.locale.getSnapshot()?.active === 'zh' ? 'zh' : 'en')
+      const activeLang = () => {
+        const s = ctx.locale.getSnapshot?.()
+        return String(s?.active || s?.language || s?.locale || '').startsWith('zh') ? 'zh' : 'en'
+      }
       const langTag = () => (activeLang() === 'zh' ? 'zh-CN' : 'en')
       const wrapTip = (label, child, side = 'bottom') => (Tooltip
         ? h(Tooltip, { ...(child?.key != null ? { key: child.key } : {}), label, side, portal: true, delayMs: 400 }, child)
@@ -2874,9 +3102,7 @@ window.__ModuleLoader__.load({
         onCreated,
         onPreviewImage,
         showToast,
-        tr: externalT,
       }) {
-        const tr = externalT ?? api.t
         const projects = state?.projects ?? []
         const matchedProject = React.useMemo(() => {
           if (!cwd) return null
@@ -3083,8 +3309,8 @@ window.__ModuleLoader__.load({
             return
           }
           const body = note.trim()
-          if (!targetId) { setError(tr('reqTask')); return }
-          if (!body) { setError(tr('reqNote')); return }
+          if (!targetId) { setError(t('reqTask')); return }
+          if (!body) { setError(t('reqNote')); return }
           setBusy(true)
           setError(null)
           const res = await execOp({
@@ -3099,12 +3325,12 @@ window.__ModuleLoader__.load({
             setError(res.message)
             return
           }
-          showToast?.(tr('noteSaved'))
+          showToast?.(t('noteSaved'))
           onClose()
         }
 
         const projectOptions = [
-          ...(hasAutoWorkspace ? [{ value: '', label: tr('fPrjAuto'), icon: h('span', { className: 'tbp-dot is-global' }) }] : []),
+          ...(hasAutoWorkspace ? [{ value: '', label: t('fPrjAuto'), icon: h('span', { className: 'tbp-dot is-global' }) }] : []),
           ...projects.map(p => ({
             value: p.id,
             label: `${p.name} (${p.key})`,
@@ -3118,26 +3344,26 @@ window.__ModuleLoader__.load({
         return h(Modal, {
           open: true,
           onClose: () => { if (!busy) onClose() },
-          title: allowNote ? tr('modalTitle') : t('createTaskTitle'),
+          title: allowNote ? t('modalTitle') : t('createTaskTitle'),
           closeLabel: t('cancel'),
           className: 'tbp-modal tbp-modal-lg',
           contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
-            h(Button, { variant: 'primary', disabled: busy || loadingMsg || !canSubmit, onClick: submit }, busy ? tr('saving') : (mode === 'create' ? t('create') : tr('saveNote')))),
+            h(Button, { variant: 'primary', disabled: busy || loadingMsg || !canSubmit, onClick: submit }, busy ? t('saving') : (mode === 'create' ? t('create') : t('saveNote')))),
         }, h('form', { id: 'tbp-action-panel', className: 'tbp-form', onSubmit: submit },
           allowNote && SegmentedTabs ? h(SegmentedTabs, {
             size: 'sm',
-            label: tr('modalTitle'),
+            label: t('modalTitle'),
             value: mode,
             items: [
-              { id: 'tbp-mode-create', panelId: 'tbp-action-panel', value: 'create', label: tr('mCreate') },
-              { id: 'tbp-mode-note', panelId: 'tbp-action-panel', value: 'note', label: tr('mNote') },
+              { id: 'tbp-mode-create', panelId: 'tbp-action-panel', value: 'create', label: t('mCreate') },
+              { id: 'tbp-mode-note', panelId: 'tbp-action-panel', value: 'note', label: t('mNote') },
             ],
             onChange: next => { setMode(next); setError(null) },
           }) : null,
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
-          loadingMsg ? h('p', { className: 'tbp-composer-loading' }, tr('loadingMsg')) : null,
+          loadingMsg ? h('p', { className: 'tbp-composer-loading' }, t('loadingMsg')) : null,
           mode === 'create' ? h(React.Fragment, null,
             h('div', {
               className: 'tbp-composer-box',
@@ -3301,13 +3527,13 @@ window.__ModuleLoader__.load({
                 }, h('span', { className: 'tbp-label-dot' }), lbl.name)))) : null,
             sessionId ? h('div', { className: 'tbp-bind-row' },
               Checkbox
-                ? h(Checkbox, { checked: bind, disabled: busy, label: tr('bindThis'), onChange: v => { bindTouched.current = true; setBind(v) } })
-                : h('label', { className: 'tbp-bind-fallback' }, h('input', { type: 'checkbox', checked: bind, disabled: busy, onChange: e => { bindTouched.current = true; setBind(e.target.checked) } }), tr('bindThis')),
-              activeTask && bind ? h('p', { className: 'tbp-bind-hint' }, api.tf(tr, 'bindReplaceHint', { id: api.taskIdent(state, activeTask) })) : null) : null)
+                ? h(Checkbox, { checked: bind, disabled: busy, label: t('genBindThis'), onChange: v => { bindTouched.current = true; setBind(v) } })
+                : h('label', { className: 'tbp-bind-fallback' }, h('input', { type: 'checkbox', checked: bind, disabled: busy, onChange: e => { bindTouched.current = true; setBind(e.target.checked) } }), t('genBindThis')),
+              activeTask && bind ? h('p', { className: 'tbp-bind-hint' }, tf('bindReplaceHint', { id: api.taskIdent(state, activeTask) })) : null) : null)
             : h(React.Fragment, null,
-              noteChoices.length === 0 ? h('p', { className: 'tbp-composer-loading' }, tr('noTasks'))
+              noteChoices.length === 0 ? h('p', { className: 'tbp-composer-loading' }, t('noTasks'))
                 : h('div', { className: 'tbp-field' },
-                  h('label', { htmlFor: 'tbp-ta-task' }, tr('fTask')),
+                  h('label', { htmlFor: 'tbp-ta-task' }, t('fTask')),
                   h(SelectField, {
                     id: 'tbp-ta-task',
                     value: targetId,
@@ -3323,7 +3549,7 @@ window.__ModuleLoader__.load({
                     onChange: setTargetId,
                   })),
               h('div', { className: 'tbp-field' },
-                h('label', { htmlFor: 'tbp-ta-note' }, tr('fNote')),
+                h('label', { htmlFor: 'tbp-ta-note' }, t('fNote')),
                 h('div', { className: 'tbp-composer-box' },
                   h('textarea', {
                     id: 'tbp-ta-note',
@@ -4323,12 +4549,17 @@ window.__ModuleLoader__.load({
               h('div', { className: 'tbp-switch-copy' },
                 h('strong', null, t('autoMoveToReviewLabel')),
                 h('span', null, t('autoMoveToReviewHint'))),
-              h(Switch, {
-                checked: Boolean(state.settings?.autoMoveToReviewOnTurnEnd),
-                disabled: busy,
-                onChange: val => void toggleAutoReview(val),
-                label: t('autoMoveToReviewLabel'),
-              })),
+            h(Switch, {
+              checked: Boolean(state.settings?.autoMoveToReviewOnTurnEnd),
+              disabled: busy,
+              onChange: val => void toggleAutoReview(val),
+              label: t('autoMoveToReviewLabel'),
+            })),
+            h(GenerateModelSetting, {
+              state,
+              disabled: busy,
+              showToast,
+            }),
             h(KickoffTemplateEditor, {
               state,
               projectId: scopeId || '',
@@ -10053,9 +10284,1133 @@ window.__ModuleLoader__.load({
           }) : null)
       }
 
-      function TaskActionModal({ sessionId = '', messageId = '', initialTitle = '', initialBody = '', allowNote = true, onClose, onNotice, t: stT }) {
+      function GenerateModelSetting({ state, disabled = false, showToast, onSaved, onError }) {
+        useLocale()
+        const [choices, setChoices] = React.useState(null)
+        const [saving, setSaving] = React.useState(false)
+        React.useEffect(() => {
+          let active = true
+          async function loadChoices() {
+            try {
+              const response = await ctx.remote.models.catalog()
+              if (!active) return
+              if (!response.ok) throw new Error(response.error.message)
+              const groups = Array.isArray(response.value?.groups) ? response.value.groups : []
+              const nativeGroups = groups.filter(g => g && !String(g.id ?? '').startsWith('acp-'))
+              const modelMap = new Map()
+              const options = nativeGroups.flatMap(group => (Array.isArray(group.models) ? group.models : []).map(model => {
+                const label = `${model.name} · ${group.name}`
+                const key = JSON.stringify({ provider: group.id, model: model.id })
+                modelMap.set(key, model)
+                return { value: key, label }
+              }))
+              setChoices({ modelMap, options })
+            } catch {
+              if (active) setChoices({ modelMap: new Map(), options: [] })
+            }
+          }
+          void loadChoices()
+          return () => { active = false }
+        }, [])
+
+        const saved = state?.settings?.generateModel ?? null
+        const modelValue = saved?.provider && saved?.model
+          ? JSON.stringify({ provider: saved.provider, model: saved.model })
+          : ''
+        const autoLabel = choices === null
+          ? t('genModelLoading')
+          : choices.options.length > 0
+            ? t('genModelAuto')
+            : t('genModelUnavailable')
+        const rawOptions = choices?.options ?? []
+        const hasSavedInOpts = !modelValue || rawOptions.some(o => o.value === modelValue)
+        const modelOptions = [
+          { value: '', label: autoLabel },
+          ...(!hasSavedInOpts && saved ? [{ value: modelValue, label: `${saved.model} · ${saved.provider}` }] : []),
+          ...rawOptions,
+        ]
+        const activeModel = modelValue ? (choices?.modelMap?.get(modelValue) ?? null) : null
+        const efforts = Array.isArray(activeModel?.reasoning?.efforts) ? activeModel.reasoning.efforts : []
+        const defaultEffortId = activeModel?.reasoning?.defaultEffort
+        const defaultEffortName = defaultEffortId
+          ? (efforts.find(e => e.id === defaultEffortId)?.name ?? defaultEffortId)
+          : ''
+        const defaultEffortLabel = defaultEffortName
+          ? tf('startEffortDefaultNamed', { name: defaultEffortName })
+          : t('startEffortDefault')
+        const effortValue = saved?.reasoningEffort ?? ''
+
+        const saveModel = async next => {
+          setSaving(true)
+          try {
+            await store.operate({ action: 'update_settings', generateModel: next })
+            showToast?.(t('settingsSaved'))
+            onSaved?.()
+          } catch (err) {
+            const msg = formatOpError(err, api.t)
+            showToast?.(msg, 'error')
+            onError?.(msg)
+          } finally {
+            setSaving(false)
+          }
+        }
+
+        const handleModelChange = value => {
+          if (!value) {
+            void saveModel(null)
+            return
+          }
+          const parsed = JSON.parse(value)
+          const nextModel = choices?.modelMap?.get(value)
+          const nextEfforts = Array.isArray(nextModel?.reasoning?.efforts) ? nextModel.reasoning.efforts : []
+          const keepEffort = effortValue && nextEfforts.some(e => e.id === effortValue)
+          void saveModel(keepEffort ? { ...parsed, reasoningEffort: effortValue } : parsed)
+        }
+
+        const handleEffortChange = value => {
+          if (!saved?.provider || !saved?.model) return
+          const next = value
+            ? { provider: saved.provider, model: saved.model, reasoningEffort: value }
+            : { provider: saved.provider, model: saved.model }
+          void saveModel(next)
+        }
+
+        const lock = disabled || saving
+        return h('div', { className: 'tbp-tpl-card' },
+          h('div', { className: 'tbp-tpl-head' },
+            h('div', { className: 'tbp-tpl-head-row' },
+              h('strong', null, t('genModelTitle'))),
+            h('span', { className: 'tbp-tpl-sub' }, t('genModelHint'))),
+          h('div', { className: 'tbp-field' },
+            h(SelectField, {
+              id: 'tbp-gen-model',
+              ariaLabel: t('genModelTitle'),
+              disabled: lock || (!choices?.options.length && !modelValue),
+              options: modelOptions,
+              value: modelValue,
+              onChange: handleModelChange,
+            })),
+          modelValue && efforts.length > 0 ? h('div', { className: 'tbp-field' },
+            h('label', { htmlFor: 'tbp-gen-effort' }, t('startEffortLabel')),
+            h(SelectField, {
+              id: 'tbp-gen-effort',
+              ariaLabel: t('startEffortLabel'),
+              disabled: lock,
+              options: [{ value: '', label: defaultEffortLabel }, ...efforts.map(e => ({ value: e.id, label: e.name || e.id }))],
+              value: effortValue,
+              onChange: handleEffortChange,
+            })) : null)
+      }
+
+      function TaskGenerateModal({ sessionId, mode: initMode = 'create', targetTaskId: initTargetId = '', promptFirst = false, onClose, t: stT }) {
         useLocale()
         const tr = stT ?? api.t
+        const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+        const state = snap.state
+        const genState = sessionId ? (snap.genBySession?.[sessionId] ?? null) : null
+        const { activeTask } = api.resolveSession(snap, sessionId)
+        const projects = state?.projects ?? []
+        const cwd = api.cwdOf(sessionId)
+        const stageById = React.useMemo(() => new Map((state?.stages ?? []).map(s => [s.id, s])), [state])
+        const tasksById = React.useMemo(() => new Map((state?.tasks ?? []).map(tk => [tk.id, tk])), [state])
+        const activeIdent = activeTask ? api.taskIdent(state, activeTask) : ''
+
+        const validProjectId = pid => {
+          if (!projects.length) return pid || ''
+          return projects.some(p => p.id === pid) ? pid : projects[0].id
+        }
+        const resolveStage = (pid, curSid) => {
+          if (!state?.stages?.length) return curSid || ''
+          const stages = stagesForProject(state, pid)
+          if (curSid && stages.some(s => s.id === curSid)) return curSid
+          const prevCat = curSid ? stageById.get(curSid)?.category : null
+          return (prevCat ? stages.find(s => s.category === prevCat)?.id : null)
+            ?? stages.find(s => s.category === 'unstarted')?.id
+            ?? stages[0]?.id
+            ?? ''
+        }
+        const validLabelIds = (pid, ids) => {
+          const list = Array.isArray(ids) ? ids.filter(Boolean) : []
+          if (!state?.labels) return list
+          const avail = new Set(labelsForProject(state, pid).map(l => l.id))
+          return list.filter(id => avail.has(id))
+        }
+        const normalizeSubtasks = list => (Array.isArray(list) ? list : []).map((s, idx) => ({
+          key: s?.key || `sub_${idx + 1}`,
+          selected: s?.selected !== false,
+          title: typeof s?.title === 'string' ? s.title : '',
+          description: typeof s?.description === 'string' ? s.description : '',
+          priority: PRIORITY_ORDER.includes(s?.priority) ? s.priority : 'none',
+        }))
+        const normalizeLinks = list => (Array.isArray(list) ? list : []).map((l, idx) => ({
+          key: `${l?.kind || 'file'}:${l?.ref || idx}`,
+          kind: l?.kind || 'file',
+          ref: typeof l?.ref === 'string' ? l.ref : '',
+          subtype: typeof l?.subtype === 'string' ? l.subtype : '',
+          title: typeof l?.title === 'string' && l.title ? l.title : (l?.ref || ''),
+          cwd: typeof l?.cwd === 'string' ? l.cwd : '',
+          selected: l?.selected !== false,
+        })).filter(l => l.ref)
+        const normalizeNewLabels = list => (Array.isArray(list) ? list : [])
+          .filter(l => l && typeof l.name === 'string' && l.name.trim())
+          .map(l => ({ name: l.name.trim(), selected: Boolean(l.selected) }))
+
+        const buildCreateTasks = d => {
+          let boundUsed = false
+          return (Array.isArray(d?.tasks) ? d.tasks : []).map((item, idx) => {
+            const pid = validProjectId(item?.projectId)
+            const sid = resolveStage(pid, item?.statusId)
+            const sel = item?.selected !== false
+            const wantsBind = Boolean(item?.bindSession) && Boolean(sessionId) && !boundUsed
+            if (wantsBind && sel) boundUsed = true
+            const rawParent = typeof item?.parentTaskId === 'string' ? item.parentTaskId : ''
+            const parentOk = !rawParent || !state?.tasks?.length || tasksById.get(rawParent)?.projectId === pid
+            return {
+              key: item?.key || `draft_${idx + 1}`,
+              selected: sel,
+              title: typeof item?.title === 'string' ? item.title : '',
+              description: typeof item?.description === 'string' ? item.description : '',
+              projectId: pid,
+              statusId: sid,
+              priority: PRIORITY_ORDER.includes(item?.priority) ? item.priority : 'none',
+              labelIds: validLabelIds(pid, item?.labelIds),
+              suggestedNewLabels: normalizeNewLabels(item?.suggestedNewLabels),
+              parentTaskId: parentOk ? rawParent : '',
+              dueAt: typeof item?.dueAt === 'string' ? item.dueAt : '',
+              subtasks: normalizeSubtasks(item?.subtasks),
+              links: normalizeLinks(item?.links),
+              bindSession: wantsBind,
+            }
+          })
+        }
+
+        const buildUpdateDraft = d => {
+          const base = d?.base ?? {}
+          const prop = d?.proposed ?? {}
+          const pid = validProjectId(prop.projectId ?? base.projectId)
+          const sid = resolveStage(pid, prop.statusId ?? base.statusId)
+          const noteText = typeof prop.note === 'string' ? prop.note : ''
+          return {
+            title: typeof prop.title === 'string' ? prop.title : (base.title ?? ''),
+            description: typeof prop.description === 'string' ? prop.description : (base.description ?? ''),
+            projectId: pid,
+            statusId: sid,
+            priority: PRIORITY_ORDER.includes(prop.priority) ? prop.priority : (base.priority ?? 'none'),
+            labelIds: validLabelIds(pid, prop.labelIds ?? base.labelIds),
+            suggestedNewLabels: normalizeNewLabels(prop.suggestedNewLabels),
+            dueAt: prop.dueAt === null ? '' : typeof prop.dueAt === 'string' ? prop.dueAt : (typeof base.dueAt === 'string' ? base.dueAt : ''),
+            newSubtasks: normalizeSubtasks(prop.newSubtasks),
+            newLinks: normalizeLinks(prop.newLinks),
+            note: noteText,
+            includeNote: Boolean(noteText.trim()),
+          }
+        }
+
+        const genReady = genState?.status === 'ready' && genState.result?.draft
+        const draft = genReady ? genState.result.draft : null
+        const genAt = genReady ? (genState.generatedAt || genState.result?.generatedAt || 0) : 0
+        const initSyncKey = draft ? `${genAt}:${draft.kind}:${draft.taskId ?? ''}:${state ? 1 : 0}` : ''
+
+        const [preflight, setPreflight] = React.useState(Boolean(promptFirst))
+        const [reqMode, setReqMode] = React.useState(initMode === 'update' && (initTargetId || activeTask) ? 'update' : 'create')
+        const [focusInput, setFocusInput] = React.useState(genState?.focus ?? '')
+        const [focusDraft, setFocusDraft] = React.useState(genState?.focus ?? '')
+        const [createTasks, setCreateTasks] = React.useState(() => (draft?.kind === 'create' ? buildCreateTasks(draft) : []))
+        const [activeIdx, setActiveIdx] = React.useState(0)
+        const [updateDraft, setUpdateDraft] = React.useState(() => (draft?.kind === 'update' ? buildUpdateDraft(draft) : null))
+        const [submitting, setSubmitting] = React.useState(false)
+        const [commitErr, setCommitErr] = React.useState('')
+        const [isConflict, setIsConflict] = React.useState(false)
+        const syncedRef = React.useRef({ key: initSyncKey, dirty: false })
+        const subSeqRef = React.useRef(1)
+
+        React.useEffect(() => { if (!snap.loaded) void store.refresh({ sessionId }) }, [snap.loaded, sessionId])
+
+        React.useEffect(() => {
+          if (genState?.status === 'running') {
+            setPreflight(false)
+            setCommitErr('')
+            setIsConflict(false)
+          } else if (genState?.status === 'error') {
+            setPreflight(false)
+            setFocusInput(genState.focus ?? '')
+          }
+        }, [genState?.status, genState?.focus])
+
+        React.useEffect(() => {
+          if (!draft) return
+          const syncKey = `${genAt}:${draft.kind}:${draft.taskId ?? ''}`
+          const hydratedKey = `${syncKey}:${state ? 1 : 0}`
+          if (syncedRef.current.key === hydratedKey) return
+          if (syncedRef.current.key.startsWith(`${syncKey}:`) && syncedRef.current.dirty) return
+          syncedRef.current = { key: hydratedKey, dirty: false }
+          setFocusDraft(genState?.focus ?? '')
+          setCommitErr('')
+          setIsConflict(false)
+          if (draft.kind === 'create') {
+            setCreateTasks(buildCreateTasks(draft))
+            setActiveIdx(0)
+            setUpdateDraft(null)
+          } else if (draft.kind === 'update') {
+            setUpdateDraft(buildUpdateDraft(draft))
+            setCreateTasks([])
+          }
+        }, [draft, genAt, state, sessionId])
+
+        const view = preflight && genState?.status !== 'running'
+          ? 'preflight'
+          : genState?.status === 'running'
+            ? 'running'
+            : genState?.status === 'error'
+              ? 'error'
+              : draft
+                ? 'ready'
+                : 'preflight'
+
+        const triggerGenerate = (mode, targetTaskId, focus) => {
+          setPreflight(false)
+          setCommitErr('')
+          setIsConflict(false)
+          syncedRef.current = { key: '', dirty: false }
+          void store.generateFromSession({
+            sessionId,
+            mode,
+            targetTaskId,
+            focus,
+            lang: activeLang(),
+            cwd,
+          })
+        }
+
+        const startFromPreflight = () => {
+          const targetId = reqMode === 'update' ? (initTargetId || activeTask?.id || '') : ''
+          triggerGenerate(targetId ? 'update' : 'create', targetId, focusInput)
+        }
+
+        const regenerate = () => {
+          if (!draft || submitting) return
+          const isUpd = draft.kind === 'update'
+          triggerGenerate(isUpd ? 'update' : 'create', isUpd ? (draft.taskId || activeTask?.id || '') : '', focusDraft)
+        }
+
+        const markDirty = () => { syncedRef.current.dirty = true }
+
+        const patchCreateTask = (idx, updater) => {
+          markDirty()
+          setCommitErr('')
+          setCreateTasks(prev => prev.map((tk, i) => (i === idx ? updater(tk) : tk)))
+        }
+
+        const toggleCreateSelected = (idx, checked) => {
+          markDirty()
+          setCommitErr('')
+          setCreateTasks(prev => prev.map((tk, i) => (i === idx ? { ...tk, selected: checked, bindSession: checked ? tk.bindSession : false } : tk)))
+        }
+
+        const setCreateBind = (idx, checked) => {
+          markDirty()
+          setCreateTasks(prev => prev.map((tk, i) => ({ ...tk, bindSession: i === idx ? checked : false })))
+        }
+
+        const changeCreateProject = (idx, nextPid) => {
+          patchCreateTask(idx, tk => ({
+            ...tk,
+            projectId: nextPid,
+            statusId: resolveStage(nextPid, tk.statusId),
+            labelIds: validLabelIds(nextPid, tk.labelIds),
+            parentTaskId: tk.parentTaskId && tasksById.get(tk.parentTaskId)?.projectId === nextPid ? tk.parentTaskId : '',
+          }))
+        }
+
+        const patchUpdate = updater => {
+          markDirty()
+          setCommitErr('')
+          setIsConflict(false)
+          setUpdateDraft(prev => (prev ? updater(prev) : prev))
+        }
+
+        const changeUpdateProject = nextPid => {
+          patchUpdate(u => ({
+            ...u,
+            projectId: nextPid,
+            statusId: resolveStage(nextPid, u.statusId),
+            labelIds: validLabelIds(nextPid, u.labelIds),
+          }))
+        }
+
+        const updateDiff = React.useMemo(() => {
+          if (!draft || draft.kind !== 'update' || !updateDraft) return null
+          const base = draft.base ?? {}
+          const sameIds = (a, b) => {
+            const sa = [...(a ?? [])].toSorted()
+            const sb = [...(b ?? [])].toSorted()
+            return sa.length === sb.length && sa.every((v, i) => v === sb[i])
+          }
+          const title = (updateDraft.title ?? '') !== (base.title ?? '')
+          const description = (updateDraft.description ?? '') !== (base.description ?? '')
+          const projectId = (updateDraft.projectId ?? '') !== (base.projectId ?? '')
+          const statusId = (updateDraft.statusId ?? '') !== (base.statusId ?? '')
+          const priority = (updateDraft.priority ?? 'none') !== (base.priority ?? 'none')
+          const dueAt = (updateDraft.dueAt || null) !== (base.dueAt || null)
+          const hasNewLabels = updateDraft.suggestedNewLabels.some(l => l.selected)
+          const labels = !sameIds(updateDraft.labelIds, validLabelIds(updateDraft.projectId, base.labelIds)) || hasNewLabels
+          const subtasks = updateDraft.newSubtasks.some(s => s.selected && s.title.trim())
+          const links = updateDraft.newLinks.some(l => l.selected && l.ref)
+          const note = Boolean(updateDraft.includeNote && updateDraft.note.trim())
+          const changedList = [
+            title && 'title',
+            description && 'description',
+            projectId && 'projectId',
+            statusId && 'statusId',
+            priority && 'priority',
+            dueAt && 'dueAt',
+            labels && 'labels',
+            subtasks && 'subtasks',
+            links && 'links',
+            note && 'note',
+          ].filter(Boolean)
+          return { title, description, projectId, statusId, priority, dueAt, labels, subtasks, links, note, changedList }
+        }, [draft, updateDraft, state])
+
+        const selectedCreateTasks = createTasks.filter(tk => tk.selected)
+        const createValid = selectedCreateTasks.length > 0 && selectedCreateTasks.every(tk => tk.title.trim().length > 0)
+        const updateValid = Boolean(updateDraft && updateDraft.title.trim().length > 0 && updateDiff && updateDiff.changedList.length > 0)
+        const canSubmit = view === 'ready' && (draft?.kind === 'create' ? createValid : draft?.kind === 'update' ? updateValid : false)
+
+        const handleCommit = async () => {
+          if (!draft || submitting) return
+          setCommitErr('')
+          setIsConflict(false)
+          if (draft.kind === 'create') {
+            if (selectedCreateTasks.length === 0) { setCommitErr(t('genNeedSelection')); return }
+            const badIdx = createTasks.findIndex(tk => tk.selected && !tk.title.trim())
+            if (badIdx >= 0) { setActiveIdx(badIdx); setCommitErr(t('genNeedTitle')); return }
+            setSubmitting(true)
+            try {
+              await store.operate({
+                action: 'commit_generated_draft',
+                kind: 'create',
+                sessionId,
+                ...(cwd ? { cwd } : {}),
+                tasks: selectedCreateTasks.map(tk => ({
+                  title: tk.title.trim(),
+                  description: tk.description,
+                  ...(tk.projectId ? { projectId: tk.projectId } : {}),
+                  ...(tk.statusId ? { statusId: tk.statusId } : {}),
+                  priority: tk.priority,
+                  dueAt: tk.dueAt.trim() || null,
+                  labelIds: tk.labelIds,
+                  newLabels: tk.suggestedNewLabels.filter(l => l.selected && l.name.trim()).map(l => l.name.trim()),
+                  parentTaskId: tk.parentTaskId || null,
+                  links: tk.links.filter(l => l.selected && l.ref).map(l => ({
+                    kind: l.kind,
+                    ref: l.ref,
+                    ...(l.subtype ? { subtype: l.subtype } : {}),
+                    ...(l.title ? { title: l.title } : {}),
+                    ...(l.cwd ? { cwd: l.cwd } : {}),
+                  })),
+                  bindSession: Boolean(tk.bindSession),
+                  subtasks: tk.subtasks.filter(s => s.selected && s.title.trim()).map(s => ({
+                    title: s.title.trim(),
+                    description: s.description || '',
+                    priority: s.priority || 'none',
+                  })),
+                })),
+              })
+              store.clearGenerate(sessionId)
+              onClose()
+            } catch (err) {
+              setCommitErr(formatOpError(err, tr))
+              setSubmitting(false)
+            }
+            return
+          }
+          if (draft.kind === 'update' && updateDraft && updateDiff) {
+            if (!updateDraft.title.trim()) { setCommitErr(t('reqTitle')); return }
+            if (updateDiff.changedList.length === 0) { setCommitErr(t('genNoChanges')); return }
+            const patch = {}
+            if (updateDiff.title) patch.title = updateDraft.title.trim()
+            if (updateDiff.description) patch.description = updateDraft.description
+            if (updateDiff.projectId && updateDraft.projectId) patch.projectId = updateDraft.projectId
+            if (updateDiff.statusId && updateDraft.statusId) patch.statusId = updateDraft.statusId
+            if (updateDiff.priority) patch.priority = updateDraft.priority
+            if (updateDiff.dueAt) patch.dueAt = updateDraft.dueAt.trim() || null
+            const newLabels = updateDraft.suggestedNewLabels.filter(l => l.selected && l.name.trim()).map(l => l.name.trim())
+            if (updateDiff.labels || newLabels.length > 0) {
+              patch.labelIds = updateDraft.labelIds
+              if (newLabels.length > 0) patch.newLabels = newLabels
+            }
+            setSubmitting(true)
+            try {
+              await store.operate({
+                action: 'commit_generated_draft',
+                kind: 'update',
+                taskId: draft.taskId,
+                expectedVersion: draft.expectedVersion,
+                sessionId,
+                patch,
+                newSubtasks: updateDraft.newSubtasks.filter(s => s.selected && s.title.trim()).map(s => ({
+                  title: s.title.trim(),
+                  description: s.description || '',
+                  priority: s.priority || 'none',
+                })),
+                newLinks: updateDraft.newLinks.filter(l => l.selected && l.ref).map(l => ({
+                  kind: l.kind,
+                  ref: l.ref,
+                  ...(l.subtype ? { subtype: l.subtype } : {}),
+                  ...(l.title ? { title: l.title } : {}),
+                  ...(l.cwd ? { cwd: l.cwd } : {}),
+                })),
+                note: updateDraft.includeNote ? updateDraft.note.trim() : '',
+              })
+              store.clearGenerate(sessionId)
+              onClose()
+            } catch (err) {
+              setIsConflict(err?.status === 409 || err?.code === 'version_conflict')
+              setCommitErr(formatOpError(err, tr))
+              setSubmitting(false)
+            }
+          }
+        }
+
+        const handleConflictRegen = async () => {
+          if (!draft || submitting) return
+          setSubmitting(true)
+          try { await store.refresh({ force: true, sessionId }) } catch {}
+          setSubmitting(false)
+          triggerGenerate('update', draft.taskId || activeTask?.id || '', focusDraft)
+        }
+
+        const onModalKeyDown = e => {
+          if (isComposingEvent(e)) return
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            if (view === 'ready' && canSubmit && !submitting) {
+              e.preventDefault()
+              void handleCommit()
+            } else if (view === 'preflight' && !submitting) {
+              e.preventDefault()
+              startFromPreflight()
+            }
+          }
+        }
+
+        const renderFieldHead = (label, htmlFor, modified, onRevert) => h('div', { className: 'tbp-gen-fhead' },
+          h('span', { className: 'tbp-gen-flbl' },
+            htmlFor ? h('label', { htmlFor }, label) : h('span', null, label),
+            modified ? h('span', { className: 'tbp-gen-mod-dot', 'aria-hidden': true }) : null),
+          modified && onRevert ? h('button', {
+            type: 'button', className: 'tbp-gen-revert', disabled: submitting, onClick: onRevert,
+          }, t('genRevert')) : null)
+
+        const renderSubtasksEditor = (list, setList, heading) => h('div', { className: 'tbp-gen-sec' },
+          h('div', { className: 'tbp-gen-sec-head' },
+            h('span', { className: 'tbp-field-label' },
+              heading,
+              list.length > 0 ? h('span', { className: 'tbp-sec-cnt', style: { marginLeft: 6 } }, `${list.filter(s => s.selected).length}/${list.length}`) : null),
+            h('button', {
+              type: 'button',
+              className: 'tbp-gen-add-btn',
+              disabled: submitting,
+              onClick: () => {
+                const key = `sub_add_${subSeqRef.current++}`
+                setList(prev => [...prev, { key, selected: true, title: '', description: '', priority: 'none' }])
+              },
+            }, h(IconPlusOutlineRegular, { size: 12 }), t('genAddSubtask'))),
+          list.length > 0 ? h('div', { className: 'tbp-gen-sublist' },
+            list.map((sub, si) => h('div', { key: sub.key, className: `tbp-gen-subrow${sub.selected ? '' : ' is-off'}` },
+              Checkbox
+                ? h(Checkbox, {
+                  className: 'tbp-gen-ck',
+                  checked: sub.selected,
+                  disabled: submitting,
+                  label: sub.title || t('genSubtaskPh'),
+                  onChange: v => setList(prev => prev.map((x, j) => (j === si ? { ...x, selected: v } : x))),
+                })
+                : h('input', {
+                  type: 'checkbox',
+                  checked: sub.selected,
+                  disabled: submitting,
+                  'aria-label': sub.title || t('genSubtaskPh'),
+                  onChange: e => setList(prev => prev.map((x, j) => (j === si ? { ...x, selected: e.target.checked } : x))),
+                }),
+              h(Input, {
+                className: 'tbp-input tbp-gen-sub-in',
+                value: sub.title,
+                disabled: submitting,
+                placeholder: t('genSubtaskPh'),
+                'aria-label': t('genSubtaskPh'),
+                onChange: e => setList(prev => prev.map((x, j) => (j === si ? { ...x, title: e.target.value } : x))),
+              }),
+              h('div', { className: 'tbp-gen-sub-prio' },
+                h(SelectField, {
+                  value: sub.priority,
+                  disabled: submitting,
+                  ariaLabel: t('propPriority'),
+                  align: 'end',
+                  options: PRIORITY_ORDER.map(p => ({
+                    value: p,
+                    label: t(`prio_${p}`),
+                    icon: h(PriorityIcon, { priority: p, size: 11 }),
+                  })),
+                  onChange: val => setList(prev => prev.map((x, j) => (j === si ? { ...x, priority: val } : x))),
+                })),
+              h('button', {
+                type: 'button',
+                className: 'tbp-gen-del-btn',
+                disabled: submitting,
+                'aria-label': t('genRemoveSubtask'),
+                onClick: () => setList(prev => prev.filter((_, j) => j !== si)),
+              }, h(IconCloseOutlineRegular, { size: 12 }))))) : null)
+
+        const renderLinksEditor = (list, setList, heading) => {
+          if (!list.length) return null
+          return h('div', { className: 'tbp-gen-sec' },
+            h('div', { className: 'tbp-gen-sec-head' },
+              h('span', { className: 'tbp-field-label' },
+                heading,
+                h('span', { className: 'tbp-sec-cnt', style: { marginLeft: 6 } }, `${list.filter(l => l.selected).length}/${list.length}`))),
+            h('div', { className: 'tbp-gen-linklist' },
+              list.map((lnk, li) => h('div', { key: lnk.key, className: `tbp-gen-linkrow${lnk.selected ? '' : ' is-off'}` },
+                Checkbox
+                  ? h(Checkbox, {
+                    className: 'tbp-gen-ck',
+                    checked: lnk.selected,
+                    disabled: submitting,
+                    label: lnk.title || lnk.ref,
+                    onChange: v => setList(prev => prev.map((x, j) => (j === li ? { ...x, selected: v } : x))),
+                  })
+                  : h('input', {
+                    type: 'checkbox',
+                    checked: lnk.selected,
+                    disabled: submitting,
+                    'aria-label': lnk.title || lnk.ref,
+                    onChange: e => setList(prev => prev.map((x, j) => (j === li ? { ...x, selected: e.target.checked } : x))),
+                  }),
+                h(ResourceIcon, { kind: lnk.kind, subtype: lnk.subtype, size: 14 }),
+                h('div', { className: 'tbp-gen-link-txt' },
+                  h('span', { className: 'tbp-gen-link-title' }, lnk.title),
+                  lnk.ref !== lnk.title ? h('span', { className: 'tbp-gen-link-ref' }, lnk.ref) : null)))))
+        }
+
+        const renderLabelsPicker = (pid, labelIds, suggestedNewLabels, onToggleExisting, onToggleSuggested, headEl) => {
+          const availLabels = labelsForProject(state, pid)
+          if (availLabels.length === 0 && suggestedNewLabels.length === 0) return null
+          return h('div', { className: 'tbp-field' },
+            headEl ?? h('span', { className: 'tbp-field-label' }, t('propLabels')),
+            h('div', { className: 'tbp-labels-grid' },
+              availLabels.map(lbl => h('button', {
+                key: lbl.id,
+                type: 'button',
+                className: 'tbp-label-toggle',
+                style: { '--lbl-c': lbl.color },
+                'aria-pressed': labelIds.includes(lbl.id),
+                disabled: submitting,
+                onClick: () => onToggleExisting(lbl.id),
+              }, h('span', { className: 'tbp-label-dot' }), lbl.name)),
+              suggestedNewLabels.map((nl, ni) => h('button', {
+                key: `new:${nl.name}`,
+                type: 'button',
+                className: 'tbp-label-toggle is-suggested',
+                'aria-pressed': nl.selected,
+                disabled: submitting,
+                onClick: () => onToggleSuggested(ni),
+              }, `+ ${t('genNewLabelPrefix')}${nl.name}`))))
+        }
+
+        const parentOptionsFor = (pid, curParentId) => {
+          const open = api.openTasksOf(state).filter(tk => (!pid || tk.projectId === pid))
+          const list = []
+          const seen = new Set()
+          if (activeTask && (!pid || activeTask.projectId === pid)) {
+            seen.add(activeTask.id)
+            list.push(activeTask)
+          }
+          for (const tk of open) {
+            if (seen.has(tk.id)) continue
+            seen.add(tk.id)
+            list.push(tk)
+          }
+          if (curParentId && !seen.has(curParentId)) {
+            const existing = tasksById.get(curParentId)
+            if (existing && (!pid || existing.projectId === pid)) list.push(existing)
+          }
+          return [
+            { value: '', label: t('genNoParent') },
+            ...list.slice(0, 60).map(tk => {
+              const ident = api.taskIdent(state, tk)
+              const suffix = activeTask && tk.id === activeTask.id ? ` (${t('genBoundTag')})` : ''
+              return { value: tk.id, label: `${ident} · ${tk.title}${suffix}` }
+            }),
+          ]
+        }
+
+        const sp14 = IconSparkleRegular ? h(IconSparkleRegular, { size: 14 }) : null
+        const modalTitle = view === 'ready' && draft?.kind === 'update'
+          ? (draft.identifier ? tf('genUpdateTitleId', { id: draft.identifier }) : t('genUpdateTitle'))
+          : view === 'preflight' && reqMode === 'update' && activeIdent
+            ? tf('genUpdateTitleId', { id: activeIdent })
+            : t('genTitle')
+
+        let footer = null
+        if (view === 'preflight') {
+          footer = h(React.Fragment, null,
+            h(Button, { variant: 'outline', disabled: submitting, onClick: onClose }, t('cancel')),
+            h(Button, { variant: 'primary', icon: sp14, disabled: submitting, onClick: startFromPreflight }, t('genStartBtn')))
+        } else if (view === 'running') {
+          footer = h(React.Fragment, null,
+            h(Button, { variant: 'outline', onClick: onClose }, t('genKeepBg')),
+            h(Button, { variant: 'outline', onClick: () => { store.cancelGenerate(sessionId); onClose() } }, t('genCancelBtn')))
+        } else if (view === 'error') {
+          footer = h(React.Fragment, null,
+            h(Button, { variant: 'outline', onClick: () => { store.clearGenerate(sessionId); onClose() } }, t('genDismiss')),
+            h(Button, {
+              variant: 'primary',
+              icon: h(IconRefreshOutlineRegular, { size: 13 }),
+              onClick: () => triggerGenerate(genState?.mode || initMode, genState?.targetTaskId || initTargetId || '', focusInput),
+            }, t('genRetry')))
+        } else if (view === 'ready') {
+          const primaryLabel = submitting
+            ? t('genSubmitting')
+            : draft?.kind === 'update'
+              ? t('genApplyUpdate')
+              : selectedCreateTasks.length > 1
+                ? tf('genCreateMany', { n: selectedCreateTasks.length })
+                : t('genCreateOne')
+          footer = h(React.Fragment, null,
+            h(Button, {
+              variant: 'ghost',
+              className: 'tbp-gen-discard',
+              disabled: submitting,
+              onClick: () => { store.clearGenerate(sessionId); onClose() },
+            }, t('genDiscard')),
+            h(Button, { variant: 'outline', disabled: submitting, onClick: onClose }, t('genLater')),
+            h(Button, { variant: 'primary', disabled: submitting || !canSubmit, onClick: () => void handleCommit() }, primaryLabel))
+        }
+
+        const curCreate = draft?.kind === 'create' ? (createTasks[Math.min(activeIdx, Math.max(0, createTasks.length - 1))] ?? null) : null
+        const curCreateIdx = curCreate ? createTasks.indexOf(curCreate) : -1
+        const resultMeta = genState?.result
+
+        return h(Modal, {
+          open: true,
+          title: modalTitle,
+          closeLabel: t('close'),
+          className: `tbp-modal ${view === 'ready' ? 'tbp-modal-gen' : 'tbp-modal-lg'}`,
+          contentClassName: 'tbp-modal-content',
+          onClose: () => { if (!submitting) onClose() },
+          footer,
+        },
+        h('div', { className: 'tbp-gen-body', onKeyDown: onModalKeyDown },
+          view === 'preflight' ? h('div', { className: 'tbp-form', id: 'tbp-gen-preflight-panel' },
+            activeTask && SegmentedTabs ? h(SegmentedTabs, {
+              size: 'sm',
+              label: t('genModeLabel'),
+              value: reqMode,
+              items: [
+                { id: 'tbp-gm-create', panelId: 'tbp-gen-preflight-panel', value: 'create', label: t('genModeCreate') },
+                { id: 'tbp-gm-update', panelId: 'tbp-gen-preflight-panel', value: 'update', label: tf('genModeUpdate', { id: activeIdent || activeTask.title }) },
+              ],
+              onChange: setReqMode,
+            }) : null,
+            h('div', { className: 'tbp-field' },
+              h('label', { htmlFor: 'tbp-gen-pre-focus' }, t('genFocusLabel')),
+              h(Input, {
+                id: 'tbp-gen-pre-focus',
+                className: 'tbp-input',
+                value: focusInput,
+                maxLength: 600,
+                placeholder: t('genFocusPh'),
+                onChange: e => setFocusInput(e.target.value),
+                onKeyDown: e => {
+                  if (e.key === 'Enter' && !isComposingEvent(e)) {
+                    e.preventDefault()
+                    startFromPreflight()
+                  }
+                },
+              }),
+              h('span', { className: 'tbp-tpl-hint' }, t('genPreflightHint')))) : null,
+
+          view === 'running' ? h('div', { className: 'tbp-gen-running' },
+            h('div', { className: 'tbp-gen-run-head' },
+              h('span', { className: 'tbp-gen-spark' }, IconSparkleRegular ? h(IconSparkleRegular, { size: 18 }) : null),
+              h(TextShimmer, null, t('genRunningTitle'))),
+            genState?.focus ? h('div', { className: 'tbp-gen-focus-echo' }, genState.focus) : null,
+            h('p', { className: 'tbp-gen-hint' }, t('genRunningHint'))) : null,
+
+          view === 'error' ? h('div', { className: 'tbp-form' },
+            h('div', { className: 'tbp-gen-alert', role: 'alert' },
+              h(IconWarningTriangleOutlineRegular, { size: 15 }),
+              h('span', null, genState?.error || t('opFailed'))),
+            h('div', { className: 'tbp-field' },
+              h('label', { htmlFor: 'tbp-gen-err-focus' }, t('genFocusLabel')),
+              h(Input, {
+                id: 'tbp-gen-err-focus',
+                className: 'tbp-input',
+                value: focusInput,
+                maxLength: 600,
+                placeholder: t('genFocusPh'),
+                onChange: e => setFocusInput(e.target.value),
+                onKeyDown: e => {
+                  if (e.key === 'Enter' && !isComposingEvent(e)) {
+                    e.preventDefault()
+                    triggerGenerate(genState?.mode || initMode, genState?.targetTaskId || initTargetId || '', focusInput)
+                  }
+                },
+              }))) : null,
+
+          view === 'ready' && draft ? h(React.Fragment, null,
+            (resultMeta?.routeLabel || resultMeta?.summary) ? h('div', { className: 'tbp-gen-meta' },
+              resultMeta?.routeLabel ? h(Tag, { tone: 'neutral', className: 'tbp-gen-route' },
+                h('span', { className: 'tbp-gen-route-in' }, sp14, resultMeta.routeLabel)) : null,
+              resultMeta?.summary ? h('span', { className: 'tbp-gen-summary' }, resultMeta.summary) : null) : null,
+
+            h('div', { className: 'tbp-gen-refine' },
+              h(Input, {
+                className: 'tbp-input tbp-gen-refine-in',
+                value: focusDraft,
+                maxLength: 600,
+                disabled: submitting,
+                placeholder: t('genRefinePh'),
+                'aria-label': t('genRefinePh'),
+                onChange: e => setFocusDraft(e.target.value),
+                onKeyDown: e => {
+                  if (e.key === 'Enter' && !isComposingEvent(e)) {
+                    e.preventDefault()
+                    regenerate()
+                  }
+                },
+              }),
+              h(Button, {
+                size: 'sm',
+                variant: 'outline',
+                disabled: submitting,
+                icon: h(IconRefreshOutlineRegular, { size: 13 }),
+                onClick: regenerate,
+              }, t('genRegenerate'))),
+
+            commitErr ? h('div', { className: 'tbp-gen-alert', role: 'alert' },
+              h(IconWarningTriangleOutlineRegular, { size: 15 }),
+              h('span', { style: { flex: 1 } }, commitErr),
+              isConflict && draft.kind === 'update' ? h(Button, {
+                size: 'sm', variant: 'outline', disabled: submitting, onClick: () => void handleConflictRegen(),
+              }, t('genConflictRegen')) : null) : null,
+
+            draft.kind === 'create' ? (
+              createTasks.length === 0 ? h('div', { className: 'tbp-gen-empty' }, t('genEmptyDraft'))
+                : h(React.Fragment, null,
+                  createTasks.length > 1 ? h('div', { className: 'tbp-gen-strip-wrap' },
+                    h('div', { className: 'tbp-gen-strip-meta' },
+                      h('span', null, tf('genSelectedCount', { m: selectedCreateTasks.length, n: createTasks.length }))),
+                    h('div', { className: 'tbp-gen-strip' },
+                      createTasks.map((tk, idx) => h('div', {
+                        key: tk.key,
+                        className: 'tbp-gen-tab',
+                        'data-active': idx === curCreateIdx ? 'true' : undefined,
+                        'data-excluded': !tk.selected ? 'true' : undefined,
+                      },
+                      Checkbox
+                        ? h(Checkbox, {
+                          className: 'tbp-gen-ck',
+                          checked: tk.selected,
+                          disabled: submitting,
+                          label: tk.title || tf('genTaskNum', { n: idx + 1 }),
+                          onChange: v => toggleCreateSelected(idx, v),
+                        })
+                        : h('input', {
+                          type: 'checkbox',
+                          checked: tk.selected,
+                          disabled: submitting,
+                          'aria-label': tk.title || tf('genTaskNum', { n: idx + 1 }),
+                          onChange: e => toggleCreateSelected(idx, e.target.checked),
+                        }),
+                      h('button', {
+                        type: 'button',
+                        className: 'tbp-gen-tab-btn',
+                        onClick: () => setActiveIdx(idx),
+                      }, tk.title.trim() || tf('genTaskNum', { n: idx + 1 })))))) : null,
+
+                  curCreate ? h('div', { className: 'tbp-form tbp-gen-editor' },
+                    h('div', { className: 'tbp-field' },
+                      h('label', { htmlFor: 'tbp-gc-title' }, t('fTitle')),
+                      h(Input, {
+                        id: 'tbp-gc-title',
+                        className: 'tbp-input',
+                        value: curCreate.title,
+                        disabled: submitting,
+                        placeholder: t('titlePlaceholder'),
+                        onChange: e => patchCreateTask(curCreateIdx, tk => ({ ...tk, title: e.target.value })),
+                      })),
+                    h('div', { className: 'tbp-form-grid' },
+                      projects.length > 0 ? h('div', { className: 'tbp-field' },
+                        h('label', { htmlFor: 'tbp-gc-proj' }, t('propProject')),
+                        h(SelectField, {
+                          id: 'tbp-gc-proj',
+                          value: curCreate.projectId,
+                          disabled: submitting,
+                          options: projects.map(p => ({
+                            value: p.id,
+                            label: `${p.name} (${p.key})`,
+                            icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+                          })),
+                          onChange: val => changeCreateProject(curCreateIdx, val),
+                        })) : null,
+                      h('div', { className: 'tbp-field' },
+                        h('label', { htmlFor: 'tbp-gc-stage' }, t('propStage')),
+                        h(SelectField, {
+                          id: 'tbp-gc-stage',
+                          value: curCreate.statusId,
+                          disabled: submitting,
+                          options: stagesForProject(state, curCreate.projectId).map(s => ({
+                            value: s.id,
+                            label: s.name,
+                            icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
+                          })),
+                          onChange: val => patchCreateTask(curCreateIdx, tk => ({ ...tk, statusId: val })),
+                        })),
+                      h('div', { className: 'tbp-field' },
+                        h('label', { htmlFor: 'tbp-gc-prio' }, t('propPriority')),
+                        h(SelectField, {
+                          id: 'tbp-gc-prio',
+                          value: curCreate.priority,
+                          disabled: submitting,
+                          options: PRIORITY_ORDER.map(p => ({
+                            value: p,
+                            label: t(`prio_${p}`),
+                            icon: h(PriorityIcon, { priority: p, size: 12 }),
+                          })),
+                          onChange: val => patchCreateTask(curCreateIdx, tk => ({ ...tk, priority: val })),
+                        })),
+                      h('div', { className: 'tbp-field' },
+                        h('label', { htmlFor: 'tbp-gc-due' }, t('propDue')),
+                        h('div', { className: 'tbp-due-row' },
+                          h('input', {
+                            id: 'tbp-gc-due',
+                            type: 'date',
+                            className: 'tbp-date-input',
+                            value: curCreate.dueAt,
+                            disabled: submitting,
+                            onChange: e => patchCreateTask(curCreateIdx, tk => ({ ...tk, dueAt: e.target.value })),
+                          }),
+                          curCreate.dueAt ? wrapTip(t('clearDue'), h('button', {
+                            type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: submitting, 'aria-label': t('clearDue'),
+                            onClick: () => patchCreateTask(curCreateIdx, tk => ({ ...tk, dueAt: '' })),
+                          }, h(IconCloseOutlineRegular, { size: 12 }))) : null))),
+                    h('div', { className: 'tbp-field' },
+                      h('label', { htmlFor: 'tbp-gc-parent' }, t('propParent')),
+                      h(SelectField, {
+                        id: 'tbp-gc-parent',
+                        value: curCreate.parentTaskId,
+                        disabled: submitting,
+                        options: parentOptionsFor(curCreate.projectId, curCreate.parentTaskId),
+                        onChange: val => patchCreateTask(curCreateIdx, tk => ({ ...tk, parentTaskId: val })),
+                      })),
+                    renderLabelsPicker(
+                      curCreate.projectId,
+                      curCreate.labelIds,
+                      curCreate.suggestedNewLabels,
+                      lblId => patchCreateTask(curCreateIdx, tk => ({
+                        ...tk,
+                        labelIds: tk.labelIds.includes(lblId) ? tk.labelIds.filter(x => x !== lblId) : [...tk.labelIds, lblId],
+                      })),
+                      nlIdx => patchCreateTask(curCreateIdx, tk => ({
+                        ...tk,
+                        suggestedNewLabels: tk.suggestedNewLabels.map((x, j) => (j === nlIdx ? { ...x, selected: !x.selected } : x)),
+                      })),
+                    ),
+                    h('div', { className: 'tbp-field' },
+                      h('label', { htmlFor: 'tbp-gc-spec' }, t('genSpecLabel')),
+                      h('textarea', {
+                        id: 'tbp-gc-spec',
+                        className: 'tbp-desc tbp-gen-spec',
+                        rows: 6,
+                        value: curCreate.description,
+                        disabled: submitting,
+                        placeholder: t('genSpecPh'),
+                        onChange: e => patchCreateTask(curCreateIdx, tk => ({ ...tk, description: e.target.value })),
+                      })),
+                    renderSubtasksEditor(
+                      curCreate.subtasks,
+                      fn => patchCreateTask(curCreateIdx, tk => ({ ...tk, subtasks: fn(tk.subtasks) })),
+                      t('sectionSubtasks'),
+                    ),
+                    renderLinksEditor(
+                      curCreate.links,
+                      fn => patchCreateTask(curCreateIdx, tk => ({ ...tk, links: fn(tk.links) })),
+                      t('sectionLinks'),
+                    ),
+                    sessionId ? h('div', { className: 'tbp-gen-bind' },
+                      Checkbox
+                        ? h(Checkbox, {
+                          checked: curCreate.bindSession,
+                          disabled: submitting || !curCreate.selected,
+                          label: t('genBindSession'),
+                          onChange: v => setCreateBind(curCreateIdx, v),
+                        })
+                        : h('label', { className: 'tbp-gen-chk-lbl' },
+                          h('input', {
+                            type: 'checkbox',
+                            checked: curCreate.bindSession,
+                            disabled: submitting || !curCreate.selected,
+                            onChange: e => setCreateBind(curCreateIdx, e.target.checked),
+                          }),
+                          t('genBindSession')),
+                      activeTask && curCreate.bindSession ? h('p', { className: 'tbp-gen-warn' }, tf('bindReplaceHint', { id: activeIdent })) : null) : null) : null)
+            ) : null,
+
+            draft.kind === 'update' && updateDraft && updateDiff ? h('div', { className: 'tbp-form tbp-gen-editor' },
+              h('div', { className: 'tbp-gen-upd-head' },
+                draft.identifier ? h(Tag, { tone: 'info' }, draft.identifier) : null,
+                updateDiff.changedList.length > 0 ? h('div', { className: 'tbp-gen-chips' },
+                  h('span', { className: 'tbp-gen-chips-lbl' }, t('genChangedPrefix')),
+                  updateDiff.changedList.map(k => h(Tag, { key: k, tone: 'outline' }, t(`genField_${k}`)))) : h('span', { className: 'tbp-tpl-hint' }, t('genNoChanges'))),
+              h('div', { className: 'tbp-field' },
+                renderFieldHead(t('fTitle'), 'tbp-gu-title', updateDiff.title, () => patchUpdate(u => ({ ...u, title: draft.base?.title ?? '' }))),
+                h(Input, {
+                  id: 'tbp-gu-title',
+                  className: 'tbp-input',
+                  value: updateDraft.title,
+                  disabled: submitting,
+                  placeholder: t('titlePlaceholder'),
+                  onChange: e => patchUpdate(u => ({ ...u, title: e.target.value })),
+                })),
+              h('div', { className: 'tbp-form-grid' },
+                projects.length > 0 ? h('div', { className: 'tbp-field' },
+                  renderFieldHead(t('propProject'), 'tbp-gu-proj', updateDiff.projectId, () => patchUpdate(u => {
+                    const bPid = draft.base?.projectId ?? ''
+                    return {
+                      ...u,
+                      projectId: bPid,
+                      statusId: resolveStage(bPid, draft.base?.statusId),
+                      labelIds: validLabelIds(bPid, u.labelIds),
+                    }
+                  })),
+                  h(SelectField, {
+                    id: 'tbp-gu-proj',
+                    value: updateDraft.projectId,
+                    disabled: submitting,
+                    options: projects.map(p => ({
+                      value: p.id,
+                      label: `${p.name} (${p.key})`,
+                      icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+                    })),
+                    onChange: changeUpdateProject,
+                  })) : null,
+                h('div', { className: 'tbp-field' },
+                  renderFieldHead(
+                    t('propStage'),
+                    'tbp-gu-stage',
+                    updateDiff.statusId,
+                    stagesForProject(state, updateDraft.projectId).some(s => s.id === draft.base?.statusId)
+                      ? () => patchUpdate(u => ({ ...u, statusId: draft.base?.statusId ?? u.statusId }))
+                      : null,
+                  ),
+                  h(SelectField, {
+                    id: 'tbp-gu-stage',
+                    value: updateDraft.statusId,
+                    disabled: submitting,
+                    options: stagesForProject(state, updateDraft.projectId).map(s => ({
+                      value: s.id,
+                      label: s.name,
+                      icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
+                    })),
+                    onChange: val => patchUpdate(u => ({ ...u, statusId: val })),
+                  })),
+                h('div', { className: 'tbp-field' },
+                  renderFieldHead(t('propPriority'), 'tbp-gu-prio', updateDiff.priority, () => patchUpdate(u => ({ ...u, priority: draft.base?.priority ?? 'none' }))),
+                  h(SelectField, {
+                    id: 'tbp-gu-prio',
+                    value: updateDraft.priority,
+                    disabled: submitting,
+                    options: PRIORITY_ORDER.map(p => ({
+                      value: p,
+                      label: t(`prio_${p}`),
+                      icon: h(PriorityIcon, { priority: p, size: 12 }),
+                    })),
+                    onChange: val => patchUpdate(u => ({ ...u, priority: val })),
+                  })),
+                h('div', { className: 'tbp-field' },
+                  renderFieldHead(t('propDue'), 'tbp-gu-due', updateDiff.dueAt, () => patchUpdate(u => ({ ...u, dueAt: draft.base?.dueAt ?? '' }))),
+                  h('div', { className: 'tbp-due-row' },
+                    h('input', {
+                      id: 'tbp-gu-due',
+                      type: 'date',
+                      className: 'tbp-date-input',
+                      value: updateDraft.dueAt,
+                      disabled: submitting,
+                      onChange: e => patchUpdate(u => ({ ...u, dueAt: e.target.value })),
+                    }),
+                    updateDraft.dueAt ? wrapTip(t('clearDue'), h('button', {
+                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: submitting, 'aria-label': t('clearDue'),
+                      onClick: () => patchUpdate(u => ({ ...u, dueAt: '' })),
+                    }, h(IconCloseOutlineRegular, { size: 12 }))) : null))),
+              renderLabelsPicker(
+                updateDraft.projectId,
+                updateDraft.labelIds,
+                updateDraft.suggestedNewLabels,
+                lblId => patchUpdate(u => ({
+                  ...u,
+                  labelIds: u.labelIds.includes(lblId) ? u.labelIds.filter(x => x !== lblId) : [...u.labelIds, lblId],
+                })),
+                nlIdx => patchUpdate(u => ({
+                  ...u,
+                  suggestedNewLabels: u.suggestedNewLabels.map((x, j) => (j === nlIdx ? { ...x, selected: !x.selected } : x)),
+                })),
+                renderFieldHead(t('propLabels'), null, updateDiff.labels, () => patchUpdate(u => ({
+                  ...u,
+                  labelIds: validLabelIds(u.projectId, draft.base?.labelIds),
+                  suggestedNewLabels: u.suggestedNewLabels.map(x => ({ ...x, selected: false })),
+                }))),
+              ),
+              h('div', { className: 'tbp-field' },
+                renderFieldHead(t('genSpecLabel'), 'tbp-gu-spec', updateDiff.description, () => patchUpdate(u => ({ ...u, description: draft.base?.description ?? '' }))),
+                h('textarea', {
+                  id: 'tbp-gu-spec',
+                  className: 'tbp-desc tbp-gen-spec',
+                  rows: 6,
+                  value: updateDraft.description,
+                  disabled: submitting,
+                  placeholder: t('genSpecPh'),
+                  onChange: e => patchUpdate(u => ({ ...u, description: e.target.value })),
+                })),
+              renderSubtasksEditor(
+                updateDraft.newSubtasks,
+                fn => patchUpdate(u => ({ ...u, newSubtasks: fn(u.newSubtasks) })),
+                t('genNewSubtasks'),
+              ),
+              renderLinksEditor(
+                updateDraft.newLinks,
+                fn => patchUpdate(u => ({ ...u, newLinks: fn(u.newLinks) })),
+                t('genNewLinks'),
+              ),
+              (draft.proposed?.note || updateDraft.note) ? h('div', { className: 'tbp-gen-sec' },
+                Checkbox
+                  ? h(Checkbox, {
+                    checked: updateDraft.includeNote,
+                    disabled: submitting,
+                    label: t('genAppendNote'),
+                    onChange: v => patchUpdate(u => ({ ...u, includeNote: v })),
+                  })
+                  : h('label', { className: 'tbp-gen-chk-lbl' },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: updateDraft.includeNote,
+                      disabled: submitting,
+                      onChange: e => patchUpdate(u => ({ ...u, includeNote: e.target.checked })),
+                    }),
+                    t('genAppendNote')),
+                h('textarea', {
+                  className: 'tbp-desc',
+                  rows: 3,
+                  value: updateDraft.note,
+                  disabled: submitting || !updateDraft.includeNote,
+                  placeholder: t('genNotePh'),
+                  'aria-label': t('genAppendNote'),
+                  onChange: e => patchUpdate(u => ({ ...u, note: e.target.value })),
+                })) : null) : null) : null))
+      }
+
+      function TaskActionModal({ sessionId = '', messageId = '', initialTitle = '', initialBody = '', allowNote = true, onClose, onNotice }) {
+        useLocale()
         const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
         const { activeTask } = api.resolveSession(snap, sessionId)
         const cwd = api.cwdOf(sessionId) ?? ''
@@ -10081,7 +11436,6 @@ window.__ModuleLoader__.load({
             onClose,
             onPreviewImage: setLightbox,
             showToast: onNotice,
-            tr,
           }),
           lightbox && ImageLightbox ? h(ImageLightbox, {
             src: lightbox.src,
@@ -10106,40 +11460,47 @@ window.__ModuleLoader__.load({
           setBusy(true); setErr(''); setStatus('')
           try {
             await store.operate({ action: 'update_settings', autoMoveToReviewOnTurnEnd: checked })
-            setStatus(tr('setSaved'))
+            setStatus(t('setSaved'))
           } catch (e) {
-            setErr(api.formatOpError(e, tr))
+            setErr(formatOpError(e, tr))
           } finally { setBusy(false) }
         }
 
         return h('div', { className: 'tbc-set' },
           h('div', { className: 'tbc-set-head' },
-            h('h3', null, tr('setTitle')),
-            h('p', null, tr('setDesc'))),
+            h('h3', null, t('setTitle')),
+            h('p', null, t('setDesc'))),
           h('div', { className: 'tbc-set-card' },
             h('div', { className: 'tbc-set-copy' },
-              h('strong', null, tr('setAutoReview')),
-              h('span', null, tr('setAutoReviewHint'))),
+              h('strong', null, t('setAutoReview')),
+              h('span', null, t('setAutoReviewHint'))),
             h(Switch, {
               checked: autoReview,
               disabled: busy || !loaded,
-              label: tr('setAutoReview'),
+              label: t('setAutoReview'),
               onChange: v => void onToggle(v),
             })),
+          h(GenerateModelSetting, {
+            state,
+            disabled: busy || !loaded,
+            onSaved: () => { setErr(''); setStatus(t('setSaved')) },
+            onError: msg => { setStatus(''); setErr(msg) },
+          }),
           h(KickoffTemplateEditor, {
             state,
             disabled: busy || !loaded,
-            onSaved: () => { setErr(''); setStatus(tr('setSaved')) },
+            onSaved: () => { setErr(''); setStatus(t('setSaved')) },
           }),
           err ? h('p', { className: 'tbc-er', role: 'alert' }, err) : null,
           status ? h('p', { className: 'tbc-mt', role: 'status' }, status) : null,
           h('div', { className: 'tbc-r' },
-            h(Button, { size: 'sm', variant: 'outline', icon: h(IconRightUpOutlineRegular, { size: 13 }), onClick: () => { close?.(); store.openBoard() } }, tr('setOpenBoard'))))
+            h(Button, { size: 'sm', variant: 'outline', icon: h(IconRightUpOutlineRegular, { size: 13 }), onClick: () => { close?.(); store.openBoard() } }, t('setOpenBoard'))))
       }
 
       return {
         BoardPage,
         TaskActionModal,
+        TaskGenerateModal,
         SettingsSection,
         dispose() {
           specEditorViews?.dispose?.()
@@ -10156,16 +11517,28 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.board.css': { text: () => `
-.tbp-root,.tbp-modal,.tbp-tpl-card{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.tbp-root,.tbp-modal,.tbp-tpl-card,.tbc-set{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.tbc-set{--c1:var(--tbp-t1);--c2:var(--tbp-t2);--c3:var(--tbp-t3);--b1:var(--tbp-b1);--b2:var(--tbp-b2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--tbp-hv);--er:var(--tbp-er);display:flex;flex-direction:column;min-width:0;gap:14px;max-width:560px}
+.tbc-set-head,.tbc-set-copy{display:flex;flex-direction:column;min-width:0}
+.tbc-set-head{gap:4px}.tbc-set-head h3{margin:0;font-size:18px;font-weight:700;color:var(--c1)}.tbc-set-head p{margin:0;font-size:13px;color:var(--c2)}
+.tbc-set-card{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4));border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
+.tbc-set-copy{gap:3px}.tbc-set-copy strong{font-size:13px;font-weight:500;color:var(--c1)}.tbc-set-copy span{font-size:12px;color:var(--c3);line-height:1.45}
+.tbc-fl>span,.tbc-g2>span{width:100%;min-width:0}
+.tbc-in{box-sizing:border-box;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
+.tbc-in:focus{border-color:var(--dsw-alias-state-business-primary);outline:none}
+textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;line-height:20px}
+.tbc-g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tbc-md{gap:12px;padding-bottom:4px}.tbc-fl{gap:5px;font-size:12px;color:var(--dsw-alias-label-secondary)}.tbc-fl-lbl{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}.tbc-mt{margin:0;font-size:12px;color:var(--dsw-alias-label-tertiary)}
 .tbp-root{position:relative;container-type:inline-size;display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font-size:13px;line-height:19px}
 [role="presentation"]:has(>.tbp-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 [role="dialog"].tbp-modal{max-height:100%;overscroll-behavior:contain;color:var(--tbp-t1);font-size:13px;line-height:19px}
 [role="dialog"].tbp-modal.tbp-modal-md{width:min(460px,100%)}
 [role="dialog"].tbp-modal.tbp-modal-lg{width:min(540px,100%)}
 [role="dialog"].tbp-modal.tbp-modal-xl{width:min(600px,100%)}
+[role="dialog"].tbp-modal.tbp-modal-gen{width:min(680px,100%)}
 .tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-tpl-card,.tbp-tpl-card *,.tbp-tpl-card *::before,.tbp-tpl-card *::after{box-sizing:border-box}
-.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible){outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible),.tbp-gen-tab-btn:focus-visible,.tbp-gen-revert:focus-visible,.tbp-gen-add-btn:focus-visible,.tbp-gen-del-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .tbp-input.tbp-input{display:flex;width:100%;min-width:0}
@@ -10502,6 +11875,60 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-labels-grid{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .tbp-label-toggle{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:999px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-label-toggle[aria-pressed=true]{border-color:color-mix(in srgb,var(--lbl-c) 55%,transparent);background:color-mix(in srgb,var(--lbl-c) 16%,transparent);color:var(--tbp-t1);font-weight:500}
+.tbp-label-toggle.is-suggested{border-style:dashed;color:var(--tbp-t2)}
+.tbp-label-toggle.is-suggested[aria-pressed=true]{border-style:solid;border-color:color-mix(in srgb,var(--tbp-ac) 50%,transparent);background:var(--tbp-ac-bg);color:var(--tbp-ac)}
+.tbp-gen-body{display:flex;flex-direction:column;gap:12px;min-width:0;padding-bottom:4px}
+.tbp-gen-running{display:flex;flex-direction:column;align-items:center;gap:10px;padding:28px 16px;text-align:center}
+.tbp-gen-run-head{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:500;color:var(--tbp-t1)}
+.tbp-gen-spark{display:inline-flex;color:var(--tbp-ac)}
+.tbp-gen-focus-echo{max-width:100%;padding:6px 10px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);color:var(--tbp-t2);font-size:12px;overflow-wrap:anywhere}
+.tbp-gen-hint{margin:0;font-size:12px;color:var(--tbp-t3);max-width:420px;line-height:1.5}
+.tbp-gen-alert{display:flex;align-items:center;gap:8px;padding:8px 10px;border:.5px solid color-mix(in srgb,var(--tbp-er) 35%,transparent);border-radius:var(--dsw-radius-md,10px);background:var(--tbp-er-bg);color:var(--tbp-er);font-size:12.5px;line-height:1.45}
+.tbp-gen-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,10px);background:var(--tbp-col-bg)}
+.tbp-gen-route{flex:none}
+.tbp-gen-route-in{display:inline-flex;align-items:center;gap:4px}
+.tbp-gen-summary{flex:1 1 200px;min-width:0;font-size:12px;color:var(--tbp-t2);line-height:1.45}
+.tbp-gen-refine{display:flex;align-items:center;gap:6px;min-width:0}
+.tbp-gen-refine-in{flex:1 1 0;min-width:0}
+.tbp-gen-empty{padding:24px 12px;text-align:center;color:var(--tbp-t3);font-size:12.5px}
+.tbp-gen-strip-wrap{display:flex;flex-direction:column;gap:6px;min-width:0}
+.tbp-gen-strip-meta{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
+.tbp-gen-strip{display:flex;align-items:center;gap:6px;overflow-x:auto;padding-bottom:2px;overscroll-behavior-x:contain}
+.tbp-gen-tab{display:inline-flex;align-items:center;gap:6px;flex:none;max-width:220px;min-width:0;height:30px;padding:0 9px 0 7px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);transition:border-color .12s,background-color .12s}
+.tbp-gen-tab[data-active=true]{border-color:var(--tbp-ac);background:var(--tbp-ac-bg)}
+.tbp-gen-tab[data-excluded=true]{opacity:.55}
+.tbp-gen-tab-btn{flex:1 1 auto;min-width:0;padding:0;border:0;background:transparent;color:var(--tbp-t1);font:inherit;font-size:12px;font-weight:500;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tbp-gen-editor{gap:12px}
+.tbp-gen-spec{min-height:132px;font-family:var(--tbp-mono);font-size:12.5px}
+.tbp-gen-sec{display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:.5px solid var(--tbp-b1)}
+.tbp-gen-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px}
+.tbp-gen-add-btn{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-gen-add-btn:disabled{opacity:.45;cursor:default}
+.tbp-gen-sublist,.tbp-gen-linklist{display:flex;flex-direction:column;gap:6px}
+.tbp-gen-subrow{display:flex;align-items:center;gap:6px;min-width:0}
+.tbp-gen-subrow.is-off,.tbp-gen-linkrow.is-off{opacity:.55}
+.tbp-gen-sub-in{flex:1 1 0;min-width:0}
+.tbp-gen-sub-prio{flex:none;width:116px}
+.tbp-gen-del-btn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-xs,5px);background:transparent;color:var(--tbp-t3);cursor:pointer;transition:background-color .12s,color .12s}
+.tbp-gen-del-btn:disabled{opacity:.4;cursor:default}
+.tbp-gen-linkrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);min-width:0}
+.tbp-gen-link-txt{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;gap:1px}
+.tbp-gen-link-title{font-size:12.5px;color:var(--tbp-t1);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tbp-gen-link-ref{font-size:11px;font-family:var(--tbp-mono);color:var(--tbp-t3);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tbp-gen-bind{display:flex;flex-direction:column;gap:4px;padding-top:6px;border-top:.5px solid var(--tbp-b1)}
+.tbp-gen-chk-lbl{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--tbp-t1);cursor:pointer}
+.tbp-gen-warn{margin:0;font-size:11.5px;color:var(--tbp-wn)}
+.tbp-gen-upd-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tbp-gen-chips{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+.tbp-gen-chips-lbl{font-size:11.5px;color:var(--tbp-t3)}
+.tbp-gen-fhead{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:18px}
+.tbp-gen-flbl{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--tbp-t2)}
+.tbp-gen-mod-dot{width:6px;height:6px;border-radius:50%;background:var(--tbp-ac);flex:none}
+.tbp-gen-revert{padding:0 5px;height:19px;border:0;border-radius:var(--dsw-radius-xs,5px);background:transparent;color:var(--tbp-ac);font:inherit;font-size:11px;cursor:pointer;transition:background-color .12s}
+.tbp-gen-revert:disabled{opacity:.45;cursor:default}
+.tbp-gen-discard{margin-right:auto}
+.tbp-gen-ck{gap:0;line-height:0}
+.tbp-gen-ck>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .tbp-section{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:.5px solid var(--tbp-b1)}
 .tbp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px}
 .tbp-sec-title{margin:0;font-size:12px;font-weight:600;color:var(--tbp-t2);display:inline-flex;align-items:center;gap:6px}
@@ -10620,7 +12047,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-tpl-acts{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
 .tbp-tpl-preview-btn{display:inline-flex;align-items:center;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;transition:background-color .12s,color .12s}
 .tbp-tpl-preview-btn:disabled{opacity:.45;cursor:default}
-@media (hover:hover){.tbp-tpl-trigger:hover:not(:disabled),.tbp-tpl-var-chip:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-tpl-preview-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}}
+@media (hover:hover){.tbp-tpl-trigger:hover:not(:disabled),.tbp-tpl-var-chip:hover:not(:disabled),.tbp-gen-add-btn:hover:not(:disabled),.tbp-gen-tab:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-tpl-preview-btn:hover:not(:disabled),.tbp-gen-revert:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-gen-del-btn:hover:not(:disabled){background:var(--tbp-er-bg);color:var(--tbp-er)}}
 .tbp-palette-backdrop{position:fixed;inset:0;z-index:68;background:var(--dsw-alias-bg-mask-1);display:flex;align-items:flex-start;justify-content:center;padding-top:min(18dvh,120px)}
 .tbp-palette{width:min(380px,calc(100vw - 24px));display:flex;flex-direction:column;gap:6px;padding:10px;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
 .tbp-palette-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--tbp-t2);padding:0 2px}
@@ -10656,8 +12083,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 @media (max-width:1120px){.tbp-spec-top{display:flex;flex-wrap:wrap;justify-content:space-between}.tbp-spec-split-chat{min-width:0}}
 @media (max-width:900px){.tbp-spec-body{flex-direction:column}.tbp-spec-main{padding:16px 14px 36px}.tbp-spec-rail{width:100%;flex:none;border-left:0;border-top:.5px solid var(--tbp-b1);max-height:46dvh}}
 @media (max-width:768px){.tbp-focus-rail{width:100%;flex:1 1 auto;border-right:0}.tbp-focus.is-mobile-work .tbp-focus-rail{display:none}.tbp-focus.is-mobile-queue .tbp-focus-work{display:none}.tbp-focus-back{display:inline-flex}.tbp-focus-bar{flex-wrap:wrap;gap:6px}.tbp-col,.tbp-swim-col-h,.tbp-lane-cell{width:min(280px,calc(100vw - 32px))}}
-@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbp-composer-input,.tbp-composer-title{font-size:16px}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input{min-height:36px}.tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}}
-@media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbp-composer-input,.tbp-composer-title,.tbc-in{font-size:16px}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbc-in{min-height:36px}.tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}}
+@media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row,.tbc-g2{grid-template-columns:minmax(0,1fr)}.tbp-gen-subrow{flex-wrap:wrap}.tbp-gen-sub-prio{width:100%}}
 @media (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
 @container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-kbd{display:none}}
 @media (max-width:768px){

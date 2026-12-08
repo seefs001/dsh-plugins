@@ -107,6 +107,42 @@ export function normalizeKickoffTemplate(value, { strict = false } = {}) {
   return normalized
 }
 
+export function normalizeGenerateModel(value, { strict = false } = {}) {
+  if (value === null || value === undefined || value === '') return null
+  if (!isRecord(value)) {
+    if (strict) throw new OpError('generateModel must be an object or null', 'invalid_generate_model')
+    return null
+  }
+  if (strict) {
+    if (value.provider !== undefined && value.provider !== null && typeof value.provider !== 'string') {
+      throw new OpError('generateModel.provider must be a string', 'invalid_generate_model')
+    }
+    if (value.model !== undefined && value.model !== null && typeof value.model !== 'string') {
+      throw new OpError('generateModel.model must be a string', 'invalid_generate_model')
+    }
+    if (value.reasoningEffort !== undefined && value.reasoningEffort !== null && typeof value.reasoningEffort !== 'string') {
+      throw new OpError('generateModel.reasoningEffort must be a string', 'invalid_generate_model')
+    }
+  }
+  const provider = typeof value.provider === 'string' ? value.provider.trim().slice(0, 160) : ''
+  const model = typeof value.model === 'string' ? value.model.trim().slice(0, 160) : ''
+  const reasoningEffort = typeof value.reasoningEffort === 'string' ? value.reasoningEffort.trim().slice(0, 160) : ''
+  if (!provider && !model) return null
+  if (Boolean(provider) !== Boolean(model)) {
+    if (strict) throw new OpError('generateModel requires both provider and model', 'invalid_generate_model')
+    return null
+  }
+  if (provider.startsWith('acp-')) {
+    if (strict) throw new OpError('ACP engines cannot be used as background task generators', 'invalid_generate_model')
+    return null
+  }
+  return {
+    provider,
+    model,
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+  }
+}
+
 export const DEFAULT_PROJECT_ID = 'prj_general'
 
 const DEFAULT_STAGES = [
@@ -124,6 +160,7 @@ const DEFAULT_PROJECTS = [
 const DEFAULT_SETTINGS = {
   autoMoveToReviewOnTurnEnd: false,
   kickoffPromptTemplate: '',
+  generateModel: null,
 }
 
 const COLOR_RE = /^#[0-9a-f]{6}$/i
@@ -530,6 +567,7 @@ export function normalizeState(raw) {
   const settings = {
     autoMoveToReviewOnTurnEnd: rawSettings.autoMoveToReviewOnTurnEnd === true,
     kickoffPromptTemplate: normalizeKickoffTemplate(rawSettings.kickoffPromptTemplate),
+    generateModel: normalizeGenerateModel(rawSettings.generateModel),
   }
 
   const projects = []
@@ -1907,8 +1945,151 @@ export function applyOp(state, op, ctx = {}) {
         ...state.settings,
         ...(op.autoMoveToReviewOnTurnEnd !== undefined ? { autoMoveToReviewOnTurnEnd: op.autoMoveToReviewOnTurnEnd === true } : {}),
         ...(op.kickoffPromptTemplate !== undefined ? { kickoffPromptTemplate: normalizeKickoffTemplate(op.kickoffPromptTemplate, { strict: true }) } : {}),
+        ...(op.generateModel !== undefined ? { generateModel: normalizeGenerateModel(op.generateModel, { strict: true }) } : {}),
       }
       return finalize(state, { ...state, settings: nextSettings }, { settings: nextSettings })
+    }
+    case 'commit_generated_draft': {
+      const sessionId = isId(op.sessionId) ? op.sessionId : (isId(ctx.sessionId) ? ctx.sessionId : null)
+      if (op.kind === 'create') {
+        const items = Array.isArray(op.tasks) ? op.tasks : []
+        if (items.length === 0 || items.length > 12) {
+          throw new OpError('tasks must contain 1-12 items', 'invalid_draft_tasks')
+        }
+        let working = state
+        const created = []
+        let boundSession = false
+        for (const item of items) {
+          if (!isRecord(item)) throw new OpError('Each draft task must be an object', 'invalid_draft_tasks')
+          const shouldBind = Boolean(sessionId && item.bindSession === true && !boundSession)
+          if (shouldBind) boundSession = true
+          const labelIds = Array.isArray(item.labelIds) ? item.labelIds : []
+          const newLabels = Array.isArray(item.newLabels) ? item.newLabels : []
+          const labels = [...labelIds, ...newLabels]
+          const res = createSingleTask(working, {
+            title: item.title,
+            description: item.description ?? '',
+            projectId: item.projectId,
+            statusId: item.statusId,
+            priority: item.priority ?? 'none',
+            dueAt: item.dueAt ?? null,
+            labels,
+            autoCreateLabels: newLabels.length > 0,
+            parentTaskId: item.parentTaskId ?? null,
+            links: Array.isArray(item.links) ? item.links : [],
+            sessionId: shouldBind ? sessionId : null,
+            linkCurrentSession: shouldBind,
+            setActiveSession: shouldBind,
+            cwd: op.cwd ?? ctx.cwd,
+          }, ctx)
+          working = res.state
+          let subtaskCount = 0
+          const subtasks = Array.isArray(item.subtasks) ? item.subtasks.slice(0, 12) : []
+          for (const sub of subtasks) {
+            if (!isRecord(sub) || typeof sub.title !== 'string' || !sub.title.trim()) continue
+            const subRes = createSingleTask(working, {
+              title: sub.title,
+              description: sub.description ?? '',
+              priority: sub.priority ?? 'none',
+              projectId: res.task.projectId,
+              parentTaskId: res.task.id,
+              setActiveSession: false,
+            }, ctx)
+            working = subRes.state
+            subtaskCount += 1
+          }
+          created.push({
+            id: res.task.id,
+            identifier: res.identifier,
+            title: res.task.title,
+            subtaskCount,
+          })
+        }
+        return finalize(state, working, { kind: 'create', created })
+      }
+      if (op.kind === 'update') {
+        if (!isId(op.taskId)) throw new OpError('taskId is required', 'invalid_op')
+        const patch = isRecord(op.patch) ? op.patch : {}
+        const hasLabelIds = patch.labelIds !== undefined
+        const hasNewLabels = Array.isArray(patch.newLabels) && patch.newLabels.length > 0
+        const combinedLabels = hasLabelIds
+          ? [
+              ...(Array.isArray(patch.labelIds) ? patch.labelIds : []),
+              ...(hasNewLabels ? patch.newLabels : []),
+            ]
+          : undefined
+        const updateRes = updateSingleTask(state, {
+          taskId: op.taskId,
+          expectedVersion: op.expectedVersion,
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.description !== undefined ? { description: patch.description } : {}),
+          ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
+          ...(patch.statusId !== undefined ? { statusId: patch.statusId } : {}),
+          ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+          ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
+          ...(hasLabelIds
+            ? { labels: combinedLabels, autoCreateLabels: hasNewLabels }
+            : (hasNewLabels ? { addLabels: patch.newLabels, autoCreateLabels: true } : {})),
+        }, ctx)
+        let working = updateRes.state
+        const updatedTask = updateRes.task
+        let addedLinks = 0
+        const newLinks = Array.isArray(op.newLinks) ? op.newLinks.slice(0, 12) : []
+        for (const link of newLinks) {
+          if (!isRecord(link) || !LINK_KINDS.includes(link.kind)) continue
+          const resourceRef = normalizeLinkRef(link.kind, link.ref)
+          if (!resourceRef) continue
+          const curTask = working.tasks.find(t => t.id === updatedTask.id)
+          const curLinks = Array.isArray(curTask?.links) ? curTask.links : []
+          if (curLinks.some(item => item.kind === link.kind && item.ref === resourceRef)) continue
+          if (curLinks.length >= MAX_LINKS_PER_TASK) break
+          const linkRes = applyOp(working, {
+            action: 'link_resource',
+            taskId: updatedTask.id,
+            kind: link.kind,
+            ref: resourceRef,
+            subtype: link.subtype,
+            title: link.title,
+            cwd: link.cwd,
+          }, ctx)
+          working = linkRes.state
+          addedLinks += 1
+        }
+        let addedSubtasks = 0
+        const newSubtasks = Array.isArray(op.newSubtasks) ? op.newSubtasks.slice(0, 12) : []
+        for (const sub of newSubtasks) {
+          if (!isRecord(sub) || typeof sub.title !== 'string' || !sub.title.trim()) continue
+          const subRes = createSingleTask(working, {
+            title: sub.title,
+            description: sub.description ?? '',
+            priority: sub.priority ?? 'none',
+            projectId: updatedTask.projectId,
+            parentTaskId: updatedTask.id,
+            setActiveSession: false,
+          }, ctx)
+          working = subRes.state
+          addedSubtasks += 1
+        }
+        if (typeof op.note === 'string' && op.note.trim()) {
+          const noteRes = applyOp(working, {
+            action: 'add_note',
+            taskId: updatedTask.id,
+            body: op.note.trim(),
+            author: 'user',
+            sessionId: op.sessionId ?? ctx.sessionId,
+          }, ctx)
+          working = noteRes.state
+        }
+        const finalTask = working.tasks.find(t => t.id === updatedTask.id) ?? updatedTask
+        return finalize(state, working, {
+          kind: 'update',
+          task: finalTask,
+          identifier: taskIdentifier(working, finalTask),
+          addedSubtasks,
+          addedLinks,
+        })
+      }
+      throw new OpError('commit_generated_draft kind must be "create" or "update"', 'invalid_draft_kind')
     }
     default:
       throw new OpError(`Unknown action "${op.action}"`)
