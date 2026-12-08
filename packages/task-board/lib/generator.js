@@ -37,6 +37,9 @@ const MAX_NEW_LABELS_PER_TASK = 2
 const MAX_NEW_LABEL_LEN = 40
 const MAX_SUBTASK_DESC_LEN = 4_000
 const MAX_MENTIONED_TASKS = 10
+const MAX_TITLE_INPUT_CHARS = 8_000
+const TITLE_HEAD_CHARS = 6_000
+const TITLE_TAIL_CHARS = 1_800
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const CANVAS_FILE_RE = /\.canvas\.(?:tsx|html|svg)$/i
 const REMOTE_URL_RE = /^(?:https?|data|blob|file):/i
@@ -1296,5 +1299,149 @@ export async function generateTasksFromSession(ctx, {
     includeSubtasks: effectiveIncludeSubtasks,
     summary,
     draft,
+  }
+}
+
+function stripMarkdownImagesForTitle(text) {
+  return String(text ?? '').replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+}
+
+function clampTitleInput(text) {
+  const clean = String(text ?? '').replace(/\r\n?/g, '\n').trim()
+  if (clean.length <= MAX_TITLE_INPUT_CHARS) return clean
+  return `${clean.slice(0, TITLE_HEAD_CHARS).trimEnd()}\n\n[...]\n\n${clean.slice(-TITLE_TAIL_CHARS).trimStart()}`
+}
+
+export function sanitizeGeneratedTitle(rawText) {
+  let text = String(rawText ?? '').replace(/\r\n?/g, '\n').trim()
+  if (!text) return ''
+  const fence = /```(?:\w+)?\s*\n?([\s\S]*?)\n?```/.exec(text)
+  if (fence?.[1]?.trim()) text = fence[1].trim()
+  const firstLine = text.split('\n').map(line => line.trim()).find(Boolean) ?? ''
+  if (!firstLine) return ''
+  let title = firstLine
+    .replace(/^(?:task\s*title|title|任务标题|标题)\s*[:：]\s*/i, '')
+    .replace(/^[#>*\-\u2022\s]+/, '')
+    .replace(/^\d+[.)、]\s+/, '')
+    .trim()
+  const stripTrailingPeriod = value => (
+    value.endsWith('。') || (value.endsWith('.') && !value.endsWith('...'))
+      ? value.slice(0, -1).trim()
+      : value
+  )
+  title = stripTrailingPeriod(title)
+  const quotePairs = [
+    ['"', '"'],
+    ["'", "'"],
+    ['`', '`'],
+    ['“', '”'],
+    ['‘', '’'],
+    ['「', '」'],
+    ['『', '』'],
+    ['《', '》'],
+  ]
+  for (const [open, close] of quotePairs) {
+    if (title.length >= open.length + close.length + 1 && title.startsWith(open) && title.endsWith(close)) {
+      title = title.slice(open.length, -close.length).trim()
+      break
+    }
+  }
+  title = stripTrailingPeriod(title)
+  return title.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_LEN)
+}
+
+function buildTitlePrompt({ description, projectName, lang, previousTitle }) {
+  const clamped = clampTitleInput(description)
+  const hasCjk = /[\u4e00-\u9fff]/.test(clamped)
+  const targetLang = hasCjk ? 'Chinese' : (lang === 'zh' ? 'Chinese' : 'English')
+  const lines = [
+    'Generate ONE concise, specific, action-oriented Kanban task title summarizing the task description below.',
+    'Rules:',
+    `- Write the title in ${targetLang} (matching the description's primary language).`,
+    hasCjk
+      ? '- Keep it concise and scannable (roughly 8 to 28 Chinese characters).'
+      : '- Keep it concise and scannable (roughly 4 to 12 words).',
+    '- Output ONLY the raw single-line title text.',
+    '- Do NOT include quotes, markdown syntax, prefixes like "Title:" / "标题：", task IDs, bullet markers, trailing periods, or explanations.',
+  ]
+  if (projectName) {
+    lines.push(`- Target project context: ${projectName} (do not redundantly repeat the project name unless essential).`)
+  }
+  if (previousTitle) {
+    lines.push(`- Previous generated title: ${previousTitle}`)
+    lines.push('- Produce a clearer or fresher phrasing that better captures the core goal.')
+  }
+  lines.push('', 'Task description:', clamped)
+  return lines.join('\n')
+}
+
+export async function generateTaskTitle(ctx, {
+  state,
+  description,
+  projectName = '',
+  sessionId = '',
+  lang = '',
+  previousTitle = '',
+  signal,
+} = {}) {
+  const plainDesc = stripMarkdownImagesForTitle(description).trim()
+  if (!plainDesc) {
+    throw new OpError('Task description is required to generate a title.', 'missing_description', 400)
+  }
+
+  signal?.throwIfAborted?.()
+
+  const { llm, resolvedRoute, route, routeLabel } = await resolveGenerateRoute(ctx, {
+    state,
+    sessionId,
+    signal,
+  })
+
+  const cleanPrev = typeof previousTitle === 'string' ? previousTitle.trim().slice(0, MAX_TITLE_LEN) : ''
+  const cleanProj = typeof projectName === 'string' ? projectName.trim().slice(0, 80) : ''
+  const prompt = buildTitlePrompt({
+    description: plainDesc,
+    projectName: cleanProj,
+    lang,
+    previousTitle: cleanPrev,
+  })
+
+  const blocks = new Map()
+  let finish = null
+  for await (const chunk of llm.stream({
+    ...resolvedRoute,
+    messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+    purpose: 'task-board-title',
+    signal,
+  })) {
+    signal?.throwIfAborted?.()
+    if (chunk.type === 'text-delta') {
+      blocks.set(chunk.index, (blocks.get(chunk.index) ?? '') + chunk.text)
+    } else if (chunk.type === 'block-end' && chunk.block?.type === 'text') {
+      blocks.set(chunk.index, chunk.block.text)
+    } else if (chunk.type === 'finish') {
+      finish = chunk.reason
+    }
+  }
+  signal?.throwIfAborted?.()
+
+  if (finish?.kind !== 'stop') {
+    throw new OpError(
+      finish?.failure?.message ?? `Title generation did not complete (${finish?.kind ?? 'missing finish'})`,
+      'generation_incomplete',
+      502,
+    )
+  }
+
+  const output = [...blocks.entries()].toSorted((a, b) => a[0] - b[0]).map(([, v]) => v).join('\n')
+  const title = sanitizeGeneratedTitle(output)
+  if (!title) {
+    throw new OpError('Model returned an empty title; please retry.', 'invalid_generation_output', 502)
+  }
+
+  return {
+    title,
+    route,
+    routeLabel,
   }
 }

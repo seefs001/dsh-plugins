@@ -264,6 +264,13 @@ window.__ModuleLoader__.load({
       draftNotice: 'Updated elsewhere while you were editing. Save to overwrite or reload.',
       titlePlaceholder: 'Task title',
       titleOptionalPh: 'Task title (optional, auto-filled from first line)',
+      genTitleBtn: 'AI title',
+      genTitleBusy: 'Generating…',
+      genTitleTip: 'Generate a concise title from description with AI',
+      genTitleRegenTip: 'Regenerate title from description',
+      genTitleEmptyTip: 'Enter a task description first to generate a title',
+      genTitleCancelTip: 'Click to cancel title generation',
+      genTitleFailed: 'Failed to generate title',
       descLabel: 'Description',
       descPlaceholder: 'Add markdown description, acceptance criteria, or links…',
       composerPlaceholder: 'Describe the task, type / to invoke skills…',
@@ -702,6 +709,10 @@ window.__ModuleLoader__.load({
       err_invalid_link_kind: 'Unsupported resource type.',
       err_invalid_link_ref: 'Resource path or ID is required.',
       err_forbidden_path: 'File path is outside the allowed workspace.',
+      err_missing_description: 'Please enter a task description first.',
+      err_no_model_available: 'No background model available. Configure one in Task Board settings.',
+      err_llm_unavailable: 'Background LLM service is unavailable in this profile.',
+      err_generate_timeout: 'Generation timed out. Please retry.',
       setTitle: 'Task Board',
       setDesc: 'Configure automatic board behavior across DSH conversations.',
       setAutoReview: 'Auto-move In Progress task to Review on turn end',
@@ -1047,6 +1058,13 @@ window.__ModuleLoader__.load({
       draftNotice: '编辑期间该任务在别处有更新，可保存覆盖或重新加载。',
       titlePlaceholder: '任务标题',
       titleOptionalPh: '任务标题（可选，留空自动取首行）',
+      genTitleBtn: 'AI 生成',
+      genTitleBusy: '生成中…',
+      genTitleTip: '根据描述用 AI 生成简洁标题',
+      genTitleRegenTip: '根据当前描述重新生成标题',
+      genTitleEmptyTip: '请先填写任务描述，再用 AI 总结标题',
+      genTitleCancelTip: '点击取消生成',
+      genTitleFailed: 'AI 生成标题失败',
       descLabel: '描述',
       descPlaceholder: '输入 Markdown 描述、验收标准或链接…',
       composerPlaceholder: '描述任务内容，输入 / 调用 Skills…',
@@ -1485,6 +1503,10 @@ window.__ModuleLoader__.load({
       err_invalid_link_kind: '不支持的资源类型。',
       err_invalid_link_ref: '请输入有效的资源路径或 ID。',
       err_forbidden_path: '文件路径超出工作区允许范围。',
+      err_missing_description: '请先填写任务描述。',
+      err_no_model_available: '暂无可用的后台生成模型，请在任务看板设置中选择模型。',
+      err_llm_unavailable: '当前配置未启用后台模型服务。',
+      err_generate_timeout: '生成超时，请重试。',
       setTitle: '任务看板',
       setDesc: '配置任务看板与对话的联动行为。',
       setAutoReview: 'Agent 回合结束时自动移入 Review',
@@ -2772,6 +2794,31 @@ window.__ModuleLoader__.load({
           ...json.asset,
           alt: json.asset.name ? json.asset.name.replace(/\.[^.]+$/, '') : '',
         }
+      }
+
+      async function generateTaskTitleRequest({ description, projectId = '', sessionId = '', lang = '', previousTitle = '', signal } = {}) {
+        const fn = getFetch()
+        if (typeof fn !== 'function') throw new Error('fetch unavailable')
+        const res = await fn('task-board/generate-title', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            description,
+            ...(projectId ? { projectId } : {}),
+            ...(sessionId ? { sessionId } : {}),
+            ...(lang ? { lang } : {}),
+            ...(previousTitle ? { previousTitle } : {}),
+          }),
+          signal,
+        })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json || json.ok === false || typeof json.title !== 'string' || !json.title.trim()) {
+          const err = new Error(json?.message || `HTTP ${res.status}`)
+          err.code = json?.code
+          err.status = res.status
+          throw err
+        }
+        return json
       }
 
       async function requestAsBuilt(taskId) {
@@ -4351,9 +4398,13 @@ window.__ModuleLoader__.load({
         const [loadingMsg, setLoadingMsg] = React.useState(Boolean(allowNote && !initDesc && sessionId && messageId))
         const [skills, setSkills] = React.useState([])
         const [uploadingImg, setUploadingImg] = React.useState(false)
+        const [genTitleBusy, setGenTitleBusy] = React.useState(false)
+        const genTitleCtrlRef = React.useRef(null)
+        const aiTitleRef = React.useRef('')
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
         const canUploadImage = Boolean(capabilities?.attachments)
+        const canGenerateTitle = Boolean(capabilities?.generateTitle)
 
         const selectedProject = React.useMemo(() => projects.find(p => p.id === projectId) ?? null, [projects, projectId])
         const availLabels = React.useMemo(() => {
@@ -4417,6 +4468,67 @@ window.__ModuleLoader__.load({
         }, [availLabels])
 
         const toggleLabel = id => setLabelIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
+
+        const abortTitleGen = React.useCallback(() => {
+          const prev = genTitleCtrlRef.current
+          if (prev) {
+            genTitleCtrlRef.current = null
+            try { prev.abort() } catch {}
+          }
+          setGenTitleBusy(false)
+        }, [])
+
+        React.useEffect(() => () => abortTitleGen(), [abortTitleGen])
+
+        React.useEffect(() => {
+          if (mode !== 'create') abortTitleGen()
+        }, [mode, abortTitleGen])
+
+        const hasDescText = React.useMemo(
+          () => String(description ?? '').replace(/!\[[^\]]*\]\([^)]+\)/g, ' ').trim().length > 0,
+          [description],
+        )
+
+        const handleGenerateTitle = async () => {
+          if (genTitleBusy) {
+            abortTitleGen()
+            return
+          }
+          if (!canGenerateTitle || busy || loadingMsg || !hasDescText) return
+          const ac = new AbortController()
+          genTitleCtrlRef.current = ac
+          setGenTitleBusy(true)
+          setError(null)
+          try {
+            const currentTrimmed = title.trim()
+            const previousTitle = aiTitleRef.current && aiTitleRef.current === currentTrimmed
+              ? aiTitleRef.current
+              : ''
+            const res = await generateTaskTitleRequest({
+              description,
+              projectId,
+              sessionId,
+              lang: activeLang(),
+              previousTitle,
+              signal: ac.signal,
+            })
+            if (ac.signal.aborted || genTitleCtrlRef.current !== ac) return
+            const nextTitle = res.title.trim()
+            if (nextTitle) {
+              manualTitle.current = true
+              aiTitleRef.current = nextTitle
+              setTitle(nextTitle)
+            }
+          } catch (err) {
+            if (ac.signal.aborted || err?.name === 'AbortError' || genTitleCtrlRef.current !== ac) return
+            setError(formatOpError(err, t) || t('genTitleFailed'))
+          } finally {
+            if (genTitleCtrlRef.current === ac) {
+              genTitleCtrlRef.current = null
+              setGenTitleBusy(false)
+            }
+          }
+        }
 
         const effectiveTitle = title.trim() || deriveTitleFromDesc(description)
 
@@ -4487,7 +4599,7 @@ window.__ModuleLoader__.load({
 
         const submit = async e => {
           e?.preventDefault?.()
-          if (busy || loadingMsg) return
+          if (busy || loadingMsg || genTitleBusy) return
           if (mode === 'create') {
             if (!effectiveTitle) return
             setBusy(true)
@@ -4544,8 +4656,13 @@ window.__ModuleLoader__.load({
           })),
         ]
         const canSubmit = mode === 'create'
-          ? Boolean(effectiveTitle)
+          ? Boolean(effectiveTitle && !genTitleBusy)
           : Boolean(targetId && note.trim())
+        const genTitleTipText = genTitleBusy
+          ? t('genTitleCancelTip')
+          : !hasDescText
+            ? t('genTitleEmptyTip')
+            : (aiTitleRef.current && aiTitleRef.current === title.trim() ? t('genTitleRegenTip') : t('genTitleTip'))
 
         return h(Modal, {
           open: true,
@@ -4595,27 +4712,43 @@ window.__ModuleLoader__.load({
                 }
               },
             },
-              h('input', {
-                id: 'tbp-nt-title',
-                type: 'text',
-                className: 'tbp-composer-title',
-                value: title,
-                disabled: busy,
-                placeholder: t('titleOptionalPh'),
-                'aria-label': t('titlePlaceholder'),
-                onChange: e => {
-                  const value = e.target.value
-                  manualTitle.current = Boolean(value.trim())
-                  setTitle(value)
-                },
-                onKeyDown: e => {
-                  if (e.key === 'Enter' && !isComposingEvent(e)) {
-                    e.preventDefault()
-                    if (e.metaKey || e.ctrlKey) void submit()
-                    else composerRef.current?.focus()
-                  }
-                },
-              }),
+              h('div', { className: 'tbp-composer-title-row' },
+                h('input', {
+                  id: 'tbp-nt-title',
+                  type: 'text',
+                  className: 'tbp-composer-title',
+                  value: title,
+                  disabled: busy,
+                  placeholder: t('titleOptionalPh'),
+                  'aria-label': t('titlePlaceholder'),
+                  onChange: e => {
+                    const value = e.target.value
+                    if (genTitleBusy) abortTitleGen()
+                    manualTitle.current = Boolean(value.trim())
+                    aiTitleRef.current = ''
+                    setTitle(value)
+                  },
+                  onKeyDown: e => {
+                    if (e.key === 'Enter' && !isComposingEvent(e)) {
+                      e.preventDefault()
+                      if (e.metaKey || e.ctrlKey) void submit()
+                      else composerRef.current?.focus()
+                    }
+                  },
+                }),
+                canGenerateTitle ? wrapTip(genTitleTipText, h('span', { className: 'tbp-composer-ai-wrap' },
+                  h('button', {
+                    type: 'button',
+                    className: `tbp-composer-ai-btn${genTitleBusy ? ' is-busy' : ''}`,
+                    disabled: busy || loadingMsg || (!genTitleBusy && !hasDescText),
+                    'aria-busy': genTitleBusy || undefined,
+                    'aria-label': genTitleTipText,
+                    onClick: () => void handleGenerateTitle(),
+                  },
+                  IconSparkleRegular ? h(IconSparkleRegular, { size: 13, 'aria-hidden': true }) : null,
+                  genTitleBusy
+                    ? (TextShimmer ? h(TextShimmer, null, t('genTitleBusy')) : h('span', null, t('genTitleBusy')))
+                    : h('span', null, t('genTitleBtn')))), 'bottom') : null),
               h(SkillComposerTextarea, {
                 id: 'tbp-nt-desc',
                 textareaRef: composerRef,
@@ -16568,8 +16701,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-start-images-hint{display:flex;align-items:center;gap:6px;margin-top:4px;padding:6px 9px;border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);color:var(--tbp-t2);font-size:11.5px}
 .tbp-composer-box{position:relative;display:flex;flex-direction:column;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);transition:border-color .14s,box-shadow .14s}
 .tbp-composer-box:focus-within{border-color:var(--tbp-ring);box-shadow:0 0 0 var(--dsw-focus-ring-width,2px) var(--tbp-ring)}
-.tbp-composer-title{width:100%;padding:10px 12px 6px;border:0;border-bottom:.5px solid var(--tbp-b1);background:transparent;color:var(--tbp-t1);font:inherit;font-size:14px;font-weight:600;line-height:20px;outline:none}
+.tbp-composer-title-row{display:flex;align-items:center;gap:6px;padding-right:8px;border-bottom:.5px solid var(--tbp-b1)}
+.tbp-composer-title{flex:1 1 auto;min-width:0;width:100%;padding:10px 4px 6px 12px;border:0;background:transparent;color:var(--tbp-t1);font:inherit;font-size:14px;font-weight:600;line-height:20px;outline:none}
 .tbp-composer-title::placeholder{color:var(--tbp-t3);font-weight:400}
+.tbp-composer-ai-wrap{display:inline-flex;flex:none}
+.tbp-composer-ai-btn{display:inline-flex;align-items:center;gap:4px;flex:none;height:26px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-composer-ai-btn.is-busy{border-color:color-mix(in srgb,var(--tbp-ac) 45%,transparent);background:var(--tbp-ac-bg);color:var(--tbp-ac)}
+.tbp-composer-ai-btn:disabled{opacity:.45;cursor:default}
+@media (hover: hover){.tbp-composer-ai-btn:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-composer-ai-btn.is-busy:hover:not(:disabled){border-color:var(--tbp-ac);background:var(--tbp-ac-bg);color:var(--tbp-ac)}}
 .tbp-composer-area{position:relative;display:flex;flex-direction:column}
 .tbp-composer-input{width:100%;min-height:112px;max-height:280px;padding:10px 12px;border:0;background:transparent;color:var(--tbp-t1);font:inherit;font-size:13.5px;line-height:21px;resize:none;outline:none}
 .tbp-composer-input::placeholder{color:var(--tbp-t3)}
