@@ -2,9 +2,18 @@ window.__ModuleLoader__.load({
   id: 'dsh-git-changes',
   factory(require) {
     const React = require('react')
+    let prim = {}
+    try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
+    const {
+      Tooltip,
+      IconBranchOutlineRegular,
+      IconUploadOutlineRegular,
+      IconLoadingOutlineRegular,
+    } = prim
     const h = React.createElement
     const NS = 'gitChanges'
     const SLOT = 'conversation.composer.dock'
+    const COMMIT_PUSH_PATH = 'git-changes/commit-push'
     const DEBOUNCE_MS = 1200
     const MAX_CACHE = 32
     const TAB_SLOT = 'sidebar.right.pane.tab'
@@ -14,24 +23,45 @@ window.__ModuleLoader__.load({
     const localAddress = sessionId => `dsh-resource://forge-changes/${encodeURIComponent(sessionId)}/local`
 
     const CSS_TEXT = `
-.dgc-anchor{min-width:0;max-width:100%;overflow:hidden;display:inline-flex;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
-.dgc-pill{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);
+.dgc-anchor{min-width:0;max-width:100%;overflow:hidden;display:inline-flex;align-items:center;gap:2px;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
+.dgc-pill,.dgc-commit{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);
   background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
-.dgc-pill svg{flex:none;width:14px;height:14px}
-@media (hover:hover){.dgc-pill:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
-.dgc-pill:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.dgc-pill{min-width:0}
+.dgc-commit{flex:none;gap:4px;padding:1px 7px;color:var(--dsw-alias-label-secondary)}
+.dgc-commit:disabled{opacity:.6;cursor:default}
+.dgc-pill svg,.dgc-commit svg{flex:none;width:14px;height:14px}
+.dgc-spin{animation:dgc-spin 1s linear infinite}
+@keyframes dgc-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@media (hover:hover){.dgc-pill:hover,.dgc-commit:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+.dgc-pill:focus-visible,.dgc-commit:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .dgc-branch{min-width:0;max-width:160px;overflow:hidden;text-overflow:ellipsis}
 .dgc-sep{color:var(--dsw-alias-label-caption)}
 .dgc-add{color:var(--dsw-alias-state-success-primary)}
 .dgc-del{color:var(--dsw-alias-state-error-primary)}
-@media (max-width:600px){.dgc-anchor{flex:0 1 auto;max-width:96px}.dgc-pill{gap:3px;padding:1px 4px;font-size:11px}.dgc-branch,.dgc-sep,.dgc-files,.dgc-omitted{display:none}}
+@media (max-width:600px){.dgc-anchor{flex:0 1 auto;max-width:136px}.dgc-pill{gap:3px;padding:1px 4px;font-size:11px}.dgc-commit{padding:2px 5px}.dgc-commit-label,.dgc-branch,.dgc-sep,.dgc-files,.dgc-omitted{display:none}}
+@media (pointer:coarse){.dgc-pill,.dgc-commit{min-height:36px}}
+@media (prefers-reduced-motion:reduce){.dgc-spin{animation:none}}
 `
 
-    const IconBranch = () => h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round', 'aria-hidden': true },
-      h('circle', { cx: 4.5, cy: 3.5, r: 1.5 }),
-      h('circle', { cx: 4.5, cy: 12.5, r: 1.5 }),
-      h('circle', { cx: 11.5, cy: 5.5, r: 1.5 }),
-      h('path', { d: 'M4.5 5v6M11.5 7c0 2.5-2.5 3-5 3.5' }))
+    const IconBranch = () => IconBranchOutlineRegular
+      ? h(IconBranchOutlineRegular, { size: 14, 'aria-hidden': true })
+      : h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round', 'aria-hidden': true },
+        h('circle', { cx: 4.5, cy: 3.5, r: 1.5 }),
+        h('circle', { cx: 4.5, cy: 12.5, r: 1.5 }),
+        h('circle', { cx: 11.5, cy: 5.5, r: 1.5 }),
+        h('path', { d: 'M4.5 5v6M11.5 7c0 2.5-2.5 3-5 3.5' }))
+
+    const IconCommitPush = () => IconUploadOutlineRegular
+      ? h(IconUploadOutlineRegular, { size: 14, 'aria-hidden': true })
+      : h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+        h('path', { d: 'M8 11V3.5M5 6.2 8 3.2l3 3M3 12.8h10' }))
+
+    const IconSpinner = () => IconLoadingOutlineRegular
+      ? h(IconLoadingOutlineRegular, { size: 14, className: 'dgc-spin', 'aria-hidden': true })
+      : h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', className: 'dgc-spin', 'aria-hidden': true },
+        h('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.6-3.9' }))
+
+    const wrapTip = (label, child) => (Tooltip ? h(Tooltip, { label, side: 'top', portal: true }, child) : child)
 
     const DICTS = {
       en: {
@@ -45,6 +75,12 @@ window.__ModuleLoader__.load({
         open: 'Open changes in the side panel',
         scope: 'Uncommitted, including untracked files',
         openFailed: 'Could not open changes:',
+        commitPush: 'Commit & Push',
+        commitPushHint: 'Stage all changes, generate a commit message, commit and push',
+        committing: 'Committing…',
+        commitSuccess: 'Committed & pushed {commit}: {message}',
+        commitOnlySuccess: 'Committed {commit}: {message}',
+        commitFailed: 'Commit & push failed:',
       },
       zh: {
         files: '{n} 个文件',
@@ -57,6 +93,12 @@ window.__ModuleLoader__.load({
         open: '在右侧打开变更',
         scope: '未提交，含未跟踪文件',
         openFailed: '无法打开变更：',
+        commitPush: '提交并推送',
+        commitPushHint: '暂存全部改动、自动生成提交信息并提交推送',
+        committing: '正在提交…',
+        commitSuccess: '已提交并推送 {commit}：{message}',
+        commitOnlySuccess: '已提交 {commit}：{message}',
+        commitFailed: '提交并推送失败：',
       },
     }
 
@@ -182,6 +224,13 @@ window.__ModuleLoader__.load({
 
         const usePanel = createFollower(ctx)
         const useUncommitted = createUncommitted(ctx)
+        const inFlight = new Set()
+        const refreshPanel = sessionId => {
+          try {
+            const ret = ctx.remote.forgePanel.refresh?.(sessionId)
+            if (ret && typeof ret.catch === 'function') ret.catch(() => {})
+          } catch {}
+        }
         const open = (sessionId, t) => {
           const fail = error => {
             console.error('[dsh-git-changes] open changes failed:', error)
@@ -197,6 +246,10 @@ window.__ModuleLoader__.load({
         function GitChangesPill({ sessionId, t }) {
           const panel = usePanel(sessionId)
           const sum = useUncommitted(sessionId, trigger(panel))
+          const [busy, setBusy] = React.useState(false)
+          React.useEffect(() => {
+            setBusy(inFlight.has(sessionId))
+          }, [sessionId])
           if (panel == null || panel.checkout?.state !== 'ready') return null
           const { checkout } = panel.checkout
           const branch = checkout.branch || (checkout.commit ? checkout.commit.slice(0, 7) : t('detached'))
@@ -214,17 +267,67 @@ window.__ModuleLoader__.load({
             )
           }
           if (sum?.omitted > 0) parts.push(h('span', { key: 'omitted', className: 'dgc-omitted' }, t('omitted').replace('{n}', String(sum.omitted))))
+
+          const hasChanges = sum != null && (sum.files > 0 || sum.omitted > 0)
+          const canCommitPush = Boolean(checkout.branch) && (hasChanges || busy)
+          const commitPush = async () => {
+            if (inFlight.has(sessionId)) return
+            inFlight.add(sessionId)
+            setBusy(true)
+            try {
+              const response = await fetch(COMMIT_PUSH_PATH, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', accept: 'application/json' },
+                body: JSON.stringify({ sessionId, push: true }),
+              })
+              let data = null
+              try { data = await response.json() } catch {}
+              if (!response.ok || !data?.ok) {
+                if (data?.committed) refreshPanel(sessionId)
+                const detail = data?.error || data?.message || `HTTP ${response.status}`
+                ctx.get('contextMenus')?.notify?.(`${t('commitFailed')} ${detail}`, false)
+                return
+              }
+              const template = data.pushed ? t('commitSuccess') : t('commitOnlySuccess')
+              const notice = template.replace('{commit}', data.commit || '').replace('{message}', data.message || '')
+              ctx.get('contextMenus')?.notify?.(notice, true)
+              refreshPanel(sessionId)
+            } catch (error) {
+              ctx.get('contextMenus')?.notify?.(`${t('commitFailed')} ${error?.message ?? error}`, false)
+            } finally {
+              inFlight.delete(sessionId)
+              setBusy(false)
+            }
+          }
+
+          const pillLabel = `${branch} · ${t('open')} (${t('scope')})`
+          const commitLabel = busy ? t('committing') : t('commitPush')
+          const commitButton = canCommitPush
+            ? wrapTip(busy ? t('committing') : `${t('commitPush')} · ${t('commitPushHint')}`,
+              h('button', {
+                type: 'button',
+                className: 'dgc-commit',
+                disabled: busy,
+                'aria-busy': busy,
+                'aria-label': commitLabel,
+                onClick: () => void commitPush(),
+              },
+              busy ? h(IconSpinner) : h(IconCommitPush),
+              h('span', { className: 'dgc-commit-label' }, commitLabel)))
+            : null
+
           return h('span', { className: 'dgc-anchor', 'data-git-changes': true },
             h('button', {
               type: 'button',
               className: 'dgc-pill',
-              title: `${branch} · ${t('open')} (${t('scope')})`,
-              'aria-label': `${branch} · ${t('open')} (${t('scope')})`,
+              title: pillLabel,
+              'aria-label': pillLabel,
               onClick: () => open(sessionId, t),
             },
             h(IconBranch),
             h('span', { className: 'dgc-branch' }, branch),
-            ...parts))
+            ...parts),
+            commitButton)
         }
 
         ctx.slots.inject(SLOT, () => ctx.slots.register({
