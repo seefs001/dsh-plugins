@@ -16,7 +16,9 @@ export const MAX_ACTIVE_TASKS = 500
 export const MAX_CLOSED_TASKS = 500
 export const MAX_TITLE_LEN = 200
 export const MAX_NAME_LEN = 64
-export const MAX_DESC_BYTES = 16 * 1024
+export const MAX_DESC_BYTES = 64 * 1024
+export const MAX_ASSETS = 400
+export const ASSET_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 export const MAX_NOTES_PER_TASK = 20
 export const MAX_NOTE_BYTES = 4 * 1024
 export const MAX_SESSIONS_PER_TASK = 24
@@ -49,6 +51,8 @@ const DEFAULT_SETTINGS = {
 const COLOR_RE = /^#[0-9a-f]{6}$/i
 const KEY_RE = /^[A-Z][A-Z0-9_]{1,11}$/
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const ASSET_ID_RE = /^[A-Za-z0-9._:-]{1,160}$/
+const ASSET_URL_RE = /\/task-board\/asset\?id=([A-Za-z0-9%._:-]+)/g
 const TASK_ID_RE = /```[\s\S]*?(?:```|$)|`[^`\n]+`|!?\[[^\]\n]*\]\([^)\s]*\)|https?:\/\/[^\s<>]+|(?:(?<![\w\-/.@\\:])(\\)|(?<![\w\-/.@\\]))([A-Za-z0-9_]{1,20})-([1-9][0-9]{0,14})(?![\w\-/]|\.\w)/g
 
 export class OpError extends Error {
@@ -154,6 +158,66 @@ function normalizeLinksList(rawLinks, fallbackNow) {
   return out
 }
 
+export function extractTaskAssetIds(text) {
+  if (typeof text !== 'string' || !text.includes('/task-board/asset?id=')) return []
+  const out = []
+  const seen = new Set()
+  ASSET_URL_RE.lastIndex = 0
+  for (const match of text.matchAll(ASSET_URL_RE)) {
+    let rawId = match[1] ?? ''
+    try { rawId = decodeURIComponent(rawId) } catch {}
+    if (!ASSET_ID_RE.test(rawId) || seen.has(rawId)) continue
+    seen.add(rawId)
+    out.push(rawId)
+  }
+  return out
+}
+
+function normalizeAssetEntry(raw, fallbackNow) {
+  if (!isRecord(raw) || typeof raw.attachmentId !== 'string' || !ASSET_ID_RE.test(raw.attachmentId)) return null
+  if (!ASSET_MEDIA_TYPES.includes(raw.mediaType)) return null
+  const bytes = Number.isInteger(raw.bytes) && raw.bytes >= 0 ? raw.bytes : null
+  const width = Number.isInteger(raw.width) && raw.width > 0 ? raw.width : null
+  const height = Number.isInteger(raw.height) && raw.height > 0 ? raw.height : null
+  if (bytes === null || width === null || height === null) return null
+  const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 180) : undefined
+  const orig = isRecord(raw.originalDimensions)
+    && Number.isInteger(raw.originalDimensions.width) && raw.originalDimensions.width > 0
+    && Number.isInteger(raw.originalDimensions.height) && raw.originalDimensions.height > 0
+    ? { width: raw.originalDimensions.width, height: raw.originalDimensions.height }
+    : undefined
+  const createdAt = Number.isFinite(raw.createdAt) ? raw.createdAt : fallbackNow
+  return {
+    attachmentId: raw.attachmentId,
+    mediaType: raw.mediaType,
+    bytes,
+    width,
+    height,
+    ...(name !== undefined ? { name } : {}),
+    ...(orig !== undefined ? { originalDimensions: orig } : {}),
+    createdAt,
+  }
+}
+
+function normalizeAssetsMap(rawAssets, fallbackNow) {
+  if (!isRecord(rawAssets)) return {}
+  const entries = []
+  for (const [key, value] of Object.entries(rawAssets)) {
+    const normalized = normalizeAssetEntry(value, fallbackNow)
+    if (!normalized || normalized.attachmentId !== key) continue
+    entries.push([normalized.attachmentId, normalized])
+  }
+  return Object.fromEntries(entries)
+}
+
+export function registerAsset(state, ref, now = Date.now()) {
+  const entry = normalizeAssetEntry({ ...ref, createdAt: now }, now)
+  if (!entry) throw new OpError('Invalid image attachment reference', 'invalid_asset')
+  const nextAssets = { ...state.assets, [entry.attachmentId]: entry }
+  const nextState = pruneState({ ...state, rev: state.rev + 1, assets: nextAssets })
+  return { state: nextState, asset: entry }
+}
+
 function deriveProjectKey(name, existingKeys) {
   const cleaned = String(name ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()
   const words = cleaned.split(/\s+/).filter(Boolean)
@@ -200,6 +264,7 @@ export function createInitialState() {
     labels: [],
     tasks: [],
     sessionLinks: {},
+    assets: {},
   }
 }
 
@@ -278,8 +343,25 @@ export function pruneState(state) {
       .slice(0, MAX_SESSION_LINKS)
     sessionLinks = Object.fromEntries(cleaned)
   }
-  if (tasks === state.tasks && sessionLinks === state.sessionLinks) return state
-  return { ...state, tasks, sessionLinks }
+  let assets = isRecord(state.assets) ? state.assets : {}
+  const assetEntries = Object.entries(assets)
+  if (assetEntries.length > MAX_ASSETS) {
+    const referenced = new Set()
+    for (const task of tasks) {
+      for (const id of extractTaskAssetIds(task.description)) referenced.add(id)
+      for (const note of task.notes ?? []) {
+        for (const id of extractTaskAssetIds(note.body)) referenced.add(id)
+      }
+    }
+    const sorted = assetEntries.toSorted((a, b) => {
+      const refDiff = Number(referenced.has(b[0])) - Number(referenced.has(a[0]))
+      if (refDiff !== 0) return refDiff
+      return (b[1].createdAt ?? 0) - (a[1].createdAt ?? 0)
+    })
+    assets = Object.fromEntries(sorted.slice(0, MAX_ASSETS))
+  }
+  if (tasks === state.tasks && sessionLinks === state.sessionLinks && assets === state.assets) return state
+  return { ...state, tasks, sessionLinks, assets }
 }
 
 export function normalizeState(raw) {
@@ -452,6 +534,8 @@ export function normalizeState(raw) {
     }
   }
 
+  const assets = normalizeAssetsMap(raw.assets, Date.now())
+
   return pruneState({
     version: 1,
     rev,
@@ -461,6 +545,7 @@ export function normalizeState(raw) {
     labels,
     tasks,
     sessionLinks,
+    assets,
   })
 }
 
@@ -1443,7 +1528,7 @@ export function formatTaskSnapshot(state, task, { heading } = {}) {
   ].filter(Boolean).join(' | ')
   lines.push(`${prefix}[${taskIdentifier(state, task)}] ${task.title} (${meta})`)
   if (task.description) {
-    lines.push(`Description: ${clampBytes(task.description, 1500)}`)
+    lines.push(`Description: ${clampBytes(task.description, 3000)}`)
   }
   if (subtasks.length > 0) {
     const items = subtasks.slice(0, 12).map(sub => {

@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, DisclosureRow, Input, Menu, Modal, SegmentedTabs, Switch, TextShimmer, Tooltip,
+      Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, Menu, Modal, SegmentedTabs, Switch, TextShimmer, Tooltip,
       IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular,
       IconEllipsisOutlineRegular, IconInspectOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular,
       IconRightUpOutlineRegular,
@@ -12,6 +12,8 @@ window.__ModuleLoader__.load({
     const NS = 'task-board'
     const PANEL_ID = 'task-board'
     const CONV_SLOT = 'task-board/conversation'
+    const PANEL_FOLD_LIMIT = 5
+    const MUTED_DOT = 'var(--dsw-alias-label-tertiary)'
     const STAGE_CATS = ['unstarted', 'started', 'completed', 'cancelled']
     const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
     const PRIO_DISPLAY = ['urgent', 'high', 'medium', 'low', 'none']
@@ -46,7 +48,11 @@ window.__ModuleLoader__.load({
       openBoard: 'Open on Board',
       unlink: 'Unlink',
       bindChat: 'Bind',
+      bindReplaceTip: 'Replace {id} with this task',
       mentioned: 'Mentioned',
+      showMore: 'Show {n} more',
+      showLess: 'Show less',
+      foldName: '{label} {group}',
       linkOrNew: 'Link or create task…',
       newPh: 'New task title…',
       create: 'Create',
@@ -156,7 +162,11 @@ window.__ModuleLoader__.load({
       openBoard: '看板打开',
       unlink: '取消关联',
       bindChat: '绑定',
+      bindReplaceTip: '替换当前绑定 {id}',
       mentioned: '提及任务',
+      showMore: '展开其余 {n} 项',
+      showLess: '收起',
+      foldName: '{group}：{label}',
       linkOrNew: '关联或新建任务…',
       newPh: '输入新任务标题…',
       create: '创建',
@@ -239,12 +249,10 @@ window.__ModuleLoader__.load({
 
     const IconBoard = ({ size = 16 }) => h('svg', {
       width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-      strokeWidth: 1.15, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      strokeWidth: 1.1, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
     },
-    h('rect', { x: 2, y: 2.25, width: 12, height: 11.5, rx: 1.75 }),
-    h('rect', { x: 4, y: 4.5, width: 2.2, height: 6.5, rx: 0.6 }),
-    h('rect', { x: 6.9, y: 4.5, width: 2.2, height: 4.3, rx: 0.6 }),
-    h('rect', { x: 9.8, y: 4.5, width: 2.2, height: 7, rx: 0.6 }))
+    h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2 }),
+    h('path', { d: 'M5.25 5.25v5.5M8 5.25v3.5M10.75 5.25v5.5' }))
 
     const isClosed = cat => cat === 'completed' || cat === 'cancelled'
     const isComposingEvent = e => Boolean(e?.isComposing || e?.nativeEvent?.isComposing || e?.keyCode === 229)
@@ -782,7 +790,7 @@ window.__ModuleLoader__.load({
           const badge = h('span', {
             className: 'tbc-bd',
             'data-wide': wide ? '' : undefined,
-            'data-tone': counts.attention > 0 ? 'warn' : 'ready',
+            'aria-label': tipText,
           }, counts.total > 99 ? '99+' : String(counts.total))
           return wrapTip(tipText, badge, 'right')
         }
@@ -801,33 +809,15 @@ window.__ModuleLoader__.load({
           return txt ? h('span', { className: 'tbc-pg tbc-e' }, txt) : null
         }
 
-        function SessionPanelSection({ sessionId, dismissOverlay, t: stT }) {
+        function SessionPanelSection({ sessionId, dismissOverlay, renderFactorySlot, t: stT }) {
           const tr = stT ?? t
-          const slice = useSlice(store, snap => {
-            const state = snap.state
+          useSlice(store, snap => {
             const { activeTask, mentionedTasks } = resolveSession(snap, sessionId)
-            const subs = activeTask && state
-              ? state.tasks.filter(tk => tk.parentTaskId === activeTask.id).toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
-              : []
-            const activeStages = activeTask && state ? stagesFor(state, activeTask.projectId) : []
-            const activeStage = activeTask && state ? state.stages.find(s => s.id === activeTask.statusId) ?? null : null
-            const subDone = subs.filter(s => state?.stages?.find(st => st.id === s.statusId)?.category === 'completed').length
             return {
               loaded: snap.loaded,
               rev: snap.rev,
               activeId: activeTask?.id ?? '',
-              activeVersion: activeTask?.version ?? 0,
-              activeTitle: activeTask?.title ?? '',
-              activeIdent: activeTask ? taskIdent(state, activeTask) : '',
-              activeStatusId: activeTask?.statusId ?? '',
-              activeStageName: activeStage?.name ?? '',
-              activeStageColor: activeStage?.color || 'var(--dsw-alias-label-tertiary)',
-              activePriority: activeTask?.priority ?? 'none',
-              subSig: subs.map(s => `${s.id}:${s.statusId}:${s.version}`).join('|'),
-              subDone,
-              subTotal: subs.length,
-              mentionSig: mentionedTasks.map(m => `${m.id}:${m.version}`).join('|'),
-              stageSig: activeStages.map(s => `${s.id}:${s.name}:${s.color}`).join('|'),
+              mentionSig: mentionedTasks.map(m => m.id).join('|'),
             }
           }, shallowEq)
 
@@ -837,6 +827,9 @@ window.__ModuleLoader__.load({
           const [prioOpen, setPrioOpen] = React.useState(false)
           const [actMenuOpen, setActMenuOpen] = React.useState(false)
           const [linkMenuOpen, setLinkMenuOpen] = React.useState(false)
+          const [subsExpanded, setSubsExpanded] = React.useState(false)
+          const [mentionsExpanded, setMentionsExpanded] = React.useState(false)
+          const [hoverBusyId, setHoverBusyId] = React.useState('')
           const [busy, setBusy] = React.useState(false)
           const [err, setErr] = React.useState('')
           const [isConflict, setIsConflict] = React.useState(false)
@@ -844,6 +837,9 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             if (sessionId) store.setActiveSession(sessionId)
             setQuickOpen(false)
+            setSubsExpanded(false)
+            setMentionsExpanded(false)
+            setHoverBusyId('')
             setErr('')
             setIsConflict(false)
           }, [sessionId])
@@ -851,6 +847,9 @@ window.__ModuleLoader__.load({
           const snap = store.getSnapshot()
           const state = snap.state
           const { activeTask, mentionedTasks } = resolveSession(snap, sessionId)
+          const stageById = new Map((state?.stages ?? []).map(s => [s.id, s]))
+          const projectById = new Map((state?.projects ?? []).map(p => [p.id, p]))
+          const multiProject = (state?.projects?.length ?? 0) > 1
           const subs = activeTask && state
             ? state.tasks.filter(tk => tk.parentTaskId === activeTask.id).toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt))
             : []
@@ -875,7 +874,7 @@ window.__ModuleLoader__.load({
 
           const toggleSub = sub => {
             const stages = stagesFor(state, sub.projectId)
-            const done = state?.stages?.find(s => s.id === sub.statusId)?.category === 'completed'
+            const done = stageById.get(sub.statusId)?.category === 'completed'
             const target = done
               ? (stages.find(s => s.category === 'unstarted') ?? stages.find(s => !isClosed(s.category)) ?? stages[0])
               : (stages.find(s => s.category === 'completed') ?? stages.at(-1))
@@ -893,7 +892,92 @@ window.__ModuleLoader__.load({
             })
           }
 
-          return h('div', { className: 'tbc-c tbc-sc', 'data-task-board-section': '' },
+          const part = (p, o, ...c) => h('span', { 'data-row-part': p, ...o }, ...c)
+          const dot = (bg, cls = 'tbc-dt') => h('span', { className: cls, style: { background: bg || MUTED_DOT }, 'aria-hidden': true })
+          const panelRow = ({ kind, cls, lead, icon, title, titleCls, detail, onClick, bodyProps, trail, trailProps, menu }) => h('div', {
+            'data-session-panel-row': '',
+            ...(kind ? { 'data-tbc-row': kind } : {}),
+            ...(cls ? { className: cls } : {}),
+          },
+          lead ?? null,
+          h('button', { type: 'button', 'data-row-part': 'body', onClick, ...bodyProps },
+            icon ? part('icon', { 'aria-hidden': true }, icon) : null,
+            detail
+              ? part('lines', null, part('content', titleCls ? { className: titleCls } : null, title), part('detail', null, detail))
+              : part('content', titleCls ? { className: titleCls } : null, title)),
+          trail ? part('trailing', trailProps, trail) : null,
+          menu ? part('menu', null, menu) : null)
+
+          const projectLabelOf = tk => {
+            if (!multiProject) return ''
+            const prj = projectById.get(tk.projectId)
+            return prj?.name && prj.name !== prj.key ? prj.name : ''
+          }
+
+          const renderTaskDetails = (tk, extraLine = '') => {
+            if (typeof renderFactorySlot !== 'function') return null
+            const stage = stageById.get(tk.statusId) ?? null
+            let stateDot = stage?.category === 'completed' ? 'done' : 'idle'
+            for (const sid of tk.sessionIds ?? []) {
+              const st = snap.runtime?.[sid]?.state
+              if (st === 'needs_attention') { stateDot = 'warning'; break }
+              if (st === 'running') stateDot = 'ongoing'
+            }
+            const metaLine = [taskIdent(state, tk), projectLabelOf(tk), tk.priority && tk.priority !== 'none' ? tr(`p_${tk.priority}`) : ''].filter(Boolean).join(' · ')
+            const descLine = typeof tk.description === 'string' ? tk.description.replace(/\s+/g, ' ').trim().slice(0, 280) : ''
+            return renderFactorySlot('conversation.session.panel.details', {
+              title: tk.title,
+              lines: [metaLine, extraLine, descLine].filter(Boolean),
+              ...(stage?.name ? { status: { state: stateDot, label: stage.name } } : {}),
+            })
+          }
+
+          const wrapHover = (anchor, content, disabled = false) => (HoverCard && content
+            ? h(HoverCard, { grouped: true, disabled: Boolean(disabled), anchor, content })
+            : anchor)
+
+          const renderFold = (key, group, expanded, hidden, onToggle) => {
+            if (typeof renderFactorySlot !== 'function') return null
+            const label = expanded ? tr('showLess') : tf(tr, 'showMore', { n: hidden })
+            return h('li', { key }, renderFactorySlot('conversation.session.panel.fold', {
+              expanded, label, name: tf(tr, 'foldName', { label, group }), onToggle,
+            }))
+          }
+
+          const activeStage = activeTask ? stageById.get(activeTask.statusId) ?? null : null
+          const activeStageColor = activeStage?.color || MUTED_DOT
+          const activeIdent = activeTask ? taskIdent(state, activeTask) : ''
+          const subDone = subs.filter(s => stageById.get(s.statusId)?.category === 'completed').length
+          const subsFoldable = subs.length > PANEL_FOLD_LIMIT + 1
+          const shownSubs = subsFoldable && !subsExpanded ? subs.slice(0, PANEL_FOLD_LIMIT) : subs
+          const mentionFoldable = mentionedTasks.length > PANEL_FOLD_LIMIT + 1
+          const shownMentions = mentionFoldable && !mentionsExpanded ? mentionedTasks.slice(0, PANEL_FOLD_LIMIT) : mentionedTasks
+
+          const activeRow = activeTask ? panelRow({
+            kind: 'bound',
+            icon: dot(activeStageColor, 'tbc-dt tbc-dt-row'),
+            title: activeTask.title,
+            detail: [activeIdent, projectLabelOf(activeTask)].filter(Boolean).join(' · '),
+            onClick: () => openOnBoard(activeTask.id),
+            menu: h(Menu, {
+              open: actMenuOpen, onClose: () => setActMenuOpen(false), portal: true, dense: true, align: 'end',
+              anchor: h('button', {
+                type: 'button', 'aria-label': tr('moreActs'), 'aria-haspopup': 'menu', 'aria-expanded': actMenuOpen,
+                onClick: e => { e.stopPropagation(); setActMenuOpen(v => !v) },
+              }, h(IconEllipsisOutlineRegular, { size: 16 })),
+              items: [
+                { id: 'open', label: tr('openBoard'), icon: h(IconRightUpOutlineRegular, { size: 14 }) },
+                { id: 'unlink', label: tr('unlink'), icon: h(IconCloseOutlineRegular, { size: 14 }), danger: true, disabled: busy },
+              ],
+              onSelect: id => {
+                setActMenuOpen(false)
+                if (id === 'open') openOnBoard(activeTask.id)
+                else if (id === 'unlink') void runOp({ action: 'unlink_session', sessionId, taskId: activeTask.id })
+              },
+            }),
+          }) : null
+
+          const body = h('div', { className: 'tbc-c tbc-sc', 'data-task-board-section': '' },
             err ? h('div', { className: 'tbc-r', style: { padding: '2px 6px' } },
               h('p', { className: 'tbc-er', role: 'alert', style: { flex: 1 } }, err),
               isConflict ? h(Button, {
@@ -901,151 +985,113 @@ window.__ModuleLoader__.load({
                 onClick: () => { setErr(''); setIsConflict(false); void store.refresh({ force: true, sessionId }) },
               }, tr('reload')) : null) : null,
             activeTask ? h(React.Fragment, null,
-              h('div', { 'data-session-panel-row': '' },
-                h('button', {
-                  type: 'button', 'data-row-part': 'body',
-                  onClick: () => openOnBoard(activeTask.id),
-                },
-                h('span', { 'data-row-part': 'icon', 'aria-hidden': true },
-                  h('span', { className: 'tbc-dt', style: { background: slice.activeStageColor } })),
-                h('span', { 'data-row-part': 'lines' },
-                  h('span', { 'data-row-part': 'content' }, `${slice.activeIdent} · ${slice.activeTitle}`),
-                  h('span', { 'data-row-part': 'detail' }, `${slice.activeStageName} · ${tr(`p_${slice.activePriority}`)}`))),
-                h('span', { 'data-row-part': 'trailing' },
-                  h(Menu, {
-                    open: actMenuOpen,
-                    onClose: () => setActMenuOpen(false),
-                    portal: true,
-                    dense: true,
-                    align: 'end',
-                    anchor: h('button', {
-                      type: 'button', className: 'tbc-row-btn',
-                      'aria-label': tr('moreActs'), 'aria-haspopup': 'menu', 'aria-expanded': actMenuOpen,
-                      onClick: e => { e.stopPropagation(); setActMenuOpen(v => !v) },
-                    }, h(IconEllipsisOutlineRegular, { size: 14 })),
-                    items: [
-                      { id: 'open', label: tr('openBoard'), icon: h(IconRightUpOutlineRegular, { size: 14 }) },
-                      { id: 'unlink', label: tr('unlink'), icon: h(IconCloseOutlineRegular, { size: 14 }), danger: true, disabled: busy },
-                    ],
-                    onSelect: id => {
-                      setActMenuOpen(false)
-                      if (id === 'open') openOnBoard(activeTask.id)
-                      else if (id === 'unlink') void runOp({ action: 'unlink_session', sessionId, taskId: activeTask.id })
-                    },
-                  }))),
+              wrapHover(activeRow, renderTaskDetails(activeTask, subs.length > 0 ? `${tr('subtasks')} ${subDone}/${subs.length}` : ''), actMenuOpen),
               h('div', { className: 'tbc-props' },
                 h(Menu, {
-                  open: stageOpen,
-                  onClose: () => setStageOpen(false),
-                  portal: true,
-                  dense: true,
-                  align: 'start',
+                  open: stageOpen, onClose: () => setStageOpen(false), portal: true, dense: true, align: 'start',
                   selectedId: activeTask.statusId,
                   anchor: h('button', {
                     type: 'button', className: 'tbc-pill-sel', disabled: busy,
                     'aria-label': tr('stage'), 'aria-haspopup': 'menu', 'aria-expanded': stageOpen,
                     onClick: () => setStageOpen(v => !v),
-                  },
-                  h('span', { className: 'tbc-dt', style: { background: slice.activeStageColor }, 'aria-hidden': true }),
-                  h('span', { className: 'tbc-e' }, slice.activeStageName || tr('stage')),
-                  h(IconChevronDownOutlineRegular, { size: 12 })),
-                  items: activeStages.map(st => ({
-                    id: st.id,
-                    label: st.name,
-                    icon: h('span', { className: 'tbc-dt', style: { background: st.color || 'var(--dsw-alias-label-tertiary)' } }),
-                  })),
+                  }, dot(activeStageColor), h('span', { className: 'tbc-e' }, activeStage?.name || tr('stage')), h(IconChevronDownOutlineRegular, { size: 12 })),
+                  items: activeStages.map(st => ({ id: st.id, label: st.name, icon: dot(st.color) })),
                   onSelect: id => {
                     setStageOpen(false)
                     if (id !== activeTask.statusId) void runOp({ action: 'update_task', taskId: activeTask.id, statusId: id, expectedVersion: activeTask.version })
                   },
                 }),
                 h(Menu, {
-                  open: prioOpen,
-                  onClose: () => setPrioOpen(false),
-                  portal: true,
-                  dense: true,
-                  align: 'start',
+                  open: prioOpen, onClose: () => setPrioOpen(false), portal: true, dense: true, align: 'start',
                   selectedId: activeTask.priority,
                   anchor: h('button', {
-                    type: 'button', className: 'tbc-pill-sel', disabled: busy,
+                    type: 'button', className: `tbc-pill-sel${activeTask.priority === 'none' ? ' is-muted' : ''}`, disabled: busy,
                     'aria-label': tr('priority'), 'aria-haspopup': 'menu', 'aria-expanded': prioOpen,
                     onClick: () => setPrioOpen(v => !v),
-                  },
-                  h('span', { className: 'tbc-e' }, tr(`p_${activeTask.priority}`)),
-                  h(IconChevronDownOutlineRegular, { size: 12 })),
+                  }, h('span', { className: 'tbc-e' }, tr(`p_${activeTask.priority}`)), h(IconChevronDownOutlineRegular, { size: 12 })),
                   items: PRIO_DISPLAY.map(p => ({ id: p, label: tr(`p_${p}`) })),
                   onSelect: id => {
                     setPrioOpen(false)
                     if (id !== activeTask.priority) void runOp({ action: 'update_task', taskId: activeTask.id, priority: id, expectedVersion: activeTask.version })
                   },
                 })),
-              subs.length > 0 ? h('div', { className: 'tbc-sub-box' },
-                h('div', { className: 'tbc-sh' },
-                  h('span', null, tr('subtasks')),
-                  h('span', null, `${slice.subDone}/${slice.subTotal}`)),
-                subs.map(sub => {
-                  const done = state?.stages?.find(st => st.id === sub.statusId)?.category === 'completed'
-                  return h('div', { key: sub.id, className: 'tbc-sub-item' },
-                    Checkbox
-                      ? h(Checkbox, { checked: done, disabled: busy, label: '', 'aria-label': sub.title, onChange: () => toggleSub(sub) })
-                      : h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => toggleSub(sub) }),
-                    h('button', {
-                      type: 'button', className: `tbc-b0 tbc-sbb tbc-e${done ? ' is-d' : ''}`,
+              subs.length > 0 ? h('div', { className: 'tbc-gr' },
+                h('div', { className: 'tbc-sh' }, h('span', { className: 'tbc-e' }, tr('subtasks')), h('span', { className: 'tbc-scn' }, `${subDone}/${subs.length}`)),
+                h('ul', { className: 'tbc-ls' },
+                  shownSubs.map(sub => {
+                    const done = stageById.get(sub.statusId)?.category === 'completed'
+                    const subRow = panelRow({
+                      kind: 'subtask',
+                      lead: h('span', { className: 'tbc-ckw' },
+                        Checkbox
+                          ? h(Checkbox, { className: 'tbc-ck', checked: done, disabled: busy, label: sub.title, onChange: () => toggleSub(sub) })
+                          : h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => toggleSub(sub) })),
+                      title: sub.title,
+                      titleCls: done ? 'tbc-dn' : undefined,
                       onClick: () => openOnBoard(sub.id),
-                    }, sub.title))
-                })) : null)
+                    })
+                    return h('li', { key: sub.id }, wrapHover(subRow, renderTaskDetails(sub)))
+                  }),
+                  subsFoldable ? renderFold('subs-fold', tr('subtasks'), subsExpanded, subs.length - PANEL_FOLD_LIMIT, () => setSubsExpanded(v => !v)) : null)) : null)
               : h(React.Fragment, null,
-                h('div', { 'data-session-panel-row': '' },
-                  h('button', {
-                    type: 'button', 'data-row-part': 'body',
-                    'aria-expanded': quickOpen,
-                    onClick: () => setQuickOpen(v => !v),
-                  },
-                  h('span', { 'data-row-part': 'icon', 'aria-hidden': true }, h(IconPlusOutlineRegular, { size: 14 })),
-                  h('span', { 'data-row-part': 'content' }, tr('linkOrNew')))),
+                panelRow({
+                  cls: 'tbc-tr',
+                  icon: h(IconPlusOutlineRegular, { size: 16 }),
+                  title: tr('linkOrNew'),
+                  onClick: () => setQuickOpen(v => !v),
+                  bodyProps: { 'aria-expanded': quickOpen },
+                }),
                 quickOpen ? h('div', { className: 'tbc-quick' },
                   h('form', { className: 'tbc-r', onSubmit: createQuick },
                     h(Input, {
-                      className: 'tbc-input',
-                      value: draft, disabled: busy, placeholder: tr('newPh'), 'aria-label': tr('newPh'),
+                      className: 'tbc-input', value: draft, disabled: busy, placeholder: tr('newPh'), 'aria-label': tr('newPh'),
                       onChange: e => setDraft(e.target.value),
                       onKeyDown: e => { if (e.key === 'Enter' && isComposingEvent(e)) e.preventDefault() },
                     }),
                     h(Button, { type: 'submit', size: 'sm', variant: 'primary', disabled: busy || !draft.trim() }, tr('create'))),
                   openTasks.length > 0 ? h(Menu, {
-                    open: linkMenuOpen,
-                    onClose: () => setLinkMenuOpen(false),
-                    portal: true,
-                    dense: true,
-                    align: 'start',
+                    open: linkMenuOpen, onClose: () => setLinkMenuOpen(false), portal: true, dense: true, align: 'start',
                     anchor: h(Button, {
                       size: 'sm', variant: 'outline', disabled: busy,
                       icon: h(IconLinkOutlineRegular, { size: 13 }),
                       onClick: () => setLinkMenuOpen(v => !v),
                     }, tr('linkEx')),
-                    items: openTasks.slice(0, 24).map(tk => ({
-                      id: tk.id,
-                      label: `${taskIdent(state, tk)} · ${tk.title}`,
-                    })),
+                    items: openTasks.slice(0, 24).map(tk => ({ id: tk.id, label: `${taskIdent(state, tk)} · ${tk.title}`, icon: dot(stageById.get(tk.statusId)?.color) })),
                     onSelect: id => {
                       setLinkMenuOpen(false)
                       void runOp({ action: 'set_session_active_task', sessionId, taskId: id }, () => setQuickOpen(false))
                     },
                   }) : null) : null),
-            mentionedTasks.length > 0 ? h('div', { className: 'tbc-c', style: { gap: 2, paddingTop: 4 } },
-              h('div', { className: 'tbc-sh' }, tr('mentioned')),
-              mentionedTasks.map(mt => h('div', { key: mt.id, 'data-session-panel-row': '' },
-                h('button', {
-                  type: 'button', 'data-row-part': 'body',
-                  onClick: () => openOnBoard(mt.id),
-                },
-                h('span', { 'data-row-part': 'icon', 'aria-hidden': true }, h('span', { className: 'tbc-id' }, taskIdent(state, mt))),
-                h('span', { 'data-row-part': 'content' }, mt.title)),
-                h('span', { 'data-row-part': 'trailing' },
-                  h(Button, {
-                    size: 'sm', variant: 'ghost', disabled: busy,
-                    onClick: e => { e.stopPropagation(); void runOp({ action: 'set_session_active_task', sessionId, taskId: mt.id }) },
-                  }, tr('bindChat')))))) : null)
+            mentionedTasks.length > 0 ? h('div', { className: 'tbc-gr' },
+              h('div', { className: 'tbc-sh' }, h('span', { className: 'tbc-e' }, tr('mentioned')), h('span', { className: 'tbc-scn' }, String(mentionedTasks.length))),
+              h('ul', { className: 'tbc-ls' },
+                shownMentions.map(mt => {
+                  const mtStage = stageById.get(mt.statusId) ?? null
+                  const mtIdent = taskIdent(state, mt)
+                  const mtDetail = [mtIdent, mtStage?.name ?? '', mt.priority && mt.priority !== 'none' ? tr(`p_${mt.priority}`) : ''].filter(Boolean).join(' · ')
+                  const bindTip = activeTask ? tf(tr, 'bindReplaceTip', { id: activeIdent }) : tr('bindThis')
+                  const mtRow = panelRow({
+                    kind: 'mentioned',
+                    icon: dot(mtStage?.color, 'tbc-dt tbc-dt-row'),
+                    title: mt.title,
+                    titleCls: isClosed(mtStage?.category) ? 'tbc-dn' : undefined,
+                    detail: mtDetail,
+                    onClick: () => openOnBoard(mt.id),
+                    trailProps: {
+                      className: 'tbc-ra',
+                      onPointerEnter: () => setHoverBusyId(mt.id),
+                      onPointerLeave: () => setHoverBusyId(cur => (cur === mt.id ? '' : cur)),
+                    },
+                    trail: wrapTip(bindTip, h('button', {
+                      type: 'button', className: 'tbc-bb', disabled: busy, 'aria-label': `${tr('bindChat')} ${mtIdent}`,
+                      onClick: e => { e.stopPropagation(); setHoverBusyId(''); void runOp({ action: 'set_session_active_task', sessionId, taskId: mt.id }) },
+                    }, tr('bindChat')), 'top'),
+                  })
+                  return h('li', { key: mt.id }, wrapHover(mtRow, renderTaskDetails(mt), hoverBusyId === mt.id))
+                }),
+                mentionFoldable ? renderFold('mentions-fold', tr('mentioned'), mentionsExpanded, mentionedTasks.length - PANEL_FOLD_LIMIT, () => setMentionsExpanded(v => !v)) : null)) : null)
+
+          return HoverCardGroup ? h(HoverCardGroup, null, body) : body
         }
 
         function ComposerDock({ sessionId, t: stT }) {
@@ -1064,7 +1110,7 @@ window.__ModuleLoader__.load({
               ident: taskIdent(snap.state, activeTask),
               title: activeTask.title,
               stage: st?.name ?? '',
-              color: st?.color || 'var(--dsw-alias-label-tertiary)',
+              color: st?.color || MUTED_DOT,
             }
           }, shallowEq)
           if (!bound) return null
@@ -1685,101 +1731,69 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `
-.tbc-c{display:flex;flex-direction:column;min-width:0}
+      'client.css': { text: () => `.tbc-c,.tbc-bd,.tbc-pg,.tbc-dk,.tbc-ac,.tbc-set,.tbc-hm-menu{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--dsw-alias-interactive-bg-hover)}
+.tbc-c,.tbc-gr,.tbc-ls,.tbc-tv-body,.tbc-quick,.tbc-set,.tbc-set-head,.tbc-set-copy{display:flex;flex-direction:column;min-width:0}
 .tbc-r{display:flex;align-items:center;gap:6px;min-width:0}
-.tbc-e{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.tbc-b0{margin:0;padding:0;border:0;background:0 0;font:inherit;color:inherit;cursor:pointer}
-.tbc-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.tbc-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}
+.tbc-e,.tbc-sel-text,.tbc-hm-name,.tbc-hm-desc{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tbc-tv-pill,.tbc-ins,.tbc-bd,.tbc-pill-sel,.tbc-ckw,.tbc-ra,.tbc-bb,.tbc-sel-val,.tbc-dk,.tbc-dp,.tbc-dx,.tbc-ac,.tbc-hm-meta{display:inline-flex;align-items:center}
+.tbc-bd,.tbc-ckw,.tbc-bb,.tbc-dx,.tbc-ac{justify-content:center}
+.tbc-sr,.tbc-ck>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.tbc-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:50%;background:var(--dsw-alias-label-caption)}
 .tbc-sum{flex:1 1 auto;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
 .tbc-sum.is-e,.tbc-er,.tbc-t[data-error]{color:var(--dsw-alias-state-error-primary)}
 .tbc-sum.is-s{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
-.tbc-tv-body{display:flex;flex-direction:column;gap:6px;margin:4px 0 4px 4px;min-width:0}
+.tbc-tv-body{gap:6px;margin:4px 0 4px 4px}
 .tbc-tv-pills{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.tbc-tv-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap}
-.tbc-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
+.tbc-tv-pill{gap:4px;height:22px;padding:0 8px;border:.5px solid var(--b2);border-radius:var(--dsw-radius-sm);background:var(--bg1);color:var(--c1);font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap}
+.tbc-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;border:.5px solid var(--b1);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-markdown-code-block);font:var(--dsw-font-markdown-code-block-small)}
 .tbc-is{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}
-.tbc-is::-webkit-scrollbar{width:6px;height:6px}
-.tbc-is::-webkit-scrollbar-track{margin:6px 0;background:transparent}
-.tbc-is::-webkit-scrollbar-thumb{border-radius:3px;background:var(--dsw-alias-border-l2)}
-.tbc-idv{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}
-.tbc-il{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
-.tbc-t{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
-.tbc-ins{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;opacity:0;transition:opacity 120ms,background-color 120ms,color 120ms}
-[data-inspect-scope]:is(:hover,:focus-within) .tbc-ins,.tbc-ins:focus-visible{opacity:1}
-@media (pointer:coarse){.tbc-ins{opacity:1}}
-.tbc-bd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-weight:600;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
-.tbc-bd[data-tone=ready]{background:var(--dsw-alias-state-success-tertiary);color:var(--dsw-alias-state-success-primary)}
+.tbc-is::-webkit-scrollbar{width:6px;height:6px}.tbc-is::-webkit-scrollbar-track{margin:6px 0;background:transparent}.tbc-is::-webkit-scrollbar-thumb{border-radius:999px;background:var(--b2)}
+.tbc-idv{grid-column:1/-1;height:.5px;background:var(--b2)}.tbc-il{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
+.tbc-t{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--c2)}
+.tbc-ins{gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--c2);font:inherit;font-size:12px;cursor:pointer;opacity:0;transition:opacity 120ms,background-color 120ms,color 120ms}
+[data-inspect-scope]:focus-within .tbc-ins,.tbc-ins:focus-visible{opacity:1}@media (pointer:coarse){.tbc-ins{opacity:1}}
+.tbc-bd{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-weight:600;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
 .tbc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}
-.tbc-sc{gap:4px;font-size:12px;color:var(--dsw-alias-label-primary)}
-.tbc-pg{font:var(--dsw-font-xxs-12,500 12px/16px inherit);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-.tbc-id{flex:none;font:600 11px/1 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);color:var(--dsw-alias-label-tertiary)}
-.tbc-dt{width:7px;height:7px;flex:none;border-radius:50%}
-.tbc-dt.is-auto{border:1.5px solid var(--dsw-alias-label-tertiary);background:transparent}
-.tbc-row-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;flex:none}
-.tbc-pill-sel{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
-.tbc-props{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:2px 6px 4px}
-.tbc-sub-box{display:flex;flex-direction:column;gap:2px;padding:4px 6px 2px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.tbc-sh{display:flex;align-items:center;justify-content:space-between;padding:2px 6px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
-.tbc-sub-item{display:flex;align-items:center;gap:6px;min-height:26px;padding:0 2px;min-width:0}
-.tbc-sbb{flex:1;text-align:left;color:var(--dsw-alias-label-primary);font-size:12px}
-.tbc-sbb.is-d{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}
-.tbc-quick{display:flex;flex-direction:column;gap:6px;padding:6px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
-[role="dialog"].tbc-modal{box-sizing:border-box;width:min(500px,100%);max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px)}
-.tbc-modal *,.tbc-modal *::before,.tbc-modal *::after{box-sizing:border-box}
-.tbc-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
-.tbc-fl>span,.tbc-g2>span{width:100%;min-width:0}
-.tbc-input.tbc-input{display:flex;width:100%;min-width:0}
-.tbc-quick .tbc-input{flex:1 1 0;width:auto}
-.tbc-in{box-sizing:border-box;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
-.tbc-in:focus{border-color:var(--dsw-alias-state-business-primary);outline:none}
-textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;line-height:20px}
-span.tbc-sel-menu{display:flex;width:100%;min-width:0}
-.tbc-sel-trigger{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:border-color .12s,background-color .12s}
-.tbc-sel-trigger[aria-expanded=true]{border-color:var(--dsw-alias-state-business-primary)}
-.tbc-sel-trigger:disabled{opacity:.5;cursor:default}
-.tbc-sel-val{display:inline-flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap}
-.tbc-sel-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tbc-sel-chev{flex:none;color:var(--dsw-alias-label-tertiary);transition:transform .14s}
-.tbc-sel-trigger[aria-expanded=true] .tbc-sel-chev{transform:rotate(180deg)}
-.tbc-g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.tbc-dk{display:inline-flex;align-items:center;min-width:0;max-width:280px;overflow:hidden;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(22px + var(--dsh-content-font-delta-secondary,0px))}
-.tbc-dp{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;overflow:hidden;padding:0 7px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;line-height:inherit;white-space:nowrap;cursor:pointer}
-.tbc-di{flex:none;font-weight:500;color:var(--dsw-alias-label-secondary)}
-.tbc-sp{flex:none;color:var(--dsw-alias-separator-primary,var(--dsw-alias-label-caption))}
-.tbc-ds{flex:none}
-.tbc-dx{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
-.tbc-ac{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
-.tbc-md{gap:12px}
-.tbc-fl{gap:5px;font-size:12px;color:var(--dsw-alias-label-secondary)}
-.tbc-fl-lbl{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
-.tbc-er,.tbc-mt{margin:0;font-size:12px}
-.tbc-mt{color:var(--dsw-alias-label-tertiary)}
-.tbc-set{display:flex;flex-direction:column;gap:14px;max-width:560px}
-.tbc-set-head{display:flex;flex-direction:column;gap:4px}
-.tbc-set-head h3{margin:0;font-size:16px;font-weight:600;color:var(--dsw-alias-label-primary)}
-.tbc-set-head p{margin:0;font-size:13px;color:var(--dsw-alias-label-secondary)}
-.tbc-set-card{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
-.tbc-set-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
-.tbc-set-copy strong{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
-.tbc-set-copy span{font-size:12px;color:var(--dsw-alias-label-tertiary);line-height:1.45}
-.tbc-hm-anchor{display:none}
-.tbc-hm-menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:100;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1)}
-.tbc-hm-title{padding:5px 8px 2px;font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary)}
-.tbc-hm-title:not(:first-child){margin-top:4px;padding-top:7px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.tbc-hm-item{display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-md,12px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}
-.tbc-hm-item[aria-selected=true]{background:var(--dsw-alias-interactive-bg-hover)}
-.tbc-hm-hash{flex:none;width:18px;text-align:center;color:var(--dsw-alias-menu-icon,var(--dsw-alias-label-tertiary))}
-.tbc-hm-name{flex:none;max-width:55%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tbc-hm-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
-.tbc-hm-desc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;color:var(--dsw-alias-label-tertiary)}
-@media (hover:hover){.tbc-tv-pill:hover,.tbc-ins:hover,.tbc-row-btn:hover,.tbc-pill-sel:hover,.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.tbc-sel-trigger:hover:not(:disabled){border-color:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));background:var(--dsw-alias-interactive-bg-hover)}}
-@media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-in,.tbc-sel-trigger{font-size:16px;min-height:36px}}
-@media (max-width:520px){.tbc-g2{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:600px){.tbc-dk{max-width:116px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}
-.tbc-b0:focus-visible,.tbc-ins:focus-visible,.tbc-row-btn:focus-visible,.tbc-pill-sel:focus-visible,.tbc-dp:focus-visible,.tbc-dx:focus-visible,.tbc-ac:focus-visible,.tbc-sel-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-` },
+.tbc-sc{gap:0;color:var(--c1)}.tbc-pg{font:var(--dsw-font-xxs-12);color:var(--c3);font-variant-numeric:tabular-nums}
+.tbc-dt{width:7px;height:7px;flex:none;border-radius:50%}.tbc-dt-row{width:8px;height:8px}.tbc-dt.is-auto{border:1.5px solid var(--c3);background:transparent}
+[data-task-board-section] .tbc-tr{color:var(--c2)}[data-task-board-section] .tbc-tr [data-row-part=icon]{color:var(--c3)}[data-tbc-row] [data-row-part=detail]{font-variant-numeric:tabular-nums}[data-task-board-section] .tbc-dn{color:var(--c3);text-decoration:line-through}
+.tbc-pill-sel{gap:5px;height:22px;padding:0 7px;border:.5px solid var(--b2);border-radius:var(--dsw-radius-xs);background:var(--bg1);color:var(--c1);font:var(--dsw-font-xxs-12);line-height:1;cursor:pointer;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
+.tbc-pill-sel.is-muted{color:var(--c3)}.tbc-props{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0 6px 4px 30px}
+.tbc-gr{margin-top:4px;padding-top:4px;border-top:.5px solid var(--b1)}.tbc-ls{margin:0;padding:0;list-style:none}
+.tbc-sh{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;padding:0 6px 2px;font:var(--dsw-font-xxs-12);color:var(--c3);font-variant-numeric:tabular-nums}.tbc-scn{flex:none;opacity:.85}
+.tbc-ckw{position:relative;z-index:1;flex:none;width:16px;height:16px}.tbc-ck{gap:0;line-height:0}.tbc-ra{gap:4px}
+.tbc-bb{height:22px;padding:0 8px;border:.5px solid var(--b2);border-radius:var(--dsw-radius-xs);background:var(--bg1);color:var(--c2);font:var(--dsw-font-xxs-12);font-weight:500;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color 120ms,border-color 120ms,color 120ms}.tbc-bb:disabled{opacity:.45;cursor:default}
+.tbc-quick{gap:6px;margin:2px 0 4px;padding:6px;border:.5px solid var(--b1);border-radius:var(--dsw-radius-md);background:var(--bg1)}
+[role="dialog"].tbc-modal{box-sizing:border-box;width:min(500px,100%);max-height:min(100%,calc(100dvh - 32px));padding-bottom:env(safe-area-inset-bottom)}
+.tbc-modal *,.tbc-modal *::before,.tbc-modal *::after{box-sizing:border-box}.tbc-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.tbc-fl>span,.tbc-g2>span{width:100%;min-width:0}.tbc-input.tbc-input{display:flex;width:100%;min-width:0}.tbc-quick .tbc-input{flex:1 1 0;width:auto}
+.tbc-in,.tbc-sel-trigger{box-sizing:border-box;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--bg1);color:var(--c1);font:inherit;font-size:13px}
+.tbc-in:focus,.tbc-sel-trigger[aria-expanded=true]{border-color:var(--dsw-alias-state-business-primary);outline:none}textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;line-height:20px}
+span.tbc-sel-menu{display:flex;width:100%;min-width:0}.tbc-sel-trigger{display:flex;align-items:center;justify-content:space-between;gap:6px;text-align:left;cursor:pointer;transition:border-color .12s,background-color .12s}.tbc-sel-trigger:disabled{opacity:.5;cursor:default}
+.tbc-sel-val{gap:6px;flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap}
+.tbc-sel-chev{flex:none;color:var(--c3);transition:transform .14s}.tbc-sel-trigger[aria-expanded=true] .tbc-sel-chev{transform:rotate(180deg)}.tbc-g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tbc-dk{flex:0 1 auto;min-width:84px;max-width:280px;overflow:hidden;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(22px + var(--dsh-content-font-delta-secondary,0px))}
+.tbc-dp{gap:5px;min-width:0;max-width:100%;overflow:hidden;padding:0 7px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--c3);font:inherit;line-height:inherit;white-space:nowrap;cursor:pointer}
+.tbc-di{flex:none;white-space:nowrap;font-weight:500;color:var(--c2)}.tbc-sp{flex:none;color:var(--b2)}.tbc-ds{flex:none}
+.tbc-dx,.tbc-ac{padding:0;border:0;background:transparent;color:var(--c3);cursor:pointer}
+.tbc-dx{flex:none;width:20px;height:20px;border-radius:var(--dsw-radius-xs)}.tbc-ac{width:calc(28px + var(--dsh-content-font-delta,0px));height:calc(28px + var(--dsh-content-font-delta,0px));border-radius:var(--dsw-radius-sm)}
+.tbc-md{gap:12px}.tbc-fl{gap:5px;font-size:12px;color:var(--c2)}.tbc-fl-lbl{font-size:12px;font-weight:500;color:var(--c2)}.tbc-er,.tbc-mt{margin:0;font-size:12px}.tbc-mt{color:var(--c3)}
+.tbc-set{gap:14px;max-width:560px}.tbc-set-head{gap:4px}.tbc-set-head h3{margin:0;font-size:18px;font-weight:700;color:var(--c1)}.tbc-set-head p{margin:0;font-size:13px;color:var(--c2)}
+.tbc-set-card{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4));border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
+.tbc-set-copy{gap:3px}.tbc-set-copy strong{font-size:13px;font-weight:500;color:var(--c1)}.tbc-set-copy span{font-size:12px;color:var(--c3);line-height:1.45}
+.tbc-hm-anchor{display:none}.tbc-hm-menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:68;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:var(--dsw-radius-md);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--b1)}
+.tbc-hm-title{padding:5px 8px 2px;font-size:11px;line-height:15px;color:var(--c3)}.tbc-hm-title:not(:first-child){margin-top:4px;padding-top:7px;border-top:.5px solid var(--b1)}
+.tbc-hm-item{display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--c1);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}.tbc-hm-item[aria-selected=true]{background:var(--hv)}
+.tbc-hm-hash{flex:none;width:18px;text-align:center;color:var(--dsw-alias-menu-icon,var(--c3))}.tbc-hm-name{flex:none;max-width:55%}
+.tbc-hm-meta{flex:none;gap:4px;font-size:12px;color:var(--c3)}.tbc-hm-desc{flex:1;text-align:right;font-size:12px;color:var(--c3)}
+@media (hover:hover){[data-inspect-scope]:hover .tbc-ins{opacity:1}[data-task-board-section] .tbc-tr:hover{color:var(--c1)}[data-task-board-section] .tbc-tr:hover [data-row-part=icon]{color:var(--c2)}[data-tbc-row=mentioned] .tbc-ra{display:none}[data-tbc-row=mentioned]:hover .tbc-ra,[data-tbc-row=mentioned]:focus-within .tbc-ra{display:inline-flex}.tbc-bb:hover:not(:disabled),.tbc-sel-trigger:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--hv);color:var(--c1)}.tbc-tv-pill:hover,.tbc-ins:hover,.tbc-pill-sel:hover,.tbc-dp:hover,.tbc-dx:hover,.tbc-ac:hover{background:var(--hv);color:var(--c1)}}
+@media (pointer:coarse){.tbc-bb{height:26px;padding:0 10px}}
+@media (max-width:768px),(pointer:coarse){.tbc-hm-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbc-input{min-height:36px}.tbc-input input,.tbc-in,.tbc-sel-trigger{font-size:16px}.tbc-in,.tbc-sel-trigger{min-height:36px}}
+@media (max-width:768px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}
+@media (max-width:600px){.tbc-g2{gap:8px}}
+@container (max-width:460px){.tbc-dk,.tbc-dp{flex-shrink:0;min-width:max-content;max-width:none;white-space:nowrap}.tbc-dk{align-self:center;line-height:normal}.tbc-dp{padding:0 5px;gap:4px}.tbc-dt-title,.tbc-ds,.tbc-dss{display:none}}
+@media (prefers-reduced-motion:reduce){.tbc-ins,.tbc-bb,.tbc-sel-chev,.tbc-sel-trigger{transition:none}}
+.tbc-ins:focus-visible,.tbc-bb:focus-visible,.tbc-pill-sel:focus-visible,.tbc-dp:focus-visible,.tbc-dx:focus-visible,.tbc-ac:focus-visible,.tbc-sel-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}` },
     },
   }),
 })

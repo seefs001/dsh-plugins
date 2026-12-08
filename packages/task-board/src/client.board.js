@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, Toast, Tooltip, writeClipboard,
+      Button, Checkbox, ImageLightbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, Toast, Tooltip, writeClipboard,
       IconBranchOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
       IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
       IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular, IconFlatListOutlineRegular,
@@ -106,6 +106,8 @@ window.__ModuleLoader__.load({
       manage: 'Manage',
       refresh: 'Refresh',
       newTask: 'New task',
+      newCompact: 'New',
+      viewOptions: 'View options',
       filterPriority: 'Priority',
       filterLabels: 'Labels',
       filterAll: 'All',
@@ -178,8 +180,8 @@ window.__ModuleLoader__.load({
       titlePlaceholder: 'Task title',
       titleOptionalPh: 'Task title (optional, auto-filled from first line)',
       descLabel: 'Description',
-      descPlaceholder: 'Add markdown description, acceptance criteria, or links… (Cmd+Enter to save)',
-      composerPlaceholder: 'Describe the task, type / to invoke skills… (Cmd+Enter to create)',
+      descPlaceholder: 'Add markdown description, acceptance criteria, or links…',
+      composerPlaceholder: 'Describe the task, type / to invoke skills…',
       skillsHint: 'Type / for skills',
       skillsEmpty: 'No matching skills',
       editTitle: 'Edit title',
@@ -236,7 +238,7 @@ window.__ModuleLoader__.load({
       editNote: 'Edit note',
       deleteNote: 'Delete note',
       deleteNoteConfirm: 'Delete this note?',
-      notePlaceholder: 'Add a progress note or deliverable summary… (Cmd+Enter)',
+      notePlaceholder: 'Add a progress note or deliverable summary…',
       addNote: 'Add note',
       noNotes: 'No notes yet.',
       manageTitle: 'Manage board',
@@ -380,6 +382,32 @@ window.__ModuleLoader__.load({
       previewCopyPath: 'Copy path',
       linkDone: 'Done',
       linkRefresh: 'Refresh',
+      specHeading: 'Spec',
+      specEdit: 'Edit Spec',
+      specExpand: 'Expand Spec view',
+      specCollapse: 'Collapse to drawer',
+      specBackToBoard: 'Back to board',
+      specToggleRail: 'Toggle details panel',
+      specTabDoc: 'Spec',
+      specEmptyPrompt: 'Write a structured spec with headings, checklists, tables, and screenshots…',
+      specStartWriting: 'Write Spec',
+      specCopyMd: 'Copy Markdown',
+      specCopiedMd: 'Spec Markdown copied',
+      specEditorLoading: 'Loading spec editor…',
+      specDiscardTitle: 'Discard unsaved spec changes?',
+      specKeepEditing: 'Keep editing',
+      specDiscard: 'Discard',
+      specImageCount: '{n} images',
+      specImageOne: '1 image',
+      specLightboxDialog: 'Image preview',
+      specLightboxClose: 'Close image preview',
+      composerAttachImage: 'Image',
+      composerUploadingImage: 'Uploading…',
+      composerImageFailed: 'Image upload failed',
+      composerRemoveImage: 'Remove image',
+      startImagesHint: 'Will attach {n} spec images for vision-capable models (auto-falls back to text if unsupported).',
+      startImagesHintOne: 'Will attach 1 spec image for vision-capable models (auto-falls back to text if unsupported).',
+      sessionStartedTextFallback: 'Chat started (model does not accept images; sent text-only)',
     }
 
     const ZH = {
@@ -413,6 +441,8 @@ window.__ModuleLoader__.load({
       manage: '管理',
       refresh: '刷新',
       newTask: '新建任务',
+      newCompact: '新建',
+      viewOptions: '视图选项',
       filterPriority: '优先级',
       filterLabels: '标签',
       filterAll: '全部',
@@ -485,8 +515,8 @@ window.__ModuleLoader__.load({
       titlePlaceholder: '任务标题',
       titleOptionalPh: '任务标题（可选，留空自动取首行）',
       descLabel: '描述',
-      descPlaceholder: '输入 Markdown 描述、验收标准或链接…（Cmd+Enter 保存）',
-      composerPlaceholder: '描述任务内容，输入 / 调用 Skills…（Cmd+Enter 创建）',
+      descPlaceholder: '输入 Markdown 描述、验收标准或链接…',
+      composerPlaceholder: '描述任务内容，输入 / 调用 Skills…',
       skillsHint: '输入 / 提示 Skills',
       skillsEmpty: '没有匹配的 Skill',
       editTitle: '编辑标题',
@@ -543,7 +573,7 @@ window.__ModuleLoader__.load({
       editNote: '编辑备注',
       deleteNote: '删除备注',
       deleteNoteConfirm: '确认删除这条备注？',
-      notePlaceholder: '记录进展备注或交付摘要…（Cmd+Enter 提交）',
+      notePlaceholder: '记录进展备注或交付摘要…',
       addNote: '添加备注',
       noNotes: '暂无备注。',
       manageTitle: '看板管理',
@@ -687,6 +717,32 @@ window.__ModuleLoader__.load({
       previewCopyPath: '复制路径',
       linkDone: '完成',
       linkRefresh: '刷新',
+      specHeading: 'Spec 描述',
+      specEdit: '编辑 Spec',
+      specExpand: '展开 Spec 视图',
+      specCollapse: '收起为抽屉',
+      specBackToBoard: '返回看板',
+      specToggleRail: '切换右侧属性栏',
+      specTabDoc: 'Spec 文档',
+      specEmptyPrompt: '撰写完整 Spec（支持标题、验收清单、表格与粘贴截图）…',
+      specStartWriting: '开始撰写 Spec',
+      specCopyMd: '复制 Markdown',
+      specCopiedMd: '已复制 Spec Markdown',
+      specEditorLoading: '正在加载 Spec 编辑器…',
+      specDiscardTitle: '放弃未保存的 Spec 改动？',
+      specKeepEditing: '继续编辑',
+      specDiscard: '放弃改动',
+      specImageCount: '{n} 张图片',
+      specImageOne: '1 张图片',
+      specLightboxDialog: '图片预览',
+      specLightboxClose: '关闭图片预览',
+      composerAttachImage: '图片',
+      composerUploadingImage: '上传中…',
+      composerImageFailed: '图片上传失败',
+      composerRemoveImage: '移除图片',
+      startImagesHint: '将自动附带 {n} 张 Spec 图片给多模态模型（不支持视觉时自动降级为纯文本）。',
+      startImagesHintOne: '将自动附带 1 张 Spec 图片给多模态模型（不支持视觉时自动降级为纯文本）。',
+      sessionStartedTextFallback: '已发起对话（当前模型不支持图片，已自动降级为纯文本）',
     }
 
 
@@ -809,6 +865,101 @@ window.__ModuleLoader__.load({
       strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
     },
     h('path', { d: 'M3.5 8.5 6.5 11.5 12.5 5' }))
+
+    const IconExpand = ({ size = 14 }) => h('svg', {
+      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    }, h('path', { d: 'M9.5 2.5h4v4M13.5 2.5L8.8 7.2M6.5 13.5h-4v-4M2.5 13.5l4.7-4.7' }))
+
+    const IconCollapse = ({ size = 14 }) => h('svg', {
+      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    }, h('path', { d: 'M13.5 6.5h-4v-4M9.5 6.5l4-4M2.5 9.5h4v4M6.5 9.5l-4 4' }))
+
+    const IconPanelRight = ({ size = 14 }) => h('svg', {
+      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    }, h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 1.8 }), h('line', { x1: 10.2, y1: 2.5, x2: 10.2, y2: 13.5 }))
+
+    const IconImageGlyph = ({ size = 14 }) => h('svg', {
+      width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    }, h('rect', { x: 2, y: 2.8, width: 12, height: 10.4, rx: 1.8 }), h('circle', { cx: 5.6, cy: 6.2, r: 1.1 }), h('path', { d: 'M2.5 11.4l3.1-3 2.4 2.2 2.2-2.2 3.3 3' }))
+
+    const TASK_ASSET_URL_RE = /\/task-board\/asset\?id=([A-Za-z0-9%._:-]+)/g
+    function extractTaskAssetUrls(text) {
+      if (typeof text !== 'string' || !text.includes('/task-board/asset?id=')) return []
+      const seen = new Set()
+      const out = []
+      TASK_ASSET_URL_RE.lastIndex = 0
+      for (const m of text.matchAll(TASK_ASSET_URL_RE)) {
+        const url = m[0]
+        if (seen.has(url)) continue
+        seen.add(url)
+        out.push(url)
+      }
+      return out
+    }
+
+    const specPathImages = {
+      resolve(value) {
+        const raw = String(value ?? '').trim()
+        if (!raw) return undefined
+        if (raw.startsWith('/task-board/asset?id=')) {
+          try {
+            if (typeof window !== 'undefined' && window.location?.origin) {
+              return new URL(raw, window.location.origin).href
+            }
+          } catch {}
+        }
+        return undefined
+      },
+    }
+
+    function fileToDataBase64(file) {
+      return new Promise((resolve, reject) => {
+        if (typeof FileReader !== 'function') {
+          reject(new Error('FileReader unavailable'))
+          return
+        }
+        const reader = new FileReader()
+        reader.addEventListener('load', () => {
+          const res = typeof reader.result === 'string' ? reader.result : ''
+          const comma = res.indexOf(',')
+          resolve(comma >= 0 ? res.slice(comma + 1) : res)
+        }, { once: true })
+        reader.addEventListener('error', () => reject(reader.error || new Error('Failed to read image file')), { once: true })
+        reader.readAsDataURL(file)
+      })
+    }
+
+    function guessImageMediaType(file) {
+      const t0 = String(file?.type || '').trim().toLowerCase()
+      if (t0 === 'image/jpg') return 'image/jpeg'
+      if (t0 === 'image/png' || t0 === 'image/jpeg' || t0 === 'image/webp' || t0 === 'image/gif') return t0
+      const name = String(file?.name || '').toLowerCase()
+      if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg'
+      if (name.endsWith('.webp')) return 'image/webp'
+      if (name.endsWith('.gif')) return 'image/gif'
+      return 'image/png'
+    }
+
+    function extractClipboardImageFiles(dataTransfer) {
+      if (!dataTransfer) return []
+      const out = []
+      if (dataTransfer.items && dataTransfer.items.length > 0) {
+        for (const item of dataTransfer.items) {
+          if (item.kind === 'file' && /^image\/(?:png|jpeg|jpg|webp|gif)$/i.test(item.type || '')) {
+            const f = item.getAsFile?.()
+            if (f) out.push(f)
+          }
+        }
+      }
+      if (out.length === 0 && dataTransfer.files && dataTransfer.files.length > 0) {
+        for (const f of dataTransfer.files) {
+          if (/^image\/(?:png|jpeg|jpg|webp|gif)$/i.test(f.type || '') || /\.(?:png|jpe?g|webp|gif)$/i.test(f.name || '')) {
+            out.push(f)
+          }
+        }
+      }
+      return out
+    }
 
     function useMediaQuery(query, fallback = false) {
       const [matches, setMatches] = React.useState(() => {
@@ -1057,6 +1208,114 @@ window.__ModuleLoader__.load({
           throw err
         }
         return json.preview
+      }
+
+      async function uploadTaskImage(file) {
+        const fn = getFetch()
+        if (typeof fn !== 'function') throw new Error('fetch unavailable')
+        const dataBase64 = await fileToDataBase64(file)
+        const mediaType = guessImageMediaType(file)
+        const res = await fn('task-board/upload', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            filename: file?.name || '',
+            mediaType,
+            dataBase64,
+          }),
+        })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json || json.ok === false || !json.asset?.url) {
+          const err = new Error(json?.message || `HTTP ${res.status}`)
+          err.code = json?.code
+          throw err
+        }
+        return {
+          ...json.asset,
+          alt: json.asset.name ? json.asset.name.replace(/\.[^.]+$/, '') : '',
+        }
+      }
+
+      let specEditorViews = null
+      let specEditorPromise = null
+      const initSpecEditor = mod => {
+        if (specEditorViews) return specEditorViews
+        const factory = mod?.createSpecEditorViews ?? mod?.default?.createSpecEditorViews
+        if (typeof factory === 'function') specEditorViews = factory(ctx)
+        return specEditorViews
+      }
+      const loadSpecEditor = () => {
+        if (specEditorViews) return Promise.resolve(specEditorViews)
+        if (!specEditorPromise) {
+          specEditorPromise = require.async('./client.editor.js').then(initSpecEditor, err => {
+            specEditorPromise = null
+            throw err
+          })
+        }
+        return specEditorPromise
+      }
+
+      function SpecEditorHost({
+        initialMarkdown,
+        busy,
+        canUploadImage,
+        onSave,
+        onCancel,
+        onDirtyChange,
+        onPreviewImage,
+        showToast,
+        autoFocus = true,
+      }) {
+        const [, setReady] = React.useState(0)
+        const [loadErr, setLoadErr] = React.useState('')
+        const synced = !specEditorViews && typeof require.syncChunk === 'function'
+          ? initSpecEditor(require.syncChunk('./client.editor.js'))
+          : specEditorViews
+
+        React.useEffect(() => {
+          if (synced) return undefined
+          let alive = true
+          loadSpecEditor().then(
+            () => { if (alive) setReady(n => n + 1) },
+            err => { if (alive) setLoadErr(err?.message || String(err)) },
+          )
+          return () => { alive = false }
+        }, [synced])
+
+        const EditorComp = synced?.SpecEditor
+        if (!EditorComp) {
+          return h('div', { className: 'tbp-spec-loading' },
+            h('span', null, loadErr || t('specEditorLoading')),
+            onCancel ? h(Button, { size: 'sm', variant: 'ghost', onClick: onCancel }, t('cancel')) : null)
+        }
+        return h(EditorComp, {
+          initialMarkdown,
+          busy,
+          canUploadImage,
+          onUploadImage: uploadTaskImage,
+          onPreviewImage,
+          onSave,
+          onCancel,
+          onDirtyChange,
+          onToast: showToast,
+          autoFocus,
+        })
+      }
+
+      function SpecMarkdownView({ text, variant = 'body', className = 'tbp-spec-md', onPreviewImage }) {
+        return h('div', {
+          className,
+          onClick: e => {
+            const img = e.target?.closest?.('img')
+            if (!img || !img.src) return
+            if (img.closest?.('a, button')) return
+            e.preventDefault()
+            onPreviewImage?.({ src: img.src, alt: img.alt || '' })
+          },
+        },
+        MarkdownText
+          ? h(MarkdownText, { text, variant, labels: markdownLabels(t), pathImages: specPathImages })
+          : h('p', { className: 'tbp-note-body' }, text))
       }
 
       function resolveResourceAbsPath(ref, cwd) {
@@ -1492,6 +1751,13 @@ window.__ModuleLoader__.load({
         const [branchName, setBranchName] = React.useState('')
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
+        const specImageCount = React.useMemo(() => {
+          const urls = new Set([
+            ...extractTaskAssetUrls(prompt),
+            ...extractTaskAssetUrls(task.description),
+          ])
+          return urls.size
+        }, [prompt, task.description])
 
         const launch = async e => {
           e?.preventDefault?.()
@@ -1514,7 +1780,7 @@ window.__ModuleLoader__.load({
               setBusy(false)
               return
             }
-            showToast(t('sessionStarted'))
+            showToast(res?.imagesFallback ? t('sessionStartedTextFallback') : t('sessionStarted'))
             onStarted?.(res)
             onClose()
           } catch (err) {
@@ -1556,7 +1822,10 @@ window.__ModuleLoader__.load({
               disabled: busy,
               onChange: e => setPrompt(e.target.value),
               onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void launch() } },
-            })) : null,
+            }),
+            capabilities?.attachments && specImageCount > 0 ? h('div', { className: 'tbp-start-images-hint' },
+              h(IconImageGlyph, { size: 13 }),
+              h('span', null, specImageCount === 1 ? t('startImagesHintOne') : tf('startImagesHint', { n: specImageCount }))) : null) : null,
           capabilities?.worktrees ? h(React.Fragment, null,
             h('label', { className: 'tbp-switch-card' },
               h('div', { className: 'tbp-switch-copy' },
@@ -1580,6 +1849,7 @@ window.__ModuleLoader__.load({
         value,
         onChange,
         onSubmit,
+        onPaste,
         placeholder,
         disabled = false,
         autoFocus = false,
@@ -1670,6 +1940,7 @@ window.__ModuleLoader__.load({
               onChange(next)
               detectSlash(next, e.target.selectionStart)
             },
+            onPaste,
             onClick: e => detectSlash(e.currentTarget.value, e.currentTarget.selectionStart),
             onKeyUp: e => {
               if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
@@ -1725,7 +1996,7 @@ window.__ModuleLoader__.load({
               sk.description ? h('span', { className: 'tbp-skill-desc' }, sk.description) : null))) : null)
       }
 
-      function NewTaskModal({ state, initial, onClose, onCreated, showToast }) {
+      function NewTaskModal({ state, capabilities, initial, onClose, onCreated, onPreviewImage, showToast }) {
         const projects = state.projects
         const initProjectId = initial?.projectId ?? projects[0]?.id ?? ''
         const [projectId, setProjectId] = React.useState(initProjectId)
@@ -1739,15 +2010,19 @@ window.__ModuleLoader__.load({
         const [description, setDescription] = React.useState('')
         const manualTitle = React.useRef(false)
         const composerRef = React.useRef(null)
+        const imageInputRef = React.useRef(null)
         const [priority, setPriority] = React.useState(initial?.priority ?? 'none')
         const [dueAt, setDueAt] = React.useState('')
         const [labelIds, setLabelIds] = React.useState(initial?.labelIds ?? [])
         const [skills, setSkills] = React.useState([])
+        const [uploadingImg, setUploadingImg] = React.useState(false)
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
+        const canUploadImage = Boolean(capabilities?.attachments)
 
         const selectedProject = React.useMemo(() => projects.find(p => p.id === projectId) ?? null, [projects, projectId])
         const availLabels = React.useMemo(() => labelsForProject(state, projectId), [state, projectId])
+        const attachedImages = React.useMemo(() => extractTaskAssetUrls(description), [description])
 
         React.useEffect(() => {
           let alive = true
@@ -1770,8 +2045,52 @@ window.__ModuleLoader__.load({
 
         const toggleLabel = id => setLabelIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
 
-        const deriveTitleFromDesc = text => text.trimStart().split(/[\r\n]/, 1)[0].trimEnd().slice(0, 200)
+        const deriveTitleFromDesc = text => {
+          for (const rawLine of text.split(/[\r\n]+/)) {
+            const line = rawLine.trim()
+            if (!line || /^!\[[^\]]*\]\([^)]+\)$/.test(line)) continue
+            return line.replace(/^#{1,6}\s+/, '').slice(0, 200)
+          }
+          return ''
+        }
         const effectiveTitle = title.trim() || deriveTitleFromDesc(description)
+
+        const uploadComposerImages = async files => {
+          if (!canUploadImage || !files || files.length === 0 || busy) return
+          setUploadingImg(true)
+          try {
+            const snippets = []
+            for (const file of files) {
+              try {
+                const asset = await uploadTaskImage(file)
+                const alt = String(asset.alt || asset.name || '').replace(/[[\]]/g, '')
+                snippets.push(`![${alt}](${asset.url})`)
+              } catch (err) {
+                showToast(`${t('composerImageFailed')}: ${err?.message || String(err)}`, 'error')
+              }
+            }
+            if (snippets.length > 0) {
+              const block = snippets.join('\n\n')
+              setDescription(prev => {
+                const next = prev.trim() ? `${prev.trimEnd()}\n\n${block}` : block
+                if (!manualTitle.current) setTitle(deriveTitleFromDesc(next))
+                return next
+              })
+            }
+          } finally {
+            setUploadingImg(false)
+          }
+        }
+
+        const removeAttachedImage = url => {
+          const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          const re = new RegExp(`!\\[[^\\]]*\\]\\(${escaped}\\)\\s*`, 'g')
+          setDescription(prev => {
+            const next = prev.replace(re, '').replace(/\n{3,}/g, '\n\n').trim()
+            if (!manualTitle.current) setTitle(deriveTitleFromDesc(next))
+            return next
+          })
+        }
 
         const triggerSlashButton = () => {
           const el = composerRef.current
@@ -1829,7 +2148,30 @@ window.__ModuleLoader__.load({
             h(Button, { variant: 'primary', disabled: busy || !effectiveTitle, onClick: submit }, t('create'))),
         }, h('form', { className: 'tbp-form', onSubmit: submit },
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
-          h('div', { className: 'tbp-composer-box' },
+          h('div', {
+            className: 'tbp-composer-box',
+            onDragOver: e => { if (canUploadImage && e.dataTransfer?.types?.includes?.('Files')) e.preventDefault() },
+            onDrop: e => {
+              if (!canUploadImage) return
+              const imgs = extractClipboardImageFiles(e.dataTransfer)
+              if (imgs.length > 0) {
+                e.preventDefault()
+                void uploadComposerImages(imgs)
+              }
+            },
+          },
+            h('input', {
+              ref: imageInputRef,
+              type: 'file',
+              accept: 'image/png,image/jpeg,image/webp,image/gif',
+              multiple: true,
+              style: { display: 'none' },
+              onChange: e => {
+                const files = Array.from(e.target.files ?? [])
+                e.target.value = ''
+                if (files.length > 0) void uploadComposerImages(files)
+              },
+            }),
             h('input', {
               id: 'tbp-nt-title',
               type: 'text',
@@ -1862,18 +2204,47 @@ window.__ModuleLoader__.load({
                 setDescription(value)
                 if (!manualTitle.current) setTitle(deriveTitleFromDesc(value))
               },
+              onPaste: e => {
+                if (!canUploadImage) return
+                const imgs = extractClipboardImageFiles(e.clipboardData)
+                if (imgs.length > 0) {
+                  e.preventDefault()
+                  void uploadComposerImages(imgs)
+                }
+              },
               onSubmit: () => void submit(),
             }),
+            attachedImages.length > 0 ? h('div', { className: 'tbp-composer-imgs' },
+              attachedImages.map(url => h('div', { key: url, className: 'tbp-composer-thumb' },
+                h('button', {
+                  type: 'button',
+                  className: 'tbp-composer-thumb-img',
+                  onClick: () => onPreviewImage?.({ src: url, alt: '' }),
+                }, h('img', { src: url, alt: '' })),
+                h('button', {
+                  type: 'button',
+                  className: 'tbp-composer-thumb-del',
+                  'aria-label': t('composerRemoveImage'),
+                  onClick: () => removeAttachedImage(url),
+                }, h(IconCloseOutlineRegular, { size: 10 }))))) : null,
             h('div', { className: 'tbp-composer-bar' },
-              skills.length > 0 ? h('button', {
-                type: 'button',
-                className: 'tbp-composer-slash-btn',
-                disabled: busy,
-                onMouseDown: e => e.preventDefault(),
-                onClick: triggerSlashButton,
-              }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : h('span', { className: 'tbp-composer-hint' }, '⌘↵'),
-              skills.length > 0 ? h('span', { className: 'tbp-composer-hint' }, '⌘↵') : null)),
-          h('div', { className: 'tbp-form-grid' },
+              h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                skills.length > 0 ? h('button', {
+                  type: 'button',
+                  className: 'tbp-composer-slash-btn',
+                  disabled: busy,
+                  onMouseDown: e => e.preventDefault(),
+                  onClick: triggerSlashButton,
+                }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null,
+                canUploadImage ? h('button', {
+                  type: 'button',
+                  className: 'tbp-composer-slash-btn',
+                  disabled: busy || uploadingImg,
+                  onMouseDown: e => e.preventDefault(),
+                  onClick: () => imageInputRef.current?.click(),
+                }, h(IconImageGlyph, { size: 13 }), uploadingImg ? t('composerUploadingImage') : t('composerAttachImage')) : null),
+              h('span', { className: 'tbp-composer-hint' }, '⌘↵'))),
+          h('div', { className: 'tbp-form-grid tbp-create-fields' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-nt-proj' }, t('propProject')),
               h(SelectField, {
@@ -3401,6 +3772,14 @@ window.__ModuleLoader__.load({
         state,
         runtime,
         tasksById,
+        capabilities,
+        variant = 'drawer',
+        railOpen = true,
+        initialEditSpec = false,
+        editSpecNonce = 0,
+        onSpecDirtyChange,
+        onOpenSpecView,
+        onPreviewImage,
         canEmbedChat = false,
         activeSessionId = null,
         onSelectSessionId,
@@ -3416,6 +3795,8 @@ window.__ModuleLoader__.load({
         showToast,
         className = 'tbp-drawer-body',
       }) {
+        const isSpecLayout = variant === 'spec'
+        const canUploadImage = Boolean(capabilities?.attachments)
         const project = state.projects.find(p => p.id === task.projectId) ?? state.projects[0]
         const identifier = `${project?.key ?? 'TASK'}-${task.number}`
         const parentTask = task.parentTaskId ? tasksById.get(task.parentTaskId) ?? null : null
@@ -3432,8 +3813,10 @@ window.__ModuleLoader__.load({
         const subtasksDone = subtasks.filter(s => stageById.get(s.statusId)?.category === 'completed').length
 
         const [title, setTitle] = React.useState(task.title)
-        const [desc, setDesc] = React.useState(task.description)
-        const [editingDesc, setEditingDesc] = React.useState(!task.description)
+        const [editingSpec, setEditingSpec] = React.useState(isSpecLayout && Boolean(initialEditSpec))
+        const [specDirty, setSpecDirty] = React.useState(false)
+        const [confirmDiscardSpec, setConfirmDiscardSpec] = React.useState(false)
+        const [editorNonce, setEditorNonce] = React.useState(0)
         const [conflict, setConflict] = React.useState(false)
         const [externalNotice, setExternalNotice] = React.useState(false)
         const [cascadeDelete, setCascadeDelete] = React.useState(false)
@@ -3453,22 +3836,33 @@ window.__ModuleLoader__.load({
         const lastTaskIdRef = React.useRef(task.id)
         const lastVersionRef = React.useRef(task.version)
         const titleRef = React.useRef(title)
-        const descRef = React.useRef(desc)
         const baseTitleRef = React.useRef(task.title)
-        const baseDescRef = React.useRef(task.description)
+        const specDirtyRef = React.useRef(false)
         const savingDescRef = React.useRef(false)
         titleRef.current = title
-        descRef.current = desc
+        specDirtyRef.current = specDirty
+
+        const handleSpecDirtyChange = React.useCallback(dirty => {
+          const next = Boolean(dirty)
+          setSpecDirty(next)
+          onSpecDirtyChange?.(next)
+        }, [onSpecDirtyChange])
+
+        React.useEffect(() => {
+          if (isSpecLayout && initialEditSpec) setEditingSpec(true)
+        }, [isSpecLayout, initialEditSpec, editSpecNonce])
+
+        React.useEffect(() => () => { onSpecDirtyChange?.(false) }, [onSpecDirtyChange])
 
         React.useEffect(() => {
           if (lastTaskIdRef.current !== task.id) {
             lastTaskIdRef.current = task.id
             lastVersionRef.current = task.version
             baseTitleRef.current = task.title
-            baseDescRef.current = task.description
             setTitle(task.title)
-            setDesc(task.description)
-            setEditingDesc(!task.description)
+            setEditingSpec(isSpecLayout && Boolean(initialEditSpec))
+            handleSpecDirtyChange(false)
+            setConfirmDiscardSpec(false)
             setConflict(false)
             setExternalNotice(false)
             setCascadeDelete(false)
@@ -3483,20 +3877,17 @@ window.__ModuleLoader__.load({
             setPreviewTarget(null)
           } else if (lastVersionRef.current !== task.version) {
             const titleWasDirty = titleRef.current !== baseTitleRef.current
-            const descWasDirty = descRef.current !== baseDescRef.current
             lastVersionRef.current = task.version
             baseTitleRef.current = task.title
-            baseDescRef.current = task.description
             if (!titleWasDirty) setTitle(task.title)
-            if (!descWasDirty) setDesc(task.description)
-            if ((titleWasDirty && titleRef.current !== task.title) || (descWasDirty && descRef.current !== task.description)) {
+            if ((titleWasDirty && titleRef.current !== task.title) || specDirtyRef.current) {
               setExternalNotice(true)
             } else {
               setExternalNotice(false)
             }
             setConflict(false)
           }
-        }, [task.id, task.version, task.title, task.description])
+        }, [task.id, task.version, task.title, task.description, isSpecLayout, initialEditSpec, handleSpecDirtyChange])
 
         const mutate = async (op, toastMsg = null) => {
           setBusy(true)
@@ -3516,12 +3907,28 @@ window.__ModuleLoader__.load({
         const titleInputRef = React.useRef(null)
         const titleDirty = title.trim() !== task.title
 
-        React.useEffect(() => {
+        React.useLayoutEffect(() => {
           const el = titleInputRef.current
           if (!el) return
-          el.style.height = 'auto'
-          el.style.height = `${el.scrollHeight}px`
-        }, [title, task.id])
+          const resize = () => {
+            el.style.height = '0px'
+            el.style.height = `${Math.max(el.scrollHeight + el.offsetHeight - el.clientHeight, isSpecLayout ? 42 : 34)}px`
+          }
+          resize()
+          const raf = typeof window !== 'undefined' && window.requestAnimationFrame ? window.requestAnimationFrame(resize) : 0
+          if (typeof ResizeObserver !== 'function') {
+            return () => { if (raf) window.cancelAnimationFrame(raf) }
+          }
+          let width = el.clientWidth
+          const observer = new ResizeObserver(() => {
+            if (width !== el.clientWidth) { width = el.clientWidth; resize() }
+          })
+          observer.observe(el)
+          return () => {
+            if (raf) window.cancelAnimationFrame(raf)
+            observer.disconnect()
+          }
+        }, [title, task.id, isSpecLayout])
 
         const saveTitle = async () => {
           if (savingTitleRef.current) return
@@ -3541,23 +3948,34 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const saveDesc = async (closeEditor = false) => {
-          if (savingDescRef.current) return
-          if (desc === task.description) {
-            if (closeEditor && desc) setEditingDesc(false)
-            return
+        const saveSpecMarkdown = async nextMarkdown => {
+          if (savingDescRef.current) return false
+          const normalized = String(nextMarkdown ?? '')
+          if (normalized === task.description) {
+            handleSpecDirtyChange(false)
+            setEditingSpec(false)
+            return true
           }
           savingDescRef.current = true
           try {
-            const ok = await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, description: desc }, t('saved'))
+            const ok = await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, description: normalized }, t('saved'))
             if (ok) {
-              baseDescRef.current = desc
+              handleSpecDirtyChange(false)
               setExternalNotice(false)
-              if (closeEditor && desc) setEditingDesc(false)
+              setEditingSpec(false)
             }
+            return ok
           } finally {
             savingDescRef.current = false
           }
+        }
+
+        const requestCancelSpecEdit = () => {
+          if (specDirtyRef.current) {
+            setConfirmDiscardSpec(true)
+            return
+          }
+          setEditingSpec(false)
         }
 
         const handleReload = async () => {
@@ -3567,10 +3985,10 @@ window.__ModuleLoader__.load({
           const fresh = store.getSnapshot().state?.tasks?.find(tk => tk.id === task.id)
           if (fresh) {
             baseTitleRef.current = fresh.title
-            baseDescRef.current = fresh.description
             setTitle(fresh.title)
-            setDesc(fresh.description)
           }
+          handleSpecDirtyChange(false)
+          setEditorNonce(n => n + 1)
           setConflict(false)
           setExternalNotice(false)
         }
@@ -3724,10 +4142,16 @@ window.__ModuleLoader__.load({
         const recentSessions = linkChatOpen && typeof listRecentSessions === 'function'
           ? listRecentSessions().filter(s => !task.sessionIds.includes(s.id))
           : []
-        const descDirty = desc !== task.description
         const pendingProject = pendingProjectId ? state.projects.find(p => p.id === pendingProjectId) : null
+        const specImageCount = React.useMemo(() => extractTaskAssetUrls(task.description).length, [task.description])
 
-        return h('div', { className },
+        const copySpecMarkdown = async () => {
+          if (!task.description) return
+          if (await copyToClipboard(task.description)) showToast(t('specCopiedMd'))
+          else showToast(t('opFailed'), 'error')
+        }
+
+        const bannersNode = h(React.Fragment, null,
           confirmDelete ? h('div', { className: 'tbp-confirm-bar', role: 'alert' },
             h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: 1 } },
               h('strong', null, tf('deleteTaskConfirm', { id: identifier })),
@@ -3739,82 +4163,127 @@ window.__ModuleLoader__.load({
             h('div', { style: { display: 'flex', gap: 6 } },
               h(Button, { size: 'sm', variant: 'outline', onClick: () => onCancelDelete?.() }, t('cancel')),
               h(Button, { size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy, onClick: () => void handleDelete() }, t('delete')))) : null,
-            (conflict || externalNotice) ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
-              h(IconWarningTriangleOutlineRegular, { size: 15 }),
-              h('span', { style: { flex: 1 } }, t(conflict ? 'conflictBanner' : 'draftNotice')),
-              h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => void handleReload() }, t('reload'))) : null,
-            pendingProject ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
-              h('span', { style: { flex: 1 } }, tf('projectChangeWarn', { project: pendingProject.name })),
-              h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => setPendingProjectId(null) }, t('cancel')),
-              h(Button, {
-                size: 'sm', variant: 'primary', disabled: busy,
-                onClick: async () => {
-                  const targetPid = pendingProjectId
-                  setPendingProjectId(null)
-                  await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, projectId: targetPid }, t('saved'))
-                },
-              }, t('confirmMoveProject'))) : null,
-            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-              h('textarea', {
-                ref: titleInputRef,
-                rows: 1,
-                className: 'tbp-title-input',
-                value: title,
-                disabled: busy,
-                placeholder: t('titlePlaceholder'),
-                'aria-label': t('titlePlaceholder'),
-                onChange: e => setTitle(e.target.value.replace(/[\r\n]+/g, ' ')),
-                onBlur: () => void saveTitle(),
-                onKeyDown: e => {
-                  if (e.key === 'Enter' && !isComposingEvent(e)) {
-                    e.preventDefault()
-                    void saveTitle().then(() => titleInputRef.current?.blur())
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault()
-                    setTitle(task.title)
-                    e.currentTarget.blur()
-                  }
-                },
-              }),
-              titleDirty ? h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 } },
+          (conflict || externalNotice) ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
+            h(IconWarningTriangleOutlineRegular, { size: 15 }),
+            h('span', { style: { flex: 1 } }, t(conflict ? 'conflictBanner' : 'draftNotice')),
+            h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => void handleReload() }, t('reload'))) : null,
+          pendingProject ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
+            h('span', { style: { flex: 1 } }, tf('projectChangeWarn', { project: pendingProject.name })),
+            h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => setPendingProjectId(null) }, t('cancel')),
+            h(Button, {
+              size: 'sm', variant: 'primary', disabled: busy,
+              onClick: async () => {
+                const targetPid = pendingProjectId
+                setPendingProjectId(null)
+                await mutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, projectId: targetPid }, t('saved'))
+              },
+            }, t('confirmMoveProject'))) : null)
+
+        const titleNode = h('div', { className: isSpecLayout ? 'tbp-spec-title-wrap' : 'tbp-drawer-title-wrap' },
+          h('textarea', {
+            ref: titleInputRef,
+            rows: 1,
+            className: isSpecLayout ? 'tbp-title-input is-spec' : 'tbp-title-input',
+            value: title,
+            disabled: busy,
+            placeholder: t('titlePlaceholder'),
+            'aria-label': t('titlePlaceholder'),
+            onChange: e => setTitle(e.target.value.replace(/[\r\n]+/g, ' ')),
+            onBlur: () => void saveTitle(),
+            onKeyDown: e => {
+              if (e.key === 'Enter' && !isComposingEvent(e)) {
+                e.preventDefault()
+                void saveTitle().then(() => titleInputRef.current?.blur())
+              } else if (e.key === 'Escape') {
+                e.preventDefault()
+                setTitle(task.title)
+                e.currentTarget.blur()
+              }
+            },
+          }),
+          titleDirty ? h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 } },
+            h(Button, {
+              size: 'sm', variant: 'ghost', disabled: busy,
+              onMouseDown: e => e.preventDefault(),
+              onClick: () => setTitle(task.title),
+            }, t('cancel')),
+            h(Button, {
+              size: 'sm', variant: 'primary', disabled: busy || !title.trim(),
+              onMouseDown: e => e.preventDefault(),
+              onClick: () => void saveTitle(),
+            }, t('save'))) : null)
+
+        const specImageBadge = specImageCount > 0
+          ? h('span', { className: 'tbp-spec-img-pill' },
+            h(IconImageGlyph, { size: 11 }),
+            specImageCount === 1 ? t('specImageOne') : tf('specImageCount', { n: specImageCount }))
+          : null
+
+        const specNode = isSpecLayout
+          ? h('section', { className: 'tbp-spec-doc-sec' },
+            editingSpec
+              ? h(SpecEditorHost, {
+                key: `${task.id}:${task.version}:${editorNonce}`,
+                initialMarkdown: task.description,
+                busy,
+                canUploadImage,
+                onSave: saveSpecMarkdown,
+                onCancel: requestCancelSpecEdit,
+                onDirtyChange: handleSpecDirtyChange,
+                onPreviewImage,
+                showToast,
+                autoFocus: true,
+              })
+              : h(React.Fragment, null,
+                h('div', { className: 'tbp-spec-doc-head' },
+                  h('div', { className: 'tbp-spec-doc-head-l' },
+                    h('h3', { className: 'tbp-sec-title' }, t('specHeading')),
+                    specImageBadge),
+                  h('div', { className: 'tbp-spec-doc-head-r' },
+                    task.description ? h(Button, {
+                      size: 'sm', variant: 'ghost',
+                      icon: h(IconCopyOutlineRegular, { size: 12 }),
+                      onClick: () => void copySpecMarkdown(),
+                    }, t('specCopyMd')) : null,
+                    task.description ? h(Button, {
+                      size: 'sm', variant: 'outline', disabled: busy,
+                      icon: h(IconEditOutlineRegular, { size: 12 }),
+                      onClick: () => setEditingSpec(true),
+                    }, t('specEdit')) : null)),
+                task.description
+                  ? h(SpecMarkdownView, { text: task.description, variant: 'body', className: 'tbp-spec-doc-md', onPreviewImage })
+                  : h('div', { className: 'tbp-spec-empty-hero' },
+                    h('p', null, t('specEmptyPrompt')),
+                    h(Button, {
+                      size: 'sm', variant: 'primary', disabled: busy,
+                      icon: h(IconEditOutlineRegular, { size: 13 }),
+                      onClick: () => setEditingSpec(true),
+                    }, t('specStartWriting')))))
+          : h('div', { className: 'tbp-spec-card' },
+            h('div', { className: 'tbp-spec-card-head' },
+              h('div', { className: 'tbp-spec-card-head-l' },
+                h('span', { className: 'tbp-sec-title' }, t('specHeading')),
+                specImageBadge),
+              h('div', { className: 'tbp-spec-card-head-r' },
                 h(Button, {
                   size: 'sm', variant: 'ghost', disabled: busy,
-                  onMouseDown: e => e.preventDefault(),
-                  onClick: () => setTitle(task.title),
-                }, t('cancel')),
-                h(Button, {
-                  size: 'sm', variant: 'primary', disabled: busy || !title.trim(),
-                  onMouseDown: e => e.preventDefault(),
-                  onClick: () => void saveTitle(),
-                }, t('save'))) : null,
-              editingDesc ? h(React.Fragment, null,
-                h('textarea', {
-                  className: 'tbp-desc',
-                  value: desc,
-                  disabled: busy,
-                  placeholder: t('descPlaceholder'),
-                  'aria-label': t('descLabel'),
-                  onChange: e => setDesc(e.target.value),
-                  onBlur: () => void saveDesc(true),
-                  onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void saveDesc(true) } },
-                }),
-                h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 } },
-                  descDirty ? h('span', { style: { fontSize: 11, color: 'var(--tbp-t3)' } }, t('unsavedChanges')) : null,
-                  desc ? h(Button, {
-                    size: 'sm', variant: 'ghost', disabled: busy,
-                    onMouseDown: e => e.preventDefault(),
-                    onClick: () => void saveDesc(true),
-                  }, t('preview')) : null,
-                  descDirty ? h(Button, {
-                    size: 'sm', variant: 'primary', disabled: busy,
-                    onMouseDown: e => e.preventDefault(),
-                    onClick: () => void saveDesc(true),
-                  }, t('save')) : null))
-                : h('div', { className: 'tbp-md-box', onClick: () => setEditingDesc(true) },
-                  desc
-                    ? (MarkdownText ? h(MarkdownText, { text: desc, variant: 'compact', labels: markdownLabels(t) }) : h('p', { className: 'tbp-note-body' }, desc))
-                    : h('span', { className: 'tbp-md-empty' }, t('descEmpty')))),
-            h('div', { className: 'tbp-props' },
+                  icon: h(IconEditOutlineRegular, { size: 12 }),
+                  onClick: () => onOpenSpecView?.({ edit: true }),
+                }, t('specEdit')),
+                wrapTip(t('specExpand'), h('button', {
+                  type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('specExpand'),
+                  onClick: () => onOpenSpecView?.({ edit: false }),
+                }, h(IconExpand, { size: 13 })), 'top'))),
+            task.description
+              ? h(SpecMarkdownView, { text: task.description, variant: 'compact', className: 'tbp-spec-card-md', onPreviewImage })
+              : h('button', {
+                type: 'button',
+                className: 'tbp-spec-empty-btn',
+                disabled: busy,
+                onClick: () => onOpenSpecView?.({ edit: true }),
+              }, t('specEmptyPrompt')))
+
+        const propsNode = h('div', { className: isSpecLayout ? 'tbp-props is-rail' : 'tbp-props' },
               h('div', { className: 'tbp-prop' },
                 h('label', { className: 'tbp-prop-label', htmlFor: 'tbp-d-stage' }, t('propStage')),
                 h(SelectField, {
@@ -3936,14 +4405,15 @@ window.__ModuleLoader__.load({
                       onChange: e => setNewLabelText(e.target.value),
                       onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void addInlineLabel() } },
                     }),
-                    h(Button, { size: 'sm', variant: 'outline', disabled: busy || !newLabelText.trim(), onClick: () => void addInlineLabel() }, t('addLabelBtn')))))),
-            h('section', { className: 'tbp-section' },
+                    h(Button, { size: 'sm', variant: 'outline', disabled: busy || !newLabelText.trim(), onClick: () => void addInlineLabel() }, t('addLabelBtn'))))))
+
+        const chatsNode = h('section', { className: 'tbp-section' },
               h('div', { className: 'tbp-sec-head' },
                 h('h3', { className: 'tbp-sec-title' }, h(IconNewChatOutlineRegular, { size: 14 }), t('sectionChats'),
                   task.sessionIds.length > 0 ? h(Tag, { tone: 'neutral' }, task.sessionIds.length) : null)),
               h('div', { className: 'tbp-chat-actions' },
                 h(Button, {
-                  size: 'sm', variant: 'primary', disabled: busy,
+                  size: 'sm', variant: isSpecLayout ? 'outline' : 'primary', disabled: busy,
                   icon: h(IconPlayOutlineRegular, { size: 13 }),
                   onClick: () => onOpenStartChat(task),
                 }, t('startChatBrief')),
@@ -4010,8 +4480,9 @@ window.__ModuleLoader__.load({
                         type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('unlink'),
                         onClick: () => void mutate({ action: 'unlink_session', taskId: task.id, sessionId: sid }, t('sessionUnlinked')),
                       }, h(IconCloseOutlineRegular, { size: 13 })), 'top'))
-                  }))),
-            h('section', { className: 'tbp-section' },
+                  })))
+
+        const linksNode = h('section', { className: 'tbp-section' },
               h('div', { className: 'tbp-sec-head' },
                 h('h3', { className: 'tbp-sec-title' }, h(IconLinkOutlineRegular, { size: 14 }), t('sectionLinks'),
                   taskLinks.length > 0 ? h(Tag, { tone: 'neutral' }, taskLinks.length) : null),
@@ -4050,8 +4521,9 @@ window.__ModuleLoader__.load({
                       type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('unlink'),
                       onClick: () => void handleUnlinkResource(link),
                     }, h(IconCloseOutlineRegular, { size: 12 })), 'top'))
-                })) : null),
-            h('section', { className: 'tbp-section' },
+                })) : null)
+
+        const subtasksNode = h('section', { className: 'tbp-section' },
               h('div', { className: 'tbp-sec-head' },
                 h('h3', { className: 'tbp-sec-title' }, h(IconChecklistOutlineRegular, { size: 14 }), t('sectionSubtasks'),
                   subtasks.length > 0 ? h(Tag, { tone: subtasksDone === subtasks.length ? 'success' : 'neutral' }, `${subtasksDone}/${subtasks.length}`) : null)),
@@ -4089,8 +4561,9 @@ window.__ModuleLoader__.load({
                   onChange: e => setNewSubtaskText(e.target.value),
                   onKeyDown: e => { if (e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void addSubtask() } },
                 }),
-                h(Button, { size: 'sm', variant: 'outline', disabled: busy || !newSubtaskText.trim(), onClick: () => void addSubtask() }, t('addSubtaskBtn')))),
-            h('section', { className: 'tbp-section' },
+                h(Button, { size: 'sm', variant: 'outline', disabled: busy || !newSubtaskText.trim(), onClick: () => void addSubtask() }, t('addSubtaskBtn'))))
+
+        const notesNode = h('section', { className: 'tbp-section' },
               h('div', { className: 'tbp-sec-head' },
                 h('h3', { className: 'tbp-sec-title' }, h(IconListPenOutlineRegular, { size: 14 }), t('sectionNotes'),
                   task.notes.length > 0 ? h(Tag, { tone: 'neutral' }, task.notes.length) : null)),
@@ -4140,7 +4613,7 @@ window.__ModuleLoader__.load({
                         h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 6 } },
                           h(Button, { size: 'sm', variant: 'outline', onClick: () => { setEditNoteId(null); setEditNoteText('') } }, t('cancel')),
                           h(Button, { size: 'sm', variant: 'primary', disabled: busy || !editNoteText.trim(), onClick: () => void saveEditNote(note.id) }, t('save'))))
-                        : (MarkdownText ? h(MarkdownText, { text: note.body, variant: 'compact', labels: markdownLabels(t) }) : h('p', { className: 'tbp-note-body' }, note.body)))
+                        : h(SpecMarkdownView, { text: note.body, variant: 'compact', className: 'tbp-note-md', onPreviewImage }))
                   })),
               h('div', { className: 'tbp-note-composer' },
                 h('textarea', {
@@ -4154,19 +4627,66 @@ window.__ModuleLoader__.load({
                   onKeyDown: e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isComposingEvent(e)) { e.preventDefault(); void addNote() } },
                 }),
                 h('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
-                  h(Button, { size: 'sm', variant: 'outline', disabled: busy || !noteText.trim(), onClick: () => void addNote() }, t('addNote'))))),
-            linkPickerOpen ? h(ResourcePickerModal, {
-              task,
-              project,
-              onLink: handleLinkResource,
-              onClose: () => setLinkPickerOpen(false),
-              showToast,
-            }) : null,
-            previewTarget ? h(FilePreviewModal, {
-              target: previewTarget,
-              onClose: () => setPreviewTarget(null),
-              showToast,
-            }) : null)
+                  h(Button, { size: 'sm', variant: 'outline', disabled: busy || !noteText.trim(), onClick: () => void addNote() }, t('addNote')))))
+
+        const modalsNode = h(React.Fragment, null,
+          linkPickerOpen ? h(ResourcePickerModal, {
+            task,
+            project,
+            onLink: handleLinkResource,
+            onClose: () => setLinkPickerOpen(false),
+            showToast,
+          }) : null,
+          previewTarget ? h(FilePreviewModal, {
+            target: previewTarget,
+            onClose: () => setPreviewTarget(null),
+            showToast,
+          }) : null,
+          confirmDiscardSpec ? h(Modal, {
+            open: true,
+            tone: 'warning',
+            title: t('specDiscardTitle'),
+            closeLabel: t('specKeepEditing'),
+            onClose: () => setConfirmDiscardSpec(false),
+            footer: h(React.Fragment, null,
+              h(Button, { size: 'sm', variant: 'ghost', 'data-modal-autofocus': true, onClick: () => setConfirmDiscardSpec(false) }, t('specKeepEditing')),
+              h(Button, {
+                size: 'sm', variant: 'primary',
+                onClick: () => {
+                  setConfirmDiscardSpec(false)
+                  handleSpecDirtyChange(false)
+                  setEditingSpec(false)
+                },
+              }, t('specDiscard'))),
+          }) : null)
+
+        if (isSpecLayout) {
+          return h('div', { className: `tbp-spec-body${railOpen ? '' : ' is-rail-closed'}` },
+            h('div', { className: 'tbp-spec-main' },
+              h('article', { className: 'tbp-spec-paper' },
+                bannersNode,
+                titleNode,
+                specNode,
+                subtasksNode,
+                notesNode)),
+            railOpen ? h('aside', { className: 'tbp-spec-rail' },
+              propsNode,
+              chatsNode,
+              linksNode) : null,
+            modalsNode)
+        }
+
+        return h('div', { className },
+          bannersNode,
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+            titleNode,
+            specNode),
+          propsNode,
+          chatsNode,
+          linksNode,
+          subtasksNode,
+          notesNode,
+          modalsNode)
       }
 
       function TaskDetailDrawer({
@@ -4174,6 +4694,7 @@ window.__ModuleLoader__.load({
         state,
         runtime,
         tasksById,
+        capabilities,
         drawerMode,
         onChangeDrawerMode,
         activeSessionId,
@@ -4183,6 +4704,8 @@ window.__ModuleLoader__.load({
         renderSlot,
         onClose,
         onSelectTask,
+        onOpenSpecView,
+        onPreviewImage,
         onOpenStartChat,
         onLinkSession,
         onOpenParentPalette,
@@ -4227,10 +4750,10 @@ window.__ModuleLoader__.load({
         return h('aside', { className: drawerCls, 'aria-label': identifier },
           h('div', { className: 'tbp-drawer-head' },
             h('div', { className: 'tbp-crumb' },
-              project ? h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 5, flex: 'none' } },
+              project ? h('span', { className: 'tbp-crumb-project' },
                 h('span', { className: 'tbp-dot', style: { background: project.color } }),
-                project.name) : null,
-              h('span', { 'aria-hidden': true }, '›'),
+                h('span', null, project.name)) : null,
+              project ? h('span', { className: 'tbp-crumb-project-sep', 'aria-hidden': true }, '›') : null,
               parentTask ? h(React.Fragment, null,
                 h('button', {
                   type: 'button',
@@ -4238,7 +4761,7 @@ window.__ModuleLoader__.load({
                   onClick: () => onSelectTask(parentTask.id),
                 }, parentTask.title),
                 h('span', { 'aria-hidden': true }, '›')) : null,
-              h('span', { style: { fontFamily: 'var(--tbp-mono)', color: 'var(--tbp-t1)', fontWeight: 500 } }, identifier)),
+              h('span', { className: 'tbp-crumb-key' }, identifier)),
             h('div', { className: 'tbp-drawer-head-end' },
               canEmbedChat && SegmentedTabs ? h(SegmentedTabs, {
                 size: 'sm',
@@ -4258,6 +4781,10 @@ window.__ModuleLoader__.load({
                 'aria-pressed': effectiveMode === 'split',
                 onClick: () => onChangeDrawerMode?.(effectiveMode === 'split' ? 'chat' : 'split'),
               }, h(IconSplit, { size: 14 }))) : null,
+              wrapTip(t('specExpand'), h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('specExpand'),
+                onClick: () => onOpenSpecView?.({ edit: false }),
+              }, h(IconExpand, { size: 14 }))),
               wrapTip(t('copyId'), h('button', {
                 type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('copyId'),
                 onClick: () => void copyIdentifier(),
@@ -4280,6 +4807,9 @@ window.__ModuleLoader__.load({
                 state,
                 runtime,
                 tasksById,
+                capabilities,
+                onOpenSpecView,
+                onPreviewImage,
                 canEmbedChat,
                 activeSessionId,
                 onSelectSessionId,
@@ -4325,6 +4855,9 @@ window.__ModuleLoader__.load({
                 state,
                 runtime,
                 tasksById,
+                capabilities,
+                onOpenSpecView,
+                onPreviewImage,
                 canEmbedChat,
                 activeSessionId,
                 onSelectSessionId,
@@ -4342,6 +4875,211 @@ window.__ModuleLoader__.load({
               }))
       }
 
+      function TaskSpecView({
+        task,
+        state,
+        runtime,
+        tasksById,
+        capabilities,
+        initialEdit = false,
+        editNonce = 0,
+        activeSessionId,
+        onSelectSessionId,
+        canEmbedChat,
+        SessionProvider,
+        renderSlot,
+        onCollapseToDrawer,
+        onCloseTask,
+        onSelectTask,
+        onPreviewImage,
+        onOpenStartChat,
+        onLinkSession,
+        onOpenParentPalette,
+        onOpenSession,
+        onTaskContextMenu,
+        onDirtyChange,
+        showToast,
+      }) {
+        const project = state.projects.find(p => p.id === task.projectId) ?? state.projects[0]
+        const identifier = `${project?.key ?? 'TASK'}-${task.number}`
+        const parentTask = task.parentTaskId ? tasksById.get(task.parentTaskId) ?? null : null
+        const isWideRail = useMediaQuery('(min-width: 960px)', true)
+        const [railOpen, setRailOpen] = React.useState(isWideRail)
+        const [activeTab, setActiveTab] = React.useState('spec')
+        const [confirmDelete, setConfirmDelete] = React.useState(false)
+        const [pendingLeave, setPendingLeave] = React.useState(null)
+        const dirtyRef = React.useRef(false)
+
+        React.useEffect(() => {
+          setConfirmDelete(false)
+          setActiveTab('spec')
+        }, [task.id])
+
+        React.useEffect(() => {
+          if (initialEdit) setActiveTab('spec')
+        }, [initialEdit, editNonce])
+
+        const handleDirty = React.useCallback(next => {
+          dirtyRef.current = Boolean(next)
+          onDirtyChange?.(dirtyRef.current)
+        }, [onDirtyChange])
+
+        React.useEffect(() => () => { onDirtyChange?.(false) }, [onDirtyChange])
+
+        const guardAction = fn => {
+          if (dirtyRef.current) {
+            setPendingLeave(() => fn)
+            return
+          }
+          fn()
+        }
+
+        const taskRt = getTaskRuntime(task, runtime)
+        const chatTabLabel = task.sessionIds.length > 0
+          ? h('span', { className: 'tbp-tab-lbl' },
+            taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? 10 : 7 }) : null,
+            t('tabChat'),
+            h('span', { className: 'tbp-tab-cnt' }, task.sessionIds.length))
+          : t('tabChat')
+
+        const copyIdentifier = async () => {
+          if (await copyToClipboard(identifier)) showToast(tf('copiedId', { id: identifier }))
+          else showToast(t('opFailed'), 'error')
+        }
+
+        const focusSessionInSpec = sid => {
+          onSelectSessionId?.(sid)
+          if (canEmbedChat) setActiveTab('chat')
+        }
+
+        return h('section', { className: 'tbp-spec-view', 'aria-label': identifier },
+          h('div', { className: 'tbp-spec-top' },
+            h('div', { className: 'tbp-spec-top-left' },
+              h('button', {
+                type: 'button',
+                className: 'tbp-btn',
+                onClick: () => guardAction(() => onCollapseToDrawer?.()),
+              }, h(IconChevronLeftOutlineRegular, { size: 13 }), t('specBackToBoard')),
+              h('div', { className: 'tbp-crumb' },
+                project ? h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 5, flex: 'none' } },
+                  h('span', { className: 'tbp-dot', style: { background: project.color } }),
+                  project.name) : null,
+                h('span', { 'aria-hidden': true }, '›'),
+                parentTask ? h(React.Fragment, null,
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-crumb-btn',
+                    onClick: () => guardAction(() => onSelectTask(parentTask.id)),
+                  }, parentTask.title),
+                  h('span', { 'aria-hidden': true }, '›')) : null,
+                h('span', { style: { fontFamily: 'var(--tbp-mono)', color: 'var(--tbp-t1)', fontWeight: 500 } }, identifier))),
+            h('div', { className: 'tbp-spec-top-right' },
+              canEmbedChat && SegmentedTabs ? h(SegmentedTabs, {
+                size: 'sm',
+                label: t('drawerViewLabel'),
+                value: activeTab,
+                items: [
+                  { id: 'tbp-sv-spec', panelId: 'tbp-spec-panel', value: 'spec', label: t('specTabDoc') },
+                  { id: 'tbp-sv-chat', panelId: 'tbp-spec-panel', value: 'chat', label: chatTabLabel },
+                ],
+                onChange: next => {
+                  if (next === activeTab) return
+                  guardAction(() => setActiveTab(next))
+                },
+              }) : null,
+              h(Button, {
+                size: 'sm',
+                variant: task.sessionIds.length === 0 ? 'primary' : 'outline',
+                icon: h(IconPlayOutlineRegular, { size: 12 }),
+                onClick: () => onOpenStartChat(task),
+              }, t('startChat')),
+              activeTab === 'spec' ? wrapTip(t('specToggleRail'), h('button', {
+                type: 'button',
+                className: 'tbp-btn',
+                'data-ghost': 'true',
+                'aria-label': t('specToggleRail'),
+                'aria-pressed': railOpen,
+                onClick: () => setRailOpen(v => !v),
+              }, h(IconPanelRight, { size: 14 }))) : null,
+              wrapTip(t('specCollapse'), h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('specCollapse'),
+                onClick: () => guardAction(() => onCollapseToDrawer?.()),
+              }, h(IconCollapse, { size: 14 }))),
+              wrapTip(t('copyId'), h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('copyId'),
+                onClick: () => void copyIdentifier(),
+              }, h(IconCopyOutlineRegular, { size: 14 }))),
+              wrapTip(t('deleteTask'), h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('deleteTask'),
+                onClick: () => {
+                  if (activeTab === 'chat') setActiveTab('spec')
+                  setConfirmDelete(v => !v)
+                },
+              }, h(IconTrashOutlineRegular, { size: 14 }))),
+              wrapTip(t('close'), h('button', {
+                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('close'),
+                onClick: () => guardAction(() => onCloseTask?.()),
+              }, h(IconCloseOutlineRegular, { size: 14 }))))),
+          activeTab === 'chat' && canEmbedChat
+            ? h('div', { id: 'tbp-spec-panel', className: 'tbp-spec-chat-wrap' },
+              h(EmbeddedSessionPane, {
+                task,
+                sessionId: activeSessionId,
+                onSelectSessionId,
+                runtime,
+                SessionProvider,
+                renderSlot,
+                onOpenSession,
+                onOpenStartChat,
+                onLinkSession,
+              }))
+            : h('div', { id: 'tbp-spec-panel', className: 'tbp-spec-panel' },
+              h(TaskDetailsBody, {
+                task,
+                state,
+                runtime,
+                tasksById,
+                capabilities,
+                variant: 'spec',
+                railOpen,
+                initialEditSpec: initialEdit,
+                editSpecNonce: editNonce,
+                onSpecDirtyChange: handleDirty,
+                onPreviewImage,
+                canEmbedChat,
+                activeSessionId,
+                onSelectSessionId,
+                onFocusEmbeddedSession: focusSessionInSpec,
+                onSelectTask: id => guardAction(() => onSelectTask(id)),
+                onOpenStartChat,
+                onOpenParentPalette,
+                onOpenSession,
+                onTaskContextMenu,
+                confirmDelete,
+                onCancelDelete: () => setConfirmDelete(false),
+                onDeleted: onCloseTask,
+                showToast,
+              })),
+          pendingLeave ? h(Modal, {
+            open: true,
+            tone: 'warning',
+            title: t('specDiscardTitle'),
+            closeLabel: t('specKeepEditing'),
+            onClose: () => setPendingLeave(null),
+            footer: h(React.Fragment, null,
+              h(Button, { size: 'sm', variant: 'ghost', 'data-modal-autofocus': true, onClick: () => setPendingLeave(null) }, t('specKeepEditing')),
+              h(Button, {
+                size: 'sm', variant: 'primary',
+                onClick: () => {
+                  const fn = pendingLeave
+                  setPendingLeave(null)
+                  handleDirty(false)
+                  fn?.()
+                },
+              }, t('specDiscard'))),
+          }) : null)
+      }
+
       function TriageFocusView({
         tasks,
         selectedTask,
@@ -4351,6 +5089,7 @@ window.__ModuleLoader__.load({
         stageById,
         projectById,
         tasksById,
+        capabilities,
         subtasksCount,
         projectStagesCache,
         projectFilter,
@@ -4366,6 +5105,8 @@ window.__ModuleLoader__.load({
         onSelectTask,
         onChangeStage,
         onChangePriority,
+        onOpenSpecView,
+        onPreviewImage,
         onOpenStartChat,
         onLinkSession,
         onOpenParentPalette,
@@ -4528,6 +5269,9 @@ window.__ModuleLoader__.load({
                     state,
                     runtime,
                     tasksById,
+                    capabilities,
+                    onOpenSpecView,
+                    onPreviewImage,
                     canEmbedChat,
                     activeSessionId,
                     onSelectSessionId,
@@ -4576,6 +5320,7 @@ window.__ModuleLoader__.load({
         const [priorityFilter, setPriorityFilter] = React.useState('all')
         const [labelFilters, setLabelFilters] = React.useState([])
         const [filterBarOpen, setFilterBarOpen] = React.useState(false)
+        const [mobileToolsOpen, setMobileToolsOpen] = React.useState(false)
         const [collapsedCols, setCollapsedCols] = React.useState(() => new Set(Array.isArray(initialPrefs.collapsedCols) ? initialPrefs.collapsedCols : []))
         const [expandedDefaults, setExpandedDefaults] = React.useState(() => new Set())
         const [collapsedLanes, setCollapsedLanes] = React.useState(() => new Set())
@@ -4583,6 +5328,10 @@ window.__ModuleLoader__.load({
         const [expandedListDefaults, setExpandedListDefaults] = React.useState(() => new Set())
         const [mobileColKey, setMobileColKey] = React.useState(null)
         const [drawerMode, setDrawerMode] = React.useState('details')
+        const [specView, setSpecView] = React.useState(null)
+        const [lightbox, setLightbox] = React.useState(null)
+        const specDirtyRef = React.useRef(false)
+        const specNonceRef = React.useRef(0)
         const [activeSessionByTask, setActiveSessionByTask] = React.useState({})
         const [focusDetailsOpen, setFocusDetailsOpen] = React.useState(false)
         const [focusQueueMobileMode, setFocusQueueMobileMode] = React.useState(false)
@@ -4932,6 +5681,22 @@ window.__ModuleLoader__.load({
           if (runtime?.[sid]?.state === 'ready' && openSession !== store.openSession) store.ackRuntime?.(sid)
           openSession?.(sid)
         }, [runtime])
+
+        const openSpecView = React.useCallback(({ edit = false } = {}) => {
+          specNonceRef.current += 1
+          setSpecView({ edit: Boolean(edit), nonce: specNonceRef.current })
+        }, [])
+
+        const handleSpecDirtyChange = React.useCallback(dirty => {
+          specDirtyRef.current = Boolean(dirty)
+        }, [])
+
+        React.useEffect(() => {
+          if (!selectedTaskId) {
+            setSpecView(null)
+            specDirtyRef.current = false
+          }
+        }, [selectedTaskId])
 
         const handleSelectTask = React.useCallback(id => {
           setFocusedTaskId(id)
@@ -5390,6 +6155,7 @@ window.__ModuleLoader__.load({
             )
 
             if (e.key === 'Escape') {
+              if (lightbox) { e.preventDefault(); setLightbox(null); return }
               if (ctxMenuOpen) {
                 if (!e.defaultPrevented) { e.preventDefault(); setCtxMenu(null) }
                 return
@@ -5398,6 +6164,10 @@ window.__ModuleLoader__.load({
               if (quickAddColKey) { e.preventDefault(); setQuickAddColKey(null); setQuickAddTitle(''); return }
               if (inEditable) { active.blur?.(); return }
               if (hasOpenModal) return
+              if (specView) {
+                if (!specDirtyRef.current) { e.preventDefault(); setSpecView(null) }
+                return
+              }
               if (layout === 'focus') {
                 if (focusDetailsOpen) { e.preventDefault(); setFocusDetailsOpen(false) }
                 return
@@ -5405,13 +6175,27 @@ window.__ModuleLoader__.load({
               if (selectedTaskId) { e.preventDefault(); store.selectTask(null); return }
               return
             }
-            if (hasOpenModal || inEditable) return
+            if (hasOpenModal || inEditable || lightbox) return
             if (e.metaKey || e.ctrlKey || e.altKey) return
             const inInteractive = Boolean(active && (
               /^(BUTTON|A)$/.test(active.tagName)
               || active.closest?.('[role="menu"], [role="listbox"], [role="tablist"]')
             ))
             const lower = e.key.toLowerCase()
+
+            if (specView) {
+              if (lower === 'e' && !inInteractive) {
+                e.preventDefault()
+                openSpecView({ edit: true })
+              }
+              return
+            }
+
+            if ((lower === 'e' || lower === 'f') && !inInteractive && selectedTaskId && tasksById.has(selectedTaskId)) {
+              e.preventDefault()
+              openSpecView({ edit: lower === 'e' })
+              return
+            }
 
             if (e.key === '/') {
               e.preventDefault()
@@ -5498,6 +6282,7 @@ window.__ModuleLoader__.load({
           palette, quickAddColKey, newTaskInitial, startChatTask, newProjectOpen, manageOpen, stageFormState, deleteStageState,
           deleteTaskTarget, ctxMenu, selectedTaskId, focusedTaskId, tasksById, handleQuickChat, handleSelectTask, layout, columns,
           collapsedListGroups, expandedListDefaults, projectFilter, collapsedCols, expandedDefaults, triageTasks, focusDetailsOpen,
+          specView, lightbox, openSpecView,
         ])
 
         const activeFilterCount = (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length + (showClosed ? 0 : 1)
@@ -5589,8 +6374,24 @@ window.__ModuleLoader__.load({
             }, h(IconPlusOutlineRegular, { size: 13 }), t('addTaskInCol')))
         }
 
+        const boardActions = h(React.Fragment, null,
+          wrapTip(t('shortcutsHint'), h('button', {
+            type: 'button', className: 'tbp-btn tbp-shortcuts', 'data-ghost': 'true', 'aria-label': t('shortcutsLabel'),
+            onClick: () => showToast(t('shortcutsHint')),
+          }, '?')),
+          wrapTip(t('refresh'), h('button', {
+            type: 'button', className: 'tbp-btn', 'aria-label': t('refresh'),
+            disabled: snap?.loading,
+            onClick: () => void store.refresh?.({ force: true }),
+          }, h(IconRefreshOutlineRegular, { size: 14 }))),
+          h(Button, {
+            size: 'sm', variant: 'outline', disabled: !state,
+            icon: h(IconSettingsOutlineRegular, { size: 13 }),
+            onClick: () => setManageOpen(true),
+          }, t('manage')))
+        const showTools = !isMobileFocus || mobileToolsOpen
         return h('div', { className: 'tbp-root', ref: rootRef },
-          h('header', { className: 'tbp-top', 'data-window-drag': '' },
+          h('header', { className: 'tbp-top', 'data-window-drag': '', 'data-focus-work': layout === 'focus' && selectedTask && !focusQueueMobileMode ? true : undefined },
             h('div', { className: 'tbp-row-head' },
               h('div', { className: 'tbp-brand' },
                 h(BoardIcon, { size: 18 }),
@@ -5624,27 +6425,15 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'tbp-attn-pill',
                   'aria-pressed': attentionOnly,
+                  'aria-label': tf('needsAttention', { n: attentionCount }),
                   onClick: () => setAttentionOnly(v => !v),
-                }, h(StateDot, { state: 'warning', size: 8 }), tf('needsAttention', { n: attentionCount })) : null,
-                wrapTip(t('shortcutsHint'), h('button', {
-                  type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('shortcutsLabel'),
-                  onClick: () => showToast(t('shortcutsHint')),
-                }, '?')),
-                wrapTip(t('refresh'), h('button', {
-                  type: 'button', className: 'tbp-btn', 'aria-label': t('refresh'),
-                  disabled: snap?.loading,
-                  onClick: () => void store.refresh?.({ force: true }),
-                }, h(IconRefreshOutlineRegular, { size: 14 }))),
-                h(Button, {
-                  size: 'sm', variant: 'outline', disabled: !state,
-                  icon: h(IconSettingsOutlineRegular, { size: 13 }),
-                  onClick: () => setManageOpen(true),
-                }, t('manage')),
+                }, h(StateDot, { state: 'warning', size: 8 }), isMobileFocus ? attentionCount : tf('needsAttention', { n: attentionCount })) : null,
+                isMobileFocus ? null : boardActions,
                 h(Button, {
                   size: 'sm', variant: 'primary', disabled: !state,
                   icon: h(IconPlusOutlineRegular, { size: 13 }),
                   onClick: () => openNewTaskForCol(null),
-                }, t('newTask')))),
+                }, t(isMobileFocus ? 'newCompact' : 'newTask')))),
             h('div', { className: 'tbp-row-tools' },
               h('div', { className: 'tbp-search-wrap' },
                 h(Input, {
@@ -5664,7 +6453,12 @@ window.__ModuleLoader__.load({
                     onClick: () => setSearch(''),
                   }, h(IconCloseOutlineRegular, { size: 12 }))
                   : h('kbd', { className: 'tbp-kbd', 'aria-hidden': true }, '/'))),
-              h('div', { className: 'tbp-controls' },
+              isMobileFocus ? h('button', {
+                type: 'button', className: 'tbp-btn', 'aria-expanded': mobileToolsOpen,
+                'aria-controls': 'tbp-controls', onClick: () => setMobileToolsOpen(v => !v),
+              }, h(IconSlidersTwoOutlineRegular, { size: 14 }), t('viewOptions')) : null,
+              h('div', { id: 'tbp-controls', className: 'tbp-controls', hidden: !showTools },
+                isMobileFocus ? boardActions : null,
                 state ? h('span', { className: 'tbp-count-pill' }, tf('tasksCount', { n: visibleTasks.length })) : null,
                 SegmentedTabs ? h(SegmentedTabs, {
                   size: 'sm',
@@ -5716,7 +6510,7 @@ window.__ModuleLoader__.load({
                 h(IconSlidersTwoOutlineRegular, { size: 13 }),
                 t('filters'),
                 activeFilterCount > 0 ? h('span', { className: 'tbp-badge-n' }, activeFilterCount) : null))),
-            filterBarOpen ? h('div', { className: 'tbp-filters' },
+            showTools && filterBarOpen ? h('div', { className: 'tbp-filters' },
               h('div', { className: 'tbp-filter-group' },
                 h('span', { className: 'tbp-filter-label' }, t('filterPriority')),
                 h('button', {
@@ -6079,6 +6873,7 @@ window.__ModuleLoader__.load({
                 stageById,
                 projectById,
                 tasksById,
+                capabilities,
                 subtasksCount,
                 projectStagesCache,
                 projectFilter,
@@ -6096,6 +6891,8 @@ window.__ModuleLoader__.load({
                 onSelectTask: id => { setFocusedTaskId(id); store.selectTask(id) },
                 onChangeStage: handleChangeStage,
                 onChangePriority: handleChangePriority,
+                onOpenSpecView: openSpecView,
+                onPreviewImage: setLightbox,
                 onOpenStartChat: tk => setStartChatTask(tk),
                 onLinkSession: handleLinkSession,
                 onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
@@ -6103,11 +6900,12 @@ window.__ModuleLoader__.load({
                 onTaskContextMenu: openTaskContextMenu,
                 showToast,
               }) : null),
-            layout !== 'focus' && selectedTask && state ? h(TaskDetailDrawer, {
+            layout !== 'focus' && selectedTask && state && !specView ? h(TaskDetailDrawer, {
               task: selectedTask,
               state,
               runtime,
               tasksById,
+              capabilities,
               drawerMode,
               onChangeDrawerMode: setDrawerMode,
               activeSessionId: activeSessionByTask[selectedTask.id] ?? null,
@@ -6117,18 +6915,47 @@ window.__ModuleLoader__.load({
               renderSlot,
               onClose: () => store.selectTask(null),
               onSelectTask: handleSelectTask,
+              onOpenSpecView: openSpecView,
+              onPreviewImage: setLightbox,
               onOpenStartChat: tk => setStartChatTask(tk),
               onLinkSession: handleLinkSession,
               onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
               onOpenSession: handleOpenSession,
               onTaskContextMenu: openTaskContextMenu,
               showToast,
+            }) : null,
+            selectedTask && state && specView ? h(TaskSpecView, {
+              task: selectedTask,
+              state,
+              runtime,
+              tasksById,
+              capabilities,
+              initialEdit: specView.edit,
+              editNonce: specView.nonce,
+              activeSessionId: activeSessionByTask[selectedTask.id] ?? null,
+              onSelectSessionId: sid => setActiveSessionByTask(prev => ({ ...prev, [selectedTask.id]: sid })),
+              canEmbedChat,
+              SessionProvider,
+              renderSlot,
+              onCollapseToDrawer: () => setSpecView(null),
+              onCloseTask: () => { setSpecView(null); store.selectTask(null) },
+              onSelectTask: handleSelectTask,
+              onPreviewImage: setLightbox,
+              onOpenStartChat: tk => setStartChatTask(tk),
+              onLinkSession: handleLinkSession,
+              onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
+              onOpenSession: handleOpenSession,
+              onTaskContextMenu: openTaskContextMenu,
+              onDirtyChange: handleSpecDirtyChange,
+              showToast,
             }) : null),
           newTaskInitial && state ? h(NewTaskModal, {
             state,
+            capabilities,
             initial: newTaskInitial,
             onClose: () => setNewTaskInitial(null),
             onCreated: id => { if (id) setFocusedTaskId(id) },
+            onPreviewImage: setLightbox,
             showToast,
           }) : null,
           startChatTask && state ? h(StartChatModal, {
@@ -6212,6 +7039,12 @@ window.__ModuleLoader__.load({
               ctxMenuModel.handlers.get(id)?.()
             },
           }) : null,
+          lightbox && ImageLightbox ? h(ImageLightbox, {
+            src: lightbox.src,
+            alt: lightbox.alt || '',
+            labels: { dialog: t('specLightboxDialog'), close: t('specLightboxClose') },
+            onClose: () => setLightbox(null),
+          }) : null,
           toast && Toast ? h(Toast, {
             key: `tbp-toast-${toast.id}`,
             text: toast.text,
@@ -6224,6 +7057,9 @@ window.__ModuleLoader__.load({
       return {
         BoardPage,
         dispose() {
+          specEditorViews?.dispose?.()
+          specEditorViews = null
+          specEditorPromise = null
           disposeEn?.()
           disposeZh?.()
         },
@@ -6237,7 +7073,7 @@ window.__ModuleLoader__.load({
       'client.board.css': { text: () => `
 .tbp-root,.tbp-modal{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .tbp-root{container-type:inline-size;display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font-size:13px;line-height:19px}
-.tbp-modal{max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px);color:var(--tbp-t1);font-size:13px;line-height:19px}
+.tbp-modal{max-height:calc(100dvh - 32px);padding-bottom:env(safe-area-inset-bottom);overscroll-behavior:contain;color:var(--tbp-t1);font-size:13px;line-height:19px}
 .tbp-modal.tbp-modal-md{width:min(460px,100%)}
 .tbp-modal.tbp-modal-lg{width:min(540px,100%)}
 .tbp-modal.tbp-modal-xl{width:min(600px,100%)}
@@ -6295,7 +7131,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-body{flex:1;min-height:0;display:flex;overflow:hidden;position:relative}
 .tbp-main{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;position:relative}
 .tbp-board{display:flex;align-items:stretch;gap:10px;padding:12px 16px 24px;min-height:100%;width:max-content;min-width:100%}
-.tbp-col{display:flex;flex-direction:column;width:292px;flex:0 0 292px;min-height:240px;border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);transition:border-color .14s,background-color .14s,box-shadow .14s}
+.tbp-col{display:flex;flex-direction:column;width:clamp(220px,calc((100cqw - 136px) / 4),300px);min-width:0;flex:0 0 auto;min-height:240px;border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);transition:border-color .14s,background-color .14s,box-shadow .14s}
 .tbp-col[data-drop-active=target]{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 10%,var(--tbp-col-bg));box-shadow:inset 0 0 0 1.5px var(--tbp-ac),0 0 0 2px color-mix(in srgb,var(--tbp-ac) 16%,transparent)}
 .tbp-col[data-drop-active=target] .tbp-col-head{background:color-mix(in srgb,var(--tbp-ac) 12%,transparent);border-bottom-color:color-mix(in srgb,var(--tbp-ac) 35%,transparent)}
 .tbp-col[data-drop-active=same]{border-color:color-mix(in srgb,var(--tbp-ac) 55%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tbp-ac) 40%,transparent)}
@@ -6315,24 +7151,24 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-add-stage-col{flex:0 0 180px;height:40px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:.5px dashed var(--tbp-b2);border-radius:var(--dsw-radius-md,12px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12.5px;cursor:pointer;transition:background-color .12s,color .12s,border-color .12s}
 .tbp-swim-wrap{display:flex;flex-direction:column;min-width:max-content;padding:12px 16px 24px;gap:10px}
 .tbp-swim-cols-head{display:flex;gap:10px;position:sticky;top:0;z-index:5;background:var(--dsw-alias-bg-base);padding:4px 0 8px;border-bottom:.5px solid var(--tbp-b1)}
-.tbp-swim-col-h{width:280px;flex:0 0 280px;display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);min-width:0;transition:border-color .14s,background-color .14s}
+.tbp-swim-col-h{width:clamp(220px,calc((100cqw - 136px) / 4),300px);flex:0 0 auto;display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);min-width:0;transition:border-color .14s,background-color .14s}
 .tbp-swim-col-h[data-drop-active=target]{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 12%,var(--tbp-col-bg))}
 .tbp-swim-col-h.is-collapsed{width:42px;flex:0 0 42px;justify-content:center;padding:0}
 .tbp-lane{display:flex;flex-direction:column;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg)}
 .tbp-lane-head{display:flex;align-items:center;gap:7px;height:36px;padding:0 12px;border:0;background:transparent;color:var(--tbp-t1);font:inherit;font-size:12.5px;font-weight:600;text-align:left;cursor:pointer;border-bottom:.5px solid var(--tbp-b1)}
 .tbp-lane.is-collapsed .tbp-lane-head{border-bottom:0}
 .tbp-lane-row{display:flex;gap:10px;padding:8px}
-.tbp-lane-cell{width:280px;flex:0 0 280px;min-height:86px;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);transition:border-color .14s,background-color .14s,box-shadow .14s}
+.tbp-lane-cell{width:clamp(220px,calc((100cqw - 136px) / 4),300px);flex:0 0 auto;min-height:86px;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);transition:border-color .14s,background-color .14s,box-shadow .14s}
 .tbp-lane-cell.is-collapsed{width:42px;flex:0 0 42px;align-items:center;justify-content:center;color:var(--tbp-t3);font-size:11px}
 .tbp-lane-cell[data-drop-active=target]{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 11%,var(--dsw-alias-bg-base));box-shadow:inset 0 0 0 1.5px var(--tbp-ac),0 0 0 2px color-mix(in srgb,var(--tbp-ac) 15%,transparent)}
 .tbp-lane-cell[data-drop-active=same]{border-color:color-mix(in srgb,var(--tbp-ac) 55%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tbp-ac) 40%,transparent)}
 .tbp-lane-cell[data-drop=append]{background:color-mix(in srgb,var(--tbp-ac) 12%,var(--dsw-alias-bg-base))}
-.tbp-card{position:relative;display:flex;flex-direction:column;gap:5px;padding:10px 11px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-card);box-shadow:0 1px 2px color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);cursor:pointer;user-select:none;transition:border-color .12s,background-color .12s,box-shadow .12s,opacity .12s}
+.tbp-card{position:relative;display:flex;flex-direction:column;gap:5px;padding:10px 11px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-card);cursor:pointer;user-select:none;transition:border-color .12s,background-color .12s,box-shadow .12s,opacity .12s}
 .tbp-card.is-dragging{opacity:.42}
 .tbp-card.is-selected{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 6%,var(--tbp-card))}
 .tbp-card.is-focused{box-shadow:0 0 0 1.5px var(--tbp-ac)}
 .tbp-card[data-drop=nest]{box-shadow:inset 0 0 0 1.5px var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 10%,var(--tbp-card))}
-.tbp-card[data-drop=before]::before,.tbp-card[data-drop=after]::after{content:'';position:absolute;left:2px;right:2px;height:2.5px;border-radius:2px;background:var(--tbp-ac);box-shadow:0 0 0 1px color-mix(in srgb,var(--tbp-ac) 24%,transparent);pointer-events:none;z-index:4}
+.tbp-card[data-drop=before]::before,.tbp-card[data-drop=after]::after{content:'';position:absolute;left:2px;right:2px;height:2.5px;border-radius:var(--dsw-radius-xs,4px);background:var(--tbp-ac);box-shadow:0 0 0 1px color-mix(in srgb,var(--tbp-ac) 24%,transparent);pointer-events:none;z-index:4}
 .tbp-card[data-drop=before]::before{top:-4px}
 .tbp-card[data-drop=after]::after{bottom:-4px}
 .tbp-nest-chip{position:absolute;right:6px;bottom:6px;z-index:5;padding:1px 8px;border-radius:999px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-size:10.5px;font-weight:600;line-height:16px;pointer-events:none;white-space:nowrap}
@@ -6371,7 +7207,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-list-row:first-child{border-top:0}
 .tbp-list-row.is-dragging{opacity:.42}
 .tbp-list-row[data-drop=nest]{box-shadow:inset 0 0 0 1.5px var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 10%,var(--tbp-card))}
-.tbp-list-row[data-drop=before]::before,.tbp-list-row[data-drop=after]::after{content:'';position:absolute;left:8px;right:8px;height:2.5px;border-radius:2px;background:var(--tbp-ac);box-shadow:0 0 0 1px color-mix(in srgb,var(--tbp-ac) 24%,transparent);pointer-events:none;z-index:4}
+.tbp-list-row[data-drop=before]::before,.tbp-list-row[data-drop=after]::after{content:'';position:absolute;left:8px;right:8px;height:2.5px;border-radius:var(--dsw-radius-xs,4px);background:var(--tbp-ac);box-shadow:0 0 0 1px color-mix(in srgb,var(--tbp-ac) 24%,transparent);pointer-events:none;z-index:4}
 .tbp-list-row[data-drop=before]::before{top:-1px}
 .tbp-list-row[data-drop=after]::after{bottom:-1px}
 .tbp-list-row.is-selected{background:color-mix(in srgb,var(--tbp-ac) 8%,transparent)}
@@ -6387,7 +7223,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-tab-lbl{display:inline-flex;align-items:center;gap:5px}
 .tbp-tab-cnt{font-size:10.5px;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
 .tbp-drawer-split{flex:1;min-height:0;display:flex;overflow:hidden}
-.tbp-drawer-split-details{width:340px;flex:0 0 340px;min-height:0;overflow-y:auto;scrollbar-gutter:stable;border-right:.5px solid var(--tbp-b1);padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px}
+.tbp-drawer-split-details{width:min(340px,100%);flex:none;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border-right:.5px solid var(--tbp-b1);padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px}
 .tbp-drawer-split-chat{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .tbp-embed{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--dsw-alias-bg-base)}
 .tbp-embed-bar{flex:none;display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 10px;border-bottom:.5px solid var(--tbp-b1);background:var(--tbp-col-bg)}
@@ -6424,20 +7260,58 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-focus-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;font-weight:600;color:var(--tbp-t1)}
 .tbp-focus-acts{display:flex;align-items:center;gap:5px;flex:none;flex-wrap:wrap}
 .tbp-focus-main{flex:1;min-height:0;display:flex;overflow:hidden}
-.tbp-focus-details-side{width:340px;flex:0 0 340px;min-height:0;overflow-y:auto;scrollbar-gutter:stable;border-left:.5px solid var(--tbp-b1);padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px;background:var(--dsw-alias-bg-base)}
+.tbp-focus-details-side{width:min(340px,100%);flex:none;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border-left:.5px solid var(--tbp-b1);padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px;background:var(--dsw-alias-bg-base)}
 .tbp-focus-details-full{flex:1;min-width:0;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px;background:var(--dsw-alias-bg-base)}
-.tbp-crumb{display:flex;align-items:center;gap:5px;min-width:0;font-size:12px;color:var(--tbp-t3);overflow:hidden;white-space:nowrap}
+.tbp-crumb{display:flex;align-items:center;gap:5px;flex:1 1 auto;min-width:0;font-size:12px;color:var(--tbp-t3);overflow:hidden;white-space:nowrap}
+.tbp-crumb-project{display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden}
+.tbp-crumb-project>span:last-child{overflow:hidden;text-overflow:ellipsis}
+.tbp-crumb-key{flex:none;white-space:nowrap;font-family:var(--tbp-mono);color:var(--tbp-t1);font-weight:500}
 .tbp-crumb-btn{padding:0;border:0;background:none;color:var(--tbp-t2);font:inherit;cursor:pointer;max-width:130px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tbp-drawer-body{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px}
+.tbp-drawer-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:14px 16px 28px;display:flex;flex-direction:column;gap:16px}
 .tbp-confirm-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg);color:var(--tbp-er);font-size:12px}
 .tbp-banner{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b2);background:var(--tbp-col-bg);font-size:12px;color:var(--tbp-t2)}
 .tbp-banner[data-tone=warn]{border-color:color-mix(in srgb,var(--tbp-wn) 40%,transparent);background:var(--tbp-wn-bg);color:var(--tbp-wn)}
 .tbp-banner[data-tone=error]{border-color:color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg);color:var(--tbp-er)}
-.tbp-title-input{width:100%;padding:5px 7px;margin:-5px -7px;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:16px;line-height:23px;font-weight:600;resize:none;overflow:hidden;min-height:33px;cursor:text;transition:background-color .12s,border-color .12s}
+.tbp-title-input{width:100%;padding:5px 7px;margin:0;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:16px;line-height:24px;font-weight:600;resize:none;height:auto;min-height:34px;overflow:hidden;overflow-wrap:anywhere;flex:none;cursor:text;transition:background-color .12s,border-color .12s}
+.tbp-title-input.is-spec{font-size:24px;line-height:32px;font-weight:700;letter-spacing:-.02em;min-height:42px;padding:6px 8px;margin:0}
 .tbp-title-input:focus{border-color:var(--tbp-ac);background:var(--tbp-col-bg);outline:none}
+.tbp-drawer-title-wrap,.tbp-spec-title-wrap{display:flex;flex:none;flex-direction:column;gap:8px}
+.tbp-spec-title-wrap{padding-bottom:10px;border-bottom:.5px solid var(--tbp-b1)}
+.tbp-spec-card{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg)}
+.tbp-spec-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.tbp-spec-card-head-l,.tbp-spec-card-head-r,.tbp-spec-doc-head-l,.tbp-spec-doc-head-r{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.tbp-spec-img-pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;background:var(--tbp-card);border:.5px solid var(--tbp-b1);font-size:11px;color:var(--tbp-t2);white-space:nowrap}
+.tbp-spec-card-md{font-size:13px;line-height:20px;max-height:340px;overflow-y:auto;overscroll-behavior:contain}
+.tbp-spec-card-md img,.tbp-spec-doc-md img{max-width:100%;height:auto;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b1);cursor:zoom-in}
+.tbp-spec-card-md img{max-height:220px}
+.tbp-spec-doc-md img{max-height:520px;margin:10px 0}
+.tbp-spec-empty-btn{width:100%;padding:12px 10px;border:.5px dashed var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;transition:border-color .12s,color .12s,background-color .12s}
+.tbp-spec-view{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base);overflow:hidden}
+.tbp-spec-top{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;border-bottom:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base)}
+.tbp-spec-top-left{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto}
+.tbp-spec-top-right{display:flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap}
+.tbp-spec-panel{flex:1;min-height:0;display:flex;overflow:hidden}
+.tbp-spec-chat-wrap{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.tbp-spec-body{flex:1;min-height:0;display:flex;overflow:hidden;width:100%}
+.tbp-spec-main{flex:1 1 auto;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:24px 28px 64px}
+.tbp-spec-paper{width:100%;max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.tbp-spec-rail{width:min(316px,100%);flex:0 0 min(316px,100%);min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border-left:.5px solid var(--tbp-b1);background:var(--dsw-alias-bg-base);padding:16px 16px 32px;display:flex;flex-direction:column;gap:16px}
+.tbp-props.is-rail{grid-template-columns:minmax(0,1fr)}
+.tbp-spec-doc-sec{display:flex;flex-direction:column;gap:12px}
+.tbp-spec-doc-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tbp-spec-doc-md{font-size:14.5px;line-height:1.72;color:var(--tbp-t1)}
+.tbp-spec-empty-hero{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:22px 20px;border:.5px dashed var(--tbp-b2);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg);color:var(--tbp-t2)}
+.tbp-spec-empty-hero p{margin:0;font-size:13.5px}
+.tbp-spec-loading{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:18px 16px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-col-bg);color:var(--tbp-t2);font-size:13px}
+.tbp-composer-imgs{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px 8px;border-top:.5px solid var(--tbp-b1)}
+.tbp-composer-thumb{position:relative;width:54px;height:54px;border-radius:var(--dsw-radius-sm,8px);border:.5px solid var(--tbp-b2);background:var(--tbp-col-bg);overflow:hidden;flex:none}
+.tbp-composer-thumb-img{display:block;width:100%;height:100%;padding:0;border:0;background:none;cursor:zoom-in}
+.tbp-composer-thumb-img img{width:100%;height:100%;object-fit:cover;display:block}
+.tbp-composer-thumb-del{position:absolute;top:2px;right:2px;width:18px;height:18px;border:0;border-radius:999px;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.tbp-start-images-hint{display:flex;align-items:center;gap:6px;margin-top:4px;padding:6px 9px;border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);color:var(--tbp-t2);font-size:11.5px}
 @media (hover:hover){.tbp-title-input:hover:not(:focus):not(:disabled){background:var(--tbp-hv);border-color:var(--tbp-b2)}}
 .tbp-composer-box{position:relative;display:flex;flex-direction:column;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);transition:border-color .14s,box-shadow .14s}
-.tbp-composer-box:focus-within{border-color:var(--tbp-ac);box-shadow:0 0 0 2px color-mix(in srgb,var(--tbp-ac) 14%,transparent)}
+.tbp-composer-box:focus-within{border-color:var(--tbp-ring);box-shadow:0 0 0 var(--dsw-focus-ring-width,2px) var(--tbp-ring)}
 .tbp-composer-title{width:100%;padding:10px 12px 6px;border:0;border-bottom:.5px solid var(--tbp-b1);background:transparent;color:var(--tbp-t1);font:inherit;font-size:14px;font-weight:600;line-height:20px;outline:none}
 .tbp-composer-title::placeholder{color:var(--tbp-t3);font-weight:400}
 .tbp-composer-area{position:relative;display:flex;flex-direction:column}
@@ -6445,11 +7319,12 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-composer-input::placeholder{color:var(--tbp-t3)}
 .tbp-composer-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-top:.5px solid var(--tbp-b1)}
 .tbp-composer-slash-btn{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,color .12s}
-.tbp-composer-slash-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}
+@media (hover: hover){.tbp-composer-slash-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}}
 .tbp-composer-hint{font-size:11px;color:var(--tbp-t3);font-family:var(--tbp-mono)}
-.tbp-skill-menu{position:absolute;left:8px;right:8px;bottom:calc(100% + 4px);max-height:220px;overflow-y:auto;padding:4px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));box-shadow:0 8px 24px rgba(0,0,0,.18);z-index:40;display:flex;flex-direction:column;gap:2px}
+.tbp-skill-menu{position:absolute;left:8px;right:8px;bottom:calc(100% + 4px);max-height:220px;overflow-y:auto;overscroll-behavior:contain;padding:4px;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);z-index:40;display:flex;flex-direction:column;gap:2px}
 .tbp-skill-item{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 9px;border:0;border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
-.tbp-skill-item.is-active,.tbp-skill-item:hover{background:var(--tbp-hv)}
+.tbp-skill-item.is-active{background:var(--tbp-hv)}
+@media (hover: hover){.tbp-skill-item:hover{background:var(--tbp-hv)}}
 .tbp-skill-name{font-family:var(--tbp-mono);font-weight:600;color:var(--tbp-ac);flex:none}
 .tbp-skill-desc{color:var(--tbp-t2);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .tbp-skill-empty{padding:8px 10px;font-size:12px;color:var(--tbp-t3)}
@@ -6507,7 +7382,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-preview-wrap{display:flex;flex-direction:column;gap:10px;min-width:0}
 .tbp-preview-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .tbp-preview-path{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--tbp-mono);font-size:11.5px;color:var(--tbp-t3)}
-.tbp-preview-body{max-height:min(60vh,520px);overflow:auto;overscroll-behavior:contain;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg)}
+.tbp-preview-body{max-height:min(60dvh,520px);overflow:auto;overscroll-behavior:contain;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg)}
 .tbp-preview-md{padding:14px 16px;font-size:13px;line-height:20px}
 .tbp-preview-pre{margin:0;padding:12px 14px;font-family:var(--tbp-mono);font-size:12px;line-height:18px;color:var(--tbp-t1);white-space:pre-wrap;overflow-wrap:anywhere}
 .tbp-preview-empty{padding:28px 12px;text-align:center;font-size:12.5px;color:var(--tbp-t3)}
@@ -6546,21 +7421,51 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-switch-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
 .tbp-switch-copy strong{font-size:13px;font-weight:500}
 .tbp-switch-copy span{font-size:12px;color:var(--tbp-t2)}
-.tbp-palette-backdrop{position:fixed;inset:0;z-index:900;background:var(--dsw-alias-bg-mask-1,rgba(0,0,0,.35));display:flex;align-items:flex-start;justify-content:center;padding-top:min(18vh,120px)}
-.tbp-palette{width:min(380px,calc(100vw - 24px));display:flex;flex-direction:column;gap:6px;padding:10px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent)}
+.tbp-palette-backdrop{position:fixed;inset:0;z-index:68;background:var(--dsw-alias-bg-mask-1);display:flex;align-items:flex-start;justify-content:center;padding-top:min(18dvh,120px)}
+.tbp-palette{width:min(380px,calc(100vw - 24px));display:flex;flex-direction:column;gap:6px;padding:10px;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
 .tbp-palette-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--tbp-t2);padding:0 2px}
-.tbp-palette-list{display:flex;flex-direction:column;gap:2px;max-height:240px;overflow-y:auto}
+.tbp-palette-list{display:flex;flex-direction:column;gap:2px;max-height:240px;overflow-y:auto;overscroll-behavior:contain}
 .tbp-pop-item{display:flex;align-items:center;gap:7px;width:100%;height:30px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;white-space:nowrap}
 .tbp-pop-item[data-active=true]{background:var(--tbp-act);font-weight:500}
 .tbp-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--tbp-t3)}
 .tbp-empty-state p{margin:0}
-.tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,black);--dsw-alias-label-primary-foreground:#fff;color:#fff}
-@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover,.tbp-res-item:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv)}.tbp-card:hover,.tbp-focus-item:hover,.tbp-link-row:hover,.tbp-res-item:hover:not(:disabled){border-color:var(--tbp-b3)}.tbp-link-main:hover .tbp-link-title{text-decoration:underline}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat{opacity:1}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover{border-color:var(--tbp-b1)}.tbp-label-chip:not([data-selected=true]):hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-label-chip-del:hover:not(:disabled){background:var(--tbp-er-bg);color:var(--tbp-er)}}
-@media (max-width:768px){.tbp-focus-rail{width:100%;flex:1 1 auto;border-right:0}.tbp-focus.is-mobile-work .tbp-focus-rail{display:none}.tbp-focus.is-mobile-queue .tbp-focus-work{display:none}.tbp-focus-back{display:inline-flex}.tbp-focus-bar{flex-wrap:wrap;gap:6px}}
-@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input{min-height:36px;font-size:16px}.tbp-label-chip{height:30px}.tbp-label-chip-btn{padding:0 5px 0 10px;font-size:12.5px}.tbp-label-chip-del{width:24px;height:24px;margin-right:3px}}
+.tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));color:var(--dsw-alias-label-primary-foreground)}
+@media (hover:hover){.tbp-spec-empty-btn:hover:not(:disabled){border-color:var(--tbp-b3);color:var(--tbp-t1);background:var(--tbp-hv)}.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover,.tbp-res-item:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv)}.tbp-card:hover,.tbp-focus-item:hover,.tbp-link-row:hover,.tbp-res-item:hover:not(:disabled){border-color:var(--tbp-b3)}.tbp-link-main:hover .tbp-link-title{text-decoration:underline}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat{opacity:1}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover{border-color:var(--tbp-b1)}.tbp-label-chip:not([data-selected=true]):hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-label-chip-del:hover:not(:disabled){background:var(--tbp-er-bg);color:var(--tbp-er)}}
+@media (max-width:900px){.tbp-spec-body{flex-direction:column}.tbp-spec-main{padding:16px 14px 36px}.tbp-spec-rail{width:100%;flex:none;border-left:0;border-top:.5px solid var(--tbp-b1);max-height:46dvh}}
+@media (max-width:768px){.tbp-focus-rail{width:100%;flex:1 1 auto;border-right:0}.tbp-focus.is-mobile-work .tbp-focus-rail{display:none}.tbp-focus.is-mobile-queue .tbp-focus-work{display:none}.tbp-focus-back{display:inline-flex}.tbp-focus-bar{flex-wrap:wrap;gap:6px}.tbp-col,.tbp-swim-col-h,.tbp-lane-cell{width:min(280px,calc(100vw - 32px))}}
+@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbp-composer-input,.tbp-composer-title{font-size:16px}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input{min-height:36px}.tbp-label-chip{height:30px}.tbp-label-chip-btn{padding:0 5px 0 10px;font-size:12.5px}.tbp-label-chip-del{width:24px;height:24px;margin-right:3px}.tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}}
 @media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:600px){.tbp-top{padding:8px 10px}.tbp-search-wrap{max-width:none;flex:1 1 100%}.tbp-controls{margin-left:0;width:100%}.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:fixed;inset:0;width:100%;border-left:0;z-index:65}.tbp-drawer-head{padding-top:calc(10px + var(--dsh-frame-top-clearance,0px))}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
+@media (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
 @container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-kbd{display:none}}
+@media (max-width:768px){
+.tbp-root{container-type:normal}
+.tbp-top,[data-platform=darwin] .tbp-top{padding:8px 10px;gap:6px;max-height:60dvh;overflow-y:auto;overscroll-behavior:contain}
+.tbp-top[data-focus-work=true]{display:none}
+.tbp-focus-bar{display:grid;grid-template-columns:auto minmax(0,1fr)}
+.tbp-focus-acts{grid-column:1/-1;flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+.tbp-focus-acts>*{flex:none}
+.tbp-row-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+.tbp-brand-title{font-size:18px}
+.tbp-projects{grid-column:1/-1;grid-row:2;flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:1px}
+.tbp-projects>*{flex:none}
+.tbp-head-right{grid-column:2;grid-row:1;flex-wrap:nowrap}
+.tbp-attn-pill{padding-inline:8px}
+.tbp-search-wrap{min-width:0;max-width:none;flex:1 1 0}
+.tbp-controls{margin:0;flex:0 0 100%;padding:8px;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md)}
+.tbp-controls[hidden]{display:none}
+.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:fixed;inset:0;width:100%;height:100dvh;z-index:65;padding-bottom:env(safe-area-inset-bottom);border-left:0;overscroll-behavior:contain}
+.tbp-drawer-head{flex-wrap:wrap;padding:max(10px,env(safe-area-inset-top)) 12px 10px max(12px,var(--dsh-frame-leading-clearance,0px))}
+.tbp-drawer-head-end{margin-left:auto;flex-wrap:wrap;min-width:0;max-width:100%}
+.tbp-spec-view{position:fixed;inset:0;width:100%;height:100dvh;z-index:66;padding-bottom:env(safe-area-inset-bottom);overscroll-behavior:contain}
+.tbp-spec-top{padding:max(10px,env(safe-area-inset-top)) 12px 10px max(12px,var(--dsh-frame-leading-clearance,0px))}
+}
+@media (max-width:600px){.tbp-form-grid.tbp-create-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
+@media (max-width:460px){.tbp-drawer .tbp-crumb-project,.tbp-drawer .tbp-crumb-project-sep{display:none}}
+@media (pointer:coarse){
+.tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}
+.tbp-top button,.tbp-mobile-cols button,.tbp-drawer-head button,.tbp-focus-bar button,.tbp-modal button:not(.tbp-swatch),.tbp-embed-tab{min-height:36px}
+.tbp-root :is(input,textarea),.tbp-modal :is(input,textarea){font-size:16px}
+}
 @media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}
 ` },
     },

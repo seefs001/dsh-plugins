@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { basename, extname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 import { createRuntimeTracker } from './runtime.js'
 import {
+  ASSET_MEDIA_TYPES,
   DOMAIN_SPEC,
   LINK_KINDS,
   MAX_BULK_ITEMS,
@@ -14,6 +15,7 @@ import {
   STAGE_CATEGORIES,
   applyOp,
   buildKickoffPrompt,
+  extractTaskAssetIds,
   findTaskIds,
   firstStartedStage,
   formatPreStepContext,
@@ -21,6 +23,7 @@ import {
   normalizeCwd,
   pruneState,
   queryTasks,
+  registerAsset,
   resolveProject,
   resolveTask,
   reviewStageForProject,
@@ -39,6 +42,8 @@ export const MESSAGE_PATH = '/task-board/message'
 export const RESOURCES_PATH = '/task-board/resources'
 export const FILE_PREVIEW_PATH = '/task-board/file-preview'
 export const SKILLS_PATH = '/task-board/skills'
+export const UPLOAD_PATH = '/task-board/upload'
+export const ASSET_PATH = '/task-board/asset'
 export const READ_TOOL = 'board_read'
 export const WRITE_TOOL = 'board_write'
 export const SOURCE_KIND = 'task-board'
@@ -72,7 +77,10 @@ const WRITE_ACTIONS = [
   'delete_project',
 ]
 
-const MAX_BODY_BYTES = 128 * 1024
+const MAX_BODY_BYTES = 256 * 1024
+const MAX_UPLOAD_BODY_BYTES = 16 * 1024 * 1024
+const MAX_PROMPT_IMAGES_FALLBACK = 8
+const MAX_PROMPT_IMAGE_BYTES_FALLBACK = 12 * 1024 * 1024
 const MAX_INJECTED_ENTRIES = 300
 const MAX_MENTION_CACHE_ENTRIES = 64
 const PRUNE_INTERVAL_MS = 10 * 60_000
@@ -151,22 +159,22 @@ function requireOwner(res, peer) {
   return false
 }
 
-async function readBody(req) {
+async function readBody(req, maxBytes = MAX_BODY_BYTES) {
   const chunks = []
   let size = 0
   for await (const chunk of req) {
     const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
     size += buf.byteLength
-    if (size > MAX_BODY_BYTES) return null
+    if (size > maxBytes) return null
     chunks.push(buf)
   }
   return Buffer.concat(chunks).toString('utf8')
 }
 
-async function readJsonObject(req, res) {
-  const raw = await readBody(req)
+async function readJsonObject(req, res, maxBytes = MAX_BODY_BYTES) {
+  const raw = await readBody(req, maxBytes)
   if (raw === null) {
-    sendJson(res, 413, { ok: false, code: 'payload_too_large', message: `Body exceeds ${MAX_BODY_BYTES} bytes` })
+    sendJson(res, 413, { ok: false, code: 'payload_too_large', message: `Body exceeds ${maxBytes} bytes` })
     return null
   }
   let parsed = null
@@ -181,6 +189,87 @@ async function readJsonObject(req, res) {
     return null
   }
   return parsed
+}
+
+function extForImageMediaType(mediaType) {
+  if (mediaType === 'image/jpeg') return 'jpg'
+  if (mediaType === 'image/webp') return 'webp'
+  if (mediaType === 'image/gif') return 'gif'
+  return 'png'
+}
+
+function isImageRejectionError(error) {
+  const code = String(error?.code ?? '').toLowerCase()
+  const msg = String(error?.message ?? error ?? '')
+  return code === 'attachment-invalid'
+    || code === 'model_does_not_support_images'
+    || code === 'unsupported_media_type'
+    || /image input|does not support image|does not accept images|vision|multimodal|attachment-invalid/i.test(msg)
+}
+
+function resolveTaskImages(state, task) {
+  const assets = state?.assets ?? {}
+  return extractTaskAssetIds(task?.description ?? '')
+    .map(id => assets[id])
+    .filter(Boolean)
+    .map(asset => ({
+      attachmentId: asset.attachmentId,
+      mediaType: asset.mediaType,
+      bytes: asset.bytes,
+      width: asset.width,
+      height: asset.height,
+      ...(asset.name ? { name: asset.name } : {}),
+      url: `${ASSET_PATH}?id=${encodeURIComponent(asset.attachmentId)}`,
+    }))
+}
+
+async function collectPromptImages(ctx, state, task, promptText) {
+  const attachments = ctx.get?.('attachments')
+  if (!attachments || typeof attachments.readImage !== 'function') return { images: [], omittedCount: 0 }
+  const seen = new Set()
+  const ids = []
+  for (const id of [...extractTaskAssetIds(promptText), ...extractTaskAssetIds(task?.description ?? '')]) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+  }
+  if (ids.length === 0) return { images: [], omittedCount: 0 }
+  const limits = attachments.imageLimits ?? {}
+  const maxCount = Number.isInteger(limits.maxImagesPerMessage) && limits.maxImagesPerMessage > 0
+    ? limits.maxImagesPerMessage
+    : MAX_PROMPT_IMAGES_FALLBACK
+  const maxBytes = Number.isInteger(limits.maxMessageImageBytes) && limits.maxMessageImageBytes > 0
+    ? limits.maxMessageImageBytes
+    : MAX_PROMPT_IMAGE_BYTES_FALLBACK
+  const images = []
+  let totalBytes = 0
+  let omittedCount = 0
+  for (const id of ids) {
+    const ref = state.assets?.[id]
+    if (!ref) continue
+    if (images.length >= maxCount) {
+      omittedCount += 1
+      continue
+    }
+    try {
+      const stored = await attachments.readImage(ref)
+      const bytes = stored?.data?.byteLength ?? 0
+      if (bytes <= 0 || totalBytes + bytes > maxBytes) {
+        omittedCount += 1
+        continue
+      }
+      totalBytes += bytes
+      images.push({
+        type: 'image',
+        mediaType: ref.mediaType,
+        data: Buffer.from(stored.data).toString('base64'),
+        name: ref.name || `${ref.attachmentId}.${extForImageMediaType(ref.mediaType)}`,
+      })
+    } catch {
+      omittedCount += 1
+    }
+  }
+  return { images, omittedCount }
 }
 
 function parseQuery(req) {
@@ -782,7 +871,10 @@ export function apply(ctx) {
         : null
       const sessionId = (params.get('sessionId') ?? '').trim()
       const runtimeSnap = runtime.snapshotFor(collectRuntimeSessionIds(state, sessionId ? [sessionId] : []))
-      const capabilities = { worktrees: Boolean(ctx.get?.('worktrees')) }
+      const capabilities = {
+        worktrees: Boolean(ctx.get?.('worktrees')),
+        attachments: Boolean(ctx.get?.('attachments')),
+      }
       const sessionContext = sessionId ? await buildSessionContext(state, sessionId) : null
       if (sinceRev !== null && sinceRev === state.rev) {
         return sendJson(res, 200, {
@@ -909,6 +1001,110 @@ export function apply(ctx) {
       }
     },
   }), `task-board: GET ${SKILLS_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: UPLOAD_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'POST only' }, { allow: 'POST' })
+      }
+      const attachments = ctx.get?.('attachments')
+      if (!attachments || typeof attachments.saveImage !== 'function') {
+        return sendJson(res, 503, { ok: false, code: 'attachments_unavailable', message: 'Image attachment service is not available' })
+      }
+      const body = await readJsonObject(req, res, MAX_UPLOAD_BODY_BYTES)
+      if (!body) return
+      try {
+        const rawMedia = String(body.mediaType ?? body.mime ?? '').trim().toLowerCase()
+        const mediaType = rawMedia === 'image/jpg' ? 'image/jpeg' : rawMedia
+        const allowed = Array.isArray(attachments.imageLimits?.mediaTypes) && attachments.imageLimits.mediaTypes.length > 0
+          ? attachments.imageLimits.mediaTypes
+          : ASSET_MEDIA_TYPES
+        if (!ASSET_MEDIA_TYPES.includes(mediaType) || !allowed.includes(mediaType)) {
+          throw new OpError(`Unsupported image type: ${rawMedia || 'unknown'}`, 'unsupported_media_type', 400)
+        }
+        const rawB64 = typeof body.dataBase64 === 'string' ? body.dataBase64.trim() : ''
+        const stripped = rawB64.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '')
+        if (!stripped || !/^[A-Za-z0-9+/]+=*$/.test(stripped)) {
+          throw new OpError('Invalid base64 image payload', 'invalid_image', 400)
+        }
+        const buf = Buffer.from(stripped, 'base64')
+        if (buf.byteLength === 0) {
+          throw new OpError('Image payload is empty', 'invalid_image', 400)
+        }
+        const maxImageBytes = attachments.imageLimits?.maxImageBytes
+        if (Number.isInteger(maxImageBytes) && maxImageBytes > 0 && buf.byteLength > maxImageBytes) {
+          throw new OpError(`Image exceeds ${(maxImageBytes / (1024 * 1024)).toFixed(1)} MiB limit`, 'image_too_large', 413)
+        }
+        const rawName = typeof body.filename === 'string' ? body.filename.trim() : (typeof body.name === 'string' ? body.name.trim() : '')
+        const cleanName = rawName ? basename(rawName).slice(0, 180) : `image.${extForImageMediaType(mediaType)}`
+        const ref = await attachments.saveImage({
+          data: new Uint8Array(buf),
+          mediaType,
+          name: cleanName,
+        })
+        const { state, result } = await mutate(current => {
+          const { state: nextState, asset } = registerAsset(current, ref)
+          return { state: nextState, result: { asset } }
+        })
+        return sendJson(res, 200, {
+          ok: true,
+          rev: state.rev,
+          asset: {
+            ...result.asset,
+            url: `${ASSET_PATH}?id=${encodeURIComponent(result.asset.attachmentId)}`,
+          },
+        })
+      } catch (error) {
+        if (attachments.isAttachmentError?.(error)) {
+          return sendJson(res, 400, { ok: false, code: error.code ?? 'attachment_error', message: error.message })
+        }
+        return sendOpError(res, error, 'upload_failed')
+      }
+    },
+  }), `task-board: POST ${UPLOAD_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: ASSET_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'GET') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'GET only' }, { allow: 'GET' })
+      }
+      const id = (parseQuery(req).get('id') ?? '').trim()
+      if (!id) {
+        return sendJson(res, 400, { ok: false, code: 'invalid_op', message: 'id is required' })
+      }
+      const attachments = ctx.get?.('attachments')
+      if (!attachments || typeof attachments.readImage !== 'function') {
+        return sendJson(res, 503, { ok: false, code: 'attachments_unavailable', message: 'Image attachment service is not available' })
+      }
+      try {
+        const state = await readState()
+        const ref = state.assets?.[id]
+        if (!ref) {
+          return sendJson(res, 404, { ok: false, code: 'not_found', message: 'Image asset not found' })
+        }
+        const stored = await attachments.readImage(ref)
+        if (res.writableEnded || res.destroyed) return
+        const bytes = Buffer.from(stored.data)
+        res.statusCode = 200
+        res.setHeader('content-type', ref.mediaType)
+        res.setHeader('content-length', String(bytes.byteLength))
+        res.setHeader('x-content-type-options', 'nosniff')
+        res.setHeader('cache-control', 'private, max-age=31536000, immutable')
+        res.end(bytes)
+      } catch (error) {
+        if (attachments.isAttachmentError?.(error)) {
+          return sendJson(res, 404, { ok: false, code: error.code ?? 'not_found', message: error.message })
+        }
+        return sendOpError(res, error, 'asset_read_failed')
+      }
+    },
+  }), `task-board: GET ${ASSET_PATH}`)
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -1057,37 +1253,81 @@ export function apply(ctx) {
           return { state: step.state, result: { task: step.result.task } }
         })
 
+        let sentImages = 0
+        let imagesFallback = false
         if (mode !== 'blank') {
           const lang = body.lang === 'zh' ? 'zh' : 'en'
           const promptText = typeof body.prompt === 'string' && body.prompt.trim()
             ? body.prompt.trim()
             : buildKickoffPrompt(nextState, result.task, { lang })
+          const collected = body.includeImages === false
+            ? { images: [], omittedCount: 0 }
+            : await collectPromptImages(ctx, nextState, result.task, promptText)
+          const content = [
+            { type: 'text', text: promptText },
+            ...collected.images,
+          ]
           rememberInjected(sessionId, nextState, result.task)
           try {
             await ctx.sessionController.prompt({
               requestId: randomUUID(),
               sessionId,
               mode: 'queue',
-              content: [{ type: 'text', text: promptText }],
+              content,
             }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+            sentImages = collected.images.length
           } catch (promptError) {
-            injectedBySession.delete(sessionId)
-            await mutate(current => {
-              let step = applyOp(current, { action: 'unlink_session', taskId: task.id, sessionId })
-              if (autoMovedFromStageId) {
-                const cur = resolveTask(step.state, task.id)
-                if (cur) step = applyOp(step.state, { action: 'move_task', taskId: task.id, statusId: autoMovedFromStageId })
+            if (collected.images.length > 0 && isImageRejectionError(promptError)) {
+              try {
+                await ctx.sessionController.prompt({
+                  requestId: randomUUID(),
+                  sessionId,
+                  mode: 'queue',
+                  content: [{ type: 'text', text: promptText }],
+                }, AbortSignal.timeout(PROMPT_TIMEOUT_MS))
+                sentImages = 0
+                imagesFallback = true
+              } catch (retryError) {
+                injectedBySession.delete(sessionId)
+                await mutate(current => {
+                  let step = applyOp(current, { action: 'unlink_session', taskId: task.id, sessionId })
+                  if (autoMovedFromStageId) {
+                    const cur = resolveTask(step.state, task.id)
+                    if (cur) step = applyOp(step.state, { action: 'move_task', taskId: task.id, statusId: autoMovedFromStageId })
+                  }
+                  return { state: step.state, result: {} }
+                }).catch(() => {})
+                await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
+                throw retryError
               }
-              return { state: step.state, result: {} }
-            }).catch(() => {})
-            await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
-            throw promptError
+            } else {
+              injectedBySession.delete(sessionId)
+              await mutate(current => {
+                let step = applyOp(current, { action: 'unlink_session', taskId: task.id, sessionId })
+                if (autoMovedFromStageId) {
+                  const cur = resolveTask(step.state, task.id)
+                  if (cur) step = applyOp(step.state, { action: 'move_task', taskId: task.id, statusId: autoMovedFromStageId })
+                }
+                return { state: step.state, result: {} }
+              }).catch(() => {})
+              await Promise.resolve(wsCtrl?.archiveSession?.({ sessionId, stopActivity: true })).catch(() => {})
+              throw promptError
+            }
           }
         }
 
         const runtimeSnap = runtime.snapshotFor(collectRuntimeSessionIds(nextState, [sessionId]))
         const sessionContext = await buildSessionContext(nextState, sessionId)
-        sendJson(res, 200, { ok: true, sessionId, rev: nextState.rev, state: nextState, runtime: runtimeSnap, sessionContext })
+        sendJson(res, 200, {
+          ok: true,
+          sessionId,
+          rev: nextState.rev,
+          state: nextState,
+          runtime: runtimeSnap,
+          sessionContext,
+          sentImages,
+          imagesFallback,
+        })
       } catch (error) {
         sendOpError(res, error, 'start_session_failed')
       }
@@ -1248,6 +1488,7 @@ export function apply(ctx) {
                   labels: rawActive.labelIds.map(id => state.labels.find(l => l.id === id)).filter(Boolean),
                   subtasks: summarizeSubtasks(state, rawActive.id),
                   links: rawActive.links ?? [],
+                  images: resolveTaskImages(state, rawActive),
                   notes: rawActive.notes,
                   runtime: runtimeForTask(rawActive, runtimeSnap),
                 }
@@ -1286,6 +1527,7 @@ export function apply(ctx) {
               labels: task.labelIds.map(id => state.labels.find(l => l.id === id)).filter(Boolean),
               subtasks: summarizeSubtasks(state, task.id),
               links: task.links ?? [],
+              images: resolveTaskImages(state, task),
               runtime: runtimeForTask(task, runtimeSnap),
             }
           }

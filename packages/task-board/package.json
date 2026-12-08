@@ -23,6 +23,10 @@
     "url": "https://github.com/seefs001/dsh-plugins/issues"
   },
   "type": "module",
+  "scripts": {
+    "build": "node scripts/build-client.mjs",
+    "prepack": "npm run build"
+  },
   "icon": "icon.svg",
   "main": "lib/index.js",
   "exports": {
@@ -64,5 +68,16 @@
         "@deepseek-ai/dsh-client-ui-tool"
       ]
     }
+  },
+  "devDependencies": {
+    "@tiptap/core": "3.35.1",
+    "@tiptap/extension-highlight": "3.35.1",
+    "@tiptap/extension-image": "3.35.1",
+    "@tiptap/extension-list": "3.35.1",
+    "@tiptap/extension-table": "3.35.1",
+    "@tiptap/extensions": "3.35.1",
+    "@tiptap/pm": "3.35.1",
+    "@tiptap/starter-kit": "3.35.1",
+    "esbuild": "0.28.2"
   }
 }

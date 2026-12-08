@@ -11,6 +11,7 @@ const PACKAGES = join(ROOT, 'packages')
 const CUSTOM_CLIENT_BUILDS = [
   { name: 'memorial', script: join(PACKAGES, 'memorial', 'scripts', 'build-client.mjs') },
   { name: 'message-actions', script: join(PACKAGES, 'message-actions', 'scripts', 'build-client.mjs') },
+  { name: 'task-board', script: join(PACKAGES, 'task-board', 'scripts', 'build-client.mjs') },
 ]
 const SKIP = new Set(CUSTOM_CLIENT_BUILDS.map(entry => entry.name))
 const CLIENT_SRC_RE = /^client(?:\.[A-Za-z0-9][A-Za-z0-9._-]*)?\.js$/
