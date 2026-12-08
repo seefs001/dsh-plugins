@@ -15,7 +15,8 @@ description: 借鉴 Orbit 设计的本地优先看板与列表任务台，支持
 
 ## 看板与阶段管理
 
-- **多视图与分组**：在左侧栏打开 **任务看板**（关联会话等待审批或报错时显示橙色角标，仅待验收时显示绿色角标），可在看板（Board）与列表（List）视图间切换，按阶段、优先级、项目或标签分组，开启泳道（Swimlane）与排序，按需显隐已完成任务和子任务。
+- **多视图与分组**：在左侧栏打开 **任务看板**（关联会话等待审批或报错时显示橙色角标，仅待验收时显示绿色角标），可在看板（Board）、列表（List）、专注队列（Focus）与常用任务（Routines）视图间切换，按阶段、优先级、项目或标签分组，开启泳道（Swimlane）与排序，按需显隐已完成任务和子任务。
+- **DSH 原生界面、分屏与虚拟滚动**：全面复用宿主原生平台模块且零新增依赖。任务详情抽屉、Spec 工作台与宽屏专注视图的分屏均接入 DockKit（支持拖拽调宽、换位与浮窗并保持对话窗格挂载）；长看板列、列表分组、专注队列与常用任务网格接入 `@tanstack/react-virtual` 虚拟滚动；附件与关联文件预览支持 `DetailDocument`、`JsonTree`、高亮/Diff `CodeBlock` 并可一键跳转 DSH 原生 Document Preview 侧栏；桌面端任务卡片提供 `HoverCard` 摘要悬停，危险操作接入 `RiskConfirmation`。
 - **自定义阶段、标签与项目**：内置 `Todo`、`In Progress`、`Review`、`Done`、`Cancelled` 五个默认阶段，对应 `unstarted`、`started`、`completed`、`cancelled` 四类语义。支持全局或按项目新增、改名、配色、排序、默认折叠阶段（含一键恢复全局阶段），管理标签，以及编辑或迁移删除项目。
 - **拖拽、子任务与富文本附件**：拖拽卡片跨列流转阶段或调整顺序，按住 `Alt` 拖拽可嵌套为子任务；任务详情抽屉支持宽幅 Spec 编辑、Markdown 预览、图片粘贴/拖拽内联（依托 DSH 原生 `ctx.attachments` 经 `/task-board/asset?id=<attachmentId>` 渲染）、笔记编辑删除与已有会话关联；启动会话前支持预览编辑任务简报并可选隔离 worktree 与分支名。
 

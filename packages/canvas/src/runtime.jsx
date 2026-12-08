@@ -2,12 +2,14 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ActionContext,
+  BridgeContext,
   DataContext,
   StateContext,
   ThemeContext,
   useCanvasAction,
   useCanvasFile,
   useCanvasGlob,
+  useCanvasHostBridge,
   useCanvasState,
   useHostData,
   useHostTheme,
@@ -62,6 +64,33 @@ import {
   Toggle,
   mergeStyle,
 } from './components.jsx'
+import {
+  DetailDocument,
+  DisclosureRow,
+  DockTabs,
+  DocumentLink,
+  FileTypeIcon,
+  HoverCard,
+  ImagePreview,
+  InlineEditor,
+  Input,
+  JsonTree,
+  PathLabel,
+  RiskConfirmation,
+  SegmentedControl,
+  ShortcutKeys,
+  StateDot,
+  Switch,
+  Tag,
+  Toast,
+  Tooltip,
+  VirtualList,
+  ZoomControls,
+  Zoomable,
+  fileSizeText,
+  languageForPath,
+  useVirtualList,
+} from './native-primitives.jsx'
 import { computeDAGLayout } from './dag.js'
 import { Icon, ICON_NAMES, LUCIDE_ICONS } from './icons.jsx'
 import {
@@ -80,16 +109,22 @@ const SDK = {
   Fragment: React.Fragment,
   useState: React.useState,
   useEffect: React.useEffect,
+  useLayoutEffect: React.useLayoutEffect,
   useMemo: React.useMemo,
   useCallback: React.useCallback,
   useRef: React.useRef,
   useReducer: React.useReducer,
+  useId: React.useId,
   useHostTheme,
   useCanvasState,
   useCanvasAction,
+  useCanvasHostBridge,
   useCanvasFile,
   useCanvasGlob,
   useHostData,
+  useVirtualList,
+  fileSizeText,
+  languageForPath,
   colorPalette,
   categoryPaletteDark,
   categoryPaletteLight,
@@ -120,28 +155,50 @@ const SDK = {
   CardBody,
   Callout,
   CollapsibleSection,
+  DisclosureRow,
   Pill,
+  Tag,
+  StateDot,
+  ShortcutKeys,
+  Tooltip,
+  HoverCard,
   Stat,
   Swatch,
   Button,
   IconButton,
+  SegmentedControl,
+  Input,
   TextInput,
   TextArea,
   Select,
   Checkbox,
   Toggle,
+  Switch,
+  InlineEditor,
   Tabs,
   Table,
+  VirtualList,
   DiffView,
   DiffStats,
   TodoList,
   TodoListCard,
   DAGView,
   Markdown,
+  DetailDocument,
   CodeBlock,
+  JsonTree,
+  FileTypeIcon,
+  PathLabel,
+  DocumentLink,
+  ImagePreview,
+  ZoomControls,
+  Zoomable,
   Modal,
   Drawer,
+  RiskConfirmation,
+  Toast,
   SplitPane,
+  DockTabs,
   EmptyState,
   ProgressBar,
   SearchInput,
@@ -208,6 +265,19 @@ function applyThemeVars(theme) {
   root.setProperty('--cv-success', theme.status.success)
   root.setProperty('--cv-warning', theme.status.warn)
   root.setProperty('--cv-error', theme.status.error)
+  root.setProperty('--cv-fill-primary', theme.fill.primary)
+  root.setProperty('--cv-fill-secondary', theme.fill.secondary)
+  root.setProperty('--cv-fill-tertiary', theme.fill.tertiary)
+  root.setProperty('--cv-diff-add-bg', theme.diff.addedBg)
+  root.setProperty('--cv-diff-add-text', theme.diff.addedText)
+  root.setProperty('--cv-diff-del-bg', theme.diff.removedBg)
+  root.setProperty('--cv-diff-del-text', theme.diff.removedText)
+  root.setProperty('--cv-radius-xs', `${theme.radius.xs}px`)
+  root.setProperty('--cv-radius-sm', `${theme.radius.sm}px`)
+  root.setProperty('--cv-radius-md', `${theme.radius.md}px`)
+  root.setProperty('--cv-radius-lg', `${theme.radius.lg}px`)
+  root.setProperty('--cv-font-sans', theme.typography.sans)
+  root.setProperty('--cv-font-mono', theme.typography.mono)
   document.body.style.background = theme.bg.editor
   document.body.style.color = theme.text.primary
   document.body.style.fontFamily = theme.typography.sans
@@ -236,6 +306,33 @@ function CanvasShell({ store }) {
     refresh: store.refreshData,
   }), [snapshot.data, store])
 
+  const bridgeContext = React.useMemo(() => ({
+    previewDocument(path, options = {}) {
+      if (typeof path !== 'string' || !path.trim()) return
+      store.dispatchAction({
+        type: 'previewDocument',
+        path: path.trim(),
+        ...(Number.isInteger(options?.line) ? { line: options.line } : {}),
+        ...(Number.isInteger(options?.column) ? { column: options.column } : {}),
+        ...(options?.destination === 'sidebar' || options?.destination === 'float' ? { destination: options.destination } : {}),
+      })
+    },
+    previewImage(src, alt = '') {
+      if (typeof src !== 'string' || !src.trim()) return
+      store.dispatchAction({ type: 'previewImage', src: src.trim(), alt: String(alt ?? '') })
+    },
+    showToast(text, tone = 'success') {
+      if (typeof text !== 'string' || !text.trim()) return
+      store.dispatchAction({ type: 'showToast', text: text.trim().slice(0, 240), tone })
+    },
+    inspectJson(data, title = '') {
+      store.dispatchAction({ type: 'inspectJson', title: String(title ?? ''), data })
+    },
+    confirm(options) {
+      return store.confirmAction(options)
+    },
+  }), [store])
+
   React.useEffect(() => {
     applyThemeVars(theme)
   }, [theme])
@@ -260,13 +357,15 @@ function CanvasShell({ store }) {
       <StateContext.Provider value={stateContext}>
         <DataContext.Provider value={dataContext}>
           <ActionContext.Provider value={store.dispatchAction}>
-            <div style={{ padding: '18px 20px 32px', minHeight: '100vh', boxSizing: 'border-box', background: theme.bg.editor, color: theme.text.primary }}>
-              {revisions.map(revision => (
-                <CanvasErrorBoundary key={revision.key} theme={theme} onError={error => store.failPreview(revision, error)}>
-                  <PreviewRevision revision={revision} store={store} />
-                </CanvasErrorBoundary>
-              ))}
-            </div>
+            <BridgeContext.Provider value={bridgeContext}>
+              <div style={{ padding: '18px 20px 32px', minHeight: '100vh', boxSizing: 'border-box', background: theme.bg.editor, color: theme.text.primary }}>
+                {revisions.map(revision => (
+                  <CanvasErrorBoundary key={revision.key} theme={theme} onError={error => store.failPreview(revision, error)}>
+                    <PreviewRevision revision={revision} store={store} />
+                  </CanvasErrorBoundary>
+                ))}
+              </div>
+            </BridgeContext.Provider>
           </ActionContext.Provider>
         </DataContext.Provider>
       </StateContext.Provider>
@@ -297,6 +396,8 @@ function createBridgeStore(port) {
   let confirmedVersion = 0
   const pending = new Map()
   const batches = new Map()
+  const pendingConfirms = new Map()
+  let nextConfirmId = 0
 
   const flushState = () => {
     clearTimeout(stateTimer)
@@ -319,6 +420,8 @@ function createBridgeStore(port) {
   window.addEventListener('pagehide', () => {
     clearTimeout(syncTimer)
     flushState()
+    for (const resolve of pendingConfirms.values()) resolve(false)
+    pendingConfirms.clear()
     port.postMessage({ type: 'state/closed' })
   }, { once: true })
 
@@ -421,6 +524,30 @@ function createBridgeStore(port) {
       if (!action || typeof action !== 'object' || typeof action.type !== 'string') return
       port.postMessage({ type: 'action', action })
     },
+    confirmAction(options) {
+      if (port.localOnly || !options || typeof options !== 'object') return Promise.resolve(false)
+      const id = `cf_${++nextConfirmId}`
+      return new Promise(resolve => {
+        pendingConfirms.set(id, resolve)
+        port.postMessage({
+          type: 'action',
+          action: {
+            type: 'confirmAction',
+            id,
+            title: String(options.title ?? '').slice(0, 160),
+            description: String(options.description ?? '').slice(0, 600),
+            acknowledgeLabel: typeof options.acknowledgeLabel === 'string' ? options.acknowledgeLabel.slice(0, 200) : '',
+            confirmLabel: typeof options.confirmLabel === 'string' ? options.confirmLabel.slice(0, 60) : '',
+          },
+        })
+      })
+    },
+    resolveConfirm(id, accepted) {
+      const resolve = pendingConfirms.get(id)
+      if (!resolve) return
+      pendingConfirms.delete(id)
+      resolve(Boolean(accepted))
+    },
     reportError(error) {
       port.postMessage({
         type: 'runtime/error',
@@ -498,6 +625,9 @@ window.__DSH_CANVAS_RUNTIME__ = {
   },
   replaceData(nextData) {
     activeStore?.replaceData(nextData)
+  },
+  resolveConfirm(id, accepted) {
+    activeStore?.resolveConfirm(id, accepted)
   },
   mountCanvas(factory, revisionKey) {
     activeStore?.mountFactory(factory, revisionKey)

@@ -7,6 +7,13 @@ export const StateContext = React.createContext({
   setKey() {},
 })
 export const ActionContext = React.createContext(() => {})
+export const BridgeContext = React.createContext({
+  previewDocument() {},
+  previewImage() {},
+  showToast() {},
+  inspectJson() {},
+  confirm: () => Promise.resolve(false),
+})
 export const DataContext = React.createContext({
   files: {},
   globs: {},
@@ -31,6 +38,10 @@ export function useCanvasState(key, defaultValue) {
 
 export function useCanvasAction() {
   return React.useContext(ActionContext)
+}
+
+export function useCanvasHostBridge() {
+  return React.useContext(BridgeContext)
 }
 
 export function useCanvasFile(uri, options = {}) {

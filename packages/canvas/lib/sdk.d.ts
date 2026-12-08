@@ -46,11 +46,13 @@ declare module 'dsh/canvas' {
   export function useState<S>(initialState: S | (() => S)): [S, (action: S | ((prev: S) => S)) => void]
   export function useState<S = undefined>(): [S | undefined, (action: S | undefined | ((prev: S | undefined) => S | undefined)) => void]
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void
+  export function useLayoutEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void
   export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T
   export function useCallback<T extends (...args: any[]) => any>(callback: T, deps: readonly unknown[]): T
   export function useRef<T>(initialValue: T): RefObject<T>
   export function useRef<T = undefined>(): RefObject<T | undefined>
   export function useReducer<S, A>(reducer: (state: S, action: A) => S, initialState: S): [S, (action: A) => void]
+  export function useId(): string
 
   export type Color = 'blue' | 'indigo' | 'violet' | 'teal' | 'green' | 'amber' | 'orange' | 'red' | 'pink' | 'slate'
 
@@ -147,7 +149,12 @@ declare module 'dsh/canvas' {
   export type SetCanvasState<T> = (action: T | ((prev: T) => T)) => void
 
   export type CanvasAction =
-    | { type: 'openFile'; path: string; line?: number; column?: number }
+    | { type: 'openFile'; path: string; line?: number; column?: number; destination?: 'sidebar' | 'float' }
+    | { type: 'previewDocument'; path: string; line?: number; column?: number; destination?: 'sidebar' | 'float' }
+    | { type: 'previewImage'; src: string; alt?: string }
+    | { type: 'showToast'; text: string; tone?: 'success' | 'warning' | 'info' }
+    | { type: 'inspectJson'; title?: string; data: unknown }
+    | { type: 'confirmAction'; id?: string; title: string; description: string; acknowledgeLabel?: string; confirmLabel?: string }
     | { type: 'askInChat'; prompt: string }
     | { type: 'copyText'; text: string }
     | {
@@ -165,6 +172,21 @@ declare module 'dsh/canvas' {
     | { type: 'sendToSession'; sessionId: string; prompt: string; mode?: 'queue' | 'steer' }
     | { type: 'triggerSchedule'; taskId: string }
     | { type: 'openCanvas'; path: string }
+
+  export interface CanvasConfirmOptions {
+    title: string
+    description: string
+    acknowledgeLabel?: string
+    confirmLabel?: string
+  }
+
+  export interface CanvasHostBridge {
+    previewDocument: (path: string, options?: { line?: number; column?: number; destination?: 'sidebar' | 'float' }) => void
+    previewImage: (src: string, alt?: string) => void
+    showToast: (text: string, tone?: 'success' | 'warning' | 'info') => void
+    inspectJson: (data: unknown, title?: string) => void
+    confirm: (options: CanvasConfirmOptions) => Promise<boolean>
+  }
 
   export interface CanvasFileOptions {
     parse?: 'auto' | 'json' | 'text' | 'markdown' | 'lines'
@@ -247,6 +269,7 @@ declare module 'dsh/canvas' {
   export function useHostTheme(): CanvasHostTheme
   export function useCanvasState<T>(key: string, defaultValue: T): [T, SetCanvasState<T>]
   export function useCanvasAction(): (action: CanvasAction) => void
+  export function useCanvasHostBridge(): CanvasHostBridge
   export function useCanvasFile<T = any>(uri: string, options?: CanvasFileOptions): CanvasFileResult<T>
   export function useCanvasGlob<T = any>(pattern: string, options?: CanvasGlobOptions): CanvasGlobResult<T>
   export function useHostData(source: 'sessions', params?: { cwd?: string }): CanvasHostDataResult<readonly HostSessionInfo[]>
@@ -630,9 +653,260 @@ declare module 'dsh/canvas' {
     right: ReactNode
     leftWidth?: number | string
     minLeft?: number
+    minRight?: number
     gap?: number
+    resizable?: boolean
+    defaultRatio?: number
+    onRatioChange?: (ratio: number) => void
     style?: CSSProperties
   }): ReactElement
+
+  export type TagTone = 'neutral' | 'info' | 'accent' | 'success' | 'positive' | 'warning' | 'warn' | 'error' | 'danger' | 'negative'
+  export function Tag(props: {
+    tone?: TagTone
+    size?: 'sm' | 'md'
+    icon?: IconName
+    onRemove?: () => void
+    style?: CSSProperties
+    children?: ReactNode
+  }): ReactElement
+
+  export type StateDotState = 'idle' | 'ongoing' | 'running' | 'done' | 'success' | 'warning' | 'warn' | 'error' | 'danger'
+  export function StateDot(props: {
+    state?: StateDotState
+    size?: number
+    label?: ReactNode
+    style?: CSSProperties
+  }): ReactElement
+
+  export interface SegmentedControlItem<T extends string = string> {
+    value: T
+    label: ReactNode
+    icon?: IconName
+    disabled?: boolean
+  }
+  export function SegmentedControl<T extends string = string>(props: {
+    value: T
+    onChange?: (value: T) => void
+    items: readonly SegmentedControlItem<T>[]
+    size?: 'sm' | 'md'
+    label?: string
+    style?: CSSProperties
+  }): ReactElement
+
+  export function Switch(props: {
+    checked: boolean
+    onChange?: (checked: boolean) => void
+    label?: string
+    disabled?: boolean
+    style?: CSSProperties
+  }): ReactElement
+
+  export function Input(props: {
+    value: string
+    onChange?: (value: string) => void
+    placeholder?: string
+    label?: string
+    icon?: IconName
+    type?: string
+    disabled?: boolean
+    style?: CSSProperties
+  }): ReactElement
+
+  export function ShortcutKeys(props: {
+    keys: string | readonly string[]
+    style?: CSSProperties
+  }): ReactElement
+
+  export function Tooltip(props: {
+    label: string
+    side?: 'top' | 'bottom'
+    delayMs?: number
+    disabled?: boolean
+    style?: CSSProperties
+    children: ReactNode
+  }): ReactElement
+
+  export function HoverCard(props: {
+    anchor: ReactNode
+    content: ReactNode
+    openDelayMs?: number
+    disabled?: boolean
+    side?: 'top' | 'bottom' | 'right'
+    width?: number
+    style?: CSSProperties
+  }): ReactElement
+
+  export function DisclosureRow(props: {
+    title: ReactNode
+    subtitle?: ReactNode
+    icon?: IconName
+    status?: StateDotState
+    headerAccessory?: ReactNode
+    defaultOpen?: boolean
+    open?: boolean
+    onOpenChange?: (open: boolean) => void
+    style?: CSSProperties
+    children?: ReactNode
+  }): ReactElement
+
+  export function InlineEditor(props: {
+    value: string
+    onSave?: (value: string) => void
+    onCancel?: () => void
+    placeholder?: string
+    multiline?: boolean
+    saveLabel?: string
+    cancelLabel?: string
+    disabled?: boolean
+    style?: CSSProperties
+  }): ReactElement
+
+  export function RiskConfirmation(props: {
+    open: boolean
+    title: ReactNode
+    description?: ReactNode
+    acknowledgeLabel?: string
+    confirmLabel?: string
+    cancelLabel?: string
+    busy?: boolean
+    onConfirm?: () => void
+    onCancel?: () => void
+  }): ReactElement | null
+
+  export function Toast(props: {
+    open: boolean
+    message: ReactNode
+    tone?: 'info' | 'success' | 'warning' | 'error'
+    durationMs?: number
+    action?: { label: string; onClick: () => void }
+    onDone?: () => void
+    style?: CSSProperties
+  }): ReactElement | null
+
+  export function JsonTree(props: {
+    data: unknown
+    label?: string
+    expandTopLevel?: boolean
+    defaultExpandDepth?: number
+    copyable?: boolean
+    inspectable?: boolean
+    maxHeight?: number | string
+    style?: CSSProperties
+  }): ReactElement
+
+  export function DetailDocument(props: {
+    content: string
+    title?: ReactNode
+    subtitle?: ReactNode
+    path?: string
+    copyable?: boolean
+    maxHeight?: number | string
+    style?: CSSProperties
+  }): ReactElement
+
+  export function fileSizeText(bytes: number): string
+  export function languageForPath(path: string): string
+
+  export function FileTypeIcon(props: {
+    path: string
+    size?: number
+    style?: CSSProperties
+  }): ReactElement
+
+  export function PathLabel(props: {
+    path: string
+    maxWidth?: number | string
+    openOnClick?: boolean
+    line?: number
+    column?: number
+    destination?: 'sidebar' | 'float'
+    onClick?: (path: string) => void
+    style?: CSSProperties
+  }): ReactElement
+
+  export function DocumentLink(props: {
+    path: string
+    label?: ReactNode
+    line?: number
+    column?: number
+    destination?: 'sidebar' | 'float'
+    showIcon?: boolean
+    style?: CSSProperties
+  }): ReactElement
+
+  export function ImagePreview(props: {
+    src: string
+    alt?: string
+    caption?: ReactNode
+    maxHeight?: number | string
+    style?: CSSProperties
+  }): ReactElement | null
+
+  export function ZoomControls(props: {
+    zoom: number
+    onZoom?: (zoom: number) => void
+    min?: number
+    max?: number
+    step?: number
+    onReset?: () => void
+    style?: CSSProperties
+  }): ReactElement
+
+  export function Zoomable(props: {
+    initialZoom?: number
+    min?: number
+    max?: number
+    height?: number | string
+    style?: CSSProperties
+    children?: ReactNode
+  }): ReactElement
+
+  export interface VirtualListOptions {
+    count: number
+    itemHeight?: number
+    gap?: number
+    overscan?: number
+    containerRef: RefObject<HTMLElement | null>
+  }
+  export interface VirtualListItem {
+    index: number
+    start: number
+    size: number
+  }
+  export interface VirtualListResult {
+    items: readonly VirtualListItem[]
+    totalHeight: number
+    scrollToIndex: (index: number) => void
+  }
+  export function useVirtualList(options: VirtualListOptions): VirtualListResult
+
+  export function VirtualList<T = any>(props: {
+    items: readonly T[]
+    itemHeight?: number
+    height?: number | string
+    gap?: number
+    overscan?: number
+    empty?: ReactNode
+    renderItem: (item: T, index: number) => ReactNode
+    style?: CSSProperties
+  }): ReactElement | null
+
+  export interface DockTabPane {
+    id: string
+    title: string
+    icon?: IconName
+    content: ReactNode
+  }
+  export function DockTabs(props: {
+    panes: readonly DockTabPane[]
+    initialActiveId?: string
+    initialSecondaryId?: string
+    initialSplit?: boolean
+    allowSplit?: boolean
+    height?: number | string
+    style?: CSSProperties
+  }): ReactElement | null
 
   export function EmptyState(props: {
     icon?: IconName
@@ -721,20 +995,24 @@ declare module 'react' {
   export function useState<S>(initialState: S | (() => S)): [S, (action: S | ((prev: S) => S)) => void]
   export function useState<S = undefined>(): [S | undefined, (action: S | undefined | ((prev: S | undefined) => S | undefined)) => void]
   export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void
+  export function useLayoutEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void
   export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T
   export function useCallback<T extends (...args: any[]) => any>(callback: T, deps: readonly unknown[]): T
   export function useRef<T>(initialValue: T): RefObject<T>
   export function useRef<T = undefined>(): RefObject<T | undefined>
   export function useReducer<S, A>(reducer: (state: S, action: A) => S, initialState: S): [S, (action: A) => void]
+  export function useId(): string
   export function createElement(...args: any[]): ReactElement
   const ReactDefault: {
     Fragment: typeof Fragment
     useState: typeof useState
     useEffect: typeof useEffect
+    useLayoutEffect: typeof useLayoutEffect
     useMemo: typeof useMemo
     useCallback: typeof useCallback
     useRef: typeof useRef
     useReducer: typeof useReducer
+    useId: typeof useId
     createElement: typeof createElement
   }
   export default ReactDefault

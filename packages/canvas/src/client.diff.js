@@ -5,12 +5,16 @@ window.__ModuleLoader__.load({
     const React = require('react')
     let primitives = null
     try { primitives = require('@deepseek-ai/dsh-client-ui-primitives') } catch {}
+    let virtualMod = null
+    try { virtualMod = require('@tanstack/react-virtual') } catch {}
+    const useVirtualizer = typeof virtualMod?.useVirtualizer === 'function' ? virtualMod.useVirtualizer : null
     const h = React.createElement
 
     const MAX_DIFF_CELLS = 250000
     const MAX_INLINE_CELLS = 40000
     const MAX_INLINE_LEN = 500
-    const MAX_RENDERED_LINES = 5000
+    const MAX_RENDERED_LINES = 20000
+    const VIRTUAL_THRESHOLD = 120
     const MAX_COMPARE_CACHE = 16
     const CONTEXT_LINES = 3
     const TOKEN_RE = /[A-Za-z0-9_$]+|\s+|[^\sA-Za-z0-9_$]/g
@@ -622,6 +626,177 @@ window.__ModuleLoader__.load({
       return idx > 0 ? revs[idx - 1].revision : 0
     }
 
+    function flattenDiffItems(blocks, split) {
+      const items = []
+      const changeIndexMap = new Map()
+      for (const blk of blocks) {
+        if (blk.type === 'gap') {
+          items.push({ type: 'gap', id: blk.id, count: blk.count })
+          continue
+        }
+        const rows = split ? splitSectionRows(blk.rows) : blk.rows
+        for (let idx = 0; idx < rows.length; idx++) {
+          const row = rows[idx]
+          if (row.changeIndex !== undefined && !changeIndexMap.has(row.changeIndex)) {
+            changeIndexMap.set(row.changeIndex, items.length)
+          }
+          items.push({ type: 'row', id: `${blk.id}:${idx}`, row })
+        }
+      }
+      return { items, changeIndexMap }
+    }
+
+    function SplitColumnsVirtualView({ items, changeIndexMap, oldHighlights, newHighlights, activeChangeIdx, onExpandGap, scrollToChangeRef, td }) {
+      const columnsRef = React.useRef({ left: null, right: null })
+      const offsetsRef = React.useRef({ left: { scrollLeft: 0, scrollTop: 0 }, right: { scrollLeft: 0, scrollTop: 0 } })
+      const virtualizer = useVirtualizer({
+        count: items.length,
+        getScrollElement: () => columnsRef.current.left,
+        estimateSize: index => (items[index]?.type === 'gap' ? 28 : 22),
+        overscan: 20,
+      })
+
+      React.useEffect(() => {
+        if (!scrollToChangeRef) return undefined
+        scrollToChangeRef.current = changeIdx => {
+          const flatIdx = changeIndexMap.get(changeIdx)
+          if (flatIdx !== undefined) virtualizer.scrollToIndex(flatIdx, { align: 'center' })
+        }
+        return () => { scrollToChangeRef.current = null }
+      }, [scrollToChangeRef, changeIndexMap, virtualizer])
+
+      const follow = side => event => {
+        const peer = side === 'left' ? 'right' : 'left'
+        const other = columnsRef.current[peer]
+        if (!other) return
+        for (const axis of ['scrollLeft', 'scrollTop']) {
+          const val = event.currentTarget[axis]
+          if (offsetsRef.current[side][axis] === val) continue
+          offsetsRef.current[side][axis] = val
+          other[axis] = val
+          offsetsRef.current[peer][axis] = other[axis]
+        }
+      }
+
+      const vItems = virtualizer.getVirtualItems()
+      const totalSize = virtualizer.getTotalSize()
+
+      return h('div', { className: 'cvd-columns' },
+        ['left', 'right'].map(side => h('div', {
+          key: side,
+          className: 'cvd-col cvd-col-virtual',
+          'data-diff-side': side,
+          ref: el => { columnsRef.current[side] = el },
+          onScroll: follow(side),
+        },
+        h('div', { className: 'cvd-vstage', style: { height: totalSize } },
+          vItems.map(vRow => {
+            const item = items[vRow.index]
+            const rowStyle = { transform: `translateY(${vRow.start}px)` }
+            if (item.type === 'gap') {
+              return h('div', { key: vRow.key, className: 'cvd-vrow', style: rowStyle },
+                h('button', {
+                  type: 'button',
+                  className: side === 'left' ? 'cvd-gap-btn' : 'cvd-gap-btn cvd-gap-mirror',
+                  onClick: () => onExpandGap(item.id),
+                },
+                side === 'left' ? ic('ChevronsUpDown', '↕', 13) : null,
+                h('span', null, side === 'left' ? td('expandLines', { n: item.count }) : '\u00a0')))
+            }
+            const row = item.row
+            const cell = row[side]
+            const spans = cell?.no ? (side === 'left' ? oldHighlights?.[cell.no - 1] : newHighlights?.[cell.no - 1]) : undefined
+            const rowKind = cell ? (cell.kind === 'del' ? 'del' : cell.kind === 'add' ? 'add' : 'context') : 'empty'
+            const isFocus = row.changeIndex !== undefined && row.changeIndex === activeChangeIdx
+            return h('div', {
+              key: vRow.key,
+              className: `cvd-vrow cvd-side-line cvd-${rowKind}${isFocus ? ' is-focus' : ''}`,
+              style: rowStyle,
+              'data-hunk-anchor': side === 'left' && row.changeIndex !== undefined ? String(row.changeIndex) : undefined,
+            },
+            h('span', { className: 'cvd-num' }, cell?.no ?? ''),
+            h('span', { className: 'cvd-text' }, cell ? renderCodeLine(cell.text, spans, cell.inline) : ''))
+          })))))
+    }
+
+    function VirtualDiffList({ items, changeIndexMap, split, wrap, oldHighlights, newHighlights, activeChangeIdx, onExpandGap, scrollToChangeRef, td }) {
+      const parentRef = React.useRef(null)
+      const virtualizer = useVirtualizer({
+        count: items.length,
+        getScrollElement: () => parentRef.current,
+        estimateSize: index => (items[index]?.type === 'gap' ? 28 : 22),
+        overscan: 24,
+      })
+
+      React.useEffect(() => {
+        if (!scrollToChangeRef) return undefined
+        scrollToChangeRef.current = changeIdx => {
+          const flatIdx = changeIndexMap.get(changeIdx)
+          if (flatIdx !== undefined) virtualizer.scrollToIndex(flatIdx, { align: 'center' })
+        }
+        return () => { scrollToChangeRef.current = null }
+      }, [scrollToChangeRef, changeIndexMap, virtualizer])
+
+      const vItems = virtualizer.getVirtualItems()
+      const totalSize = virtualizer.getTotalSize()
+
+      return h('div', {
+        ref: parentRef,
+        className: 'cvd-body cvd-body-virtual',
+        'data-view': split ? 'split' : 'unified',
+        'data-wrap': wrap ? 'true' : undefined,
+      },
+      h('div', { className: 'cvd-vstage', style: { height: totalSize } },
+        vItems.map(vRow => {
+          const item = items[vRow.index]
+          const rowStyle = { transform: `translateY(${vRow.start}px)` }
+          const measureProps = wrap ? { ref: virtualizer.measureElement, 'data-index': vRow.index } : {}
+          if (item.type === 'gap') {
+            return h('div', { key: vRow.key, className: 'cvd-vrow', style: rowStyle, ...measureProps },
+              h('button', {
+                type: 'button',
+                className: 'cvd-gap-btn',
+                onClick: () => onExpandGap(item.id),
+              }, ic('ChevronsUpDown', '↕', 13), h('span', null, td('expandLines', { n: item.count }))))
+          }
+          const row = item.row
+          const isFocus = row.changeIndex !== undefined && row.changeIndex === activeChangeIdx
+          if (split) {
+            const lKind = row.left ? row.left.kind : 'empty'
+            const rKind = row.right ? row.right.kind : 'empty'
+            const lSpans = row.left?.no ? oldHighlights?.[row.left.no - 1] : undefined
+            const rSpans = row.right?.no ? newHighlights?.[row.right.no - 1] : undefined
+            return h('div', {
+              key: vRow.key,
+              className: `cvd-vrow cvd-split-line${isFocus ? ' is-focus' : ''}`,
+              style: rowStyle,
+              'data-hunk-anchor': row.changeIndex !== undefined ? String(row.changeIndex) : undefined,
+              ...measureProps,
+            },
+            h('span', { className: `cvd-cell cvd-${lKind}` },
+              h('span', { className: 'cvd-num' }, row.left?.no ?? ''),
+              h('span', { className: 'cvd-text' }, row.left ? renderCodeLine(row.left.text, lSpans, row.left.inline) : '')),
+            h('span', { className: `cvd-cell cvd-${rKind}` },
+              h('span', { className: 'cvd-num' }, row.right?.no ?? ''),
+              h('span', { className: 'cvd-text' }, row.right ? renderCodeLine(row.right.text, rSpans, row.right.inline) : '')))
+          }
+          const spans = row.kind === 'add'
+            ? (row.new ? newHighlights?.[row.new - 1] : undefined)
+            : (row.old ? oldHighlights?.[row.old - 1] : undefined)
+          return h('div', {
+            key: vRow.key,
+            className: `cvd-vrow cvd-line cvd-${row.kind}${isFocus ? ' is-focus' : ''}`,
+            style: rowStyle,
+            'data-hunk-anchor': row.changeIndex !== undefined ? String(row.changeIndex) : undefined,
+            ...measureProps,
+          },
+          h('span', { className: 'cvd-num' }, row.old ?? ''),
+          h('span', { className: 'cvd-num' }, row.new ?? ''),
+          h('span', { className: 'cvd-sign' }, row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ' '),
+          h('span', { className: 'cvd-text' }, renderCodeLine(row.text, spans, row.inline)))
+        })))
+    }
+
     function SplitColumnsView({ blocks, oldHighlights, newHighlights, activeChangeIdx, onExpandGap, td }) {
       const prepared = React.useMemo(() => blocks.map(blk => (
         blk.type === 'section'
@@ -707,6 +882,7 @@ window.__ModuleLoader__.load({
       setTimelineOpen,
       copied,
       viewportRef,
+      scrollToChangeRef,
       updatePair,
       expandGap,
       jumpToChange,
@@ -726,6 +902,10 @@ window.__ModuleLoader__.load({
       const ButtonComp = primitives?.Button
       const MenuComp = primitives?.Menu
       const TagComp = primitives?.Tag
+      const SegmentedControlComp = primitives?.SegmentedControl
+      const flat = React.useMemo(() => flattenDiffItems(display.blocks, split), [display.blocks, split])
+      const useVirtual = Boolean(useVirtualizer && flat.items.length > VIRTUAL_THRESHOLD)
+      const segPrefix = inModal ? 'cvd-m' : 'cvd-i'
 
       const renderTag = (text, tone = 'neutral', className) => (TagComp
         ? h(TagComp, { tone, className }, text)
@@ -909,35 +1089,59 @@ window.__ModuleLoader__.load({
             h('span', { className: 'cvd-nav-count' }, `${activeChangeIdx + 1} / ${display.changeCount}`),
             renderIconBtn(td('nextChange'), ic('ChevronDown', '↓', 13), () => jumpToChange(activeChangeIdx + 1, inModal))),
 
-          h('div', { className: 'cvd-seg', role: 'group', 'aria-label': td('viewMode') },
-            withTip(td('unified'), h('button', {
-              type: 'button',
-              className: 'cvd-seg-btn',
-              'aria-label': td('unified'),
-              'aria-pressed': !split,
-              onClick: () => setMode('unified'),
-            }, ic('FlatList', '', 12), h('span', null, td('unified')))),
-            withTip(td('split'), h('button', {
-              type: 'button',
-              className: 'cvd-seg-btn',
-              'aria-label': td('split'),
-              'aria-pressed': split,
-              onClick: () => setMode('split'),
-            }, ic('CompareSplit', '', 12), h('span', null, td('split'))))),
+          SegmentedControlComp
+            ? h(SegmentedControlComp, {
+              id: `${segPrefix}-mode`,
+              label: td('viewMode'),
+              value: split ? 'split' : 'unified',
+              options: [
+                { value: 'unified', label: td('unified') },
+                { value: 'split', label: td('split') },
+              ],
+              onChange: setMode,
+              className: 'cvd-seg-ctrl',
+            })
+            : h('div', { className: 'cvd-seg', role: 'group', 'aria-label': td('viewMode') },
+              withTip(td('unified'), h('button', {
+                type: 'button',
+                className: 'cvd-seg-btn',
+                'aria-label': td('unified'),
+                'aria-pressed': !split,
+                onClick: () => setMode('unified'),
+              }, ic('FlatList', '', 12), h('span', null, td('unified')))),
+              withTip(td('split'), h('button', {
+                type: 'button',
+                className: 'cvd-seg-btn',
+                'aria-label': td('split'),
+                'aria-pressed': split,
+                onClick: () => setMode('split'),
+              }, ic('CompareSplit', '', 12), h('span', null, td('split'))))),
 
-          h('div', { className: 'cvd-seg', role: 'group', 'aria-label': td('contextMode') },
-            h('button', {
-              type: 'button',
-              className: 'cvd-seg-btn',
-              'aria-pressed': !fullFile,
-              onClick: () => setFullFile(false),
-            }, td('changesOnly')),
-            h('button', {
-              type: 'button',
-              className: 'cvd-seg-btn',
-              'aria-pressed': fullFile,
-              onClick: () => setFullFile(true),
-            }, td('fullFile'))),
+          SegmentedControlComp
+            ? h(SegmentedControlComp, {
+              id: `${segPrefix}-scope`,
+              label: td('contextMode'),
+              value: fullFile ? 'full' : 'changes',
+              options: [
+                { value: 'changes', label: td('changesOnly') },
+                { value: 'full', label: td('fullFile') },
+              ],
+              onChange: next => setFullFile(next === 'full'),
+              className: 'cvd-seg-ctrl',
+            })
+            : h('div', { className: 'cvd-seg', role: 'group', 'aria-label': td('contextMode') },
+              h('button', {
+                type: 'button',
+                className: 'cvd-seg-btn',
+                'aria-pressed': !fullFile,
+                onClick: () => setFullFile(false),
+              }, td('changesOnly')),
+              h('button', {
+                type: 'button',
+                className: 'cvd-seg-btn',
+                'aria-pressed': fullFile,
+                onClick: () => setFullFile(true),
+              }, td('fullFile'))),
 
           renderIconBtn(td('wrapLines'), ic('WrapLines', '↩', 14), () => setWrap(v => !v), { active: wrap }),
           renderIconBtn(copied ? td('copied') : td('copyDiff'), copied ? ic('Check', '✓', 14) : ic('Copy', '⧉', 14), handleCopyDiff, { disabled: loading || Boolean(error) || sameVersion || !diffResult || display.changeCount === 0 }),
@@ -1007,22 +1211,17 @@ window.__ModuleLoader__.load({
               h('span', { className: 'cvd-stat-del' }, `−${r.diff?.removed ?? 0}`))),
 
             h('span', { className: 'cvd-rev-acts' },
-              !isFrom && h('button', {
-                type: 'button',
-                className: 'cvd-mini-btn',
-                onClick: () => {
-                  const nextTo = pair?.toRev === r.revision
-                    ? (dirty ? 'draft' : (r.revision !== latestRev ? latestRev : pair.toRev))
-                    : (pair?.toRev ?? latestRev)
-                  updatePair(r.revision, nextTo)
-                },
-              }, td('setAsBase')),
-              !isLatest && h('button', {
-                type: 'button',
-                className: 'cvd-mini-btn',
+              !isFrom && renderActionBtn(td('setAsBase'), () => {
+                const nextTo = pair?.toRev === r.revision
+                  ? (dirty ? 'draft' : (r.revision !== latestRev ? latestRev : pair.toRev))
+                  : (pair?.toRev ?? latestRev)
+                updatePair(r.revision, nextTo)
+              }, { variant: 'ghost', className: 'cvd-mini-btn' }),
+              !isLatest && renderActionBtn(td('restoreAction'), () => handleRestoreFromDiff(r.revision), {
+                variant: 'outline',
                 disabled: busy,
-                onClick: () => handleRestoreFromDiff(r.revision),
-              }, td('restoreAction'))))
+                className: 'cvd-mini-btn',
+              })))
           })))
 
       const renderDiffContent = () => {
@@ -1067,67 +1266,94 @@ window.__ModuleLoader__.load({
               h('strong', null, toInfo.title),
               toInfo.reason && h('span', { className: 'cvd-split-reason' }, toInfo.reason))),
 
-          h('div', {
-            className: 'cvd-body',
-            'data-view': split ? 'split' : 'unified',
-            'data-wrap': wrap ? 'true' : undefined,
-          },
-          split && !wrap
-            ? h(SplitColumnsView, {
-              blocks: display.blocks,
+          useVirtual && split && !wrap
+            ? h('div', {
+              className: 'cvd-body',
+              'data-view': 'split',
+            }, h(SplitColumnsVirtualView, {
+              items: flat.items,
+              changeIndexMap: flat.changeIndexMap,
               oldHighlights,
               newHighlights,
               activeChangeIdx: focusedChangeIdx,
               onExpandGap: expandGap,
+              scrollToChangeRef,
               td,
-            })
-            : display.blocks.map(blk => {
-              if (blk.type === 'gap') {
-                return h('button', {
-                  key: blk.id,
-                  type: 'button',
-                  className: 'cvd-gap-btn',
-                  onClick: () => expandGap(blk.id),
-                }, ic('ChevronsUpDown', '↕', 13), h('span', null, td('expandLines', { n: blk.count })))
-              }
-              if (split) {
-                return h('div', { key: blk.id, className: 'cvd-section' },
-                  splitSectionRows(blk.rows).map((row, idx) => {
-                    const isFocus = row.changeIndex !== undefined && row.changeIndex === focusedChangeIdx
-                    const lKind = row.left ? row.left.kind : 'empty'
-                    const rKind = row.right ? row.right.kind : 'empty'
-                    const lSpans = row.left?.no ? oldHighlights?.[row.left.no - 1] : undefined
-                    const rSpans = row.right?.no ? newHighlights?.[row.right.no - 1] : undefined
-                    return h('div', {
-                      key: idx,
-                      className: `cvd-split-line${isFocus ? ' is-focus' : ''}`,
-                      'data-hunk-anchor': row.changeIndex !== undefined ? String(row.changeIndex) : undefined,
-                    },
-                    h('span', { className: `cvd-cell cvd-${lKind}` },
-                      h('span', { className: 'cvd-num' }, row.left?.no ?? ''),
-                      h('span', { className: 'cvd-text' }, row.left ? renderCodeLine(row.left.text, lSpans, row.left.inline) : '')),
-                    h('span', { className: `cvd-cell cvd-${rKind}` },
-                      h('span', { className: 'cvd-num' }, row.right?.no ?? ''),
-                      h('span', { className: 'cvd-text' }, row.right ? renderCodeLine(row.right.text, rSpans, row.right.inline) : '')))
-                  }))
-              }
-              return h('div', { key: blk.id, className: 'cvd-section' },
-                blk.rows.map((row, idx) => {
-                  const isFocus = row.changeIndex !== undefined && row.changeIndex === focusedChangeIdx
-                  const spans = row.kind === 'add'
-                    ? (row.new ? newHighlights?.[row.new - 1] : undefined)
-                    : (row.old ? oldHighlights?.[row.old - 1] : undefined)
-                  return h('div', {
-                    key: idx,
-                    className: `cvd-line cvd-${row.kind}${isFocus ? ' is-focus' : ''}`,
-                    'data-hunk-anchor': row.changeIndex !== undefined ? String(row.changeIndex) : undefined,
-                  },
-                  h('span', { className: 'cvd-num' }, row.old ?? ''),
-                  h('span', { className: 'cvd-num' }, row.new ?? ''),
-                  h('span', { className: 'cvd-sign' }, row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ' '),
-                  h('span', { className: 'cvd-text' }, renderCodeLine(row.text, spans, row.inline)))
-                }))
-            })))
+            }))
+            : useVirtual
+              ? h(VirtualDiffList, {
+                items: flat.items,
+                changeIndexMap: flat.changeIndexMap,
+                split,
+                wrap,
+                oldHighlights,
+                newHighlights,
+                activeChangeIdx: focusedChangeIdx,
+                onExpandGap: expandGap,
+                scrollToChangeRef,
+                td,
+              })
+              : h('div', {
+                className: 'cvd-body',
+                'data-view': split ? 'split' : 'unified',
+                'data-wrap': wrap ? 'true' : undefined,
+              },
+              split && !wrap
+                ? h(SplitColumnsView, {
+                  blocks: display.blocks,
+                  oldHighlights,
+                  newHighlights,
+                  activeChangeIdx: focusedChangeIdx,
+                  onExpandGap: expandGap,
+                  td,
+                })
+                : display.blocks.map(blk => {
+                  if (blk.type === 'gap') {
+                    return h('button', {
+                      key: blk.id,
+                      type: 'button',
+                      className: 'cvd-gap-btn',
+                      onClick: () => expandGap(blk.id),
+                    }, ic('ChevronsUpDown', '↕', 13), h('span', null, td('expandLines', { n: blk.count })))
+                  }
+                  if (split) {
+                    return h('div', { key: blk.id, className: 'cvd-section' },
+                      splitSectionRows(blk.rows).map((row, idx) => {
+                        const isFocus = row.changeIndex !== undefined && row.changeIndex === focusedChangeIdx
+                        const lKind = row.left ? row.left.kind : 'empty'
+                        const rKind = row.right ? row.right.kind : 'empty'
+                        const lSpans = row.left?.no ? oldHighlights?.[row.left.no - 1] : undefined
+                        const rSpans = row.right?.no ? newHighlights?.[row.right.no - 1] : undefined
+                        return h('div', {
+                          key: idx,
+                          className: `cvd-split-line${isFocus ? ' is-focus' : ''}`,
+                          'data-hunk-anchor': row.changeIndex !== undefined ? String(row.changeIndex) : undefined,
+                        },
+                        h('span', { className: `cvd-cell cvd-${lKind}` },
+                          h('span', { className: 'cvd-num' }, row.left?.no ?? ''),
+                          h('span', { className: 'cvd-text' }, row.left ? renderCodeLine(row.left.text, lSpans, row.left.inline) : '')),
+                        h('span', { className: `cvd-cell cvd-${rKind}` },
+                          h('span', { className: 'cvd-num' }, row.right?.no ?? ''),
+                          h('span', { className: 'cvd-text' }, row.right ? renderCodeLine(row.right.text, rSpans, row.right.inline) : '')))
+                      }))
+                  }
+                  return h('div', { key: blk.id, className: 'cvd-section' },
+                    blk.rows.map((row, idx) => {
+                      const isFocus = row.changeIndex !== undefined && row.changeIndex === focusedChangeIdx
+                      const spans = row.kind === 'add'
+                        ? (row.new ? newHighlights?.[row.new - 1] : undefined)
+                        : (row.old ? oldHighlights?.[row.old - 1] : undefined)
+                      return h('div', {
+                        key: idx,
+                        className: `cvd-line cvd-${row.kind}${isFocus ? ' is-focus' : ''}`,
+                        'data-hunk-anchor': row.changeIndex !== undefined ? String(row.changeIndex) : undefined,
+                      },
+                      h('span', { className: 'cvd-num' }, row.old ?? ''),
+                      h('span', { className: 'cvd-num' }, row.new ?? ''),
+                      h('span', { className: 'cvd-sign' }, row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ' '),
+                      h('span', { className: 'cvd-text' }, renderCodeLine(row.text, spans, row.inline)))
+                    }))
+                })))
       }
 
       return h('div', { className: inModal ? 'cvd-surface cvd-in-modal' : 'cvd-surface' },
@@ -1176,6 +1402,8 @@ window.__ModuleLoader__.load({
       const rootRef = React.useRef(null)
       const viewportRef = React.useRef(null)
       const modalViewportRef = React.useRef(null)
+      const scrollToChangeRef = React.useRef(null)
+      const modalScrollToChangeRef = React.useRef(null)
       const reqSeqRef = React.useRef(0)
       const copiedTimerRef = React.useRef(null)
 
@@ -1319,6 +1547,11 @@ window.__ModuleLoader__.load({
         const wrapped = ((targetIdx % display.changeCount) + display.changeCount) % display.changeCount
         setHasNavigated(true)
         setActiveChangeIdx(wrapped)
+        const scrollFn = inModal ? modalScrollToChangeRef.current : scrollToChangeRef.current
+        if (typeof scrollFn === 'function') {
+          scrollFn(wrapped)
+          return
+        }
         const host = inModal ? modalViewportRef.current : viewportRef.current
         if (!host) return
         const target = host.querySelector(`[data-hunk-anchor="${wrapped}"]`)
@@ -1356,6 +1589,8 @@ window.__ModuleLoader__.load({
 
       const ButtonComp = primitives?.Button
       const ModalComp = primitives?.Modal
+      const PathLabelComp = primitives?.PathLabel
+      const FileTypeIconComp = primitives?.FileTypeIcon
       const renderCloseBtn = (extra = {}) => {
         const icon = ic('Close', '×', 14)
         const el = ButtonComp
@@ -1423,9 +1658,11 @@ window.__ModuleLoader__.load({
         h('div', { className: 'cvd-modal-shell' },
           h('header', { className: 'cvd-modal-head' },
             h('div', { className: 'cvd-modal-title-wrap' },
-              ic('FilesDiff', '', 15),
+              FileTypeIconComp && active.relativePath ? h(FileTypeIconComp, { path: active.relativePath, size: 15 }) : ic('FilesDiff', '', 15),
               h('strong', { className: 'cvd-modal-title' }, active.title),
-              active.relativePath && h('span', { className: 'cvd-modal-path' }, active.relativePath)),
+              active.relativePath && (PathLabelComp
+                ? h(PathLabelComp, { path: active.relativePath, className: 'cvd-modal-path' })
+                : h('span', { className: 'cvd-modal-path' }, active.relativePath))),
             renderCloseBtn({ 'data-modal-autofocus': true })),
           h(DiffSurface, {
             ...sharedSurfaceProps,
@@ -1433,6 +1670,7 @@ window.__ModuleLoader__.load({
             split: modalSplit,
             setMode: setModalViewPref,
             viewportRef: modalViewportRef,
+            scrollToChangeRef: modalScrollToChangeRef,
           })))
         : h('div', { className: 'cv cvd-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': modalTitle },
           h('div', { className: 'cvd-modal-shell' },
@@ -1454,6 +1692,7 @@ window.__ModuleLoader__.load({
           split: inlineSplit,
           setMode: setViewPref,
           viewportRef,
+          scrollToChangeRef,
         }),
         modalEl)
     }
@@ -1462,7 +1701,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.diff.css': { text: () => `.cvd-root{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}.cvd-surface{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;container-type:inline-size}.cvd-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 8px;padding:8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-bar-pickers,.cvd-bar-controls,.cvd-nav,.cvd-stats{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap}.cvd-picker-wrap{position:relative;display:inline-flex;min-width:0}.cvd-picker{display:inline-flex;align-items:center;gap:5px;height:26px;max-width:168px;padding:0 8px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font-size:12px;font-weight:500;cursor:pointer;min-width:0;white-space:nowrap;overflow:hidden}.cvd-picker[data-draft=true]{border-color:var(--dsw-alias-state-warn-label);color:var(--dsw-alias-state-warn-label)}.cvd-picker-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cvd-picker:focus-visible,.cvd-seg-btn:focus-visible,.cvd-icon-btn:focus-visible,.cvd-timeline-toggle:focus-visible,.cvd-rev-main:focus-visible,.cvd-mini-btn:focus-visible,.cvd-gap-btn:focus-visible,.cvd-text-btn:focus-visible,.cvd-menu-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cvd-stats{font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;padding-inline:4px;gap:6px}.cvd-stat-add{color:var(--dsw-alias-file-diff-added-marker)}.cvd-stat-del{color:var(--dsw-alias-file-diff-deleted-marker)}.cvd-nav{gap:2px}.cvd-nav-count{font-size:11.5px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;padding:0 3px;white-space:nowrap}.cvd-seg{display:inline-flex;align-items:center;padding:2px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);gap:1px}.cvd-seg-btn{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font-size:11.5px;font-weight:500;cursor:pointer;white-space:nowrap}.cvd-seg-btn[aria-pressed=true]{background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-shadow-lv1)}.cvd-icon-btn.cvd-icon-btn{width:26px;height:26px;padding:0;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary)}.cvd-icon-btn.is-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}.cvd-icon-btn:disabled{opacity:.4;cursor:default}.cvd-swap-btn.cvd-swap-btn{width:24px;height:24px}.cvd-text-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer}.cvd-restore-btn{margin-left:2px}.cvd-timeline-wrap{flex:none;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}.cvd-timeline-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;height:32px;padding:0 12px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:12px;cursor:pointer;gap:8px}.cvd-timeline-title,.cvd-timeline-summary{display:inline-flex;align-items:center;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cvd-timeline-summary{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvd-chev{display:inline-flex;transition:transform 120ms ease}.cvd-timeline-toggle[aria-expanded=true] .cvd-chev{transform:rotate(180deg)}.cvd-rev-list{list-style:none;margin:0;padding:4px 10px 8px;display:flex;flex-direction:column;gap:4px;max-height:216px;overflow-y:auto;overscroll-behavior:contain;border-top:.5px solid var(--dsw-alias-border-l1)}.cvd-rev-row{display:flex;align-items:center;gap:6px;padding:3px 6px 3px 4px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-card-fill);min-width:0}.cvd-rev-row[data-active=true]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2)}.cvd-rev-main{display:flex;align-items:center;gap:7px;flex:1 1 0;min-width:0;padding:3px 4px;border:0;background:transparent;border-radius:var(--dsw-radius-xs);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:12px}.cvd-rev-num{flex:none;font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary);min-width:24px}.cvd-rev-reason{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}.cvd-rev-err{display:inline-flex;align-items:center;gap:2px;font-size:11px;color:var(--dsw-alias-state-error-primary);flex:none}.cvd-rev-meta{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:11px;font-variant-numeric:tabular-nums}.cvd-rev-time{color:var(--dsw-alias-label-tertiary)}.cvd-rev-badge,.cvd-role-tag{flex:none}.cvd-rev-acts{display:inline-flex;align-items:center;gap:4px;flex:none}.cvd-mini-btn{height:22px;padding:0 7px;border-radius:var(--dsw-radius-xs);border:.5px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;cursor:pointer;white-space:nowrap}.cvd-mini-btn:disabled{opacity:.45;cursor:default}.cvd-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;font-size:10.5px;font-weight:500;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}.cvd-tag[data-tone=info]{color:var(--dsw-alias-state-business-primary)}.cvd-tag[data-tone=warning]{color:var(--dsw-alias-state-warn-label)}.cvd-code-wrap{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}.cvd-notes{display:flex;flex-wrap:wrap;gap:8px;padding:5px 14px;font-size:11.5px;color:var(--dsw-alias-label-tertiary);border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-split-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-bottom:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);flex:none;font-size:11.5px}.cvd-split-col-head{display:flex;align-items:center;gap:6px;padding:5px 12px;min-width:0;white-space:nowrap;overflow:hidden}.cvd-split-col-head+.cvd-split-col-head{border-left:.5px solid var(--dsw-alias-border-l2)}.cvd-split-reason{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary)}.cvd-body{--diff-empty-fill:color-mix(in srgb,var(--dsw-alias-interactive-bg-hover) 50%,transparent);display:flex;flex-direction:column;flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px 0 16px;font:var(--dsw-font-markdown-code-block)}.cvd-body[data-view=unified]:not([data-wrap=true]){display:grid;grid-template-columns:minmax(max-content,100%);align-content:start}.cvd-body[data-view=split]:not([data-wrap=true]){overflow:hidden;padding:0}.cvd-columns{display:grid;flex:1 1 0;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0}.cvd-col{display:grid;grid-template-columns:minmax(max-content,100%);align-content:start;min-width:0;overflow:auto;overscroll-behavior:none;padding:4px 0 16px}.cvd-col+.cvd-col{border-left:.5px solid var(--dsw-alias-border-l3)}.cvd-section{min-width:0}.cvd-line{display:grid;grid-template-columns:3.5em 3.5em 1.2em minmax(0,1fr);box-sizing:border-box;min-height:22px;line-height:22px;white-space:pre}.cvd-side-line{display:grid;grid-template-columns:3.5em max-content;box-sizing:border-box;min-width:100%;width:max-content;min-height:22px;line-height:22px;white-space:pre}.cvd-split-line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:22px;line-height:22px;white-space:pre}.cvd-cell{display:grid;grid-template-columns:3.5em minmax(0,1fr);box-sizing:border-box;min-width:0}.cvd-cell+.cvd-cell{border-left:.5px solid var(--dsw-alias-border-l3)}.cvd-num{padding-right:8px;color:var(--dsw-alias-label-tertiary);text-align:right;user-select:none;font-variant-numeric:tabular-nums}.cvd-sign{text-align:center;user-select:none}.cvd-text{padding-right:16px}.cvd-body[data-wrap=true] .cvd-line,.cvd-body[data-wrap=true] .cvd-split-line{white-space:pre-wrap}.cvd-body[data-wrap=true] .cvd-text{overflow-wrap:anywhere}.cvd-add{--diff-gutter-fill:var(--dsw-alias-file-diff-added-gutter);--diff-marker:var(--dsw-alias-file-diff-added-marker);background:var(--dsw-alias-file-diff-added-bg)}.cvd-del{--diff-gutter-fill:var(--dsw-alias-file-diff-deleted-gutter);--diff-marker:var(--dsw-alias-file-diff-deleted-marker);background:var(--dsw-alias-file-diff-deleted-bg)}.cvd-add .cvd-num,.cvd-del .cvd-num{background:var(--diff-gutter-fill);color:var(--diff-marker)}.cvd-add .cvd-num:first-child,.cvd-del .cvd-num:first-child{box-shadow:inset 3px 0 0 var(--diff-marker)}.cvd-add .cvd-sign,.cvd-del .cvd-sign{color:var(--diff-marker)}.cvd-context .cvd-text{color:var(--dsw-alias-label-secondary)}.cvd-empty{background:var(--diff-empty-fill)}.cvd-add .cvd-mark{background:var(--dsw-alias-code-diff-added);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-file-diff-added-marker) 22%,transparent);border-radius:2px}.cvd-del .cvd-mark{background:var(--dsw-alias-code-diff-deleted);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-file-diff-deleted-marker) 22%,transparent);border-radius:2px}.cvd-line.is-focus,.cvd-side-line.is-focus,.cvd-split-line.is-focus{box-shadow:inset 0 1px 0 var(--dsw-alias-state-business-primary)}.cvd-gap-btn{display:flex;align-items:center;gap:6px;width:100%;height:28px;padding:0 14px;border:0;border-block:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-tertiary);font-family:var(--dsw-font-family);font-size:11.5px;cursor:pointer;white-space:nowrap}.cvd-gap-mirror{justify-content:flex-start}.cvd-state{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1 1 0;gap:8px;padding:36px 20px;text-align:center;color:var(--dsw-alias-label-secondary)}.cvd-state strong{font-size:13.5px;color:var(--dsw-alias-label-primary)}.cvd-state p{margin:0;max-width:320px;font-size:12.5px;line-height:19px}.cvd-menu-fallback{position:absolute;top:100%;left:0;z-index:30;margin-top:4px;min-width:190px;max-height:240px;overflow-y:auto;padding:4px;border-radius:var(--dsw-radius-md);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-panel);display:flex;flex-direction:column;gap:2px}.cvd-menu-item{padding:6px 8px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;text-align:left;cursor:pointer}.cv.cvd-modal{width:min(1240px,100%);height:100%;max-height:100%;gap:0;background:var(--dsw-alias-bg-base)}.cvd-overlay{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;padding:24px;background:var(--dsw-alias-bg-mask-1)}.cvd-modal-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}.cvd-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-modal-title-wrap{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;overflow:hidden}.cvd-modal-title{font-size:13.5px;font-weight:600;color:var(--dsw-alias-label-primary);flex:none}.cvd-modal-path{font-size:12px;font-family:var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-tertiary);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media (hover:hover){.cvd-picker:hover,.cvd-text-btn:hover,.cvd-mini-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}.cvd-seg-btn:hover:not([aria-pressed=true]),.cvd-timeline-toggle:hover,.cvd-rev-main:hover,.cvd-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.cvd-gap-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}@container (max-width:640px){.cvd-bar{padding:7px 10px}.cvd-picker{max-width:136px}.cvd-rev-time{display:none}.cvd-seg-btn span{display:none}}@media (max-width:600px){[role="presentation"]:has(> .cvd-modal){padding:calc(8px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom))}.cvd-bar{padding:6px 8px}.cvd-picker{max-width:128px}.cvd-modal-path{display:none}}@media (pointer:coarse){.cvd-picker,.cvd-text-btn,.cvd-timeline-toggle{min-height:36px}.cvd-icon-btn.cvd-icon-btn{width:36px;height:36px}.cvd-seg-btn,.cvd-mini-btn{min-height:32px;padding-inline:10px}.cvd-gap-btn{height:36px}.cvd-rev-main{min-height:36px}}@media (prefers-reduced-motion:reduce){.cvd-chev{transition:none}}` },
+      'client.diff.css': { text: () => `.cvd-root{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}.cvd-surface{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;container-type:inline-size}.cvd-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 8px;padding:8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-bar-pickers,.cvd-bar-controls,.cvd-nav,.cvd-stats{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap}.cvd-picker-wrap{position:relative;display:inline-flex;min-width:0}.cvd-picker{display:inline-flex;align-items:center;gap:5px;height:26px;max-width:168px;padding:0 8px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font-size:12px;font-weight:500;cursor:pointer;min-width:0;white-space:nowrap;overflow:hidden}.cvd-picker[data-draft=true]{border-color:var(--dsw-alias-state-warn-label);color:var(--dsw-alias-state-warn-label)}.cvd-picker-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cvd-picker:focus-visible,.cvd-seg-btn:focus-visible,.cvd-icon-btn:focus-visible,.cvd-timeline-toggle:focus-visible,.cvd-rev-main:focus-visible,.cvd-mini-btn:focus-visible,.cvd-gap-btn:focus-visible,.cvd-text-btn:focus-visible,.cvd-menu-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cvd-stats{font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;padding-inline:4px;gap:6px}.cvd-stat-add{color:var(--dsw-alias-file-diff-added-marker)}.cvd-stat-del{color:var(--dsw-alias-file-diff-deleted-marker)}.cvd-nav{gap:2px}.cvd-nav-count{font-size:11.5px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;padding:0 3px;white-space:nowrap}.cvd-seg-ctrl{height:26px;font-size:11.5px}.cvd-body-virtual{display:block;position:relative;overflow:auto;overscroll-behavior:contain;padding:4px 0 16px}.cvd-col-virtual{display:block;position:relative;overflow:auto;overscroll-behavior:none;padding:4px 0 16px}.cvd-vstage{position:relative;width:100%;min-width:max-content}.cvd-vrow{position:absolute;top:0;left:0;width:100%}.cvd-seg{display:inline-flex;align-items:center;padding:2px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);gap:1px}.cvd-seg-btn{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font-size:11.5px;font-weight:500;cursor:pointer;white-space:nowrap}.cvd-seg-btn[aria-pressed=true]{background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-shadow-lv1)}.cvd-icon-btn.cvd-icon-btn{width:26px;height:26px;padding:0;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary)}.cvd-icon-btn.is-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}.cvd-icon-btn:disabled{opacity:.4;cursor:default}.cvd-swap-btn.cvd-swap-btn{width:24px;height:24px}.cvd-text-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer}.cvd-restore-btn{margin-left:2px}.cvd-timeline-wrap{flex:none;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}.cvd-timeline-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;height:32px;padding:0 12px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:12px;cursor:pointer;gap:8px}.cvd-timeline-title,.cvd-timeline-summary{display:inline-flex;align-items:center;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cvd-timeline-summary{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvd-chev{display:inline-flex;transition:transform 120ms ease}.cvd-timeline-toggle[aria-expanded=true] .cvd-chev{transform:rotate(180deg)}.cvd-rev-list{list-style:none;margin:0;padding:4px 10px 8px;display:flex;flex-direction:column;gap:4px;max-height:216px;overflow-y:auto;overscroll-behavior:contain;border-top:.5px solid var(--dsw-alias-border-l1)}.cvd-rev-row{display:flex;align-items:center;gap:6px;padding:3px 6px 3px 4px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-card-fill);min-width:0}.cvd-rev-row[data-active=true]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2)}.cvd-rev-main{display:flex;align-items:center;gap:7px;flex:1 1 0;min-width:0;padding:3px 4px;border:0;background:transparent;border-radius:var(--dsw-radius-xs);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:12px}.cvd-rev-num{flex:none;font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary);min-width:24px}.cvd-rev-reason{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}.cvd-rev-err{display:inline-flex;align-items:center;gap:2px;font-size:11px;color:var(--dsw-alias-state-error-primary);flex:none}.cvd-rev-meta{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:11px;font-variant-numeric:tabular-nums}.cvd-rev-time{color:var(--dsw-alias-label-tertiary)}.cvd-rev-badge,.cvd-role-tag{flex:none}.cvd-rev-acts{display:inline-flex;align-items:center;gap:4px;flex:none}.cvd-mini-btn{height:22px;padding:0 7px;border-radius:var(--dsw-radius-xs);border:.5px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;cursor:pointer;white-space:nowrap}.cvd-mini-btn:disabled{opacity:.45;cursor:default}.cvd-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;font-size:10.5px;font-weight:500;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}.cvd-tag[data-tone=info]{color:var(--dsw-alias-state-business-primary)}.cvd-tag[data-tone=warning]{color:var(--dsw-alias-state-warn-label)}.cvd-code-wrap{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}.cvd-notes{display:flex;flex-wrap:wrap;gap:8px;padding:5px 14px;font-size:11.5px;color:var(--dsw-alias-label-tertiary);border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-split-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-bottom:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);flex:none;font-size:11.5px}.cvd-split-col-head{display:flex;align-items:center;gap:6px;padding:5px 12px;min-width:0;white-space:nowrap;overflow:hidden}.cvd-split-col-head+.cvd-split-col-head{border-left:.5px solid var(--dsw-alias-border-l2)}.cvd-split-reason{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary)}.cvd-body{--diff-empty-fill:color-mix(in srgb,var(--dsw-alias-interactive-bg-hover) 50%,transparent);display:flex;flex-direction:column;flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px 0 16px;font:var(--dsw-font-markdown-code-block)}.cvd-body[data-view=unified]:not([data-wrap=true]){display:grid;grid-template-columns:minmax(max-content,100%);align-content:start}.cvd-body[data-view=split]:not([data-wrap=true]){overflow:hidden;padding:0}.cvd-columns{display:grid;flex:1 1 0;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0}.cvd-col{display:grid;grid-template-columns:minmax(max-content,100%);align-content:start;min-width:0;overflow:auto;overscroll-behavior:none;padding:4px 0 16px}.cvd-col+.cvd-col{border-left:.5px solid var(--dsw-alias-border-l3)}.cvd-section{min-width:0}.cvd-line{display:grid;grid-template-columns:3.5em 3.5em 1.2em minmax(0,1fr);box-sizing:border-box;min-height:22px;line-height:22px;white-space:pre}.cvd-side-line{display:grid;grid-template-columns:3.5em max-content;box-sizing:border-box;min-width:100%;width:max-content;min-height:22px;line-height:22px;white-space:pre}.cvd-split-line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:22px;line-height:22px;white-space:pre}.cvd-cell{display:grid;grid-template-columns:3.5em minmax(0,1fr);box-sizing:border-box;min-width:0}.cvd-cell+.cvd-cell{border-left:.5px solid var(--dsw-alias-border-l3)}.cvd-num{padding-right:8px;color:var(--dsw-alias-label-tertiary);text-align:right;user-select:none;font-variant-numeric:tabular-nums}.cvd-sign{text-align:center;user-select:none}.cvd-text{padding-right:16px}.cvd-body[data-wrap=true] .cvd-line,.cvd-body[data-wrap=true] .cvd-split-line{white-space:pre-wrap}.cvd-body[data-wrap=true] .cvd-text{overflow-wrap:anywhere}.cvd-add{--diff-gutter-fill:var(--dsw-alias-file-diff-added-gutter);--diff-marker:var(--dsw-alias-file-diff-added-marker);background:var(--dsw-alias-file-diff-added-bg)}.cvd-del{--diff-gutter-fill:var(--dsw-alias-file-diff-deleted-gutter);--diff-marker:var(--dsw-alias-file-diff-deleted-marker);background:var(--dsw-alias-file-diff-deleted-bg)}.cvd-add .cvd-num,.cvd-del .cvd-num{background:var(--diff-gutter-fill);color:var(--diff-marker)}.cvd-add .cvd-num:first-child,.cvd-del .cvd-num:first-child{box-shadow:inset 3px 0 0 var(--diff-marker)}.cvd-add .cvd-sign,.cvd-del .cvd-sign{color:var(--diff-marker)}.cvd-context .cvd-text{color:var(--dsw-alias-label-secondary)}.cvd-empty{background:var(--diff-empty-fill)}.cvd-add .cvd-mark{background:var(--dsw-alias-code-diff-added);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-file-diff-added-marker) 22%,transparent);border-radius:2px}.cvd-del .cvd-mark{background:var(--dsw-alias-code-diff-deleted);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-file-diff-deleted-marker) 22%,transparent);border-radius:2px}.cvd-line.is-focus,.cvd-side-line.is-focus,.cvd-split-line.is-focus{box-shadow:inset 0 1px 0 var(--dsw-alias-state-business-primary)}.cvd-gap-btn{display:flex;align-items:center;gap:6px;width:100%;height:28px;padding:0 14px;border:0;border-block:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-tertiary);font-family:var(--dsw-font-family);font-size:11.5px;cursor:pointer;white-space:nowrap}.cvd-gap-mirror{justify-content:flex-start}.cvd-state{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1 1 0;gap:8px;padding:36px 20px;text-align:center;color:var(--dsw-alias-label-secondary)}.cvd-state strong{font-size:13.5px;color:var(--dsw-alias-label-primary)}.cvd-state p{margin:0;max-width:320px;font-size:12.5px;line-height:19px}.cvd-menu-fallback{position:absolute;top:100%;left:0;z-index:30;margin-top:4px;min-width:190px;max-height:240px;overflow-y:auto;padding:4px;border-radius:var(--dsw-radius-md);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-panel);display:flex;flex-direction:column;gap:2px}.cvd-menu-item{padding:6px 8px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;text-align:left;cursor:pointer}.cv.cvd-modal{width:min(1240px,100%);height:100%;max-height:100%;gap:0;background:var(--dsw-alias-bg-base)}.cvd-overlay{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;padding:24px;background:var(--dsw-alias-bg-mask-1)}.cvd-modal-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}.cvd-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-modal-title-wrap{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;overflow:hidden}.cvd-modal-title{font-size:13.5px;font-weight:600;color:var(--dsw-alias-label-primary);flex:none}.cvd-modal-path{font-size:12px;font-family:var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-tertiary);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media (hover:hover){.cvd-picker:hover,.cvd-text-btn:hover,.cvd-mini-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}.cvd-seg-btn:hover:not([aria-pressed=true]),.cvd-timeline-toggle:hover,.cvd-rev-main:hover,.cvd-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.cvd-gap-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}@container (max-width:640px){.cvd-bar{padding:7px 10px}.cvd-picker{max-width:136px}.cvd-rev-time{display:none}.cvd-seg-btn span{display:none}}@media (max-width:600px){[role="presentation"]:has(> .cvd-modal){padding:calc(8px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom))}.cvd-bar{padding:6px 8px}.cvd-picker{max-width:128px}.cvd-modal-path{display:none}}@media (pointer:coarse){.cvd-picker,.cvd-text-btn,.cvd-timeline-toggle{min-height:36px}.cvd-icon-btn.cvd-icon-btn{width:36px;height:36px}.cvd-seg-btn,.cvd-mini-btn{min-height:32px;padding-inline:10px}.cvd-gap-btn{height:36px}.cvd-rev-main{min-height:36px}}@media (prefers-reduced-motion:reduce){.cvd-chev{transition:none}}` },
     },
   }),
 })

@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, Menu, Modal, TextShimmer, Toast, Tooltip,
+      Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, Menu, Modal, Pill, TextShimmer, Toast, Tooltip,
       IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular,
       IconEllipsisOutlineRegular, IconInspectOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular,
       IconRightUpOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
@@ -981,16 +981,23 @@ window.__ModuleLoader__.load({
             },
             open ? h('div', { className: 'tbc-tv-body' },
               taskRefs.length > 0 ? h('div', { className: 'tbc-tv-pills' },
-                taskRefs.map(ref => h('button', {
-                  key: ref.id, type: 'button', className: 'tbc-tv-pill',
-                  onClick: () => store.openBoard(ref.id),
-                }, h('span', { className: 'tbc-e' }, ref.label), h(IconRightUpOutlineRegular, { size: 11 })))) : null,
+                taskRefs.map(ref => (Pill
+                  ? h(Pill, { key: ref.id, className: 'tbc-tv-pill', onClick: () => store.openBoard(ref.id) },
+                    h('span', { className: 'tbc-e' }, ref.label), h(IconRightUpOutlineRegular, { size: 11 }))
+                  : h('button', {
+                    key: ref.id, type: 'button', className: 'tbc-tv-pill',
+                    onClick: () => store.openBoard(ref.id),
+                  }, h('span', { className: 'tbc-e' }, ref.label), h(IconRightUpOutlineRegular, { size: 11 }))))) : null,
               h('div', { className: 'tbc-io' },
                 inText ? h('div', { className: 'tbc-is' }, h('span', { className: 'tbc-il' }, tr('tvIn')), h('span', { className: 'tbc-t' }, inText)) : null,
                 inText && outText ? h('span', { className: 'tbc-idv', 'aria-hidden': true }) : null,
                 outText ? h('div', { className: 'tbc-is' }, h('span', { className: 'tbc-il' }, tr('tvOut')), h('span', { className: 'tbc-t', 'data-error': st === 'error' || undefined }, outText)) : null),
-              inspect ? h('button', { type: 'button', className: 'tbc-ins', onClick: inspect },
-                h(IconInspectOutlineRegular, { size: 14 }), tr('tvInspect')) : null) : null))
+              inspect
+                ? (InspectButton
+                  ? h(InspectButton, { label: tr('tvInspect'), onClick: inspect })
+                  : h('button', { type: 'button', className: 'tbc-ins', onClick: inspect },
+                    h(IconInspectOutlineRegular, { size: 14 }), tr('tvInspect')))
+                : null) : null))
         }
 
         function BoardFsWriteObserver(props) {
