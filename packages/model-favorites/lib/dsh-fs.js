@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { chmod, mkdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
@@ -172,7 +172,20 @@ export async function resolveMainRepoRoot(cwd) {
     const common = stdout.trim()
     if (common) {
       const resolvedCommon = isAbsolute(common) ? resolve(common) : resolve(key, common)
-      root = dirname(resolvedCommon)
+      if (basename(resolvedCommon) === '.git') {
+        root = dirname(resolvedCommon)
+      } else {
+        try {
+          const { stdout: topOut } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], {
+            cwd: key,
+            timeout: 2000,
+          })
+          const top = topOut.trim()
+          root = top ? resolve(key, top) : dirname(resolvedCommon)
+        } catch {
+          root = dirname(resolvedCommon)
+        }
+      }
     }
   } catch {
     const marker = `${sep}.agents${sep}worktrees${sep}`
@@ -200,8 +213,14 @@ export function isProtectedReadOnlyPath(candidate, dshHome = getDshHomeDir()) {
   }
   const base = basename(abs)
   if (PROTECTED_BASENAMES.has(base)) return true
-  if (base.startsWith('.migrated-') && base.endsWith('.json')) return true
+  if (base.startsWith('.migrated') && base.endsWith('.json')) return true
   if (base.endsWith('.error.json') || base.endsWith('.conflict.md')) return true
+  const memorialsRoot = join(dshHome, 'fs', 'memorials')
+  if (isWithinDir(memorialsRoot, abs)) {
+    const rel = relative(memorialsRoot, abs)
+    const parts = rel.split(sep).filter(Boolean)
+    if (parts.length >= 2 && parts[1] === 'revisions') return true
+  }
   const normalized = abs.replaceAll('\\', '/')
   if (normalized.includes('/.dsh/canvases/.meta/')) return true
   if (normalized.includes('/.dsh/fs/memorials/') && normalized.includes('/revisions/')) return true
@@ -386,15 +405,15 @@ export function getDshFsBus() {
   return created
 }
 
-async function resolveMountWritableDir(root) {
+async function resolveMountGrantDir(entry) {
+  const root = entry?.root
   if (typeof root !== 'string' || !root) return null
-  const abs = resolve(root)
   try {
-    const info = await stat(abs)
-    return info.isDirectory() ? abs : dirname(abs)
-  } catch {
-    return extname(abs) ? dirname(abs) : abs
-  }
+    const info = await stat(root)
+    if (info.isFile()) return dirname(root)
+    if (info.isDirectory()) return root
+  } catch {}
+  return /\.(?:yaml|yml|json|jsonl|md|txt)$/i.test(basename(root)) ? dirname(root) : root
 }
 
 async function ensureWritableCanonicalDir(dir) {
@@ -498,8 +517,8 @@ export function attachDshFsHostRuntime(ctx) {
         const desired = new Set()
         for (const entry of bus.mounts.values()) {
           if (entry.mode === 'rw' && entry.scope === 'global-rw' && entry.root) {
-            const writableDir = await resolveMountWritableDir(entry.root)
-            if (writableDir) desired.add(writableDir)
+            const grantDir = await resolveMountGrantDir(entry)
+            if (grantDir) desired.add(grantDir)
           }
         }
         if (typeof session.id === 'string' && session.id) {

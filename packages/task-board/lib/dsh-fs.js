@@ -172,7 +172,20 @@ export async function resolveMainRepoRoot(cwd) {
     const common = stdout.trim()
     if (common) {
       const resolvedCommon = isAbsolute(common) ? resolve(common) : resolve(key, common)
-      root = dirname(resolvedCommon)
+      if (basename(resolvedCommon) === '.git') {
+        root = dirname(resolvedCommon)
+      } else {
+        try {
+          const { stdout: topOut } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], {
+            cwd: key,
+            timeout: 2000,
+          })
+          const top = topOut.trim()
+          root = top ? resolve(key, top) : dirname(resolvedCommon)
+        } catch {
+          root = dirname(resolvedCommon)
+        }
+      }
     }
   } catch {
     const marker = `${sep}.agents${sep}worktrees${sep}`
@@ -230,6 +243,7 @@ export function isProtectedReadOnlyPath(candidate, dshHome = getDshHomeDir()) {
   }
   const base = basename(abs)
   if (PROTECTED_BASENAMES.has(base)) return true
+  if (base.startsWith('.migrated') && base.endsWith('.json')) return true
   if (base.endsWith('.error.json') || base.endsWith('.conflict.md')) return true
   const memorialsRoot = join(dshHome, 'fs', 'memorials')
   if (isWithinDir(memorialsRoot, abs)) {
@@ -425,6 +439,17 @@ export function getDshFsBus() {
   return created
 }
 
+async function resolveMountGrantDir(entry) {
+  const root = entry?.root
+  if (typeof root !== 'string' || !root) return null
+  try {
+    const info = await stat(root)
+    if (info.isFile()) return dirname(root)
+    if (info.isDirectory()) return root
+  } catch {}
+  return /\.(?:yaml|yml|json|jsonl|md|txt)$/i.test(basename(root)) ? dirname(root) : root
+}
+
 async function ensureWritableCanonicalDir(dir) {
   try {
     await mkdir(dir, { recursive: true })
@@ -469,7 +494,8 @@ export function attachDshFsHostRuntime(ctx) {
         const desired = new Set()
         for (const entry of bus.mounts.values()) {
           if (entry.mode === 'rw' && entry.scope === 'global-rw' && entry.root) {
-            desired.add(entry.root)
+            const grantDir = await resolveMountGrantDir(entry)
+            if (grantDir) desired.add(grantDir)
           }
         }
         if (typeof session.id === 'string' && session.id) {

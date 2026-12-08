@@ -105,7 +105,14 @@ export function isProtectedReadOnlyPath(candidate, dshHome = getDshHomeDir()) {
   }
   const base = basename(abs)
   if (PROTECTED_BASENAMES.has(base)) return true
+  if (base.startsWith('.migrated') && base.endsWith('.json')) return true
   if (base.endsWith('.error.json') || base.endsWith('.conflict.md')) return true
+  const memorialsRoot = join(dshHome, 'fs', 'memorials')
+  if (isWithinDir(memorialsRoot, abs)) {
+    const rel = relative(memorialsRoot, abs)
+    const parts = rel.split(sep).filter(Boolean)
+    if (parts.length >= 2 && parts[1] === 'revisions') return true
+  }
   const normalized = abs.replaceAll('\\', '/')
   if (normalized.includes('/.dsh/canvases/.meta/')) return true
   if (normalized.includes('/.dsh/fs/memorials/') && normalized.includes('/revisions/')) return true

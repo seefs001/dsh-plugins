@@ -15,10 +15,12 @@ export function safePathSegment(raw, fallback = 'unknown') {
   return cleaned || fallback
 }
 
+export function hasNulByte(value) {
+  return typeof value !== 'string' || value.includes('\0')
+}
+
 export function isWithinDir(root, target) {
-  if (typeof root !== 'string' || typeof target !== 'string' || root.includes('\0') || target.includes('\0')) {
-    return false
-  }
+  if (hasNulByte(root) || hasNulByte(target)) return false
   const resolvedRoot = resolve(root)
   const resolvedTarget = resolve(target)
   const rel = relative(resolvedRoot, resolvedTarget)

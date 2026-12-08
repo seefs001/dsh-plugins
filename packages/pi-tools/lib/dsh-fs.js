@@ -172,7 +172,20 @@ export async function resolveMainRepoRoot(cwd) {
     const common = stdout.trim()
     if (common) {
       const resolvedCommon = isAbsolute(common) ? resolve(common) : resolve(key, common)
-      root = dirname(resolvedCommon)
+      if (basename(resolvedCommon) === '.git') {
+        root = dirname(resolvedCommon)
+      } else {
+        try {
+          const { stdout: topOut } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], {
+            cwd: key,
+            timeout: 2000,
+          })
+          const top = topOut.trim()
+          root = top ? resolve(key, top) : dirname(resolvedCommon)
+        } catch {
+          root = dirname(resolvedCommon)
+        }
+      }
     }
   } catch {
     const marker = `${sep}.agents${sep}worktrees${sep}`
@@ -232,6 +245,12 @@ export function isProtectedReadOnlyPath(candidate, dshHome = getDshHomeDir()) {
   if (PROTECTED_BASENAMES.has(base)) return true
   if (base.startsWith('.migrated') && base.endsWith('.json')) return true
   if (base.endsWith('.error.json') || base.endsWith('.conflict.md')) return true
+  const memorialsRoot = join(dshHome, 'fs', 'memorials')
+  if (isWithinDir(memorialsRoot, abs)) {
+    const rel = relative(memorialsRoot, abs)
+    const parts = rel.split(sep).filter(Boolean)
+    if (parts.length >= 2 && parts[1] === 'revisions') return true
+  }
   const normalized = abs.replaceAll('\\', '/')
   if (normalized.includes('/.dsh/canvases/.meta/')) return true
   if (normalized.includes('/.dsh/fs/memorials/') && normalized.includes('/revisions/')) return true
