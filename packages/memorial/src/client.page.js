@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const {
       Button, Checkbox, CodeBlock, DisclosureRow, ImageLightbox, Input, MarkdownText,
-      Menu, Modal, SegmentedTabs, StateDot, Tag, Toast, Tooltip,
+      Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, Toast, Tooltip,
       writeClipboard,
       IconCheckCircleOutlineRegular, IconCheckOutlineRegular, IconChevronDownOutlineRegular,
       IconChevronLeftOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular,
@@ -302,8 +302,10 @@ window.__ModuleLoader__.load({
       modelFollowSessionNamed: 'Follow session ({model})',
       effortDefault: 'Model default',
       modelMissing: '(unavailable)',
-      settingsTitle: 'Memorial Generator',
-      settingsDesc: 'Follow each session’s active model by default, or pick a dedicated model and custom prompt. Custom prompts also apply to the memorial skill.',
+      settingsTitle: 'Memorial Settings',
+      settingsDesc: 'Configure review behavior and Memorial Generator defaults. Custom prompts also apply to the memorial skill.',
+      settingsAutoAdvanceLabel: 'Auto-advance after Mark Reviewed',
+      settingsAutoAdvanceHint: 'Off by default so marking a memorial reviewed keeps it open. Turn on to open the next unread memorial automatically in Inbox and Conversation view.',
       settingsModelLabel: 'Default Generator Model',
       settingsModelHint: 'Uses the session model when available, or another available model. Choose a model here to always use it. Generation does not post to chat.',
       settingsEffortLabel: 'Reasoning Effort',
@@ -661,8 +663,10 @@ window.__ModuleLoader__.load({
       modelFollowSessionNamed: '跟随会话模型（{model}）',
       effortDefault: '模型默认',
       modelMissing: '（不可用）',
-      settingsTitle: '奏折生成设置',
-      settingsDesc: '默认跟随各会话当前使用的模型，也可单独指定固定模型与自定义提示词。自定义提示词会同时生效于主会话的 memorial 技能。',
+      settingsTitle: '奏折设置',
+      settingsDesc: '配置阅毕后的跳转行为，以及默认奏折生成模型与自定义提示词。自定义提示词会同时生效于主会话的 memorial 技能。',
+      settingsAutoAdvanceLabel: '阅毕后自动跳至下一份',
+      settingsAutoAdvanceHint: '默认关闭，标为阅毕后留在当前奏折。开启后，在奏折箱和会话视图中阅毕后自动打开下一份未阅奏折。',
       settingsModelLabel: '默认生成模型',
       settingsModelHint: '默认沿用会话模型；不可用时会选择其他可用模型。也可在这里指定固定模型。生成奏折不会向对话发送消息。',
       settingsEffortLabel: '推理强度',
@@ -6381,6 +6385,7 @@ window.__ModuleLoader__.load({
           loading: s.loading,
           error: s.error,
           memorials: s.state?.memorials ?? [],
+          autoAdvanceOnReview: Boolean(s.state?.settings?.autoAdvanceOnReview),
           runtime: s.runtime ?? {},
           selectedId: s.selectedMemorialId,
           focusTarget: s.focusTarget,
@@ -6605,7 +6610,19 @@ window.__ModuleLoader__.load({
           [groupedSections, filtered],
         )
 
-        const active = filtered.find(m => m.id === snap.selectedId) ?? displayList[0] ?? null
+        const filterKey = `${filter}\0${query}\0${sessionFilter?.id || ''}`
+        const lastActiveRef = React.useRef({ id: null, filterKey: '', selectedId: null })
+        const active = filtered.find(m => m.id === snap.selectedId)
+          ?? (lastActiveRef.current.filterKey === filterKey
+              && lastActiveRef.current.selectedId === snap.selectedId
+              && lastActiveRef.current.id
+            ? snap.memorials.find(m => m.id === lastActiveRef.current.id) ?? null
+            : null)
+          ?? displayList[0]
+          ?? null
+        React.useLayoutEffect(() => {
+          lastActiveRef.current = { id: active?.id ?? null, filterKey, selectedId: snap.selectedId }
+        }, [active?.id, filterKey, snap.selectedId])
 
         const activeSessionMemorials = React.useMemo(
           () => (active?.sessionId ? snap.memorials.filter(m => m.sessionId === active.sessionId) : []),
@@ -6615,6 +6632,10 @@ window.__ModuleLoader__.load({
         const onAfterMarkReviewed = React.useCallback((memorialId, nextStatus, focusNext = false, _notify = null, isCurrent = true) => {
           if (nextStatus !== 'done') {
             showInboxToast(t('reopenedToast'), 'success')
+            return
+          }
+          if (!snap.autoAdvanceOnReview) {
+            showInboxToast(t('approvedToast'), 'success')
             return
           }
           const nextItem = findNextUnreadMemorial(displayList, memorialId)
@@ -6627,7 +6648,7 @@ window.__ModuleLoader__.load({
           } else {
             showInboxToast(t('approvedToast'), 'success')
           }
-        }, [displayList, showInboxToast, t])
+        }, [snap.autoAdvanceOnReview, displayList, showInboxToast, t])
 
         React.useEffect(() => {
           if (typeof window === 'undefined' || editorCtrl.isEditing) return undefined
@@ -6647,6 +6668,7 @@ window.__ModuleLoader__.load({
             if (!current) return
             e.preventDefault()
             if (step) {
+              if (displayList.length === 0) return
               const idx = focusedIdx >= 0 ? focusedIdx : displayList.indexOf(current)
               const nextIdx = Math.max(0, Math.min(displayList.length - 1, idx + step))
               store.selectMemorial(displayList[nextIdx].id)
@@ -7142,6 +7164,7 @@ window.__ModuleLoader__.load({
           && Object.is(a.loaded, b.loaded)
           && Object.is(a.error, b.error)
           && Object.is(a.memorial, b.memorial)
+          && Object.is(a.autoAdvanceOnReview, b.autoAdvanceOnReview)
           && Object.is(a.rt, b.rt)
           && Object.is(a.focusTarget, b.focusTarget)
           && Object.is(a.generatingInfo, b.generatingInfo)
@@ -7162,6 +7185,7 @@ window.__ModuleLoader__.load({
             loaded: s.loaded,
             error: s.error,
             memorial: active,
+            autoAdvanceOnReview: Boolean(s.state?.settings?.autoAdvanceOnReview),
             sessionMemorials,
             rt: sessionId ? (s.runtime?.[sessionId] ?? null) : null,
             focusTarget: s.focusTarget,
@@ -7183,6 +7207,10 @@ window.__ModuleLoader__.load({
             notify?.(t('reopenedToast'), 'success')
             return
           }
+          if (!snap.autoAdvanceOnReview) {
+            notify?.(t('approvedToast'), 'success')
+            return
+          }
           const nextItem = findNextUnreadMemorial(snap.sessionMemorials, memorialId)
           if (nextItem) {
             store.selectSessionMemorial(sessionId, nextItem.id)
@@ -7190,7 +7218,7 @@ window.__ModuleLoader__.load({
           } else {
             notify?.(snap.sessionMemorials.length > 1 ? t('approvedAllDoneToast') : t('approvedToast'), 'success')
           }
-        }, [snap.sessionMemorials, sessionId, t])
+        }, [snap.autoAdvanceOnReview, snap.sessionMemorials, sessionId, t])
         const createBoard = template => {
           if (!sessionId) return
           const nodes = template ? boardTemplateNodes(template, t) : null
@@ -7328,19 +7356,25 @@ window.__ModuleLoader__.load({
         const t = useT()
         const [loading, setLoading] = React.useState(true)
         const [saving, setSaving] = React.useState(false)
+        const [savingToggle, setSavingToggle] = React.useState(false)
         const [groups, setGroups] = React.useState([])
         const [failures, setFailures] = React.useState([])
         const [defaultPrompt, setDefaultPrompt] = React.useState('')
         const [routeVal, setRouteVal] = React.useState('')
         const [effort, setEffort] = React.useState('')
         const [customPrompt, setCustomPrompt] = React.useState('')
+        const [autoAdvanceOnReview, setAutoAdvanceOnReview] = React.useState(false)
         const [savedSnap, setSavedSnap] = React.useState({ routeVal: '', effort: '', customPrompt: '' })
         const [statusMsg, setStatusMsg] = React.useState('')
         const [err, setErr] = React.useState('')
+        const [toggleStatusMsg, setToggleStatusMsg] = React.useState('')
+        const [toggleErr, setToggleErr] = React.useState('')
 
         const load = React.useCallback(async () => {
           setLoading(true)
           setErr('')
+          setToggleErr('')
+          setToggleStatusMsg('')
           try {
             const res = await store.getSettings()
             const s = res?.settings ?? {}
@@ -7353,6 +7387,7 @@ window.__ModuleLoader__.load({
             setRouteVal(rk)
             setEffort(ef)
             setCustomPrompt(cp)
+            setAutoAdvanceOnReview(Boolean(s.autoAdvanceOnReview))
             setSavedSnap({ routeVal: rk, effort: ef, customPrompt: cp })
           } catch (error) {
             setErr(error?.message || String(error))
@@ -7366,6 +7401,21 @@ window.__ModuleLoader__.load({
         const efforts = effortsForRoute(groups, routeVal)
         const effortOptions = [{ value: '', label: t('effortDefault') }, ...efforts.map(e => ({ value: e.id, label: e.label || e.id }))]
         const dirty = routeVal !== savedSnap.routeVal || effort !== savedSnap.effort || customPrompt !== savedSnap.customPrompt
+
+        const saveAutoAdvance = async next => {
+          setSavingToggle(true)
+          setToggleErr('')
+          setToggleStatusMsg('')
+          try {
+            const res = await store.saveSettings({ autoAdvanceOnReview: Boolean(next) })
+            setAutoAdvanceOnReview(Boolean(res?.settings?.autoAdvanceOnReview))
+            setToggleStatusMsg(t('settingsSaved'))
+          } catch (error) {
+            setToggleErr(error?.message || String(error))
+          } finally {
+            setSavingToggle(false)
+          }
+        }
 
         const save = async () => {
           setSaving(true)
@@ -7408,9 +7458,23 @@ window.__ModuleLoader__.load({
             h('div', { className: 'mmp-col mmp-gap-xs mmp-min0' },
               h('h3', { className: 'mmp-set-title' }, t('settingsTitle')),
               h('p', { className: 'mmp-body-note' }, t('settingsDesc'))),
-            h(Button, { size: 'sm', variant: 'ghost', disabled: loading || saving, icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: () => void load() }, t('refresh'))),
+            h(Button, { size: 'sm', variant: 'ghost', disabled: loading || saving || savingToggle, icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: () => void load() }, t('refresh'))),
           loading ? h('p', { className: 'mmp-caption' }, t('settingsLoading')) : h('div', { className: 'mmp-col mmp-gap-md' },
             failures.length > 0 ? h('p', { className: 'mmp-caption' }, t('settingsPartial')) : null,
+            h('div', { className: 'mmp-set-card mmp-col mmp-gap-xs' },
+              h('div', { className: 'mmp-set-switch-row' },
+                h('div', { className: 'mmp-col mmp-gap-xs mmp-min0 mmp-set-switch-copy' },
+                  h('span', { className: 'mmp-field-lbl' }, t('settingsAutoAdvanceLabel')),
+                  h('p', { id: 'mmp-set-auto-advance-hint', className: 'mmp-caption' }, t('settingsAutoAdvanceHint'))),
+                h(Switch, {
+                  checked: autoAdvanceOnReview,
+                  disabled: savingToggle || saving,
+                  label: t('settingsAutoAdvanceLabel'),
+                  describedBy: 'mmp-set-auto-advance-hint',
+                  onChange: next => void saveAutoAdvance(next),
+                })),
+              toggleStatusMsg ? h('span', { className: 'mmp-caption' }, toggleStatusMsg) : null,
+              toggleErr ? h('p', { className: 'mmp-err', role: 'alert' }, toggleErr) : null),
             h('div', { className: 'mmp-set-card mmp-col mmp-gap-xs' },
               h('div', { className: 'mmp-set-grid' },
                 h('div', { className: 'mmp-col mmp-gap-xs' },
@@ -7819,6 +7883,9 @@ window.__ModuleLoader__.load({
 .mmp-set-head>button,.mmp-doc-topbar button{white-space:nowrap;flex-shrink:0}
 .mmp-set-title{margin:0;font-size:18px;font-weight:600;color:var(--dsw-alias-label-primary)}
 .mmp-set-card{padding:16px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4));border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
+.mmp-set-switch-row{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.mmp-set-switch-copy{flex:1 1 auto}
+.mmp-set-switch-row>button{flex-shrink:0}
 .mmp-set-foot{justify-content:flex-end}
 .mmp-set-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 .mmp-sel-btn{width:100%;justify-content:space-between}

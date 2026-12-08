@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS = {
   model: '',
   reasoningEffort: '',
   customPrompt: '',
+  autoAdvanceOnReview: false,
 }
 
 export function createInitialState() {
@@ -682,7 +683,8 @@ export function normalizeSettings(raw) {
   const model = provider ? clampText(src.model, 160) : ''
   const reasoningEffort = provider && model ? clampText(src.reasoningEffort, 60) : ''
   const customPrompt = clampText(src.customPrompt, MAX_CUSTOM_PROMPT_CHARS)
-  return { provider, model, reasoningEffort, customPrompt }
+  const autoAdvanceOnReview = src.autoAdvanceOnReview === true
+  return { provider, model, reasoningEffort, customPrompt, autoAdvanceOnReview }
 }
 
 export function normalizeState(raw) {
@@ -1043,6 +1045,9 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
   const nextDocRev = m => (Number.isInteger(m?.rev) && m.rev > 0 ? m.rev : Math.max(1, m?.currentVersion ?? 1)) + 1
 
   if (action === 'update_settings') {
+    if (rawOp.autoAdvanceOnReview !== undefined && typeof rawOp.autoAdvanceOnReview !== 'boolean') {
+      throw new OpError('autoAdvanceOnReview must be a boolean')
+    }
     const provider = typeof rawOp.provider === 'string' ? rawOp.provider.trim() : state.settings.provider
     const model = typeof rawOp.model === 'string' ? rawOp.model.trim() : state.settings.model
     const reasoningEffort = typeof rawOp.reasoningEffort === 'string'
@@ -1051,10 +1056,13 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     const customPrompt = typeof rawOp.customPrompt === 'string'
       ? rawOp.customPrompt
       : state.settings.customPrompt
+    const autoAdvanceOnReview = typeof rawOp.autoAdvanceOnReview === 'boolean'
+      ? rawOp.autoAdvanceOnReview
+      : Boolean(state.settings.autoAdvanceOnReview)
     if (Boolean(provider) !== Boolean(model)) {
       throw new OpError('Select both a provider and a model, or clear both to follow the session')
     }
-    const settings = normalizeSettings({ provider, model, reasoningEffort, customPrompt })
+    const settings = normalizeSettings({ provider, model, reasoningEffort, customPrompt, autoAdvanceOnReview })
     const nextState = pruneState({ version: 1, rev: state.rev + 1, settings, memorials: state.memorials })
     return { state: nextState, result: { settings } }
   }

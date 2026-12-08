@@ -802,32 +802,41 @@ export function apply(ctx) {
       const body = await readJsonObject(req, res)
       if (!body) return
       try {
-        const provider = typeof body.provider === 'string' ? body.provider.trim() : ''
-        const model = typeof body.model === 'string' ? body.model.trim() : ''
-        const reasoningEffort = typeof body.reasoningEffort === 'string' ? body.reasoningEffort.trim() : ''
-        if (Boolean(provider) !== Boolean(model)) {
-          throw new OpError('Select both a provider and a model, or clear both to follow the session')
+        const hasRoute = body.provider !== undefined || body.model !== undefined || body.reasoningEffort !== undefined
+        const op = { action: 'update_settings' }
+        if (hasRoute) {
+          const provider = typeof body.provider === 'string' ? body.provider.trim() : ''
+          const model = typeof body.model === 'string' ? body.model.trim() : ''
+          const reasoningEffort = typeof body.reasoningEffort === 'string' ? body.reasoningEffort.trim() : ''
+          if (Boolean(provider) !== Boolean(model)) {
+            throw new OpError('Select both a provider and a model, or clear both to follow the session')
+          }
+          if (provider) {
+            if (provider.startsWith('acp-')) {
+              throw new OpError('ACP execution engines cannot be used as background Memorial generators; choose a standard LLM model')
+            }
+            const catalog = await ctx.modelController.catalog()
+            const selected = catalog?.groups?.find(g => g.id === provider)?.models?.find(m => m.id === model)
+            if (!selected) {
+              throw new OpError('Selected model is unavailable; refresh the model list')
+            }
+            if (reasoningEffort && !selected.reasoning?.efforts?.some(e => e.id === reasoningEffort)) {
+              throw new OpError('Unsupported reasoning effort for the selected model')
+            }
+          }
+          op.provider = provider
+          op.model = model
+          op.reasoningEffort = reasoningEffort
         }
-        if (provider) {
-          if (provider.startsWith('acp-')) {
-            throw new OpError('ACP execution engines cannot be used as background Memorial generators; choose a standard LLM model')
-          }
-          const catalog = await ctx.modelController.catalog()
-          const selected = catalog?.groups?.find(g => g.id === provider)?.models?.find(m => m.id === model)
-          if (!selected) {
-            throw new OpError('Selected model is unavailable; refresh the model list')
-          }
-          if (reasoningEffort && !selected.reasoning?.efforts?.some(e => e.id === reasoningEffort)) {
-            throw new OpError('Unsupported reasoning effort for the selected model')
-          }
+        if (typeof body.customPrompt === 'string') {
+          op.customPrompt = body.customPrompt
         }
-        const { state, result } = await runOp({
-          action: 'update_settings',
-          provider,
-          model,
-          reasoningEffort,
-          customPrompt: typeof body.customPrompt === 'string' ? body.customPrompt : '',
-        })
+        if (typeof body.autoAdvanceOnReview === 'boolean') {
+          op.autoAdvanceOnReview = body.autoAdvanceOnReview
+        } else if (body.autoAdvanceOnReview !== undefined) {
+          throw new OpError('autoAdvanceOnReview must be a boolean')
+        }
+        const { state, result } = await runOp(op)
         sendJson(res, 200, { ok: true, rev: state.rev, settings: result.settings, state })
       } catch (error) {
         sendOpError(res, error, 'settings_save_failed')

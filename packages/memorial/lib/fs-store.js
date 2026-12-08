@@ -959,6 +959,7 @@ export function serializeSettingsYaml(settings) {
     model: typeof settings?.model === 'string' ? settings.model : '',
     reasoningEffort: typeof settings?.reasoningEffort === 'string' ? settings.reasoningEffort : '',
     customPrompt: typeof settings?.customPrompt === 'string' ? settings.customPrompt : '',
+    autoAdvanceOnReview: settings?.autoAdvanceOnReview === true,
   })
 }
 
