@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DSH_PRIMITIVES_EXPORTS } from './dsh-primitives-exports.mjs'
+import { DSH_THEME_TOKENS } from './dsh-theme-tokens.mjs'
 
 const PRIMITIVES_MODULE = '@deepseek-ai/dsh-client-ui-primitives'
 const PRIMITIVE_META_PROPS = new Set(['__esModule', 'default', 'then', 'prototype', 'toJSON'])
@@ -59,6 +60,10 @@ function isPackageFile(rel) {
 
 function isClientFile(rel) {
   return isPackageFile(rel) && !isTestFile(rel) && /(?:^|\/)(?:lib\/client|src\/client|client)(?:\.[A-Za-z0-9._-]+)?\.js$/.test(rel)
+}
+
+function isClientStyleFile(rel) {
+  return isClientFile(rel) || (isPackageFile(rel) && !isTestFile(rel) && /(?:^|\/)src\/[A-Za-z0-9._-]*styles[A-Za-z0-9._-]*\.js$/.test(rel))
 }
 
 function isServerFile(rel) {
@@ -698,7 +703,7 @@ const requireMobileBackdropFallback = {
   },
   create(context) {
     const rel = getRelPath(context)
-    if (!isClientFile(rel)) return {}
+    if (!isClientStyleFile(rel)) return {}
 
     const HAS_BACKDROP = /(?<![a-z-])backdrop-filter\s*:\s*(?!none\b|initial\b|unset\b)/i
     const HAS_MOBILE_FALLBACK = /@media[^{]*(?:max-width|pointer\s*:\s*coarse)[^{]*\{[\s\S]*?backdrop-filter\s*:\s*none\b/i
@@ -730,7 +735,7 @@ const noUnconstrainedNowrap = {
   },
   create(context) {
     const rel = getRelPath(context)
-    if (!isClientFile(rel)) return {}
+    if (!isClientStyleFile(rel)) return {}
 
     const BLOCK_RE = /([^{};@][^{}]*?)\{([^{}]+)\}/g
     const MIN_WIDTH_ZERO = /(?:^|[;\s])min-width\s*:\s*0(?:px|rem|em|%)?(?=\s*(?:;|!|$))/i
@@ -2027,6 +2032,179 @@ const requireImeGuard = {
   },
 }
 
+const requireHoverMediaGuard = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Require :hover rules in client CSS to be wrapped in @media (hover: hover).' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientStyleFile(rel)) return {}
+
+    const HOVER_MEDIA_RE = /@media\b[^{]*\(\s*hover\s*:\s*hover\s*\)/i
+
+    function findUnguardedHover(css) {
+      const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '')
+      const stack = []
+      let buf = ''
+      let quote = ''
+      for (let i = 0; i < cleaned.length; i++) {
+        const ch = cleaned[i]
+        if (quote) {
+          if (ch === '\\') { i++; continue }
+          if (ch === quote) quote = ''
+          continue
+        }
+        if (ch === '"' || ch === "'") { quote = ch; continue }
+        if (ch === '{') {
+          const header = buf.trim()
+          const inHoverMedia = stack.some(entry => entry.hoverMedia)
+          const isHoverMedia = HOVER_MEDIA_RE.test(header)
+          if (header && !header.startsWith('@') && !inHoverMedia && /:hover\b/.test(header)) {
+            return header.slice(0, 80)
+          }
+          stack.push({ hoverMedia: isHoverMedia })
+          buf = ''
+        } else if (ch === '}') {
+          stack.pop()
+          buf = ''
+        } else if (ch === ';') {
+          buf = ''
+        } else {
+          buf += ch
+        }
+      }
+      return null
+    }
+
+    function check(node) {
+      const text = getStringContent(node)
+      if (!text || !text.includes(':hover') || !text.includes('{')) return
+      const selector = findUnguardedHover(text)
+      if (selector) {
+        context.report({
+          node,
+          message: `CSS rule "${selector}" uses :hover outside @media (hover: hover), causing sticky hover states on touch devices.`,
+        })
+      }
+    }
+
+    return {
+      TemplateLiteral: check,
+      Literal(node) {
+        if (typeof node.value === 'string') check(node)
+      },
+    }
+  },
+}
+
+const validDswTokens = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Reject references to undefined --dsw-* theme tokens in client code.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientStyleFile(rel)) return {}
+
+    const TOKEN_RE = /var\(\s*(--dsw-[a-z0-9-]+)\b/g
+
+    function check(node) {
+      const text = getStringContent(node)
+      if (!text || !text.includes('--dsw-')) return
+      TOKEN_RE.lastIndex = 0
+      let match
+      while ((match = TOKEN_RE.exec(text)) !== null) {
+        const token = match[1]
+        if (!DSH_THEME_TOKENS.has(token)) {
+          context.report({
+            node,
+            message: `Unknown host theme token "${token}". Use a token defined in @deepseek-ai/dsh-client-ui-theme (scripts/dsh-theme-tokens.mjs).`,
+          })
+          return
+        }
+      }
+    }
+
+    return {
+      TemplateLiteral: check,
+      Literal(node) {
+        if (typeof node.value === 'string') check(node)
+      },
+    }
+  },
+}
+
+const no100vhMobile = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Prefer dvh over 100vh in client CSS stylesheets to prevent mobile browser toolbar clipping.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientStyleFile(rel)) return {}
+
+    const VH_RE = /\b100vh\b/i
+
+    function check(node) {
+      const text = getStringContent(node)
+      if (!text || !text.includes('{') || !text.includes('}') || !VH_RE.test(text)) return
+      context.report({
+        node,
+        message: 'Avoid bare 100vh in client stylesheets; use 100dvh so mobile browser address bars do not clip overlays or drawers.',
+      })
+    }
+
+    return {
+      TemplateLiteral: check,
+      Literal(node) {
+        if (typeof node.value === 'string') check(node)
+      },
+    }
+  },
+}
+
+const noFocusOutlineNone = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Forbid removing :focus-visible outlines without providing a visible focus replacement.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientStyleFile(rel)) return {}
+
+    const BLOCK_RE = /([^{};@][^{}]*?)\{([^{}]+)\}/g
+    const OUTLINE_NONE = /(?:^|[;\s])outline\s*:\s*(?:none|0(?:px)?)(?=\s*(?:;|!|$))/i
+    const REPLACEMENT_RING = /(?:^|[;\s])(?:box-shadow|border(?:-color)?)\s*:/i
+
+    function check(node) {
+      const text = getStringContent(node)
+      if (!text || !text.includes(':focus-visible') || !text.includes('outline')) return
+      BLOCK_RE.lastIndex = 0
+      let match
+      while ((match = BLOCK_RE.exec(text)) !== null) {
+        const selector = match[1].trim()
+        const body = match[2]
+        if (!selector || selector.startsWith('@') || !selector.includes(':focus-visible')) continue
+        if (OUTLINE_NONE.test(body) && !REPLACEMENT_RING.test(body)) {
+          context.report({
+            node,
+            message: `CSS rule "${selector.slice(0, 60)}" removes :focus-visible outline without a visible box-shadow or border-color focus ring.`,
+          })
+          return
+        }
+      }
+    }
+
+    return {
+      TemplateLiteral: check,
+      Literal(node) {
+        if (typeof node.value === 'string') check(node)
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: 'dsh' },
   rules: {
@@ -2041,6 +2219,10 @@ export default {
     'no-broad-session-subscription': noBroadSessionSubscription,
     'require-mobile-backdrop-fallback': requireMobileBackdropFallback,
     'no-unconstrained-nowrap': noUnconstrainedNowrap,
+    'require-hover-media-guard': requireHoverMediaGuard,
+    'valid-dsw-tokens': validDswTokens,
+    'no-100vh-mobile': no100vhMobile,
+    'no-focus-outline-none': noFocusOutlineNone,
     'safe-intervals': safeIntervals,
     'no-new-always-on-observers': noNewAlwaysOnObservers,
     'no-server-hot-sync-fs': noServerHotSyncFs,

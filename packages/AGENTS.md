@@ -19,8 +19,14 @@
 
 ## 界面
 
+- 宿主原生 UI 原语白名单（`@deepseek-ai/dsh-client-ui-primitives`，完整导出表见 `scripts/dsh-primitives-exports.mjs`，由 `dsh/valid-ui-primitives` 静态校验）：
+  - 交互控件：`Button`、`Input`、`Checkbox`（`onChange(checked)` 接收布尔值）、`Switch`（必传 `label`）、`SegmentedControl`、`SegmentedTabs`（必传 `label`）、`InlineEditor`。
+  - 弹层与反馈：`Tooltip`（用 `label` 且必传 `portal: true`）、`Modal`（非 `headless` 必传 `closeLabel`）、`Menu` / `MenuSurface` / `MenuGroup` / `MenuItemButton`（必传 `portal: true`；替代 `<select>` 与自绘 Popover/Dropdown，宿主无 `Popover`/`Dropdown` 导出）、`HoverCard`、`Toast`（必传 `onDone`）、`RiskConfirmation`、`ImageLightbox`。
+  - 内容与工具行：`DisclosureRow`（替代 `<details>`；工具行样式对齐宿主 `ToolRow` 约定）、`InspectButton`、`Pill`、`Tag`、`StateDot`、`MarkdownText`（必传 `text` 与 `labels`）、`CodeBlock`、`DiffBlock`、`TerminalBlock`、`ReadBlock`、`JsonTree`。
+  - 图标与令牌：优先 1px `Icon*OutlineRegular`、颜色与圆角统一用 `--dsw-*` 令牌、剪贴板优先 `writeClipboard`。
 - 工具行对齐宿主 `ToolRow` / `DisclosureRow`：24px 单行、展开缩进 4px、双列 IN/OUT，分隔点用 `data-shimmer-decoration`。Inspect 在 hover 或 focus 时显示，边框用 `--dsw-alias-border-l3`。
 - `conversation.chat.assistant-actions` 用 `{ sessionId, messageId }` 从 Host 读取真实消息。按钮用 28×28 图标和 Tooltip，由宿主 `[data-actions-reveal]` 控制显隐。侧栏收起时 `sidebar.panellist.trailing` 已绝对定位，不在角标叠加绝对定位。
 - 图标优先用 1px `Icon*OutlineRegular`，颜色用 `--dsw-*` 令牌并核对浅色模式。深色托盘需比卡片深；`--dsw-alias-bg-module-platform` 比 `--dsw-alias-card-fill` 亮。
 - 静态 CSS 注册在模块的 `meta().stylesheets`，让 `DocumentStyles` 排序，不在 `apply` 中向 `document.head` 插入样式。入口和懒加载块使用不同的样式路径键；覆盖 `Button`、`CodeBlock` 的状态或伪类时核对选择器优先级。
 - 视口不超过 600px 或容器不超过 460px 时折叠顶栏、底栏控件。关闭毛玻璃后，窄屏和粗指针下的弹层要用不透明的 `--dsw-alias-bg-*` 背景。粗指针输入字号至少 16px，悬停样式限 `@media (hover: hover)`。全局快捷键避开按钮、链接、菜单与已打开的 Modal。
+- 每次修改 `packages/<name>/src/client*.js` 后，运行 `node scripts/verify-changed.mjs --pkg <name>` 重建产物、检查 `< 64 KiB` 体积预算、跑 Oxlint/单测，并在 Node 烟雾环境中校验 `apply(ctx)`、原语导出与槽位标签求值。
