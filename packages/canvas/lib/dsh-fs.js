@@ -486,13 +486,13 @@ export function attachDshFsHostRuntime(ctx) {
         }
       }
 
-      scope.on('session/created', ({ session }) => { void reconcileSession(session) })
+      scope.on('session/created', session => { void reconcileSession(session) })
       scope.on('agent/created', ({ agent }) => { void reconcileSession(agent?.session) })
       scope.on('agent/pre-step', async ({ agent }, next) => {
         await reconcileSession(agent?.session)
         return next()
       })
-      scope.on('session/disposed', ({ session }) => { releaseSession(session) })
+      scope.on('session/disposed', session => { releaseSession(session) })
       const unsubMounts = bus.subscribeMounts(() => {
         for (const session of liveSessions) void reconcileSession(session)
       })

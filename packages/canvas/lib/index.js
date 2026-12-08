@@ -388,9 +388,10 @@ export function apply(ctx) {
   }
 
   if (typeof ctx.on === 'function') {
-    ctx.on('session/created', ({ session }) => {
+    ctx.on('session/created', session => {
+      if (!session) return
       const wd = ctx.get?.('workingDirectory')
-      const cwd = (typeof wd?.get === 'function' ? wd.get(session) : '') || session?.header?.cwd || ''
+      const cwd = (typeof wd?.get === 'function' ? wd.get(session) : '') || session.header?.cwd || ''
       if (cwd && isAbsolute(cwd)) void ensureWorkspaceMount(cwd)
     })
   }
@@ -400,7 +401,7 @@ export function apply(ctx) {
     broadcastDataTick()
   })
 
-  const agentCwd = agent => ctx.get('workingDirectory')?.get(agent?.session) ?? agent?.session?.header?.cwd ?? ''
+  const agentCwd = agent => (agent?.session ? ctx.get('workingDirectory')?.get(agent.session) : undefined) ?? agent?.session?.header?.cwd ?? ''
 
   const resolveSessionCwd = (sessionId, fallbackCwd = '') => {
     for (const agent of agentHandles.keys()) {

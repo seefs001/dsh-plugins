@@ -1695,7 +1695,7 @@ window.__ModuleLoader__.load({
 
         const regSlot = (name, opts, comp) => ctx.slots.inject(name, () => ctx.slots.register({ name, ...opts }, comp))
         for (const key of ['board_read', 'board_write']) regSlot('tool.call.toolview', { key, locale: NS, priority: -10 }, BoardToolRow)
-        for (const key of ['write', 'edit']) regSlot('tool.call.toolview', { key, locale: NS, priority: -20 }, BoardFsWriteObserver)
+        for (const key of ['write', 'edit']) regSlot('tool.call.toolview', { key, locale: NS, priority: -30 }, BoardFsWriteObserver)
         regSlot('sidebar.panellist', { id: PANEL_ID, order: 35, locale: NS, label: () => t('panel') }, ({ size }) => h(IconBoard, { size: size ?? 16 }))
         regSlot('sidebar.panellist.trailing', { id: PANEL_ID, locale: NS }, SidebarAttentionBadge)
         regSlot('main', { key: PANEL_ID, locale: NS, children: { [CONV_SLOT]: { kind: 'single', scope: 'session' } } }, LazyBoardPage)
