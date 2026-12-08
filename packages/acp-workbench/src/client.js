@@ -2555,6 +2555,7 @@ window.__ModuleLoader__.load({
           const visible = React.useMemo(() => scope ? rows.filter(row => row.seq === scope.row.seq || origin.get(row.seq) === scope || receiptFor.get(row.seq) === scope.row.seq) : rows, [rows, scope, origin, receiptFor])
           const approvals = React.useMemo(() => callPermissions(rows), [rows])
           const receipts = React.useMemo(() => new Map(rows.filter(r => r.kind === 'answered' || r.kind === 'expired' || r.type === 'interaction-result' || r.type === 'interaction-expired').map(r => [r.id ?? r.data?.id, r])), [rows])
+          const qaRequestIds = React.useMemo(() => new Set(visible.filter(r => (r.kind === 'interaction' && (r.interaction === 'question' || r.interaction === 'form' || r.interaction === 'url')) || (r.type === 'interaction' && (r.data?.kind === 'question' || r.data?.kind === 'form' || r.data?.kind === 'url'))).map(r => r.id ?? r.data?.id).filter(Boolean)), [visible])
           const { items: compact, groups } = React.useMemo(() => projectCallRuns(visible, cwd, approvals, tasks), [visible, cwd, approvals, tasks])
           const level = React.useSyncExternalStore(watchLevel, levelSnapshot, levelSnapshot), tab = React.useId()
           const [opened, setOpened] = React.useState(() => new Set())
@@ -2586,6 +2587,10 @@ window.__ModuleLoader__.load({
             if (row.kind === 'stderr' || row.kind === 'log') return h(StderrRow, { key, text: row.text })
             if (row.kind === 'error') return h('div', { key, className: 'aw-event', 'data-tone': 'error' }, row.message)
             if ((row.kind === 'interaction' && row.interaction === 'permission') || (row.type === 'interaction' && row.data?.kind === 'permission')) return h(PermissionHistory, { key, row, sessionId: recordId, cwd, receipt: receipts.get(row.id ?? row.data?.id) })
+            if ((row.kind === 'interaction' && (row.interaction === 'question' || row.interaction === 'form' || row.interaction === 'url')) || (row.type === 'interaction' && (row.data?.kind === 'question' || row.data?.kind === 'form' || row.data?.kind === 'url'))) {
+              return h(QuestionHistory, { key, row, receipt: receipts.get(row.id ?? row.data?.id), live })
+            }
+            if ((row.kind === 'answered' || row.kind === 'expired' || row.type === 'interaction-result' || row.type === 'interaction-expired') && qaRequestIds.has(row.id ?? row.data?.id)) return null
             if (row.kind === 'interaction') return h(EventRow, { key, live, row: { type: 'interaction', data: { kind: row.interaction, params: { title: row.title } } } })
             if (row.kind === 'answered') return h(EventRow, { key, live, row: { type: 'interaction-result', data: { automatic: row.automatic, optionName: row.optionName, answers: row.answers, result: { action: row.formAction, outcome: { outcome: row.outcome, optionId: row.optionId, reason: row.reason } } } } })
             if (row.kind === 'expired') return h(EventRow, { key, live, row: { type: 'interaction-expired', data: { reason: row.reason } } })
@@ -2672,6 +2677,13 @@ window.__ModuleLoader__.load({
                 h('span', null, t('permitPast')),
                 h(IconChevronDownOutlineRegular, { size: 12, className: 'aw-permit-chevron' })) : null),
             open ? row.data ? render(row) : h(PinnedPermissionEvent, { key: `${sessionId}:${row.seq}`, sessionId, seq: row.seq, render }) : null)
+        }
+
+        function QuestionHistory(props) {
+          const views = useQaViews()
+          if (views?.QuestionHistory) return h(views.QuestionHistory, props)
+          const row = props.row
+          return h(EventRow, { live: props.live, row: row.data ? row : { type: 'interaction', data: { kind: row.interaction, params: { title: row.title } } } })
         }
 
         function parseRecommendedLabel(raw) {
@@ -5887,6 +5899,97 @@ window.__ModuleLoader__.load({
         }
 
         const GREP_PATHS_PRIORITY = -5
+        const ASK_QA_PRIORITY = -5
+
+        let qaViews = null
+        let qaPromise = null
+        const qaListeners = new Set()
+        const initQa = mod => {
+          if (!qaViews && mod?.createQaViews) {
+            qaViews = mod.createQaViews({ ctx, findBaseToolView, askPriority: ASK_QA_PRIORITY })
+          }
+          return qaViews
+        }
+        const loadQa = () => {
+          if (qaViews) return Promise.resolve(qaViews)
+          if (typeof require.syncChunk === 'function') {
+            try {
+              const views = initQa(require.syncChunk('./client.qa.js'))
+              if (views) return Promise.resolve(views)
+            } catch {}
+          }
+          if (!qaPromise) {
+            qaPromise = require.async('./client.qa.js').then(mod => {
+              const views = initQa(mod)
+              qaListeners.forEach(fn => fn())
+              return views
+            }).catch(err => {
+              qaPromise = null
+              throw err
+            })
+          }
+          return qaPromise
+        }
+        function useQaViews() {
+          const [views, setViews] = React.useState(() => {
+            if (!qaViews && typeof require.syncChunk === 'function') {
+              try { initQa(require.syncChunk('./client.qa.js')) } catch {}
+            }
+            return qaViews
+          })
+          React.useEffect(() => {
+            if (views) return undefined
+            if (qaViews) { setViews(qaViews); return undefined }
+            let alive = true
+            const onReady = () => { if (alive && qaViews) setViews(qaViews) }
+            qaListeners.add(onReady)
+            loadQa().then(v => { if (alive && v) setViews(v) }, () => {})
+            return () => { alive = false; qaListeners.delete(onReady) }
+          }, [views])
+          return views
+        }
+
+        const AcpQuestionReplyView = memoComp(function AcpQuestionReplyView(props) {
+          const views = useQaViews()
+          const localeRev = React.useSyncExternalStore(
+            listener => ctx.locale.subscribe(listener),
+            () => ctx.locale.getSnapshot()?.revision ?? 0,
+          )
+          const fallback = React.useMemo(() => {
+            if (views?.QuestionReplyView) return null
+            const entry = ctx.slots.entries?.('conversation.chat.node')?.find(
+              item => item.options?.key === 'question-reply' && (item.options?.priority ?? 0) >= 0 && item.component !== AcpQuestionReplyView,
+            )
+            if (!entry) return null
+            const injectFn = entry.inject ?? entry.options?.inject
+            const injected = typeof injectFn === 'function' ? injectFn(props.sessionId) : undefined
+            const baseLocale = entry.locale ?? entry.options?.locale ?? 'question'
+            const boundT = ctx.locale.bind(baseLocale)
+            return { comp: entry.component, extra: { ...(injected && typeof injected === 'object' ? injected : undefined), t: (key, params) => boundT(key, params) } }
+          }, [views, props.sessionId, localeRev])
+          if (views?.QuestionReplyView) return h(views.QuestionReplyView, props)
+          return fallback ? h(fallback.comp, { ...props, ...fallback.extra }) : null
+        })
+
+        function AcpAskQuestionRow(props) {
+          const views = useQaViews()
+          const localeRev = React.useSyncExternalStore(
+            listener => ctx.locale.subscribe(listener),
+            () => ctx.locale.getSnapshot()?.revision ?? 0,
+          )
+          const fallback = React.useMemo(() => {
+            if (views?.AskQuestionRow) return null
+            const base = findBaseToolView('ask_user_question', AcpAskQuestionRow, ASK_QA_PRIORITY)
+            if (!base) return null
+            const injectFn = base.inject ?? base.options?.inject
+            const injected = typeof injectFn === 'function' ? injectFn(props.sessionId) : undefined
+            const baseLocale = base.locale ?? base.options?.locale ?? 'conversation'
+            const boundT = ctx.locale.bind(baseLocale)
+            return { comp: base.component, extra: { ...(injected && typeof injected === 'object' ? injected : undefined), t: (key, params) => boundT(key, params) } }
+          }, [views, props.sessionId, localeRev])
+          if (views?.AskQuestionRow) return h(views.AskQuestionRow, { ...props, selfComp: AcpAskQuestionRow })
+          return fallback ? h(fallback.comp, { ...props, ...fallback.extra }) : null
+        }
         function tvParseArgs(block) {
           const raw = ('kind' in block ? block.call?.argsRaw : block.argsRaw) ?? ''
           try {
@@ -6325,8 +6428,16 @@ window.__ModuleLoader__.load({
             } : {}
           },
         }, SubagentContextRouter))
+        ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
+          name: 'conversation.chat.node',
+          key: 'question-reply',
+          priority: ASK_QA_PRIORITY,
+          locale: NS,
+          inject: sessionId => ({ sessionId }),
+        }, AcpQuestionReplyView))
         ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({ name: 'conversation.chat.turnTail', id: 'acp-reply-collapse', order: 10, locale: NS, inject: sessionId => ({ sessionId }) }, AcpTurnReplyToggle))
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'grep', priority: GREP_PATHS_PRIORITY, locale: 'conversation' }, GrepPathsRow))
+        ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'ask_user_question', priority: ASK_QA_PRIORITY, locale: NS }, AcpAskQuestionRow))
         for (const key of Object.keys(ACP_TOOLVIEW_SPECS)) {
           ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key, priority: -5, locale: NS }, AcpCustomToolRow))
         }

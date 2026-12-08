@@ -9,7 +9,7 @@ const KNOWN_CLAUDE_CONTEXT = [
   { match: /\bclaude[-_ ]?sonnet[-_ ]+5\b|\bsonnet\s+5\b/iu, size: 200_000 },
 ]
 
-const INTERACTIVE_TOOLS = new Set(['EnterPlanMode', 'ExitPlanMode', 'AskUserQuestion', 'ask_user_question'])
+const INTERACTIVE_TOOLS = new Set(['EnterPlanMode', 'ExitPlanMode', 'AskUserQuestion', 'ask_question', 'ask_user_question', 'request_user_input'])
 const SHELL_TOOL_NAMES = new Set(['Bash', 'PowerShell', 'Shell', 'bash', 'powershell', 'run_command', 'exec_command', 'run_terminal_command'])
 const FETCH_TOOL_NAMES = new Set(['WebFetch', 'read_url_content', 'WebSearch', 'search_web', 'web_fetch', 'web_search'])
 const SEARCH_TOOL_NAMES = new Set(['Grep', 'Glob', 'grep_search', 'find_by_name', 'list_dir', 'LS', 'grep', 'glob', 'find', 'ls'])

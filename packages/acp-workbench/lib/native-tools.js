@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { acpToolNameOf, extractToolStartInput } from './adapters.js'
+import { pairAnswersToQuestions, stripRecommendedLabel } from './forms.js'
 
 const MAX_TOOL_NAME = 64
 const MAX_READ_LINES = 5000
@@ -553,9 +554,10 @@ function isGlobTool(tool, input) {
 function normalizeAskQuestions(raw) {
   if (!Array.isArray(raw)) return []
   return raw
-    .filter(item => isPlainObject(item) && typeof item.question === 'string' && item.question.trim())
+    .filter(item => isPlainObject(item) && (firstText(item.question, item.prompt) !== undefined))
     .map((item, index) => {
       const id = firstText(item.id) ?? `q_${index + 1}`
+      const question = firstText(item.question, item.prompt)
       const options = Array.isArray(item.options)
         ? item.options.flatMap(opt => {
           if (typeof opt === 'string' && opt.trim()) return [{ label: opt.trim() }]
@@ -567,11 +569,14 @@ function normalizeAskQuestions(raw) {
         : undefined
       const multi = typeof item.multi_select === 'boolean' ? item.multi_select
         : typeof item.multiSelect === 'boolean' ? item.multiSelect
-          : typeof item.is_multi_select === 'boolean' ? item.is_multi_select : undefined
+          : typeof item.is_multi_select === 'boolean' ? item.is_multi_select
+            : typeof item.allowMultiple === 'boolean' ? item.allowMultiple : undefined
+      const detail = firstText(item.detail, item.description)
       return {
         id,
-        question: item.question.trim(),
+        question,
         ...(typeof item.header === 'string' && item.header.trim() ? { header: item.header.trim() } : {}),
+        ...(detail ? { detail } : {}),
         ...(options?.length ? { options } : {}),
         ...(multi !== undefined ? { multi_select: multi } : {}),
       }
@@ -677,7 +682,7 @@ export function mapToolCall(tool, terminal, options) {
     return { name: 'send_message', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'other' }
   }
 
-  if (rawName === 'AskUserQuestion' || rawName === 'ask_question' || rawName === 'ask_user_question') {
+  if (rawName === 'AskUserQuestion' || rawName === 'ask_question' || rawName === 'ask_user_question' || rawName === 'request_user_input') {
     const questions = normalizeAskQuestions(input.questions)
     if (questions.length > 0) {
       const argsObj = { questions }
@@ -1118,7 +1123,143 @@ function isCallFailed(tool, originalKind, exitCode, signal) {
   return false
 }
 
-export function mapToolResult(mappedCall, tool, terminal, { cwd, aborted = false, interrupted = false, savedImages = [], subagentName } = {}) {
+function matchOptionOrCustom(rawValue, options) {
+  const values = Array.isArray(rawValue)
+    ? rawValue.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim())
+    : typeof rawValue === 'string' && rawValue.trim()
+      ? [rawValue.trim()]
+      : []
+  if (!values.length) return { selected: [] }
+  const optLabels = Array.isArray(options) ? options.map(o => o.label).filter(l => typeof l === 'string' && l.trim()) : []
+  if (!optLabels.length) return { selected: [], custom: values.join(', ') }
+  const selected = []
+  const customParts = []
+  for (const val of values) {
+    const cleanVal = stripRecommendedLabel(val).label
+    const matched = optLabels.find(l => l === val || stripRecommendedLabel(l).label === cleanVal)
+    if (matched) {
+      const stripped = stripRecommendedLabel(matched).label
+      selected.push(optLabels.some(l => l === stripped && l !== matched) ? matched : stripped)
+    } else {
+      customParts.push(val)
+    }
+  }
+  return { selected, ...(customParts.length ? { custom: customParts.join(', ') } : {}) }
+}
+
+function parseAskQuestionAnswers(questions, tool, text) {
+  if (!Array.isArray(questions) || !questions.length) return null
+  const tryObject = obj => {
+    if (!isPlainObject(obj)) return null
+    if (Array.isArray(obj.answers)) {
+      const byId = new Map()
+      for (const item of obj.answers) {
+        if (!isPlainObject(item) || typeof item.id !== 'string' || !Array.isArray(item.selected)) return null
+        if (!item.selected.every(v => typeof v === 'string')) return null
+        if (item.custom !== undefined && typeof item.custom !== 'string') return null
+        byId.set(item.id, item)
+      }
+      if (questions.every(q => byId.has(q.id))) {
+        return questions.map(q => {
+          const item = byId.get(q.id)
+          return {
+            id: q.id,
+            selected: [...item.selected],
+            ...(item.custom !== undefined && item.custom !== '' ? { custom: item.custom } : {}),
+          }
+        })
+      }
+    }
+    if (isPlainObject(obj.answers)) {
+      const map = obj.answers
+      const matched = questions.map(q => {
+        const entry = Object.hasOwn(map, q.id) ? map[q.id]
+          : Object.hasOwn(map, q.question) ? map[q.question] : undefined
+        if (entry === undefined) return null
+        const rawVal = isPlainObject(entry) && Array.isArray(entry.answers) ? entry.answers : entry
+        return { id: q.id, ...matchOptionOrCustom(rawVal, q.options) }
+      })
+      if (matched.some(Boolean)) {
+        return matched.map((item, idx) => item ?? { id: questions[idx].id, selected: [] })
+      }
+    }
+    return null
+  }
+  const fromRaw = tryObject(tool?.rawOutput)
+  if (fromRaw) return fromRaw
+  if (typeof text === 'string' && text.trim()) {
+    if (text.trim().startsWith('{')) {
+      try {
+        const fromJson = tryObject(JSON.parse(text))
+        if (fromJson) return fromJson
+      } catch {}
+    }
+    const pairs = new Map()
+    const pairRe = /"((?:[^"\\]|\\.)+)"\s*=\s*"((?:[^"\\]|\\.)*)"/gu
+    let m
+    while ((m = pairRe.exec(text)) !== null) {
+      const k = m[1].replace(/\\(["\\])/gu, '$1').trim()
+      const v = m[2].replace(/\\(["\\])/gu, '$1').trim()
+      if (k) pairs.set(k, v)
+    }
+    if (pairs.size > 0) {
+      const matched = questions.map(q => {
+        const val = pairs.get(q.question) ?? pairs.get(q.id)
+        if (val === undefined) return null
+        return { id: q.id, ...matchOptionOrCustom(val, q.options) }
+      })
+      if (matched.some(Boolean)) {
+        return matched.map((item, idx) => item ?? { id: questions[idx].id, selected: [] })
+      }
+    }
+  }
+  return null
+}
+
+function askQuestionError(code, reason) {
+  return {
+    content: [{ type: 'text', text: reason }],
+    isError: true,
+    error: { name: 'UserQuestionError', code, reason },
+  }
+}
+
+export function mapToolResult(mappedCall, tool, terminal, { cwd, aborted = false, interrupted = false, savedImages = [], subagentName, interaction, interactionResult, interactionExpired } = {}) {
+  if (mappedCall.name === 'ask_user_question') {
+    const questions = Array.isArray(mappedCall.argumentsObj?.questions) ? mappedCall.argumentsObj.questions : []
+    if (aborted || interrupted || interactionExpired) {
+      return askQuestionError('ASK_ABORTED', 'ask_user_question was aborted before the user answered')
+    }
+    if (tool?.status === 'cancelled' || tool?.status === 'canceled') {
+      return askQuestionError('ASK_CANCELLED', 'the user cancelled ask_user_question')
+    }
+    if (interaction && interactionResult) {
+      const paired = pairAnswersToQuestions(questions, interaction, interactionResult)
+      if (paired?.status === 'cancelled' || paired?.status === 'declined') {
+        return askQuestionError('ASK_CANCELLED', 'the user cancelled ask_user_question')
+      }
+      if (paired?.answers?.length) {
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ answers: paired.answers }) }],
+          isError: false,
+        }
+      }
+    }
+    const { text } = resultBody(tool, terminal, mappedCall.originalKind)
+    const { exitCode, signal } = exitStatusOf(tool, terminal, text)
+    const failed = isCallFailed(tool, mappedCall.originalKind, exitCode, signal)
+    if (!failed) {
+      const parsed = parseAskQuestionAnswers(questions, tool, text)
+      if (parsed) {
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ answers: parsed }) }],
+          isError: false,
+        }
+      }
+    } else if (/cancel|declin|dismiss|reject/iu.test(text)) {
+      return askQuestionError('ASK_CANCELLED', 'the user cancelled ask_user_question')
+    }
+  }
   if (aborted || interrupted || tool?.status === 'cancelled' || tool?.status === 'canceled') {
     const label = aborted ? 'Tool execution canceled' : 'Tool execution interrupted'
     return {

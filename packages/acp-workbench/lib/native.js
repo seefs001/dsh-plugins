@@ -30,6 +30,7 @@ import {
   withBypassMode,
 } from './models.js'
 import { allocateSubagentName, extractToolImages, hasToolInput, isToolTerminal, makeCallId, mapPlanTodos, mapToolCall, mapToolResult } from './native-tools.js'
+import { toAskQuestionArgs } from './forms.js'
 import { acpToolNameOf, booleanSelectValues, compactContextPolicy, isGrokBuildProtocol, isInteractivePermission, normalizeContextPolicy, resolveAdapter } from './adapters.js'
 import {
   ensureDshFsDirectories,
@@ -403,7 +404,7 @@ function preparingToolName(tool, terminal, options) {
   if (kind === 'search' || lower === 'grep' || lower === 'grep_search') return 'grep'
   if (lower === 'websearch' || lower === 'web_search' || lower === 'search_web') return 'web_search'
   if (kind === 'fetch' || lower === 'webfetch' || lower === 'web_fetch' || lower === 'read_url_content') return 'web_fetch'
-  if (lower === 'askuserquestion' || lower === 'ask_question' || lower === 'ask_user_question') return 'ask_user_question'
+  if (lower === 'askuserquestion' || lower === 'ask_question' || lower === 'ask_user_question' || lower === 'request_user_input') return 'ask_user_question'
   if (lower === 'agent' || lower === 'task' || lower === 'invoke_subagent') return 'subagent'
   if (lower === 'todowrite' || lower === 'todo_write' || lower === 'update_steps') return 'todo_write'
   return mapToolCall(tool, terminal, options).name
@@ -913,6 +914,7 @@ class AcpTurn {
     this.cachedMcpServers = null
     this.toolByAcpId = new Map()
     this.toolByDshId = new Map()
+    this.interactions = new Map()
     this.toolsSeen = new Set()
     this.agySubagentLaunches = []
     this.agySubagentParents = new Map()
@@ -1124,6 +1126,43 @@ class AcpTurn {
     this.flushSubCalls(record)
   }
 
+  isAskQuestionTool(tool) {
+    const lower = acpToolNameOf(tool).toLowerCase()
+    return lower === 'askuserquestion' || lower === 'ask_question' || lower === 'ask_user_question' || lower === 'request_user_input'
+  }
+
+  createSyntheticQuestionRecord(interaction) {
+    const argsObj = toAskQuestionArgs(interaction)
+    if (!argsObj) return null
+    const dshCallId = makeCallId()
+    const mapped = {
+      name: 'ask_user_question',
+      argumentsObj: argsObj,
+      argumentsJson: JSON.stringify(argsObj),
+      originalKind: 'other',
+    }
+    const record = {
+      acpId: null,
+      dshCallId,
+      isSubCall: false,
+      syntheticQuestion: true,
+      interaction,
+      interactionResult: null,
+      interactionExpired: null,
+      tool: {},
+      terminal: undefined,
+      mapped,
+      done: false,
+      emitted: false,
+      callLogged: false,
+      resultLogged: false,
+      subCalls: [],
+    }
+    this.toolByDshId.set(dshCallId, record)
+    this.queue.push({ kind: 'tool', record })
+    return record
+  }
+
   emitSubCallResult(record, parentRecord, options = {}) {
     if (record.subFinished || !parentRecord?.callLogged) return
     if (!record.subStarted) this.emitSubCallStart(record, parentRecord)
@@ -1132,7 +1171,13 @@ class AcpTurn {
     }
     record.subFinished = true
     const mapped = record.mapped ?? mapToolCall(record.tool, record.terminal, this.toolMapOptions())
-    const result = mapToolResult(mapped, record.tool, record.terminal, { cwd: this.session?.cwd, ...options })
+    const result = mapToolResult(mapped, record.tool, record.terminal, {
+      cwd: this.session?.cwd,
+      interaction: record.interaction,
+      interactionResult: record.interactionResult,
+      interactionExpired: record.interactionExpired,
+      ...options,
+    })
     const rootCallId = this.rootCallIdFor(parentRecord)
     try {
       this.agent.session.append('tool/ptc-dispatch', {
@@ -1164,22 +1209,58 @@ class AcpTurn {
   }
 
   onEvent(event) {
-    if (event.type === 'interaction' && !event.data.replay && event.data.turnId === this.turnId && event.data.kind === 'permission') {
-      const call = event.data.params?.toolCall
-      if (call?.toolCallId) {
-        const record = this.toolByAcpId.get(call.toolCallId)
-        if (record) {
-          record.tool = mergePermissionToolCall(record.tool, call)
-          if (record.isSubCall) {
-            const parentRecord = this.toolByAcpId.get(record.parentAcpId)
-            if (parentRecord?.callLogged && !record.subStarted && (hasToolInput(record.tool) || record.done)) {
-              this.emitSubCallStart(record, parentRecord)
+    if (event.type === 'interaction' && !event.data.replay && event.data.turnId === this.turnId) {
+      if (event.data.kind === 'permission') {
+        const call = event.data.params?.toolCall
+        if (call?.toolCallId) {
+          const record = this.toolByAcpId.get(call.toolCallId)
+          if (record) {
+            record.tool = mergePermissionToolCall(record.tool, call)
+            if (record.isSubCall) {
+              const parentRecord = this.toolByAcpId.get(record.parentAcpId)
+              if (parentRecord?.callLogged && !record.subStarted && (hasToolInput(record.tool) || record.done)) {
+                this.emitSubCallStart(record, parentRecord)
+              }
             }
+          } else if (!cliParentOf(call) && !agySubagentIdOf(call)) {
+            const created = this.ingestTopToolUpdate({ ...mergePermissionToolCall({}, call), toolCallId: call.toolCallId })
+            delete created.tool.toolCallId
           }
-        } else if (!cliParentOf(call) && !agySubagentIdOf(call)) {
-          const created = this.ingestTopToolUpdate({ ...mergePermissionToolCall({}, call), toolCallId: call.toolCallId })
-          delete created.tool.toolCallId
         }
+        this.wake()
+        return
+      }
+      if (event.data.kind === 'form' || event.data.kind === 'question' || event.data.kind === 'url') {
+        const linkedToolId = typeof event.data.params?.toolCallId === 'string' && event.data.params.toolCallId
+          ? event.data.params.toolCallId : null
+        const existing = linkedToolId ? this.toolByAcpId.get(linkedToolId) : null
+        if (existing && this.isAskQuestionTool(existing.tool)) {
+          existing.interaction = event.data
+          this.interactions.set(event.data.id, { interaction: event.data, record: existing })
+        } else {
+          const synthetic = this.createSyntheticQuestionRecord(event.data)
+          if (synthetic) this.interactions.set(event.data.id, { interaction: event.data, record: synthetic })
+        }
+        this.wake()
+        return
+      }
+    }
+    if (event.type === 'interaction-result' && !event.data.replay) {
+      const entry = this.interactions.get(event.data.id)
+      if (entry) {
+        entry.record.interactionResult = event.data
+        if (entry.record.syntheticQuestion) entry.record.done = true
+        this.interactions.delete(event.data.id)
+      }
+      this.wake()
+      return
+    }
+    if (event.type === 'interaction-expired' && !event.data.replay) {
+      const entry = this.interactions.get(event.data.id)
+      if (entry) {
+        entry.record.interactionExpired = event.data
+        if (entry.record.syntheticQuestion) entry.record.done = true
+        this.interactions.delete(event.data.id)
       }
       this.wake()
       return
@@ -1585,18 +1666,26 @@ class AcpTurn {
       }
     }
     let mapped = record?.mapped ?? { name: entry.block.name, argumentsObj: {}, originalKind: 'other' }
-    if (record && !record.syntheticTodo) {
+    if (record && !record.syntheticTodo && !record.syntheticQuestion) {
       const fresh = mapToolCall(record.tool, record.terminal, this.toolMapOptions())
       if (fresh.name === mapped.name) mapped = fresh
     }
-    const savedImages = record && !record.syntheticTodo ? await this.saveToolImages(record.tool) : []
+    const savedImages = record && !record.syntheticTodo && !record.syntheticQuestion ? await this.saveToolImages(record.tool) : []
     let subagentName
-    if (!record?.syntheticTodo && mapped.name === 'subagent') {
+    if (!record?.syntheticTodo && !record?.syntheticQuestion && mapped.name === 'subagent') {
       subagentName = allocateSubagentName([mapped.argumentsObj?.description, mapped.argumentsObj?.subagent_type], this.ensureCatalogNames(agent))
     }
     const result = record?.syntheticTodo
       ? { content: [{ type: 'text', text: 'Updated task list.' }], isError: false }
-      : mapToolResult(mapped, record?.tool, record?.terminal, { cwd: this.session?.cwd, savedImages, subagentName, ...options })
+      : mapToolResult(mapped, record?.tool, record?.terminal, {
+        cwd: this.session?.cwd,
+        savedImages,
+        subagentName,
+        interaction: record?.interaction,
+        interactionResult: record?.interactionResult,
+        interactionExpired: record?.interactionExpired,
+        ...options,
+      })
     if (result.isError && subagentName) this.usedCatalogNames?.delete(subagentName)
     entry.result = result
     if (record) record.resultLogged = true
@@ -1769,7 +1858,7 @@ class AcpTurn {
         }
 
         if (next.kind === 'tool') {
-          if (!hasToolInput(next.record.tool) && !next.record.done && !this.settled) {
+          if (!next.record.syntheticQuestion && !hasToolInput(next.record.tool) && !next.record.done && !this.settled) {
             const hasLaterNonTool = this.someQueued(item => item.kind !== 'tool' && item.kind !== 'todo', 1)
             if (!hasLaterNonTool) {
               if (pendingCalls.length > 0 && Date.now() >= batchDeadline) break
@@ -1792,7 +1881,9 @@ class AcpTurn {
             }
           }
           this.shiftQueue()
-          const mapped = mapToolCall(next.record.tool, next.record.terminal, this.toolMapOptions())
+          const mapped = next.record.syntheticQuestion
+            ? next.record.mapped
+            : mapToolCall(next.record.tool, next.record.terminal, this.toolMapOptions())
           next.record.mapped = mapped
           next.record.emitted = true
           if (mapped.name === 'todo_write' && Array.isArray(mapped.argumentsObj?.todos)) {

@@ -1,4 +1,5 @@
 import { acpToolNameOf, extractToolStartInput } from './adapters.js'
+import { buildInteractionQuestions, extractInteractionAnswers } from './forms.js'
 import { noticeReceipt } from './notices.js'
 import { contextWindow, promptResultUsage, recordWindow } from './usage.js'
 
@@ -341,19 +342,52 @@ export function foldEvents(trace, events, remoteId, runId) {
         const toolRow = trace.tools.get(params.toolCall.toolCallId)
         if (toolRow) toolRow.tool = mergePermissionToolCall(toolRow.tool, params.toolCall)
       }
-      if (data.kind === 'question') trace.questions.set(data.id, params.questions ?? [])
+      const isQa = data.kind === 'question' || data.kind === 'form' || data.kind === 'url'
+      let questions = null
+      if (isQa) {
+        trace.questions.set(data.id, data)
+        const built = buildInteractionQuestions(data)
+        if (built.length) {
+          questions = built.map(item => ({
+            id: item.id,
+            question: item.question,
+            ...(item.header ? { header: item.header } : {}),
+            ...(item.detail ? { detail: item.detail } : {}),
+            ...(item.options?.length ? {
+              options: item.options.map(opt => ({
+                label: opt.label,
+                ...(opt.description ? { description: opt.description } : {}),
+              })),
+            } : {}),
+            ...(item.multi_select ? { multi_select: true } : {}),
+          }))
+        }
+      }
       trace.rows.push({ kind: 'interaction', seq: event.seq, id: data.id, interaction: data.kind,
-        cliParent: cliParentOf(params.toolCall) ?? resolveAgyParent(trace.agyLaunches, trace.agyParents, agySubagentIdOf(params.toolCall)), title: params.toolCall?.title ?? params.name ?? params.title ?? params.message ?? null, toolCallId: params.toolCall?.toolCallId ?? null,
+        cliParent: cliParentOf(params.toolCall) ?? resolveAgyParent(trace.agyLaunches, trace.agyParents, agySubagentIdOf(params.toolCall)), title: params.toolCall?.title ?? params.name ?? params.title ?? params.message ?? null, toolCallId: params.toolCall?.toolCallId ?? params.toolCallId ?? null,
+        ...(questions ? { questions } : {}),
+        ...(data.kind === 'url' && typeof params.url === 'string' && params.url ? { url: params.url } : {}),
         options: (params.options ?? []).map(option => ({ id: option.optionId, name: option.name ?? option.optionId, kind: option.kind ?? null })) })
     } else if (event.type === 'interaction-result') {
       const outcome = data.result?.outcome ?? {}
-      const questions = trace.questions.get(data.id) ?? []
-      const answers = (outcome.answers ?? []).map(answer => {
-        const q = questions.find(item => item.id === answer.questionId)
-        return { prompt: q?.prompt ?? q?.title ?? answer.questionId, choices: (answer.selectedOptionIds ?? []).map(id => q?.options?.find(o => o.id === id)?.label ?? id) }
-      })
+      const stored = trace.questions.get(data.id) ?? null
       trace.questions.delete(data.id)
+      let answers = []
+      if (stored) {
+        const extracted = extractInteractionAnswers(stored, data)
+        if (extracted.hasContent) {
+          answers = extracted.items.map(item => ({
+            id: item.id,
+            prompt: item.question,
+            ...(item.header ? { header: item.header } : {}),
+            selected: item.selected,
+            ...(item.custom ? { custom: item.custom } : {}),
+            choices: item.choices,
+          }))
+        }
+      }
       trace.rows.push({ kind: 'answered', seq: event.seq, id: data.id, outcome: outcome.outcome ?? null, ...(data.result?.action && { formAction: data.result.action }),
+        ...(data.completedExternally && { completedExternally: true }),
         reason: outcome.reason, answers, optionId: outcome.optionId ?? null, optionName: data.optionName ?? null, optionKind: data.optionKind ?? null, automatic: data.automatic ?? null })
     } else if (event.type === 'interaction-expired') {
       trace.questions.delete(data.id)

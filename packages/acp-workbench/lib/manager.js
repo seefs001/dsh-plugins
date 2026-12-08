@@ -24,7 +24,7 @@ import {
   runJsonCli,
 } from './subscription.js'
 import { rememberNotice } from './notices.js'
-import { formFields, formResponse, urlElicitation, urlResponse } from './forms.js'
+import { formFields, formResponse, sanitizeFormResult, urlElicitation, urlResponse } from './forms.js'
 import { activityOf, formatErrorMessage } from './activity.js'
 import { agySubagentIdOf, anchorCompaction, cliParentOf } from './trace.js'
 import { defaultProviders, resolveProviderTemplates } from './templates.js'
@@ -1954,7 +1954,7 @@ export class Workbench {
     pending.responding = true
     const chosen = kind === 'permission' && !op.cancel ? params.options.find(option => option.optionId === op.optionId) : null
     try {
-      this.record(session, 'interaction-result', { id: pending.public.id, result: kind === 'form' || kind === 'url' ? { action: result.action } : result, ...(chosen ? { optionName: chosen.name ?? chosen.optionId, optionKind: chosen.kind } : {}) })
+      this.record(session, 'interaction-result', { id: pending.public.id, result: kind === 'form' ? sanitizeFormResult(params, result) : kind === 'url' ? { action: result.action } : result, ...(chosen ? { optionName: chosen.name ?? chosen.optionId, optionKind: chosen.kind } : {}) })
       await this.store.flush()
     } catch (error) {
       await this.failed(session, runtime, error)
