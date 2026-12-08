@@ -1,10 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import {
+  CORDIS_CTX_BUILTINS,
+  KNOWN_NESTED_SERVICES,
+  PRIMITIVES_MODULE,
+  PRIMITIVE_META_PROPS,
+} from './dsh-contract.mjs'
 import { DSH_PRIMITIVES_EXPORTS } from './dsh-primitives-exports.mjs'
 import { DSH_THEME_TOKENS } from './dsh-theme-tokens.mjs'
 
-const PRIMITIVES_MODULE = '@deepseek-ai/dsh-client-ui-primitives'
-const PRIMITIVE_META_PROPS = new Set(['__esModule', 'default', 'then', 'prototype', 'toJSON'])
 const SUPPRESSION = /\b(?:oxlint-disable|eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck)\b/i
 const LICENSE = /\b(?:SPDX-License-Identifier:|Copyright\b|Licensed under\b|MIT License\b)/i
 const ALLOWED_LINE = /^ (?:external: \S|https?:\/\/\S)/
@@ -37,11 +41,18 @@ const ALLOWED_BODY_OBSERVER_FILES = new Set([])
 const ALLOWED_FULL_SESSION_LIST_FILES = new Set([
   'packages/session-groups/src/client.js',
 ])
+const ALLOWED_IMPERATIVE_STYLE_FILES = new Set([
+  'packages/git-changes/src/client.js',
+  'packages/mobile-boost/src/client.js',
+  'packages/model-favorites/src/client.js',
+  'packages/session-groups/src/client.js',
+])
 
 export const LINT_ALLOWLISTS = {
   eventSource: ALLOWED_EVENTSOURCE_FILES,
   bodyObserver: ALLOWED_BODY_OBSERVER_FILES,
   fullSessionList: ALLOWED_FULL_SESSION_LIST_FILES,
+  imperativeStyle: ALLOWED_IMPERATIVE_STYLE_FILES,
 }
 
 function getRelPath(context) {
@@ -375,6 +386,19 @@ const noRemovedHostApis = {
             context.report({
               node,
               message: 'DSH 0.2.3 ClientSessions has no .get(sid) method. Read single-session metadata via ctx.get(\'sessions\')?.list?.getSnapshot?.()?.byId?.[sid].',
+            })
+            return
+          }
+        }
+        if (isServerFile(rel) && callee?.type === 'MemberExpression' && !callee.computed && propName(callee.property) === 'selectModel') {
+          const target = unwrapChain(callee.object)
+          const isSessionController =
+            (target?.type === 'Identifier' && target.name === 'sessionController')
+            || (target?.type === 'MemberExpression' && !target.computed && propName(target.property) === 'sessionController')
+          if (isSessionController) {
+            context.report({
+              node,
+              message: 'Do not call sessionController.selectModel() for programmatic model overrides; it overwrites the global agentDefaultModel. Call ctx.get(\'llm\')?.resolveCallConfig?.(selection) and agent.model.select(selection) instead.',
             })
             return
           }
@@ -1307,39 +1331,6 @@ const requireSwitchLabel = {
   },
 }
 
-const CORDIS_CTX_BUILTINS = new Set([
-  'accessor',
-  'bail',
-  'baseUrl',
-  'effect',
-  'emit',
-  'events',
-  'extend',
-  'fiber',
-  'get',
-  'inject',
-  'intercept',
-  'isolate',
-  'logger',
-  'mixin',
-  'on',
-  'once',
-  'parallel',
-  'plugin',
-  'provide',
-  'reflect',
-  'registry',
-  'runtime',
-  'serial',
-  'set',
-  'waterfall',
-])
-
-const KNOWN_NESTED_SERVICES = {
-  uiSession: new Set(['sessionStatus']),
-  remote: new Set(['session', 'skills', 'forgePanel', 'sessionStatus', 'userQuestions', 'toolResults']),
-}
-
 const serverPackageInjectCache = new Map()
 
 function parseInjectNode(node) {
@@ -1891,15 +1882,64 @@ const validUiPrimitives = {
               message: 'DSH Checkbox onChange receives a boolean (checked => ...), not a DOM event with event.target.checked.',
             })
           }
-        } else if (canonical === 'Modal' && !hasSpread) {
-          const headlessTrue = findObjectProperty(propsArg, 'headless')?.value?.type === 'Literal'
-            && findObjectProperty(propsArg, 'headless').value.value === true
-          if (!headlessTrue && !findObjectProperty(propsArg, 'closeLabel')) {
-            context.report({
-              node: propsArg,
-              message: 'DSH Modal requires a localized "closeLabel" prop unless headless: true.',
-            })
+        } else if (canonical === 'Input') {
+          const forbiddenInputIconProps = ['prefix', 'suffix', 'leftIcon', 'rightIcon', 'startIcon', 'endIcon', 'leadingIcon', 'trailingIcon']
+          for (const badProp of forbiddenInputIconProps) {
+            const hit = findObjectProperty(propsArg, badProp)
+            if (hit) {
+              context.report({
+                node: hit,
+                message: `DSH Input has no "${badProp}" prop. Pass a leading icon node via "icon" (e.g. icon: h(IconSearchOutlineRegular, { size: 14 })).`,
+              })
+            }
           }
+        } else if (canonical === 'Modal') {
+          if (!hasSpread) {
+            const headlessTrue = findObjectProperty(propsArg, 'headless')?.value?.type === 'Literal'
+              && findObjectProperty(propsArg, 'headless').value.value === true
+            if (!headlessTrue && !findObjectProperty(propsArg, 'closeLabel')) {
+              context.report({
+                node: propsArg,
+                message: 'DSH Modal requires a localized "closeLabel" prop unless headless: true.',
+              })
+            }
+          }
+          const checkModalSubtree = subtree => {
+            if (!subtree || typeof subtree !== 'object') return
+            if (Array.isArray(subtree)) {
+              for (const item of subtree) checkModalSubtree(item)
+              return
+            }
+            if (typeof subtree.type !== 'string') return
+            if (subtree.type === 'CallExpression' && isCreateElementCall(subtree)) {
+              const childFirst = unwrapChain(subtree.arguments?.[0])
+              const childCanonical = resolveCanonicalPrimitive(childFirst)
+              if (childCanonical === 'Menu') return
+              const isControl =
+                (childFirst?.type === 'Literal' && (childFirst.value === 'input' || childFirst.value === 'textarea' || childFirst.value === 'button'))
+                || childCanonical === 'Input'
+                || childCanonical === 'Button'
+              if (isControl && subtree.arguments?.[1]?.type === 'ObjectExpression') {
+                const autoFocusProp = findObjectProperty(subtree.arguments[1], 'autoFocus')
+                if (autoFocusProp) {
+                  const val = autoFocusProp.value
+                  const isExplicitOff = (val?.type === 'Literal' && val.value === false)
+                    || (val?.type === 'Identifier' && val.name === 'undefined')
+                  if (!isExplicitOff) {
+                    context.report({
+                      node: autoFocusProp,
+                      message: 'Do not use React autoFocus inside DSH Modal (it runs before useModalLayer captures return focus). Use \'data-modal-autofocus\': true instead.',
+                    })
+                  }
+                }
+              }
+            }
+            for (const [key, value] of Object.entries(subtree)) {
+              if (key === 'parent' || key === 'loc' || key === 'range' || key === 'tokens' || key === 'comments') continue
+              if (value && typeof value === 'object') checkModalSubtree(value)
+            }
+          }
+          for (const arg of node.arguments.slice(1)) checkModalSubtree(arg)
         } else if (canonical === 'SettingsValueField' || canonical === 'SettingsSecretField') {
           const valueProp = findObjectProperty(propsArg, 'value')
           if (valueProp && !findObjectProperty(propsArg, 'text')) {
@@ -2205,6 +2245,234 @@ const noFocusOutlineNone = {
   },
 }
 
+const SESSION_DIRECT_EVENTS = new Set(['session/created', 'session/disposed', 'session/event'])
+const AGENT_OBJECT_EVENTS = new Set(['agent/created', 'agent/disposed', 'agent/status', 'agent/error', 'agent/inbox/inserted'])
+
+const validHostEventHandlers = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Verify DSH host session/* and agent/* event listener parameter signatures.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isPackageFile(rel) || isTestFile(rel)) return {}
+
+    return {
+      CallExpression(node) {
+        const callee = unwrapChain(node.callee)
+        if (callee?.type !== 'MemberExpression' || callee.computed) return
+        const method = propName(callee.property)
+        if (method !== 'on' && method !== 'once') return
+        const eventArg = node.arguments?.[0]
+        if (eventArg?.type !== 'Literal' || typeof eventArg.value !== 'string') return
+        const eventName = eventArg.value
+        const handler = definedValue(context.sourceCode, node.arguments?.[1])
+        if (!handler || !SKIP_NESTED_FUNCTIONS.has(handler.type)) return
+
+        if (SESSION_DIRECT_EVENTS.has(eventName)) {
+          const firstParam = handler.params?.[0]
+          if (firstParam?.type === 'ObjectPattern') {
+            const expected = eventName === 'session/event' ? '(session, event)' : '(session)'
+            context.report({
+              node: firstParam,
+              message: `DSH emits "${eventName}" with ${expected} directly, not an object payload ({ session }). Accept ${expected} => ... instead.`,
+            })
+          }
+          return
+        }
+
+        if (AGENT_OBJECT_EVENTS.has(eventName)) {
+          if ((handler.params?.length ?? 0) >= 2) {
+            context.report({
+              node: handler.params[1],
+              message: `DSH emits "${eventName}" with a single object payload ({ agent, ... }), not positional arguments. Destructure the first parameter instead.`,
+            })
+          }
+        }
+      },
+    }
+  },
+}
+
+const safeModalCss = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Preserve DSH Modal native bottom padding and viewport sizing contracts in client CSS.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientStyleFile(rel)) return {}
+
+    const modalClasses = new Set()
+    const modalVars = new Set(['Modal'])
+    const styleNodes = []
+    const MAX_WIDTH_MEDIA_RE = /@media\b[^{]*max-width\s*:/i
+    const BARE_SAFE_AREA_PAD_BOTTOM_RE = /(?:^|[;\s])padding-bottom\s*:\s*env\(\s*safe-area-inset-bottom(?:\s*,[^)]*)?\)\s*(?:!important)?\s*(?:;|$)/i
+    const VIEWPORT_CALC_MAX_HEIGHT_RE = /(?:^|[;\s])max-height\s*:\s*calc\([^;{}]*100d?vh[^;{}]*\)/i
+
+    function recordClassTokens(node) {
+      if (!node) return
+      const text = getStringContent(node)
+      if (text) {
+        for (const tok of text.split(/\s+/)) {
+          if (/^[A-Za-z_-][A-Za-z0-9_-]*$/.test(tok)) modalClasses.add(tok)
+        }
+        return
+      }
+      if (node.type === 'ConditionalExpression') {
+        recordClassTokens(node.consequent)
+        recordClassTokens(node.alternate)
+      } else if (node.type === 'BinaryExpression' && node.operator === '+') {
+        recordClassTokens(node.left)
+        recordClassTokens(node.right)
+      }
+    }
+
+    function targetsModalDialog(selectorText) {
+      for (const rawPart of selectorText.split(',')) {
+        const part = rawPart.trim()
+        if (!part || part.includes(':has(') || part.includes('[role="presentation"]') || part.includes('[role=presentation]')) {
+          continue
+        }
+        const stripped = part.replace(/:(?:is|where|not)\([^)]*\)/g, '')
+        const segments = stripped.trim().split(/[\s>+~]+/).filter(Boolean)
+        const subject = segments.at(-1) ?? ''
+        if (!subject) continue
+        if (/\[role=['"]?dialog['"]?\]/.test(subject)) return true
+        for (const cls of modalClasses) {
+          const re = new RegExp(`\\.${cls.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[.:\\[])`)
+          if (re.test(subject)) return true
+        }
+      }
+      return false
+    }
+
+    function checkStylesheet(node) {
+      const css = getStringContent(node)
+      if (!css || !css.includes('{')) return
+      if (!css.includes('padding-bottom') && !css.includes('max-height')) return
+      const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '')
+      const stack = []
+      let buf = ''
+      let quote = ''
+      for (let i = 0; i < cleaned.length; i += 1) {
+        const ch = cleaned[i]
+        if (quote) {
+          buf += ch
+          if (ch === '\\' && i + 1 < cleaned.length) {
+            i += 1
+            buf += cleaned[i]
+            continue
+          }
+          if (ch === quote) quote = ''
+          continue
+        }
+        if (ch === '"' || ch === "'") { quote = ch; buf += ch; continue }
+        if (ch === '{') {
+          const header = buf.trim()
+          const isAt = header.startsWith('@')
+          stack.push({
+            header,
+            isAt,
+            isNarrowMedia: isAt && MAX_WIDTH_MEDIA_RE.test(header),
+            bodyStart: i + 1,
+          })
+          buf = ''
+        } else if (ch === '}') {
+          const top = stack.pop()
+          if (top && !top.isAt && targetsModalDialog(top.header)) {
+            const body = cleaned.slice(top.bodyStart, i)
+            const inNarrowMedia = stack.some(entry => entry.isNarrowMedia)
+            if (BARE_SAFE_AREA_PAD_BOTTOM_RE.test(body)) {
+              context.report({
+                node,
+                message: `Modal CSS rule "${top.header.slice(0, 60)}" overrides padding-bottom with env(safe-area-inset-bottom), zeroing DSH Modal's native 24px desktop bottom padding. Put safe-area clearance on [role="presentation"]:has(> .<modal-class>) instead.`,
+              })
+              return
+            }
+            if (!inNarrowMedia && VIEWPORT_CALC_MAX_HEIGHT_RE.test(body)) {
+              context.report({
+                node,
+                message: `Modal CSS rule "${top.header.slice(0, 60)}" caps max-height with calc(100dvh - ...) instead of max-height: 100%. DSH Modal already pads its viewport backdrop; use max-height: 100%.`,
+              })
+              return
+            }
+          }
+          buf = ''
+        } else if (ch === ';' && stack.length === 0) {
+          buf = ''
+        } else {
+          buf += ch
+        }
+      }
+    }
+
+    return {
+      VariableDeclarator(node) {
+        if (node.id?.type === 'Identifier' && node.init) {
+          const init = unwrapChain(node.init)
+          if (init?.type === 'MemberExpression' && !init.computed && propName(init.property) === 'Modal') {
+            modalVars.add(node.id.name)
+          }
+        } else if (node.id?.type === 'ObjectPattern') {
+          for (const prop of node.id.properties) {
+            if (prop.type === 'Property' && !prop.computed && propName(prop.key) === 'Modal') {
+              const local = prop.value?.type === 'Identifier'
+                ? prop.value.name
+                : (prop.value?.type === 'AssignmentPattern' && prop.value.left?.type === 'Identifier' ? prop.value.left.name : null)
+              if (local) modalVars.add(local)
+            }
+          }
+        }
+      },
+      CallExpression(node) {
+        if (!isCreateElementCall(node)) return
+        const comp = unwrapChain(node.arguments?.[0])
+        const isModal =
+          (comp?.type === 'Identifier' && modalVars.has(comp.name))
+          || (comp?.type === 'MemberExpression' && !comp.computed && propName(comp.property) === 'Modal')
+        if (!isModal) return
+        const propsArg = node.arguments?.[1]
+        if (!propsArg || propsArg.type !== 'ObjectExpression') return
+        const classProp = findObjectProperty(propsArg, 'className')
+        if (classProp) recordClassTokens(classProp.value)
+      },
+      TemplateLiteral(node) { styleNodes.push(node) },
+      Literal(node) {
+        if (typeof node.value === 'string') styleNodes.push(node)
+      },
+      'Program:exit'() {
+        for (const node of styleNodes) checkStylesheet(node)
+      },
+    }
+  },
+}
+
+const noImperativeStyleTag = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Require static client CSS to register via meta().stylesheets instead of appending <style> tags to document.head.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientFile(rel) || ALLOWED_IMPERATIVE_STYLE_FILES.has(rel)) return {}
+
+    return {
+      CallExpression(node) {
+        const callee = unwrapChain(node.callee)
+        if (callee?.type !== 'MemberExpression' || callee.computed || propName(callee.property) !== 'createElement') return
+        const firstArg = node.arguments?.[0]
+        if (firstArg?.type === 'Literal' && typeof firstArg.value === 'string' && firstArg.value.toLowerCase() === 'style') {
+          context.report({
+            node,
+            message: 'Do not create <style> elements imperatively inside apply(ctx); DSH DocumentStyles mounts ui-primitives CSS after bootClient(). Register CSS in window.__ModuleLoader__.load({ meta: () => ({ stylesheets: { ... } }) }) instead.',
+          })
+        }
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: 'dsh' },
   rules: {
@@ -2212,6 +2480,7 @@ export default {
     'no-suppression-comments': noSuppressionComments,
     'no-legacy-compat': noLegacyCompat,
     'no-removed-host-apis': noRemovedHostApis,
+    'valid-host-event-handlers': validHostEventHandlers,
     'require-command-available': requireCommandAvailable,
     'no-direct-model-selection-fields': noDirectModelSelectionFields,
     'no-root-theme-computed-style': noRootThemeComputedStyle,
@@ -2223,6 +2492,8 @@ export default {
     'valid-dsw-tokens': validDswTokens,
     'no-100vh-mobile': no100vhMobile,
     'no-focus-outline-none': noFocusOutlineNone,
+    'safe-modal-css': safeModalCss,
+    'no-imperative-style-tag': noImperativeStyleTag,
     'safe-intervals': safeIntervals,
     'no-new-always-on-observers': noNewAlwaysOnObservers,
     'no-server-hot-sync-fs': noServerHotSyncFs,
