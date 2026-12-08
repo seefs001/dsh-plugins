@@ -333,7 +333,8 @@ ${Ga}`).then(n=>W(i(n?"copied":"copyFailed"),n?"success":void 0));else if(t==="u
 .mmp-create-status{font-size:13px;color:var(--dsw-alias-label-primary)}
 .mmp-create-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l1);flex-wrap:wrap}
 
-[role="dialog"].mmp-modal{box-sizing:border-box;width:min(500px,100%);max-height:calc(100dvh - 48px)}
+[role="presentation"]:has(>.mmp-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
+[role="dialog"].mmp-modal{box-sizing:border-box;width:min(500px,100%);max-height:100%}
 [role="dialog"].mmp-modal.mmp-modal-sm{width:min(420px,100%)}
 .mmp-editor-host{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column}
 .mmp-editor-loading{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:12px;padding:32px;font-size:13px;color:var(--dsw-alias-label-secondary)}
@@ -349,7 +350,7 @@ ${Ga}`).then(n=>W(i(n?"copied":"copyFailed"),n?"success":void 0));else if(t==="u
 .mmp-export-meta{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
 .mmp-export-lbl{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
 .mmp-export-desc{font-size:11.5px;color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.mmp-modal-body{min-height:0;overflow-y:auto}
+.mmp-modal-body{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .mmp-foot-left{margin-right:auto}
 .mmp-adv-box{border-top:.5px solid var(--dsw-alias-border-l1);padding-top:10px}
 .mmp-adv-body{padding-top:10px}

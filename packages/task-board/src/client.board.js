@@ -3,6 +3,8 @@ window.__ModuleLoader__.load({
   chunk: 'client.board.js',
   factory(require) {
     const React = require('react')
+    let ReactDOM = null
+    try { ReactDOM = require('react-dom') } catch {}
     const {
       Button, Checkbox, ImageLightbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, Toast, Tooltip, writeClipboard,
       IconBranchOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
@@ -1852,14 +1854,16 @@ window.__ModuleLoader__.load({
         onPaste,
         placeholder,
         disabled = false,
-        autoFocus = false,
+        modalAutoFocus = false,
         skills = [],
         textareaRef: externalRef,
       }) {
         const innerRef = React.useRef(null)
+        const areaRef = React.useRef(null)
         const ref = externalRef || innerRef
         const [slashState, setSlashState] = React.useState(null)
         const [activeIdx, setActiveIdx] = React.useState(0)
+        const [menuPos, setMenuPos] = React.useState(null)
 
         const syncHeight = React.useCallback(() => {
           const el = ref.current
@@ -1926,14 +1930,64 @@ window.__ModuleLoader__.load({
 
         const menuOpen = Boolean(slashState && skills.length > 0)
 
-        return h('div', { className: 'tbp-composer-area' },
+        React.useEffect(() => {
+          if (!menuOpen || typeof window === 'undefined') {
+            setMenuPos(null)
+            return undefined
+          }
+          const updatePos = () => {
+            const area = areaRef.current
+            if (!area) return
+            const rect = area.getBoundingClientRect()
+            const vh = window.innerHeight || 720
+            const vw = window.innerWidth || 1024
+            const spaceBelow = vh - rect.bottom - 8
+            const spaceAbove = rect.top - 8
+            const openAbove = spaceBelow < 160 && spaceAbove > spaceBelow
+            const maxHeight = Math.max(96, Math.min(220, (openAbove ? spaceAbove : spaceBelow) - 4))
+            const width = Math.max(180, Math.min(rect.width - 16, vw - 16))
+            const left = Math.max(8, Math.min(rect.left + 8, vw - width - 8))
+            setMenuPos(openAbove
+              ? { left, width, maxHeight, bottom: Math.max(8, vh - rect.top + 4) }
+              : { left, width, maxHeight, top: Math.max(8, rect.bottom + 4) })
+          }
+          updatePos()
+          window.addEventListener('resize', updatePos)
+          window.addEventListener('scroll', updatePos, true)
+          return () => {
+            window.removeEventListener('resize', updatePos)
+            window.removeEventListener('scroll', updatePos, true)
+          }
+        }, [menuOpen, value])
+
+        const skillMenu = menuOpen && menuPos ? h('div', {
+          className: 'tbp-skill-menu',
+          role: 'listbox',
+          'aria-label': 'Skills',
+          style: menuPos,
+        },
+        matches.length === 0
+          ? h('div', { className: 'tbp-skill-empty' }, t('skillsEmpty'))
+          : matches.map((sk, idx) => h('button', {
+            key: sk.name,
+            type: 'button',
+            role: 'option',
+            'aria-selected': idx === activeIdx,
+            className: `tbp-skill-item${idx === activeIdx ? ' is-active' : ''}`,
+            onMouseDown: e => { e.preventDefault(); insertSkill(sk) },
+            onMouseEnter: () => setActiveIdx(idx),
+          },
+          h('span', { className: 'tbp-skill-name' }, `/${sk.name}`),
+          sk.description ? h('span', { className: 'tbp-skill-desc' }, sk.description) : null))) : null
+
+        return h('div', { ref: areaRef, className: 'tbp-composer-area' },
           h('textarea', {
             ref,
             id,
             className: 'tbp-composer-input',
             value,
             disabled,
-            autoFocus,
+            'data-modal-autofocus': modalAutoFocus || undefined,
             placeholder,
             onChange: e => {
               const next = e.target.value
@@ -1980,20 +2034,9 @@ window.__ModuleLoader__.load({
               setTimeout(() => setSlashState(null), 150)
             },
           }),
-          menuOpen ? h('div', { className: 'tbp-skill-menu', role: 'listbox', 'aria-label': 'Skills' },
-            matches.length === 0
-              ? h('div', { className: 'tbp-skill-empty' }, t('skillsEmpty'))
-              : matches.map((sk, idx) => h('button', {
-                key: sk.name,
-                type: 'button',
-                role: 'option',
-                'aria-selected': idx === activeIdx,
-                className: `tbp-skill-item${idx === activeIdx ? ' is-active' : ''}`,
-                onMouseDown: e => { e.preventDefault(); insertSkill(sk) },
-                onMouseEnter: () => setActiveIdx(idx),
-              },
-              h('span', { className: 'tbp-skill-name' }, `/${sk.name}`),
-              sk.description ? h('span', { className: 'tbp-skill-desc' }, sk.description) : null))) : null)
+          skillMenu && typeof ReactDOM?.createPortal === 'function' && typeof document !== 'undefined' && document.body
+            ? ReactDOM.createPortal(skillMenu, document.body)
+            : skillMenu)
       }
 
       function NewTaskModal({ state, capabilities, initial, onClose, onCreated, onPreviewImage, showToast }) {
@@ -2197,7 +2240,7 @@ window.__ModuleLoader__.load({
               textareaRef: composerRef,
               value: description,
               disabled: busy,
-              autoFocus: true,
+              modalAutoFocus: true,
               placeholder: t('composerPlaceholder'),
               skills,
               onChange: value => {
@@ -2352,7 +2395,7 @@ window.__ModuleLoader__.load({
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
           h('div', { className: 'tbp-field' },
             h('label', { htmlFor: 'tbp-np-name' }, t('projectName')),
-            h(Input, { id: 'tbp-np-name', className: 'tbp-input', value: name, autoFocus: true, onChange: e => setName(e.target.value) })),
+            h(Input, { id: 'tbp-np-name', className: 'tbp-input', value: name, 'data-modal-autofocus': true, onChange: e => setName(e.target.value) })),
           h('div', { className: 'tbp-form-grid' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-np-key' }, t('projectKey')),
@@ -2429,7 +2472,7 @@ window.__ModuleLoader__.load({
           error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
           h('div', { className: 'tbp-field' },
             h('label', { htmlFor: 'tbp-sf-name' }, t('stageName')),
-            h(Input, { id: 'tbp-sf-name', className: 'tbp-input', value: name, autoFocus: true, onChange: e => setName(e.target.value) })),
+            h(Input, { id: 'tbp-sf-name', className: 'tbp-input', value: name, 'data-modal-autofocus': true, onChange: e => setName(e.target.value) })),
           h('div', { className: 'tbp-form-grid' },
             h('div', { className: 'tbp-field' },
               h('label', { htmlFor: 'tbp-sf-cat' }, t('stageCategory')),
@@ -3698,7 +3741,7 @@ window.__ModuleLoader__.load({
               value: query,
               placeholder: t('linkSearchPlaceholder'),
               'aria-label': t('linkSearchPlaceholder'),
-              prefix: h(IconSearchOutlineRegular, { size: 13 }),
+              icon: h(IconSearchOutlineRegular, { size: 13 }),
               onChange: e => setQuery(e.target.value),
             })),
           h('div', { id: 'tbp-lk-panel', className: 'tbp-picker-list' },
@@ -7073,11 +7116,12 @@ window.__ModuleLoader__.load({
       'client.board.css': { text: () => `
 .tbp-root,.tbp-modal{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .tbp-root{container-type:inline-size;display:flex;flex-direction:column;height:100%;width:100%;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--tbp-t1);font-size:13px;line-height:19px}
-.tbp-modal{max-height:calc(100dvh - 32px);padding-bottom:env(safe-area-inset-bottom);overscroll-behavior:contain;color:var(--tbp-t1);font-size:13px;line-height:19px}
-.tbp-modal.tbp-modal-md{width:min(460px,100%)}
-.tbp-modal.tbp-modal-lg{width:min(540px,100%)}
-.tbp-modal.tbp-modal-xl{width:min(600px,100%)}
-.tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+[role="presentation"]:has(>.tbp-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
+[role="dialog"].tbp-modal{max-height:100%;overscroll-behavior:contain;color:var(--tbp-t1);font-size:13px;line-height:19px}
+[role="dialog"].tbp-modal.tbp-modal-md{width:min(460px,100%)}
+[role="dialog"].tbp-modal.tbp-modal-lg{width:min(540px,100%)}
+[role="dialog"].tbp-modal.tbp-modal-xl{width:min(600px,100%)}
+.tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{box-sizing:border-box}
 .tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-label-chip-btn:focus-visible,.tbp-label-chip-del:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
@@ -7321,13 +7365,13 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-composer-slash-btn{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,color .12s}
 @media (hover: hover){.tbp-composer-slash-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}}
 .tbp-composer-hint{font-size:11px;color:var(--tbp-t3);font-family:var(--tbp-mono)}
-.tbp-skill-menu{position:absolute;left:8px;right:8px;bottom:calc(100% + 4px);max-height:220px;overflow-y:auto;overscroll-behavior:contain;padding:4px;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);z-index:40;display:flex;flex-direction:column;gap:2px}
-.tbp-skill-item{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 9px;border:0;border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
-.tbp-skill-item.is-active{background:var(--tbp-hv)}
-@media (hover: hover){.tbp-skill-item:hover{background:var(--tbp-hv)}}
-.tbp-skill-name{font-family:var(--tbp-mono);font-weight:600;color:var(--tbp-ac);flex:none}
-.tbp-skill-desc{color:var(--tbp-t2);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.tbp-skill-empty{padding:8px 10px;font-size:12px;color:var(--tbp-t3)}
+.tbp-skill-menu{position:fixed;max-height:220px;overflow-y:auto;overscroll-behavior:contain;padding:4px;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font-size:13px;line-height:19px;--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);z-index:1010;display:flex;flex-direction:column;gap:2px;box-sizing:border-box}
+.tbp-skill-item{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 9px;border:0;border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
+.tbp-skill-item.is-active{background:var(--dsw-alias-interactive-bg-hover)}
+@media (hover: hover){.tbp-skill-item:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.tbp-skill-name{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-weight:600;color:var(--dsw-alias-state-business-primary);flex:none}
+.tbp-skill-desc{color:var(--dsw-alias-label-secondary);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tbp-skill-empty{padding:8px 10px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
 .tbp-desc{width:100%;min-height:96px;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;font-size:13px;line-height:20px;resize:vertical}
 .tbp-desc::placeholder{color:var(--tbp-t3)}
 .tbp-desc:focus{border-color:var(--tbp-ac);outline:none}
@@ -7398,7 +7442,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-note-head{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--tbp-t3)}
 .tbp-note-body{margin:0;font-size:12.5px;line-height:18px;color:var(--tbp-t1);white-space:pre-wrap;overflow-wrap:anywhere}
 .tbp-note-composer{display:flex;flex-direction:column;gap:6px}
-.tbp-form{display:flex;flex-direction:column;gap:14px}
+.tbp-form{display:flex;flex-direction:column;gap:14px;padding-bottom:4px}
 .tbp-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .tbp-field{display:flex;flex-direction:column;gap:5px;min-width:0}
 .tbp-field>span,.tbp-form-grid>span,.tbp-manage-input-row>span,.tbp-manage-edit>span{width:100%;min-width:0}
@@ -7463,7 +7507,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 @media (max-width:460px){.tbp-drawer .tbp-crumb-project,.tbp-drawer .tbp-crumb-project-sep{display:none}}
 @media (pointer:coarse){
 .tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}
-.tbp-top button,.tbp-mobile-cols button,.tbp-drawer-head button,.tbp-focus-bar button,.tbp-modal button:not(.tbp-swatch),.tbp-embed-tab{min-height:36px}
+.tbp-top button,.tbp-mobile-cols button,.tbp-drawer-head button,.tbp-focus-bar button,.tbp-modal button:not(.tbp-swatch):not(.tbp-composer-thumb-del),.tbp-embed-tab{min-height:36px}
 .tbp-root :is(input,textarea),.tbp-modal :is(input,textarea){font-size:16px}
 }
 @media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}

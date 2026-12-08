@@ -1473,7 +1473,7 @@ window.__ModuleLoader__.load({
   width: min(92vw, 1280px) !important;
   height: min(86dvh, 880px);
   max-width: 100%;
-  max-height: calc(100dvh - 48px);
+  max-height: 100%;
   padding: 0 !important;
   gap: 0 !important;
   background: var(--dsw-alias-bg-layer-2);
@@ -1600,12 +1600,22 @@ window.__ModuleLoader__.load({
   .dsh-diagram-seg-btn { padding: 0 6px; }
 }
 @media (max-width: 600px) {
+  [role="presentation"]:has(> .dsh-diagram-lightbox) {
+    padding: 0;
+  }
   .dsh-diagram-lightbox {
     width: 100vw !important;
     height: 100dvh;
     max-height: 100dvh;
     border-radius: 0 !important;
     border: 0;
+  }
+  .dsh-diagram-lightbox-shell {
+    padding-bottom: env(safe-area-inset-bottom);
+    box-sizing: border-box;
+  }
+  .dsh-diagram-lightbox-bar {
+    padding-top: max(10px, env(safe-area-inset-top));
   }
   .dsh-diagram-lightbox-btn-text { display: none; }
   .dsh-diagram-body { padding: 14px 10px; }

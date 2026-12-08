@@ -662,7 +662,7 @@ window.__ModuleLoader__.load({
         customLabel && Tooltip ? h(Tooltip, { label: customLabel, side: 'top', delayMs: 400, disabled: open, portal: true }, triggerButton) : triggerButton,
         h(Modal, {
           open, onClose: close, title: t('chooseTools'), closeLabel: t('cancel'),
-          description: t('toolsHint'), className: 'pi-tools-picker',
+          description: t('toolsHint'), className: 'pi-tools-picker', contentClassName: 'pi-tools-picker-content',
           footer: h(React.Fragment, null,
             h(Button, { variant: 'ghost', onClick: close, disabled: locked }, t('cancel')),
             h(Button, { variant: 'primary', onClick: commit, disabled: !ready || locked },
@@ -829,7 +829,9 @@ window.__ModuleLoader__.load({
 .pi-tools-loaded{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 4px 4px;padding:0;list-style:none}
 .pi-tools-note{margin:4px 0 4px 4px;font:var(--dsw-font-xs-13);overflow-wrap:anywhere;color:var(--dsw-alias-label-tertiary)}
 .pi-tools-trigger-count{margin-left:6px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
+[role="presentation"]:has(>.pi-tools-picker){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 .pi-tools-picker.pi-tools-picker{width:min(720px,100%);max-height:100%}
+.pi-tools-picker-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .pi-tools-picker .pi-tools-error{margin:10px 0 0;font-size:13px}
 .pi-tools-picker .pi-tools-notice{margin:10px 0 0;font-size:13px;color:var(--dsw-alias-label-secondary)}
 .pi-tools-options-toolbar{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap}

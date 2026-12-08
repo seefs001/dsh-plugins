@@ -668,8 +668,9 @@ window.__ModuleLoader__.load({
       'client.css': { text: () => `
       .ps-trigger.ps-trigger{height:28px;padding:0 8px;font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;color:var(--dsw-alias-label-secondary)}
       .ps-trigger.ps-trigger[aria-expanded=true]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
-      .ps-modal.ps-modal{width:min(560px,100%);max-height:calc(100dvh - 48px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))}
-      .ps-modal-content{flex:1 1 auto;min-height:0;overflow:hidden}
+      [role="presentation"]:has(>.ps-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
+      .ps-modal.ps-modal{width:min(560px,100%);max-height:100%}
+      .ps-modal-content{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
       .ps-body{display:flex;flex-direction:column;gap:8px;min-height:0;flex:1 1 auto}
       .ps-toolbar{display:flex;align-items:center;gap:8px;flex:none}
       .ps-search-input{flex:1 1 auto;min-width:0}

@@ -1,7 +1,8 @@
 export const CSS = `
 .dma-entry.dma-entry{height:28px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}
-.dma-dialog.dma-dialog{width:min(780px,calc(100vw - 40px));max-height:min(800px,calc(100dvh - 48px));overflow:hidden;font-size:14px;line-height:1.6}
-.dma-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+[role="presentation"]:has(>.dma-dialog){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
+.dma-dialog.dma-dialog{width:min(780px,100%);max-height:min(800px,100%);overflow:hidden;font-size:14px;line-height:1.6}
+.dma-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .dma-dialog *,.dma-settings,.dma-settings *{box-sizing:border-box}
 .dma-copy{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
 .dma-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
@@ -60,7 +61,7 @@ export const CSS = `
 @media(hover:none){.dma-entry{opacity:1}}
 @keyframes dma-spin{to{transform:rotate(360deg)}}@keyframes dma-pulse{50%{opacity:.4}}
 @media(prefers-reduced-motion:reduce){.dma-status-dot,.dma-skeleton span{animation:none}.dma-entry{transition:none}}
-@media(max-width:767px){.dma-dialog.dma-dialog{width:calc(100vw - 24px);max-height:calc(100dvh - 24px - env(safe-area-inset-bottom,0px));margin-bottom:env(safe-area-inset-bottom,0px);border-radius:var(--dsw-radius-xl,16px)}.dma-settings-header{flex-wrap:wrap}.dma-field{grid-template-columns:minmax(0,1fr);gap:6px}}
+@media(max-width:767px){.dma-dialog.dma-dialog{width:100%;max-height:100%;border-radius:var(--dsw-radius-xl,16px)}.dma-settings-header{flex-wrap:wrap}.dma-field{grid-template-columns:minmax(0,1fr);gap:6px}}
 @media(pointer:coarse){.dma-settings button{min-height:44px}.dma-select-btn.dma-select-btn{font-size:16px}}
 .dma-tv{display:flex;flex-direction:column}
 .dma-tv-row{min-width:0}
