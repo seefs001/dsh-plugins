@@ -13,7 +13,8 @@ dsh plugin --profile web add "github:seefs001/dsh-plugins#main&path:/packages/to
 | 工具 | 快捷操作 |
 | --- | --- |
 | `skill` | 点击技能名在右侧文件侧栏打开对应 `SKILL.md`，点击行展开指令正文 |
-| `read` / `edit` / `write` / `apply_patch` | 启用 Forge 时，行尾显示 **查看变更**（多文件补丁显示文件列表），点击在右侧 Git 变更面板定位并展开对应文件；命中 DSH-FS 看板、奏折或画布路径时，额外提供直达对应面板或画布标签页的快捷按钮 |
+| `read` / `edit` / `write` / `apply_patch` | 启用 Forge 时，行尾显示 **查看变更**（多文件补丁显示文件列表），点击在右侧 Git 变更面板定位并展开对应文件；命中 DSH-FS 看板、奏折、画布、角色、话术、Paseo、会话分组或 ACP 路径时，额外提供直达对应面板或画布标签页的快捷按钮 |
+| 文件预览顶栏与右键菜单 | 在右侧文件预览打开上述 DSH-FS 文件时，预览顶栏（及无法预览的空态）、文件与标签页右键菜单均提供一键进入对应功能面板并定位到具体条目的入口 |
 | `github_fetch` / `paseo_sync` | 提供 24px 单行语义摘要，并附带一键打开本地缓存或工作副本文件的快捷按钮 |
 | `grep` / `glob` | 行尾显示命中文件按钮或列表，点击打开文件并定位到首个命中行 |
 | `web_search` / `web_fetch` | 行尾显示来源链接或列表，默认在右侧 Browser 面板打开（`Cmd`/`Ctrl` 点击在新标签页打开） |

@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
       IconCodeOutlineRegular,
       IconCordisPluginOutlineRegular,
       IconEditOutlineRegular,
+      IconFolderOpenOutlineRegular,
       IconGlobeOutlineRegular,
       IconGoalOutlineRegular,
       IconHubOutlineRegular,
@@ -24,6 +25,7 @@ window.__ModuleLoader__.load({
       IconUsersOutlineRegular,
       Tag,
       TextShimmer,
+      Tooltip,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'toolLens'
@@ -1027,6 +1029,9 @@ window.__ModuleLoader__.load({
           ...(uid ? { uid } : {}),
         }
       }
+      if (/(?:^|\/)\.dsh\/ro\/board(?:\/|$)/.test(norm)) {
+        return { kind: 'board', panelId: 'task-board' }
+      }
       if (/(?:^|\/)\.dsh\/fs\/memorials(?:\/|$)/.test(norm)) {
         const mm = /(?:^|\/)\.dsh\/fs\/memorials\/([^/]+)(?:\/(.*))?$/.exec(norm)
         const seg = mm?.[1] ?? ''
@@ -1044,7 +1049,12 @@ window.__ModuleLoader__.load({
           ...(version > 0 ? { version } : {}),
         }
       }
-      if (/(?:^|\/)\.dsh\/canvases(?:\/|$)/.test(norm)) return { kind: 'canvas', tabId: 'dsh-canvas', path: rawPath }
+      if (/(?:^|\/)\.dsh\/ro\/config\/memorial\.ya?ml$/.test(norm) || /(?:^|\/)\.dsh\/boards\/[^/]+\.board\.json$/.test(norm)) {
+        return { kind: 'memorial', panelId: 'memorial' }
+      }
+      if (/(?:^|\/)\.dsh\/canvases(?:\/|$)/.test(norm) || /\.canvas\.(?:tsx|html|svg)$/i.test(norm)) {
+        return { kind: 'canvas', tabId: 'dsh-canvas', path: rawPath }
+      }
       if (/(?:^|\/)\.dsh\/fs\/roles(?:\/|$)/.test(norm)) {
         const rm = /(?:^|\/)\.dsh\/fs\/roles\/([^/]+)(?:\/(?:ROLE\.md|skills\/([^/]+)\/SKILL\.md))?$/.exec(norm)
         const seg = rm?.[1] ?? ''
@@ -1074,7 +1084,7 @@ window.__ModuleLoader__.load({
           ...(snippetId ? { snippetId } : {}),
         }
       }
-      if (/(?:^|\/)\.dsh\/fs\/paseo(?:\/|$)/.test(norm)) {
+      if (/(?:^|\/)\.dsh\/(?:fs|ro)\/paseo(?:\/|$)/.test(norm)) {
         const pm = /(?:^|\/)\.dsh\/fs\/paseo\/triggers\/([^/]+)\.ya?ml$/.exec(norm)
         const trigger = pm?.[1] ?? ''
         return {
@@ -1083,6 +1093,167 @@ window.__ModuleLoader__.load({
           ...(trigger ? { trigger } : {}),
         }
       }
+      if (/(?:^|\/)\.dsh\/fs\/prefs\/session-groups\.ya?ml$/.test(norm)) {
+        return { kind: 'session-groups', panelId: 'session-groups' }
+      }
+      if (/(?:^|\/)\.dsh\/ro\/acp(?:\/|$)/.test(norm) || /(?:^|\/)\.dsh\/run\/[^/]+\/view\/agents(?:\/|$)/.test(norm)) {
+        return { kind: 'acp', panelId: 'acp-workbench' }
+      }
+      return null
+    }
+
+    const PANEL_SPECS = {
+      board: {
+        Icon: IconChecklistOutlineRegular,
+        slot: 'sidebar.panellist',
+        needLayout: true,
+        labelKey: 'lens.openBoard',
+        titleKey: 'lens.openBoardTitle',
+        payload: (target, sid) => ({
+          ...(target.uid ? { uid: target.uid } : {}),
+          ...(target.taskId ? { taskId: target.taskId } : {}),
+          ...(sid ? { sessionId: sid } : {}),
+        }),
+      },
+      memorial: {
+        Icon: IconBrowseOutlineRegular,
+        slot: 'sidebar.panellist',
+        needLayout: true,
+        labelKey: 'lens.openMemorial',
+        titleKey: 'lens.openMemorialTitle',
+        payload: (target, sid) => ({
+          ...(target.memorialId ? { memorialId: target.memorialId } : {}),
+          ...(target.version ? { version: target.version } : {}),
+          ...(sid ? { sessionId: sid } : {}),
+        }),
+      },
+      roles: {
+        Icon: IconUsersOutlineRegular,
+        slot: 'sidebar.panellist',
+        needLayout: true,
+        labelKey: 'lens.openRole',
+        titleKey: 'lens.openRoleTitle',
+        payload: target => ({
+          ...(target.roleId ? { roleId: target.roleId } : {}),
+          ...(target.skill ? { skill: target.skill, tab: 'skills' } : {}),
+        }),
+      },
+      paseo: {
+        Icon: IconHubOutlineRegular,
+        slot: 'sidebar.panellist',
+        needLayout: true,
+        labelKey: 'lens.openPaseo',
+        titleKey: 'lens.openPaseoTitle',
+        payload: target => ({
+          tab: 'api',
+          ...(target.trigger ? { trigger: target.trigger } : {}),
+        }),
+      },
+      snippets: {
+        Icon: IconEditOutlineRegular,
+        slot: 'conversation.input.left',
+        needLayout: false,
+        labelKey: 'lens.openSnippet',
+        titleKey: 'lens.openSnippetTitle',
+        payload: (target, sid) => ({
+          ...(target.snippetId ? { snippetId: target.snippetId } : {}),
+          ...(sid ? { sessionId: sid } : {}),
+        }),
+      },
+      'session-groups': {
+        Icon: IconFolderOpenOutlineRegular,
+        slot: 'sidebar.panellist',
+        needLayout: true,
+        labelKey: 'lens.openGroups',
+        titleKey: 'lens.openGroupsTitle',
+        payload: () => null,
+      },
+      acp: {
+        Icon: IconCordisPluginOutlineRegular,
+        slot: 'sidebar.panellist',
+        needLayout: true,
+        labelKey: 'lens.openAcp',
+        titleKey: 'lens.openAcpTitle',
+        payload: () => null,
+      },
+      canvas: {
+        Icon: IconLayersOutlineRegular,
+        slot: 'sidebar.right.pane.tab',
+        labelKey: 'lens.openCanvas',
+        titleKey: 'lens.openCanvasTitle',
+      },
+    }
+
+    function hasSlotKey(ctx, slotName, key) {
+      const entries = ctx.slots?.entries?.(slotName)
+      if (!Array.isArray(entries) || entries.length === 0) return true
+      return entries.some(entry => (entry?.options?.id ?? entry?.options?.key ?? entry?.id ?? entry?.key) === key)
+    }
+
+    function resolvePanelAction(ctx, panelTarget, opts = {}) {
+      if (!panelTarget) return null
+      const spec = PANEL_SPECS[panelTarget.kind]
+      if (!spec) return null
+      const { sessionId, cwd, home, t } = opts
+      const key = panelTarget.kind === 'canvas' ? panelTarget.tabId : panelTarget.panelId
+      if (!hasSlotKey(ctx, spec.slot, key)) return null
+      const label = typeof t === 'function' ? t(spec.labelKey) : spec.labelKey
+      const title = typeof t === 'function' ? t(spec.titleKey) : spec.titleKey
+      const iconKey = `tool-lens.panel.${panelTarget.kind}`
+      if (panelTarget.kind === 'canvas') {
+        const canOpenIn = Boolean(sessionId) && typeof ctx.sidebarRight?.openTabIn === 'function'
+        const canOpen = typeof ctx.sidebarRight?.openTab === 'function'
+        if (!canOpenIn && !canOpen) return null
+        const normCanvas = panelTarget.path.replace(/\\/g, '/')
+        const isMetaIndex = /(?:^|\/)\.dsh\/canvases\/(?:_SCHEMA\.md|\.meta\/(?:index\.json|\.gitignore)|\.meta\/?)$/.test(normCanvas)
+        const resolved = isMetaIndex ? '' : resolveFilePathFor(cwd, panelTarget.path, home)
+        const navOpts = resolved ? { params: { path: resolved } } : undefined
+        return {
+          kind: panelTarget.kind,
+          Icon: spec.Icon,
+          iconKey,
+          label,
+          title,
+          run: () => {
+            if (canOpenIn) ctx.sidebarRight.openTabIn(sessionId, panelTarget.tabId, navOpts)
+            else ctx.sidebarRight.openTab(panelTarget.tabId, navOpts)
+          },
+        }
+      }
+      if (spec.needLayout && typeof ctx.get?.('layout')?.selectPanel !== 'function') return null
+      return {
+        kind: panelTarget.kind,
+        Icon: spec.Icon,
+        iconKey,
+        label,
+        title,
+        run: () => {
+          const res = getPanelNavBus()?.navigate(panelTarget.panelId, spec.payload(panelTarget, sessionId))
+          if (spec.needLayout && !res?.handled) ctx.get?.('layout')?.selectPanel?.(panelTarget.panelId)
+        },
+      }
+    }
+
+    function parseFileResourcePath(address) {
+      if (typeof address !== 'string' || !address.startsWith('dsh-resource://file/')) return null
+      try {
+        const end = address.search(/[?#]/)
+        const [scope, ...rest] = address.slice('dsh-resource://file/'.length, end === -1 ? undefined : end).split('/')
+        if (scope === 'session') {
+          const [id, ...segments] = rest
+          if (!id || segments.length === 0) return null
+          return { sessionId: decodeURIComponent(id), path: segments.map(decodeURIComponent).join('/') }
+        }
+        if (scope === 'absolute') {
+          const unc = rest[0] === '' && rest.length > 1
+          const segments = (unc ? rest.slice(1) : rest).map(decodeURIComponent)
+          if (segments.length === 0 || segments[0] === '') return null
+          const path = unc
+            ? `//${segments.join('/')}`
+            : (/^[A-Za-z]:$/.test(segments[0]) ? segments.join('/') : `/${segments.join('/')}`)
+          return { sessionId: undefined, path }
+        }
+      } catch {}
       return null
     }
 
@@ -1391,103 +1562,23 @@ window.__ModuleLoader__.load({
           ? editedFiles(toolName, block) : []
         const fileTarget = fileToolTargetPath(toolName, block)
         const commits = fileTarget ? parseDshFsCommits(block) : []
-        const panelTarget = fileTarget ? dshPanelTarget(fileTarget, commits) : null
-        const hasSlotKey = (slotName, key) => {
-          const entries = ctx.slots?.entries?.(slotName)
-          if (!Array.isArray(entries) || entries.length === 0) return true
-          return entries.some(entry => (entry?.options?.id ?? entry?.options?.key ?? entry?.id ?? entry?.key) === key)
-        }
-        const navigatePanel = (panelId, target) => {
-          const res = getPanelNavBus()?.navigate(panelId, target)
-          if (!res?.handled) ctx.get?.('layout')?.selectPanel?.(panelId)
-        }
+        const panelAction = fileTarget
+          ? resolvePanelAction(ctx, dshPanelTarget(fileTarget, commits), { sessionId, cwd, home, t: tt })
+          : null
         const triggerGitChange = rawPath => {
           openGitChange(sessionId, cwd, rawPath).then(ok => {
             if (!ok) setDiffOutside(true)
           })
         }
         const actions = []
-        if (panelTarget) {
-          if (panelTarget.kind === 'board'
-            && typeof ctx.get?.('layout')?.selectPanel === 'function'
-            && hasSlotKey('sidebar.panellist', panelTarget.panelId)) {
-            actions.push(h(Action, {
-              key: 'panel',
-              icon: h(IconChecklistOutlineRegular, { size: 12 }),
-              label: tt('lens.openBoard'),
-              title: tt('lens.openBoardTitle'),
-              onClick: () => navigatePanel(panelTarget.panelId, {
-                ...(panelTarget.uid ? { uid: panelTarget.uid } : {}),
-                ...(panelTarget.taskId ? { taskId: panelTarget.taskId } : {}),
-                ...(sessionId ? { sessionId } : {}),
-              }),
-            }))
-          } else if (panelTarget.kind === 'memorial'
-            && typeof ctx.get?.('layout')?.selectPanel === 'function'
-            && hasSlotKey('sidebar.panellist', panelTarget.panelId)) {
-            actions.push(h(Action, {
-              key: 'panel',
-              icon: h(IconBrowseOutlineRegular, { size: 12 }),
-              label: tt('lens.openMemorial'),
-              title: tt('lens.openMemorialTitle'),
-              onClick: () => navigatePanel(panelTarget.panelId, {
-                ...(panelTarget.memorialId ? { memorialId: panelTarget.memorialId } : {}),
-                ...(panelTarget.version ? { version: panelTarget.version } : {}),
-                ...(sessionId ? { sessionId } : {}),
-              }),
-            }))
-          } else if (panelTarget.kind === 'roles'
-            && typeof ctx.get?.('layout')?.selectPanel === 'function'
-            && hasSlotKey('sidebar.panellist', panelTarget.panelId)) {
-            actions.push(h(Action, {
-              key: 'panel',
-              icon: h(IconUsersOutlineRegular, { size: 12 }),
-              label: tt('lens.openRole'),
-              title: tt('lens.openRoleTitle'),
-              onClick: () => navigatePanel(panelTarget.panelId, {
-                ...(panelTarget.roleId ? { roleId: panelTarget.roleId } : {}),
-                ...(panelTarget.skill ? { skill: panelTarget.skill, tab: 'skills' } : {}),
-              }),
-            }))
-          } else if (panelTarget.kind === 'paseo'
-            && typeof ctx.get?.('layout')?.selectPanel === 'function'
-            && hasSlotKey('sidebar.panellist', panelTarget.panelId)) {
-            actions.push(h(Action, {
-              key: 'panel',
-              icon: h(IconHubOutlineRegular, { size: 12 }),
-              label: tt('lens.openPaseo'),
-              title: tt('lens.openPaseoTitle'),
-              onClick: () => navigatePanel(panelTarget.panelId, {
-                tab: 'api',
-                ...(panelTarget.trigger ? { trigger: panelTarget.trigger } : {}),
-              }),
-            }))
-          } else if (panelTarget.kind === 'snippets'
-            && hasSlotKey('conversation.input.left', panelTarget.panelId)) {
-            actions.push(h(Action, {
-              key: 'panel',
-              icon: h(IconEditOutlineRegular, { size: 12 }),
-              label: tt('lens.openSnippet'),
-              title: tt('lens.openSnippetTitle'),
-              onClick: () => getPanelNavBus()?.navigate(panelTarget.panelId, {
-                ...(panelTarget.snippetId ? { snippetId: panelTarget.snippetId } : {}),
-                ...(sessionId ? { sessionId } : {}),
-              }),
-            }))
-          } else if (panelTarget.kind === 'canvas'
-            && typeof ctx.sidebarRight?.openTab === 'function'
-            && hasSlotKey('sidebar.right.pane.tab', panelTarget.tabId)) {
-            const normCanvas = panelTarget.path.replace(/\\/g, '/')
-            const isMetaIndex = /(?:^|\/)\.dsh\/canvases\/(?:_SCHEMA\.md|\.meta\/(?:index\.json|\.gitignore)|\.meta\/?)$/.test(normCanvas)
-            const resolved = isMetaIndex ? '' : resolveFilePathFor(cwd, panelTarget.path, home)
-            actions.push(h(Action, {
-              key: 'panel',
-              icon: h(IconLayersOutlineRegular, { size: 12 }),
-              label: tt('lens.openCanvas'),
-              title: tt('lens.openCanvasTitle'),
-              onClick: () => ctx.sidebarRight.openTab(panelTarget.tabId, resolved ? { params: { path: resolved } } : undefined),
-            }))
-          }
+        if (panelAction) {
+          actions.push(h(Action, {
+            key: 'panel',
+            icon: h(panelAction.Icon, { size: 12 }),
+            label: panelAction.label,
+            title: panelAction.title,
+            onClick: panelAction.run,
+          }))
         }
         if (spill !== undefined) {
           actions.push(h(Action, {
@@ -1675,6 +1766,10 @@ window.__ModuleLoader__.load({
         'lens.openSnippetTitle': 'Open in Prompt Shortcuts',
         'lens.openPaseo': 'Paseo Hub',
         'lens.openPaseoTitle': 'Open in the Paseo Hub panel',
+        'lens.openGroups': 'Groups',
+        'lens.openGroupsTitle': 'Switch to the Session Groups panel',
+        'lens.openAcp': 'ACP',
+        'lens.openAcpTitle': 'Switch to the ACP Workbench panel',
         'row.input': 'IN',
         'row.output': 'OUT',
         'row.inspect': 'Inspect',
@@ -1736,6 +1831,10 @@ window.__ModuleLoader__.load({
         'lens.openSnippetTitle': '打开快捷话术并定位该条目',
         'lens.openPaseo': '打开 Paseo',
         'lens.openPaseoTitle': '切换到 Paseo Hub 面板',
+        'lens.openGroups': '打开分组',
+        'lens.openGroupsTitle': '切换到会话分组面板',
+        'lens.openAcp': '打开 ACP',
+        'lens.openAcpTitle': '切换到 ACP 工作台面板',
         'row.input': '输入',
         'row.output': '输出',
         'row.inspect': '查看',
@@ -1819,16 +1918,13 @@ window.__ModuleLoader__.load({
           }),
           github_fetch: openLocalInject,
           paseo_sync: sessionId => {
-            const entries = ctx.slots?.entries?.('sidebar.panellist')
-            const hasHub = (!Array.isArray(entries) || entries.length === 0)
-              || entries.some(entry => (entry?.options?.id ?? entry?.options?.key ?? entry?.id ?? entry?.key) === 'paseo-hub')
-            const canOpenHub = hasHub && typeof ctx.get?.('layout')?.selectPanel === 'function'
+            const canOpenHub = hasSlotKey(ctx, 'sidebar.panellist', 'paseo-hub')
+              && typeof ctx.get?.('layout')?.selectPanel === 'function'
             return {
               ...openLocalInject(sessionId),
               ...(canOpenHub ? {
                 openPaseoHub(trigger) {
-                  const res = getPanelNavBus()?.navigate('paseo-hub', { tab: 'api', ...(trigger ? { trigger } : {}) })
-                  if (!res?.handled) ctx.get?.('layout')?.selectPanel?.('paseo-hub')
+                  resolvePanelAction(ctx, { kind: 'paseo', panelId: 'paseo-hub', ...(trigger ? { trigger } : {}) }, { sessionId })?.run()
                 },
               } : {}),
             }
@@ -1869,6 +1965,99 @@ window.__ModuleLoader__.load({
             ...(FILE_INJECT_TOOLS.has(key) ? { inject: fileInject } : {}),
           }, AugmentedRow))
         }
+
+        const tt = ctx.locale.bind(NS)
+        const subscribeLocale = fn => ctx.locale.subscribe(fn)
+        const localeSnapshot = () => ctx.locale.getSnapshot()
+
+        function DocumentPanelAction({ absolutePath, sessionId, prominent = false }) {
+          React.useSyncExternalStore(subscribeLocale, localeSnapshot)
+          const target = dshPanelTarget(absolutePath)
+          if (!target) return null
+          const action = resolvePanelAction(ctx, target, {
+            sessionId,
+            cwd: sessionDir(sessionId),
+            t: tt,
+          })
+          if (!action) return null
+          const btn = h('button', {
+            type: 'button',
+            className: prominent ? 'dtl-doc-btn dtl-doc-btn-lg' : 'dtl-doc-btn',
+            'data-tool-lens-panel': action.kind,
+            'aria-label': action.title,
+            title: Tooltip ? undefined : action.title,
+            onClick: event => {
+              event.stopPropagation()
+              action.run()
+            },
+          },
+          h(action.Icon, { size: prominent ? 15 : 13 }),
+          h('span', { className: 'dtl-doc-label' }, action.label))
+          return Tooltip && !prominent
+            ? h(Tooltip, { label: action.title, side: 'bottom', delayMs: 500, portal: true }, btn)
+            : btn
+        }
+
+        function UnpreviewablePanelAction(props) {
+          return h(DocumentPanelAction, { ...props, prominent: true })
+        }
+
+        ctx.slots.inject('sidebar.right.tab.document.actions', () => ctx.slots.register({
+          name: 'sidebar.right.tab.document.actions',
+          id: 'tool-lens-panel',
+          order: -10,
+          locale: NS,
+        }, DocumentPanelAction))
+
+        ctx.slots.inject('sidebar.right.tab.document.unpreviewable', () => ctx.slots.register({
+          name: 'sidebar.right.tab.document.unpreviewable',
+          id: 'tool-lens-panel',
+          order: -10,
+          locale: NS,
+        }, UnpreviewablePanelAction))
+
+        for (const [kind, spec] of Object.entries(PANEL_SPECS)) {
+          ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
+            name: 'contextMenu.icon',
+            key: `tool-lens.panel.${kind}`,
+          }, () => h(spec.Icon, { size: 16 })))
+        }
+
+        const fileMenuAction = (sessionId, rawPath, separatorBefore) => {
+          const cwd = sessionDir(sessionId)
+          const resolved = resolveFilePathFor(cwd, rawPath)
+          const target = dshPanelTarget(resolved || rawPath)
+          const action = resolvePanelAction(ctx, target, { sessionId, cwd, t: tt })
+          if (!action) return []
+          return [{
+            id: 'open-panel',
+            label: action.label,
+            icon: { key: action.iconKey },
+            ...(separatorBefore ? { separatorBefore: true } : {}),
+            run: action.run,
+          }]
+        }
+
+        ctx.inject?.(['contextMenus'], scope => {
+          scope.effect(() => scope.contextMenus.register({
+            id: 'tool-lens.panel.file',
+            target: 'file',
+            order: 50,
+            observe: () => [ctx.locale],
+            resolve: ({ sessionId, path }) => fileMenuAction(sessionId, path, false),
+          }), 'tool-lens: file panel menu')
+          scope.effect(() => scope.contextMenus.register({
+            id: 'tool-lens.panel.tab',
+            target: 'tab',
+            order: 150,
+            observe: () => [ctx.locale],
+            resolve: ({ sessionId, tab }) => {
+              const parsed = parseFileResourcePath(tab?.contentId)
+              if (!parsed) return []
+              return fileMenuAction(parsed.sessionId || sessionId, parsed.path, true)
+            },
+          }), 'tool-lens: tab panel menu')
+        })
       },
       _internal: {
         AUGMENTED,
@@ -1879,9 +2068,11 @@ window.__ModuleLoader__.load({
         fileAddressFor,
         fileToolTargetPath,
         githubFetchSummary,
+        parseFileResourcePath,
         paseoOpenablePath,
         paseoSyncSummary,
         repoRelativePath,
+        resolvePanelAction,
         spillPath,
         subagentChild,
         resolveSubagentAddress,
@@ -1918,8 +2109,8 @@ window.__ModuleLoader__.load({
     function resolveFilePathFor(cwd, path, home) {
       if (typeof path !== 'string' || !path) return ''
       const normalized = path.replace(/\\/g, '/')
-      if (normalized.startsWith('~/') && typeof home === 'string' && home) {
-        return joinCwd(home, normalized.slice(2))
+      if (normalized.startsWith('~/')) {
+        return typeof home === 'string' && home ? joinCwd(home, normalized.slice(2)) : normalized
       }
       const absolute = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized) || normalized.startsWith('//')
       return absolute ? normalized : joinCwd(cwd, normalized)
@@ -2003,9 +2194,18 @@ window.__ModuleLoader__.load({
 .dtl-line-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media (hover:hover){.dtl-line-btn:hover{border-color:var(--dsw-alias-border-l4);color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}}
 .dtl-item-more{padding:3px 8px;color:var(--dsw-alias-label-caption);font-size:11px}
+.dtl-doc-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;align-self:center;flex:none;box-sizing:border-box;height:24px;max-width:136px;padding:0 8px;border:0;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l4,var(--dsw-alias-border-l3));border-radius:var(--dsw-radius-sm,6px);background:none;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:11px;line-height:16px;white-space:nowrap;cursor:pointer;transition:background-color .12s ease,color .12s ease}
+.dtl-doc-btn svg{flex:none}
+.dtl-doc-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dtl-doc-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover)}
+@media (hover:hover){.dtl-doc-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>.dtl-doc-btn):has(~[data-slot-item]>*)>.dtl-doc-btn{margin-inline-end:6px}
+[data-slot="sidebar.right.tab.document.actions"]>[data-slot-item]:has(>*)~[data-slot-item]>.dtl-doc-btn{margin-inline-start:6px}
+.dtl-doc-btn-lg{height:32px;max-width:none;padding:0 14px 0 12px;gap:6px;border-radius:var(--dsw-radius-md,8px);font-size:13px;box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}
+@media (max-width:600px){.dtl-doc-btn:not(.dtl-doc-btn-lg){padding:0 6px}.dtl-doc-btn:not(.dtl-doc-btn-lg) .dtl-doc-label{display:none}}
 @media (max-width:768px){.dtl-float{position:static;opacity:1;height:auto;padding-left:0;margin-top:4px;flex-wrap:wrap;background:none}.dtl-err-badge{max-width:min(60%,220px)}.dtl-item-secondary{max-width:35%}}
-@media (pointer:coarse){.dtl-chip{min-height:36px;padding:0 12px;font-size:12px}.dtl-panel-action{min-height:36px;padding:4px 10px}.dtl-item{min-height:36px;padding:6px 4px}.dtl-line-btn{min-height:36px;padding:0 10px;font-size:12px}}
-@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-link-icon{transition:none}}
+@media (pointer:coarse){.dtl-chip{min-height:36px;padding:0 12px;font-size:12px}.dtl-panel-action{min-height:36px;padding:4px 10px}.dtl-item{min-height:36px;padding:6px 4px}.dtl-line-btn{min-height:36px;padding:0 10px;font-size:12px}.dtl-doc-btn:not(.dtl-doc-btn-lg){height:28px;min-width:28px}.dtl-doc-btn-lg{min-height:36px}}
+@media (prefers-reduced-motion:reduce){.dtl-float,.dtl-link-icon,.dtl-doc-btn{transition:none}}
 ` },
     },
   }),
