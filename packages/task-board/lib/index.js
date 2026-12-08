@@ -60,7 +60,7 @@ export const READ_TOOL = 'board_read'
 export const WRITE_TOOL = 'board_write'
 export const SOURCE_KIND = 'task-board'
 
-const READ_ACTIONS = ['schema', 'current', 'list', 'get']
+const READ_ACTIONS = ['schema', 'current', 'list', 'get', 'routines']
 const WRITE_ACTIONS = [
   'create',
   'bulk_create',
@@ -90,6 +90,10 @@ const WRITE_ACTIONS = [
   'create_project',
   'update_project',
   'delete_project',
+  'create_routine',
+  'update_routine',
+  'delete_routine',
+  'run_routine',
 ]
 
 const MAX_BODY_BYTES = 256 * 1024
@@ -166,11 +170,12 @@ const BINARY_PREVIEW_EXTS = new Set([
 const NULLABLE_STRING = { oneOf: [{ type: 'string' }, { type: 'null' }] }
 
 const READ_TOOL_DESCRIPTION = [
-  'Inspect the local DSH Task Board (projects, custom stages, labels, tasks, subtasks, linked docs/canvases/memorials, notes, and live session runtime status).',
-  'Actions: schema (projects, stages, labels, settings);',
+  'Inspect the local DSH Task Board (projects, custom stages, labels, routines, tasks, subtasks, linked docs/canvases/memorials, notes, and live session runtime status).',
+  'Actions: schema (projects, stages, labels, settings, routinesCount);',
   'current (bound activeTask, linkedTasks, and open projectTasks for the current session/workspace);',
   'list (filter tasks by project, stage, category, priority, label, query, sessionId, parentTaskId, runtime, includeClosed);',
-  'get (full detail for one task by id or identifier such as PROJ-12, including subtasks, linked resources, and runtime).',
+  'get (full detail for one task by id or identifier such as PROJ-12, including subtasks, linked resources, and runtime);',
+  'routines (list saved routines, optionally filtered by project).',
 ].join(' ')
 
 const WRITE_TOOL_DESCRIPTION = [
@@ -179,7 +184,8 @@ const WRITE_TOOL_DESCRIPTION = [
   'Actions: create, bulk_create, update, move, bulk_update, delete, add_subtask, add_note, update_note, delete_note,',
   'link_session, unlink_session, ack_spec, link_resource, unlink_resource, add_evidence, delete_evidence,',
   'create_stage, update_stage, reorder_stages, delete_stage, reset_project_stages,',
-  'create_label, update_label, delete_label, create_project, update_project, delete_project.',
+  'create_label, update_label, delete_label, create_project, update_project, delete_project,',
+  'create_routine, update_routine, delete_routine, run_routine.',
 ].join(' ')
 
 function deepFreeze(value) {
@@ -2188,8 +2194,8 @@ export function apply(ctx) {
           action: { type: 'string', enum: READ_ACTIONS, description: 'Read operation to perform.' },
           task: { type: 'string', description: 'get: task id or identifier (e.g. PROJ-12).' },
           taskId: { type: 'string', description: 'get: alias for task.' },
-          project: { type: 'string', description: 'list: filter by project id, key, or name.' },
-          projectId: { type: 'string', description: 'list: alias for project.' },
+          project: { type: 'string', description: 'list / routines: filter by project id, key, or name.' },
+          projectId: { type: 'string', description: 'list / routines: alias for project.' },
           stage: { type: 'string', description: 'list: filter by stage id or name.' },
           statusId: { type: 'string', description: 'list: alias for stage.' },
           category: { type: 'string', enum: STAGE_CATEGORIES, description: 'list: filter by stage category.' },
@@ -2226,6 +2232,7 @@ export function apply(ctx) {
               stages: state.stages,
               labels: state.labels,
               settings: state.settings,
+              routinesCount: (state.routines ?? []).length,
             }
           case 'current': {
             const activeTaskId = sessionId ? (state.sessionLinks?.[sessionId]?.activeTaskId ?? null) : null
@@ -2282,6 +2289,18 @@ export function apply(ctx) {
               runtime: runtimeForTask(task, runtimeSnap),
             }
           }
+          case 'routines': {
+            const allRoutines = Array.isArray(state.routines) ? state.routines : []
+            const projectRef = args?.projectId ?? args?.project
+            if (projectRef !== undefined && projectRef !== null && String(projectRef).trim() !== '') {
+              const project = resolveProject(state, String(projectRef).trim())
+              if (!project) return { routines: [] }
+              return {
+                routines: allRoutines.filter(r => r.projectId === null || r.projectId === project.id),
+              }
+            }
+            return { routines: allRoutines }
+          }
           default:
             throw new OpError(`action must be one of ${READ_ACTIONS.join(', ')}`)
         }
@@ -2298,8 +2317,8 @@ export function apply(ctx) {
           task: { type: 'string', description: 'Task id or identifier (e.g. PROJ-12).' },
           taskId: { type: 'string', description: 'Alias for task.' },
           id: { type: 'string', description: 'Entity id alias.' },
-          project: { type: 'string', description: 'Project id, key, or name.' },
-          projectId: { type: 'string', description: 'Alias for project.' },
+          project: { ...NULLABLE_STRING, description: 'Project id, key, or name (null for global routine).' },
+          projectId: { ...NULLABLE_STRING, description: 'Alias for project.' },
           stage: { type: 'string', description: 'Target stage id or name.' },
           statusId: { type: 'string', description: 'Target stage id alias.' },
           stageId: { type: 'string', description: 'Stage id for update_stage / delete_stage.' },
@@ -2351,6 +2370,26 @@ export function apply(ctx) {
           moveToStageId: { type: 'string', description: 'delete_stage: destination stage id for tasks.' },
           moveToStage: { type: 'string', description: 'delete_stage: destination stage id or name.' },
           moveToProjectId: { type: 'string', description: 'delete_project: destination project id for tasks.' },
+          routineId: { type: 'string', description: 'update_routine / delete_routine / run_routine / create: target routine id.' },
+          cadenceDays: { oneOf: [{ type: 'integer' }, { type: 'null' }], description: 'create_routine / update_routine: suggested cadence in days (1-365) or null.' },
+          useWorktree: { type: 'boolean', description: 'create_routine / update_routine: whether runs default to creating a git worktree.' },
+          pinned: { type: 'boolean', description: 'create_routine / update_routine: pin routine.' },
+          modelSelection: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: {
+                  provider: { type: 'string' },
+                  model: { type: 'string' },
+                  reasoningEffort: NULLABLE_STRING,
+                },
+                required: ['provider', 'model'],
+                additionalProperties: false,
+              },
+              { type: 'null' },
+            ],
+            description: 'create_routine / update_routine: default model selection { provider, model, reasoningEffort? } or null.',
+          },
         },
         required: ['action'],
         additionalProperties: false,

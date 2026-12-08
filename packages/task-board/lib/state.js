@@ -15,6 +15,8 @@ export const LABEL_COLORS = ['#7c3aed', '#4f46e5', '#0284c7', '#059669', '#ca8a0
 export const MAX_PROJECTS = 64
 export const MAX_STAGES = 48
 export const MAX_LABELS = 100
+export const MAX_ROUTINES = 100
+export const MAX_CADENCE_DAYS = 365
 export const MAX_ACTIVE_TASKS = 500
 export const MAX_CLOSED_TASKS = 500
 export const MAX_TITLE_LEN = 200
@@ -141,6 +143,57 @@ export function normalizeGenerateModel(value, { strict = false } = {}) {
     model,
     ...(reasoningEffort ? { reasoningEffort } : {}),
   }
+}
+
+export function normalizeRoutineModel(value, { strict = false } = {}) {
+  if (value === null || value === undefined || value === '') return null
+  if (!isRecord(value)) {
+    if (strict) throw new OpError('modelSelection must be an object or null', 'invalid_routine_model')
+    return null
+  }
+  if (strict) {
+    if (value.provider !== undefined && value.provider !== null && typeof value.provider !== 'string') {
+      throw new OpError('modelSelection.provider must be a string', 'invalid_routine_model')
+    }
+    if (value.model !== undefined && value.model !== null && typeof value.model !== 'string') {
+      throw new OpError('modelSelection.model must be a string', 'invalid_routine_model')
+    }
+    if (value.reasoningEffort !== undefined && value.reasoningEffort !== null && typeof value.reasoningEffort !== 'string') {
+      throw new OpError('modelSelection.reasoningEffort must be a string', 'invalid_routine_model')
+    }
+  }
+  const provider = typeof value.provider === 'string' ? value.provider.trim().slice(0, 160) : ''
+  const model = typeof value.model === 'string' ? value.model.trim().slice(0, 160) : ''
+  const reasoningEffort = typeof value.reasoningEffort === 'string' ? value.reasoningEffort.trim().slice(0, 160) : ''
+  if (!provider && !model) return null
+  if (Boolean(provider) !== Boolean(model)) {
+    if (strict) throw new OpError('modelSelection requires both provider and model', 'invalid_routine_model')
+    return null
+  }
+  return {
+    provider,
+    model,
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+  }
+}
+
+export function normalizeCadenceDays(value, { strict = false } = {}) {
+  if (value === null || value === undefined || value === '') return null
+  let num = null
+  if (typeof value === 'number') {
+    if (Number.isInteger(value)) num = value
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    if (/^\d+$/.test(trimmed)) num = Number.parseInt(trimmed, 10)
+  }
+  if (num !== null && Number.isSafeInteger(num) && num >= 1 && num <= MAX_CADENCE_DAYS) {
+    return num
+  }
+  if (strict) {
+    throw new OpError(`cadenceDays must be an integer between 1 and ${MAX_CADENCE_DAYS} or null`, 'invalid_cadence_days')
+  }
+  return null
 }
 
 export const DEFAULT_PROJECT_ID = 'prj_general'
@@ -458,6 +511,7 @@ export function createInitialState() {
     projects: DEFAULT_PROJECTS.map(p => ({ ...p, requiredEvidences: [...p.requiredEvidences] })),
     stages: DEFAULT_STAGES.map(s => ({ ...s })),
     labels: [],
+    routines: [],
     tasks: [],
     sessionLinks: {},
     assets: {},
@@ -526,6 +580,10 @@ export function pruneState(state) {
   if (tasks.some(t => t.parentTaskId && !taskIds.has(t.parentTaskId))) {
     tasks = tasks.map(t => (t.parentTaskId && !taskIds.has(t.parentTaskId) ? { ...t, parentTaskId: null } : t))
   }
+  let routines = Array.isArray(state.routines) ? state.routines : []
+  if (routines.some(r => r.lastTaskId && !taskIds.has(r.lastTaskId))) {
+    routines = routines.map(r => (r.lastTaskId && !taskIds.has(r.lastTaskId) ? { ...r, lastTaskId: null } : r))
+  }
   const linkEntries = Object.entries(state.sessionLinks ?? {})
   let sessionLinks = state.sessionLinks ?? {}
   if (linkEntries.length > MAX_SESSION_LINKS || linkEntries.some(([, link]) => link.activeTaskId && !taskIds.has(link.activeTaskId))) {
@@ -549,6 +607,9 @@ export function pruneState(state) {
         for (const id of extractTaskAssetIds(note.body)) referenced.add(id)
       }
     }
+    for (const routine of routines) {
+      for (const id of extractTaskAssetIds(routine.description)) referenced.add(id)
+    }
     const sorted = assetEntries.toSorted((a, b) => {
       const refDiff = Number(referenced.has(b[0])) - Number(referenced.has(a[0]))
       if (refDiff !== 0) return refDiff
@@ -556,8 +617,8 @@ export function pruneState(state) {
     })
     assets = Object.fromEntries(sorted.slice(0, MAX_ASSETS))
   }
-  if (tasks === state.tasks && sessionLinks === state.sessionLinks && assets === state.assets) return state
-  return { ...state, tasks, sessionLinks, assets }
+  if (tasks === state.tasks && routines === state.routines && sessionLinks === state.sessionLinks && assets === state.assets) return state
+  return { ...state, tasks, routines, sessionLinks, assets }
 }
 
 export function normalizeState(raw) {
@@ -649,6 +710,47 @@ export function normalizeState(raw) {
     if (labels.length >= MAX_LABELS) break
   }
 
+  const labelById = new Map(labels.map(l => [l.id, l]))
+  const routines = []
+  const seenRoutineIds = new Set()
+  for (const item of Array.isArray(raw.routines) ? raw.routines : []) {
+    if (!isRecord(item) || !isId(item.id) || seenRoutineIds.has(item.id)) continue
+    const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, MAX_TITLE_LEN) : 'Untitled'
+    const projectId = item.projectId === null || item.projectId === undefined
+      ? null
+      : (seenProjectIds.has(item.projectId) ? item.projectId : null)
+    const priority = PRIORITIES.includes(item.priority) ? item.priority : 'none'
+    const labelIds = [...new Set(
+      (Array.isArray(item.labelIds) ? item.labelIds : []).filter(id => {
+        const lbl = labelById.get(id)
+        return Boolean(lbl && (lbl.projectId === null || (projectId && lbl.projectId === projectId)))
+      }),
+    )]
+    const createdAt = Number.isFinite(item.createdAt) ? item.createdAt : Date.now()
+    const updatedAt = Number.isFinite(item.updatedAt) ? item.updatedAt : createdAt
+    seenRoutineIds.add(item.id)
+    routines.push({
+      id: item.id,
+      title,
+      description: clampBytes(typeof item.description === 'string' ? item.description : '', MAX_DESC_BYTES),
+      projectId,
+      priority,
+      labelIds,
+      cadenceDays: normalizeCadenceDays(item.cadenceDays),
+      useWorktree: item.useWorktree === true,
+      modelSelection: normalizeRoutineModel(item.modelSelection),
+      pinned: item.pinned === true,
+      position: Number.isFinite(item.position) ? item.position : routines.length,
+      runCount: Number.isInteger(item.runCount) && item.runCount >= 0 ? item.runCount : 0,
+      lastRunAt: Number.isFinite(item.lastRunAt) ? item.lastRunAt : null,
+      lastTaskId: isId(item.lastTaskId) ? item.lastTaskId : null,
+      version: Number.isInteger(item.version) && item.version >= 1 ? item.version : 1,
+      createdAt,
+      updatedAt,
+    })
+    if (routines.length >= MAX_ROUTINES) break
+  }
+
   const defaultProject = projects[0]
   const fallbackStageByProject = pid => {
     const own = stages.filter(s => s.projectId === pid)
@@ -693,6 +795,7 @@ export function normalizeState(raw) {
     const specRev = Number.isInteger(item.specRev) && item.specRev >= 1 ? item.specRev : 1
     const rawPub = Number.isInteger(item.publishedSpecRev) && item.publishedSpecRev >= 1 ? item.publishedSpecRev : 1
     const publishedSpecRev = Math.min(specRev, rawPub)
+    const routineId = isId(item.routineId) && seenRoutineIds.has(item.routineId) ? item.routineId : null
     seenTaskIds.add(item.id)
     tasks.push({
       id: item.id,
@@ -705,6 +808,7 @@ export function normalizeState(raw) {
       position: Number.isFinite(item.position) ? item.position : tasks.length,
       labelIds,
       parentTaskId: isId(item.parentTaskId) ? item.parentTaskId : null,
+      routineId,
       dueAt,
       primarySessionId,
       sessionIds,
@@ -722,6 +826,11 @@ export function normalizeState(raw) {
   for (const task of tasks) {
     if (task.parentTaskId && (!seenTaskIds.has(task.parentTaskId) || task.parentTaskId === task.id)) {
       task.parentTaskId = null
+    }
+  }
+  for (const routine of routines) {
+    if (routine.lastTaskId && !seenTaskIds.has(routine.lastTaskId)) {
+      routine.lastTaskId = null
     }
   }
   for (const project of projects) {
@@ -757,6 +866,7 @@ export function normalizeState(raw) {
     projects,
     stages: sortStages(stages),
     labels,
+    routines: sortRoutines(routines),
     tasks,
     sessionLinks,
     assets,
@@ -845,6 +955,27 @@ export function resolveStage(state, projectId, ref) {
   const inGlobal = globals.find(s => asciiLower(s.name) === lower)
   if (inGlobal) return inGlobal
   return state.stages.find(s => asciiLower(s.name) === lower) ?? null
+}
+
+export function resolveRoutine(state, ref) {
+  if (!isId(ref)) return null
+  const list = Array.isArray(state?.routines) ? state.routines : []
+  return list.find(r => r.id === ref) ?? null
+}
+
+function sortRoutines(routines) {
+  return routines.toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt) || a.id.localeCompare(b.id))
+}
+
+function reindexRoutines(routines, movedId, targetIndex) {
+  const others = routines
+    .filter(r => r.id !== movedId)
+    .toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt) || a.id.localeCompare(b.id))
+  const moved = routines.find(r => r.id === movedId)
+  if (!moved) return sortRoutines(routines).map((r, idx) => (r.position === idx ? r : { ...r, position: idx }))
+  const clamped = Number.isInteger(targetIndex) ? Math.max(0, Math.min(targetIndex, others.length)) : others.length
+  others.splice(clamped, 0, moved)
+  return others.map((r, idx) => (r.position === idx ? r : { ...r, position: idx }))
 }
 
 function mapStageToProject(state, currentStageId, targetProjectId) {
@@ -1091,6 +1222,9 @@ function createSingleTask(state, op, ctx = {}) {
   const sessionIds = sessionId ? [sessionId] : []
   const links = normalizeLinksList(op.links, now)
   const evidences = normalizeEvidencesList(op.evidences, now)
+  const routineId = isId(op.routineId) && (working.routines ?? []).some(r => r.id === op.routineId)
+    ? op.routineId
+    : null
   const number = project.nextNumber
   const task = {
     id: makeId('tsk'),
@@ -1103,6 +1237,7 @@ function createSingleTask(state, op, ctx = {}) {
     position: 0,
     labelIds,
     parentTaskId: parent ? parent.id : null,
+    routineId,
     dueAt,
     primarySessionId: sessionId,
     sessionIds,
@@ -1357,6 +1492,9 @@ export function applyOp(state, op, ctx = {}) {
         if (!targetProject || targetProject.id === existing.id) {
           throw new OpError('Project still has tasks; pass moveToProjectId to migrate them', 'project_has_tasks')
         }
+      } else if (op.moveToProjectId) {
+        const candidate = resolveProject(state, op.moveToProjectId)
+        if (candidate && candidate.id !== existing.id) targetProject = candidate
       }
       let nextNumber = targetProject?.nextNumber ?? 1
       const removedLabelIds = new Set(state.labels.filter(l => l.projectId === existing.id).map(l => l.id))
@@ -1385,7 +1523,19 @@ export function applyOp(state, op, ctx = {}) {
         .map(p => (targetProject && p.id === targetProject.id ? { ...p, nextNumber } : p))
       const stages = state.stages.filter(s => s.projectId !== existing.id)
       const labels = state.labels.filter(l => l.projectId !== existing.id)
-      return finalize(state, { ...state, projects, stages, labels, tasks }, { deletedProjectId: existing.id })
+      const routines = (state.routines ?? []).map(r => {
+        const projectMatches = r.projectId === existing.id
+        const hasRemovedLabel = removedLabelIds.size > 0 && r.labelIds.some(id => removedLabelIds.has(id))
+        if (!projectMatches && !hasRemovedLabel) return r
+        return {
+          ...r,
+          projectId: projectMatches ? (targetProject ? targetProject.id : null) : r.projectId,
+          labelIds: hasRemovedLabel ? r.labelIds.filter(id => !removedLabelIds.has(id)) : r.labelIds,
+          version: r.version + 1,
+          updatedAt: now,
+        }
+      })
+      return finalize(state, { ...state, projects, stages, labels, routines, tasks }, { deletedProjectId: existing.id })
     }
     case 'create_stage': {
       const name = requireText(op.name, 'name', MAX_NAME_LEN)
@@ -1539,7 +1689,10 @@ export function applyOp(state, op, ctx = {}) {
       const tasks = state.tasks.map(t => (t.labelIds.includes(existing.id)
         ? { ...t, labelIds: t.labelIds.filter(id => id !== existing.id), version: t.version + 1, updatedAt: now }
         : t))
-      return finalize(state, { ...state, labels, tasks }, { deletedLabelId: existing.id })
+      const routines = (state.routines ?? []).map(r => (r.labelIds.includes(existing.id)
+        ? { ...r, labelIds: r.labelIds.filter(id => id !== existing.id), version: r.version + 1, updatedAt: now }
+        : r))
+      return finalize(state, { ...state, labels, routines, tasks }, { deletedLabelId: existing.id })
     }
     case 'create_task':
     case 'create': {
@@ -1620,7 +1773,205 @@ export function applyOp(state, op, ctx = {}) {
       for (const [sid, link] of Object.entries(sessionLinks)) {
         if (toRemove.has(link.activeTaskId)) delete sessionLinks[sid]
       }
-      return finalize(state, { ...state, tasks, sessionLinks }, { deletedTaskIds: [...toRemove] })
+      const routines = (state.routines ?? []).map(r => (r.lastTaskId && toRemove.has(r.lastTaskId)
+        ? { ...r, lastTaskId: null, version: r.version + 1, updatedAt: now }
+        : r))
+      return finalize(state, { ...state, tasks, routines, sessionLinks }, { deletedTaskIds: [...toRemove] })
+    }
+    case 'create_routine': {
+      const currentRoutines = Array.isArray(state.routines) ? state.routines : []
+      if (currentRoutines.length >= MAX_ROUTINES) {
+        throw new OpError(`At most ${MAX_ROUTINES} routines allowed`, 'max_routines')
+      }
+      const title = requireText(op.title, 'title', MAX_TITLE_LEN)
+      const description = clampBytes(typeof op.description === 'string' ? op.description : '', MAX_DESC_BYTES)
+      let projectId = null
+      const rawProject = op.projectId !== undefined ? op.projectId : op.project
+      if (rawProject !== undefined && rawProject !== null && rawProject !== '') {
+        const resolvedProject = resolveProject(state, rawProject)
+        if (!resolvedProject) throw new OpError(`Project "${rawProject}" not found`, 'not_found', 404)
+        projectId = resolvedProject.id
+      }
+      const priority = op.priority === undefined ? 'none' : op.priority
+      if (!PRIORITIES.includes(priority)) throw new OpError(`Invalid priority "${priority}"`)
+      const { labelIds, state: labeledState } = resolveLabelIds(
+        state,
+        projectId,
+        op.labelIds ?? op.labels ?? [],
+        op.autoCreateLabels === true,
+      )
+      const cadenceDays = normalizeCadenceDays(op.cadenceDays, { strict: true })
+      const useWorktree = op.useWorktree === true
+      const modelSelection = normalizeRoutineModel(op.modelSelection, { strict: true })
+      const pinned = op.pinned === true
+      const routine = {
+        id: makeId('rtn'),
+        title,
+        description,
+        projectId,
+        priority,
+        labelIds,
+        cadenceDays,
+        useWorktree,
+        modelSelection,
+        pinned,
+        position: 0,
+        runCount: 0,
+        lastRunAt: null,
+        lastTaskId: null,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      }
+      const targetPos = Number.isInteger(op.position) ? op.position : 0
+      const routines = reindexRoutines([...(labeledState.routines ?? []), routine], routine.id, targetPos)
+      const createdRoutine = routines.find(r => r.id === routine.id)
+      return finalize(state, { ...labeledState, routines }, { routine: createdRoutine })
+    }
+    case 'update_routine': {
+      const ref = op.routineId ?? op.id
+      const existing = resolveRoutine(state, ref)
+      if (!existing) throw new OpError(`Routine "${ref}" not found`, 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      let working = state
+      const title = op.title !== undefined ? requireText(op.title, 'title', MAX_TITLE_LEN) : existing.title
+      const description = op.description !== undefined
+        ? clampBytes(op.description === null ? '' : String(op.description), MAX_DESC_BYTES)
+        : existing.description
+      let projectId = existing.projectId
+      if (op.projectId !== undefined || op.project !== undefined) {
+        const rawProject = op.projectId !== undefined ? op.projectId : op.project
+        if (rawProject === null || rawProject === '') {
+          projectId = null
+        } else {
+          const targetProject = resolveProject(working, rawProject)
+          if (!targetProject) throw new OpError(`Project "${rawProject}" not found`, 'not_found', 404)
+          projectId = targetProject.id
+        }
+      }
+      const priority = op.priority !== undefined ? op.priority : existing.priority
+      if (!PRIORITIES.includes(priority)) throw new OpError(`Invalid priority "${priority}"`)
+      let labelIds = existing.labelIds
+      if (projectId !== existing.projectId) {
+        const allowed = new Set(labelsForProject(working, projectId).map(l => l.id))
+        labelIds = labelIds.filter(id => allowed.has(id))
+      }
+      if (op.labelIds !== undefined || op.labels !== undefined) {
+        const resolved = resolveLabelIds(working, projectId, op.labelIds ?? op.labels, op.autoCreateLabels === true)
+        working = resolved.state
+        labelIds = resolved.labelIds
+      }
+      const cadenceDays = op.cadenceDays !== undefined
+        ? normalizeCadenceDays(op.cadenceDays, { strict: true })
+        : existing.cadenceDays
+      const useWorktree = op.useWorktree !== undefined ? op.useWorktree === true : existing.useWorktree
+      const modelSelection = op.modelSelection !== undefined
+        ? normalizeRoutineModel(op.modelSelection, { strict: true })
+        : existing.modelSelection
+      const pinned = op.pinned !== undefined ? op.pinned === true : existing.pinned
+      const updated = {
+        ...existing,
+        title,
+        description,
+        projectId,
+        priority,
+        labelIds,
+        cadenceDays,
+        useWorktree,
+        modelSelection,
+        pinned,
+        version: existing.version + 1,
+        updatedAt: now,
+      }
+      let routines = (working.routines ?? []).map(r => (r.id === existing.id ? updated : r))
+      if (Number.isInteger(op.position)) {
+        routines = reindexRoutines(routines, existing.id, op.position)
+      }
+      const finalRoutine = routines.find(r => r.id === existing.id)
+      return finalize(state, { ...working, routines }, { routine: finalRoutine })
+    }
+    case 'delete_routine': {
+      const ref = op.routineId ?? op.id
+      const existing = resolveRoutine(state, ref)
+      if (!existing) throw new OpError(`Routine "${ref}" not found`, 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      const routines = (state.routines ?? []).filter(r => r.id !== existing.id)
+      const tasks = state.tasks.map(t => (t.routineId === existing.id
+        ? { ...t, routineId: null, version: t.version + 1, updatedAt: now }
+        : t))
+      return finalize(state, { ...state, routines, tasks }, { deletedRoutineId: existing.id })
+    }
+    case 'run_routine': {
+      const ref = op.routineId ?? op.id
+      const routine = resolveRoutine(state, ref)
+      if (!routine) throw new OpError(`Routine "${ref}" not found`, 'not_found', 404)
+      let working = state
+      let targetProjectId = null
+      const explicitProjectRef = op.projectId ?? op.project
+      if (explicitProjectRef !== undefined && explicitProjectRef !== null && explicitProjectRef !== '') {
+        const resolvedProject = resolveProject(working, explicitProjectRef)
+        if (!resolvedProject) throw new OpError(`Project "${explicitProjectRef}" not found`, 'not_found', 404)
+        targetProjectId = resolvedProject.id
+      } else if (routine.projectId && working.projects.some(p => p.id === routine.projectId)) {
+        targetProjectId = routine.projectId
+      } else if (op.cwd ?? ctx.cwd) {
+        const resolvedByCwd = resolveProject(working, null, op.cwd ?? ctx.cwd)
+        if (resolvedByCwd) {
+          targetProjectId = resolvedByCwd.id
+        } else {
+          const ensured = ensureWorkspaceProject(working, op.cwd ?? ctx.cwd)
+          working = ensured.state
+          targetProjectId = ensured.project.id
+        }
+      } else {
+        targetProjectId = working.projects[0].id
+      }
+      const title = op.title !== undefined && String(op.title).trim()
+        ? String(op.title).trim()
+        : routine.title
+      const description = op.description !== undefined
+        ? (op.description === null ? '' : String(op.description))
+        : routine.description
+      const priority = op.priority !== undefined ? op.priority : routine.priority
+      const availableLabels = labelsForProject(working, targetProjectId)
+      const rawLabels = op.labelIds ?? op.labels ?? routine.labelIds
+      const scopedLabelIds = []
+      for (const raw of Array.isArray(rawLabels) ? rawLabels : []) {
+        if (typeof raw !== 'string' || !raw.trim()) continue
+        const token = raw.trim()
+        const hit = availableLabels.find(l => l.id === token)
+          ?? availableLabels.find(l => asciiLower(l.name) === asciiLower(token))
+        if (hit && !scopedLabelIds.includes(hit.id)) scopedLabelIds.push(hit.id)
+      }
+      const created = createSingleTask(working, {
+        title,
+        description,
+        projectId: targetProjectId,
+        statusId: op.statusId,
+        stage: op.stage,
+        priority,
+        labelIds: scopedLabelIds,
+        dueAt: op.dueAt ?? null,
+        routineId: routine.id,
+        sessionId: op.sessionId,
+        linkCurrentSession: op.linkCurrentSession,
+        setActiveSession: op.setActiveSession,
+      }, ctx)
+      const updatedRoutine = {
+        ...routine,
+        runCount: routine.runCount + 1,
+        lastRunAt: now,
+        lastTaskId: created.task.id,
+        updatedAt: now,
+        version: routine.version + 1,
+      }
+      const routines = (created.state.routines ?? []).map(r => (r.id === routine.id ? updatedRoutine : r))
+      const nextState = { ...created.state, routines }
+      return finalize(state, nextState, {
+        task: created.task,
+        identifier: created.identifier,
+        routine: updatedRoutine,
+      })
     }
     case 'add_note': {
       const ref = op.taskId ?? op.id ?? op.task

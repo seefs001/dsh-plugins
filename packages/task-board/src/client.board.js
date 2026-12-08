@@ -7,11 +7,11 @@ window.__ModuleLoader__.load({
     try { ReactDOM = require('react-dom') } catch {}
     const {
       Button, Checkbox, ImageLightbox, Input, MarkdownText, Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, TextShimmer, Toast, Tooltip, writeClipboard,
-      IconBranchOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
+      IconAlarmClockOutlineRegular, IconBranchOutlineRegular, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
       IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
       IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular, IconFlatListOutlineRegular,
-      IconLinkOutlineRegular, IconListPenOutlineRegular, IconNewChatOutlineRegular, IconPlayOutlineRegular,
-      IconPlusOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular,
+      IconLinkOutlineRegular, IconListPenOutlineRegular, IconNewChatOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconPlayOutlineRegular,
+      IconPlusOutlineRegular, IconQueueOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular,
       IconSlidersTwoOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -49,7 +49,58 @@ window.__ModuleLoader__.load({
     const PREV_PREFS_KEY = 'dsh-task-board.prefs.v2'
     const MIGRATED_PREF_KEYS = ['projectFilter', 'layout', 'groupBy', 'subGroupBy', 'sortBy', 'showSubtasks', 'collapsedCols']
 
-    const VALID_LAYOUTS = ['board', 'list', 'focus']
+    const VALID_LAYOUTS = ['board', 'list', 'focus', 'routines']
+    const VALID_ROUTINE_SORTS = ['smart', 'overdue', 'recent', 'title']
+    const CADENCE_PRESETS = [null, 1, 3, 7, 14, 30]
+    const DAY_MS = 86_400_000
+    const STARTER_ROUTINES = {
+      zh: [
+        {
+          key: 'perf',
+          title: '优化最近新增的代码性能',
+          description: '检查最近新增的提交与变更，排查热路径中的冗余计算、重复渲染、低效 I/O 或内存分配，给出实测对比后落地安全优化。',
+          cadenceDays: 7,
+          priority: 'medium',
+        },
+        {
+          key: 'review',
+          title: '审查近期改动的质量与边界隐患',
+          description: '回看最近一周的改动，重点核对错误处理、空值与并发边界、权限校验及状态一致性，列出真实问题并逐项修复。',
+          cadenceDays: 7,
+          priority: 'medium',
+        },
+        {
+          key: 'cleanup',
+          title: '清理死代码与文档同步检查',
+          description: '扫描近期改动涉及的模块，清理未使用的导出、废弃分支与过时配置，并核对 README 与协作文档是否与当前实现一致。',
+          cadenceDays: 14,
+          priority: 'low',
+        },
+      ],
+      en: [
+        {
+          key: 'perf',
+          title: 'Optimize recently added code performance',
+          description: 'Inspect recent commits for redundant work on hot paths, extra re-renders, slow I/O, or avoidable allocations. Measure before and after, then land safe optimizations.',
+          cadenceDays: 7,
+          priority: 'medium',
+        },
+        {
+          key: 'review',
+          title: 'Audit recent changes for edge cases and quality',
+          description: 'Review the past week of changes for error handling, null and concurrency edge cases, permission checks, and state consistency. Report concrete issues and fix them.',
+          cadenceDays: 7,
+          priority: 'medium',
+        },
+        {
+          key: 'cleanup',
+          title: 'Clean up dead code and sync documentation',
+          description: 'Scan recently touched modules for unused exports, stale branches, or obsolete config, and check that README and team docs match current behavior.',
+          cadenceDays: 14,
+          priority: 'low',
+        },
+      ],
+    }
     const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
     const STALE_GATES = ['off', 'warn', 'block']
     const PRESET_EVIDENCE_KINDS = ['check', 'runtime_verify', 'merge', 'staging_preview', 'staging_verify']
@@ -650,6 +701,123 @@ window.__ModuleLoader__.load({
       genRetry: 'Retry',
       genDismiss: 'Dismiss',
       genBindThis: 'Bind to this chat',
+      layoutRoutines: 'Routines',
+      newRoutine: 'New routine',
+      routineSearchPlaceholder: 'Search routines…',
+      routineSearchLabel: 'Search routines',
+      routinesCount: '{n} routines',
+      routineCountOne: '1 routine',
+      routineSort_smart: 'Smart · Pinned & due first',
+      routineSort_smart_short: 'Smart',
+      routineSort_overdue: 'Longest since run',
+      routineSort_overdue_short: 'Longest ago',
+      routineSort_recent: 'Recently run',
+      routineSort_recent_short: 'Recent',
+      routineSort_title: 'Title',
+      routineSort_title_short: 'Title',
+      routineFilterAll: 'All',
+      routineFilterDue: 'Due',
+      routineFilterActive: 'Active',
+      routineFilterPinned: 'Pinned',
+      routineProjectOnly: 'This project only',
+      routineScopeGlobal: 'All projects (Global)',
+      routineScopeGlobalShort: 'Global',
+      routineCadenceLabel: 'Suggested cadence',
+      routineCadenceNone: 'On-demand (no reminder)',
+      routineCadence1: 'Daily',
+      routineCadence3: 'Every 3 days',
+      routineCadence7: 'Weekly (7 days)',
+      routineCadence14: 'Biweekly (14 days)',
+      routineCadence30: 'Monthly (30 days)',
+      routineCadenceCustom: 'Every {n} days',
+      routineCadenceShort1: 'Daily',
+      routineCadenceShort3: 'Every 3d',
+      routineCadenceShort7: 'Weekly',
+      routineCadenceShort14: 'Biweekly',
+      routineCadenceShort30: 'Monthly',
+      routineCadenceShortCustom: 'Every {n}d',
+      routineDueNow: 'Due now',
+      routineOverdueDays: '{n}d overdue',
+      routineDueSince: 'Due · {n}d ago',
+      routineNextDueIn: 'Next suggested in {n}d',
+      routineDueBannerNever: 'Suggested {cadence}. This routine has not been run yet.',
+      routineDueBannerOverdue: 'Suggested {cadence}. Last run {ago}.',
+      routineNeverRun: 'Never run',
+      routineRunsOne: '1 run',
+      routineRunsMany: '{n} runs',
+      routineLastRunSummaryOne: 'Last: {ago} · 1 run',
+      routineLastRunSummaryMany: 'Last: {ago} · {n} runs',
+      rtJustNow: 'Just now',
+      rtHoursAgo: '{n}h ago',
+      rtYesterday: 'Yesterday',
+      rtDaysAgo: '{n}d ago',
+      routineRunBtn: 'Run',
+      routineRunAction: 'Run…',
+      routineAddBoardAction: 'Add to board',
+      routinePinAction: 'Pin',
+      routineUnpinAction: 'Unpin',
+      routineDuplicateAction: 'Duplicate',
+      routineDeleteAction: 'Delete routine',
+      routineCopySuffix: ' (Copy)',
+      routineEmptyTitle: 'Build your routine library',
+      routineEmptyHint: 'Save recurring work you run periodically, track cadence freshness, and launch a board task or Agent chat in one click.',
+      routineStarterHeading: 'Quick start templates (customize or add directly)',
+      routineStarterCustomize: 'Customize…',
+      routineStarterAdd: 'Add',
+      routineNoMatches: 'No routines match the current filter.',
+      routineDrawerTitle: 'Routine',
+      routineFieldScope: 'Scope',
+      routineFieldCadence: 'Cadence',
+      routineFieldPriority: 'Priority',
+      routineFieldRuns: 'Runs',
+      routineFieldModel: 'Default model',
+      routineFieldWorktree: 'Worktree',
+      routineWorktreeEnabled: 'Create isolated Git worktree',
+      routinePromptSection: 'Prompt & instructions',
+      routinePromptEmpty: 'Click to add instructions or /skill prompts…',
+      routineHistorySection: 'Run history',
+      routineHistoryEmpty: 'No board tasks created from this routine yet.',
+      routineCreateTitle: 'New routine',
+      routineEditTitle: 'Edit routine',
+      routineDuplicateTitle: 'Duplicate routine',
+      saveAsRoutine: 'Save as routine',
+      saveAsRoutineTitle: 'Save as routine',
+      routineTitleLabel: 'Routine name',
+      routineTitlePlaceholder: 'e.g. Optimize recently added code performance',
+      routinePromptLabel: 'Task instructions / prompt',
+      routinePromptPlaceholder: 'Describe what to check or execute each run, type / to invoke skills…',
+      routinePinnedLabel: 'Pin to top',
+      routinePinnedHint: 'Keep this routine ahead of others in Smart sort.',
+      routineWorktreeLabel: 'Use isolated Git worktree by default',
+      routineModelHint: 'Used by default when starting a chat from this routine; can be overridden per run.',
+      routineCreated: 'Routine created',
+      routineUpdated: 'Routine updated',
+      routineDeleted: 'Routine deleted',
+      routinePinnedToast: 'Pinned routine',
+      routineUnpinnedToast: 'Unpinned routine',
+      routineConflictBanner: 'This routine was updated elsewhere (version conflict). Reloaded latest data.',
+      deleteRoutineTitle: 'Delete routine?',
+      deleteRoutineHint: 'Tasks and conversations already created from this routine will remain on the board.',
+      runRoutineTitle: 'Run “{title}”',
+      runModeChat: 'Create task & start chat',
+      runModeBoard: 'Add to board only',
+      runTargetProject: 'Target project',
+      runTaskTitle: 'Task title',
+      runInstructionsLabel: 'Run instructions (editable)',
+      runLaunchChat: 'Create & start chat',
+      runLaunchBoard: 'Add to board',
+      runLaunching: 'Launching…',
+      runRetryChat: 'Retry start chat',
+      routineActiveBannerOne: 'Active task {id} (“{title}”) is already open on the board.',
+      routineActiveBannerMany: '{n} active tasks from this routine are open on the board (latest: {id}).',
+      routineOpenActive: 'Open {id}',
+      routineRetryHint: 'Task {id} was created. Retrying starts chat for {id} without creating a duplicate task.',
+      routineChatStarted: 'Created {id} and started chat',
+      routineReqProject: 'Select a target project.',
+      err_max_routines: 'Routine limit reached.',
+      err_invalid_cadence_days: 'Cadence must be a positive number of days (1–365).',
+      err_routine_not_found: 'Routine no longer exists.',
+      err_invalid_routine: 'Invalid routine data.',
     }
 
     const ZH = {
@@ -1221,6 +1389,123 @@ window.__ModuleLoader__.load({
       genRetry: '重试',
       genDismiss: '关闭',
       genBindThis: '绑定当前对话',
+      layoutRoutines: '常用',
+      newRoutine: '新建常用任务',
+      routineSearchPlaceholder: '搜索常用任务…',
+      routineSearchLabel: '搜索常用任务',
+      routinesCount: '{n} 个常用任务',
+      routineCountOne: '1 个常用任务',
+      routineSort_smart: '默认 · 置顶与待运行优先',
+      routineSort_smart_short: '智能',
+      routineSort_overdue: '最久未运行',
+      routineSort_overdue_short: '最久未运行',
+      routineSort_recent: '最近运行',
+      routineSort_recent_short: '最近运行',
+      routineSort_title: '名称',
+      routineSort_title_short: '名称',
+      routineFilterAll: '全部',
+      routineFilterDue: '建议运行',
+      routineFilterActive: '进行中',
+      routineFilterPinned: '已置顶',
+      routineProjectOnly: '仅当前项目',
+      routineScopeGlobal: '所有项目（通用）',
+      routineScopeGlobalShort: '通用',
+      routineCadenceLabel: '建议频率',
+      routineCadenceNone: '按需（不提醒）',
+      routineCadence1: '每天',
+      routineCadence3: '每 3 天',
+      routineCadence7: '每周（7 天）',
+      routineCadence14: '每两周（14 天）',
+      routineCadence30: '每月（30 天）',
+      routineCadenceCustom: '每 {n} 天',
+      routineCadenceShort1: '每天',
+      routineCadenceShort3: '每 3 天',
+      routineCadenceShort7: '每周',
+      routineCadenceShort14: '每两周',
+      routineCadenceShort30: '每月',
+      routineCadenceShortCustom: '每 {n} 天',
+      routineDueNow: '建议运行',
+      routineOverdueDays: '已过 {n} 天',
+      routineDueSince: '建议运行 · {n} 天前',
+      routineNextDueIn: '约 {n} 天后建议运行',
+      routineDueBannerNever: '按「{cadence}」节奏，该常用任务尚未运行过。',
+      routineDueBannerOverdue: '按「{cadence}」节奏，上次运行于 {ago}，建议现在运行一次。',
+      routineNeverRun: '从未运行',
+      routineRunsOne: '1 次运行',
+      routineRunsMany: '{n} 次运行',
+      routineLastRunSummaryOne: '上次：{ago} · 1 次',
+      routineLastRunSummaryMany: '上次：{ago} · {n} 次',
+      rtJustNow: '刚刚',
+      rtHoursAgo: '{n} 小时前',
+      rtYesterday: '昨天',
+      rtDaysAgo: '{n} 天前',
+      routineRunBtn: '运行',
+      routineRunAction: '运行…',
+      routineAddBoardAction: '直接加入看板',
+      routinePinAction: '置顶',
+      routineUnpinAction: '取消置顶',
+      routineDuplicateAction: '复制',
+      routineDeleteAction: '删除常用任务',
+      routineCopySuffix: '（副本）',
+      routineEmptyTitle: '建立你的常用任务库',
+      routineEmptyHint: '保存值得周期性执行的工作项，直观掌握运行节奏，一键创建任务或直接发起 Agent 对话。',
+      routineStarterHeading: '快速开始（点击自定义，或一键添加）',
+      routineStarterCustomize: '修改后创建',
+      routineStarterAdd: '添加',
+      routineNoMatches: '当前筛选条件下没有匹配的常用任务。',
+      routineDrawerTitle: '常用任务',
+      routineFieldScope: '适用范围',
+      routineFieldCadence: '建议频率',
+      routineFieldPriority: '优先级',
+      routineFieldRuns: '运行统计',
+      routineFieldModel: '默认模型',
+      routineFieldWorktree: '工作树',
+      routineWorktreeEnabled: '默认新建独立 Git Worktree',
+      routinePromptSection: '任务说明 / 提示词',
+      routinePromptEmpty: '点击添加任务说明或 /Skill 提示词…',
+      routineHistorySection: '运行记录',
+      routineHistoryEmpty: '还没有由此常用任务创建的看板任务。',
+      routineCreateTitle: '新建常用任务',
+      routineEditTitle: '编辑常用任务',
+      routineDuplicateTitle: '复制常用任务',
+      saveAsRoutine: '存为常用任务',
+      saveAsRoutineTitle: '存为常用任务',
+      routineTitleLabel: '常用任务名称',
+      routineTitlePlaceholder: '例如：优化最近新增的代码性能',
+      routinePromptLabel: '任务说明 / 提示词',
+      routinePromptPlaceholder: '描述每次运行需要检查或执行的事项，输入 / 调用 Skills…',
+      routinePinnedLabel: '置顶显示',
+      routinePinnedHint: '在智能排序中优先排在最前面。',
+      routineWorktreeLabel: '默认新建独立 Git Worktree',
+      routineModelHint: '从此常用任务发起对话时的默认模型，每次运行时仍可临时调整。',
+      routineCreated: '已创建常用任务',
+      routineUpdated: '已更新常用任务',
+      routineDeleted: '已删除常用任务',
+      routinePinnedToast: '已置顶',
+      routineUnpinnedToast: '已取消置顶',
+      routineConflictBanner: '该常用任务已在别处修改（版本冲突），已重新加载最新数据。',
+      deleteRoutineTitle: '确认删除常用任务？',
+      deleteRoutineHint: '此前由此常用任务创建的看板任务与关联对话都会保留，不受影响。',
+      runRoutineTitle: '运行「{title}」',
+      runModeChat: '创建任务并开对话',
+      runModeBoard: '仅加入看板',
+      runTargetProject: '目标项目',
+      runTaskTitle: '任务标题',
+      runInstructionsLabel: '本次运行说明（可临时调整）',
+      runLaunchChat: '创建并开对话',
+      runLaunchBoard: '加入看板',
+      runLaunching: '正在创建…',
+      runRetryChat: '重试发起对话',
+      routineActiveBannerOne: '看板上已有进行中的任务 {id}（「{title}」）。',
+      routineActiveBannerMany: '看板上已有 {n} 个由此常用任务创建的进行中任务（最新：{id}）。',
+      routineOpenActive: '查看 {id}',
+      routineRetryHint: '任务 {id} 已创建。点击重试将直接为其发起对话，不会重复创建任务。',
+      routineChatStarted: '已创建 {id} 并发起对话',
+      routineReqProject: '请选择目标项目。',
+      err_max_routines: '常用任务数量已达上限。',
+      err_invalid_cadence_days: '建议频率须为 1–365 之间的正整数天数。',
+      err_routine_not_found: '该常用任务不存在或已被删除。',
+      err_invalid_routine: '常用任务参数无效。',
     }
 
 
@@ -1336,6 +1621,67 @@ window.__ModuleLoader__.load({
       if (dueAt < today) return 'danger'
       if (dueAt === today) return 'warn'
       return null
+    }
+
+    function getRoutineFreshness(routine, now = Date.now()) {
+      const cadence = Number.isInteger(routine?.cadenceDays) && routine.cadenceDays > 0 ? routine.cadenceDays : null
+      if (!cadence) return { state: 'on_demand', daysSince: null, overdueDays: 0, nextInDays: 0 }
+      const last = Number.isFinite(routine?.lastRunAt) && routine.lastRunAt > 0 ? routine.lastRunAt : null
+      if (!last) return { state: 'due', daysSince: null, overdueDays: 0, nextInDays: 0 }
+      const elapsedMs = Math.max(0, now - last)
+      const cadenceMs = cadence * DAY_MS
+      const daysSince = Math.floor(elapsedMs / DAY_MS)
+      if (elapsedMs >= cadenceMs) {
+        const overdueDays = Math.floor((elapsedMs - cadenceMs) / DAY_MS)
+        return { state: 'due', daysSince, overdueDays, nextInDays: 0 }
+      }
+      const nextInDays = Math.max(1, Math.ceil((cadenceMs - elapsedMs) / DAY_MS))
+      return { state: 'fresh', daysSince, overdueDays: 0, nextInDays }
+    }
+
+    function formatRelativeDays(ts, t, tf, now = Date.now()) {
+      if (!Number.isFinite(ts) || ts <= 0) return ''
+      const diffMs = Math.max(0, now - ts)
+      const hours = Math.floor(diffMs / 3_600_000)
+      if (hours < 1) return t('rtJustNow')
+      if (hours < 24) return tf('rtHoursAgo', { n: hours })
+      const days = Math.floor(diffMs / DAY_MS)
+      if (days === 1) return t('rtYesterday')
+      return tf('rtDaysAgo', { n: days })
+    }
+
+    function formatCadenceLabel(days, t, tf) {
+      if (!Number.isInteger(days) || days <= 0) return t('routineCadenceNone')
+      if (days === 1) return t('routineCadence1')
+      if (days === 3) return t('routineCadence3')
+      if (days === 7) return t('routineCadence7')
+      if (days === 14) return t('routineCadence14')
+      if (days === 30) return t('routineCadence30')
+      return tf('routineCadenceCustom', { n: days })
+    }
+
+    function formatCadenceShort(days, t, tf) {
+      if (!Number.isInteger(days) || days <= 0) return ''
+      if (days === 1) return t('routineCadenceShort1')
+      if (days === 3) return t('routineCadenceShort3')
+      if (days === 7) return t('routineCadenceShort7')
+      if (days === 14) return t('routineCadenceShort14')
+      if (days === 30) return t('routineCadenceShort30')
+      return tf('routineCadenceShortCustom', { n: days })
+    }
+
+    function extractRoutineSnippet(description) {
+      if (typeof description !== 'string' || !description.trim()) return ''
+      return description
+        .replace(/```[^\n]*\n?/g, ' ')
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .replace(/(?:^|\n)\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+\.\s+)/g, ' ')
+        .replace(/[*_~]+/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 220)
     }
 
     function readPrefs() {
@@ -2377,7 +2723,7 @@ window.__ModuleLoader__.load({
         dropMode === 'nest' ? h('span', { className: 'tbp-nest-chip' }, t('nestAsSubtask')) : null)
       })
 
-      const StartModelField = memo(function StartModelField({ selection, onChange, disabled }) {
+      const StartModelField = memo(function StartModelField({ selection, onChange, disabled, hint, idPrefix = 'tbp-sc' }) {
         useLocale()
         const [choices, setChoices] = React.useState(null)
         React.useEffect(() => {
@@ -2428,6 +2774,13 @@ window.__ModuleLoader__.load({
           ? tf('startEffortDefaultNamed', { name: defaultEffortName })
           : t('startEffortDefault')
         const effortValue = selection?.reasoningEffort ?? ''
+        const rawOptions = choices?.options ?? []
+        const hasModelOpt = !modelValue || rawOptions.some(o => o.value === modelValue)
+        const selectOptions = [
+          { value: '', label: defaultLabel },
+          ...(hasModelOpt ? [] : [{ value: modelValue, label: `${selection.model} · ${selection.provider}` }]),
+          ...rawOptions,
+        ]
 
         const handleModelChange = value => {
           if (!value) {
@@ -2459,19 +2812,19 @@ window.__ModuleLoader__.load({
 
         return h(React.Fragment, null,
           h('div', { className: 'tbp-field' },
-            h('label', { htmlFor: 'tbp-sc-model' }, t('startModelLabel')),
+            h('label', { htmlFor: `${idPrefix}-model` }, t('startModelLabel')),
             h(SelectField, {
-              id: 'tbp-sc-model',
-              disabled: disabled || !choices?.options.length,
-              options: [{ value: '', label: defaultLabel }, ...(choices?.options ?? [])],
+              id: `${idPrefix}-model`,
+              disabled: disabled || (rawOptions.length === 0 && !modelValue),
+              options: selectOptions,
               value: modelValue,
               onChange: handleModelChange,
             }),
-            selection ? h('span', { role: 'status', style: { fontSize: 11.5, color: 'var(--tbp-t3)' } }, t('startModelHint')) : null),
+            selection ? h('span', { role: 'status', style: { fontSize: 11.5, color: 'var(--tbp-t3)' } }, hint ?? t('startModelHint')) : null),
           efforts.length > 0 ? h('div', { className: 'tbp-field' },
-            h('label', { htmlFor: 'tbp-sc-effort' }, t('startEffortLabel')),
+            h('label', { htmlFor: `${idPrefix}-effort` }, t('startEffortLabel')),
             h(SelectField, {
-              id: 'tbp-sc-effort',
+              id: `${idPrefix}-effort`,
               disabled,
               options: [{ value: '', label: defaultEffortLabel }, ...efforts.map(e => ({ value: e.id, label: e.name || e.id }))],
               value: effortValue,
@@ -7433,6 +7786,7 @@ window.__ModuleLoader__.load({
         onOpenParentPalette,
         onOpenSession,
         onTaskContextMenu,
+        onSaveAsRoutine,
         showToast,
       }) {
         const project = state.projects.find(p => p.id === task.projectId) ?? state.projects[0]
@@ -7505,6 +7859,12 @@ window.__ModuleLoader__.load({
             icon: h(IconListPenOutlineRegular, { size: 13 }),
             onSelect: () => void copyBrief(),
           },
+          onSaveAsRoutine ? {
+            key: 'save-routine',
+            label: t('saveAsRoutine'),
+            icon: h(IconAlarmClockOutlineRegular, { size: 13 }),
+            onSelect: () => onSaveAsRoutine(task),
+          } : null,
           '-',
           {
             key: 'delete',
@@ -7673,6 +8033,7 @@ window.__ModuleLoader__.load({
         onOpenParentPalette,
         onOpenSession,
         onTaskContextMenu,
+        onSaveAsRoutine,
         onDirtyChange,
         leaveRef,
         showToast,
@@ -7968,6 +8329,15 @@ window.__ModuleLoader__.load({
                 onSelect: () => void handleAsBuiltFromTopbar(),
               }]
             : []),
+          onSaveAsRoutine ? {
+            key: 'save-routine',
+            label: t('saveAsRoutine'),
+            icon: h(IconAlarmClockOutlineRegular, { size: 13 }),
+            onSelect: () => onSaveAsRoutine({
+              ...task,
+              description: workspaceApiRef.current?.getActiveMarkdown?.() ?? activeSpecMd ?? task.description,
+            }),
+          } : null,
           '-',
           {
             key: 'delete',
@@ -8367,6 +8737,1175 @@ window.__ModuleLoader__.load({
                   }) : null))))
       }
 
+      function RoutineFormModal({
+        mode = 'create',
+        routine = null,
+        initial = null,
+        heading = null,
+        state,
+        capabilities,
+        onClose,
+        onSaved,
+        showToast,
+      }) {
+        const projects = state?.projects ?? []
+        const seed = mode === 'edit' && routine ? routine : (initial ?? {})
+        const [title, setTitle] = React.useState(() => (typeof seed.title === 'string' ? seed.title : ''))
+        const [description, setDescription] = React.useState(() => (typeof seed.description === 'string' ? seed.description : ''))
+        const [projectId, setProjectId] = React.useState(() => (seed.projectId && projects.some(p => p.id === seed.projectId) ? seed.projectId : ''))
+        const [cadenceStr, setCadenceStr] = React.useState(() => (Number.isInteger(seed.cadenceDays) && seed.cadenceDays > 0 ? String(seed.cadenceDays) : ''))
+        const [priority, setPriority] = React.useState(() => (PRIORITY_ORDER.includes(seed.priority) ? seed.priority : 'none'))
+        const [pinned, setPinned] = React.useState(() => Boolean(seed.pinned))
+        const [labelIds, setLabelIds] = React.useState(() => (Array.isArray(seed.labelIds) ? [...seed.labelIds] : []))
+        const [modelSelection, setModelSelection] = React.useState(() => (
+          seed.modelSelection && seed.modelSelection.provider && seed.modelSelection.model
+            ? { ...seed.modelSelection }
+            : null
+        ))
+        const [useWorktree, setUseWorktree] = React.useState(() => Boolean(seed.useWorktree))
+        const [skills, setSkills] = React.useState([])
+        const [busy, setBusy] = React.useState(false)
+        const [error, setError] = React.useState(null)
+        const descRef = React.useRef(null)
+
+        const selectedProject = React.useMemo(() => projects.find(p => p.id === projectId) ?? null, [projects, projectId])
+        const availLabels = React.useMemo(() => {
+          if (!state) return []
+          if (!projectId) return state.labels.filter(l => l.projectId === null)
+          return labelsForProject(state, projectId)
+        }, [state, projectId])
+
+        React.useEffect(() => {
+          const valid = new Set(availLabels.map(l => l.id))
+          setLabelIds(prev => (prev.every(id => valid.has(id)) ? prev : prev.filter(id => valid.has(id))))
+        }, [availLabels])
+
+        React.useEffect(() => {
+          let alive = true
+          void fetchAvailableSkills({ projectId, cwd: selectedProject?.cwd || '' }).then(list => {
+            if (alive) setSkills(list)
+          })
+          return () => { alive = false }
+        }, [projectId, selectedProject?.cwd])
+
+        const cadenceOptions = React.useMemo(() => {
+          const list = CADENCE_PRESETS.map(d => ({
+            value: d == null ? '' : String(d),
+            label: formatCadenceLabel(d, t, tf),
+          }))
+          if (cadenceStr && !list.some(opt => opt.value === cadenceStr)) {
+            const n = Number(cadenceStr)
+            if (Number.isInteger(n) && n > 0) list.push({ value: cadenceStr, label: formatCadenceLabel(n, t, tf) })
+          }
+          return list
+        }, [cadenceStr])
+
+        const scopeOptions = React.useMemo(() => [
+          { value: '', label: t('routineScopeGlobal'), icon: h('span', { className: 'tbp-dot is-global' }) },
+          ...projects.map(p => ({
+            value: p.id,
+            label: `${p.name} (${p.key})`,
+            icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+          })),
+        ], [projects])
+
+        const toggleLabel = id => setLabelIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
+
+        const triggerSlashButton = () => {
+          const el = descRef.current
+          if (!el || busy) return
+          const start = el.selectionStart ?? description.length
+          const end = el.selectionEnd ?? description.length
+          const needSpace = start > 0 && !/[\s\n]/.test(description[start - 1])
+          const ins = needSpace ? ' /' : '/'
+          const next = description.slice(0, start) + ins + description.slice(end)
+          const nextPos = start + ins.length
+          setDescription(next)
+          requestAnimationFrame(() => {
+            el.focus()
+            el.setSelectionRange(nextPos, nextPos)
+            el.dispatchEvent(new Event('click', { bubbles: true }))
+          })
+        }
+
+        const submit = async e => {
+          e?.preventDefault?.()
+          if (busy) return
+          const trimmedTitle = title.trim().slice(0, 200)
+          if (!trimmedTitle) { setError(t('reqTitle')); return }
+          const cadenceDays = cadenceStr ? Number(cadenceStr) : null
+          const validIds = labelIds.filter(id => availLabels.some(l => l.id === id))
+          setBusy(true)
+          setError(null)
+          const op = mode === 'edit' && routine
+            ? {
+                action: 'update_routine',
+                routineId: routine.id,
+                expectedVersion: routine.version,
+                title: trimmedTitle,
+                description,
+                projectId: projectId || null,
+                priority,
+                labelIds: validIds,
+                cadenceDays,
+                useWorktree: Boolean(useWorktree),
+                modelSelection: modelSelection ?? null,
+                pinned: Boolean(pinned),
+              }
+            : {
+                action: 'create_routine',
+                title: trimmedTitle,
+                description,
+                ...(projectId ? { projectId } : {}),
+                priority,
+                labelIds: validIds,
+                ...(cadenceDays != null ? { cadenceDays } : {}),
+                useWorktree: Boolean(useWorktree),
+                ...(modelSelection ? { modelSelection } : {}),
+                pinned: Boolean(pinned),
+              }
+          const res = await execOp(op)
+          setBusy(false)
+          if (!res.ok) {
+            if (isConflictResult(res)) {
+              setError(t('routineConflictBanner'))
+              void store.refresh?.({ force: true })
+            } else {
+              setError(res.message)
+            }
+            return
+          }
+          showToast(t(mode === 'edit' ? 'routineUpdated' : 'routineCreated'))
+          onSaved?.(res.data?.result?.routine ?? res.data?.routine ?? null)
+          onClose()
+        }
+
+        const modalTitle = heading || t(mode === 'edit' ? 'routineEditTitle' : 'routineCreateTitle')
+
+        return h(Modal, {
+          open: true,
+          onClose: () => { if (!busy) onClose() },
+          title: modalTitle,
+          closeLabel: t('cancel'),
+          className: 'tbp-modal tbp-modal-lg',
+          contentClassName: 'tbp-modal-content',
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
+            h(Button, { variant: 'primary', disabled: busy || !title.trim(), onClick: submit }, busy ? t('saving') : t(mode === 'edit' ? 'save' : 'create'))),
+        }, h('form', { className: 'tbp-form', onSubmit: submit },
+          error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
+          h('div', { className: 'tbp-field' },
+            h('label', { htmlFor: 'tbp-rf-title' }, t('routineTitleLabel')),
+            h(Input, {
+              id: 'tbp-rf-title',
+              className: 'tbp-input',
+              value: title,
+              maxLength: 200,
+              disabled: busy,
+              placeholder: t('routineTitlePlaceholder'),
+              onChange: e => setTitle(e.target.value),
+              onKeyDown: e => {
+                if (e.key === 'Enter' && !isComposingEvent(e)) {
+                  e.preventDefault()
+                  if (e.metaKey || e.ctrlKey) void submit()
+                  else descRef.current?.focus()
+                }
+              },
+            })),
+          h('div', { className: 'tbp-field' },
+            h('label', { htmlFor: 'tbp-rf-desc' }, t('routinePromptLabel')),
+            h('div', { className: 'tbp-composer-box' },
+              h(SkillComposerTextarea, {
+                id: 'tbp-rf-desc',
+                textareaRef: descRef,
+                value: description,
+                disabled: busy,
+                placeholder: t('routinePromptPlaceholder'),
+                skills,
+                minHeight: 108,
+                maxHeight: 260,
+                onChange: setDescription,
+                onSubmit: () => void submit(),
+              }),
+              h('div', { className: 'tbp-composer-bar' },
+                h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                  skills.length > 0 ? h('button', {
+                    type: 'button',
+                    className: 'tbp-composer-slash-btn',
+                    disabled: busy,
+                    onMouseDown: e => e.preventDefault(),
+                    onClick: triggerSlashButton,
+                  }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null),
+                h('span', { className: 'tbp-composer-hint' }, '⌘↵')))),
+          h('div', { className: 'tbp-form-grid' },
+            h('div', { className: 'tbp-field' },
+              h('label', { htmlFor: 'tbp-rf-scope' }, t('routineFieldScope')),
+              h(SelectField, {
+                id: 'tbp-rf-scope',
+                value: projectId,
+                disabled: busy,
+                options: scopeOptions,
+                onChange: setProjectId,
+              })),
+            h('div', { className: 'tbp-field' },
+              h('label', { htmlFor: 'tbp-rf-cadence' }, t('routineCadenceLabel')),
+              h(SelectField, {
+                id: 'tbp-rf-cadence',
+                value: cadenceStr,
+                disabled: busy,
+                options: cadenceOptions,
+                onChange: setCadenceStr,
+              }))),
+          h('div', { className: 'tbp-form-grid' },
+            h('div', { className: 'tbp-field' },
+              h('label', { htmlFor: 'tbp-rf-prio' }, t('propPriority')),
+              h(SelectField, {
+                id: 'tbp-rf-prio',
+                value: priority,
+                disabled: busy,
+                options: PRIORITY_ORDER.map(p => ({
+                  value: p,
+                  label: t(`prio_${p}`),
+                  icon: h(PriorityIcon, { priority: p, size: 12 }),
+                })),
+                onChange: setPriority,
+              })),
+            h('div', { className: 'tbp-field' },
+              h('span', { className: 'tbp-field-label' }, t('routinePinnedLabel')),
+              h('label', { className: 'tbp-switch-card is-compact' },
+                h('span', { className: 'tbp-switch-inline-copy' },
+                  h(pinned ? IconPinFillRegular : IconPinOutlineRegular, { size: 13 }),
+                  h('span', null, t('routinePinnedLabel'))),
+                h(Switch, { checked: pinned, disabled: busy, onChange: setPinned, label: t('routinePinnedLabel') })))),
+          availLabels.length > 0 ? h('div', { className: 'tbp-field' },
+            h('span', { className: 'tbp-field-label' }, t('propLabels')),
+            h('div', { className: 'tbp-labels-grid' },
+              availLabels.map(lbl => h('button', {
+                key: lbl.id,
+                type: 'button',
+                className: 'tbp-label-toggle',
+                style: { '--lbl-c': lbl.color },
+                'aria-pressed': labelIds.includes(lbl.id),
+                disabled: busy,
+                onClick: () => toggleLabel(lbl.id),
+              }, h('span', { className: 'tbp-label-dot' }), lbl.name)))) : null,
+          h(StartModelField, {
+            selection: modelSelection,
+            onChange: setModelSelection,
+            disabled: busy,
+            hint: t('routineModelHint'),
+            idPrefix: 'tbp-rf',
+          }),
+          capabilities?.worktrees ? h('label', { className: 'tbp-switch-card' },
+            h('div', { className: 'tbp-switch-copy' },
+              h('strong', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                h(IconBranchOutlineRegular, { size: 14 }), t('routineWorktreeLabel'))),
+            h(Switch, { checked: useWorktree, disabled: busy, onChange: setUseWorktree, label: t('routineWorktreeLabel') })) : null))
+      }
+
+      function RunRoutineModal({
+        routine,
+        initialMode = 'chat',
+        state,
+        capabilities,
+        stageById,
+        projectFilter,
+        activeTasks = [],
+        canEmbedChat = false,
+        onClose,
+        onSelectTask,
+        onLaunched,
+        showToast,
+      }) {
+        const projects = state?.projects ?? []
+        const defaultProjectId = routine.projectId && projects.some(p => p.id === routine.projectId)
+          ? routine.projectId
+          : (projectFilter !== 'all' && projects.some(p => p.id === projectFilter)
+            ? projectFilter
+            : (projects[0]?.id ?? ''))
+        const [mode, setMode] = React.useState(initialMode === 'board' ? 'board' : 'chat')
+        const [projectId, setProjectId] = React.useState(defaultProjectId)
+        const availStages = React.useMemo(() => stagesForProject(state, projectId), [state, projectId])
+        const [statusId, setStatusId] = React.useState(() => (
+          availStages.find(s => s.category === 'unstarted')?.id ?? availStages[0]?.id ?? ''
+        ))
+        const [title, setTitle] = React.useState(routine.title || '')
+        const [description, setDescription] = React.useState(routine.description || '')
+        const [modelSelection, setModelSelection] = React.useState(() => (
+          routine.modelSelection && routine.modelSelection.provider && routine.modelSelection.model
+            ? { ...routine.modelSelection }
+            : null
+        ))
+        const [useWorktree, setUseWorktree] = React.useState(Boolean(routine.useWorktree))
+        const [branchName, setBranchName] = React.useState('')
+        const [skills, setSkills] = React.useState([])
+        const [busy, setBusy] = React.useState(false)
+        const [error, setError] = React.useState(null)
+        const [createdTask, setCreatedTask] = React.useState(null)
+        const createdRef = React.useRef(null)
+        const descRef = React.useRef(null)
+
+        const targetProject = React.useMemo(() => projects.find(p => p.id === projectId) ?? null, [projects, projectId])
+        const validLabelIds = React.useMemo(() => new Set(labelsForProject(state, projectId).map(l => l.id)), [state, projectId])
+        const specImageCount = React.useMemo(() => extractTaskAssetUrls(description).length, [description])
+
+        React.useEffect(() => {
+          if (!availStages.some(s => s.id === statusId)) {
+            setStatusId(availStages.find(s => s.category === 'unstarted')?.id ?? availStages[0]?.id ?? '')
+          }
+        }, [availStages, statusId])
+
+        React.useEffect(() => {
+          let alive = true
+          void fetchAvailableSkills({ projectId, cwd: targetProject?.cwd || '' }).then(list => {
+            if (alive) setSkills(list)
+          })
+          return () => { alive = false }
+        }, [projectId, targetProject?.cwd])
+
+        const triggerSlashButton = () => {
+          const el = descRef.current
+          if (!el || busy || createdTask) return
+          const start = el.selectionStart ?? description.length
+          const end = el.selectionEnd ?? description.length
+          const needSpace = start > 0 && !/[\s\n]/.test(description[start - 1])
+          const ins = needSpace ? ' /' : '/'
+          const next = description.slice(0, start) + ins + description.slice(end)
+          const nextPos = start + ins.length
+          setDescription(next)
+          requestAnimationFrame(() => {
+            el.focus()
+            el.setSelectionRange(nextPos, nextPos)
+            el.dispatchEvent(new Event('click', { bubbles: true }))
+          })
+        }
+
+        const launch = async e => {
+          e?.preventDefault?.()
+          if (busy) return
+          const trimmedTitle = title.trim().slice(0, 200)
+          if (!trimmedTitle) { setError(t('reqTitle')); return }
+          if (!projectId) { setError(t('routineReqProject')); return }
+          setBusy(true)
+          setError(null)
+          try {
+            let created = createdRef.current
+            if (!created) {
+              const scopedLabels = Array.isArray(routine.labelIds)
+                ? routine.labelIds.filter(id => validLabelIds.has(id))
+                : []
+              const res = await execOp({
+                action: 'run_routine',
+                routineId: routine.id,
+                projectId,
+                ...(mode === 'board' && statusId ? { statusId } : {}),
+                title: trimmedTitle,
+                description,
+                priority: routine.priority ?? 'none',
+                labelIds: scopedLabels,
+              })
+              if (!res.ok) {
+                setError(res.message)
+                setBusy(false)
+                return
+              }
+              const taskObj = res.data?.result?.task ?? res.data?.task ?? null
+              const taskId = taskObj?.id ?? null
+              const identifier = res.data?.result?.identifier ?? res.data?.identifier
+                ?? (taskObj ? `${targetProject?.key ?? 'TASK'}-${taskObj.number}` : '')
+              if (!taskId) {
+                setError(t('opFailed'))
+                setBusy(false)
+                return
+              }
+              created = { taskId, identifier }
+              createdRef.current = created
+              setCreatedTask(created)
+            }
+
+            if (mode === 'board') {
+              showToast(created.identifier ? tf('taskCreated', { id: created.identifier }) : t('saved'))
+              onLaunched?.({ mode: 'board', taskId: created.taskId, identifier: created.identifier })
+              onClose()
+              return
+            }
+
+            const startRes = await store.startSession({
+              taskId: created.taskId,
+              mode: 'brief',
+              lang: activeLang(),
+              ...(modelSelection ? { modelSelection } : {}),
+              useWorktree: Boolean(capabilities?.worktrees && useWorktree),
+              ...(useWorktree && branchName.trim() ? { branchName: branchName.trim() } : {}),
+              ...(canEmbedChat ? { stayOnBoard: true } : {}),
+            })
+            if (startRes && startRes.ok === false) {
+              setError(formatOpError ? formatOpError(startRes) : (startRes.message || t('opFailed')))
+              setBusy(false)
+              return
+            }
+            const toastText = startRes?.imagesFallback
+              ? t('sessionStartedTextFallback')
+              : (created.identifier ? tf('routineChatStarted', { id: created.identifier }) : t('sessionStarted'))
+            showToast(toastText)
+            onLaunched?.({
+              mode: 'chat',
+              taskId: created.taskId,
+              identifier: created.identifier,
+              sessionId: startRes?.sessionId ?? null,
+            })
+            onClose()
+          } catch (err) {
+            setError(formatOpError ? formatOpError(err) : String(err?.message ?? err))
+            setBusy(false)
+          }
+        }
+
+        const latestActive = activeTasks[0] ?? null
+        const latestActiveProj = latestActive ? projects.find(p => p.id === latestActive.projectId) : null
+        const latestActiveIdent = latestActive ? `${latestActiveProj?.key ?? 'TASK'}-${latestActive.number}` : ''
+        const latestActiveStage = latestActive ? stageById.get(latestActive.statusId) : null
+        const lockedTaskFields = busy || Boolean(createdTask)
+        const submitLabel = busy
+          ? t('runLaunching')
+          : (createdTask
+            ? t('runRetryChat')
+            : t(mode === 'chat' ? 'runLaunchChat' : 'runLaunchBoard'))
+
+        return h(Modal, {
+          open: true,
+          onClose: () => { if (!busy) onClose() },
+          title: tf('runRoutineTitle', { title: routine.title }),
+          closeLabel: t('cancel'),
+          className: 'tbp-modal tbp-modal-lg',
+          contentClassName: 'tbp-modal-content',
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
+            h(Button, {
+              variant: 'primary',
+              disabled: busy || !title.trim() || !projectId,
+              icon: h(mode === 'chat' ? IconPlayOutlineRegular : IconPlusOutlineRegular, { size: 12 }),
+              onClick: launch,
+            }, submitLabel)),
+        }, h('form', { className: 'tbp-form', id: 'tbp-run-routine-panel', onSubmit: launch },
+          error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
+          createdTask ? h('div', { className: 'tbp-banner', role: 'status' },
+            h('span', { style: { flex: 1 } }, tf('routineRetryHint', { id: createdTask.identifier || createdTask.taskId }))) : null,
+          !createdTask && latestActive ? h('div', { className: 'tbp-banner tbp-routine-active-banner' },
+            h(StageIcon, { category: latestActiveStage?.category ?? 'started', color: latestActiveStage?.color, size: 13 }),
+            h('span', { className: 'tbp-routine-active-copy' },
+              activeTasks.length === 1
+                ? tf('routineActiveBannerOne', { id: latestActiveIdent, title: latestActive.title })
+                : tf('routineActiveBannerMany', { n: activeTasks.length, id: latestActiveIdent })),
+            h(Button, {
+              size: 'sm',
+              variant: 'outline',
+              disabled: busy,
+              onClick: () => {
+                onSelectTask?.(latestActive.id)
+                onClose()
+              },
+            }, tf('routineOpenActive', { id: latestActiveIdent }))) : null,
+          SegmentedTabs && !createdTask ? h(SegmentedTabs, {
+            size: 'sm',
+            label: tf('runRoutineTitle', { title: routine.title }),
+            value: mode,
+            items: [
+              { id: 'tbp-rr-chat', panelId: 'tbp-run-routine-panel', value: 'chat', label: t('runModeChat') },
+              { id: 'tbp-rr-board', panelId: 'tbp-run-routine-panel', value: 'board', label: t('runModeBoard') },
+            ],
+            onChange: next => { setMode(next); setError(null) },
+          }) : null,
+          h('div', { className: mode === 'board' ? 'tbp-form-grid' : 'tbp-field' },
+            h('div', { className: 'tbp-field' },
+              h('label', { htmlFor: 'tbp-rr-proj' }, t('runTargetProject')),
+              h(SelectField, {
+                id: 'tbp-rr-proj',
+                value: projectId,
+                disabled: lockedTaskFields || projects.length === 0,
+                options: projects.map(p => ({
+                  value: p.id,
+                  label: `${p.name} (${p.key})`,
+                  icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
+                })),
+                onChange: setProjectId,
+              })),
+            mode === 'board' ? h('div', { className: 'tbp-field' },
+              h('label', { htmlFor: 'tbp-rr-stage' }, t('propStage')),
+              h(SelectField, {
+                id: 'tbp-rr-stage',
+                value: statusId,
+                disabled: lockedTaskFields || availStages.length === 0,
+                options: availStages.map(s => ({
+                  value: s.id,
+                  label: s.name,
+                  icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
+                })),
+                onChange: setStatusId,
+              })) : null),
+          h('div', { className: 'tbp-field' },
+            h('label', { htmlFor: 'tbp-rr-title' }, t('runTaskTitle')),
+            h(Input, {
+              id: 'tbp-rr-title',
+              className: 'tbp-input',
+              value: title,
+              maxLength: 200,
+              disabled: lockedTaskFields,
+              placeholder: t('titlePlaceholder'),
+              onChange: e => setTitle(e.target.value),
+              onKeyDown: e => {
+                if (e.key === 'Enter' && !isComposingEvent(e)) {
+                  e.preventDefault()
+                  if (e.metaKey || e.ctrlKey) void launch()
+                  else descRef.current?.focus()
+                }
+              },
+            })),
+          h('div', { className: 'tbp-field' },
+            h('label', { htmlFor: 'tbp-rr-desc' }, t('runInstructionsLabel')),
+            h('div', { className: 'tbp-composer-box' },
+              h(SkillComposerTextarea, {
+                id: 'tbp-rr-desc',
+                textareaRef: descRef,
+                value: description,
+                disabled: lockedTaskFields,
+                placeholder: t('routinePromptPlaceholder'),
+                skills,
+                minHeight: 108,
+                maxHeight: 260,
+                onChange: setDescription,
+                onSubmit: () => void launch(),
+              }),
+              h('div', { className: 'tbp-composer-bar' },
+                h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                  skills.length > 0 && !createdTask ? h('button', {
+                    type: 'button',
+                    className: 'tbp-composer-slash-btn',
+                    disabled: lockedTaskFields,
+                    onMouseDown: e => e.preventDefault(),
+                    onClick: triggerSlashButton,
+                  }, h('span', { className: 'tbp-kbd' }, '/'), t('skillsHint')) : null),
+                h('span', { className: 'tbp-composer-hint' }, '⌘↵'))),
+            mode === 'chat' && capabilities?.attachments && specImageCount > 0 ? h('div', { className: 'tbp-start-images-hint' },
+              h(IconImageGlyph, { size: 13 }),
+              h('span', null, specImageCount === 1 ? t('startImagesHintOne') : tf('startImagesHint', { n: specImageCount }))) : null),
+          mode === 'chat' ? h(React.Fragment, null,
+            h(StartModelField, {
+              selection: modelSelection,
+              onChange: setModelSelection,
+              disabled: busy,
+              idPrefix: 'tbp-rr',
+            }),
+            capabilities?.worktrees ? h(React.Fragment, null,
+              h('label', { className: 'tbp-switch-card' },
+                h('div', { className: 'tbp-switch-copy' },
+                  h('strong', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                    h(IconBranchOutlineRegular, { size: 14 }), t('startWorktreeLabel'))),
+                h(Switch, { checked: useWorktree, disabled: busy, onChange: setUseWorktree, label: t('startWorktreeLabel') })),
+              useWorktree ? h('div', { className: 'tbp-field' },
+                h('label', { htmlFor: 'tbp-rr-branch' }, t('startBranchLabel')),
+                h(Input, {
+                  id: 'tbp-rr-branch',
+                  className: 'tbp-input',
+                  value: branchName,
+                  disabled: busy,
+                  placeholder: t('startBranchPlaceholder'),
+                  onChange: e => setBranchName(e.target.value),
+                })) : null) : null) : null))
+      }
+
+      function DeleteRoutineModal({ routine, onClose, onDeleted, showToast }) {
+        const [busy, setBusy] = React.useState(false)
+        const [error, setError] = React.useState(null)
+
+        const confirm = async () => {
+          if (busy) return
+          setBusy(true)
+          setError(null)
+          const res = await execOp({
+            action: 'delete_routine',
+            routineId: routine.id,
+            expectedVersion: routine.version,
+          })
+          setBusy(false)
+          if (!res.ok) {
+            if (isConflictResult(res)) {
+              setError(t('routineConflictBanner'))
+              void store.refresh?.({ force: true })
+            } else {
+              setError(res.message)
+            }
+            return
+          }
+          showToast(t('routineDeleted'))
+          onDeleted?.(routine.id)
+          onClose()
+        }
+
+        return h(Modal, {
+          open: true,
+          onClose: () => { if (!busy) onClose() },
+          title: t('deleteRoutineTitle'),
+          description: routine.title,
+          tone: 'warning',
+          closeLabel: t('cancel'),
+          className: 'tbp-modal tbp-modal-md',
+          contentClassName: 'tbp-modal-content',
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', disabled: busy, 'data-modal-autofocus': true, onClick: onClose }, t('cancel')),
+            h(Button, {
+              variant: 'primary',
+              className: 'tbp-danger-fill',
+              disabled: busy,
+              onClick: confirm,
+            }, t('delete'))),
+        }, h('div', { className: 'tbp-form' },
+          error ? h('div', { className: 'tbp-banner', 'data-tone': 'error', role: 'alert' }, error) : null,
+          h('span', { style: { fontSize: 12, color: 'var(--tbp-t2)' } }, t('deleteRoutineHint'))))
+      }
+
+      function RoutineDetailDrawer({
+        routine,
+        runtime,
+        tasks = [],
+        stageById,
+        projectById,
+        labelById,
+        now,
+        pinBusy = false,
+        onClose,
+        onRunRoutine,
+        onQuickAddToBoard,
+        onEditRoutine,
+        onDuplicateRoutine,
+        onTogglePin,
+        onDeleteRoutine,
+        onSelectTask,
+        onPreviewImage,
+      }) {
+        const proj = routine.projectId ? projectById.get(routine.projectId) ?? null : null
+        const labels = (Array.isArray(routine.labelIds) ? routine.labelIds : [])
+          .map(id => labelById.get(id))
+          .filter(Boolean)
+        const freshness = getRoutineFreshness(routine, now)
+        const cadenceLabel = formatCadenceLabel(routine.cadenceDays, t, tf)
+        const lastRunAgo = routine.lastRunAt ? formatRelativeDays(routine.lastRunAt, t, tf, now) : ''
+        const runCount = Number.isInteger(routine.runCount) && routine.runCount >= 0 ? routine.runCount : 0
+        const runsSummary = routine.lastRunAt
+          ? (runCount <= 1
+            ? tf('routineLastRunSummaryOne', { ago: lastRunAgo })
+            : tf('routineLastRunSummaryMany', { ago: lastRunAgo, n: runCount }))
+          : (runCount > 0
+            ? (runCount === 1 ? t('routineRunsOne') : tf('routineRunsMany', { n: runCount }))
+            : t('routineNeverRun'))
+
+        const overflowItems = [
+          {
+            key: 'add-board',
+            label: t('routineAddBoardAction'),
+            icon: h(IconPlusOutlineRegular, { size: 13 }),
+            onSelect: () => onQuickAddToBoard(routine),
+          },
+          {
+            key: 'duplicate',
+            label: t('routineDuplicateAction'),
+            icon: h(IconCopyOutlineRegular, { size: 13 }),
+            onSelect: () => onDuplicateRoutine(routine),
+          },
+          '-',
+          {
+            key: 'delete',
+            label: t('routineDeleteAction'),
+            icon: h(IconTrashOutlineRegular, { size: 13 }),
+            danger: true,
+            onSelect: () => onDeleteRoutine(routine),
+          },
+        ]
+
+        return h('aside', { className: 'tbp-drawer tbp-routine-drawer', 'aria-label': routine.title },
+          h('div', { className: 'tbp-drawer-head' },
+            h('div', { className: 'tbp-crumb' },
+              proj
+                ? h('span', { className: 'tbp-crumb-project' },
+                  h('span', { className: 'tbp-dot', style: { background: proj.color } }),
+                  h('span', null, proj.name))
+                : h('span', { className: 'tbp-crumb-project' },
+                  h('span', { className: 'tbp-dot is-global' }),
+                  h('span', null, t('routineScopeGlobalShort'))),
+              proj ? h('span', { className: 'tbp-proj-key' }, proj.key) : null),
+            h('div', { className: 'tbp-drawer-head-end' },
+              wrapTip(t(routine.pinned ? 'routineUnpinAction' : 'routinePinAction'), h('button', {
+                type: 'button',
+                className: `tbp-btn${routine.pinned ? ' is-pinned' : ''}`,
+                'data-ghost': 'true',
+                disabled: pinBusy,
+                'aria-pressed': Boolean(routine.pinned),
+                'aria-label': t(routine.pinned ? 'routineUnpinAction' : 'routinePinAction'),
+                onClick: () => onTogglePin(routine),
+              }, h(routine.pinned ? IconPinFillRegular : IconPinOutlineRegular, { size: 14 }))),
+              h(Button, {
+                size: 'sm',
+                variant: 'primary',
+                icon: h(IconPlayOutlineRegular, { size: 12 }),
+                onClick: () => onRunRoutine(routine),
+              }, t('routineRunBtn')),
+              h(Button, {
+                size: 'sm',
+                variant: 'outline',
+                icon: h(IconEditOutlineRegular, { size: 12 }),
+                onClick: () => onEditRoutine(routine),
+              }, t('edit')),
+              h(PortalMenu, {
+                align: 'end',
+                items: overflowItems,
+                trigger: ({ toggle }) => wrapTip(t('specMoreActions'), h('button', {
+                  type: 'button',
+                  className: 'tbp-btn',
+                  'data-ghost': 'true',
+                  'aria-label': t('specMoreActions'),
+                  onClick: toggle,
+                }, h(IconEllipsisOutlineRegular, { size: 14 }))),
+              }),
+              wrapTip(t('close'), h('button', {
+                type: 'button',
+                className: 'tbp-btn',
+                'data-ghost': 'true',
+                'aria-label': t('close'),
+                onClick: onClose,
+              }, h(IconCloseOutlineRegular, { size: 14 }))))),
+          h('div', { className: 'tbp-drawer-body' },
+            h('h2', { className: 'tbp-rd-title' }, routine.title),
+            freshness.state === 'due' ? h('div', { className: 'tbp-banner', 'data-tone': 'warn' },
+              h(IconAlarmClockOutlineRegular, { size: 15, style: { flex: 'none' } }),
+              h('span', { style: { flex: 1 } },
+                freshness.daysSince === null
+                  ? tf('routineDueBannerNever', { cadence: cadenceLabel })
+                  : tf('routineDueBannerOverdue', { cadence: cadenceLabel, ago: lastRunAgo }))) : null,
+            h('div', { className: 'tbp-kv-list tbp-rd-meta' },
+              h('div', { className: 'tbp-kv-row' },
+                h('span', { className: 'tbp-kv-key' }, t('routineFieldScope')),
+                h('div', { className: 'tbp-kv-val tbp-rd-kv-static' },
+                  proj
+                    ? h(React.Fragment, null,
+                      h('span', { className: 'tbp-dot', style: { background: proj.color } }),
+                      h('span', { className: 'tbp-kv-text' }, proj.name),
+                      h('span', { className: 'tbp-kv-mono' }, proj.key))
+                    : h(React.Fragment, null,
+                      h('span', { className: 'tbp-dot is-global' }),
+                      h('span', { className: 'tbp-kv-text' }, t('routineScopeGlobal'))))),
+              h('div', { className: 'tbp-kv-row' },
+                h('span', { className: 'tbp-kv-key' }, t('routineFieldCadence')),
+                h('div', { className: 'tbp-kv-val tbp-rd-kv-static' },
+                  h(IconAlarmClockOutlineRegular, { size: 12, style: { flex: 'none', color: 'var(--tbp-t3)' } }),
+                  h('span', { className: 'tbp-kv-text' }, cadenceLabel),
+                  freshness.state === 'fresh' ? h('span', { className: 'tbp-rd-sub-note' }, tf('routineNextDueIn', { n: freshness.nextInDays })) : null)),
+              h('div', { className: 'tbp-kv-row' },
+                h('span', { className: 'tbp-kv-key' }, t('routineFieldPriority')),
+                h('div', { className: 'tbp-kv-val tbp-rd-kv-static' },
+                  h(PriorityIcon, { priority: routine.priority || 'none', size: 12 }),
+                  h('span', { className: 'tbp-kv-text' }, t(`prio_${routine.priority || 'none'}`)))),
+              h('div', { className: 'tbp-kv-row' },
+                h('span', { className: 'tbp-kv-key' }, t('routineFieldRuns')),
+                h('div', { className: 'tbp-kv-val tbp-rd-kv-static' },
+                  h('span', { className: 'tbp-kv-text' }, runsSummary))),
+              routine.modelSelection?.model ? h('div', { className: 'tbp-kv-row' },
+                h('span', { className: 'tbp-kv-key' }, t('routineFieldModel')),
+                h('div', { className: 'tbp-kv-val tbp-rd-kv-static' },
+                  h('span', { className: 'tbp-kv-mono tbp-rd-model-val' },
+                    routine.modelSelection.reasoningEffort
+                      ? `${routine.modelSelection.model} (${routine.modelSelection.reasoningEffort})`
+                      : routine.modelSelection.model))) : null,
+              routine.useWorktree ? h('div', { className: 'tbp-kv-row' },
+                h('span', { className: 'tbp-kv-key' }, t('routineFieldWorktree')),
+                h('div', { className: 'tbp-kv-val tbp-rd-kv-static' },
+                  h(IconBranchOutlineRegular, { size: 12, style: { flex: 'none', color: 'var(--tbp-t3)' } }),
+                  h('span', { className: 'tbp-kv-text' }, t('routineWorktreeEnabled')))) : null,
+              labels.length > 0 ? h('div', { className: 'tbp-kv-row is-labels' },
+                h('span', { className: 'tbp-kv-key' }, t('propLabels')),
+                h('div', { className: 'tbp-kv-val tbp-kv-labels' },
+                  labels.map(lbl => h('span', {
+                    key: lbl.id,
+                    className: 'tbp-label-pill',
+                    style: { '--lbl-c': lbl.color },
+                  }, h('span', { className: 'tbp-label-dot' }), lbl.name)))) : null),
+            h('section', { className: 'tbp-section' },
+              h('div', { className: 'tbp-sec-head' },
+                h('h3', { className: 'tbp-sec-title' }, t('routinePromptSection')),
+                h('div', { className: 'tbp-sec-acts' },
+                  h('button', {
+                    type: 'button',
+                    className: 'tbp-btn',
+                    'data-ghost': 'true',
+                    onClick: () => onEditRoutine(routine),
+                  }, h(IconEditOutlineRegular, { size: 12 }), t('edit')))),
+              routine.description && routine.description.trim()
+                ? h(SpecMarkdownView, {
+                  text: routine.description,
+                  className: 'tbp-spec-md tbp-rd-md',
+                  onPreviewImage,
+                })
+                : h('button', {
+                  type: 'button',
+                  className: 'tbp-spec-preview-empty',
+                  onClick: () => onEditRoutine(routine),
+                }, h(IconEditOutlineRegular, { size: 13 }), t('routinePromptEmpty'))),
+            h('section', { className: 'tbp-section' },
+              h('div', { className: 'tbp-sec-head' },
+                h('h3', { className: 'tbp-sec-title' },
+                  t('routineHistorySection'),
+                  h('span', { className: 'tbp-sec-cnt' }, tasks.length))),
+              tasks.length === 0
+                ? h('p', { className: 'tbp-rd-empty-runs' }, t('routineHistoryEmpty'))
+                : h('div', { className: 'tbp-rd-runs' },
+                  tasks.map(tk => {
+                    const st = stageById.get(tk.statusId)
+                    const tkProj = projectById.get(tk.projectId)
+                    const ident = `${tkProj?.key ?? 'TASK'}-${tk.number}`
+                    const rt = getTaskRuntime(tk, runtime)
+                    return h('button', {
+                      key: tk.id,
+                      type: 'button',
+                      className: 'tbp-rd-run-row',
+                      onClick: () => onSelectTask(tk.id),
+                    },
+                    h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 }),
+                    h('span', { className: 'tbp-card-id' }, ident),
+                    h('span', { className: 'tbp-rd-run-title' }, tk.title),
+                    h(RuntimeBadge, { rt }),
+                    h('span', { className: 'tbp-rd-run-time' }, formatRelativeDays(tk.createdAt, t, tf, now)))
+                  })))))
+      }
+
+      const RoutineCard = memo(function RoutineCard({
+        routine,
+        project,
+        labels,
+        activeTasks,
+        stageById,
+        projectById,
+        runtime,
+        now,
+        selected,
+        pinBusy,
+        onSelect,
+        onSelectTask,
+        onRun,
+        onQuickAddToBoard,
+        onEdit,
+        onDuplicate,
+        onTogglePin,
+        onDelete,
+      }) {
+        const freshness = getRoutineFreshness(routine, now)
+        const snippet = extractRoutineSnippet(routine.description)
+        const hasMeta = labels.length > 0 || Boolean(routine.useWorktree) || Boolean(routine.modelSelection?.model)
+        const activeTk = activeTasks[0] ?? null
+        const activeSt = activeTk ? stageById.get(activeTk.statusId) : null
+        const activeProj = activeTk ? projectById.get(activeTk.projectId) : null
+        const activeIdent = activeTk ? `${activeProj?.key ?? 'TASK'}-${activeTk.number}` : ''
+        const activeRt = activeTk ? getTaskRuntime(activeTk, runtime) : null
+
+        const cadenceBadge = (() => {
+          if (freshness.state === 'on_demand') return null
+          if (freshness.state === 'due') {
+            const label = freshness.daysSince === null
+              ? t('routineDueNow')
+              : (freshness.overdueDays > 0
+                ? tf('routineOverdueDays', { n: freshness.overdueDays })
+                : tf('routineDueSince', { n: freshness.daysSince }))
+            return wrapTip(formatCadenceLabel(routine.cadenceDays, t, tf), h('span', {
+              className: 'tbp-rc-cadence',
+              'data-state': 'due',
+            }, h(IconAlarmClockOutlineRegular, { size: 11 }), h('span', null, label)), 'top')
+          }
+          return wrapTip(tf('routineNextDueIn', { n: freshness.nextInDays }), h('span', {
+            className: 'tbp-rc-cadence',
+            'data-state': 'fresh',
+          }, h(IconAlarmClockOutlineRegular, { size: 11 }), h('span', null, formatCadenceShort(routine.cadenceDays, t, tf))), 'top')
+        })()
+
+        const runCount = Number.isInteger(routine.runCount) && routine.runCount >= 0 ? routine.runCount : 0
+        const recencyText = routine.lastRunAt
+          ? (runCount <= 1
+            ? tf('routineLastRunSummaryOne', { ago: formatRelativeDays(routine.lastRunAt, t, tf, now) })
+            : tf('routineLastRunSummaryMany', { ago: formatRelativeDays(routine.lastRunAt, t, tf, now), n: runCount }))
+          : (runCount > 0
+            ? (runCount === 1 ? t('routineRunsOne') : tf('routineRunsMany', { n: runCount }))
+            : t('routineNeverRun'))
+
+        const menuItems = [
+          { key: 'run', label: t('routineRunAction'), icon: h(IconPlayOutlineRegular, { size: 13 }), onSelect: () => onRun(routine) },
+          { key: 'board', label: t('routineAddBoardAction'), icon: h(IconPlusOutlineRegular, { size: 13 }), onSelect: () => onQuickAddToBoard(routine) },
+          { key: 'edit', label: t('edit'), icon: h(IconEditOutlineRegular, { size: 13 }), onSelect: () => onEdit(routine) },
+          {
+            key: 'pin',
+            label: t(routine.pinned ? 'routineUnpinAction' : 'routinePinAction'),
+            icon: h(routine.pinned ? IconPinFillRegular : IconPinOutlineRegular, { size: 13 }),
+            onSelect: () => onTogglePin(routine),
+          },
+          { key: 'duplicate', label: t('routineDuplicateAction'), icon: h(IconCopyOutlineRegular, { size: 13 }), onSelect: () => onDuplicate(routine) },
+          '-',
+          { key: 'delete', label: t('delete'), icon: h(IconTrashOutlineRegular, { size: 13 }), danger: true, onSelect: () => onDelete(routine) },
+        ]
+
+        const cardCls = [
+          'tbp-routine-card',
+          selected ? 'is-selected' : '',
+          freshness.state === 'due' ? 'is-due' : '',
+        ].filter(Boolean).join(' ')
+
+        return h('article', {
+          className: cardCls,
+          'data-routine-id': routine.id,
+          onClick: () => onSelect(routine.id),
+        },
+        h('div', { className: 'tbp-rc-top' },
+          h('div', { className: 'tbp-rc-top-l' },
+            h('span', { className: 'tbp-rc-scope' },
+              project
+                ? h(React.Fragment, null,
+                  h('span', { className: 'tbp-dot', style: { background: project.color } }),
+                  h('span', { className: 'tbp-rc-scope-name' }, project.name),
+                  h('span', { className: 'tbp-proj-key' }, project.key))
+                : h(React.Fragment, null,
+                  h('span', { className: 'tbp-dot is-global' }),
+                  h('span', { className: 'tbp-rc-scope-name' }, t('routineScopeGlobalShort')))),
+            routine.priority && routine.priority !== 'none'
+              ? wrapTip(t(`prio_${routine.priority}`), h('span', { className: 'tbp-rc-prio' },
+                h(PriorityIcon, { priority: routine.priority, size: 12 })), 'top')
+              : null,
+            cadenceBadge),
+          h('div', { className: 'tbp-rc-top-r' },
+            wrapTip(t(routine.pinned ? 'routineUnpinAction' : 'routinePinAction'), h('button', {
+              type: 'button',
+              className: `tbp-inline-trigger tbp-rc-pin${routine.pinned ? ' is-pinned' : ''}`,
+              disabled: pinBusy,
+              'aria-pressed': Boolean(routine.pinned),
+              'aria-label': t(routine.pinned ? 'routineUnpinAction' : 'routinePinAction'),
+              onClick: e => { e.stopPropagation(); onTogglePin(routine) },
+            }, h(routine.pinned ? IconPinFillRegular : IconPinOutlineRegular, { size: 13 })), 'top'),
+            h(PortalMenu, {
+              align: 'end',
+              items: menuItems,
+              trigger: ({ toggle }) => h('button', {
+                type: 'button',
+                className: 'tbp-inline-trigger',
+                'aria-label': t('specMoreActions'),
+                onClick: toggle,
+              }, h(IconEllipsisOutlineRegular, { size: 13 })),
+            }))),
+        h('button', {
+          type: 'button',
+          className: 'tbp-rc-body-btn',
+          onClick: e => { e.stopPropagation(); onSelect(routine.id) },
+        },
+        h('span', { className: 'tbp-rc-title' }, routine.title),
+        snippet ? h('span', { className: 'tbp-rc-snippet' }, snippet) : null),
+        hasMeta ? h('div', { className: 'tbp-rc-meta' },
+          labels.slice(0, 3).map(lbl => h('span', {
+            key: lbl.id,
+            className: 'tbp-label-pill',
+            style: { '--lbl-c': lbl.color },
+          }, h('span', { className: 'tbp-label-dot' }), lbl.name)),
+          labels.length > 3 ? h('span', { className: 'tbp-rc-pill' }, `+${labels.length - 3}`) : null,
+          routine.useWorktree ? h('span', { className: 'tbp-rc-pill' },
+            h(IconBranchOutlineRegular, { size: 11 }), 'Worktree') : null,
+          routine.modelSelection?.model ? h('span', { className: 'tbp-rc-pill is-mono' }, routine.modelSelection.model) : null) : null,
+        h('div', { className: 'tbp-rc-foot' },
+          h('div', { className: 'tbp-rc-foot-l' },
+            activeTk
+              ? h('button', {
+                type: 'button',
+                className: 'tbp-rc-active-chip',
+                onClick: e => { e.stopPropagation(); onSelectTask(activeTk.id) },
+              },
+              h(StageIcon, { category: activeSt?.category ?? 'started', color: activeSt?.color, size: 12 }),
+              h('span', { className: 'tbp-card-id' }, activeIdent),
+              h(RuntimeBadge, { rt: activeRt }),
+              activeTasks.length > 1 ? h('span', { className: 'tbp-rc-active-more' }, `+${activeTasks.length - 1}`) : null)
+              : h('span', { className: 'tbp-rc-recency' }, recencyText)),
+          h(Button, {
+            size: 'sm',
+            variant: freshness.state === 'due' ? 'primary' : 'outline',
+            icon: h(IconPlayOutlineRegular, { size: 12 }),
+            onClick: e => { e.stopPropagation(); onRun(routine) },
+          }, t('routineRunBtn'))))
+      })
+
+      function RoutinesView({
+        routines,
+        scopedRoutines,
+        filteredRoutines,
+        routineTasksMap,
+        projectById,
+        labelById,
+        stageById,
+        runtime,
+        now,
+        projectFilter,
+        routineFilter,
+        onChangeRoutineFilter,
+        projectOnlyRoutines,
+        onToggleProjectOnly,
+        selectedRoutineId,
+        pinBusyId,
+        addingStarterKey,
+        onSelectRoutine,
+        onSelectTask,
+        onRunRoutine,
+        onQuickAddToBoard,
+        onCreateRoutine,
+        onQuickCreateStarter,
+        onEditRoutine,
+        onDuplicateRoutine,
+        onTogglePin,
+        onDeleteRoutine,
+        onClearFilters,
+      }) {
+        const starters = STARTER_ROUTINES[activeLang()] ?? STARTER_ROUTINES.en
+        const counts = React.useMemo(() => {
+          let due = 0
+          let active = 0
+          let pinned = 0
+          for (const r of scopedRoutines) {
+            if (getRoutineFreshness(r, now).state === 'due') due += 1
+            if ((routineTasksMap.get(r.id)?.active?.length ?? 0) > 0) active += 1
+            if (r.pinned) pinned += 1
+          }
+          return { total: scopedRoutines.length, due, active, pinned }
+        }, [scopedRoutines, routineTasksMap, now])
+
+        if (routines.length === 0) {
+          return h('div', { className: 'tbp-routines' },
+            h('section', { className: 'tbp-routines-hero' },
+              h('div', { className: 'tbp-routines-hero-ico', 'aria-hidden': true },
+                h(IconQueueOutlineRegular, { size: 24 })),
+              h('h2', { className: 'tbp-routines-hero-title' }, t('routineEmptyTitle')),
+              h('p', { className: 'tbp-routines-hero-hint' }, t('routineEmptyHint')),
+              h(Button, {
+                variant: 'primary',
+                icon: h(IconPlusOutlineRegular, { size: 13 }),
+                onClick: () => onCreateRoutine(null),
+              }, t('newRoutine'))),
+            h('section', { className: 'tbp-starter-sec' },
+              h('h3', { className: 'tbp-starter-heading' }, t('routineStarterHeading')),
+              h('div', { className: 'tbp-starter-grid' },
+                starters.map(st => {
+                  const isAdding = addingStarterKey === st.key
+                  return h('div', { key: st.key, className: 'tbp-starter-card' },
+                    h('div', { className: 'tbp-starter-top' },
+                      h('span', { className: 'tbp-rc-cadence', 'data-state': 'fresh' },
+                        h(IconAlarmClockOutlineRegular, { size: 11 }),
+                        h('span', null, formatCadenceShort(st.cadenceDays, t, tf))),
+                      h(PriorityIcon, { priority: st.priority, size: 12 })),
+                    h('button', {
+                      type: 'button',
+                      className: 'tbp-starter-body-btn',
+                      onClick: () => onCreateRoutine({
+                        title: st.title,
+                        description: st.description,
+                        cadenceDays: st.cadenceDays,
+                        priority: st.priority,
+                      }),
+                    },
+                    h('span', { className: 'tbp-rc-title' }, st.title),
+                    h('span', { className: 'tbp-rc-snippet' }, st.description)),
+                    h('div', { className: 'tbp-starter-foot' },
+                      h(Button, {
+                        size: 'sm',
+                        variant: 'ghost',
+                        disabled: Boolean(addingStarterKey),
+                        onClick: () => onCreateRoutine({
+                          title: st.title,
+                          description: st.description,
+                          cadenceDays: st.cadenceDays,
+                          priority: st.priority,
+                        }),
+                      }, t('routineStarterCustomize')),
+                      h(Button, {
+                        size: 'sm',
+                        variant: 'outline',
+                        disabled: Boolean(addingStarterKey),
+                        icon: h(IconPlusOutlineRegular, { size: 12 }),
+                        onClick: () => onQuickCreateStarter(st),
+                      }, isAdding ? t('saving') : t('routineStarterAdd'))))
+                }))))
+        }
+
+        const showStrip = counts.due > 0 || counts.active > 0 || counts.pinned > 0 || projectFilter !== 'all'
+
+        return h('div', { className: 'tbp-routines' },
+          showStrip ? h('div', { className: 'tbp-routines-strip' },
+            h('div', { className: 'tbp-routines-strip-l', role: 'group', 'aria-label': t('filters') },
+              h('button', {
+                type: 'button',
+                className: 'tbp-chip',
+                'aria-pressed': routineFilter === 'all',
+                onClick: () => onChangeRoutineFilter('all'),
+              }, t('routineFilterAll'), h('span', { className: 'tbp-strip-cnt' }, counts.total)),
+              counts.due > 0 ? h('button', {
+                type: 'button',
+                className: 'tbp-chip',
+                'aria-pressed': routineFilter === 'due',
+                onClick: () => onChangeRoutineFilter(routineFilter === 'due' ? 'all' : 'due'),
+              },
+              h('span', { className: 'tbp-routine-due-dot', 'aria-hidden': true }),
+              t('routineFilterDue'),
+              h('span', { className: 'tbp-strip-cnt' }, counts.due)) : null,
+              counts.active > 0 ? h('button', {
+                type: 'button',
+                className: 'tbp-chip',
+                'aria-pressed': routineFilter === 'active',
+                onClick: () => onChangeRoutineFilter(routineFilter === 'active' ? 'all' : 'active'),
+              }, t('routineFilterActive'), h('span', { className: 'tbp-strip-cnt' }, counts.active)) : null,
+              counts.pinned > 0 ? h('button', {
+                type: 'button',
+                className: 'tbp-chip',
+                'aria-pressed': routineFilter === 'pinned',
+                onClick: () => onChangeRoutineFilter(routineFilter === 'pinned' ? 'all' : 'pinned'),
+              }, t('routineFilterPinned'), h('span', { className: 'tbp-strip-cnt' }, counts.pinned)) : null),
+            projectFilter !== 'all' ? h('button', {
+              type: 'button',
+              className: 'tbp-chip tbp-routines-proj-only',
+              'aria-pressed': projectOnlyRoutines,
+              onClick: onToggleProjectOnly,
+            }, t('routineProjectOnly')) : null) : null,
+          filteredRoutines.length === 0
+            ? h('div', { className: 'tbp-empty-state' },
+              h(IconQueueOutlineRegular, { size: 24 }),
+              h('p', { style: { fontWeight: 500, color: 'var(--tbp-t2)' } }, t('routineNoMatches')),
+              h(Button, { size: 'sm', variant: 'outline', onClick: onClearFilters }, t('clearFilters')))
+            : h('div', { className: 'tbp-routine-grid' },
+              filteredRoutines.map(r => {
+                const proj = r.projectId ? projectById.get(r.projectId) ?? null : null
+                const lbls = (Array.isArray(r.labelIds) ? r.labelIds : [])
+                  .map(id => labelById.get(id))
+                  .filter(Boolean)
+                const activeList = routineTasksMap.get(r.id)?.active ?? []
+                return h(RoutineCard, {
+                  key: r.id,
+                  routine: r,
+                  project: proj,
+                  labels: lbls,
+                  activeTasks: activeList,
+                  stageById,
+                  projectById,
+                  runtime,
+                  now,
+                  selected: selectedRoutineId === r.id,
+                  pinBusy: pinBusyId === r.id,
+                  onSelect: onSelectRoutine,
+                  onSelectTask,
+                  onRun: onRunRoutine,
+                  onQuickAddToBoard,
+                  onEdit: onEditRoutine,
+                  onDuplicate: onDuplicateRoutine,
+                  onTogglePin,
+                  onDelete: onDeleteRoutine,
+                })
+              })))
+      }
+
       function BoardPage(props) {
         const { SessionProvider, renderSlot } = props ?? {}
         const canEmbedChat = Boolean(SessionProvider && typeof renderSlot === 'function' && typeof retainSession === 'function')
@@ -8391,6 +9930,15 @@ window.__ModuleLoader__.load({
         const [groupBy, setGroupBy] = React.useState(['stage', 'priority', 'project', 'label'].includes(initialPrefs.groupBy) ? initialPrefs.groupBy : 'stage')
         const [subGroupBy, setSubGroupBy] = React.useState(['none', 'project', 'priority'].includes(initialPrefs.subGroupBy) ? initialPrefs.subGroupBy : 'none')
         const [sortBy, setSortBy] = React.useState(['manual', 'priority', 'due', 'updated'].includes(initialPrefs.sortBy) ? initialPrefs.sortBy : 'manual')
+        const [routineSort, setRoutineSort] = React.useState(VALID_ROUTINE_SORTS.includes(initialPrefs.routineSort) ? initialPrefs.routineSort : 'smart')
+        const [routineFilter, setRoutineFilter] = React.useState('all')
+        const [projectOnlyRoutines, setProjectOnlyRoutines] = React.useState(false)
+        const [selectedRoutineId, setSelectedRoutineId] = React.useState(null)
+        const [routineFormState, setRoutineFormState] = React.useState(null)
+        const [runRoutineTarget, setRunRoutineTarget] = React.useState(null)
+        const [deleteRoutineTarget, setDeleteRoutineTarget] = React.useState(null)
+        const [pinBusyId, setPinBusyId] = React.useState(null)
+        const [addingStarterKey, setAddingStarterKey] = React.useState(null)
         const [showClosed, setShowClosed] = React.useState(initialPrefs.showClosed !== false)
         const [showSubtasks, setShowSubtasks] = React.useState(initialPrefs.showSubtasks === true)
         const [search, setSearch] = React.useState('')
@@ -8454,11 +10002,20 @@ window.__ModuleLoader__.load({
             groupBy,
             subGroupBy,
             sortBy,
+            routineSort,
             showClosed,
             showSubtasks,
             collapsedCols: [...collapsedCols],
           })
-        }, [projectFilter, layout, groupBy, subGroupBy, sortBy, showClosed, showSubtasks, collapsedCols])
+        }, [projectFilter, layout, groupBy, subGroupBy, sortBy, routineSort, showClosed, showSubtasks, collapsedCols])
+
+        React.useEffect(() => {
+          if (selectedTaskId) setSelectedRoutineId(null)
+        }, [selectedTaskId])
+
+        React.useEffect(() => {
+          if (projectFilter === 'all' && projectOnlyRoutines) setProjectOnlyRoutines(false)
+        }, [projectFilter, projectOnlyRoutines])
 
         React.useEffect(() => {
           if (state && projectFilter !== 'all' && !state.projects.some(p => p.id === projectFilter)) {
@@ -8488,6 +10045,111 @@ window.__ModuleLoader__.load({
         const projectById = React.useMemo(() => new Map((state?.projects ?? []).map(p => [p.id, p])), [state])
         const labelById = React.useMemo(() => new Map((state?.labels ?? []).map(l => [l.id, l])), [state])
         const tasksById = React.useMemo(() => new Map((state?.tasks ?? []).map(tk => [tk.id, tk])), [state])
+        const routines = React.useMemo(() => (Array.isArray(state?.routines) ? state.routines : []), [state])
+        const routinesById = React.useMemo(() => new Map(routines.map(r => [r.id, r])), [routines])
+        const routinesNow = React.useMemo(() => Date.now(), [state, layout, selectedRoutineId])
+
+        const routineTasksMap = React.useMemo(() => {
+          const map = new Map()
+          for (const tk of state?.tasks ?? []) {
+            if (!tk.routineId) continue
+            let entry = map.get(tk.routineId)
+            if (!entry) {
+              entry = { all: [], active: [] }
+              map.set(tk.routineId, entry)
+            }
+            entry.all.push(tk)
+            const st = stageById.get(tk.statusId)
+            if (!st || !isClosedCategory(st.category)) entry.active.push(tk)
+          }
+          for (const entry of map.values()) {
+            entry.all.sort((a, b) => (b.createdAt - a.createdAt) || (b.number - a.number))
+            entry.active.sort((a, b) => {
+              const rankDiff = (RUNTIME_RANK[getTaskRuntime(b, runtime).state] ?? 0) - (RUNTIME_RANK[getTaskRuntime(a, runtime).state] ?? 0)
+              if (rankDiff !== 0) return rankDiff
+              return (b.createdAt - a.createdAt) || (b.number - a.number)
+            })
+          }
+          return map
+        }, [state, stageById, runtime])
+
+        const dueRoutineCount = React.useMemo(() => {
+          let count = 0
+          for (const r of routines) {
+            if (projectFilter !== 'all' && r.projectId !== null && r.projectId !== projectFilter) continue
+            if (getRoutineFreshness(r, routinesNow).state === 'due') count += 1
+          }
+          return count
+        }, [routines, projectFilter, routinesNow])
+
+        const scopedRoutines = React.useMemo(() => {
+          return routines.filter(r => {
+            if (projectFilter === 'all') return true
+            if (projectOnlyRoutines) return r.projectId === projectFilter
+            return r.projectId === projectFilter || r.projectId === null
+          })
+        }, [routines, projectFilter, projectOnlyRoutines])
+
+        const effectiveRoutineFilter = React.useMemo(() => {
+          if (routineFilter === 'all') return 'all'
+          for (const r of scopedRoutines) {
+            if (routineFilter === 'due' && getRoutineFreshness(r, routinesNow).state === 'due') return 'due'
+            if (routineFilter === 'active' && (routineTasksMap.get(r.id)?.active?.length ?? 0) > 0) return 'active'
+            if (routineFilter === 'pinned' && r.pinned) return 'pinned'
+          }
+          return 'all'
+        }, [routineFilter, scopedRoutines, routineTasksMap, routinesNow])
+
+        const filteredRoutines = React.useMemo(() => {
+          const q = search.trim().toLowerCase()
+          const matched = scopedRoutines.filter(r => {
+            if (effectiveRoutineFilter === 'due' && getRoutineFreshness(r, routinesNow).state !== 'due') return false
+            if (effectiveRoutineFilter === 'active' && (routineTasksMap.get(r.id)?.active?.length ?? 0) === 0) return false
+            if (effectiveRoutineFilter === 'pinned' && !r.pinned) return false
+            if (q) {
+              const proj = r.projectId ? projectById.get(r.projectId) : null
+              const hitTitle = String(r.title ?? '').toLowerCase().includes(q)
+              const hitDesc = String(r.description ?? '').toLowerCase().includes(q)
+              const hitProj = proj
+                ? (proj.name.toLowerCase().includes(q) || proj.key.toLowerCase().includes(q))
+                : (t('routineScopeGlobalShort').toLowerCase().includes(q) || t('routineScopeGlobal').toLowerCase().includes(q))
+              const hitLabel = Array.isArray(r.labelIds) && r.labelIds.some(id => labelById.get(id)?.name?.toLowerCase().includes(q))
+              const hitModel = String(r.modelSelection?.model ?? '').toLowerCase().includes(q)
+              if (!hitTitle && !hitDesc && !hitProj && !hitLabel && !hitModel) return false
+            }
+            return true
+          })
+          return matched.toSorted((a, b) => {
+            if (routineSort === 'overdue') {
+              const diff = (a.lastRunAt ?? 0) - (b.lastRunAt ?? 0)
+              if (diff !== 0) return diff
+              const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)
+              if (pinDiff !== 0) return pinDiff
+              return String(a.title ?? '').localeCompare(String(b.title ?? ''), langTag())
+            }
+            if (routineSort === 'recent') {
+              const diff = (b.lastRunAt ?? -1) - (a.lastRunAt ?? -1)
+              if (diff !== 0) return diff
+              return (b.updatedAt - a.updatedAt) || String(a.title ?? '').localeCompare(String(b.title ?? ''), langTag())
+            }
+            if (routineSort === 'title') {
+              return String(a.title ?? '').localeCompare(String(b.title ?? ''), langTag())
+            }
+            const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)
+            if (pinDiff !== 0) return pinDiff
+            const aDue = getRoutineFreshness(a, routinesNow).state === 'due' ? 1 : 0
+            const bDue = getRoutineFreshness(b, routinesNow).state === 'due' ? 1 : 0
+            if (aDue !== bDue) return bDue - aDue
+            if (aDue === 1 && bDue === 1) {
+              const runDiff = (a.lastRunAt ?? 0) - (b.lastRunAt ?? 0)
+              if (runDiff !== 0) return runDiff
+            }
+            const aAct = (routineTasksMap.get(a.id)?.active?.length ?? 0) > 0 ? 1 : 0
+            const bAct = (routineTasksMap.get(b.id)?.active?.length ?? 0) > 0 ? 1 : 0
+            if (aAct !== bAct) return bAct - aAct
+            return ((a.position ?? 0) - (b.position ?? 0)) || (a.createdAt - b.createdAt)
+          })
+        }, [scopedRoutines, effectiveRoutineFilter, search, routineSort, routineTasksMap, projectById, labelById, routinesNow])
 
         const subtasksCount = React.useMemo(() => {
           const map = new Map()
@@ -8752,6 +10414,8 @@ window.__ModuleLoader__.load({
           const tk = tasksById.get(selectedTaskId)
           if (!tk) return
           let relaxed = false
+          setSelectedRoutineId(null)
+          if (layout === 'routines') { setLayout('board'); relaxed = true }
           if (projectFilter !== 'all' && tk.projectId !== projectFilter) { setProjectFilter('all'); relaxed = true }
           const st = stageById.get(tk.statusId)
           if (!showClosed && st && isClosedCategory(st.category)) { setShowClosed(true); relaxed = true }
@@ -8775,7 +10439,7 @@ window.__ModuleLoader__.load({
           lastHandledNavSeqRef.current = navSeq
           const el = rootRef.current?.querySelector?.(`[data-task-id="${tk.id}"]`)
           el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-        }, [navSeq, selectedTaskId, state, tasksById, stageById, projectById, runtime, projectFilter, showClosed, showSubtasks, priorityFilter, labelFilters, attentionOnly, search])
+        }, [navSeq, selectedTaskId, state, tasksById, stageById, projectById, runtime, layout, projectFilter, showClosed, showSubtasks, priorityFilter, labelFilters, attentionOnly, search])
 
         React.useEffect(() => {
           if (layout !== 'focus' || !state) return
@@ -8813,10 +10477,115 @@ window.__ModuleLoader__.load({
         }, [selectedTaskId])
 
         const handleSelectTask = React.useCallback(id => {
+          setSelectedRoutineId(null)
           setFocusedTaskId(id)
           if (!selectedTaskId && drawerMode === 'chat') setDrawerMode('details')
           store.selectTask(id)
         }, [selectedTaskId, drawerMode])
+
+        const handleSelectRoutine = React.useCallback(id => {
+          if (id) {
+            store.selectTask(null)
+            setSpecView(null)
+          }
+          setSelectedRoutineId(id)
+        }, [])
+
+        const openNewRoutineModal = React.useCallback((prefill = null) => {
+          const base = prefill ? { ...prefill } : {}
+          if (base.projectId === undefined && projectFilter !== 'all') base.projectId = projectFilter
+          setRoutineFormState({ mode: 'create', initial: base })
+        }, [projectFilter])
+
+        const openSaveTaskAsRoutine = React.useCallback(task => {
+          if (!task) return
+          setRoutineFormState({
+            mode: 'create',
+            heading: t('saveAsRoutineTitle'),
+            initial: {
+              title: task.title,
+              description: task.description,
+              projectId: task.projectId,
+              priority: task.priority,
+              labelIds: Array.isArray(task.labelIds) ? [...task.labelIds] : [],
+            },
+          })
+        }, [])
+
+        const openDuplicateRoutine = React.useCallback(routine => {
+          if (!routine) return
+          setRoutineFormState({
+            mode: 'create',
+            heading: t('routineDuplicateTitle'),
+            initial: {
+              title: `${routine.title}${t('routineCopySuffix')}`.slice(0, 200),
+              description: routine.description ?? '',
+              projectId: routine.projectId ?? null,
+              priority: routine.priority ?? 'none',
+              labelIds: Array.isArray(routine.labelIds) ? [...routine.labelIds] : [],
+              cadenceDays: routine.cadenceDays ?? null,
+              useWorktree: Boolean(routine.useWorktree),
+              modelSelection: routine.modelSelection ? { ...routine.modelSelection } : null,
+              pinned: false,
+            },
+          })
+        }, [])
+
+        const handleQuickCreateStarter = React.useCallback(async starter => {
+          if (!starter || addingStarterKey) return
+          setAddingStarterKey(starter.key)
+          const res = await execOp({
+            action: 'create_routine',
+            title: starter.title,
+            description: starter.description,
+            ...(projectFilter !== 'all' ? { projectId: projectFilter } : {}),
+            priority: starter.priority ?? 'none',
+            ...(starter.cadenceDays != null ? { cadenceDays: starter.cadenceDays } : {}),
+          })
+          setAddingStarterKey(null)
+          if (!res.ok) {
+            showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            return
+          }
+          showToast(t('routineCreated'))
+        }, [addingStarterKey, projectFilter, showToast])
+
+        const handleQuickAddRoutineToBoard = React.useCallback(async routine => {
+          if (!state || !routine) return
+          const projects = state.projects ?? []
+          const targetPid = routine.projectId && projects.some(p => p.id === routine.projectId)
+            ? routine.projectId
+            : (projectFilter !== 'all' && projects.some(p => p.id === projectFilter)
+              ? projectFilter
+              : (projects.length === 1 ? projects[0].id : null))
+          if (!targetPid) {
+            setRunRoutineTarget({ routine, initialMode: 'board' })
+            return
+          }
+          const validLbls = new Set(labelsForProject(state, targetPid).map(l => l.id))
+          const scopedLabels = Array.isArray(routine.labelIds)
+            ? routine.labelIds.filter(id => validLbls.has(id))
+            : []
+          const res = await execOp({
+            action: 'run_routine',
+            routineId: routine.id,
+            projectId: targetPid,
+            title: routine.title,
+            description: routine.description ?? '',
+            priority: routine.priority ?? 'none',
+            labelIds: scopedLabels,
+          })
+          if (!res.ok) {
+            showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            return
+          }
+          const taskObj = res.data?.result?.task ?? res.data?.task ?? null
+          const proj = projectById.get(targetPid)
+          const idText = res.data?.result?.identifier ?? res.data?.identifier
+            ?? (taskObj ? `${proj?.key ?? 'TASK'}-${taskObj.number}` : '')
+          if (taskObj?.id) setFocusedTaskId(taskObj.id)
+          showToast(idText ? tf('taskCreated', { id: idText }) : t('saved'))
+        }, [state, projectFilter, projectById, showToast])
 
         const handleQuickChat = React.useCallback((task, ev) => {
           const sid = task.primarySessionId ?? task.sessionIds[0] ?? null
@@ -8886,6 +10655,21 @@ window.__ModuleLoader__.load({
           if (toastMsg) showToast(toastMsg)
           return true
         }, [state, tasksById, stageById, projectById, showToast])
+
+        const handleTogglePinRoutine = React.useCallback(async routine => {
+          if (!routine || pinBusyId === routine.id) return
+          setPinBusyId(routine.id)
+          try {
+            await runMutate({
+              action: 'update_routine',
+              routineId: routine.id,
+              expectedVersion: routine.version,
+              pinned: !routine.pinned,
+            }, t(routine.pinned ? 'routineUnpinnedToast' : 'routinePinnedToast'))
+          } finally {
+            setPinBusyId(prev => (prev === routine.id ? null : prev))
+          }
+        }, [pinBusyId, runMutate])
 
         const handleLinkSession = React.useCallback(async (task, sid) => {
           const ok = await runMutate({ action: 'link_session', taskId: task.id, sessionId: sid, setActive: true })
@@ -9031,6 +10815,9 @@ window.__ModuleLoader__.load({
               else showToast(t('opFailed'), 'error')
             })()
           })
+
+          items.push({ id: 'save-routine', label: t('saveAsRoutine'), icon: h(IconAlarmClockOutlineRegular, { size: 13 }) })
+          handlers.set('save-routine', () => openSaveTaskAsRoutine(task))
 
           items.push({ type: 'separator', id: 'sep-danger' })
 
@@ -9328,6 +11115,7 @@ window.__ModuleLoader__.load({
             const hasOpenModal = Boolean(
               palette || newTaskInitial || startChatTask || newProjectOpen || manageOpen || stageFormState || deleteStageState
               || deleteTaskTarget || pendingDrop || ctxMenuOpen
+              || routineFormState || runRoutineTarget || deleteRoutineTarget
               || document.querySelector('[role="dialog"][aria-modal="true"]'),
             )
 
@@ -9352,6 +11140,7 @@ window.__ModuleLoader__.load({
                 return
               }
               if (selectedTaskId) { e.preventDefault(); store.selectTask(null); return }
+              if (selectedRoutineId) { e.preventDefault(); setSelectedRoutineId(null); return }
               return
             }
             if (hasOpenModal || inEditable || lightbox) return
@@ -9383,9 +11172,11 @@ window.__ModuleLoader__.load({
             }
             if (lower === 'c' && !inInteractive) {
               e.preventDefault()
-              openNewTaskForCol(null)
+              if (layout === 'routines') openNewRoutineModal(null)
+              else openNewTaskForCol(null)
               return
             }
+            if (layout === 'routines') return
             if ((lower === 's' || lower === 'p' || lower === 'l') && !inInteractive) {
               const tid = focusedTaskId ?? selectedTaskId
               if (tid && tasksById.has(tid)) {
@@ -9461,11 +11252,17 @@ window.__ModuleLoader__.load({
           palette, quickAddColKey, newTaskInitial, startChatTask, newProjectOpen, manageOpen, stageFormState, deleteStageState,
           deleteTaskTarget, pendingDrop, ctxMenu, selectedTaskId, focusedTaskId, tasksById, handleQuickChat, handleSelectTask, layout, columns,
           collapsedListGroups, expandedListDefaults, projectFilter, collapsedCols, expandedDefaults, triageTasks, focusDetailsOpen,
-          specView, lightbox, openSpecView,
+          specView, lightbox, openSpecView, routineFormState, runRoutineTarget, deleteRoutineTarget, selectedRoutineId, openNewRoutineModal,
         ])
 
         const activeFilterCount = (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length + (showClosed ? 0 : 1)
         const selectedTask = selectedTaskId ? tasksById.get(selectedTaskId) ?? null : null
+        const selectedRoutine = selectedRoutineId ? routinesById.get(selectedRoutineId) ?? null : null
+        const routinesTabLabel = dueRoutineCount > 0
+          ? h('span', { className: 'tbp-tab-lbl' },
+            t('layoutRoutines'),
+            h('span', { className: 'tbp-routine-due-dot', 'aria-hidden': true }))
+          : t('layoutRoutines')
         const paletteTask = palette ? tasksById.get(palette.taskId) ?? null : null
         const ctxMenuTask = ctxMenu ? tasksById.get(ctxMenu.taskId) ?? null : null
         const ctxMenuModel = ctxMenu && ctxMenuTask ? buildTaskContextMenu(ctxMenuTask, ctxMenu) : null
@@ -9603,16 +11400,24 @@ window.__ModuleLoader__.load({
                 (attentionCount > 0 || attentionOnly) ? h('button', {
                   type: 'button',
                   className: 'tbp-attn-pill',
-                  'aria-pressed': attentionOnly,
+                  'aria-pressed': attentionOnly && layout !== 'routines',
                   'aria-label': tf('needsAttention', { n: attentionCount }),
-                  onClick: () => setAttentionOnly(v => !v),
+                  onClick: () => {
+                    if (layout === 'routines') {
+                      setSelectedRoutineId(null)
+                      setLayout('board')
+                      setAttentionOnly(true)
+                    } else {
+                      setAttentionOnly(v => !v)
+                    }
+                  },
                 }, h(StateDot, { state: 'warning', size: 8 }), isMobileFocus ? attentionCount : tf('needsAttention', { n: attentionCount })) : null,
                 isMobileFocus ? null : boardActions,
                 h(Button, {
                   size: 'sm', variant: 'primary', disabled: !state,
                   icon: h(IconPlusOutlineRegular, { size: 13 }),
-                  onClick: () => openNewTaskForCol(null),
-                }, t(isMobileFocus ? 'newCompact' : 'newTask')))),
+                  onClick: () => (layout === 'routines' ? openNewRoutineModal(null) : openNewTaskForCol(null)),
+                }, t(isMobileFocus ? 'newCompact' : (layout === 'routines' ? 'newRoutine' : 'newTask'))))),
             h('div', { className: 'tbp-row-tools' },
               h('div', { className: 'tbp-search-wrap' },
                 h(Input, {
@@ -9621,8 +11426,8 @@ window.__ModuleLoader__.load({
                   className: 'tbp-search-input',
                   icon: h(IconSearchOutlineRegular, { size: 14 }),
                   value: search,
-                  placeholder: t('searchPlaceholder'),
-                  'aria-label': t('searchLabel'),
+                  placeholder: t(layout === 'routines' ? 'routineSearchPlaceholder' : 'searchPlaceholder'),
+                  'aria-label': t(layout === 'routines' ? 'routineSearchLabel' : 'searchLabel'),
                   onChange: e => setSearch(e.target.value),
                   onKeyDown: e => { if (e.key === 'Escape' && search && !isComposingEvent(e)) { e.stopPropagation(); setSearch('') } },
                 }),
@@ -9638,7 +11443,10 @@ window.__ModuleLoader__.load({
               }, h(IconSlidersTwoOutlineRegular, { size: 14 }), t('viewOptions')) : null,
               h('div', { id: 'tbp-controls', className: 'tbp-controls', hidden: !showTools },
                 isMobileFocus ? boardActions : null,
-                state ? h('span', { className: 'tbp-count-pill' }, tf('tasksCount', { n: visibleTasks.length })) : null,
+                state ? h('span', { className: 'tbp-count-pill' },
+                  layout === 'routines'
+                    ? (filteredRoutines.length === 1 ? t('routineCountOne') : tf('routinesCount', { n: filteredRoutines.length }))
+                    : tf('tasksCount', { n: visibleTasks.length })) : null,
                 SegmentedTabs ? h(SegmentedTabs, {
                   size: 'sm',
                   label: t('layoutLabel'),
@@ -9647,49 +11455,62 @@ window.__ModuleLoader__.load({
                     { id: 'tbp-layout-board', panelId: 'tbp-main-view', value: 'board', label: t('layoutBoard') },
                     { id: 'tbp-layout-list', panelId: 'tbp-main-view', value: 'list', label: t('layoutList') },
                     { id: 'tbp-layout-focus', panelId: 'tbp-main-view', value: 'focus', label: t('layoutFocus') },
+                    { id: 'tbp-layout-routines', panelId: 'tbp-main-view', value: 'routines', label: routinesTabLabel },
                   ],
                   onChange: next => {
                     setLayout(next)
                     if (next === 'focus') setFocusQueueMobileMode(false)
+                    if (next !== 'routines') setSelectedRoutineId(null)
                   },
                 }) : null,
-                layout !== 'focus' ? h(PortalMenu, {
-                  align: 'end',
-                  selectedId: groupBy,
-                  items: ['stage', 'priority', 'project', 'label'].map(g => ({
-                    key: g, label: t(`group_${g}`), onSelect: () => setGroupBy(g),
-                  })),
-                  trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
-                    `${t('groupBy')}: ${t(`group_${groupBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
-                }) : null,
-                layout === 'board' ? h(PortalMenu, {
-                  align: 'end',
-                  selectedId: subGroupBy,
-                  items: swimOptions.map(s => ({
-                    key: s, label: t(`swim_${s}`), onSelect: () => setSubGroupBy(s),
-                  })),
-                  trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
-                    t(`swim_${subGroupBy}`), h(IconChevronDownOutlineRegular, { size: 12 })),
-                }) : null,
-                h(PortalMenu, {
-                  align: 'end',
-                  selectedId: sortBy,
-                  items: ['manual', 'priority', 'due', 'updated'].map(s => ({
-                    key: s, label: t(`sort_${s}`), onSelect: () => setSortBy(s),
-                  })),
-                  trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
-                    `${t('sortBy')}: ${t(`sort_${sortBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
-                }),
-                h('button', {
-                  type: 'button',
-                  className: 'tbp-btn',
-                  'aria-pressed': filterBarOpen || activeFilterCount > 0,
-                  onClick: () => setFilterBarOpen(v => !v),
-                },
-                h(IconSlidersTwoOutlineRegular, { size: 13 }),
-                t('filters'),
-                activeFilterCount > 0 ? h('span', { className: 'tbp-badge-n' }, activeFilterCount) : null))),
-            showTools && filterBarOpen ? h('div', { className: 'tbp-filters' },
+                layout === 'routines'
+                  ? h(PortalMenu, {
+                    align: 'end',
+                    selectedId: routineSort,
+                    items: VALID_ROUTINE_SORTS.map(s => ({
+                      key: s, label: t(`routineSort_${s}`), onSelect: () => setRoutineSort(s),
+                    })),
+                    trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
+                      `${t('sortBy')}: ${t(`routineSort_${routineSort}_short`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
+                  })
+                  : h(React.Fragment, null,
+                    layout !== 'focus' ? h(PortalMenu, {
+                      align: 'end',
+                      selectedId: groupBy,
+                      items: ['stage', 'priority', 'project', 'label'].map(g => ({
+                        key: g, label: t(`group_${g}`), onSelect: () => setGroupBy(g),
+                      })),
+                      trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
+                        `${t('groupBy')}: ${t(`group_${groupBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
+                    }) : null,
+                    layout === 'board' ? h(PortalMenu, {
+                      align: 'end',
+                      selectedId: subGroupBy,
+                      items: swimOptions.map(s => ({
+                        key: s, label: t(`swim_${s}`), onSelect: () => setSubGroupBy(s),
+                      })),
+                      trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
+                        t(`swim_${subGroupBy}`), h(IconChevronDownOutlineRegular, { size: 12 })),
+                    }) : null,
+                    h(PortalMenu, {
+                      align: 'end',
+                      selectedId: sortBy,
+                      items: ['manual', 'priority', 'due', 'updated'].map(s => ({
+                        key: s, label: t(`sort_${s}`), onSelect: () => setSortBy(s),
+                      })),
+                      trigger: ({ toggle }) => h('button', { type: 'button', className: 'tbp-btn', onClick: toggle },
+                        `${t('sortBy')}: ${t(`sort_${sortBy}`)}`, h(IconChevronDownOutlineRegular, { size: 12 })),
+                    }),
+                    h('button', {
+                      type: 'button',
+                      className: 'tbp-btn',
+                      'aria-pressed': filterBarOpen || activeFilterCount > 0,
+                      onClick: () => setFilterBarOpen(v => !v),
+                    },
+                    h(IconSlidersTwoOutlineRegular, { size: 13 }),
+                    t('filters'),
+                    activeFilterCount > 0 ? h('span', { className: 'tbp-badge-n' }, activeFilterCount) : null)))),
+            showTools && filterBarOpen && layout !== 'routines' ? h('div', { className: 'tbp-filters' },
               h('div', { className: 'tbp-filter-group' },
                 h('span', { className: 'tbp-filter-label' }, t('filterPriority')),
                 h('button', {
@@ -10078,6 +11899,40 @@ window.__ModuleLoader__.load({
                 onOpenSession: handleOpenSession,
                 onTaskContextMenu: openTaskContextMenu,
                 showToast,
+              }) : null,
+              state && layout === 'routines' ? h(RoutinesView, {
+                routines,
+                scopedRoutines,
+                filteredRoutines,
+                routineTasksMap,
+                projectById,
+                labelById,
+                stageById,
+                runtime,
+                now: routinesNow,
+                projectFilter,
+                routineFilter: effectiveRoutineFilter,
+                onChangeRoutineFilter: setRoutineFilter,
+                projectOnlyRoutines,
+                onToggleProjectOnly: () => setProjectOnlyRoutines(v => !v),
+                selectedRoutineId,
+                pinBusyId,
+                addingStarterKey,
+                onSelectRoutine: handleSelectRoutine,
+                onSelectTask: handleSelectTask,
+                onRunRoutine: r => setRunRoutineTarget({ routine: r, initialMode: 'chat' }),
+                onQuickAddToBoard: r => void handleQuickAddRoutineToBoard(r),
+                onCreateRoutine: openNewRoutineModal,
+                onQuickCreateStarter: st => void handleQuickCreateStarter(st),
+                onEditRoutine: r => setRoutineFormState({ mode: 'edit', routine: r }),
+                onDuplicateRoutine: openDuplicateRoutine,
+                onTogglePin: r => void handleTogglePinRoutine(r),
+                onDeleteRoutine: r => setDeleteRoutineTarget(r),
+                onClearFilters: () => {
+                  setSearch('')
+                  setRoutineFilter('all')
+                  setProjectOnlyRoutines(false)
+                },
               }) : null),
             layout !== 'focus' && selectedTask && state && !specView ? h(TaskDetailDrawer, {
               task: selectedTask,
@@ -10101,7 +11956,27 @@ window.__ModuleLoader__.load({
               onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
               onOpenSession: handleOpenSession,
               onTaskContextMenu: openTaskContextMenu,
+              onSaveAsRoutine: openSaveTaskAsRoutine,
               showToast,
+            }) : null,
+            layout === 'routines' && !selectedTask && selectedRoutine && state && !specView ? h(RoutineDetailDrawer, {
+              routine: selectedRoutine,
+              runtime,
+              tasks: routineTasksMap.get(selectedRoutine.id)?.all ?? [],
+              stageById,
+              projectById,
+              labelById,
+              now: routinesNow,
+              pinBusy: pinBusyId === selectedRoutine.id,
+              onClose: () => setSelectedRoutineId(null),
+              onRunRoutine: r => setRunRoutineTarget({ routine: r, initialMode: 'chat' }),
+              onQuickAddToBoard: r => void handleQuickAddRoutineToBoard(r),
+              onEditRoutine: r => setRoutineFormState({ mode: 'edit', routine: r }),
+              onDuplicateRoutine: openDuplicateRoutine,
+              onTogglePin: r => void handleTogglePinRoutine(r),
+              onDeleteRoutine: r => setDeleteRoutineTarget(r),
+              onSelectTask: handleSelectTask,
+              onPreviewImage: setLightbox,
             }) : null),
           selectedTask && state && specView ? h(TaskSpecView, {
             task: selectedTask,
@@ -10126,8 +12001,55 @@ window.__ModuleLoader__.load({
             onOpenParentPalette: tid => setPalette({ mode: 'parent', taskId: tid }),
             onOpenSession: handleOpenSession,
             onTaskContextMenu: openTaskContextMenu,
+            onSaveAsRoutine: openSaveTaskAsRoutine,
             onDirtyChange: handleSpecDirtyChange,
             leaveRef: specLeaveRef,
+            showToast,
+          }) : null,
+          routineFormState && state ? h(RoutineFormModal, {
+            mode: routineFormState.mode,
+            routine: routineFormState.routine ? (routinesById.get(routineFormState.routine.id) ?? routineFormState.routine) : null,
+            initial: routineFormState.initial ?? null,
+            heading: routineFormState.heading ?? null,
+            state,
+            capabilities,
+            onClose: () => setRoutineFormState(null),
+            onSaved: saved => {
+              if (saved?.id && layout === 'routines') handleSelectRoutine(saved.id)
+            },
+            showToast,
+          }) : null,
+          runRoutineTarget && state ? h(RunRoutineModal, {
+            routine: routinesById.get(runRoutineTarget.routine.id) ?? runRoutineTarget.routine,
+            initialMode: runRoutineTarget.initialMode ?? 'chat',
+            state,
+            capabilities,
+            stageById,
+            projectFilter,
+            activeTasks: routineTasksMap.get(runRoutineTarget.routine.id)?.active ?? [],
+            canEmbedChat,
+            onClose: () => setRunRoutineTarget(null),
+            onSelectTask: handleSelectTask,
+            onLaunched: ({ mode: launchMode, taskId, sessionId }) => {
+              if (!taskId) return
+              setFocusedTaskId(taskId)
+              if (launchMode === 'chat') {
+                setSelectedRoutineId(null)
+                if (canEmbedChat && sessionId) {
+                  setActiveSessionByTask(prev => ({ ...prev, [taskId]: sessionId }))
+                  store.selectTask(taskId)
+                  setDrawerMode(prev => (prev === 'split' ? 'split' : 'chat'))
+                }
+              }
+            },
+            showToast,
+          }) : null,
+          deleteRoutineTarget && state ? h(DeleteRoutineModal, {
+            routine: routinesById.get(deleteRoutineTarget.id) ?? deleteRoutineTarget,
+            onClose: () => setDeleteRoutineTarget(null),
+            onDeleted: deletedId => {
+              if (selectedRoutineId === deletedId) setSelectedRoutineId(null)
+            },
             showToast,
           }) : null,
           newTaskInitial && state ? h(NewTaskModal, {
@@ -11538,7 +13460,7 @@ textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;lin
 [role="dialog"].tbp-modal.tbp-modal-gen{width:min(680px,100%)}
 .tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-tpl-card,.tbp-tpl-card *,.tbp-tpl-card *::before,.tbp-tpl-card *::after{box-sizing:border-box}
-.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible),.tbp-gen-tab-btn:focus-visible,.tbp-gen-revert:focus-visible,.tbp-gen-add-btn:focus-visible,.tbp-gen-del-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible),.tbp-gen-tab-btn:focus-visible,.tbp-gen-revert:focus-visible,.tbp-gen-add-btn:focus-visible,.tbp-gen-del-btn:focus-visible,.tbp-rc-body-btn:focus-visible,.tbp-rc-active-chip:focus-visible,.tbp-starter-body-btn:focus-visible,.tbp-rd-run-row:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .tbp-input.tbp-input{display:flex;width:100%;min-width:0}
@@ -12078,6 +14000,68 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-ev-form-row{display:flex;align-items:center;gap:6px;min-width:0}
 .tbp-ev-kind-btn{flex:none;height:30px;padding:0 8px}
 .tbp-asbuilt-row{display:flex;align-items:center;gap:6px;padding-top:4px;flex-wrap:wrap}
+.tbp-routine-due-dot{width:6px;height:6px;border-radius:50%;background:var(--tbp-wn);flex:none}
+.tbp-routines{display:flex;flex-direction:column;gap:14px;padding:16px 16px 36px;max-width:1180px;margin:0 auto;width:100%}
+.tbp-routines-hero{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:34px 20px 26px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-lg,14px);background:var(--tbp-col-bg)}
+.tbp-routines-hero-ico{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:var(--dsw-radius-md,12px);border:.5px solid var(--tbp-b2);background:var(--tbp-card);color:var(--tbp-t2)}
+.tbp-routines-hero-title{margin:0;font-size:16px;line-height:22px;font-weight:600;color:var(--tbp-t1)}
+.tbp-routines-hero-hint{margin:0;max-width:480px;font-size:13px;line-height:20px;color:var(--tbp-t2)}
+.tbp-starter-sec{display:flex;flex-direction:column;gap:10px}
+.tbp-starter-heading{margin:0;font-size:12px;font-weight:600;color:var(--tbp-t2)}
+.tbp-starter-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
+.tbp-starter-card{display:flex;flex-direction:column;gap:10px;padding:14px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-card);transition:border-color .12s,background-color .12s}
+.tbp-starter-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.tbp-starter-body-btn{display:flex;flex-direction:column;gap:5px;width:100%;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;text-align:left;cursor:pointer;flex:1 1 auto}
+.tbp-starter-foot{display:flex;align-items:center;justify-content:flex-end;gap:6px;padding-top:8px;border-top:.5px solid var(--tbp-b1)}
+.tbp-routines-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.tbp-routines-strip-l{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.tbp-strip-cnt{font-size:10.5px;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
+.tbp-routines-proj-only{margin-left:auto}
+.tbp-routine-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+.tbp-routine-card{display:flex;flex-direction:column;gap:10px;padding:13px 14px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-md,12px);background:var(--tbp-card);cursor:pointer;transition:border-color .12s,background-color .12s,box-shadow .12s}
+.tbp-routine-card.is-due{border-color:color-mix(in srgb,var(--tbp-wn) 36%,var(--tbp-b2))}
+.tbp-routine-card.is-selected{border-color:var(--tbp-ac);background:color-mix(in srgb,var(--tbp-ac) 6%,var(--tbp-card))}
+.tbp-rc-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.tbp-rc-top-l{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow:hidden}
+.tbp-rc-top-r{display:flex;align-items:center;gap:2px;flex:none;color:var(--tbp-t3)}
+.tbp-rc-scope{display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden;white-space:nowrap;font-size:11.5px;color:var(--tbp-t2)}
+.tbp-rc-scope-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-rc-prio{display:inline-flex;align-items:center;flex:none}
+.tbp-rc-cadence{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:500;line-height:16px;white-space:nowrap;flex:none}
+.tbp-rc-cadence[data-state=due]{background:var(--tbp-wn-bg);border:.5px solid color-mix(in srgb,var(--tbp-wn) 38%,transparent);color:var(--tbp-wn)}
+.tbp-rc-cadence[data-state=fresh]{background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);color:var(--tbp-t3)}
+.tbp-rc-pin{opacity:0;transition:opacity .12s,background-color .12s,color .12s}
+.tbp-rc-pin.is-pinned{opacity:1;color:var(--tbp-ac)}
+.tbp-routine-card:focus-within .tbp-rc-pin{opacity:1}
+.tbp-btn.is-pinned{color:var(--tbp-ac)}
+.tbp-rc-body-btn{display:flex;flex-direction:column;gap:4px;width:100%;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;text-align:left;cursor:pointer;flex:1 1 auto}
+.tbp-rc-title{font-size:14px;line-height:20px;font-weight:600;color:var(--tbp-t1);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tbp-rc-snippet{font-size:12.5px;line-height:18px;color:var(--tbp-t2);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tbp-rc-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+.tbp-rc-pill{display:inline-flex;align-items:center;gap:4px;height:19px;max-width:160px;min-width:0;padding:0 6px;border:.5px solid var(--tbp-b1);border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t2);font-size:10.5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tbp-rc-pill.is-mono{font-family:var(--tbp-mono);font-size:10px}
+.tbp-rc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:9px;border-top:.5px solid var(--tbp-b1);min-width:0}
+.tbp-rc-foot-l{display:flex;align-items:center;gap:5px;flex:1 1 auto;min-width:0;overflow:hidden}
+.tbp-rc-recency{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
+.tbp-rc-active-chip{display:inline-flex;align-items:center;gap:5px;max-width:100%;min-width:0;height:24px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t1);font:inherit;font-size:11.5px;cursor:pointer;overflow:hidden;white-space:nowrap;transition:background-color .12s,border-color .12s}
+.tbp-rc-active-more{font-size:10.5px;color:var(--tbp-t3);font-variant-numeric:tabular-nums;flex:none}
+.tbp-switch-card.is-compact{height:32px;padding:0 10px;border-color:var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md)}
+.tbp-switch-inline-copy{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;color:var(--tbp-t1)}
+.tbp-routine-active-banner{justify-content:space-between;flex-wrap:wrap}
+.tbp-routine-active-copy{flex:1 1 200px;min-width:0}
+.tbp-rd-title{margin:0;font-size:17px;line-height:1.35;font-weight:640;letter-spacing:-.012em;color:var(--tbp-t1);overflow-wrap:anywhere}
+.tbp-rd-meta{padding-top:10px}
+.tbp-rd-kv-static{gap:6px;font-size:12.5px;color:var(--tbp-t1);min-height:28px;overflow:hidden}
+.tbp-rd-sub-note{font-size:11.5px;color:var(--tbp-t3);white-space:nowrap;flex:none}
+.tbp-rd-model-val{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tbp-t1)}
+.tbp-rd-md{font-size:13px;line-height:20px}
+.tbp-rd-empty-runs{margin:0;font-size:12px;color:var(--tbp-t3)}
+.tbp-rd-runs{display:flex;flex-direction:column;gap:4px}
+.tbp-rd-run-row{display:flex;align-items:center;gap:7px;width:100%;min-height:34px;padding:5px 8px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);color:var(--tbp-t1);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;white-space:nowrap;transition:background-color .12s,border-color .12s}
+.tbp-rd-run-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-rd-run-time{flex:none;font-size:11px;color:var(--tbp-t3);font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (hover:hover){.tbp-routine-card:hover,.tbp-starter-card:hover{border-color:var(--tbp-b3)}.tbp-routine-card:hover .tbp-rc-pin{opacity:1}.tbp-rc-active-chip:hover,.tbp-rd-run-row:hover{border-color:var(--tbp-b3);background:var(--tbp-hv)}}
+@container (max-width:720px){.tbp-routine-grid,.tbp-starter-grid{grid-template-columns:minmax(0,1fr)}}
 @media (hover:hover){.tbp-ev-row:hover{border-color:var(--tbp-b3)}.tbp-ev-row:hover .tbp-row-hover-acts{opacity:1}.tbp-ev-missing-btn:hover:not(:disabled){border-color:var(--tbp-wn)}.tbp-ev-uri:hover{text-decoration:underline}}
 @media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover,.tbp-res-item:hover:not(:disabled),.tbp-kv-btn:hover:not(:disabled),.tbp-kv-due-wrap:hover,.tbp-lbl-pop-row:hover,.tbp-lbl-pop-create:hover:not(:disabled),.tbp-spec-preview-empty:hover:not(:disabled),.tbp-ghost-add-btn:hover:not(:disabled),.tbp-sub-row:hover,.tbp-sess-row:hover,.tbp-link-row:hover,.tbp-pipe-cur-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled),.tbp-id-pill:hover,.tbp-pipe-next:hover:not(:disabled),.tbp-pulse-pill:hover,.tbp-prop-pill:hover:not(:disabled),.tbp-kv-add-lbl:hover:not(:disabled),.tbp-empty-action-row:hover:not(:disabled),.tbp-tl-sess-chip:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-spec-live-btn:hover,.tbp-chain-pill:hover:not(:disabled){filter:brightness(1.06)}.tbp-pipe-step:hover:not(:disabled){opacity:.85;height:6px}.tbp-card:hover,.tbp-focus-item:hover,.tbp-res-item:hover:not(:disabled),.tbp-spec-thumb-btn:hover{border-color:var(--tbp-b3)}.tbp-link-main:hover .tbp-link-title{text-decoration:underline}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat,.tbp-sub-row:hover .tbp-row-hover-acts,.tbp-sess-row:hover .tbp-row-hover-acts,.tbp-link-row:hover .tbp-row-hover-acts,.tbp-tl-item:hover .tbp-row-hover-acts,.tbp-kv-row:hover .tbp-kv-clear,.tbp-lbl-pop-row:hover .tbp-lbl-pop-del{opacity:1}.tbp-kv-clear:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-kv-label-x:hover:not(:disabled),.tbp-lbl-pop-del:hover:not(:disabled){opacity:1;background:var(--tbp-er-bg);color:var(--tbp-er)}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover:not(:focus):not(:disabled){background:var(--tbp-hv)}}
 @media (max-width:1120px){.tbp-spec-top{display:flex;flex-wrap:wrap;justify-content:space-between}.tbp-spec-split-chat{min-width:0}}
@@ -12085,7 +14069,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 @media (max-width:768px){.tbp-focus-rail{width:100%;flex:1 1 auto;border-right:0}.tbp-focus.is-mobile-work .tbp-focus-rail{display:none}.tbp-focus.is-mobile-queue .tbp-focus-work{display:none}.tbp-focus-back{display:inline-flex}.tbp-focus-bar{flex-wrap:wrap;gap:6px}.tbp-col,.tbp-swim-col-h,.tbp-lane-cell{width:min(280px,calc(100vw - 32px))}}
 @media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbp-composer-input,.tbp-composer-title,.tbc-in{font-size:16px}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbc-in{min-height:36px}.tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}}
 @media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row,.tbc-g2{grid-template-columns:minmax(0,1fr)}.tbp-gen-subrow{flex-wrap:wrap}.tbp-gen-sub-prio{width:100%}}
-@media (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
+@media (max-width:600px){.tbp-routines{padding:10px 10px 28px}.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
 @container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-board{width:100%;padding:10px 10px 24px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-kbd{display:none}}
 @media (max-width:768px){
 .tbp-root{container-type:normal}
@@ -12109,13 +14093,16 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-spec-view{position:fixed;inset:0;width:100%;height:100dvh;z-index:66;padding-bottom:env(safe-area-inset-bottom);overscroll-behavior:contain}
 .tbp-spec-top,[data-platform=darwin] .tbp-spec-top{display:flex;flex-wrap:wrap;padding:max(10px,env(safe-area-inset-top)) 12px 10px max(12px,var(--dsh-frame-leading-clearance,0px))}
 .tbp-spec-top-center{order:3;width:100%;display:flex;justify-content:center}
+.tbp-routine-grid,.tbp-starter-grid{grid-template-columns:minmax(0,1fr)}
+.tbp-routines{padding:12px 10px 28px}
 }
 @media (max-width:600px){.tbp-form-grid.tbp-create-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
-@media (max-width:460px){.tbp-drawer .tbp-crumb-project,.tbp-drawer .tbp-crumb-project-sep,.tbp-spec-top .tbp-crumb-project,.tbp-spec-top .tbp-crumb-project-sep{display:none}}
+@media (max-width:460px){.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project,.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project-sep,.tbp-spec-top .tbp-crumb-project,.tbp-spec-top .tbp-crumb-project-sep{display:none}}
 @media (pointer:coarse){
 .tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}
-.tbp-row-hover-acts,.tbp-kv-clear,.tbp-lbl-pop-del{opacity:1}
-.tbp-top button,.tbp-mobile-cols button,.tbp-drawer-head button,.tbp-spec-top button,.tbp-focus-bar button,.tbp-modal button:not(.tbp-swatch):not(.tbp-composer-thumb-del),.tbp-embed-tab,.tbp-kv-btn,.tbp-prop-pill:not(.is-icon){min-height:36px}
+.tbp-row-hover-acts,.tbp-kv-clear,.tbp-lbl-pop-del,.tbp-rc-pin{opacity:1}
+.tbp-switch-card.is-compact{min-height:36px;height:auto}
+.tbp-top button,.tbp-mobile-cols button,.tbp-drawer-head button,.tbp-spec-top button,.tbp-focus-bar button,.tbp-modal button:not(.tbp-swatch):not(.tbp-composer-thumb-del),.tbp-embed-tab,.tbp-kv-btn,.tbp-prop-pill:not(.is-icon),.tbp-rc-active-chip,.tbp-rd-run-row,.tbp-routines-strip button,.tbp-rc-foot button,.tbp-starter-foot button{min-height:36px}
 .tbp-root :is(input,textarea),.tbp-modal :is(input,textarea),.tbp-tpl-card :is(input,textarea){font-size:16px}
 }
 @media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}

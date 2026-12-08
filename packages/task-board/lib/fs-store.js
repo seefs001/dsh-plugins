@@ -16,6 +16,7 @@ import {
   EVIDENCE_KIND_RE,
   LINK_KINDS,
   MAX_ACTIVE_TASKS,
+  MAX_CADENCE_DAYS,
   MAX_DESC_BYTES,
   MAX_EVIDENCE_SUMMARY_LEN,
   MAX_EVIDENCE_URI_LEN,
@@ -30,6 +31,7 @@ import {
   MAX_NOTES_PER_TASK,
   MAX_PROJECTS,
   MAX_REQUIRED_EVIDENCES,
+  MAX_ROUTINES,
   MAX_SESSIONS_PER_TASK,
   MAX_STAGES,
   MAX_TITLE_LEN,
@@ -43,12 +45,15 @@ import {
   isClosedCategory,
   labelsForProject,
   missingRequiredEvidences,
+  normalizeCadenceDays,
   normalizeCwd,
   normalizeGenerateModel,
   normalizeKickoffTemplate,
+  normalizeRoutineModel,
   normalizeState,
   pruneState,
   resolveProject,
+  resolveRoutine,
   resolveStage,
   resolveTask,
   sortStages,
@@ -69,6 +74,7 @@ const TASK_MD_RE = /^([A-Z][A-Z0-9_]{1,11})-([1-9][0-9]{0,14})\.md$/
 const TASK_NOTES_RE = /^([A-Z][A-Z0-9_]{1,11})-([1-9][0-9]{0,14})\.notes\.jsonl$/
 const DRAFT_TASK_RE = /^new-([a-zA-Z0-9][a-zA-Z0-9._-]{0,80})\.md$/
 const SESSION_JSON_RE = /^([a-zA-Z0-9._-]{1,120})\.json$/
+const ROUTINE_MD_RE = /^([a-zA-Z0-9][a-zA-Z0-9._-]{0,119})\.md$/
 
 export const BOARD_SCHEMA_MD = [
   '# board/_SCHEMA.md (read-only)',
@@ -83,6 +89,7 @@ export const BOARD_SCHEMA_MD = [
   '- `tasks/<KEY>-<N>.notes.jsonl` [rw] - notes (max 20/task; editable/deletable by `id`): `{"id":"nte_...","ts":...,"author":"agent","sessionId":"...","body":"..."}`',
   '- `tasks/new-<slug>.md` [create-only] - omit `rev`, `uid`, `id`; host allocates `nextNumber` and assigns canonical `<KEY>-<N>.md`',
   '- `tasks/_created.jsonl` [ro] - recent draft-to-canonical rename records (max 200)',
+  '- `routines/<id>.md` [rw] - reusable routine templates (YAML frontmatter + Markdown description; omit `rev` on create, keep `rev` intact on edits; max 100 routines)',
   '- `sessions/<sessionId>.json` [rw] - `{ "activeTaskId": "tsk_...", "boundSpecRev": 1, "warnEmitted": false, "updatedAt": 1765159000000 }` (max 400 sessions)',
   '- Read-only live session runtime lives at `~/.dsh/ro/board/runtime.json` (includes active task `binding` with `specRev`, `publishedSpecRev`, `boundSpecRev`, `stale`, `staleGate`, `warnEmitted`)',
   '',
@@ -133,6 +140,8 @@ export const BOARD_SCHEMA_MD = [
   '- `evidences[]`: structured verification proofs (max 16/task, omitted when empty); `kind` matches `^[a-z0-9][a-z0-9_-]{0,31}$`.',
   '- Completion gates: moving a task to a `completed` stage fails with `stale_spec` when the bound session has not synced the latest `publishedSpecRev` under `staleGate: block`, and fails with `missing_evidences` when project `requiredEvidences` are not all satisfied in `evidences[]`.',
   '- `links[].kind`: `memorial | canvas | file` (`subtype`: `doc | board` only when `kind: memorial`; relative `file` links include `cwd`).',
+  '- `routineId`: optional routine ID on tasks spawned from a routine (omitted when null).',
+  '- `routines/<id>.md` frontmatter: `rev`, `id`, `title`, `project?`, `priority`, `labels?`, `cadenceDays?` (`1-365`), `useWorktree?`, `modelSelection?` (`{ provider, model, reasoningEffort? }`), `pinned?`, `position`, `runCount?`, `lastRunAt?`, `lastTaskId?`, `createdAt`, `updatedAt`.',
   '- Keep `rev` intact on edits; host increments it on accept.',
   '- Close/cancel tasks by moving `stage` to a `completed` or `cancelled` category stage; do not `rm` task files.',
   '- Validation errors: sync tools fail with `DSH_FS_ERROR <json>` (containing `allowed`); external CLIs inspect `tasks/<KEY>-<N>.error.json` or `*.conflict.md`.',
@@ -899,6 +908,9 @@ export function serializeTaskMd(state, task) {
   if (task.parentTaskId) {
     lines.push(`parent: ${formatYamlScalar(task.parentTaskId)}`)
   }
+  if (task.routineId) {
+    lines.push(`routineId: ${formatYamlScalar(task.routineId)}`)
+  }
   if (task.dueAt) {
     lines.push(`dueAt: ${task.dueAt}`)
   }
@@ -949,6 +961,52 @@ export function serializeTaskMd(state, task) {
   return body ? `${lines.join('\n')}\n\n${body}\n` : `${lines.join('\n')}\n`
 }
 
+export function serializeRoutineMd(_state, routine) {
+  const lines = [
+    '---',
+    `rev: ${Number.isInteger(routine.version) && routine.version >= 1 ? routine.version : 1}`,
+    `id: ${formatYamlScalar(routine.id)}`,
+    `title: ${formatYamlScalar(routine.title)}`,
+  ]
+  if (routine.projectId) {
+    lines.push(`project: ${formatYamlScalar(routine.projectId)}`)
+  }
+  lines.push(`priority: ${PRIORITIES.includes(routine.priority) ? routine.priority : 'none'}`)
+  if (Array.isArray(routine.labelIds) && routine.labelIds.length > 0) {
+    lines.push(`labels: [${routine.labelIds.map(formatFlowItem).join(', ')}]`)
+  }
+  const cadenceDays = normalizeCadenceDays(routine.cadenceDays)
+  if (cadenceDays !== null) {
+    lines.push(`cadenceDays: ${cadenceDays}`)
+  }
+  if (routine.useWorktree === true) {
+    lines.push('useWorktree: true')
+  }
+  const modelSelection = normalizeRoutineModel(routine.modelSelection)
+  if (modelSelection) {
+    lines.push(`modelSelection:\n${formatYamlValue(modelSelection, 2)}`)
+  }
+  if (routine.pinned === true) {
+    lines.push('pinned: true')
+  }
+  lines.push(`position: ${Number.isFinite(routine.position) ? routine.position : 0}`)
+  const runCount = Number.isInteger(routine.runCount) && routine.runCount >= 0 ? routine.runCount : 0
+  if (runCount > 0) {
+    lines.push(`runCount: ${runCount}`)
+  }
+  if (Number.isFinite(routine.lastRunAt)) {
+    lines.push(`lastRunAt: ${Math.trunc(routine.lastRunAt)}`)
+  }
+  if (routine.lastTaskId) {
+    lines.push(`lastTaskId: ${formatYamlScalar(routine.lastTaskId)}`)
+  }
+  lines.push(`createdAt: ${Number.isFinite(routine.createdAt) ? Math.trunc(routine.createdAt) : Date.now()}`)
+  lines.push(`updatedAt: ${Number.isFinite(routine.updatedAt) ? Math.trunc(routine.updatedAt) : Date.now()}`)
+  lines.push('---')
+  const body = String(routine.description ?? '').replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+  return body ? `${lines.join('\n')}\n\n${body}\n` : `${lines.join('\n')}\n`
+}
+
 export function serializeNotesJsonl(notes) {
   const list = Array.isArray(notes) ? notes : []
   if (list.length === 0) return ''
@@ -989,6 +1047,7 @@ function taskCoreEqual(a, b) {
     && a.priority === b.priority
     && a.position === b.position
     && a.parentTaskId === b.parentTaskId
+    && (a.routineId ?? null) === (b.routineId ?? null)
     && a.dueAt === b.dueAt
     && a.primarySessionId === b.primarySessionId
     && a.specRev === b.specRev
@@ -1001,6 +1060,28 @@ function taskCoreEqual(a, b) {
     && JSON.stringify(a.sessionIds) === JSON.stringify(b.sessionIds)
     && JSON.stringify(a.links) === JSON.stringify(b.links)
     && JSON.stringify(a.evidences ?? []) === JSON.stringify(b.evidences ?? [])
+}
+
+function routineCoreEqual(a, b) {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.id === b.id
+    && a.title === b.title
+    && a.description === b.description
+    && (a.projectId ?? null) === (b.projectId ?? null)
+    && a.priority === b.priority
+    && (a.cadenceDays ?? null) === (b.cadenceDays ?? null)
+    && (a.useWorktree === true) === (b.useWorktree === true)
+    && (a.pinned === true) === (b.pinned === true)
+    && a.position === b.position
+    && a.runCount === b.runCount
+    && (a.lastRunAt ?? null) === (b.lastRunAt ?? null)
+    && (a.lastTaskId ?? null) === (b.lastTaskId ?? null)
+    && a.version === b.version
+    && a.createdAt === b.createdAt
+    && a.updatedAt === b.updatedAt
+    && JSON.stringify(a.labelIds ?? []) === JSON.stringify(b.labelIds ?? [])
+    && JSON.stringify(a.modelSelection ?? null) === JSON.stringify(b.modelSelection ?? null)
 }
 
 function isAncestor(tasksById, candidateAncestorId, taskId) {
@@ -1061,7 +1142,7 @@ function conflictSidecarPathOf(absPath) {
 
 function hasDomainData(state) {
   if (!state) return false
-  if (state.tasks.length > 0 || state.labels.length > 0) return true
+  if (state.tasks.length > 0 || state.labels.length > 0 || (state.routines?.length ?? 0) > 0) return true
   if (Object.keys(state.sessionLinks ?? {}).length > 0) return true
   if (Object.keys(state.assets ?? {}).length > 0) return true
   if (state.settings?.autoMoveToReviewOnTurnEnd === true) return true
@@ -1096,6 +1177,7 @@ export function createBoardFsStore({
   const root = join(resolvedHome, 'fs', 'board')
   const schemaDir = join(root, 'schema')
   const tasksDir = join(root, 'tasks')
+  const routinesDir = join(root, 'routines')
   const sessionsDir = join(root, 'sessions')
   const migratedFile = join(root, '.migrated.json')
   const createdLogFile = join(tasksDir, '_created.jsonl')
@@ -1207,6 +1289,18 @@ export function createBoardFsStore({
           number: Number(notesMatch[2]),
           identifier: `${notesMatch[1]}-${notesMatch[2]}`,
         }
+      }
+      return { kind: 'invalid_path', canonicalTarget, rel }
+    }
+    if (rel.startsWith('routines/')) {
+      const name = rel.slice('routines/'.length)
+      if (name.includes('/')) return { kind: 'invalid_path', canonicalTarget, rel }
+      if (name.endsWith('.error.json') || name.endsWith('.conflict.md')) {
+        return { kind: 'read_only', canonicalTarget, rel }
+      }
+      const routineMatch = ROUTINE_MD_RE.exec(name)
+      if (routineMatch) {
+        return { kind: 'routine', canonicalTarget, rel, routineId: routineMatch[1] }
       }
       return { kind: 'invalid_path', canonicalTarget, rel }
     }
@@ -2147,6 +2241,25 @@ export function createBoardFsStore({
       if (!curParent || curParent.projectId !== project.id) parentTaskId = null
     }
 
+    let routineId = existing && existing.routineId && resolveRoutine(state, existing.routineId)
+      ? existing.routineId
+      : null
+    if (data.routineId !== undefined) {
+      if (data.routineId === null || data.routineId === '') {
+        routineId = null
+      } else if (typeof data.routineId !== 'string') {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.routineId ?? 2,
+          field: 'routineId',
+          got: data.routineId,
+          hint: 'routineId must be a valid routine id string or null.',
+        })
+      } else {
+        const hit = resolveRoutine(state, data.routineId.trim())
+        routineId = hit ? hit.id : null
+      }
+    }
+
     let dueAt = existing ? existing.dueAt : null
     if (data.dueAt !== undefined) {
       if (data.dueAt === null || data.dueAt === '') {
@@ -2315,6 +2428,7 @@ export function createBoardFsStore({
       position,
       labelIds,
       parentTaskId,
+      routineId,
       dueAt,
       primarySessionId,
       sessionIds,
@@ -2355,6 +2469,299 @@ export function createBoardFsStore({
         uid,
         rev: nextVersion,
         ...(oldIdentifier && oldIdentifier !== identifier ? { renamedFrom: oldIdentifier } : {}),
+      },
+    }
+  }
+
+  const validateRoutineFields = (state, path, parsedDoc, { existing, routineId }) => {
+    const { data, body, fieldLines } = parsedDoc
+    const now = Date.now()
+
+    if (Buffer.byteLength(body, 'utf8') > MAX_DESC_BYTES) {
+      return makeErr(path, 'size_limit_exceeded', {
+        field: 'description',
+        got: Buffer.byteLength(body, 'utf8'),
+        hint: `Routine Markdown description exceeds ${MAX_DESC_BYTES} bytes.`,
+      })
+    }
+
+    if (!existing) {
+      if ((state.routines ?? []).length >= MAX_ROUTINES) {
+        return makeErr(path, 'size_limit_exceeded', {
+          field: 'routines',
+          hint: `At most ${MAX_ROUTINES} routines allowed.`,
+        })
+      }
+      if (data.id !== undefined && data.id !== null && String(data.id).trim() !== '' && String(data.id).trim() !== routineId) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.id ?? 2,
+          field: 'id',
+          got: data.id,
+          allowed: [routineId],
+          hint: `Routine frontmatter id must match filename "${routineId}".`,
+        })
+      }
+      if (data.rev !== undefined && data.rev !== null && data.rev !== 1) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.rev ?? 2,
+          field: 'rev',
+          got: data.rev,
+          allowed: [1],
+          hint: 'Omit rev (or set rev: 1) when creating a new routine.',
+        })
+      }
+    } else {
+      if (data.id !== undefined && data.id !== null && String(data.id).trim() !== existing.id) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.id ?? 2,
+          field: 'id',
+          got: data.id,
+          allowed: [existing.id],
+          hint: `id is immutable and must remain "${existing.id}".`,
+        })
+      }
+      if (!Number.isInteger(data.rev) || data.rev !== existing.version) {
+        return makeErr(path, 'rev_conflict', {
+          line: fieldLines.rev ?? 2,
+          field: 'rev',
+          got: data.rev ?? null,
+          currentRev: existing.version,
+          allowed: [existing.version],
+          hint: `Keep rev: ${existing.version} unchanged; host increments it on accept.`,
+        })
+      }
+    }
+
+    if (typeof data.title !== 'string' || !data.title.trim()) {
+      return makeErr(path, 'missing_field', {
+        line: fieldLines.title ?? 2,
+        field: 'title',
+        hint: 'Routine frontmatter requires a non-empty title.',
+      })
+    }
+    const title = data.title.trim()
+    if (title.length > MAX_TITLE_LEN) {
+      return makeErr(path, 'size_limit_exceeded', {
+        line: fieldLines.title ?? 2,
+        field: 'title',
+        got: title.length,
+        hint: `Routine title must be <= ${MAX_TITLE_LEN} characters.`,
+      })
+    }
+
+    let projectId = null
+    const rawProject = data.project !== undefined ? data.project : data.projectId
+    if (rawProject !== undefined && rawProject !== null && String(rawProject).trim() !== '') {
+      const proj = resolveProject(state, String(rawProject).trim())
+      if (!proj) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.project ?? fieldLines.projectId ?? 2,
+          field: 'project',
+          got: rawProject,
+          allowed: [null, ...state.projects.map(p => p.id)],
+          hint: `Unknown project "${rawProject}". Use a project ID/key from schema/projects.yaml or omit/null for Global.`,
+        })
+      }
+      projectId = proj.id
+    }
+
+    const rawPriority = data.priority === undefined || data.priority === null ? 'none' : data.priority
+    if (typeof rawPriority !== 'string' || !PRIORITIES.includes(rawPriority)) {
+      return makeErr(path, 'invalid_field', {
+        line: fieldLines.priority ?? 2,
+        field: 'priority',
+        got: rawPriority,
+        allowed: ['urgent', 'high', 'medium', 'low', 'none'],
+        hint: 'priority must be one of urgent, high, medium, low, none.',
+      })
+    }
+
+    const availableLabels = labelsForProject(state, projectId)
+    const labelIds = []
+    const rawLabels = data.labels !== undefined ? data.labels : data.labelIds
+    if (rawLabels !== undefined && rawLabels !== null) {
+      if (!Array.isArray(rawLabels)) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.labels ?? fieldLines.labelIds ?? 2,
+          field: 'labels',
+          got: typeof rawLabels,
+          hint: 'labels must be an array of label IDs or names.',
+        })
+      }
+      for (const rawLbl of rawLabels) {
+        const token = typeof rawLbl === 'string' ? rawLbl.trim() : ''
+        if (!token) continue
+        const hit = availableLabels.find(l => l.id === token)
+          ?? availableLabels.find(l => asciiLower(l.name) === asciiLower(token))
+        if (!hit) {
+          return makeErr(path, 'invalid_field', {
+            line: fieldLines.labels ?? fieldLines.labelIds ?? 2,
+            field: 'labels',
+            got: token,
+            allowed: availableLabels.map(l => l.id),
+            hint: projectId
+              ? `Label "${token}" does not exist in project scope. Define new labels in schema/labels.yaml first.`
+              : `Label "${token}" is not a global label. Global routines can only use global labels.`,
+          })
+        }
+        if (!labelIds.includes(hit.id)) labelIds.push(hit.id)
+      }
+    }
+
+    let cadenceDays = null
+    if (data.cadenceDays !== undefined && data.cadenceDays !== null && data.cadenceDays !== '') {
+      try {
+        cadenceDays = normalizeCadenceDays(data.cadenceDays, { strict: true })
+      } catch {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.cadenceDays ?? 2,
+          field: 'cadenceDays',
+          got: data.cadenceDays,
+          hint: `cadenceDays must be an integer between 1 and ${MAX_CADENCE_DAYS} or null.`,
+        })
+      }
+    }
+
+    let useWorktree = false
+    if (data.useWorktree !== undefined && data.useWorktree !== null) {
+      if (typeof data.useWorktree !== 'boolean') {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.useWorktree ?? 2,
+          field: 'useWorktree',
+          got: data.useWorktree,
+          allowed: [true, false],
+          hint: 'useWorktree must be a boolean.',
+        })
+      }
+      useWorktree = data.useWorktree
+    }
+
+    let modelSelection = null
+    if (data.modelSelection !== undefined && data.modelSelection !== null && data.modelSelection !== '') {
+      try {
+        modelSelection = normalizeRoutineModel(data.modelSelection, { strict: true })
+      } catch (error) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.modelSelection ?? 2,
+          field: 'modelSelection',
+          got: data.modelSelection,
+          hint: error?.message || 'modelSelection must be { provider, model, reasoningEffort? } or null.',
+        })
+      }
+    }
+
+    let pinned = false
+    if (data.pinned !== undefined && data.pinned !== null) {
+      if (typeof data.pinned !== 'boolean') {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.pinned ?? 2,
+          field: 'pinned',
+          got: data.pinned,
+          allowed: [true, false],
+          hint: 'pinned must be a boolean.',
+        })
+      }
+      pinned = data.pinned
+    }
+
+    let position = existing ? existing.position : 0
+    const explicitPosition = data.position !== undefined && data.position !== null
+    if (explicitPosition) {
+      if (typeof data.position !== 'number' || !Number.isFinite(data.position)) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.position ?? 2,
+          field: 'position',
+          got: data.position,
+          hint: 'position must be a finite number.',
+        })
+      }
+      position = data.position
+    }
+
+    let runCount = existing ? existing.runCount : 0
+    if (data.runCount !== undefined && data.runCount !== null) {
+      if (!Number.isInteger(data.runCount) || data.runCount < 0) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.runCount ?? 2,
+          field: 'runCount',
+          got: data.runCount,
+          hint: 'runCount must be a non-negative integer.',
+        })
+      }
+      runCount = data.runCount
+    }
+
+    let lastRunAt = existing ? existing.lastRunAt : null
+    if (data.lastRunAt !== undefined) {
+      if (data.lastRunAt === null || data.lastRunAt === '') {
+        lastRunAt = null
+      } else if (typeof data.lastRunAt !== 'number' || !Number.isFinite(data.lastRunAt)) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.lastRunAt ?? 2,
+          field: 'lastRunAt',
+          got: data.lastRunAt,
+          hint: 'lastRunAt must be a finite timestamp number or null.',
+        })
+      } else {
+        lastRunAt = Math.trunc(data.lastRunAt)
+      }
+    }
+
+    let lastTaskId = existing ? existing.lastTaskId : null
+    if (data.lastTaskId !== undefined) {
+      if (data.lastTaskId === null || data.lastTaskId === '') {
+        lastTaskId = null
+      } else if (typeof data.lastTaskId !== 'string') {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.lastTaskId ?? 2,
+          field: 'lastTaskId',
+          got: data.lastTaskId,
+          hint: 'lastTaskId must be a valid task id string or null.',
+        })
+      } else {
+        const hitTask = resolveTask(state, data.lastTaskId.trim())
+        lastTaskId = hitTask ? hitTask.id : null
+      }
+    }
+
+    const createdAt = existing
+      ? existing.createdAt
+      : (Number.isFinite(data.createdAt) ? Math.trunc(data.createdAt) : now)
+    const nextVersion = existing ? existing.version + 1 : 1
+    const nextRoutine = {
+      id: existing ? existing.id : routineId,
+      title,
+      description: body,
+      projectId,
+      priority: rawPriority,
+      labelIds,
+      cadenceDays,
+      useWorktree,
+      modelSelection,
+      pinned,
+      position,
+      runCount,
+      lastRunAt,
+      lastTaskId,
+      version: nextVersion,
+      createdAt,
+      updatedAt: now,
+    }
+    const targetPath = join(canonicalSubdir('routines'), `${nextRoutine.id}.md`)
+    const normalizedText = serializeRoutineMd(state, nextRoutine)
+    return {
+      ok: true,
+      canonicalPath: targetPath,
+      normalizedText,
+      meta: {
+        kind: 'routine',
+        isNew: !existing,
+        routine: nextRoutine,
+        explicitPosition,
+      },
+      receipt: {
+        id: nextRoutine.id,
+        rev: nextVersion,
       },
     }
   }
@@ -2536,7 +2943,7 @@ export function createBoardFsStore({
     }
     if (info.kind === 'invalid_path') {
       return makeErr(info.canonicalTarget, 'invalid_id', {
-        hint: 'Unsupported path inside board mount. Read _SCHEMA.md for allowed paths (schema/*.yaml, tasks/<KEY>-<N>.md, tasks/new-<slug>.md, tasks/<KEY>-<N>.notes.jsonl, sessions/<sessionId>.json).',
+        hint: 'Unsupported path inside board mount. Read _SCHEMA.md for allowed paths (schema/*.yaml, tasks/<KEY>-<N>.md, tasks/new-<slug>.md, tasks/<KEY>-<N>.notes.jsonl, routines/<id>.md, sessions/<sessionId>.json).',
       })
     }
 
@@ -2613,6 +3020,27 @@ export function createBoardFsStore({
       }))
     }
 
+    if (info.kind === 'routine') {
+      const existing = resolveRoutine(state, info.routineId)
+      if (existing && typeof input?.beforeText === 'string' && input.beforeText.trim()) {
+        const beforeDoc = parseFrontmatterDoc(input.beforeText)
+        if (beforeDoc.ok && Number.isInteger(beforeDoc.data.rev) && beforeDoc.data.rev !== existing.version) {
+          return makeErr(info.canonicalTarget, 'rev_conflict', {
+            line: parsedDoc.fieldLines.rev ?? 2,
+            field: 'rev',
+            got: beforeDoc.data.rev,
+            currentRev: existing.version,
+            allowed: [existing.version],
+            hint: `Stale file revision (${beforeDoc.data.rev} vs current ${existing.version}). Re-read the routine file before editing.`,
+          })
+        }
+      }
+      return finish(validateRoutineFields(state, info.canonicalTarget, parsedDoc, {
+        existing,
+        routineId: info.routineId,
+      }))
+    }
+
     return makeErr(info.canonicalTarget, 'invalid_id', { hint: 'Unsupported path.' })
   }
 
@@ -2620,6 +3048,7 @@ export function createBoardFsStore({
     if (disposed) return
     const sDir = canonicalSubdir('schema')
     const tDir = canonicalSubdir('tasks')
+    const rDir = canonicalSubdir('routines')
     const sessDir = canonicalSubdir('sessions')
 
     if (!prev || prev.projects !== next.projects) {
@@ -2740,6 +3169,32 @@ export function createBoardFsStore({
         await clearErrorSidecar(filePath)
       }
     }
+
+    const prevRoutinesById = new Map((prev?.routines ?? []).map(r => [r.id, r]))
+    const nextRoutinesById = new Map((next.routines ?? []).map(r => [r.id, r]))
+    const activeRoutineFiles = new Set()
+
+    for (const routine of next.routines ?? []) {
+      const mdPath = join(rDir, `${routine.id}.md`)
+      activeRoutineFiles.add(mdPath)
+      const oldRoutine = prevRoutinesById.get(routine.id)
+      if (!oldRoutine || !routineCoreEqual(oldRoutine, routine)) {
+        await writeFileAtomic(mdPath, serializeRoutineMd(next, routine), {
+          readOnly: false,
+          skipIfUnchanged: true,
+          echoSuppressor,
+        })
+      }
+    }
+    for (const oldRoutine of prev?.routines ?? []) {
+      if (nextRoutinesById.has(oldRoutine.id)) continue
+      const oldMd = join(rDir, `${oldRoutine.id}.md`)
+      if (!activeRoutineFiles.has(oldMd)) {
+        await unlink(oldMd).catch(() => {})
+        await clearErrorSidecar(oldMd)
+        await unlink(conflictSidecarPathOf(oldMd)).catch(() => {})
+      }
+    }
   }
 
   const commitWrite = async input => {
@@ -2757,10 +3212,24 @@ export function createBoardFsStore({
     }
 
     if (meta.kind === 'schema_projects') {
-      await mutateState(current => ({
-        state: pruneState({ ...current, rev: current.rev + 1, projects: meta.projects }),
-        result: { projects: meta.projects },
-      }), { changePath: targetPath })
+      await mutateState(current => {
+        const now = Date.now()
+        const projectIds = new Set(meta.projects.map(p => p.id))
+        const globalLabelIds = new Set(current.labels.filter(l => l.projectId === null).map(l => l.id))
+        const routines = (current.routines ?? []).map(r => (r.projectId && !projectIds.has(r.projectId)
+          ? {
+              ...r,
+              projectId: null,
+              labelIds: r.labelIds.filter(id => globalLabelIds.has(id)),
+              version: r.version + 1,
+              updatedAt: now,
+            }
+          : r))
+        return {
+          state: pruneState({ ...current, rev: current.rev + 1, projects: meta.projects, routines }),
+          result: { projects: meta.projects },
+        }
+      }, { changePath: targetPath })
       await clearErrorSidecar(targetPath)
       return { ok: true, receipt: validation.receipt }
     }
@@ -2800,8 +3269,11 @@ export function createBoardFsStore({
         const tasks = current.tasks.map(t => (t.labelIds.some(id => !keep.has(id))
           ? { ...t, labelIds: t.labelIds.filter(id => keep.has(id)), version: t.version + 1, updatedAt: now }
           : t))
+        const routines = (current.routines ?? []).map(r => (r.labelIds.some(id => !keep.has(id))
+          ? { ...r, labelIds: r.labelIds.filter(id => keep.has(id)), version: r.version + 1, updatedAt: now }
+          : r))
         return {
-          state: pruneState({ ...current, rev: current.rev + 1, labels: meta.labels, tasks }),
+          state: pruneState({ ...current, rev: current.rev + 1, labels: meta.labels, routines, tasks }),
           result: { labels: meta.labels },
         }
       }, { changePath: targetPath })
@@ -2892,6 +3364,30 @@ export function createBoardFsStore({
       return { ok: true, receipt: validation.receipt }
     }
 
+    if (meta.kind === 'routine') {
+      await mutateState(current => {
+        const existingList = Array.isArray(current.routines) ? current.routines : []
+        const alreadyExists = existingList.some(r => r.id === meta.routine.id)
+        let routines
+        if (alreadyExists) {
+          routines = existingList.map(r => (r.id === meta.routine.id ? meta.routine : r))
+        } else {
+          const shifted = !meta.explicitPosition
+            ? existingList.map(r => ({ ...r, position: r.position + 1 }))
+            : existingList
+          routines = [...shifted, meta.routine]
+        }
+        routines = routines.toSorted((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt) || a.id.localeCompare(b.id))
+        return {
+          state: pruneState({ ...current, rev: current.rev + 1, routines }),
+          result: { routine: meta.routine },
+        }
+      }, { changePath: targetPath })
+      await clearErrorSidecar(targetPath)
+      await unlink(conflictSidecarPathOf(targetPath)).catch(() => {})
+      return { ok: true, receipt: validation.receipt }
+    }
+
     if (meta.kind === 'session') {
       await mutateState(current => {
         const sessionLinks = { ...current.sessionLinks }
@@ -2967,6 +3463,26 @@ export function createBoardFsStore({
         }
         return
       }
+      if (info.kind === 'routine') {
+        const existing = resolveRoutine(current, info.routineId)
+        if (existing) {
+          await mutateState(cur => {
+            if (!resolveRoutine(cur, existing.id)) return { state: cur, result: {} }
+            const now = Date.now()
+            const routines = (cur.routines ?? []).filter(r => r.id !== existing.id)
+            const tasks = cur.tasks.map(t => (t.routineId === existing.id
+              ? { ...t, routineId: null, version: t.version + 1, updatedAt: now }
+              : t))
+            return {
+              state: pruneState({ ...cur, rev: cur.rev + 1, routines, tasks }),
+              result: { deletedRoutineId: existing.id },
+            }
+          }, { changePath: info.canonicalTarget })
+        }
+        await clearErrorSidecar(info.canonicalTarget)
+        await unlink(conflictSidecarPathOf(info.canonicalTarget)).catch(() => {})
+        return
+      }
       if (info.kind.startsWith('schema_')) {
         await syncDiffToDisk(null, current).catch(() => {})
       }
@@ -2993,6 +3509,17 @@ export function createBoardFsStore({
         const existing = latest ? resolveTask(latest, info.identifier) : null
         if (latest && existing) {
           await writeFileAtomic(info.canonicalTarget, serializeTaskMd(latest, existing), {
+            readOnly: false,
+            echoSuppressor,
+          }).catch(() => {})
+        }
+      } else if (err.code === 'rev_conflict' && info.kind === 'routine') {
+        await writeConflictSidecar(info.canonicalTarget, diskText)
+        await writeErrorSidecar(info.canonicalTarget, err)
+        const latest = await readState().catch(() => null)
+        const existing = latest ? resolveRoutine(latest, info.routineId) : null
+        if (latest && existing) {
+          await writeFileAtomic(info.canonicalTarget, serializeRoutineMd(latest, existing), {
             readOnly: false,
             echoSuppressor,
           }).catch(() => {})
@@ -3046,7 +3573,7 @@ export function createBoardFsStore({
 
   const startWatching = async () => {
     if (disposed || watchers.length > 0) return
-    for (const subdir of ['schema', 'tasks', 'sessions']) {
+    for (const subdir of ['schema', 'tasks', 'sessions', 'routines']) {
       const dirPath = canonicalSubdir(subdir)
       await mkdir(dirPath, { recursive: true })
       try {
@@ -3069,6 +3596,7 @@ export function createBoardFsStore({
     const base = fallbackState ?? createInitialState()
     const sDir = canonicalSubdir('schema')
     const tDir = canonicalSubdir('tasks')
+    const rDir = canonicalSubdir('routines')
     const sessDir = canonicalSubdir('sessions')
 
     let projects = base.projects
@@ -3143,6 +3671,56 @@ export function createBoardFsStore({
     const projectByKey = new Map(tempState.projects.map(p => [p.key.toUpperCase(), p]))
     const projectById = new Map(tempState.projects.map(p => [p.id, p]))
 
+    const routines = []
+    let routineEntries = []
+    try {
+      routineEntries = await readdir(rDir, { withFileTypes: true })
+    } catch {}
+    for (const entry of routineEntries) {
+      if (!entry.isFile()) continue
+      if (entry.name.endsWith('.conflict.md')) continue
+      const routineMatch = ROUTINE_MD_RE.exec(entry.name)
+      if (!routineMatch) continue
+      const fileId = routineMatch[1]
+      try {
+        const raw = await readFile(join(rDir, entry.name), 'utf8')
+        const doc = parseFrontmatterDoc(raw)
+        if (!doc.ok) continue
+        const d = doc.data
+        const id = typeof d.id === 'string' && d.id.trim() ? d.id.trim() : fileId
+        const rawProj = d.project ?? d.projectId
+        const proj = rawProj !== undefined && rawProj !== null && String(rawProj).trim() !== ''
+          ? resolveProject(tempState, String(rawProj).trim())
+          : null
+        const projectId = proj ? proj.id : null
+        const availLabels = labelsForProject(tempState, projectId)
+        const rawLabels = Array.isArray(d.labels) ? d.labels : (Array.isArray(d.labelIds) ? d.labelIds : [])
+        const labelIds = rawLabels
+          .map(tok => availLabels.find(l => l.id === tok || asciiLower(l.name) === asciiLower(tok))?.id)
+          .filter(Boolean)
+        routines.push({
+          id,
+          title: typeof d.title === 'string' && d.title.trim() ? d.title.trim() : id,
+          description: doc.body,
+          projectId,
+          priority: typeof d.priority === 'string' && PRIORITIES.includes(d.priority) ? d.priority : 'none',
+          labelIds,
+          cadenceDays: normalizeCadenceDays(d.cadenceDays),
+          useWorktree: d.useWorktree === true,
+          modelSelection: normalizeRoutineModel(d.modelSelection),
+          pinned: d.pinned === true,
+          position: Number.isFinite(d.position) ? d.position : routines.length,
+          runCount: Number.isInteger(d.runCount) && d.runCount >= 0 ? d.runCount : 0,
+          lastRunAt: Number.isFinite(d.lastRunAt) ? d.lastRunAt : null,
+          lastTaskId: typeof d.lastTaskId === 'string' && d.lastTaskId.trim() ? d.lastTaskId.trim() : null,
+          version: Number.isInteger(d.rev) && d.rev >= 1 ? d.rev : 1,
+          createdAt: Number.isFinite(d.createdAt) ? d.createdAt : Date.now(),
+          updatedAt: Number.isFinite(d.updatedAt) ? d.updatedAt : Date.now(),
+        })
+        foundAny = true
+      } catch {}
+    }
+
     const notesByIdent = new Map()
     let taskEntries = []
     try {
@@ -3208,6 +3786,7 @@ export function createBoardFsStore({
           position: Number.isFinite(d.position) ? d.position : tasks.length,
           labelIds,
           parentTaskId: typeof d.parent === 'string' && d.parent.trim() ? d.parent.trim() : null,
+          routineId: typeof d.routineId === 'string' && d.routineId.trim() ? d.routineId.trim() : null,
           dueAt: typeof d.dueAt === 'string' && ISO_DATE_RE.test(d.dueAt) ? d.dueAt : null,
           primarySessionId: typeof d.primarySessionId === 'string' && d.primarySessionId.trim() ? d.primarySessionId.trim() : null,
           sessionIds: Array.isArray(d.sessionIds) ? d.sessionIds.filter(s => typeof s === 'string' && s.trim()) : [],
@@ -3257,6 +3836,7 @@ export function createBoardFsStore({
       projects,
       stages,
       labels,
+      routines,
       tasks,
       sessionLinks,
       assets,
@@ -3267,6 +3847,7 @@ export function createBoardFsStore({
   const verifyExportedReadable = async exportedState => {
     const sDir = canonicalSubdir('schema')
     const tDir = canonicalSubdir('tasks')
+    const rDir = canonicalSubdir('routines')
     for (const name of ['projects.yaml', 'stages.yaml', 'labels.yaml', 'settings.yaml']) {
       const raw = await readFile(join(sDir, name), 'utf8')
       parseYaml(raw)
@@ -3278,6 +3859,13 @@ export function createBoardFsStore({
       const doc = parseFrontmatterDoc(raw)
       if (!doc.ok || doc.data.uid !== task.id) {
         throw new Error(`Migration verification failed for ${ident}.md`)
+      }
+    }
+    for (const routine of exportedState.routines ?? []) {
+      const raw = await readFile(join(rDir, `${routine.id}.md`), 'utf8')
+      const doc = parseFrontmatterDoc(raw)
+      if (!doc.ok || doc.data.id !== routine.id) {
+        throw new Error(`Migration verification failed for routines/${routine.id}.md`)
       }
     }
   }
@@ -3308,6 +3896,7 @@ export function createBoardFsStore({
   const initialize = async domain => {
     await mkdir(schemaDir, { recursive: true })
     await mkdir(tasksDir, { recursive: true })
+    await mkdir(routinesDir, { recursive: true })
     await mkdir(sessionsDir, { recursive: true })
     canonicalRoot = await canonicalizeNearest(root)
 
@@ -3374,6 +3963,7 @@ export function createBoardFsStore({
       canonicalRoot,
       schemaFile: join(canonicalRoot, '_SCHEMA.md'),
       tasksDir: canonicalSubdir('tasks'),
+      routinesDir: canonicalSubdir('routines'),
       state: activeState,
     }
   }
@@ -3400,6 +3990,7 @@ export function createBoardFsStore({
     get root() { return canonicalRoot },
     get schemaFile() { return join(canonicalRoot, '_SCHEMA.md') },
     get tasksDir() { return canonicalSubdir('tasks') },
+    get routinesDir() { return canonicalSubdir('routines') },
     runtimeFile,
     createdLogFile,
     migratedFile,
