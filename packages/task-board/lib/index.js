@@ -35,10 +35,12 @@ import {
   registerAsset,
   resolveProject,
   resolveTask,
+  resolveTurnEndMove,
   reviewStageForProject,
   taskContextFingerprint,
   taskIdentifier,
   upsertAsBuiltSection,
+  waitingStageForProject,
 } from './state.js'
 
 const execFileAsync = promisify(execFile)
@@ -1302,7 +1304,8 @@ export function apply(ctx) {
       ) {
         const boundTask = step.state.tasks.find(t => t.id === nextActiveId)
         const boundStage = boundTask ? step.state.stages.find(s => s.id === boundTask.statusId) : null
-        if (boundStage?.category === 'unstarted') {
+        const boundWaiting = boundTask ? waitingStageForProject(step.state, boundTask.projectId) : null
+        if (boundStage?.category === 'unstarted' || (boundWaiting && boundStage?.id === boundWaiting.id)) {
           const started = firstStartedStage(step.state, boundTask.projectId)
           if (started && started.id !== boundTask.statusId) {
             const moved = applyOp(step.state, { action: 'move_task', taskId: boundTask.id, statusId: started.id })
@@ -1354,10 +1357,35 @@ export function apply(ctx) {
     }
   }
 
+  const handleTurnStart = async sessionId => {
+    try {
+      await mutate(current => {
+        const updates = []
+        const activeTaskId = current.sessionLinks?.[sessionId]?.activeTaskId ?? null
+        for (const task of current.tasks) {
+          if (!task.sessionIds.includes(sessionId) && activeTaskId !== task.id) continue
+          const currentStage = current.stages.find(s => s.id === task.statusId)
+          if (!currentStage || isClosedCategory(currentStage.category)) continue
+          const started = firstStartedStage(current, task.projectId)
+          if (!started || task.statusId === started.id) continue
+          const waiting = waitingStageForProject(current, task.projectId)
+          if (currentStage.category === 'unstarted' || (waiting && task.statusId === waiting.id)) {
+            updates.push({ taskId: task.id, statusId: started.id })
+          }
+        }
+        if (updates.length === 0) return { state: current, result: { moved: 0 } }
+        return applyOp(current, { action: 'bulk_update', items: updates.slice(0, MAX_BULK_ITEMS) })
+      })
+    } catch (error) {
+      ctx.logger?.warn?.(`task-board: auto-move on turn start failed: ${error?.message ?? error}`)
+    }
+  }
+
   const handleTurnReady = async sessionId => {
     try {
       await mutate(current => {
-        if (current.settings?.autoMoveToReviewOnTurnEnd !== true) {
+        const mode = resolveTurnEndMove(current.settings)
+        if (mode === 'off') {
           return { state: current, result: { moved: 0 } }
         }
         const updates = []
@@ -1367,10 +1395,12 @@ export function apply(ctx) {
           const currentStage = current.stages.find(s => s.id === task.statusId)
           if (!currentStage || isClosedCategory(currentStage.category)) continue
           const started = firstStartedStage(current, task.projectId)
-          const review = reviewStageForProject(current, task.projectId)
-          if (!started || !review) continue
-          if (task.statusId !== started.id || task.statusId === review.id) continue
-          updates.push({ taskId: task.id, statusId: review.id })
+          const target = mode === 'waiting'
+            ? waitingStageForProject(current, task.projectId)
+            : reviewStageForProject(current, task.projectId)
+          if (!started || !target) continue
+          if (task.statusId !== started.id || task.statusId === target.id) continue
+          updates.push({ taskId: task.id, statusId: target.id })
         }
         if (updates.length === 0) return { state: current, result: { moved: 0 } }
         return applyOp(current, { action: 'bulk_update', items: updates.slice(0, MAX_BULK_ITEMS) })
@@ -1380,9 +1410,37 @@ export function apply(ctx) {
     }
   }
 
+  const handleTurnAttention = async sessionId => {
+    try {
+      await mutate(current => {
+        if (resolveTurnEndMove(current.settings) === 'off') {
+          return { state: current, result: { moved: 0 } }
+        }
+        const updates = []
+        const activeTaskId = current.sessionLinks?.[sessionId]?.activeTaskId ?? null
+        for (const task of current.tasks) {
+          if (!task.sessionIds.includes(sessionId) && activeTaskId !== task.id) continue
+          const currentStage = current.stages.find(s => s.id === task.statusId)
+          if (!currentStage || isClosedCategory(currentStage.category)) continue
+          const started = firstStartedStage(current, task.projectId)
+          const waiting = waitingStageForProject(current, task.projectId)
+          if (!started || !waiting) continue
+          if (task.statusId !== started.id || task.statusId === waiting.id) continue
+          updates.push({ taskId: task.id, statusId: waiting.id })
+        }
+        if (updates.length === 0) return { state: current, result: { moved: 0 } }
+        return applyOp(current, { action: 'bulk_update', items: updates.slice(0, MAX_BULK_ITEMS) })
+      })
+    } catch (error) {
+      ctx.logger?.warn?.(`task-board: auto-move on turn attention failed: ${error?.message ?? error}`)
+    }
+  }
+
   const runtime = createRuntimeTracker(ctx, {
     beforeTurnReady,
+    onTurnStart: handleTurnStart,
     onTurnReady: handleTurnReady,
+    onTurnAttention: handleTurnAttention,
     onChange: () => {
       fsStore.scheduleRuntimeExport(() => buildRuntimeSnapshot(latestState))
     },
@@ -2054,7 +2112,8 @@ export function apply(ctx) {
           let step = applyOp(current, { action: 'link_session', taskId: currentTask.id, sessionId, setActive: true, syncSpec: true })
           if (mode !== 'blank') {
             const currentStage = step.state.stages.find(s => s.id === step.result.task.statusId)
-            if (currentStage?.category === 'unstarted') {
+            const waiting = waitingStageForProject(step.state, step.result.task.projectId)
+            if (currentStage?.category === 'unstarted' || (waiting && currentStage?.id === waiting.id)) {
               const started = firstStartedStage(step.state, step.result.task.projectId)
               if (started && started.id !== step.result.task.statusId) {
                 autoMovedFromStageId = currentStage.id

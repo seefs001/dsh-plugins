@@ -276,30 +276,30 @@ test('custom stages CRUD supports create, rename/recolor, reorder, and guarded m
   assert.equal(res.result.stage.version, 2)
 
   const startedBefore = stagesForProject(state, null).filter(s => s.category === 'started')
-  assert.equal(startedBefore.length, 3)
-  assert.deepEqual(startedBefore.map(s => s.name).toSorted(), ['In Progress', 'QA Verify', 'Review'])
+  assert.equal(startedBefore.length, 4)
+  assert.deepEqual(startedBefore.map(s => s.name).toSorted(), ['In Progress', 'Needs Me', 'QA Verify', 'Review'])
 
   res = applyOp(state, {
     action: 'reorder_stages',
-    stageIds: [qaStage.id, 'stg_progress', 'stg_review'],
+    stageIds: [qaStage.id, 'stg_progress', 'stg_waiting', 'stg_review'],
   })
   state = res.state
   const ordered = stagesForProject(state, null)
   assert.deepEqual(
     ordered.filter(s => s.category === 'started').map(s => s.name),
-    ['QA Verify', 'In Progress', 'Review'],
+    ['QA Verify', 'In Progress', 'Needs Me', 'Review'],
   )
   assert.equal(ordered[0].category, 'unstarted')
   assert.equal(ordered[ordered.length - 1].category, 'cancelled')
 
   res = applyOp(state, {
     action: 'reorder_stages',
-    stageIds: ['stg_progress', 'stg_review', qaStage.id],
+    stageIds: ['stg_progress', 'stg_waiting', 'stg_review', qaStage.id],
   })
   state = res.state
   assert.deepEqual(
     stagesForProject(state, null).filter(s => s.category === 'started').map(s => s.name),
-    ['In Progress', 'Review', 'QA Verify'],
+    ['In Progress', 'Needs Me', 'Review', 'QA Verify'],
   )
 
   res = applyOp(state, {
@@ -712,7 +712,7 @@ test('board_read and board_write tools use caller session context and persist mu
   }
 })
 
-test('turn/end marks runtime ready, supports ack, and optionally auto-moves first-started tasks to Review', async () => {
+test('turn/start and turn/end track runtime and auto-move tasks across Needs Me, In Progress, and Review', async () => {
   const host = createMemoryHost()
   try {
     const agent = host.registerSession('sess-turn', { cwd: '/repo/delta' })
@@ -749,10 +749,62 @@ test('turn/end marks runtime ready, supports ack, and optionally auto-moves firs
 
     await host.invokeHttp(OP_PATH, {
       method: 'POST',
-      body: { action: 'update_settings', autoMoveToReviewOnTurnEnd: true },
+      body: { action: 'update_settings', turnEndMove: 'waiting' },
     })
 
     host.emitSessionEvent(agent.session, { type: 'turn/end', turn: 2, data: { reason: { kind: 'completed' } } })
+    const afterWaitingMove = await host.invokeHttp(OP_PATH, {
+      method: 'POST',
+      body: { action: 'update_settings', turnEndMove: 'waiting' },
+    })
+    const waitingTasks = new Map(afterWaitingMove.json.state.tasks.map(t => [t.id, t]))
+    assert.equal(waitingTasks.get(inProgressId).statusId, 'stg_waiting')
+    assert.equal(waitingTasks.get(todoId).statusId, 'stg_todo')
+    assert.equal(waitingTasks.get(doneId).statusId, 'stg_done')
+
+    host.emitSessionEvent(agent.session, { type: 'turn/start', turn: 3 })
+    const afterTurnStart = await host.invokeHttp(OP_PATH, {
+      method: 'POST',
+      body: { action: 'update_settings', turnEndMove: 'waiting' },
+    })
+    const startedTasks = new Map(afterTurnStart.json.state.tasks.map(t => [t.id, t]))
+    assert.equal(startedTasks.get(inProgressId).statusId, 'stg_progress')
+    assert.equal(startedTasks.get(todoId).statusId, 'stg_progress')
+    assert.equal(startedTasks.get(doneId).statusId, 'stg_done')
+
+    host.emitSessionEvent(agent.session, { type: 'turn/end', turn: 3, data: { reason: { kind: 'error', message: 'boom' } } })
+    const afterErrorEnd = await host.invokeHttp(OP_PATH, {
+      method: 'POST',
+      body: { action: 'update_settings', turnEndMove: 'waiting' },
+    })
+    assert.equal(afterErrorEnd.json.state.tasks.find(t => t.id === inProgressId).statusId, 'stg_waiting')
+
+    await host.invokeHttp(OP_PATH, {
+      method: 'POST',
+      body: { action: 'move_task', taskId: inProgressId, statusId: 'stg_review' },
+    })
+    host.emitSessionEvent(agent.session, { type: 'turn/start', turn: 4 })
+    host.emitSessionEvent(agent.session, { type: 'turn/end', turn: 4, data: { reason: { kind: 'completed' } } })
+    const afterExplicitReview = await host.invokeHttp(OP_PATH, {
+      method: 'POST',
+      body: { action: 'update_settings', turnEndMove: 'waiting' },
+    })
+    assert.equal(afterExplicitReview.json.state.tasks.find(t => t.id === inProgressId).statusId, 'stg_review')
+
+    await host.invokeHttp(OP_PATH, {
+      method: 'POST',
+      body: { action: 'move_task', taskId: inProgressId, statusId: 'stg_progress' },
+    })
+    await host.invokeHttp(OP_PATH, {
+      method: 'POST',
+      body: { action: 'move_task', taskId: todoId, statusId: 'stg_todo' },
+    })
+    await host.invokeHttp(OP_PATH, {
+      method: 'POST',
+      body: { action: 'update_settings', autoMoveToReviewOnTurnEnd: true },
+    })
+
+    host.emitSessionEvent(agent.session, { type: 'turn/end', turn: 5, data: { reason: { kind: 'completed' } } })
 
     const afterAutoMove = await host.invokeHttp(OP_PATH, {
       method: 'POST',

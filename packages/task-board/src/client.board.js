@@ -156,6 +156,7 @@ window.__ModuleLoader__.load({
       searchLabel: 'Search tasks',
       clearSearch: 'Clear search',
       needsAttention: 'Attention ({n})',
+      needsMePill: 'Needs me ({n})',
       layoutBoard: 'Board',
       layoutList: 'List',
       layoutFocus: 'Focus',
@@ -180,6 +181,7 @@ window.__ModuleLoader__.load({
       newTask: 'New task',
       newCompact: 'New',
       viewOptions: 'View options',
+      filterStages: 'Stage',
       filterPriority: 'Priority',
       filterLabels: 'Labels',
       filterAll: 'All',
@@ -378,8 +380,11 @@ window.__ModuleLoader__.load({
       deleteLabelBoardConfirm: 'Permanently delete label “{name}” from the board? This removes the label definition itself, not just from this task.',
       deleteLabelUsedConfirm: 'Label “{name}” is used by {n} other task(s). Delete it?',
       noLabelsYet: 'No labels yet. Create one below.',
-      autoMoveToReviewLabel: 'Auto-move In Progress task to Review on turn end',
-      autoMoveToReviewHint: 'When a linked chat finishes a turn without errors, moves open tasks in the first In Progress stage to Review.',
+      turnEndMoveLabel: 'Auto-move In Progress task on turn end',
+      turnEndMoveHint: 'When a linked chat ends a turn while the task is still in the first In Progress stage, move it automatically. Errors and blockers move to Needs Me; replying pulls Todo or Needs Me back to In Progress.',
+      turnEndMove_off: 'Off',
+      turnEndMove_waiting: 'Move to Needs Me',
+      turnEndMove_review: 'Move to Review',
       projectName: 'Project name',
       projectKey: 'Key (optional)',
       projectKeyHint: '2 to 12 uppercase letters, digits, or underscores. Leave blank to auto-generate.',
@@ -715,8 +720,8 @@ window.__ModuleLoader__.load({
       err_generate_timeout: 'Generation timed out. Please retry.',
       setTitle: 'Task Board',
       setDesc: 'Configure automatic board behavior across DSH conversations.',
-      setAutoReview: 'Auto-move In Progress task to Review on turn end',
-      setAutoReviewHint: 'When a linked chat finishes a turn without errors, moves bound open tasks currently in the first In Progress stage to Review.',
+      setTurnEndMove: 'Auto-move In Progress task on turn end',
+      setTurnEndMoveHint: 'When a linked chat ends a turn while the task is still in the first In Progress stage, move it automatically. Errors and blockers move to Needs Me; replying pulls Todo or Needs Me back to In Progress.',
       setOpenBoard: 'Open Task Board',
       setSaved: 'Saved',
       genTitle: 'Generate tasks from chat',
@@ -950,6 +955,7 @@ window.__ModuleLoader__.load({
       searchLabel: '搜索任务',
       clearSearch: '清除搜索',
       needsAttention: '待关注 ({n})',
+      needsMePill: '需要我 ({n})',
       layoutBoard: '看板',
       layoutList: '列表',
       layoutFocus: '专注',
@@ -974,6 +980,7 @@ window.__ModuleLoader__.load({
       newTask: '新建任务',
       newCompact: '新建',
       viewOptions: '视图选项',
+      filterStages: '阶段',
       filterPriority: '优先级',
       filterLabels: '标签',
       filterAll: '全部',
@@ -1172,8 +1179,11 @@ window.__ModuleLoader__.load({
       deleteLabelBoardConfirm: '确认从看板永久删除标签“{name}”？这会删除该标签本身，而不仅是从当前任务移除。',
       deleteLabelUsedConfirm: '标签“{name}”还用于其他 {n} 个任务，确认删除？',
       noLabelsYet: '暂无标签，可在下方创建。',
-      autoMoveToReviewLabel: 'Agent 回合结束时自动移入 Review',
-      autoMoveToReviewHint: '关联对话正常结束且无错误时，自动将处于首个进行中（In Progress）阶段的开放任务移入 Review。',
+      turnEndMoveLabel: 'Agent 回合结束时自动流转',
+      turnEndMoveHint: '关联对话结束回合且任务仍处于首个进行中阶段时自动移出；异常中断会移入 Needs Me；回复继续对话时会将待办或 Needs Me 拉回进行中。',
+      turnEndMove_off: '关闭',
+      turnEndMove_waiting: '移入 Needs Me',
+      turnEndMove_review: '移入 Review',
       projectName: '项目名称',
       projectKey: '代号（可选）',
       projectKeyHint: '2 到 12 位以字母开头的大写字母、数字或下划线，留空则自动生成。',
@@ -1509,8 +1519,8 @@ window.__ModuleLoader__.load({
       err_generate_timeout: '生成超时，请重试。',
       setTitle: '任务看板',
       setDesc: '配置任务看板与对话的联动行为。',
-      setAutoReview: 'Agent 回合结束时自动移入 Review',
-      setAutoReviewHint: '关联对话正常结束且无错误时，自动将处于首个进行中（In Progress）阶段的开放任务移入 Review。',
+      setTurnEndMove: 'Agent 回合结束时自动流转',
+      setTurnEndMoveHint: '关联对话结束回合且任务仍处于首个进行中阶段时自动移出；异常中断会移入 Needs Me；回复继续对话时会将待办或 Needs Me 拉回进行中。',
       setOpenBoard: '打开任务看板',
       setSaved: '已保存',
       genTitle: '从对话生成任务',
@@ -1740,6 +1750,15 @@ window.__ModuleLoader__.load({
     const isComposingEvent = e => Boolean(e?.isComposing || e?.nativeEvent?.isComposing || e?.keyCode === 229)
     const asciiLower = v => String(v ?? '').trim().toLowerCase()
     const stageKeyOf = s => `${s.category}:${asciiLower(s.name)}`
+    const WAITING_STAGE_NAME_RE = /needs?\s*me|needs?\s*input|waiting|blocked|需要我|等待|阻塞|待回复|待确认/i
+    const REVIEW_STAGE_NAME_RE = /review|验收|审查/i
+    const isWaitingStage = s => Boolean(s && s.category === 'started' && (s.id === 'stg_waiting' || WAITING_STAGE_NAME_RE.test(s.name)))
+    const isReviewStage = s => Boolean(s && s.category === 'started' && (s.id === 'stg_review' || REVIEW_STAGE_NAME_RE.test(s.name)))
+    const resolveTurnEndMove = settings => (
+      ['off', 'waiting', 'review'].includes(settings?.turnEndMove)
+        ? settings.turnEndMove
+        : (settings?.autoMoveToReviewOnTurnEnd === true ? 'review' : 'off')
+    )
 
     function sortStages(stages) {
       return stages.toSorted((a, b) => {
@@ -5643,9 +5662,9 @@ window.__ModuleLoader__.load({
           showToast(t('projectDeleted'))
         }
 
-        const toggleAutoReview = async checked => {
+        const updateTurnEndMove = async mode => {
           setBusy(true); setError(null)
-          const res = await execOp({ action: 'update_settings', autoMoveToReviewOnTurnEnd: checked })
+          const res = await execOp({ action: 'update_settings', turnEndMove: mode })
           setBusy(false)
           if (!res.ok) { setError(res.message); return }
           showToast(t('settingsSaved'))
@@ -5985,16 +6004,23 @@ window.__ModuleLoader__.load({
                       h(Button, { size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: busy || (count > 0 && !migrateProjId), onClick: () => void deleteProject(prj) }, t('delete')))) : null)
               }))) : null,
           tab === 'settings' ? h('div', { className: 'tbp-form', id: 'tbp-mg-settings-p' },
-            h('label', { className: 'tbp-switch-card' },
+            h('div', { className: 'tbp-switch-card is-select' },
               h('div', { className: 'tbp-switch-copy' },
-                h('strong', null, t('autoMoveToReviewLabel')),
-                h('span', null, t('autoMoveToReviewHint'))),
-            h(Switch, {
-              checked: Boolean(state.settings?.autoMoveToReviewOnTurnEnd),
-              disabled: busy,
-              onChange: val => void toggleAutoReview(val),
-              label: t('autoMoveToReviewLabel'),
-            })),
+                h('strong', null, t('turnEndMoveLabel')),
+                h('span', null, t('turnEndMoveHint'))),
+              h('div', { className: 'tbp-set-select' },
+                h(SelectField, {
+                  value: resolveTurnEndMove(state.settings),
+                  disabled: busy,
+                  align: 'end',
+                  ariaLabel: t('turnEndMoveLabel'),
+                  options: [
+                    { value: 'off', label: t('turnEndMove_off') },
+                    { value: 'waiting', label: t('turnEndMove_waiting') },
+                    { value: 'review', label: t('turnEndMove_review') },
+                  ],
+                  onChange: val => void updateTurnEndMove(val),
+                }))),
             h(GenerateTaskSettings, {
               state,
               disabled: busy,
@@ -12260,6 +12286,7 @@ window.__ModuleLoader__.load({
         const [listDelSubId, setListDelSubId] = React.useState(null)
         const [search, setSearch] = React.useState('')
         const [attentionOnly, setAttentionOnly] = React.useState(false)
+        const [stageFilters, setStageFilters] = React.useState([])
         const [priorityFilter, setPriorityFilter] = React.useState('all')
         const [labelFilters, setLabelFilters] = React.useState([])
         const [filterBarOpen, setFilterBarOpen] = React.useState(false)
@@ -12524,6 +12551,56 @@ window.__ModuleLoader__.load({
           return map
         }, [state])
 
+        const availFilterStages = React.useMemo(() => {
+          if (!state) return []
+          if (projectFilter !== 'all') {
+            return stagesForProject(state, projectFilter).filter(s => showClosed || !isClosedCategory(s.category))
+          }
+          const byKey = new Map()
+          for (const s of sortStages(state.stages.filter(item => item.projectId === null))) {
+            if (!showClosed && isClosedCategory(s.category)) continue
+            byKey.set(stageKeyOf(s), s)
+          }
+          for (const s of state.stages) {
+            if (s.projectId === null) continue
+            if (!showClosed && isClosedCategory(s.category)) continue
+            const sk = stageKeyOf(s)
+            if (!byKey.has(sk)) byKey.set(sk, s)
+          }
+          return sortStages([...byKey.values()])
+        }, [state, projectFilter, showClosed])
+
+        const waitingStageKeys = React.useMemo(
+          () => availFilterStages.filter(s => isWaitingStage(s)).map(s => stageKeyOf(s)),
+          [availFilterStages],
+        )
+
+        const waitingStageColor = React.useMemo(
+          () => availFilterStages.find(s => isWaitingStage(s))?.color || '#ea580c',
+          [availFilterStages],
+        )
+
+        const waitingCount = React.useMemo(() => {
+          if (!state) return 0
+          let count = 0
+          for (const tk of state.tasks) {
+            if (projectFilter !== 'all' && tk.projectId !== projectFilter) continue
+            const st = stageById.get(tk.statusId)
+            if (st && isWaitingStage(st)) count += 1
+          }
+          return count
+        }, [state, projectFilter, stageById])
+
+        const waitingOnlyActive = waitingStageKeys.length > 0
+          && stageFilters.length === waitingStageKeys.length
+          && waitingStageKeys.every(k => stageFilters.includes(k))
+
+        React.useEffect(() => {
+          if (!state || stageFilters.length === 0) return
+          const valid = new Set(availFilterStages.map(s => stageKeyOf(s)))
+          setStageFilters(prev => (prev.every(k => valid.has(k)) ? prev : prev.filter(k => valid.has(k))))
+        }, [state, availFilterStages, stageFilters.length])
+
         const attentionCount = React.useMemo(() => {
           if (!state) return 0
           let count = 0
@@ -12556,7 +12633,7 @@ window.__ModuleLoader__.load({
         const visibleView = React.useMemo(() => {
           if (!state) return { tasks: [], autoExpanded: new Set() }
           const q = search.trim().toLowerCase()
-          const hasFacetFilter = Boolean(q || attentionOnly || priorityFilter !== 'all' || labelFilters.length > 0)
+          const hasFacetFilter = Boolean(q || attentionOnly || stageFilters.length > 0 || priorityFilter !== 'all' || labelFilters.length > 0)
           const passesScope = tk => {
             if (projectFilter !== 'all' && tk.projectId !== projectFilter) return false
             const st = stageById.get(tk.statusId)
@@ -12565,6 +12642,10 @@ window.__ModuleLoader__.load({
           }
           const matchesTask = tk => {
             if (!passesScope(tk)) return false
+            if (stageFilters.length > 0) {
+              const st = stageById.get(tk.statusId)
+              if (!st || !stageFilters.includes(stageKeyOf(st))) return false
+            }
             if (priorityFilter !== 'all' && tk.priority !== priorityFilter) return false
             if (labelFilters.length > 0 && !labelFilters.every(id => tk.labelIds.includes(id))) return false
             if (attentionOnly) {
@@ -12616,7 +12697,7 @@ window.__ModuleLoader__.load({
           }
           const topList = state.tasks.filter(tk => includedIds.has(tk.id))
           return { tasks: sortTaskList(topList), autoExpanded }
-        }, [state, projectFilter, showClosed, priorityFilter, labelFilters, attentionOnly, search, stageById, projectById, labelById, tasksById, runtime, sortTaskList])
+        }, [state, projectFilter, showClosed, stageFilters, priorityFilter, labelFilters, attentionOnly, search, stageById, projectById, labelById, tasksById, runtime, sortTaskList])
 
         const visibleTasks = visibleView.tasks
         const autoExpandedParents = visibleView.autoExpanded
@@ -12644,7 +12725,7 @@ window.__ModuleLoader__.load({
           })
         }, [expandAllSubtasks, autoExpandedParents])
 
-        const hasActiveFacet = Boolean(search.trim() || attentionOnly || priorityFilter !== 'all' || labelFilters.length > 0)
+        const hasActiveFacet = Boolean(search.trim() || attentionOnly || stageFilters.length > 0 || priorityFilter !== 'all' || labelFilters.length > 0)
 
         const columns = React.useMemo(() => {
           if (!state) return []
@@ -12921,13 +13002,19 @@ window.__ModuleLoader__.load({
         }
 
         const triageUrgencyOf = React.useCallback(tk => {
-          let best = 0
+          let rtRank = 0
           for (const sid of tk.sessionIds ?? []) {
             const rank = TRIAGE_RANK[runtime?.[sid]?.state] ?? 0
-            if (rank > best) best = rank
+            if (rank > rtRank) rtRank = rank
           }
-          return best
-        }, [runtime])
+          if (rtRank >= 3) return 5
+          const st = stageById.get(tk.statusId)
+          if (isWaitingStage(st)) return 4
+          if (rtRank === 2) return 3
+          if (isReviewStage(st)) return 2
+          if (rtRank === 1) return 1
+          return 0
+        }, [runtime, stageById])
 
         const triageTasks = React.useMemo(() => {
           if (layout !== 'focus' || sortBy !== 'manual') return visibleTasks
@@ -12984,6 +13071,7 @@ window.__ModuleLoader__.load({
               }
             }
           }
+          if (stageFilters.length > 0 && (!st || !stageFilters.includes(stageKeyOf(st)))) { setStageFilters([]); relaxed = true }
           if (priorityFilter !== 'all' && tk.priority !== priorityFilter) { setPriorityFilter('all'); relaxed = true }
           if (labelFilters.length > 0 && !labelFilters.every(id => tk.labelIds.includes(id))) { setLabelFilters([]); relaxed = true }
           if (attentionOnly) {
@@ -13011,7 +13099,7 @@ window.__ModuleLoader__.load({
           lastHandledNavSeqRef.current = navSeq
           const el = rootRef.current?.querySelector?.(`[data-task-id="${tk.id}"]`)
           el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-        }, [navSeq, selectedTaskId, state, tasksById, stageById, projectById, runtime, layout, detailSurface, projectFilter, showClosed, isParentExpanded, priorityFilter, labelFilters, attentionOnly, search, columns, lanes, expandedLimits, collapsedCols, expandedDefaults, collapsedListGroups, expandedListDefaults, collapsedLanes])
+        }, [navSeq, selectedTaskId, state, tasksById, stageById, projectById, runtime, layout, detailSurface, projectFilter, showClosed, isParentExpanded, stageFilters, priorityFilter, labelFilters, attentionOnly, search, columns, lanes, expandedLimits, collapsedCols, expandedDefaults, collapsedListGroups, expandedListDefaults, collapsedLanes])
 
         React.useEffect(() => {
           if (layout !== 'focus' || !state) return
@@ -13876,7 +13964,7 @@ window.__ModuleLoader__.load({
           specView, lightbox, openSpecView, routineFormState, runRoutineTarget, deleteRoutineTarget, selectedRoutineId, openNewRoutineModal,
         ])
 
-        const activeFilterCount = (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length + (showClosed ? 0 : 1)
+        const activeFilterCount = stageFilters.length + (priorityFilter !== 'all' ? 1 : 0) + labelFilters.length + (showClosed ? 0 : 1)
         const selectedTask = selectedTaskId ? tasksById.get(selectedTaskId) ?? null : null
         const selectedRoutine = selectedRoutineId ? routinesById.get(selectedRoutineId) ?? null : null
         const routinesTabLabel = dueRoutineCount > 0
@@ -14062,6 +14150,21 @@ window.__ModuleLoader__.load({
                   onClick: () => setNewProjectOpen(true),
                 }, h(IconPlusOutlineRegular, { size: 14 })))) : null,
               h('div', { className: 'tbp-head-right' },
+                ((waitingCount > 0 || waitingOnlyActive) && waitingStageKeys.length > 0) ? h('button', {
+                  type: 'button',
+                  className: 'tbp-wait-pill',
+                  'aria-pressed': waitingOnlyActive && layout !== 'routines',
+                  'aria-label': tf('needsMePill', { n: waitingCount }),
+                  onClick: () => {
+                    if (layout === 'routines') {
+                      setSelectedRoutineId(null)
+                      setLayout('board')
+                      setStageFilters(waitingStageKeys)
+                    } else {
+                      setStageFilters(waitingOnlyActive ? [] : waitingStageKeys)
+                    }
+                  },
+                }, h('span', { className: 'tbp-dot', style: { background: waitingStageColor } }), isMobileFocus ? waitingCount : tf('needsMePill', { n: waitingCount })) : null,
                 (attentionCount > 0 || attentionOnly) ? h('button', {
                   type: 'button',
                   className: 'tbp-attn-pill',
@@ -14183,6 +14286,21 @@ window.__ModuleLoader__.load({
                     t('filters'),
                     activeFilterCount > 0 ? h('span', { className: 'tbp-badge-n' }, activeFilterCount) : null)))),
             showTools && filterBarOpen && layout !== 'routines' ? h('div', { className: 'tbp-filters' },
+              availFilterStages.length > 0 ? h('div', { className: 'tbp-filter-group' },
+                h('span', { className: 'tbp-filter-label' }, t('filterStages')),
+                h(FilterChip, {
+                  active: stageFilters.length === 0,
+                  onClick: () => setStageFilters([]),
+                }, t('filterAll')),
+                availFilterStages.map(st => {
+                  const sk = stageKeyOf(st)
+                  const active = stageFilters.includes(sk)
+                  return h(FilterChip, {
+                    key: sk,
+                    active,
+                    onClick: () => setStageFilters(prev => (active ? prev.filter(k => k !== sk) : [...prev, sk])),
+                  }, h(StageIcon, { category: st.category, color: st.color, size: 11 }), st.name)
+                })) : null,
               h('div', { className: 'tbp-filter-group' },
                 h('span', { className: 'tbp-filter-label' }, t('filterPriority')),
                 h(FilterChip, {
@@ -14222,6 +14340,7 @@ window.__ModuleLoader__.load({
                 (activeFilterCount > 0 || attentionOnly || search) ? h(Button, {
                   size: 'sm', variant: 'ghost',
                   onClick: () => {
+                    setStageFilters([])
                     setPriorityFilter('all')
                     setLabelFilters([])
                     setAttentionOnly(false)
@@ -16260,17 +16379,17 @@ window.__ModuleLoader__.load({
         useLocale()
         const tr = stT ?? api.t
         const state = api.useSlice(store, snap => snap.state)
-        const autoReview = Boolean(state?.settings?.autoMoveToReviewOnTurnEnd)
+        const turnEndMove = resolveTurnEndMove(state?.settings)
         const loaded = api.useSlice(store, snap => snap.loaded)
         const [busy, setBusy] = React.useState(false)
         const [status, setStatus] = React.useState('')
         const [err, setErr] = React.useState('')
         React.useEffect(() => { if (!store.getSnapshot().loaded) void store.refresh() }, [])
 
-        const onToggle = async checked => {
+        const onChangeTurnEnd = async mode => {
           setBusy(true); setErr(''); setStatus('')
           try {
-            await store.operate({ action: 'update_settings', autoMoveToReviewOnTurnEnd: checked })
+            await store.operate({ action: 'update_settings', turnEndMove: mode })
             setStatus(t('setSaved'))
           } catch (e) {
             setErr(formatOpError(e, tr))
@@ -16281,16 +16400,23 @@ window.__ModuleLoader__.load({
           h('div', { className: 'tbc-set-head' },
             h('h3', null, t('setTitle')),
             h('p', null, t('setDesc'))),
-          h('div', { className: 'tbc-set-card' },
+          h('div', { className: 'tbc-set-card is-wrap' },
             h('div', { className: 'tbc-set-copy' },
-              h('strong', null, t('setAutoReview')),
-              h('span', null, t('setAutoReviewHint'))),
-            h(Switch, {
-              checked: autoReview,
-              disabled: busy || !loaded,
-              label: t('setAutoReview'),
-              onChange: v => void onToggle(v),
-            })),
+              h('strong', null, t('setTurnEndMove')),
+              h('span', null, t('setTurnEndMoveHint'))),
+            h('div', { className: 'tbp-set-select' },
+              h(SelectField, {
+                value: turnEndMove,
+                disabled: busy || !loaded,
+                align: 'end',
+                ariaLabel: t('setTurnEndMove'),
+                options: [
+                  { value: 'off', label: t('turnEndMove_off') },
+                  { value: 'waiting', label: t('turnEndMove_waiting') },
+                  { value: 'review', label: t('turnEndMove_review') },
+                ],
+                onChange: v => void onChangeTurnEnd(v),
+              }))),
           h(GenerateTaskSettings, {
             state,
             disabled: busy || !loaded,
@@ -16333,6 +16459,7 @@ window.__ModuleLoader__.load({
 .tbc-set-head,.tbc-set-copy{display:flex;flex-direction:column;min-width:0}
 .tbc-set-head{gap:4px}.tbc-set-head h3{margin:0;font-size:18px;font-weight:700;color:var(--c1)}.tbc-set-head p{margin:0;font-size:13px;color:var(--c2)}
 .tbc-set-card{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4));border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
+.tbc-set-card.is-wrap{flex-wrap:wrap}.tbp-set-select{flex:none;min-width:168px}
 .tbc-set-copy{gap:3px}.tbc-set-copy strong{font-size:13px;font-weight:500;color:var(--c1)}.tbc-set-copy span{font-size:12px;color:var(--c3);line-height:1.45}
 .tbc-fl>span,.tbc-g2>span{width:100%;min-width:0}
 .tbc-in{box-sizing:border-box;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
@@ -16349,7 +16476,7 @@ textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;lin
 [role="dialog"].tbp-modal.tbp-modal-gen{width:min(680px,100%)}
 .tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-tpl-card,.tbp-tpl-card *,.tbp-tpl-card *::before,.tbp-tpl-card *::after,.tbp-lbl-pop,.tbp-lbl-pop *,.tbp-lbl-pop *::before,.tbp-lbl-pop *::after{box-sizing:border-box}
-.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-more-btn:focus-visible,.tbp-focus-closed-toggle:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-sub-toggle:focus-visible,.tbp-card-sub-title:focus-visible,.tbp-sub-del-btn:focus-visible,.tbp-sub-del-yes:focus-visible,.tbp-sub-del-no:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-focus-item-title-btn:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-composer-ai-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible),.tbp-gen-tab-btn:focus-visible,.tbp-gen-revert:focus-visible,.tbp-gen-add-btn:focus-visible,.tbp-gen-del-btn:focus-visible,.tbp-rc-body-btn:focus-visible,.tbp-rc-active-chip:focus-visible,.tbp-starter-body-btn:focus-visible,.tbp-rd-run-row:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-proj-pill:focus-visible,.tbp-wait-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-more-btn:focus-visible,.tbp-focus-closed-toggle:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-sub-toggle:focus-visible,.tbp-card-sub-title:focus-visible,.tbp-sub-del-btn:focus-visible,.tbp-sub-del-yes:focus-visible,.tbp-sub-del-no:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-focus-item-title-btn:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-composer-ai-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible),.tbp-gen-tab-btn:focus-visible,.tbp-gen-revert:focus-visible,.tbp-gen-add-btn:focus-visible,.tbp-gen-del-btn:focus-visible,.tbp-rc-body-btn:focus-visible,.tbp-rc-active-chip:focus-visible,.tbp-starter-body-btn:focus-visible,.tbp-rd-run-row:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .tbp-input.tbp-input{display:flex;width:100%;min-width:0}
@@ -16373,6 +16500,9 @@ textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;lin
 .tbp-search-end{position:absolute;right:6px;top:50%;transform:translateY(-50%);display:flex;align-items:center}
 .tbp-kbd{min-width:18px;padding:0 5px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-xs,4px);font-family:var(--tbp-mono);font-size:10.5px;line-height:16px;text-align:center;color:var(--tbp-t3);pointer-events:none}
 .tbp-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
+.tbp-wait-pill{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:.5px solid var(--tbp-b2);border-radius:999px;background:var(--tbp-mp);color:var(--tbp-t1);font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s}
+.tbp-wait-pill[aria-pressed=true]{border-color:var(--tbp-wn);background:var(--tbp-wn-bg);color:var(--tbp-wn);box-shadow:inset 0 0 0 .5px var(--tbp-wn)}
+@media (hover: hover){.tbp-wait-pill:hover{background:var(--tbp-hv);border-color:var(--tbp-b3)}.tbp-wait-pill[aria-pressed=true]:hover{background:var(--tbp-wn-bg);border-color:var(--tbp-wn)}}
 .tbp-attn-pill{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:.5px solid color-mix(in srgb,var(--tbp-wn) 38%,transparent);border-radius:999px;background:var(--tbp-wn-bg);color:var(--tbp-wn);font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s}
 .tbp-attn-pill[aria-pressed=true]{border-color:var(--tbp-wn);box-shadow:inset 0 0 0 .5px var(--tbp-wn)}
 .tbp-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;min-width:28px;padding:0 9px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s,border-color .12s}
@@ -16890,6 +17020,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-manage-input-row{display:grid;grid-template-columns:minmax(0,1fr) 156px;gap:8px;align-items:center}
 .tbp-manage-foot-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .tbp-switch-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);cursor:pointer}
+.tbp-switch-card.is-select{cursor:default;flex-wrap:wrap}
 .tbp-switch-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
 .tbp-switch-copy strong{font-size:13px;font-weight:500}
 .tbp-switch-copy span{font-size:12px;color:var(--tbp-t2)}
@@ -17093,7 +17224,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-projects{grid-column:1/-1;grid-row:2;flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:1px}
 .tbp-projects>*{flex:none}
 .tbp-head-right{grid-column:2;grid-row:1;flex-wrap:nowrap}
-.tbp-attn-pill{padding-inline:8px}
+.tbp-wait-pill,.tbp-attn-pill{padding-inline:8px}
 .tbp-search-wrap{min-width:0;max-width:none;flex:1 1 0}
 .tbp-controls{margin:0;flex:0 0 100%;padding:8px;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md)}
 .tbp-controls[hidden]{display:none}

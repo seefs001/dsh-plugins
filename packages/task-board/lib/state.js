@@ -2,6 +2,9 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 
 export const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
+export const TURN_END_MOVES = ['off', 'waiting', 'review']
+export const WAITING_STAGE_NAME_RE = /needs?\s*me|needs?\s*input|waiting|blocked|需要我|等待|阻塞|待回复|待确认/i
+export const REVIEW_STAGE_NAME_RE = /review|验收|审查/i
 export const STALE_GATES = ['off', 'warn', 'block']
 export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
 export const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
@@ -199,14 +202,33 @@ export function normalizeCadenceDays(value, { strict = false } = {}) {
   return null
 }
 
+export function normalizeTurnEndMove(value, { strict = false, legacyAutoReview = false } = {}) {
+  if (value === undefined || value === null || value === '') return legacyAutoReview ? 'review' : 'off'
+  if (typeof value === 'string') {
+    const trimmed = value.trim().toLowerCase()
+    if (TURN_END_MOVES.includes(trimmed)) return trimmed
+  }
+  if (strict) {
+    throw new OpError(`turnEndMove must be one of ${TURN_END_MOVES.join(', ')}`, 'invalid_turn_end_move')
+  }
+  return legacyAutoReview ? 'review' : 'off'
+}
+
+export function resolveTurnEndMove(settings) {
+  return normalizeTurnEndMove(settings?.turnEndMove, {
+    legacyAutoReview: settings?.autoMoveToReviewOnTurnEnd === true,
+  })
+}
+
 export const DEFAULT_PROJECT_ID = 'prj_general'
 
 const DEFAULT_STAGES = [
   { id: 'stg_todo', projectId: null, name: 'Todo', color: '#6b7280', category: 'unstarted', position: 0, collapsedByDefault: false, version: 1 },
   { id: 'stg_progress', projectId: null, name: 'In Progress', color: '#d97706', category: 'started', position: 1, collapsedByDefault: false, version: 1 },
-  { id: 'stg_review', projectId: null, name: 'Review', color: '#4f46e5', category: 'started', position: 2, collapsedByDefault: false, version: 1 },
-  { id: 'stg_done', projectId: null, name: 'Done', color: '#16a34a', category: 'completed', position: 3, collapsedByDefault: false, version: 1 },
-  { id: 'stg_cancelled', projectId: null, name: 'Cancelled', color: '#6b7280', category: 'cancelled', position: 4, collapsedByDefault: true, version: 1 },
+  { id: 'stg_waiting', projectId: null, name: 'Needs Me', color: '#ea580c', category: 'started', position: 2, collapsedByDefault: false, version: 1 },
+  { id: 'stg_review', projectId: null, name: 'Review', color: '#4f46e5', category: 'started', position: 3, collapsedByDefault: false, version: 1 },
+  { id: 'stg_done', projectId: null, name: 'Done', color: '#16a34a', category: 'completed', position: 4, collapsedByDefault: false, version: 1 },
+  { id: 'stg_cancelled', projectId: null, name: 'Cancelled', color: '#6b7280', category: 'cancelled', position: 5, collapsedByDefault: true, version: 1 },
 ]
 
 const DEFAULT_PROJECTS = [
@@ -214,6 +236,7 @@ const DEFAULT_PROJECTS = [
 ]
 
 const DEFAULT_SETTINGS = {
+  turnEndMove: 'off',
   autoMoveToReviewOnTurnEnd: false,
   kickoffPromptTemplate: '',
   generateModel: null,
@@ -717,10 +740,29 @@ export function firstStartedStage(state, projectId) {
   return list.find(s => s.category === 'started') ?? null
 }
 
+export function isWaitingStage(stage) {
+  if (!stage || stage.category !== 'started') return false
+  return stage.id === 'stg_waiting' || WAITING_STAGE_NAME_RE.test(stage.name)
+}
+
+export function waitingStageForProject(state, projectId) {
+  const list = stagesForProject(state, projectId)
+  const started = list.filter(s => s.category === 'started')
+  return started.find(s => s.id === 'stg_waiting')
+    ?? started.find(s => WAITING_STAGE_NAME_RE.test(s.name))
+    ?? null
+}
+
 export function reviewStageForProject(state, projectId) {
   const list = stagesForProject(state, projectId)
   const started = list.filter(s => s.category === 'started')
-  return started.find(s => /review|验收|审查/i.test(s.name)) ?? (started.length >= 2 ? started[started.length - 1] : null)
+  const named = started.find(s => REVIEW_STAGE_NAME_RE.test(s.name))
+  if (named) return named
+  if (started.length < 2) return null
+  for (let i = started.length - 1; i >= 1; i -= 1) {
+    if (!isWaitingStage(started[i])) return started[i]
+  }
+  return null
 }
 
 export function taskIdentifier(state, task) {
@@ -800,8 +842,12 @@ export function normalizeState(raw) {
   if (!isRecord(raw)) throw new TypeError('task board state must be an object')
   const rev = Number.isInteger(raw.rev) && raw.rev >= 1 ? raw.rev : 1
   const rawSettings = isRecord(raw.settings) ? raw.settings : {}
+  const turnEndMove = normalizeTurnEndMove(rawSettings.turnEndMove, {
+    legacyAutoReview: rawSettings.autoMoveToReviewOnTurnEnd === true,
+  })
   const settings = {
-    autoMoveToReviewOnTurnEnd: rawSettings.autoMoveToReviewOnTurnEnd === true,
+    turnEndMove,
+    autoMoveToReviewOnTurnEnd: turnEndMove === 'review',
     kickoffPromptTemplate: normalizeKickoffTemplate(rawSettings.kickoffPromptTemplate),
     generateModel: normalizeGenerateModel(rawSettings.generateModel),
     generateSubtasks: rawSettings.generateSubtasks === true,
@@ -2616,9 +2662,16 @@ export function applyOp(state, op, ctx = {}) {
       return applyOp(working, { action: 'link_session', taskId: nextTarget.id, sessionId, setActive: true }, ctx)
     }
     case 'update_settings': {
+      let turnEndMove = resolveTurnEndMove(state.settings)
+      if (op.turnEndMove !== undefined) {
+        turnEndMove = normalizeTurnEndMove(op.turnEndMove, { strict: true })
+      } else if (op.autoMoveToReviewOnTurnEnd !== undefined) {
+        turnEndMove = op.autoMoveToReviewOnTurnEnd === true ? 'review' : 'off'
+      }
       const nextSettings = {
         ...state.settings,
-        ...(op.autoMoveToReviewOnTurnEnd !== undefined ? { autoMoveToReviewOnTurnEnd: op.autoMoveToReviewOnTurnEnd === true } : {}),
+        turnEndMove,
+        autoMoveToReviewOnTurnEnd: turnEndMove === 'review',
         ...(op.kickoffPromptTemplate !== undefined ? { kickoffPromptTemplate: normalizeKickoffTemplate(op.kickoffPromptTemplate, { strict: true }) } : {}),
         ...(op.generateModel !== undefined ? { generateModel: normalizeGenerateModel(op.generateModel, { strict: true }) } : {}),
         ...(op.generateSubtasks !== undefined ? { generateSubtasks: op.generateSubtasks === true } : {}),
@@ -2867,8 +2920,10 @@ export function needsActiveSync(state, task) {
 function syncPolicyStages(state, task) {
   const projectStages = stagesForProject(state, task.projectId)
   const completedStage = projectStages.find(s => s.category === 'completed') ?? null
+  const waitingStage = waitingStageForProject(state, task.projectId)
   const reviewStage = reviewStageForProject(state, task.projectId)
   return {
+    waitingStageId: waitingStage?.id ?? '',
     completedStageId: completedStage?.id ?? '',
     reviewStageId: reviewStage?.id ?? '',
   }
@@ -2973,16 +3028,20 @@ export function formatTaskPointers(state, { activeTask, mentionedTasks, tasksDir
       ]))
     }
     if (needsActiveSync(state, activeTask)) {
-      const { completedStageId, reviewStageId } = syncPolicyStages(state, activeTask)
+      const { waitingStageId, completedStageId, reviewStageId } = syncPolicyStages(state, activeTask)
       const policyAttrs = [
         `task="${escapeXmlAttr(activeIdent)}"`,
+        waitingStageId ? `waiting-stage="${escapeXmlAttr(waitingStageId)}"` : null,
         reviewStageId ? `review-stage="${escapeXmlAttr(reviewStageId)}"` : null,
         completedStageId ? `completed-stage="${escapeXmlAttr(completedStageId)}"` : null,
       ].filter(Boolean).join(' ')
       const subDirective = subtasks.length > 0
         ? ` and mark each completed subtask done${completedStageId ? ` (set stage to ${completedStageId})` : ''}`
         : ''
-      const policyText = `This session is bound to ${activeIdent}. Keep ${activeIdent} (stage, notes/evidences)${subDirective} in sync via task files or board_write as milestones complete and before ending your turn. Piggyback board updates in the same tool turn as your last substantive edit or check; never spend an extra solo turn just to update the card or inspect *.error.json.`
+      const stageRule = waitingStageId && reviewStageId
+        ? ` Set stage to ${waitingStageId} when work is incomplete and needs user input, decision, or unblock; only set ${reviewStageId} when implementation and checks are complete and ready for user review.`
+        : (waitingStageId ? ` Set stage to ${waitingStageId} when blocked or waiting on user input.` : '')
+      const policyText = `This session is bound to ${activeIdent}. Keep ${activeIdent} (stage, notes/evidences)${subDirective} in sync via task files or board_write as milestones complete and before ending your turn.${stageRule} Piggyback board updates in the same tool turn as your last substantive edit or check; never spend an extra solo turn just to update the card or inspect *.error.json.`
       rows.push(`  <sync-policy ${policyAttrs}>${escapeXmlText(policyText)}</sync-policy>`)
     }
   }

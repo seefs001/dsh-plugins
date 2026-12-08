@@ -27,7 +27,9 @@ export function createRuntimeTracker(ctx, options = {}) {
   const waitingSubagents = new Map()
   let disposed = false
   const beforeTurnReady = typeof options.beforeTurnReady === 'function' ? options.beforeTurnReady : null
+  const onTurnStart = typeof options.onTurnStart === 'function' ? options.onTurnStart : null
   const onTurnReady = typeof options.onTurnReady === 'function' ? options.onTurnReady : null
+  const onTurnAttention = typeof options.onTurnAttention === 'function' ? options.onTurnAttention : null
   const onChange = typeof options.onChange === 'function' ? options.onChange : null
 
   const trimMap = map => {
@@ -178,6 +180,7 @@ export function createRuntimeTracker(ctx, options = {}) {
     if (typeof payload?.turn === 'number') erroredTurns.set(sid, payload.turn)
     const message = payload?.error?.message ?? payload?.message ?? 'Agent error'
     setEntry(sid, { state: 'needs_attention', reason: 'error', detail: String(message).slice(0, 140) })
+    if (onTurnAttention) void onTurnAttention(sid, 'error')
   })
 
   ctx.on('agent/disposed', ({ agent }) => {
@@ -197,6 +200,7 @@ export function createRuntimeTracker(ctx, options = {}) {
       nextEpoch(sid)
       waitingSubagents.delete(sid)
       if (!attention.has(sid)) setEntry(sid, { state: 'running' })
+      if (onTurnStart) void onTurnStart(sid)
       return
     }
     if (event?.type !== 'turn/end') return
@@ -208,14 +212,17 @@ export function createRuntimeTracker(ctx, options = {}) {
       const prev = entries.get(sid)
       const detail = event?.data?.reason?.message || (prev?.reason === 'error' ? prev.detail : undefined)
       setEntry(sid, { state: 'needs_attention', reason: 'error', ...(detail ? { detail: String(detail).slice(0, 140) } : {}) })
+      if (onTurnAttention) void onTurnAttention(sid, 'error')
       return
     }
     if (reasonKind === 'blocked') {
       setEntry(sid, { state: 'needs_attention', reason: 'blocked' })
+      if (onTurnAttention) void onTurnAttention(sid, 'blocked')
       return
     }
     if (reasonKind === 'max-tokens') {
       setEntry(sid, { state: 'needs_attention', reason: 'max_tokens' })
+      if (onTurnAttention) void onTurnAttention(sid, 'max_tokens')
       return
     }
     if (reasonKind === 'aborted' || reasonKind === 'interrupted' || reasonKind === 'forked') {

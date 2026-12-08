@@ -42,6 +42,7 @@ import {
   PRIORITIES,
   STAGE_CATEGORIES,
   STALE_GATES,
+  TURN_END_MOVES,
   createInitialState,
   defaultStageForProject,
   getSessionStaleStatus,
@@ -53,6 +54,7 @@ import {
   normalizeCwd,
   normalizeGenerateModel,
   normalizeKickoffTemplate,
+  normalizeTurnEndMove,
   resolveNextSpecRevisions,
   normalizeRoutineModel,
   normalizeState,
@@ -61,6 +63,7 @@ import {
   resolveRoutine,
   resolveStage,
   resolveTask,
+  resolveTurnEndMove,
   sortStages,
   stageKeyOf,
   stagesForProject,
@@ -88,7 +91,7 @@ export const BOARD_SCHEMA_MD = [
   '- `schema/projects.yaml` [rw] - projects: `{ id, key (^[A-Z][A-Z0-9_]{1,11}$), name, color, cwd, nextNumber, staleGate? (off|warn|block, default block), requiredEvidences? (string[], max 8), version }`',
   '- `schema/stages.yaml` [rw] - global (`projectId: null`) & per-project stages: `{ id, projectId, name, category (unstarted|started|completed|cancelled), color, position, collapsedByDefault, version }`',
   '- `schema/labels.yaml` [rw] - global & per-project labels: `{ id, projectId, name, color, version }`',
-  '- `schema/settings.yaml` [rw] - `{ autoMoveToReviewOnTurnEnd: boolean, kickoffPromptTemplate?: string, generateModel?: { provider, model, reasoningEffort? }, generateSubtasks?: boolean }`',
+  '- `schema/settings.yaml` [rw] - `{ turnEndMove: "off"|"waiting"|"review", autoMoveToReviewOnTurnEnd?: boolean, kickoffPromptTemplate?: string, generateModel?: { provider, model, reasoningEffort? }, generateSubtasks?: boolean }`',
   '- `schema/assets.json` [ro] - image attachment metadata registry (`ctx.attachments`, max 400)',
   '- `tasks/<KEY>-<N>.md` [rw] - one task per file (YAML frontmatter + Markdown spec; inline images reference `/task-board/asset?id=<attachmentId>`)',
   '- `tasks/<KEY>-<N>.notes.jsonl` [rw] - notes (max 20/task; editable/deletable by `id`): `{"id":"nte_...","ts":...,"author":"agent","sessionId":"...","body":"..."}`',
@@ -884,10 +887,12 @@ export function serializeLabelsYaml(labels) {
 }
 
 export function serializeSettingsYaml(settings) {
+  const turnEndMove = resolveTurnEndMove(settings)
   const kickoffPromptTemplate = normalizeKickoffTemplate(settings?.kickoffPromptTemplate)
   const generateModel = normalizeGenerateModel(settings?.generateModel)
   return stringifyYaml({
-    autoMoveToReviewOnTurnEnd: settings?.autoMoveToReviewOnTurnEnd === true,
+    turnEndMove,
+    autoMoveToReviewOnTurnEnd: turnEndMove === 'review',
     ...(kickoffPromptTemplate ? { kickoffPromptTemplate } : {}),
     ...(generateModel ? { generateModel } : {}),
     generateSubtasks: settings?.generateSubtasks === true,
@@ -1164,7 +1169,7 @@ function hasDomainData(state) {
   if (state.tasks.length > 0 || state.labels.length > 0 || (state.routines?.length ?? 0) > 0) return true
   if (Object.keys(state.sessionLinks ?? {}).length > 0) return true
   if (Object.keys(state.assets ?? {}).length > 0) return true
-  if (state.settings?.autoMoveToReviewOnTurnEnd === true) return true
+  if (resolveTurnEndMove(state.settings) !== 'off') return true
   if (state.settings?.kickoffPromptTemplate) return true
   if (state.settings?.generateModel) return true
   if (state.settings?.generateSubtasks === true) return true
@@ -2174,6 +2179,18 @@ export function createBoardFsStore({
     if (!isRecord(parsed)) {
       return makeErr(path, 'invalid_yaml', { line: 1, hint: 'schema/settings.yaml must be a YAML mapping object.' })
     }
+    if (parsed.turnEndMove !== undefined) {
+      try {
+        normalizeTurnEndMove(parsed.turnEndMove, { strict: true })
+      } catch (error) {
+        return makeErr(path, 'invalid_field', {
+          field: 'turnEndMove',
+          got: parsed.turnEndMove,
+          allowed: TURN_END_MOVES,
+          hint: error?.message || `turnEndMove must be one of ${TURN_END_MOVES.join(', ')}.`,
+        })
+      }
+    }
     if (parsed.autoMoveToReviewOnTurnEnd !== undefined && typeof parsed.autoMoveToReviewOnTurnEnd !== 'boolean') {
       return makeErr(path, 'invalid_field', {
         field: 'autoMoveToReviewOnTurnEnd',
@@ -2223,8 +2240,12 @@ export function createBoardFsStore({
         hint: 'generateSubtasks must be a boolean.',
       })
     }
+    const turnEndMove = normalizeTurnEndMove(parsed.turnEndMove, {
+      legacyAutoReview: parsed.autoMoveToReviewOnTurnEnd === true,
+    })
     const settings = {
-      autoMoveToReviewOnTurnEnd: parsed.autoMoveToReviewOnTurnEnd === true,
+      turnEndMove,
+      autoMoveToReviewOnTurnEnd: turnEndMove === 'review',
       kickoffPromptTemplate: rawTemplate,
       generateModel,
       generateSubtasks: parsed.generateSubtasks === true,
@@ -3882,8 +3903,12 @@ export function createBoardFsStore({
       const raw = await readFile(join(sDir, 'settings.yaml'), 'utf8')
       const parsed = parseYaml(raw)
       if (isRecord(parsed)) {
+        const turnEndMove = normalizeTurnEndMove(parsed.turnEndMove, {
+          legacyAutoReview: parsed.autoMoveToReviewOnTurnEnd === true,
+        })
         settings = {
-          autoMoveToReviewOnTurnEnd: parsed.autoMoveToReviewOnTurnEnd === true,
+          turnEndMove,
+          autoMoveToReviewOnTurnEnd: turnEndMove === 'review',
           kickoffPromptTemplate: normalizeKickoffTemplate(parsed.kickoffPromptTemplate),
           generateModel: normalizeGenerateModel(parsed.generateModel),
           generateSubtasks: parsed.generateSubtasks === true,
