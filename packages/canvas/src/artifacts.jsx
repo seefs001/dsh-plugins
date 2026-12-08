@@ -187,6 +187,7 @@ export function Markdown({ content, style }) {
             marginTop: level === 1 ? 4 : 10,
             marginBottom: 4,
             lineHeight: 1.35,
+            overflowWrap: 'anywhere',
           }}
         >
           {renderInline(heading[2], theme, dispatch)}
@@ -276,8 +277,8 @@ export function Markdown({ content, style }) {
         <Tag key={blocks.length} style={{ margin: '4px 0', paddingLeft: ordered ? 20 : 18, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, lineHeight: 1.55, color: theme.text.primary }}>
           {items.map((item, idx) => (
             <li key={idx} style={{ listStyle: item.task ? 'none' : undefined, marginLeft: item.task ? -14 : 0, display: item.task ? 'flex' : undefined, alignItems: item.task ? 'flex-start' : undefined, gap: item.task ? 6 : undefined }}>
-              {item.task && <Icon name={item.checked ? 'CheckCircle2' : 'Square'} size={14} color={item.checked ? theme.status.success : theme.text.tertiary} style={{ marginTop: 3 }} />}
-              <span style={item.task && item.checked ? { textDecoration: 'line-through', color: theme.text.tertiary } : undefined}>
+              {item.task && <Icon name={item.checked ? 'CheckCircle2' : 'Square'} size={14} color={item.checked ? theme.status.success : theme.text.tertiary} style={{ marginTop: 3, flexShrink: 0 }} />}
+              <span style={item.task && item.checked ? { textDecoration: 'line-through', color: theme.text.tertiary, overflowWrap: 'anywhere' } : { overflowWrap: 'anywhere' }}>
                 {renderInline(item.text, theme, dispatch)}
               </span>
             </li>
@@ -287,12 +288,22 @@ export function Markdown({ content, style }) {
       continue
     }
     const para = []
-    while (i < lines.length && lines[i].trim() && !lines[i].trim().startsWith('#') && !lines[i].trim().startsWith('```') && !lines[i].trim().startsWith('>')) {
+    while (
+      i < lines.length
+      && lines[i].trim()
+      && !lines[i].trim().startsWith('#')
+      && !lines[i].trim().startsWith('```')
+      && !lines[i].trim().startsWith('>')
+      && !/^---+$|^\*\*\*+$/.test(lines[i].trim())
+      && !/^\s*[-*+]\s+/.test(lines[i])
+      && !/^\s*\d+\.\s+/.test(lines[i])
+      && !(lines[i].includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1]))
+    ) {
       para.push(lines[i])
       i++
     }
     blocks.push(
-      <p key={blocks.length} style={{ margin: '4px 0', fontSize: 13.5, lineHeight: 1.6, color: theme.text.primary }}>
+      <p key={blocks.length} style={{ margin: '4px 0', fontSize: 13.5, lineHeight: 1.6, color: theme.text.primary, overflowWrap: 'anywhere' }}>
         {renderInline(para.join(' '), theme, dispatch)}
       </p>,
     )
@@ -305,11 +316,18 @@ export function Markdown({ content, style }) {
   )
 }
 
+function isImeEvent(e) {
+  return Boolean(e?.isComposing || e?.nativeEvent?.isComposing || e?.keyCode === 229)
+}
+
 export function Modal({ open, title, subtitle, onClose, width = 560, footer, children }) {
   const theme = useHostTheme()
   React.useEffect(() => {
     if (!open) return undefined
-    const onKey = e => { if (e.key === 'Escape') onClose?.() }
+    const onKey = e => {
+      if (isImeEvent(e)) return
+      if (e.key === 'Escape') onClose?.()
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
@@ -345,23 +363,23 @@ export function Modal({ open, title, subtitle, onClose, width = 560, footer, chi
           overflow: 'hidden',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: `1px solid ${theme.stroke.secondary}` }}>
-          <div>
-            {title && <div style={{ fontSize: 14, fontWeight: 600 }}>{title}</div>}
-            {subtitle && <div style={{ fontSize: 12, color: theme.text.secondary, marginTop: 2 }}>{subtitle}</div>}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '12px 16px', borderBottom: `1px solid ${theme.stroke.secondary}`, flexShrink: 0 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            {title && <div style={{ fontSize: 14, fontWeight: 600, overflowWrap: 'anywhere' }}>{title}</div>}
+            {subtitle && <div style={{ fontSize: 12, color: theme.text.secondary, marginTop: 2, overflowWrap: 'anywhere' }}>{subtitle}</div>}
           </div>
           <button
             type="button"
             onClick={() => onClose?.()}
-            style={{ background: 'transparent', border: 'none', color: theme.text.secondary, cursor: 'pointer', padding: 4, borderRadius: 6 }}
+            style={{ background: 'transparent', border: 'none', color: theme.text.secondary, cursor: 'pointer', padding: 4, borderRadius: 6, flexShrink: 0 }}
             aria-label="Close"
           >
             <Icon name="X" size={16} />
           </button>
         </div>
-        <div style={{ padding: 16, overflowY: 'auto', flex: 1 }}>{children}</div>
+        <div style={{ padding: 16, overflowY: 'auto', flex: 1, minHeight: 0 }}>{children}</div>
         {footer && (
-          <div style={{ padding: '10px 16px', borderTop: `1px solid ${theme.stroke.secondary}`, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <div style={{ padding: '10px 16px', borderTop: `1px solid ${theme.stroke.secondary}`, display: 'flex', justifyContent: 'flex-end', gap: 8, flexShrink: 0 }}>
             {footer}
           </div>
         )}
@@ -374,7 +392,10 @@ export function Drawer({ open, title, subtitle, onClose, width = 420, side = 'ri
   const theme = useHostTheme()
   React.useEffect(() => {
     if (!open) return undefined
-    const onKey = e => { if (e.key === 'Escape') onClose?.() }
+    const onKey = e => {
+      if (isImeEvent(e)) return
+      if (e.key === 'Escape') onClose?.()
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
@@ -407,23 +428,23 @@ export function Drawer({ open, title, subtitle, onClose, width = 420, side = 'ri
           boxShadow: `0 0 40px ${theme.palette.mask}`,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: `1px solid ${theme.stroke.secondary}` }}>
-          <div>
-            {title && <div style={{ fontSize: 14, fontWeight: 600 }}>{title}</div>}
-            {subtitle && <div style={{ fontSize: 12, color: theme.text.secondary, marginTop: 2 }}>{subtitle}</div>}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '12px 16px', borderBottom: `1px solid ${theme.stroke.secondary}`, flexShrink: 0 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            {title && <div style={{ fontSize: 14, fontWeight: 600, overflowWrap: 'anywhere' }}>{title}</div>}
+            {subtitle && <div style={{ fontSize: 12, color: theme.text.secondary, marginTop: 2, overflowWrap: 'anywhere' }}>{subtitle}</div>}
           </div>
           <button
             type="button"
             onClick={() => onClose?.()}
-            style={{ background: 'transparent', border: 'none', color: theme.text.secondary, cursor: 'pointer', padding: 4, borderRadius: 6 }}
+            style={{ background: 'transparent', border: 'none', color: theme.text.secondary, cursor: 'pointer', padding: 4, borderRadius: 6, flexShrink: 0 }}
             aria-label="Close"
           >
             <Icon name="X" size={16} />
           </button>
         </div>
-        <div style={{ padding: 16, overflowY: 'auto', flex: 1 }}>{children}</div>
+        <div style={{ padding: 16, overflowY: 'auto', flex: 1, minHeight: 0 }}>{children}</div>
         {footer && (
-          <div style={{ padding: '10px 16px', borderTop: `1px solid ${theme.stroke.secondary}`, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <div style={{ padding: '10px 16px', borderTop: `1px solid ${theme.stroke.secondary}`, display: 'flex', justifyContent: 'flex-end', gap: 8, flexShrink: 0 }}>
             {footer}
           </div>
         )}
@@ -451,6 +472,9 @@ export function SplitPane({
     : (typeof leftWidth === 'string' && leftWidth.endsWith('%') ? Math.max(0.18, Math.min(0.82, parseFloat(leftWidth) / 100 || 0.34)) : 0.38)
   const [ratio, setRatio] = React.useState(initialRatio)
   const [wide, setWide] = React.useState(true)
+  const dragCleanupRef = React.useRef(null)
+
+  React.useEffect(() => () => { dragCleanupRef.current?.() }, [])
 
   React.useLayoutEffect(() => {
     if (!resizable) return undefined
@@ -490,6 +514,7 @@ export function SplitPane({
     const el = wrapRef.current
     if (!el) return
     e.preventDefault()
+    dragCleanupRef.current?.()
     const rect = el.getBoundingClientRect()
     const onMove = ev => {
       if (rect.width <= 0) return
@@ -499,12 +524,16 @@ export function SplitPane({
       setRatio(next)
       onRatioChange?.(next)
     }
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointerup', cleanup)
+      window.removeEventListener('pointercancel', cleanup)
+      dragCleanupRef.current = null
     }
+    dragCleanupRef.current = cleanup
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointerup', cleanup)
+    window.addEventListener('pointercancel', cleanup)
   }
 
   return (
@@ -622,8 +651,11 @@ export function SearchInput({ value = '', onChange, placeholder = 'Search...', s
 
 export function KeyValue({ items = [], columns = 2, style }) {
   const theme = useHostTheme()
+  const template = columns <= 1
+    ? 'minmax(0, 1fr)'
+    : `repeat(auto-fit, minmax(min(100%, ${columns >= 3 ? 140 : 150}px), 1fr))`
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: 10, ...style }}>
+    <div style={{ display: 'grid', gridTemplateColumns: template, gap: 10, ...style }}>
       {items.map((item, idx) => (
         <div key={item.key ?? idx} style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '8px 10px', borderRadius: theme.radius.sm, background: theme.bg.chrome, border: `1px solid ${theme.stroke.secondary}` }}>
           <span style={{ fontSize: 11, color: theme.text.tertiary }}>{item.label}</span>

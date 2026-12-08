@@ -14,8 +14,8 @@ window.__ModuleLoader__.load({
       en: {
         title: 'Canvas',
         subtitle: 'Live sandboxed preview for pages, diagrams, and interactive content',
-        on: 'On',
-        off: 'Off',
+        on: 'AI on',
+        off: 'AI off',
         aiHint: 'Allow the agent to create and edit canvases in this session',
         newCanvas: 'New',
         newTitle: 'New Canvas',
@@ -129,8 +129,8 @@ window.__ModuleLoader__.load({
       zh: {
         title: '画布',
         subtitle: '实时预览网页、图表与交互内容',
-        on: '已开启',
-        off: '已关闭',
+        on: 'AI 已开',
+        off: 'AI 已关',
         aiHint: '允许智能体在当前会话创建和修改画布',
         newCanvas: '新建',
         newTitle: '新建画布',
@@ -181,7 +181,7 @@ window.__ModuleLoader__.load({
         preview: '预览',
         source: '源码',
         history: '历史',
-        inspect: '诊断与状态',
+        inspect: '诊断',
         save: '保存改动',
         saving: '保存中…',
         copy: '复制',
@@ -243,7 +243,7 @@ window.__ModuleLoader__.load({
       },
     }
 
-    const SANDBOX_UTILITY_CSS = 'html,body{margin:0;padding:0;min-height:100%;width:100%;max-width:100%;overflow-x:clip}*{box-sizing:border-box}'
+    const SANDBOX_UTILITY_CSS = 'html,body{margin:0;padding:0;min-height:100%;width:100%;max-width:100%;overflow-x:clip}*{box-sizing:border-box}:is(input,select,textarea,button):focus-visible{outline:2px solid var(--cv-accent,#4f8ff7);outline-offset:-1px}'
       + '.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.block{display:block}.hidden{display:none}'
       + '.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}'
       + [['center', 'center'], ['start', 'flex-start'], ['end', 'flex-end']].map(([k, v]) => `.items-${k}{align-items:${v}}.justify-${k === 'start' ? 'between' : k}{justify-content:${k === 'start' ? 'space-between' : v}}`).join('')
@@ -296,9 +296,9 @@ window.__ModuleLoader__.load({
       }
     }
     const pickName = (tp, canvases) => pickAvailableName(tp.slug, tp.kind, canvases)
-    const ic = (name, fallback) => {
+    const ic = (name, fallback, size = 14) => {
       const C = primitives?.[`Icon${name}OutlineRegular`]
-      return C ? h(C, { size: 14, 'aria-hidden': 'true' }) : h('span', { 'aria-hidden': 'true' }, fallback)
+      return C ? h(C, { size, 'aria-hidden': 'true' }) : h('span', { 'aria-hidden': 'true' }, fallback)
     }
     const withTip = (label, el, opts) => {
       const TooltipComp = primitives?.Tooltip
@@ -308,7 +308,7 @@ window.__ModuleLoader__.load({
       return el
     }
 
-    const encode = s => encodeURIComponent(s)
+    const encode = s => encodeURIComponent(s).replace(/%3A/gi, ':')
     const fileAddress = (sessionId, path) => `dsh-resource://file/session/${encode(sessionId)}/${path.replace(/\\/g, '/').split('/').map(encode).join('/')}`
 
     function resolveTargetPath(cwd, target) {
@@ -559,9 +559,12 @@ window.__ModuleLoader__.load({
       }, [mod, load])
       if (mod?.HistoryDiffView) return h(mod.HistoryDiffView, props)
       if (err) {
+        const Btn = primitives?.Button
         return h('div', { className: 'cv-empty', role: 'alert' },
           h('p', null, err),
-          h('button', { type: 'button', className: 'cv-sw', onClick: load }, props.t('reload')))
+          Btn
+            ? h(Btn, { variant: 'outline', size: 'sm', onClick: load }, props.t('reload'))
+            : h('button', { type: 'button', className: 'cv-fallback-btn', onClick: load }, props.t('reload')))
       }
       return h('div', { className: 'cv-empty', role: 'status' }, props.t('loadingRuntime'))
     }
@@ -1042,19 +1045,20 @@ window.__ModuleLoader__.load({
           const active = Boolean(enabled) || count > 0
           const tip = t(enabled ? 'disableSession' : 'enableSession')
           const panelLabel = count ? `${t('dockOpen')} · ${t('activeCount', { n: count })}` : t('dockOpen')
-          return h('span', { className: 'cv-anchor', 'data-canvas': '' },
-            withTip(tip, h('button', {
-              type: 'button', className: 'cv-trigger', 'data-compact': active ? undefined : '',
-              'aria-label': tip, 'aria-pressed': Boolean(enabled),
-              title: primitives?.Tooltip ? undefined : tip, disabled: busy || enabled === null, onClick: toggle,
-            },
-            h(CanvasIcon, { size: 14 }),
-            active && h('span', { className: 'cv-trigger-label' }, t('title')),
-            count > 0 && h('span', { className: 'cv-mode' }, t(enabled ? 'on' : 'off'))), { side: 'top' }),
-            active && withTip(panelLabel, h('button', {
-              type: 'button', className: 'cv-trigger cv-open-panel', 'aria-label': panelLabel,
-              title: primitives?.Tooltip ? undefined : panelLabel, onClick: () => openSidebar(),
-            }, count > 0 ? count : null, ic('ChevronRight', '›')), { side: 'top' }),
+          return h('span', { className: 'cv-anchor-wrap', 'data-canvas': '' },
+            h('span', { className: 'cv-anchor' },
+              withTip(tip, h('button', {
+                type: 'button', className: 'cv-trigger', 'data-compact': active ? undefined : '',
+                'aria-label': tip, 'aria-pressed': Boolean(enabled),
+                title: primitives?.Tooltip ? undefined : tip, disabled: busy || enabled === null, onClick: toggle,
+              },
+              h(CanvasIcon, { size: 14 }),
+              active && h('span', { className: 'cv-trigger-label' }, t('title')),
+              count > 0 && h('span', { className: 'cv-mode' }, t(enabled ? 'on' : 'off'))), { side: 'top' }),
+              active && withTip(panelLabel, h('button', {
+                type: 'button', className: 'cv-trigger cv-open-panel', 'aria-label': panelLabel,
+                title: primitives?.Tooltip ? undefined : panelLabel, onClick: () => openSidebar(),
+              }, count > 0 ? count : null, ic('ChevronRight', '›')), { side: 'top' })),
             error && h('span', { className: 'cv-err', role: 'alert' }, error))
         }
 
@@ -1185,7 +1189,6 @@ window.__ModuleLoader__.load({
           const framePortRef = React.useRef(null)
           const toastSeqRef = React.useRef(0)
           const seenRef = React.useRef({ path: '', source: '' })
-          const moreBtnRef = React.useRef(null)
           const handledNavigation = React.useRef(null)
 
           const summary = canvases.find(c => c.path === snapshot.activePath) ?? canvases[0] ?? null
@@ -1339,7 +1342,7 @@ window.__ModuleLoader__.load({
             setDialog(null)
             setBatchMode(false)
             setSelected(new Set())
-            setUndo({ items })
+            setUndo({ id: ++toastSeqRef.current, items })
           })
 
           const handleUndo = () => {
@@ -1525,16 +1528,18 @@ window.__ModuleLoader__.load({
           const textBtn = (label, onClick, extra = {}) => {
             const { primary, danger, icon, variant, className, ...rest } = extra
             const resolvedVariant = variant ?? (primary ? 'primary' : 'outline')
-            const btnClass = [danger && 'cv-btn-danger', className].filter(Boolean).join(' ') || undefined
+            const btnClass = ['cv-text-btn', danger && 'cv-btn-danger', className].filter(Boolean).join(' ')
             return ButtonComp
               ? h(ButtonComp, { variant: resolvedVariant, size: 'sm', icon, className: btnClass, onClick, ...rest }, label)
-              : h('button', { type: rest.type ?? 'button', className: btnClass, onClick, ...rest }, icon, label)
+              : h('button', { type: rest.type ?? 'button', className: `cv-fallback-btn ${btnClass}`, onClick, ...rest }, icon, label)
           }
           const field = (props, icon) => (InputComp ? h(InputComp, { icon, ...props }) : h('input', props))
 
           const menuActions = {
             manage: () => setManaging(true),
             refresh: () => run(() => op({ action: 'refresh' })),
+            split: () => setDockMode(v => !v),
+            fullscreen: () => setFullscreen(true),
             rename: () => openRename(active),
             duplicate: () => duplicate(active),
             open: () => handleAction({ type: 'openFile', path: active.path }),
@@ -1544,6 +1549,10 @@ window.__ModuleLoader__.load({
           const menuItems = [
             n > 0 && { id: 'manage', label: t('manageAll', { n }), icon: ic('Layers', '') },
             { id: 'refresh', label: t('refresh'), icon: ic('Refresh', '') },
+            ...(active && !showManager ? [
+              { id: 'split', label: t(dockMode ? 'exitSplit' : 'splitView'), icon: ic('CompareSplit', '') },
+              active.compiled && { id: 'fullscreen', label: t('fullscreen'), icon: ic('Fullscreen', '') },
+            ] : []),
             ...(active ? [
               { type: 'separator', id: 's1' },
               { id: 'rename', label: `${t('rename')}…`, icon: ic('Edit', '') },
@@ -1560,7 +1569,6 @@ window.__ModuleLoader__.load({
             menuActions[id]?.()
           }
           const moreBtn = iconBtn(t('more'), ic('Ellipsis', '⋯'), () => setMenuOpen(v => !v), {
-            ref: moreBtnRef,
             'aria-haspopup': 'menu',
             'aria-expanded': menuOpen,
             tipDisabled: menuOpen,
@@ -1602,6 +1610,7 @@ window.__ModuleLoader__.load({
                 : h('button', {
                   type: 'button',
                   role: 'switch',
+                  className: 'cv-fallback-btn',
                   'aria-checked': snapshot.enabled,
                   'aria-label': t('aiHint'),
                   title: t('aiHint'),
@@ -1609,20 +1618,21 @@ window.__ModuleLoader__.load({
                   onClick: handleToggle,
                 }, t(snapshot.enabled ? 'on' : 'off')),
               effectiveCwd && iconBtn(t('newTitle'), ic('Plus', '+'), openCreate, { disabled: busy }),
-              active && !showManager && iconBtn(t(dockMode ? 'exitSplit' : 'splitView'), ic('CompareSplit', '◫'), () => setDockMode(v => !v), { 'aria-pressed': dockMode, className: dockMode ? 'is-active' : undefined }),
-              active?.compiled && !showManager && iconBtn(t('fullscreen'), ic('Fullscreen', '⤢'), () => setFullscreen(true)),
-              effectiveCwd && moreBtn,
-              effectiveCwd && MenuComp && h(MenuComp, {
-                open: menuOpen,
-                anchorRef: moreBtnRef,
-                items: menuItems,
-                side: 'bottom',
-                align: 'end',
-                portal: true,
-                compact: true,
-                onSelect: onMenu,
-                onClose: closeMenu,
-              })))
+              active && !showManager && iconBtn(t(dockMode ? 'exitSplit' : 'splitView'), ic('CompareSplit', '◫'), () => setDockMode(v => !v), { 'aria-pressed': dockMode, className: dockMode ? 'cv-head-opt is-active' : 'cv-head-opt' }),
+              active?.compiled && !showManager && iconBtn(t('fullscreen'), ic('Fullscreen', '⤢'), () => setFullscreen(true), { className: 'cv-head-opt' }),
+              effectiveCwd && (MenuComp
+                ? h(MenuComp, {
+                  open: menuOpen,
+                  anchor: moreBtn,
+                  items: menuItems,
+                  side: 'bottom',
+                  align: 'end',
+                  portal: true,
+                  compact: true,
+                  onSelect: onMenu,
+                  onClose: closeMenu,
+                })
+                : moreBtn)))
 
           const renderManager = () => {
             const q = n >= 4 ? query.trim().toLowerCase() : ''
@@ -1661,7 +1671,7 @@ window.__ModuleLoader__.load({
                     batchMode && CheckboxComp && h('span', { className: 'cv-batch-check' },
                       h(CheckboxComp, {
                         checked: on,
-                        label: h('span', { className: 'cv-sr-only' }, c.title),
+                        label: c.title,
                         onChange: () => toggleSel(c.path),
                       })),
                     h('button', {
@@ -1673,16 +1683,16 @@ window.__ModuleLoader__.load({
                     },
                     h('span', { className: 'cv-item-text' },
                       h('span', { className: 'cv-row' },
-                        FileTypeIconComp && c.relativePath ? h(FileTypeIconComp, { path: c.relativePath, size: 15 }) : null,
+                        FileTypeIconComp && c.relativePath ? h(FileTypeIconComp, { path: c.relativePath, size: 15, className: 'cv-ft-icon' }) : null,
                         h('span', { className: 'cv-ellipsis' }, c.title)),
                       h('span', { className: 'cv-meta' },
                         PathLabelComp && c.relativePath
                           ? h(PathLabelComp, { path: c.relativePath, className: 'cv-path-lbl' })
                           : h('span', { className: 'cv-ellipsis' }, c.relativePath),
-                        TagComp ? h(TagComp, { tone: 'neutral' }, kindLabel(c)) : h('span', null, kindLabel(c)),
-                        c.errorCount > 0 && h('span', { className: 'cv-err' }, t('tsErrors', { n: c.errorCount })),
-                        h('span', null, t('revLabel', { n: c.revision })),
-                        h('span', null, ago(c.mtimeMs))))),
+                        TagComp ? h(TagComp, { tone: 'neutral' }, kindLabel(c)) : h('span', { className: 'cv-meta-item' }, kindLabel(c)),
+                        c.errorCount > 0 && h('span', { className: 'cv-err cv-meta-item' }, t('tsErrors', { n: c.errorCount })),
+                        h('span', { className: 'cv-meta-item' }, t('revLabel', { n: c.revision })),
+                        h('span', { className: 'cv-meta-item' }, ago(c.mtimeMs))))),
                     !batchMode && h('span', { className: 'cv-acts' },
                       iconBtn(t('rename'), ic('Edit', '✎'), () => openRename(c), { disabled: busy, side: 'top' }),
                       iconBtn(t('duplicate'), ic('Copy', '⧉'), () => duplicate(c), { disabled: busy, side: 'top' }),
@@ -1746,7 +1756,7 @@ window.__ModuleLoader__.load({
                 'aria-label': t('iteratePlaceholder'),
                 onChange: e => setIterateText(e.target.value),
               }),
-              textBtn(t('iterateSend'), undefined, { type: 'submit', primary: true, disabled: !iterateText.trim() })))
+              textBtn(t('iterateSend'), undefined, { type: 'submit', primary: true, className: 'cv-iter-btn', disabled: !iterateText.trim() })))
 
           const renderSourcePane = () => h('div', { className: 'cv-scroll' },
             diskChanged && h('div', { className: 'cv-notice cv-inline', role: 'status' },
@@ -1754,11 +1764,11 @@ window.__ModuleLoader__.load({
               textBtn(t('reload'), () => guard(discardEdits), { icon: ic('Refresh', '') })),
             h('div', { className: 'cv-editor-bar' },
               h('span', { className: 'cv-row' },
-                FileTypeIconComp && active.relativePath ? h(FileTypeIconComp, { path: active.relativePath, size: 15 }) : null,
+                FileTypeIconComp && active.relativePath ? h(FileTypeIconComp, { path: active.relativePath, size: 15, className: 'cv-ft-icon' }) : null,
                 PathLabelComp && active.relativePath
                   ? h(PathLabelComp, { path: active.relativePath, className: 'cv-editor-path' })
                   : h('span', { className: 'cv-editor-path cv-ellipsis' }, active.relativePath)),
-              h('div', { className: 'cv-row' },
+              h('div', { className: 'cv-row-wrap' },
                 dirty && (TagComp ? h(TagComp, { tone: 'warning' }, t('unsaved')) : h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, t('unsaved'))),
                 dirty && textBtn(t('diff'), () => {
                   setInitialCompare({ fromRev: active.revision, toRev: 'draft', seq: Date.now() })
@@ -1815,7 +1825,6 @@ window.__ModuleLoader__.load({
                     renderSource: renderSourcePane,
                     renderHistory: renderHistoryPane,
                     renderInspect: renderInspectPane,
-                    onExitDock: () => setDockMode(false),
                     t,
                   })
                   : h('div', { className: 'cv-empty', role: 'status' }, t('loadingRuntime')))
@@ -1830,14 +1839,25 @@ window.__ModuleLoader__.load({
                 : t(name),
             }))
             return h(React.Fragment, null,
-              h(SegmentedTabsComp, {
-                size: 'sm',
-                className: 'cv-tabs-bar',
-                label: t('title'),
-                value: view,
-                onChange: setView,
-                items: tabItems,
-              }),
+              SegmentedTabsComp
+                ? h(SegmentedTabsComp, {
+                  size: 'sm',
+                  className: 'cv-tabs-bar',
+                  label: t('title'),
+                  value: view,
+                  onChange: setView,
+                  items: tabItems,
+                })
+                : h('div', { className: 'cv-tabs-bar cv-tabs-fallback', role: 'tablist', 'aria-label': t('title') },
+                  tabItems.map(item => h('button', {
+                    key: item.value,
+                    id: item.id,
+                    type: 'button',
+                    role: 'tab',
+                    'aria-selected': item.value === view,
+                    'aria-controls': item.panelId,
+                    onClick: () => setView(item.value),
+                  }, item.label))),
 
               hasErrors && h('div', { className: 'cv-banner', role: 'alert' },
                 h('span', { className: 'cv-ellipsis' }, runtimeErr ? `${t('runtimeError')}: ${runtimeErr}` : t('tsErrors', { n: active.errorCount }),
@@ -1868,7 +1888,7 @@ window.__ModuleLoader__.load({
             }),
             toast && !ToastComp && h('div', { className: 'cv-notice', role: 'status' }, toast.text),
             undo && ToastComp && h(ToastComp, {
-              key: `cv-undo-${undo.items.length}`,
+              key: `cv-undo-${undo.id}`,
               text: t('deletedN', { n: undo.items.length }),
               holdMs: 8000,
               actions: [{ prefix: ' · ', label: t('undo'), onClick: handleUndo }],
@@ -1965,7 +1985,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `.cv-anchor,.cv,.cv-tv{--cv-l1:var(--dsw-alias-label-primary);--cv-l2:var(--dsw-alias-label-secondary);--cv-l3:var(--dsw-alias-label-tertiary);--cv-bg:var(--dsw-alias-bg-base);--cv-cf:var(--dsw-alias-card-fill);--cv-mp:var(--dsw-alias-bg-module-platform);--cv-cb:var(--dsw-alias-markdown-code-block);--cv-rx:var(--dsw-radius-xs);--cv-r:var(--dsw-radius-sm);--cv-m:var(--ds-font-family-code,ui-monospace,monospace);--cv-b3:.5px solid var(--dsw-alias-border-l3);--cv-b2:.5px solid var(--dsw-alias-border-l2);--cv-b1:.5px solid var(--dsw-alias-border-l1);--cv-e:var(--dsw-alias-state-error-primary);--cv-h:var(--dsw-alias-interactive-bg-hover);--cv-ac:var(--dsw-alias-state-business-primary)}.cv-panel,.cv-mgr,.cv-list,.cv-item-text,.cv-form,.cv-chip,.cv-body,.cv-frame-wrap,.cv-scroll,.cv-empty,.cv-diag-list,.cv-tv,.cv-tv-body,.cv-dialog[open]{display:flex;flex-direction:column}.cv-head,.cv-row,.cv-row-wrap,.cv-sw,.cv-mgr-bar,.cv-item,.cv-item-main,.cv-inline,.cv-banner,.cv-iterate,.cv-editor-bar,.cv-diag-meta,.cv-dialog-head{display:flex;align-items:center}.cv-trigger,.cv-pill,.cv-tools,.cv-ai-toggle,.cv-toolcard-actions,.cv-tv-open{display:inline-flex;align-items:center}.cv-trigger svg,.cv-tab-icon,.cv-pill,.cv-head,.cv-chev,.cv-err-dot,.cv-tools,.cv-ai-toggle,.cv-icon.cv-icon,.cv-mgr-bar,.cv-search,.cv-batch-check,.cv-acts,.cv-tabs-bar,.cv-banner,.cv-notice,.cv-iterate,.cv-dialog-head,.cv-tv-sep,.cv-tv-suffix{flex:none}.cv-mgr,.cv-body,.cv-frame-wrap,.cv-list,.cv-scroll,.cv-item-main,.cv-item-text,.cv-sw,.cv-frame,.cv-iterate-input,.cv-empty{flex:1 1 0}.cv-mgr,.cv-body,.cv-frame-wrap,.cv-list,.cv-scroll,.cv-panel{min-height:0}.cv-anchor,.cv,.cv-frame-wrap,.cv-ellipsis,.cv-row,.cv-row-wrap,.cv-sw,.cv-item-main,.cv-item-text,.cv-meta,.cv-iterate-input,.cv-tv,.cv-tv-row,.cv-tv-body,.cv-tv-summary,.cv-tv-io-text{min-width:0}.cv-list,.cv-scroll,.cv-tv-io-sec{overscroll-behavior:contain}.cv-anchor,.cv-trigger,.cv-sw,.cv-item,.cv-chip,.cv-banner,.cv-notice,.cv-textarea,.cv-diag,.cv-pre{border-radius:var(--cv-r)}.cv-pill,.cv-tv-open{border-radius:999px}.cv-dialog,.cv-tv-io{border-radius:var(--dsw-radius-lg)}.cv-hint,.cv-editor-path,.cv-textarea,.cv-diag-meta,.cv-pre{font-family:var(--cv-m)}.cv-pre,.cv-tv-io{border:var(--cv-b1)}.cv-textarea,.cv-diag{border:var(--cv-b2)}.cv-panel,.cv-frame,.cv-dialog,.cv-tv-open{background:var(--cv-bg)}.cv-iterate,.cv-diag,.cv-dialog-head{background:var(--cv-cf)}.cv-textarea,.cv-pre,.cv-tv-io{background:var(--cv-cb)}.cv-pre,.cv-tv-io-text{white-space:pre-wrap;word-break:break-word}.cv-grow,.cv-chip,.cv-warn,.cv-banner,.cv-notice,.cv-textarea,.cv-diag{font-size:12px}.cv-count,.cv-pill,.cv-meta,.cv-diag-meta,.cv-tv-open{font-size:11px}.cv-ai-label,.cv-chip span,.cv-hint,.cv-editor-path,.cv-pre{font-size:11.5px}.cv-tabs-bar,.cv-banner,.cv-notice{margin:8px 14px 0}.cv-trigger,.cv,.cv-dialog{box-sizing:border-box}.cv-anchor,.cv-trigger,.cv-ellipsis,.cv-meta,.cv-body,.cv-frame-wrap,.cv-dialog,.cv-tv-summary{overflow:hidden}.cv-inline,.cv-banner,.cv-editor-bar,.cv-dialog-head{justify-content:space-between}.cv-list,.cv-form :is(p,ul),.cv-diag-list{list-style:none;margin:0;padding:0}.cv-pill,.cv-sw,.cv-ai-label,.cv-item-text,.cv-empty h2{font-weight:500}.cv-trigger[aria-pressed=true],.cv,.cv-textarea,.cv-empty h2,.cv-dialog{color:var(--cv-l1)}.cv-mode,.cv-pill[data-tone=neutral],.cv-ai-label,.cv-icon.cv-icon,.cv-grow,.cv-muted,.cv-notice,.cv-tv-io-text,.cv-tv-open{color:var(--cv-l2)}.cv-trigger,.cv-count,.cv-tab-icon,.cv-chev,.cv-meta,.cv-chip span,.cv-hint,.cv-editor-path,.cv-empty{color:var(--cv-l3)}.cv-icon.cv-icon[data-danger],.cv-err,.cv-warn,.cv-btn-danger.cv-btn-danger,.cv-banner,.cv-diag-meta,.cv-tv-summary.is-err,.cv-tv-io-text[data-error]{color:var(--cv-e)}.cv-trigger,:where(.cv) button,.cv-tv-open{cursor:pointer}.cv-anchor{display:inline-flex;max-width:100%;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}.cv-trigger{gap:6px;max-width:100%;margin:0;padding:1px 8px;border:0;background:0 0;font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}.cv-trigger[data-compact]{padding:1px 4px}.cv-trigger:not(:last-child){border-radius:var(--cv-r) 0 0 var(--cv-r)}.cv-trigger svg{width:14px;height:14px}.cv-open-panel{min-width:26px;justify-content:center;border-inline-start:1px solid var(--dsw-alias-border-l2);border-radius:0 var(--cv-r) var(--cv-r) 0;padding:1px 5px}.cv-mode{font-size:.92em}.cv-trigger[aria-pressed=true]{background:var(--dsw-alias-button-ghost-active-fill)}.cv-count{font-weight:400;font-variant-numeric:tabular-nums}.cv{font-size:13px;line-height:20px}:where(.cv) *,:where(.cv) *::before,:where(.cv) *::after{box-sizing:border-box}:where(.cv) :is(button,select,input,textarea){font:inherit;color:inherit;margin:0}:where(.cv) button{background:0 0;border:0;padding:0;text-align:left}.cv-trigger:focus-visible,.cv :focus-visible,.cv-tv-open:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--cv-ac));outline-offset:-2px}.cv-tv-open:focus-visible{outline-offset:1px}.cv-ellipsis{white-space:nowrap;text-overflow:ellipsis}.cv-pill{gap:4px;height:20px;padding:0 7px}.cv-pill[data-tone=neutral],.cv-notice{background:var(--cv-mp)}.cv-panel{height:100%}.cv-head{gap:6px;height:40px;padding:0 8px;border-bottom:var(--cv-b1)}.cv-row,.cv-inline,.cv-banner,.cv-editor-bar,.cv-diag-meta,.cv-form,.cv-foot,.cv-item-main{gap:8px}.cv-row-wrap,.cv-mgr-bar,.cv-chips,.cv-diag-list,.cv-iterate,.cv-sw,.cv-ai-toggle,.cv-meta{gap:6px}.cv-row-wrap,.cv-mgr-bar,.cv-editor-bar,.cv-dialog-head{flex-wrap:wrap}.cv-sw{height:28px;padding:0 8px}.cv-sw:disabled{cursor:default}.cv-chev{display:inline-flex}.cv-sw[aria-expanded=true] .cv-chev{transform:rotate(180deg)}.cv-err-dot{width:7px;height:7px;border-radius:50%;background:var(--cv-e)}.cv-tools,.cv-list,.cv-toolcard-actions{gap:4px}.cv-ai-label{white-space:nowrap}.cv-icon.cv-icon{width:28px;height:28px;padding:0}.cv-icon.is-active{background:var(--dsw-alias-interactive-bg-active);color:var(--cv-l1)}.cv-path-lbl{flex:1 1 0;min-width:0}.cv-mgr-bar{padding:8px 10px}.cv-grow{flex:1 1 auto}.cv-search{margin:0 10px 6px}.cv-search-field{width:100%}.cv-list{overflow-y:auto;padding:0 10px calc(16px + env(safe-area-inset-bottom))}.cv-item{border:.5px solid transparent}.cv-item[data-active]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-nav-item-active)}.cv-batch-check{padding-left:8px}.cv-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.cv-item-main{padding:6px 8px}.cv-meta{display:flex;white-space:nowrap;font-weight:400}.cv-acts{display:inline-flex;gap:2px;padding-right:4px;opacity:0}.cv-acts:focus-within,.cv-tv:focus-within>.cv-toolcard-actions{opacity:1}.cv-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.cv-chip{padding:8px 10px;border:var(--cv-b3)}.cv-chip[aria-checked=true]{border-color:var(--cv-ac)}.cv-hint{word-break:break-all}.cv-muted{margin:0}.cv-scroll>.cv-notice{margin:0}.cv-foot{display:flex;justify-content:flex-end}.cv-danger-fill.cv-danger-fill{--dsw-alias-button-primary-fill:var(--cv-e);--dsw-alias-button-primary-hover:var(--cv-e);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}.cv-banner{padding:7px 10px;background:var(--dsw-alias-interactive-bg-hover-danger);border:.5px solid color-mix(in srgb,var(--cv-e) 28%,transparent)}.cv-notice{padding:6px 10px}.cv-frame-wrap,.cv-tv{position:relative}.cv-frame{width:1px;min-width:100%;max-width:100%;height:100%;border:0}.cv-scroll{overflow-y:auto;padding:12px 14px calc(24px + env(safe-area-inset-bottom));gap:12px}.cv-iterate{padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:var(--cv-b1)}.cv-textarea{width:100%;flex:1 1 320px;min-height:280px;padding:10px 12px;line-height:18px;resize:none;tab-size:2}.cv-empty{align-items:center;justify-content:center;gap:10px;padding:48px 24px;text-align:center}.cv-empty h2{margin:0;font-size:15px}.cv-empty p{margin:0;max-width:360px;font-size:13px;line-height:20px}.cv-diag{padding:8px 10px}.cv-diag-meta{margin-bottom:3px}.cv-pre{margin:0;padding:10px 12px;line-height:17px;overflow-x:auto}.cv-dialog{width:96vw;height:92dvh;max-width:100vw;max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));padding:0;margin:auto;border:0;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent)}.cv-dialog::backdrop{background:var(--dsw-alias-bg-mask-1)}.cv-dialog-head{gap:10px;padding:10px 14px;border-bottom:var(--cv-b1)}.cv-tv{--cv-c:var(--dsw-alias-label-caption);--cv-th:calc(24px + var(--dsh-content-font-delta,0px))}.cv-tv-sep{width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--cv-c)}.cv-tv-summary,.cv-tv-suffix{font-size:var(--dsh-content-font-size-secondary,13px);line-height:var(--cv-th);white-space:nowrap}.cv-tv-summary{flex:0 1 auto;text-overflow:ellipsis}.cv-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label)}.cv-tv-suffix{margin-left:4px}.cv-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;font:var(--dsw-font-markdown-code-block-small)}.cv-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}.cv-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--cv-r)}.cv-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}.cv-tv-io-label{position:sticky;top:0;align-self:start;color:var(--cv-c)}.cv-toolcard-actions{position:absolute;top:0;right:0;height:var(--cv-th);padding-left:20px;background:linear-gradient(to right,transparent,var(--cv-bg) 18px);opacity:0;transition:opacity 100ms ease}.cv-toolcard-actions.is-acc{position:static;height:auto;padding-left:4px;background:none;opacity:1}.cv-tv-open{height:20px;padding:0 8px;border:var(--cv-b3);corner-shape:round;font:inherit;line-height:16px}@media (hover:hover){.cv-trigger:hover{background:var(--cv-h);color:var(--cv-l2)}:is(.cv-sw,.cv-chip,.cv-item):hover:not(:disabled){background:var(--cv-h)}.cv-item:hover .cv-acts,.cv-tv:hover>.cv-toolcard-actions{opacity:1}.cv-tv-open:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--cv-l1)}}@media (hover:none){.cv-acts{opacity:1}.cv-toolcard-actions{position:static;align-self:flex-start;height:auto;margin:2px 0 2px 4px;padding-left:0;background:none;opacity:1}}@container (max-width:460px){.cv-trigger-label,.cv-mode{display:none}}@media (max-width:600px){.cv-anchor{flex:none}.cv-trigger{min-height:26px;gap:4px;padding:1px 5px}.cv-trigger[data-compact]{padding:1px 4px}.cv-open-panel{padding:1px 5px}.cv-trigger-label,.cv-mode{display:none}.cv-dialog{width:100vw;height:100dvh;max-height:100dvh;border-radius:0}.cv-dialog-head{padding-top:calc(10px + env(safe-area-inset-top))}.cv-dialog .cv-body{padding-bottom:env(safe-area-inset-bottom)}}@media (pointer:coarse){.cv-textarea,.cv .cv-iterate-input,.cv input,.cv select{font-size:16px}.cv-icon.cv-icon{width:36px;height:36px}.cv-sw{min-height:36px}.cv-item-main{min-height:40px}.cv-trigger{min-height:30px}.cv-tv-open{min-height:28px;padding:0 10px}}@media (prefers-reduced-motion:reduce){.cv-toolcard-actions,.cv-trigger,.cv-chev{transition:none}}` },
+      'client.css': { text: () => `.cv-anchor-wrap,.cv-anchor,.cv,.cv-tv{--cv-l1:var(--dsw-alias-label-primary);--cv-l2:var(--dsw-alias-label-secondary);--cv-l3:var(--dsw-alias-label-tertiary);--cv-bg:var(--dsw-alias-bg-base);--cv-cf:var(--dsw-alias-card-fill);--cv-mp:var(--dsw-alias-bg-module-platform);--cv-cb:var(--dsw-alias-markdown-code-block);--cv-rx:var(--dsw-radius-xs);--cv-r:var(--dsw-radius-sm);--cv-m:var(--ds-font-family-code,ui-monospace,monospace);--cv-b3:.5px solid var(--dsw-alias-border-l3);--cv-b2:.5px solid var(--dsw-alias-border-l2);--cv-b1:.5px solid var(--dsw-alias-border-l1);--cv-e:var(--dsw-alias-state-error-primary);--cv-h:var(--dsw-alias-interactive-bg-hover);--cv-ac:var(--dsw-alias-state-business-primary)}.cv-panel,.cv-mgr,.cv-list,.cv-item-text,.cv-form,.cv-chip,.cv-body,.cv-frame-wrap,.cv-scroll,.cv-empty,.cv-diag-list,.cv-tv,.cv-tv-body{display:flex;flex-direction:column}.cv-head,.cv-row,.cv-row-wrap,.cv-sw,.cv-mgr-bar,.cv-item,.cv-item-main,.cv-inline,.cv-banner,.cv-iterate,.cv-editor-bar,.cv-diag-meta,.cv-dialog-head{display:flex;align-items:center}.cv-anchor-wrap,.cv-anchor,.cv-trigger,.cv-pill,.cv-tools,.cv-ai-toggle,.cv-toolcard-actions,.cv-tv-open,.cv-fallback-btn{display:inline-flex;align-items:center}.cv-trigger svg,.cv-tab-icon,.cv-ft-icon,.cv-meta-item,.cv-pill,.cv-head,.cv-chev,.cv-err-dot,.cv-tools,.cv-ai-toggle,.cv-icon.cv-icon,.cv-mgr-bar,.cv-search,.cv-batch-check,.cv-acts,.cv-tabs-bar,.cv-banner,.cv-notice,.cv-iterate,.cv-dialog-head,.cv-toolcard-actions,.cv-tv-sep,.cv-tv-suffix{flex:none}.cv-mgr,.cv-body,.cv-frame-wrap,.cv-list,.cv-scroll,.cv-item-main,.cv-item-text,.cv-sw,.cv-frame,.cv-iterate-input,.cv-empty{flex:1 1 0}.cv-mgr,.cv-body,.cv-frame-wrap,.cv-list,.cv-scroll,.cv-panel{min-height:0}.cv-anchor-wrap,.cv-anchor,.cv,.cv-frame-wrap,.cv-ellipsis,.cv-row,.cv-row-wrap,.cv-sw,.cv-item-main,.cv-item-text,.cv-meta,.cv-iterate-input,.cv-tv,.cv-tv-row,.cv-tv-body,.cv-tv-summary,.cv-tv-io-text{min-width:0}.cv-list,.cv-scroll,.cv-tv-io-sec{overscroll-behavior:contain}.cv-anchor,.cv-trigger,.cv-sw,.cv-item,.cv-chip,.cv-banner,.cv-notice,.cv-textarea,.cv-diag,.cv-pre,.cv-fallback-btn{border-radius:var(--cv-r)}.cv-pill,.cv-tv-open{border-radius:999px}.cv-tv-io{border-radius:var(--dsw-radius-lg)}.cv-hint,.cv-editor-path,.cv-textarea,.cv-diag-meta,.cv-pre{font-family:var(--cv-m)}.cv-pre,.cv-tv-io{border:var(--cv-b1)}.cv-textarea,.cv-diag,.cv-fallback-btn{border:var(--cv-b2)}.cv-panel,.cv-frame,.cv-tv-open{background:var(--cv-bg)}.cv-iterate,.cv-diag,.cv-dialog-head,.cv-fallback-btn{background:var(--cv-cf)}.cv-textarea,.cv-pre,.cv-tv-io{background:var(--cv-cb)}.cv-pre,.cv-tv-io-text{white-space:pre-wrap;word-break:break-word}.cv-grow,.cv-chip,.cv-warn,.cv-banner,.cv-notice,.cv-textarea,.cv-diag,.cv-fallback-btn{font-size:12px}.cv-count,.cv-pill,.cv-meta,.cv-diag-meta,.cv-tv-open{font-size:11px}.cv-ai-label,.cv-chip span,.cv-hint,.cv-editor-path,.cv-pre{font-size:11.5px}.cv-tabs-bar{margin:8px 14px}.cv-banner,.cv-notice{margin:0 14px 8px}.cv-trigger,.cv{box-sizing:border-box}.cv-anchor,.cv-trigger,.cv-sw,.cv-ellipsis,.cv-meta,.cv-body,.cv-frame-wrap,.cv-tv-summary{overflow:hidden}.cv-inline,.cv-banner,.cv-editor-bar,.cv-dialog-head{justify-content:space-between}.cv-list,.cv-form :is(p,ul),.cv-diag-list{list-style:none;margin:0;padding:0}.cv-pill,.cv-sw,.cv-ai-label,.cv-item-text,.cv-empty h2{font-weight:500}.cv-trigger[aria-pressed=true],.cv,.cv-textarea,.cv-empty h2,.cv-fallback-btn{color:var(--cv-l1)}.cv-mode,.cv-pill[data-tone=neutral],.cv-ai-label,.cv-icon.cv-icon,.cv-grow,.cv-muted,.cv-notice,.cv-tv-io-text,.cv-tv-open{color:var(--cv-l2)}.cv-trigger,.cv-count,.cv-tab-icon,.cv-chev,.cv-meta,.cv-chip span,.cv-hint,.cv-editor-path,.cv-empty{color:var(--cv-l3)}.cv-icon.cv-icon[data-danger],.cv-err,.cv-warn,.cv-btn-danger.cv-btn-danger,.cv-banner,.cv-diag-meta,.cv-tv-summary.is-err,.cv-tv-io-text[data-error]{color:var(--cv-e)}.cv-diag-meta[data-severity=warning]{color:var(--dsw-alias-state-warn-label)}.cv-trigger,:where(.cv) button,.cv-tv-open{cursor:pointer}.cv-anchor-wrap{gap:6px;max-width:100%}.cv-anchor{max-width:100%;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}.cv-trigger{gap:6px;max-width:100%;margin:0;padding:1px 8px;border:0;background:0 0;font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}.cv-trigger[data-compact]{padding:1px 4px}.cv-trigger:not(:last-child){border-radius:var(--cv-r) 0 0 var(--cv-r)}.cv-trigger svg{width:14px;height:14px}.cv-open-panel{min-width:26px;justify-content:center;border-inline-start:1px solid var(--dsw-alias-border-l2);border-radius:0 var(--cv-r) var(--cv-r) 0;padding:1px 5px}.cv-mode{font-size:.92em}.cv-trigger[aria-pressed=true]{background:var(--dsw-alias-button-ghost-active-fill)}.cv-count{font-weight:400;font-variant-numeric:tabular-nums}.cv{font-size:13px;line-height:20px}:where(.cv) *,:where(.cv) *::before,:where(.cv) *::after{box-sizing:border-box}:where(.cv) :is(button,select,input,textarea){font:inherit;color:inherit;margin:0}:where(.cv) button{background:0 0;border:0;padding:0;text-align:left}.cv-trigger:focus-visible,.cv :focus-visible,.cv-tv-open:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--cv-ac));outline-offset:-2px}.cv-tv-open:focus-visible{outline-offset:1px}.cv-ellipsis{white-space:nowrap;text-overflow:ellipsis}.cv-pill{gap:4px;height:20px;padding:0 7px}.cv-pill[data-tone=neutral],.cv-notice{background:var(--cv-mp)}.cv-panel{height:100%;container-type:inline-size}.cv-head{gap:6px;height:40px;padding:0 8px;border-bottom:var(--cv-b1)}.cv-row,.cv-inline,.cv-banner,.cv-editor-bar,.cv-diag-meta,.cv-form,.cv-foot,.cv-item-main{gap:8px}.cv-row-wrap,.cv-mgr-bar,.cv-chips,.cv-diag-list,.cv-iterate,.cv-sw,.cv-ai-toggle,.cv-meta{gap:6px}.cv-row-wrap,.cv-mgr-bar,.cv-editor-bar,.cv-dialog-head{flex-wrap:wrap}.cv-sw{height:28px;padding:0 8px}.cv-sw:disabled{cursor:default}.cv-chev{display:inline-flex}.cv-sw[aria-expanded=true] .cv-chev{transform:rotate(180deg)}.cv-err-dot{width:7px;height:7px;border-radius:50%;background:var(--cv-e)}.cv-tools,.cv-list,.cv-toolcard-actions{gap:4px}.cv-ai-label,.cv-text-btn{white-space:nowrap}.cv-icon.cv-icon{width:28px;height:28px;padding:0}.cv-icon.is-active{background:var(--dsw-alias-interactive-bg-active);color:var(--cv-l1)}.cv-fallback-btn{height:28px;padding:0 10px;gap:5px;white-space:nowrap}.cv-iter-btn.cv-iter-btn{height:32px}.cv-tabs-bar [role=tab]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cv-tabs-fallback{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;padding:2px;border-radius:var(--dsw-radius-md);background:var(--cv-mp)}.cv-tabs-fallback button{height:30px;padding:0 8px;border-radius:var(--cv-r);text-align:center;font-size:12.5px;color:var(--cv-l2)}.cv-tabs-fallback button[aria-selected=true]{background:var(--cv-cf);color:var(--cv-l1);font-weight:500}.cv-path-lbl{flex:1 1 0;min-width:0;font-size:11px;color:var(--cv-l3)}.cv-path-lbl span{color:inherit}.cv-mgr-bar{padding:8px 10px}.cv-grow{flex:1 1 auto}.cv-search{margin:0 10px 6px}.cv-search-field{width:100%}.cv-list{overflow-y:auto;padding:0 10px calc(16px + env(safe-area-inset-bottom))}.cv-item{border:.5px solid transparent}.cv-item[data-active]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-specific-sidebar-nav-item-active)}.cv-batch-check{padding-left:8px}.cv-batch-check label{gap:0}.cv-batch-check label>span:last-child{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}.cv-item-main{padding:6px 8px}.cv-meta{display:flex;align-items:center;white-space:nowrap;font-weight:400}.cv-acts{display:inline-flex;gap:2px;padding-right:4px;opacity:0}.cv-acts:focus-within,.cv-tv:focus-within>.cv-toolcard-actions{opacity:1}.cv-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.cv-chip{padding:8px 10px;border:var(--cv-b3)}.cv-chip[aria-checked=true]{border-color:var(--cv-ac)}.cv-hint{word-break:break-all}.cv-muted{margin:0}.cv-scroll>.cv-notice{margin:0}.cv-foot{display:flex;justify-content:flex-end}.cv-danger-fill.cv-danger-fill{--dsw-alias-button-primary-fill:var(--cv-e);--dsw-alias-button-primary-hover:var(--cv-e);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}.cv-banner{padding:7px 10px;background:var(--dsw-alias-interactive-bg-hover-danger);border:.5px solid color-mix(in srgb,var(--cv-e) 28%,transparent)}.cv-notice{padding:6px 10px}.cv-frame-wrap,.cv-tv{position:relative}.cv-frame{width:1px;min-width:100%;max-width:100%;height:100%;border:0}.cv-scroll{overflow-y:auto;padding:12px 14px calc(24px + env(safe-area-inset-bottom));gap:12px}.cv-iterate{padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:var(--cv-b1)}.cv-textarea{width:100%;flex:1 1 320px;min-height:280px;padding:10px 12px;line-height:18px;resize:none;tab-size:2}.cv-empty{align-items:center;justify-content:center;gap:10px;padding:48px 24px;text-align:center}.cv-empty h2{margin:0;font-size:15px}.cv-empty p{margin:0;max-width:360px;font-size:13px;line-height:20px}.cv-diag{padding:8px 10px}.cv-diag-meta{margin-bottom:3px}.cv-pre{margin:0;padding:10px 12px;line-height:17px;overflow-x:auto}.cv-dialog-head{gap:10px;padding:10px 14px;border-bottom:var(--cv-b1)}.cv-tv{--cv-c:var(--dsw-alias-label-caption);--cv-th:calc(24px + var(--dsh-content-font-delta,0px))}.cv-tv-sep{width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--cv-c)}.cv-tv-summary,.cv-tv-suffix{font-size:var(--dsh-content-font-size-secondary,13px);line-height:var(--cv-th);white-space:nowrap}.cv-tv-summary{flex:0 1 auto;text-overflow:ellipsis}.cv-tv-summary.is-stop{color:var(--dsw-alias-state-warn-label)}.cv-tv-suffix{margin-left:4px}.cv-tv-io{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:14px;margin:4px 0 4px 4px;font:var(--dsw-font-markdown-code-block-small)}.cv-tv-io-sec{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:12px 16px;max-height:150px;overflow-y:auto}.cv-tv-io-sec::-webkit-scrollbar-thumb{border:2px solid transparent;background-clip:padding-box;border-radius:var(--cv-r)}.cv-tv-io-sec::-webkit-scrollbar-track{margin:6px 0}.cv-tv-io-label{position:sticky;top:0;align-self:start;color:var(--cv-c)}.cv-toolcard-actions{position:absolute;top:0;right:0;height:var(--cv-th);padding-left:20px;background:linear-gradient(to right,transparent,var(--cv-bg) 18px);opacity:0;transition:opacity 100ms ease}.cv-toolcard-actions.is-acc{position:static;height:auto;padding-left:4px;background:none;opacity:1}.cv-tv-open{height:20px;padding:0 8px;border:var(--cv-b3);corner-shape:round;font-family:inherit;line-height:16px;white-space:nowrap}@media (hover:hover){.cv-trigger:hover{background:var(--cv-h);color:var(--cv-l2)}:is(.cv-sw,.cv-chip,.cv-item,.cv-fallback-btn):hover:not(:disabled){background:var(--cv-h)}.cv-item:hover .cv-acts,.cv-tv:hover>.cv-toolcard-actions{opacity:1}.cv-tv-open:hover{background:var(--dsw-alias-interactive-bg-hover-solid);color:var(--cv-l1)}}@media (hover:none){.cv-acts{opacity:1}.cv-toolcard-actions:not(.is-acc){position:static;align-self:flex-start;height:auto;margin:2px 0 2px 4px;padding-left:0;background:none;opacity:1}}@container (max-width:460px){.cv-ai-label,.cv-head-opt{display:none}.cv-tabs-bar{margin:8px 10px}.cv-tabs-bar [role=tab]{padding:0 6px;font-size:12.5px}}@media (max-width:600px){.cv-anchor-wrap,.cv-anchor{flex:none}.cv-trigger{min-height:26px;gap:4px;padding:1px 5px}.cv-trigger[data-compact]{padding:1px 4px}.cv-open-panel{padding:1px 5px}.cv-trigger-label,.cv-mode,.cv-ai-label,.cv-head-opt{display:none}.cv-tabs-bar{margin:8px 10px}.cv-tabs-bar [role=tab]{padding:0 6px;font-size:12.5px}}@media (pointer:coarse){.cv-textarea,.cv .cv-iterate-input,.cv input,.cv select{font-size:16px}.cv-icon.cv-icon{width:36px;height:36px}.cv-iter-btn.cv-iter-btn{height:36px}.cv-sw{min-height:36px}.cv-item-main{min-height:40px}.cv-trigger{min-height:30px}.cv-tv-open{min-height:28px;padding:0 10px}}@media (prefers-reduced-motion:reduce){.cv-toolcard-actions,.cv-trigger,.cv-chev{transition:none}}` },
     },
   }),
 })

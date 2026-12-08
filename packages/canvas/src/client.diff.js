@@ -629,6 +629,9 @@ window.__ModuleLoader__.load({
     function flattenDiffItems(blocks, split) {
       const items = []
       const changeIndexMap = new Map()
+      let maxUnifiedCols = 0
+      let maxLeftCols = 0
+      let maxRightCols = 0
       for (const blk of blocks) {
         if (blk.type === 'gap') {
           items.push({ type: 'gap', id: blk.id, count: blk.count })
@@ -640,21 +643,53 @@ window.__ModuleLoader__.load({
           if (row.changeIndex !== undefined && !changeIndexMap.has(row.changeIndex)) {
             changeIndexMap.set(row.changeIndex, items.length)
           }
+          if (split) {
+            if (row.left?.text) maxLeftCols = Math.max(maxLeftCols, row.left.text.length)
+            if (row.right?.text) maxRightCols = Math.max(maxRightCols, row.right.text.length)
+          } else if (row.text) {
+            maxUnifiedCols = Math.max(maxUnifiedCols, row.text.length)
+          }
           items.push({ type: 'row', id: `${blk.id}:${idx}`, row })
         }
       }
-      return { items, changeIndexMap }
+      return { items, changeIndexMap, maxUnifiedCols, maxLeftCols, maxRightCols }
     }
 
-    function SplitColumnsVirtualView({ items, changeIndexMap, oldHighlights, newHighlights, activeChangeIdx, onExpandGap, scrollToChangeRef, td }) {
+    function useCoarsePointer() {
+      const [coarse, setCoarse] = React.useState(() => (
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          ? window.matchMedia('(pointer: coarse)').matches
+          : false
+      ))
+      React.useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
+        const mq = window.matchMedia('(pointer: coarse)')
+        const sync = () => setCoarse(mq.matches)
+        sync()
+        mq.addEventListener?.('change', sync)
+        return () => mq.removeEventListener?.('change', sync)
+      }, [])
+      return coarse
+    }
+
+    function SplitColumnsVirtualView({ items, changeIndexMap, maxLeftCols, maxRightCols, oldHighlights, newHighlights, activeChangeIdx, onExpandGap, scrollToChangeRef, td }) {
       const columnsRef = React.useRef({ left: null, right: null })
       const offsetsRef = React.useRef({ left: { scrollLeft: 0, scrollTop: 0 }, right: { scrollLeft: 0, scrollTop: 0 } })
+      const coarse = useCoarsePointer()
+      const gapHeight = coarse ? 36 : 28
       const virtualizer = useVirtualizer({
         count: items.length,
         getScrollElement: () => columnsRef.current.left,
-        estimateSize: index => (items[index]?.type === 'gap' ? 28 : 22),
+        getItemKey: index => items[index]?.id ?? index,
+        estimateSize: index => (items[index]?.type === 'gap' ? gapHeight : 22),
+        paddingStart: 4,
+        paddingEnd: 16,
         overscan: 20,
       })
+
+      React.useLayoutEffect(() => {
+        virtualizer.measure()
+      }, [items, gapHeight, virtualizer])
 
       React.useEffect(() => {
         if (!scrollToChangeRef) return undefined
@@ -682,51 +717,68 @@ window.__ModuleLoader__.load({
       const totalSize = virtualizer.getTotalSize()
 
       return h('div', { className: 'cvd-columns' },
-        ['left', 'right'].map(side => h('div', {
-          key: side,
-          className: 'cvd-col cvd-col-virtual',
-          'data-diff-side': side,
-          ref: el => { columnsRef.current[side] = el },
-          onScroll: follow(side),
-        },
-        h('div', { className: 'cvd-vstage', style: { height: totalSize } },
-          vItems.map(vRow => {
-            const item = items[vRow.index]
-            const rowStyle = { transform: `translateY(${vRow.start}px)` }
-            if (item.type === 'gap') {
-              return h('div', { key: vRow.key, className: 'cvd-vrow', style: rowStyle },
-                h('button', {
-                  type: 'button',
-                  className: side === 'left' ? 'cvd-gap-btn' : 'cvd-gap-btn cvd-gap-mirror',
-                  onClick: () => onExpandGap(item.id),
-                },
-                side === 'left' ? ic('ChevronsUpDown', '↕', 13) : null,
-                h('span', null, side === 'left' ? td('expandLines', { n: item.count }) : '\u00a0')))
-            }
-            const row = item.row
-            const cell = row[side]
-            const spans = cell?.no ? (side === 'left' ? oldHighlights?.[cell.no - 1] : newHighlights?.[cell.no - 1]) : undefined
-            const rowKind = cell ? (cell.kind === 'del' ? 'del' : cell.kind === 'add' ? 'add' : 'context') : 'empty'
-            const isFocus = row.changeIndex !== undefined && row.changeIndex === activeChangeIdx
-            return h('div', {
-              key: vRow.key,
-              className: `cvd-vrow cvd-side-line cvd-${rowKind}${isFocus ? ' is-focus' : ''}`,
-              style: rowStyle,
-              'data-hunk-anchor': side === 'left' && row.changeIndex !== undefined ? String(row.changeIndex) : undefined,
-            },
-            h('span', { className: 'cvd-num' }, cell?.no ?? ''),
-            h('span', { className: 'cvd-text' }, cell ? renderCodeLine(cell.text, spans, cell.inline) : ''))
-          })))))
+        ['left', 'right'].map(side => {
+          const cols = side === 'left' ? maxLeftCols : maxRightCols
+          const stageStyle = {
+            height: totalSize,
+            minWidth: cols > 0 ? `max(100%, calc(${cols}ch + 6em))` : '100%',
+          }
+          return h('div', {
+            key: side,
+            className: 'cvd-col cvd-col-virtual',
+            'data-diff-side': side,
+            ref: el => { columnsRef.current[side] = el },
+            onScroll: follow(side),
+          },
+          h('div', { className: 'cvd-vstage', style: stageStyle },
+            vItems.map(vRow => {
+              const item = items[vRow.index]
+              const rowStyle = { transform: `translateY(${vRow.start}px)` }
+              if (item.type === 'gap') {
+                const gapRefProps = side === 'left' ? { ref: virtualizer.measureElement, 'data-index': vRow.index } : {}
+                return h('div', { key: vRow.key, className: 'cvd-vrow', style: rowStyle, ...gapRefProps },
+                  h('button', {
+                    type: 'button',
+                    className: side === 'left' ? 'cvd-gap-btn' : 'cvd-gap-btn cvd-gap-mirror',
+                    onClick: () => onExpandGap(item.id),
+                  },
+                  side === 'left' ? ic('ChevronsUpDown', '↕', 13) : null,
+                  h('span', null, side === 'left' ? td('expandLines', { n: item.count }) : '\u00a0')))
+              }
+              const row = item.row
+              const cell = row[side]
+              const spans = cell?.no ? (side === 'left' ? oldHighlights?.[cell.no - 1] : newHighlights?.[cell.no - 1]) : undefined
+              const rowKind = cell ? (cell.kind === 'del' ? 'del' : cell.kind === 'add' ? 'add' : 'context') : 'empty'
+              const isFocus = row.changeIndex !== undefined && row.changeIndex === activeChangeIdx
+              return h('div', {
+                key: vRow.key,
+                className: `cvd-vrow cvd-side-line cvd-${rowKind}${isFocus ? ' is-focus' : ''}`,
+                style: rowStyle,
+                'data-hunk-anchor': side === 'left' && row.changeIndex !== undefined ? String(row.changeIndex) : undefined,
+              },
+              h('span', { className: 'cvd-num' }, cell?.no ?? ''),
+              h('span', { className: 'cvd-text' }, cell ? renderCodeLine(cell.text, spans, cell.inline) : ''))
+            })))
+        }))
     }
 
-    function VirtualDiffList({ items, changeIndexMap, split, wrap, oldHighlights, newHighlights, activeChangeIdx, onExpandGap, scrollToChangeRef, td }) {
+    function VirtualDiffList({ items, changeIndexMap, maxUnifiedCols, split, wrap, oldHighlights, newHighlights, activeChangeIdx, onExpandGap, scrollToChangeRef, td }) {
       const parentRef = React.useRef(null)
+      const coarse = useCoarsePointer()
+      const gapHeight = coarse ? 36 : 28
       const virtualizer = useVirtualizer({
         count: items.length,
         getScrollElement: () => parentRef.current,
-        estimateSize: index => (items[index]?.type === 'gap' ? 28 : 22),
+        getItemKey: index => items[index]?.id ?? index,
+        estimateSize: index => (items[index]?.type === 'gap' ? gapHeight : 22),
+        paddingStart: 4,
+        paddingEnd: 16,
         overscan: 24,
       })
+
+      React.useLayoutEffect(() => {
+        virtualizer.measure()
+      }, [items, split, wrap, gapHeight, virtualizer])
 
       React.useEffect(() => {
         if (!scrollToChangeRef) return undefined
@@ -739,6 +791,10 @@ window.__ModuleLoader__.load({
 
       const vItems = virtualizer.getVirtualItems()
       const totalSize = virtualizer.getTotalSize()
+      const stageStyle = {
+        height: totalSize,
+        minWidth: !wrap && !split && maxUnifiedCols > 0 ? `max(100%, calc(${maxUnifiedCols}ch + 11em))` : '100%',
+      }
 
       return h('div', {
         ref: parentRef,
@@ -746,11 +802,11 @@ window.__ModuleLoader__.load({
         'data-view': split ? 'split' : 'unified',
         'data-wrap': wrap ? 'true' : undefined,
       },
-      h('div', { className: 'cvd-vstage', style: { height: totalSize } },
+      h('div', { className: 'cvd-vstage', style: stageStyle },
         vItems.map(vRow => {
           const item = items[vRow.index]
           const rowStyle = { transform: `translateY(${vRow.start}px)` }
-          const measureProps = wrap ? { ref: virtualizer.measureElement, 'data-index': vRow.index } : {}
+          const measureProps = (wrap || item.type === 'gap') ? { ref: virtualizer.measureElement, 'data-index': vRow.index } : {}
           if (item.type === 'gap') {
             return h('div', { key: vRow.key, className: 'cvd-vrow', style: rowStyle, ...measureProps },
               h('button', {
@@ -896,16 +952,12 @@ window.__ModuleLoader__.load({
     }) {
       const [fromMenuOpen, setFromMenuOpen] = React.useState(false)
       const [toMenuOpen, setToMenuOpen] = React.useState(false)
-      const fromBtnRef = React.useRef(null)
-      const toBtnRef = React.useRef(null)
 
       const ButtonComp = primitives?.Button
       const MenuComp = primitives?.Menu
       const TagComp = primitives?.Tag
-      const SegmentedControlComp = primitives?.SegmentedControl
       const flat = React.useMemo(() => flattenDiffItems(display.blocks, split), [display.blocks, split])
       const useVirtual = Boolean(useVirtualizer && flat.items.length > VIRTUAL_THRESHOLD)
-      const segPrefix = inModal ? 'cvd-m' : 'cvd-i'
 
       const renderTag = (text, tone = 'neutral', className) => (TagComp
         ? h(TagComp, { tone, className }, text)
@@ -1017,23 +1069,38 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'cvd-menu-item', onClick: onClose }, td('close')))
       }
 
+      const fromPickerBtn = h('button', {
+        type: 'button',
+        className: 'cvd-picker',
+        'aria-label': `${td('baseLabel')}: ${sideLabel(pair?.fromRev)}`,
+        'aria-haspopup': 'menu',
+        'aria-expanded': fromMenuOpen,
+        onClick: () => { setToMenuOpen(false); setFromMenuOpen(v => !v) },
+      },
+      h('span', { className: 'cvd-picker-text' }, sideLabel(pair?.fromRev, true)),
+      ic('ChevronDown', '▾', 12))
+
+      const toPickerBtn = h('button', {
+        type: 'button',
+        className: 'cvd-picker',
+        'data-draft': pair?.toRev === 'draft' ? 'true' : undefined,
+        'aria-label': `${td('targetLabel')}: ${sideLabel(pair?.toRev)}`,
+        'aria-haspopup': 'menu',
+        'aria-expanded': toMenuOpen,
+        onClick: () => { setFromMenuOpen(false); setToMenuOpen(v => !v) },
+      },
+      h('span', { className: 'cvd-picker-text' },
+        pair?.toRev === latestRev && latestRev > 0
+          ? `${sideLabel(pair.toRev, true)} · ${td('latestTag')}`
+          : sideLabel(pair?.toRev, true)),
+      ic('ChevronDown', '▾', 12))
+
       const compareBar = h('div', { className: 'cvd-bar' },
         h('div', { className: 'cvd-bar-pickers' },
-          h('div', { className: 'cvd-picker-wrap' },
-            h('button', {
-              ref: fromBtnRef,
-              type: 'button',
-              className: 'cvd-picker',
-              'aria-label': `${td('baseLabel')}: ${sideLabel(pair?.fromRev)}`,
-              'aria-haspopup': 'menu',
-              'aria-expanded': fromMenuOpen,
-              onClick: () => { setToMenuOpen(false); setFromMenuOpen(v => !v) },
-            },
-            h('span', { className: 'cvd-picker-text' }, sideLabel(pair?.fromRev, true)),
-            ic('ChevronDown', '▾', 12)),
-            MenuComp && h(MenuComp, {
+          MenuComp
+            ? h(MenuComp, {
               open: fromMenuOpen,
-              anchorRef: fromBtnRef,
+              anchor: fromPickerBtn,
               items: fromMenuItems,
               selectedId: String(pair?.fromRev ?? ''),
               side: 'bottom',
@@ -1043,30 +1110,17 @@ window.__ModuleLoader__.load({
               maxVisibleRows: 10,
               onSelect: selectFromId,
               onClose: () => setFromMenuOpen(false),
-            }),
-            renderFallbackMenu(fromMenuOpen, fromMenuItems, String(pair?.fromRev ?? ''), selectFromId, () => setFromMenuOpen(false))),
+            })
+            : h('div', { className: 'cvd-picker-wrap' },
+              fromPickerBtn,
+              renderFallbackMenu(fromMenuOpen, fromMenuItems, String(pair?.fromRev ?? ''), selectFromId, () => setFromMenuOpen(false))),
 
           renderIconBtn(td('swap'), h(SwapIcon, { size: 13 }), handleSwap, { disabled: !canSwap, className: 'cvd-swap-btn' }),
 
-          h('div', { className: 'cvd-picker-wrap' },
-            h('button', {
-              ref: toBtnRef,
-              type: 'button',
-              className: 'cvd-picker',
-              'data-draft': pair?.toRev === 'draft' ? 'true' : undefined,
-              'aria-label': `${td('targetLabel')}: ${sideLabel(pair?.toRev)}`,
-              'aria-haspopup': 'menu',
-              'aria-expanded': toMenuOpen,
-              onClick: () => { setFromMenuOpen(false); setToMenuOpen(v => !v) },
-            },
-            h('span', { className: 'cvd-picker-text' },
-              pair?.toRev === latestRev && latestRev > 0
-                ? `${sideLabel(pair.toRev, true)} · ${td('latestTag')}`
-                : sideLabel(pair?.toRev, true)),
-            ic('ChevronDown', '▾', 12)),
-            MenuComp && h(MenuComp, {
+          MenuComp
+            ? h(MenuComp, {
               open: toMenuOpen,
-              anchorRef: toBtnRef,
+              anchor: toPickerBtn,
               items: toMenuItems,
               selectedId: String(pair?.toRev ?? ''),
               side: 'bottom',
@@ -1076,8 +1130,10 @@ window.__ModuleLoader__.load({
               maxVisibleRows: 10,
               onSelect: selectToId,
               onClose: () => setToMenuOpen(false),
-            }),
-            renderFallbackMenu(toMenuOpen, toMenuItems, String(pair?.toRev ?? ''), selectToId, () => setToMenuOpen(false))),
+            })
+            : h('div', { className: 'cvd-picker-wrap' },
+              toPickerBtn,
+              renderFallbackMenu(toMenuOpen, toMenuItems, String(pair?.toRev ?? ''), selectToId, () => setToMenuOpen(false))),
 
           !sameVersion && !loading && !error && diffResult && h('span', { className: 'cvd-stats', 'aria-label': `+${statsAdded} -${statsRemoved}` },
             h('span', { className: 'cvd-stat-add' }, `+${statsAdded}`),
@@ -1089,59 +1145,35 @@ window.__ModuleLoader__.load({
             h('span', { className: 'cvd-nav-count' }, `${activeChangeIdx + 1} / ${display.changeCount}`),
             renderIconBtn(td('nextChange'), ic('ChevronDown', '↓', 13), () => jumpToChange(activeChangeIdx + 1, inModal))),
 
-          SegmentedControlComp
-            ? h(SegmentedControlComp, {
-              id: `${segPrefix}-mode`,
-              label: td('viewMode'),
-              value: split ? 'split' : 'unified',
-              options: [
-                { value: 'unified', label: td('unified') },
-                { value: 'split', label: td('split') },
-              ],
-              onChange: setMode,
-              className: 'cvd-seg-ctrl',
-            })
-            : h('div', { className: 'cvd-seg', role: 'group', 'aria-label': td('viewMode') },
-              withTip(td('unified'), h('button', {
-                type: 'button',
-                className: 'cvd-seg-btn',
-                'aria-label': td('unified'),
-                'aria-pressed': !split,
-                onClick: () => setMode('unified'),
-              }, ic('FlatList', '', 12), h('span', null, td('unified')))),
-              withTip(td('split'), h('button', {
-                type: 'button',
-                className: 'cvd-seg-btn',
-                'aria-label': td('split'),
-                'aria-pressed': split,
-                onClick: () => setMode('split'),
-              }, ic('CompareSplit', '', 12), h('span', null, td('split'))))),
+          h('div', { className: 'cvd-seg', role: 'group', 'aria-label': td('viewMode') },
+            withTip(td('unified'), h('button', {
+              type: 'button',
+              className: 'cvd-seg-btn',
+              'aria-label': td('unified'),
+              'aria-pressed': !split,
+              onClick: () => setMode('unified'),
+            }, ic('FlatList', '', 12), h('span', null, td('unified')))),
+            withTip(td('split'), h('button', {
+              type: 'button',
+              className: 'cvd-seg-btn',
+              'aria-label': td('split'),
+              'aria-pressed': split,
+              onClick: () => setMode('split'),
+            }, ic('CompareSplit', '', 12), h('span', null, td('split'))))),
 
-          SegmentedControlComp
-            ? h(SegmentedControlComp, {
-              id: `${segPrefix}-scope`,
-              label: td('contextMode'),
-              value: fullFile ? 'full' : 'changes',
-              options: [
-                { value: 'changes', label: td('changesOnly') },
-                { value: 'full', label: td('fullFile') },
-              ],
-              onChange: next => setFullFile(next === 'full'),
-              className: 'cvd-seg-ctrl',
-            })
-            : h('div', { className: 'cvd-seg', role: 'group', 'aria-label': td('contextMode') },
-              h('button', {
-                type: 'button',
-                className: 'cvd-seg-btn',
-                'aria-pressed': !fullFile,
-                onClick: () => setFullFile(false),
-              }, td('changesOnly')),
-              h('button', {
-                type: 'button',
-                className: 'cvd-seg-btn',
-                'aria-pressed': fullFile,
-                onClick: () => setFullFile(true),
-              }, td('fullFile'))),
+          h('div', { className: 'cvd-seg', role: 'group', 'aria-label': td('contextMode') },
+            h('button', {
+              type: 'button',
+              className: 'cvd-seg-btn',
+              'aria-pressed': !fullFile,
+              onClick: () => setFullFile(false),
+            }, td('changesOnly')),
+            h('button', {
+              type: 'button',
+              className: 'cvd-seg-btn',
+              'aria-pressed': fullFile,
+              onClick: () => setFullFile(true),
+            }, td('fullFile'))),
 
           renderIconBtn(td('wrapLines'), ic('WrapLines', '↩', 14), () => setWrap(v => !v), { active: wrap }),
           renderIconBtn(copied ? td('copied') : td('copyDiff'), copied ? ic('Check', '✓', 14) : ic('Copy', '⧉', 14), handleCopyDiff, { disabled: loading || Boolean(error) || sameVersion || !diffResult || display.changeCount === 0 }),
@@ -1273,6 +1305,8 @@ window.__ModuleLoader__.load({
             }, h(SplitColumnsVirtualView, {
               items: flat.items,
               changeIndexMap: flat.changeIndexMap,
+              maxLeftCols: flat.maxLeftCols,
+              maxRightCols: flat.maxRightCols,
               oldHighlights,
               newHighlights,
               activeChangeIdx: focusedChangeIdx,
@@ -1284,6 +1318,7 @@ window.__ModuleLoader__.load({
               ? h(VirtualDiffList, {
                 items: flat.items,
                 changeIndexMap: flat.changeIndexMap,
+                maxUnifiedCols: flat.maxUnifiedCols,
                 split,
                 wrap,
                 oldHighlights,
@@ -1683,6 +1718,7 @@ window.__ModuleLoader__.load({
               split: modalSplit,
               setMode: setModalViewPref,
               viewportRef: modalViewportRef,
+              scrollToChangeRef: modalScrollToChangeRef,
             }))))
 
       return h('div', { className: 'cvd-root', ref: rootRef },
@@ -1701,7 +1737,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.diff.css': { text: () => `.cvd-root{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}.cvd-surface{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;container-type:inline-size}.cvd-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 8px;padding:8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-bar-pickers,.cvd-bar-controls,.cvd-nav,.cvd-stats{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap}.cvd-picker-wrap{position:relative;display:inline-flex;min-width:0}.cvd-picker{display:inline-flex;align-items:center;gap:5px;height:26px;max-width:168px;padding:0 8px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font-size:12px;font-weight:500;cursor:pointer;min-width:0;white-space:nowrap;overflow:hidden}.cvd-picker[data-draft=true]{border-color:var(--dsw-alias-state-warn-label);color:var(--dsw-alias-state-warn-label)}.cvd-picker-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cvd-picker:focus-visible,.cvd-seg-btn:focus-visible,.cvd-icon-btn:focus-visible,.cvd-timeline-toggle:focus-visible,.cvd-rev-main:focus-visible,.cvd-mini-btn:focus-visible,.cvd-gap-btn:focus-visible,.cvd-text-btn:focus-visible,.cvd-menu-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cvd-stats{font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;padding-inline:4px;gap:6px}.cvd-stat-add{color:var(--dsw-alias-file-diff-added-marker)}.cvd-stat-del{color:var(--dsw-alias-file-diff-deleted-marker)}.cvd-nav{gap:2px}.cvd-nav-count{font-size:11.5px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;padding:0 3px;white-space:nowrap}.cvd-seg-ctrl{height:26px;font-size:11.5px}.cvd-body-virtual{display:block;position:relative;overflow:auto;overscroll-behavior:contain;padding:4px 0 16px}.cvd-col-virtual{display:block;position:relative;overflow:auto;overscroll-behavior:none;padding:4px 0 16px}.cvd-vstage{position:relative;width:100%;min-width:max-content}.cvd-vrow{position:absolute;top:0;left:0;width:100%}.cvd-seg{display:inline-flex;align-items:center;padding:2px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);gap:1px}.cvd-seg-btn{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font-size:11.5px;font-weight:500;cursor:pointer;white-space:nowrap}.cvd-seg-btn[aria-pressed=true]{background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-shadow-lv1)}.cvd-icon-btn.cvd-icon-btn{width:26px;height:26px;padding:0;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary)}.cvd-icon-btn.is-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}.cvd-icon-btn:disabled{opacity:.4;cursor:default}.cvd-swap-btn.cvd-swap-btn{width:24px;height:24px}.cvd-text-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer}.cvd-restore-btn{margin-left:2px}.cvd-timeline-wrap{flex:none;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}.cvd-timeline-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;height:32px;padding:0 12px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:12px;cursor:pointer;gap:8px}.cvd-timeline-title,.cvd-timeline-summary{display:inline-flex;align-items:center;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cvd-timeline-summary{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvd-chev{display:inline-flex;transition:transform 120ms ease}.cvd-timeline-toggle[aria-expanded=true] .cvd-chev{transform:rotate(180deg)}.cvd-rev-list{list-style:none;margin:0;padding:4px 10px 8px;display:flex;flex-direction:column;gap:4px;max-height:216px;overflow-y:auto;overscroll-behavior:contain;border-top:.5px solid var(--dsw-alias-border-l1)}.cvd-rev-row{display:flex;align-items:center;gap:6px;padding:3px 6px 3px 4px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-card-fill);min-width:0}.cvd-rev-row[data-active=true]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2)}.cvd-rev-main{display:flex;align-items:center;gap:7px;flex:1 1 0;min-width:0;padding:3px 4px;border:0;background:transparent;border-radius:var(--dsw-radius-xs);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:12px}.cvd-rev-num{flex:none;font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary);min-width:24px}.cvd-rev-reason{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}.cvd-rev-err{display:inline-flex;align-items:center;gap:2px;font-size:11px;color:var(--dsw-alias-state-error-primary);flex:none}.cvd-rev-meta{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:11px;font-variant-numeric:tabular-nums}.cvd-rev-time{color:var(--dsw-alias-label-tertiary)}.cvd-rev-badge,.cvd-role-tag{flex:none}.cvd-rev-acts{display:inline-flex;align-items:center;gap:4px;flex:none}.cvd-mini-btn{height:22px;padding:0 7px;border-radius:var(--dsw-radius-xs);border:.5px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font-size:11px;cursor:pointer;white-space:nowrap}.cvd-mini-btn:disabled{opacity:.45;cursor:default}.cvd-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;font-size:10.5px;font-weight:500;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}.cvd-tag[data-tone=info]{color:var(--dsw-alias-state-business-primary)}.cvd-tag[data-tone=warning]{color:var(--dsw-alias-state-warn-label)}.cvd-code-wrap{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}.cvd-notes{display:flex;flex-wrap:wrap;gap:8px;padding:5px 14px;font-size:11.5px;color:var(--dsw-alias-label-tertiary);border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-split-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-bottom:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);flex:none;font-size:11.5px}.cvd-split-col-head{display:flex;align-items:center;gap:6px;padding:5px 12px;min-width:0;white-space:nowrap;overflow:hidden}.cvd-split-col-head+.cvd-split-col-head{border-left:.5px solid var(--dsw-alias-border-l2)}.cvd-split-reason{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary)}.cvd-body{--diff-empty-fill:color-mix(in srgb,var(--dsw-alias-interactive-bg-hover) 50%,transparent);display:flex;flex-direction:column;flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px 0 16px;font:var(--dsw-font-markdown-code-block)}.cvd-body[data-view=unified]:not([data-wrap=true]){display:grid;grid-template-columns:minmax(max-content,100%);align-content:start}.cvd-body[data-view=split]:not([data-wrap=true]){overflow:hidden;padding:0}.cvd-columns{display:grid;flex:1 1 0;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0}.cvd-col{display:grid;grid-template-columns:minmax(max-content,100%);align-content:start;min-width:0;overflow:auto;overscroll-behavior:none;padding:4px 0 16px}.cvd-col+.cvd-col{border-left:.5px solid var(--dsw-alias-border-l3)}.cvd-section{min-width:0}.cvd-line{display:grid;grid-template-columns:3.5em 3.5em 1.2em minmax(0,1fr);box-sizing:border-box;min-height:22px;line-height:22px;white-space:pre}.cvd-side-line{display:grid;grid-template-columns:3.5em max-content;box-sizing:border-box;min-width:100%;width:max-content;min-height:22px;line-height:22px;white-space:pre}.cvd-split-line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:22px;line-height:22px;white-space:pre}.cvd-cell{display:grid;grid-template-columns:3.5em minmax(0,1fr);box-sizing:border-box;min-width:0}.cvd-cell+.cvd-cell{border-left:.5px solid var(--dsw-alias-border-l3)}.cvd-num{padding-right:8px;color:var(--dsw-alias-label-tertiary);text-align:right;user-select:none;font-variant-numeric:tabular-nums}.cvd-sign{text-align:center;user-select:none}.cvd-text{padding-right:16px}.cvd-body[data-wrap=true] .cvd-line,.cvd-body[data-wrap=true] .cvd-split-line{white-space:pre-wrap}.cvd-body[data-wrap=true] .cvd-text{overflow-wrap:anywhere}.cvd-add{--diff-gutter-fill:var(--dsw-alias-file-diff-added-gutter);--diff-marker:var(--dsw-alias-file-diff-added-marker);background:var(--dsw-alias-file-diff-added-bg)}.cvd-del{--diff-gutter-fill:var(--dsw-alias-file-diff-deleted-gutter);--diff-marker:var(--dsw-alias-file-diff-deleted-marker);background:var(--dsw-alias-file-diff-deleted-bg)}.cvd-add .cvd-num,.cvd-del .cvd-num{background:var(--diff-gutter-fill);color:var(--diff-marker)}.cvd-add .cvd-num:first-child,.cvd-del .cvd-num:first-child{box-shadow:inset 3px 0 0 var(--diff-marker)}.cvd-add .cvd-sign,.cvd-del .cvd-sign{color:var(--diff-marker)}.cvd-context .cvd-text{color:var(--dsw-alias-label-secondary)}.cvd-empty{background:var(--diff-empty-fill)}.cvd-add .cvd-mark{background:var(--dsw-alias-code-diff-added);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-file-diff-added-marker) 22%,transparent);border-radius:2px}.cvd-del .cvd-mark{background:var(--dsw-alias-code-diff-deleted);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-file-diff-deleted-marker) 22%,transparent);border-radius:2px}.cvd-line.is-focus,.cvd-side-line.is-focus,.cvd-split-line.is-focus{box-shadow:inset 0 1px 0 var(--dsw-alias-state-business-primary)}.cvd-gap-btn{display:flex;align-items:center;gap:6px;width:100%;height:28px;padding:0 14px;border:0;border-block:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-tertiary);font-family:var(--dsw-font-family);font-size:11.5px;cursor:pointer;white-space:nowrap}.cvd-gap-mirror{justify-content:flex-start}.cvd-state{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1 1 0;gap:8px;padding:36px 20px;text-align:center;color:var(--dsw-alias-label-secondary)}.cvd-state strong{font-size:13.5px;color:var(--dsw-alias-label-primary)}.cvd-state p{margin:0;max-width:320px;font-size:12.5px;line-height:19px}.cvd-menu-fallback{position:absolute;top:100%;left:0;z-index:30;margin-top:4px;min-width:190px;max-height:240px;overflow-y:auto;padding:4px;border-radius:var(--dsw-radius-md);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-panel);display:flex;flex-direction:column;gap:2px}.cvd-menu-item{padding:6px 8px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;text-align:left;cursor:pointer}.cv.cvd-modal{width:min(1240px,100%);height:100%;max-height:100%;gap:0;background:var(--dsw-alias-bg-base)}.cvd-overlay{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;padding:24px;background:var(--dsw-alias-bg-mask-1)}.cvd-modal-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}.cvd-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-modal-title-wrap{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;overflow:hidden}.cvd-modal-title{font-size:13.5px;font-weight:600;color:var(--dsw-alias-label-primary);flex:none}.cvd-modal-path{font-size:12px;font-family:var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-tertiary);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media (hover:hover){.cvd-picker:hover,.cvd-text-btn:hover,.cvd-mini-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}.cvd-seg-btn:hover:not([aria-pressed=true]),.cvd-timeline-toggle:hover,.cvd-rev-main:hover,.cvd-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.cvd-gap-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}@container (max-width:640px){.cvd-bar{padding:7px 10px}.cvd-picker{max-width:136px}.cvd-rev-time{display:none}.cvd-seg-btn span{display:none}}@media (max-width:600px){[role="presentation"]:has(> .cvd-modal){padding:calc(8px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom))}.cvd-bar{padding:6px 8px}.cvd-picker{max-width:128px}.cvd-modal-path{display:none}}@media (pointer:coarse){.cvd-picker,.cvd-text-btn,.cvd-timeline-toggle{min-height:36px}.cvd-icon-btn.cvd-icon-btn{width:36px;height:36px}.cvd-seg-btn,.cvd-mini-btn{min-height:32px;padding-inline:10px}.cvd-gap-btn{height:36px}.cvd-rev-main{min-height:36px}}@media (prefers-reduced-motion:reduce){.cvd-chev{transition:none}}` },
+      'client.diff.css': { text: () => `.cvd-root{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}.cvd-surface{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;container-type:inline-size}.cvd-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 8px;padding:8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-bar-pickers,.cvd-bar-controls{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap}.cvd-nav,.cvd-stats{display:inline-flex;align-items:center;gap:4px;min-width:0;flex:none;flex-wrap:nowrap}.cvd-picker-wrap{position:relative;display:inline-flex;min-width:0}.cvd-picker{display:inline-flex;align-items:center;gap:5px;height:28px;max-width:168px;padding:0 8px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font-size:12px;font-weight:500;cursor:pointer;min-width:0;white-space:nowrap;overflow:hidden}.cvd-picker[data-draft=true]{border-color:var(--dsw-alias-state-warn-label);color:var(--dsw-alias-state-warn-label)}.cvd-picker-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cvd-picker:focus-visible,.cvd-seg-btn:focus-visible,.cvd-icon-btn:focus-visible,.cvd-timeline-toggle:focus-visible,.cvd-rev-main:focus-visible,.cvd-mini-btn:focus-visible,.cvd-gap-btn:focus-visible,.cvd-text-btn:focus-visible,.cvd-menu-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cvd-stats{font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;padding-inline:4px;gap:6px}.cvd-stat-add{color:var(--dsw-alias-file-diff-added-marker)}.cvd-stat-del{color:var(--dsw-alias-file-diff-deleted-marker)}.cvd-nav{gap:2px}.cvd-nav-count{font-size:11.5px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;padding:0 3px;white-space:nowrap}.cvd-vstage{position:relative;flex:none;width:100%;min-width:100%}.cvd-vrow{position:absolute;top:0;left:0;width:100%}.cvd-seg{display:inline-flex;align-items:center;height:28px;padding:2px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);gap:2px;flex:none}.cvd-seg-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:24px;padding:0 8px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:16px;font-weight:500;cursor:pointer;white-space:nowrap}.cvd-seg-btn[aria-pressed=true]{background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-shadow-lv1)}.cvd-icon-btn.cvd-icon-btn{width:28px;height:28px;padding:0;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary)}.cvd-icon-btn.is-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}.cvd-icon-btn:disabled{opacity:.4;cursor:default}.cvd-swap-btn.cvd-swap-btn{width:28px;height:28px}.cvd-text-btn{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font-size:12px;cursor:pointer;white-space:nowrap}.cvd-restore-btn{margin-left:2px;white-space:nowrap}.cvd-timeline-wrap{flex:none;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}.cvd-timeline-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;height:32px;padding:0 12px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:12px;cursor:pointer;gap:8px}.cvd-timeline-title,.cvd-timeline-summary{display:inline-flex;align-items:center;gap:6px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cvd-timeline-summary{font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvd-chev{display:inline-flex;transition:transform 120ms ease}.cvd-timeline-toggle[aria-expanded=true] .cvd-chev{transform:rotate(180deg)}.cvd-rev-list{list-style:none;margin:0;padding:4px 10px 8px;display:flex;flex-direction:column;gap:4px;max-height:216px;overflow-y:auto;overscroll-behavior:contain;border-top:.5px solid var(--dsw-alias-border-l1)}.cvd-rev-row{display:flex;align-items:center;gap:6px;padding:3px 6px 3px 4px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-card-fill);min-width:0}.cvd-rev-row[data-active=true]{border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-2)}.cvd-rev-main{display:flex;align-items:center;gap:7px;flex:1 1 0;min-width:0;padding:3px 4px;border:0;background:transparent;border-radius:var(--dsw-radius-xs);cursor:pointer;color:var(--dsw-alias-label-primary);font-size:12px}.cvd-rev-num{flex:none;font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary);min-width:24px}.cvd-rev-reason{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}.cvd-rev-err{display:inline-flex;align-items:center;gap:2px;font-size:11px;color:var(--dsw-alias-state-error-primary);flex:none}.cvd-rev-meta{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:11px;font-variant-numeric:tabular-nums}.cvd-rev-time{color:var(--dsw-alias-label-tertiary)}.cvd-rev-badge,.cvd-role-tag{flex:none}.cvd-rev-acts{display:inline-flex;align-items:center;gap:4px;flex:none}.cvd-mini-btn.cvd-mini-btn{height:24px;padding:0 8px;font-size:11.5px;line-height:16px;white-space:nowrap}.cvd-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;font-size:10.5px;font-weight:500;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}.cvd-tag[data-tone=info]{color:var(--dsw-alias-state-business-primary)}.cvd-tag[data-tone=warning]{color:var(--dsw-alias-state-warn-label)}.cvd-code-wrap{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}.cvd-notes{display:flex;flex-wrap:wrap;gap:8px;padding:5px 14px;font-size:11.5px;color:var(--dsw-alias-label-tertiary);border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-split-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-bottom:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);flex:none;font-size:11.5px}.cvd-split-col-head{display:flex;align-items:center;gap:6px;padding:5px 12px;min-width:0;white-space:nowrap;overflow:hidden}.cvd-split-col-head+.cvd-split-col-head{border-left:.5px solid var(--dsw-alias-border-l2)}.cvd-split-reason{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary)}.cvd-body{--diff-empty-fill:color-mix(in srgb,var(--dsw-alias-interactive-bg-hover) 50%,transparent);display:flex;flex-direction:column;flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px 0 16px;font:var(--dsw-font-markdown-code-block)}.cvd-body[data-view=unified]:not([data-wrap=true]){display:grid;grid-template-columns:minmax(max-content,100%);align-content:start}.cvd-body[data-view=split]:not([data-wrap=true]){overflow:hidden;padding:0}.cvd-body.cvd-body-virtual,.cvd-body.cvd-body-virtual[data-view]{display:block;position:relative;overflow:auto;overscroll-behavior:contain;padding:0}.cvd-columns{display:grid;flex:1 1 0;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0}.cvd-col{display:grid;grid-template-columns:minmax(max-content,100%);align-content:start;min-width:0;overflow-y:auto;overflow-x:scroll;overscroll-behavior:none;padding:4px 0 16px}.cvd-col.cvd-col-virtual{display:block;position:relative;overflow-y:auto;overflow-x:scroll;overscroll-behavior:none;padding:0}.cvd-col+.cvd-col{border-left:.5px solid var(--dsw-alias-border-l3)}.cvd-section{flex:none;min-width:0}.cvd-line{display:grid;grid-template-columns:3.5em 3.5em 1.2em minmax(0,1fr);box-sizing:border-box;min-height:22px;line-height:22px;white-space:pre}.cvd-side-line{display:grid;grid-template-columns:3.5em minmax(0,1fr);box-sizing:border-box;min-width:100%;min-height:22px;line-height:22px;white-space:pre}.cvd-split-line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:22px;line-height:22px;white-space:pre}.cvd-cell{display:grid;grid-template-columns:3.5em minmax(0,1fr);box-sizing:border-box;min-width:0}.cvd-cell+.cvd-cell{border-left:.5px solid var(--dsw-alias-border-l3)}.cvd-num{padding-right:8px;color:var(--dsw-alias-label-tertiary);text-align:right;user-select:none;font-variant-numeric:tabular-nums}.cvd-sign{text-align:center;user-select:none}.cvd-text{padding-right:16px}.cvd-body[data-wrap=true] .cvd-line,.cvd-body[data-wrap=true] .cvd-split-line{white-space:pre-wrap}.cvd-body[data-wrap=true] .cvd-text{overflow-wrap:anywhere}.cvd-add{--diff-gutter-fill:var(--dsw-alias-file-diff-added-gutter);--diff-marker:var(--dsw-alias-file-diff-added-marker);background:var(--dsw-alias-file-diff-added-bg)}.cvd-del{--diff-gutter-fill:var(--dsw-alias-file-diff-deleted-gutter);--diff-marker:var(--dsw-alias-file-diff-deleted-marker);background:var(--dsw-alias-file-diff-deleted-bg)}.cvd-add .cvd-num,.cvd-del .cvd-num{background:var(--diff-gutter-fill);color:var(--diff-marker)}.cvd-add .cvd-num:first-child,.cvd-del .cvd-num:first-child{box-shadow:inset 3px 0 0 var(--diff-marker)}.cvd-add .cvd-sign,.cvd-del .cvd-sign{color:var(--diff-marker)}.cvd-context .cvd-text{color:var(--dsw-alias-label-secondary)}.cvd-empty{background:var(--diff-empty-fill)}.cvd-add .cvd-mark{background:var(--dsw-alias-code-diff-added);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-file-diff-added-marker) 22%,transparent);border-radius:2px}.cvd-del .cvd-mark{background:var(--dsw-alias-code-diff-deleted);box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-file-diff-deleted-marker) 22%,transparent);border-radius:2px}.cvd-line.is-focus,.cvd-side-line.is-focus,.cvd-split-line.is-focus{box-shadow:inset 0 1px 0 var(--dsw-alias-state-business-primary)}.cvd-gap-btn{display:flex;align-items:center;gap:6px;flex:none;width:100%;height:28px;padding:0 14px;border:0;border-block:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-tertiary);font-family:var(--dsw-font-family);font-size:11.5px;cursor:pointer;white-space:nowrap;overflow:hidden}.cvd-gap-btn span{min-width:0;overflow:hidden;text-overflow:ellipsis}.cvd-gap-mirror{justify-content:flex-start}.cvd-state{display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1 1 0;gap:8px;padding:36px 20px;text-align:center;color:var(--dsw-alias-label-secondary)}.cvd-state strong{font-size:13.5px;color:var(--dsw-alias-label-primary)}.cvd-state p{margin:0;max-width:320px;font-size:12.5px;line-height:19px}.cvd-menu-fallback{position:absolute;top:100%;left:0;z-index:30;margin-top:4px;min-width:190px;max-height:240px;overflow-y:auto;padding:4px;border-radius:var(--dsw-radius-md);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dsw-elevation-panel);display:flex;flex-direction:column;gap:2px}.cvd-menu-item{padding:6px 8px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-primary);font-size:12px;text-align:left;cursor:pointer}.cv.cvd-modal{width:min(1240px,100%);height:100%;max-height:100%;padding:0;gap:0;background:var(--dsw-alias-bg-base)}.cvd-overlay{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;padding:24px;background:var(--dsw-alias-bg-mask-1)}.cvd-modal-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}.cvd-modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex:none}.cvd-modal-title-wrap{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;overflow:hidden}.cvd-modal-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:13.5px;font-weight:600;color:var(--dsw-alias-label-primary)}.cvd-modal-path{font-size:12px;font-family:var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-tertiary);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media (hover:hover){.cvd-picker:hover,.cvd-text-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}.cvd-seg-btn:hover:not([aria-pressed=true]),.cvd-timeline-toggle:hover,.cvd-rev-main:hover,.cvd-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.cvd-gap-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}@container (max-width:640px){.cvd-bar{padding:7px 10px}.cvd-picker{max-width:136px}.cvd-rev-time{display:none}.cvd-seg-btn span{display:none}}@container (max-width:500px){.cvd-rev-row{flex-wrap:wrap}.cvd-rev-main{flex:1 1 100%}.cvd-rev-acts{margin-left:auto}}@media (max-width:600px){[role="presentation"]:has(> .cvd-modal){padding:calc(8px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom))}.cvd-bar{padding:6px 8px}.cvd-picker{max-width:128px}.cvd-modal-path{display:none}}@media (pointer:coarse){.cvd-picker,.cvd-text-btn,.cvd-timeline-toggle,.cvd-restore-btn.cvd-restore-btn{min-height:36px;height:36px}.cvd-icon-btn.cvd-icon-btn,.cvd-swap-btn.cvd-swap-btn{width:36px;height:36px}.cvd-seg{height:36px}.cvd-seg-btn{height:30px;padding-inline:10px}.cvd-mini-btn.cvd-mini-btn{min-height:32px;height:32px;padding-inline:10px}.cvd-gap-btn{height:36px}.cvd-rev-main{min-height:36px}}@media (prefers-reduced-motion:reduce){.cvd-chev{transition:none}}` },
     },
   }),
 })

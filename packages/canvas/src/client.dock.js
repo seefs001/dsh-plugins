@@ -135,15 +135,15 @@ window.__ModuleLoader__.load({
             ? (Tag ? h(Tag, { tone: 'success' }, t('noDiagnostics')) : null)
             : (Tag ? h(Tag, { tone: runtimeErr || active.errorCount > 0 ? 'danger' : 'warning' }, `${active.diagnostics.length + (runtimeErr ? 1 : 0)}`) : null)),
         active.diagnostics.length === 0 && !runtimeErr
-          ? h('p', { className: 'cv-muted' }, t('noDiagnostics'))
+          ? (Tag ? null : h('p', { className: 'cv-muted' }, t('noDiagnostics')))
           : h('ul', { className: 'cv-diag-list' },
             runtimeErr && h('li', { className: 'cv-diag' },
-              h('div', { className: 'cv-diag-meta' },
+              h('div', { className: 'cv-diag-meta', 'data-severity': 'error' },
                 StateDot ? h(StateDot, { state: 'error', size: 8 }) : null,
                 t('runtimeError')),
               h('div', null, runtimeErr)),
             active.diagnostics.map((d, idx) => h('li', { key: idx, className: 'cv-diag' },
-              h('div', { className: 'cv-diag-meta' },
+              h('div', { className: 'cv-diag-meta', 'data-severity': d.severity === 'warning' ? 'warning' : 'error' },
                 StateDot ? h(StateDot, { state: d.severity === 'warning' ? 'warning' : 'error', size: 8 }) : null,
                 `L${d.line}:${d.column} · ${d.code}`),
               h('div', null, d.message)))),
@@ -180,8 +180,6 @@ window.__ModuleLoader__.load({
       const FileTypeIcon = primitives?.FileTypeIcon
       const ZoomControls = primitives?.ZoomControls
       const [zoom, setZoom] = React.useState(1)
-      const [zoomActive, setZoomActive] = React.useState(false)
-      const [hovered, setHovered] = React.useState(false)
       const zoomable = canvas?.kind === 'svg' || canvas?.kind === 'html'
       const dlgBtn = (label, icon, variant, onClick, extra) => (Button
         ? h(Button, { variant, size: 'sm', icon, onClick, ...extra }, label)
@@ -195,13 +193,13 @@ window.__ModuleLoader__.load({
       }), [td])
 
       const stageStyle = zoomable && zoom !== 1
-        ? { transform: `scale(${zoom})`, transformOrigin: 'top center', width: `${100 / zoom}%`, height: `${100 / zoom}%` }
+        ? { transform: `scale(${zoom})`, transformOrigin: 'top left', width: `${100 / zoom}%`, height: `${100 / zoom}%` }
         : undefined
 
       const content = h('div', { className: 'cvk-fs-shell' },
         h('header', { className: 'cv-dialog-head' },
           h('div', { className: 'cv-row' },
-            FileTypeIcon && canvas.relativePath ? h(FileTypeIcon, { path: canvas.relativePath, size: 16 }) : null,
+            FileTypeIcon && canvas.relativePath ? h(FileTypeIcon, { path: canvas.relativePath, size: 16, className: 'cv-ft-icon' }) : null,
             h('strong', { className: 'cv-ellipsis' }, canvas.title),
             canvas.relativePath && PathLabel ? h(PathLabel, { path: canvas.relativePath, className: 'cvk-fs-path' }) : null,
             Tag
@@ -211,22 +209,18 @@ window.__ModuleLoader__.load({
             onFix && dlgBtn(t('askFix'), undefined, 'primary', () => { onClose(); onFix() }),
             onExport && dlgBtn(t('exportHtml'), ic('Download', '↓'), 'outline', onExport),
             dlgBtn(t('close'), ic('Close', '×'), 'ghost', onClose, { 'data-modal-autofocus': true }))),
-        h('div', {
-          className: 'cv-body cvk-fs-body',
-          onPointerEnter: () => setHovered(true),
-          onPointerLeave: () => setHovered(false),
-        },
-        h('div', { className: 'cvk-fs-stage', style: stageStyle }, renderFrame(onClose)),
-        zoomable && ZoomControls
-          ? h(ZoomControls, {
-            zoom,
-            visible: hovered || zoomActive || zoom !== 1,
-            fit: { label: td('zoomFit'), selected: zoom === 1, onSelect: () => setZoom(1) },
-            labels: zoomLabels,
-            onZoom: setZoom,
-            onActiveChange: setZoomActive,
-          })
-          : null))
+        h('div', { className: 'cvk-fs-viewport' },
+          h('div', { className: 'cv-body cvk-fs-body' },
+            h('div', { className: 'cvk-fs-stage', style: stageStyle }, renderFrame(onClose))),
+          zoomable && ZoomControls
+            ? h(ZoomControls, {
+              zoom,
+              visible: true,
+              fit: { label: td('zoomFit'), selected: zoom === 1, onSelect: () => setZoom(1) },
+              labels: zoomLabels,
+              onZoom: setZoom,
+            })
+            : null))
 
       if (Modal) {
         return h(Modal, {
@@ -310,6 +304,7 @@ window.__ModuleLoader__.load({
             title: jsonInspect.title || td('jsonTitle'),
             closeLabel: td('close'),
             className: 'cv cvk-json-modal',
+            contentClassName: 'cvk-json-modal-body',
             onClose: onCloseJson,
             footer: Button
               ? h(Button, { variant: 'primary', size: 'sm', onClick: onCloseJson }, td('close'))
@@ -335,14 +330,15 @@ window.__ModuleLoader__.load({
       renderSource,
       renderHistory,
       renderInspect,
-      onExitDock,
       t,
     }) {
       const td = useTd(t)
       const DockController = dockkit?.DockController
       const DockLayout = dockkit?.DockLayout
-      const Button = primitives?.Button
       const dockPaneCount = dockkit?.dockPaneCount
+      const rootRef = React.useRef(null)
+      const [wideEnough, setWideEnough] = React.useState(true)
+      const initSplitRef = React.useRef(false)
 
       const [controller] = React.useState(() => {
         if (typeof DockController !== 'function') return null
@@ -357,9 +353,30 @@ window.__ModuleLoader__.load({
           mode: 'push',
         })
         ctrl.setExpanded(true)
-        ctrl.splitPane()
         return ctrl
       })
+
+      React.useLayoutEffect(() => {
+        const el = rootRef.current
+        if (!el) return undefined
+        const sync = () => {
+          const w = el.clientWidth
+          if (w <= 0) return
+          const ok = w >= 560
+          setWideEnough(ok)
+          if (!initSplitRef.current && controller) {
+            initSplitRef.current = true
+            if (ok) controller.splitPane()
+          }
+        }
+        sync()
+        if (typeof ResizeObserver === 'function') {
+          const ro = new ResizeObserver(sync)
+          ro.observe(el)
+          return () => ro.disconnect()
+        }
+        return undefined
+      }, [controller])
 
       const snap = React.useSyncExternalStore(
         controller ? controller.subscribe : () => () => {},
@@ -403,30 +420,19 @@ window.__ModuleLoader__.load({
         const label = tab.kind === 'preview' && active?.title
           ? `${t('preview')} · ${active.title}`
           : t(tab.kind)
-        return h('span', { className: 'cvk-tab-title' }, ic(iconName, '', 13), h('span', { className: 'cv-ellipsis' }, label))
+        return h(React.Fragment, null, h('span', { className: 'cv-ft-icon cvk-tab-ic' }, ic(iconName, '', 13)), label)
       }, [active?.title, t])
 
-      const canSplitNow = Boolean(snap && (typeof dockPaneCount === 'function' ? dockPaneCount(snap.state) < 2 : snap.canSplit))
+      const canSplitNow = Boolean(wideEnough && snap && (typeof dockPaneCount === 'function' ? dockPaneCount(snap.state) < 2 : snap.canSplit))
       const tabCount = snap ? Object.keys(snap.state.tabs).length : 0
 
       if (!controller || !DockLayout || !snap) {
-        return h('div', { className: 'cvk-fallback-split' },
+        return h('div', { ref: rootRef, className: 'cvk-fallback-split' },
           h('div', { className: 'cvk-pane-fill' }, renderPreview()),
           h('div', { className: 'cvk-pane-fill' }, renderSource()))
       }
 
-      const chrome = h('div', { className: 'cvk-chrome' },
-        Button
-          ? h(Button, {
-            variant: 'ghost',
-            size: 'sm',
-            icon: ic('Compact', '◫', 13),
-            'aria-label': td('exitSplit'),
-            onClick: onExitDock,
-          }, td('exitSplit'))
-          : h('button', { type: 'button', className: 'cv-sw', onClick: onExitDock }, td('exitSplit')))
-
-      return h('div', { className: 'cvk-dock-root', 'data-canvas-count': canvases?.length ?? 0 },
+      return h('div', { ref: rootRef, className: 'cvk-dock-root', 'data-canvas-count': canvases?.length ?? 0 },
         h(DockLayout, {
           state: snap.state,
           canSplit: canSplitNow,
@@ -437,7 +443,6 @@ window.__ModuleLoader__.load({
           renderTab,
           renderTabTitle,
           keepMounted: tab => tab.kind === 'preview',
-          chrome,
         }))
     }
 
@@ -673,7 +678,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.dock.css': { text: () => `.cvk-dock-root{display:flex;flex:1 1 0;min-height:0;min-width:0;position:relative}.cvk-pane-fill{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%;overflow:hidden}.cvk-fallback-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;gap:1px;background:var(--dsw-alias-border-l1)}.cvk-fallback-split>.cvk-pane-fill{background:var(--dsw-alias-bg-base)}.cvk-tab-title{display:inline-flex;align-items:center;gap:5px;min-width:0;overflow:hidden}.cvk-chrome{display:inline-flex;align-items:center;gap:4px;padding-inline:4px}.cvk-json-box{padding:8px 10px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-markdown-code-block);overflow:auto;max-height:420px;overscroll-behavior:contain}.cv.cvk-fs-modal{width:min(1440px,100%);height:100%;max-height:100%;gap:0;background:var(--dsw-alias-bg-base)}.cv.cvk-json-modal{width:min(680px,100%);max-height:100%}.cvk-fs-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%}.cvk-fs-body{position:relative;flex:1 1 0;min-height:0;overflow:auto}.cvk-fs-stage{display:flex;flex-direction:column;flex:1 1 0;min-height:100%;height:100%}.cvk-fs-path{max-width:260px;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-fs-fallback{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base)}@media (max-width:600px){[role="presentation"]:has(> .cvk-fs-modal){padding:calc(8px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom))}.cvk-fs-path{display:none}}` },
+      'client.dock.css': { text: () => `.cvk-dock-root{display:flex;flex:1 1 0;min-height:0;min-width:0;position:relative;--dsh-dockkit-strip-inline-start:10px}.cvk-dock-root [data-dockkit-host=dock][data-dockkit-column='0']{--dsh-dockkit-strip-inline-start:10px;border-left:0}.cvk-dock-root :is([data-dockkit-strip],[data-dockkit-tab]){box-sizing:content-box}.cvk-pane-fill{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%;overflow:hidden}.cvk-fallback-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;gap:1px;background:var(--dsw-alias-border-l1)}.cvk-fallback-split>.cvk-pane-fill{background:var(--dsw-alias-bg-base)}.cvk-tab-ic{display:inline-flex;margin-right:5px}.cvk-json-box{border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);overflow:hidden;max-height:420px;display:flex;flex-direction:column}.cvk-json-box>*{min-height:0}.cvk-json-modal-body{min-height:0;overflow-y:auto}.cv.cvk-fs-modal{width:min(1440px,100%);height:100%;max-height:100%;padding:0;gap:0;background:var(--dsw-alias-bg-base)}.cv.cvk-json-modal{width:min(680px,100%);max-height:100%}.cvk-fs-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%}.cvk-fs-viewport{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}.cvk-fs-body{position:relative;flex:1 1 0;min-height:0;overflow:auto}.cvk-fs-stage{display:flex;flex-direction:column;flex:1 1 0;min-height:100%;height:100%}.cvk-fs-path{max-width:260px;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-fs-fallback{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base)}@media (max-width:600px){[role="presentation"]:has(> .cvk-fs-modal){padding:calc(8px + env(safe-area-inset-top)) 8px calc(8px + env(safe-area-inset-bottom))}.cvk-fs-path{display:none}}` },
     },
   }),
 })

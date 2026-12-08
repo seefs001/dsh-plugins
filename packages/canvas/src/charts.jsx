@@ -159,8 +159,12 @@ export function BarChart({
   const yMax = niceMax(Math.max(rawMax, refMax))
 
   if (horizontal) {
+    const maxValChars = data.reduce((m, row) => {
+      const total = resolvedSeries.reduce((sum, s) => sum + Math.max(0, Number(row[s.key]) || 0), 0)
+      return Math.max(m, String(formatVal(total)).length)
+    }, 3)
     const labelW = Math.min(112, Math.round(viewW * 0.32))
-    const valueW = Math.min(62, Math.round(viewW * 0.20))
+    const valueW = Math.min(Math.round(viewW * 0.28), Math.max(48, maxValChars * 7 + 14))
     const rowH = 30
     const plotW = Math.max(1, viewW - labelW - valueW - 16)
     const svgH = Math.max(height, data.length * rowH + 28)
@@ -188,7 +192,7 @@ export function BarChart({
                   return rect
                 })}
                 <text x={labelW + plotW + 8} y={y + 16} fill={theme.text.primary} fontSize={11} fontFamily={theme.typography.mono}>
-                  {formatVal(total)}
+                  {shortLabel(String(formatVal(total)), valueW - 4)}
                 </text>
               </g>
             )
@@ -201,14 +205,15 @@ export function BarChart({
     )
   }
 
-  const padL = yLabel ? 58 : 46
+  const ticks = [0, 0.25, 0.5, 0.75, 1]
+  const maxTickChars = ticks.reduce((m, t) => Math.max(m, String(formatVal(yMax * t)).length), 2)
+  const padL = Math.max(yLabel ? 58 : 46, maxTickChars * 7 + (yLabel ? 28 : 16))
   const padR = 16
   const padT = 14
   const padB = xLabel ? 44 : 28
   const plotW = Math.max(1, viewW - padL - padR)
   const plotH = Math.max(120, height - padT - padB)
   const svgH = plotH + padT + padB
-  const ticks = [0, 0.25, 0.5, 0.75, 1]
   const labelStep = Math.max(1, Math.ceil(data.length * 56 / plotW))
   const groupW = plotW / data.length
   const groupPad = Math.min(18, groupW * 0.24)
@@ -255,14 +260,15 @@ export function BarChart({
                   return <rect key={ser.key} x={x0} y={stackY} width={innerW} height={Math.max(0, barH)} rx={2} fill={ser.color} opacity={hovered === null || hovered === idx ? 1 : 0.45} />
                 })
                 : resolvedSeries.map((ser, sIdx) => {
-                  const gap = resolvedSeries.length > 1 ? 3 : 0
-                  const barW = Math.max(2, (innerW - gap * (resolvedSeries.length - 1)) / resolvedSeries.length)
+                  const count = resolvedSeries.length
+                  const maxGap = count > 1 ? Math.min(3, Math.max(0, (innerW - count) / (count - 1))) : 0
+                  const barW = Math.max(1, (innerW - maxGap * (count - 1)) / count)
                   const val = Math.max(0, Number(row[ser.key]) || 0)
                   const barH = (val / yMax) * plotH
                   return (
                     <rect
                       key={ser.key}
-                      x={x0 + sIdx * (barW + gap)}
+                      x={x0 + sIdx * (barW + maxGap)}
                       y={padT + plotH - barH}
                       width={barW}
                       height={Math.max(0, barH)}
@@ -345,13 +351,18 @@ export function LineChart({
   }
   for (const ref of referenceLines) {
     const v = Number(ref.value)
-    if (Number.isFinite(v)) maxVal = Math.max(maxVal, v)
+    if (Number.isFinite(v)) {
+      if (v < minVal) minVal = v
+      if (v > maxVal) maxVal = v
+    }
   }
-  const yMax = niceMax(maxVal)
+  const yMax = maxVal > 0 ? niceMax(maxVal) : (minVal < 0 ? 0 : 1)
   const yMin = minVal < 0 ? -niceMax(Math.abs(minVal)) : 0
   const span = Math.max(1e-9, yMax - yMin)
 
-  const padL = yLabel ? 58 : 46
+  const ticks = [0, 0.25, 0.5, 0.75, 1]
+  const maxTickChars = ticks.reduce((m, t) => Math.max(m, String(formatVal(yMin + span * t)).length), 2)
+  const padL = Math.max(yLabel ? 58 : 46, maxTickChars * 7 + (yLabel ? 28 : 16))
   const padR = 16
   const padT = 14
   const padB = xLabel ? 44 : 28
@@ -361,7 +372,6 @@ export function LineChart({
   const labelStep = Math.max(1, Math.ceil(Math.max(1, data.length - 1) * 60 / plotW))
   const xAt = idx => (data.length === 1 ? padL + plotW / 2 : padL + (idx / (data.length - 1)) * plotW)
   const yAt = val => padT + plotH * (1 - (val - yMin) / span)
-  const ticks = [0, 0.25, 0.5, 0.75, 1]
 
   return (
     <div style={{ width: '100%', ...style }}>
@@ -484,7 +494,11 @@ export function PieChart({
     const y2 = cy + r * Math.sin(end)
     const color = resolveColor(item.color ?? item.tone, idx, theme)
     let d
-    if (frac >= 0.9999) {
+    let fullRing = false
+    if (frac >= 0.9999 && innerR > 0) {
+      fullRing = true
+      d = `M ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${cx - 0.01} ${cy - r} Z M ${cx} ${cy - innerR} A ${innerR} ${innerR} 0 1 0 ${cx - 0.01} ${cy - innerR} Z`
+    } else if (frac >= 0.9999) {
       d = `M ${cx} ${cy - r} A ${r} ${r} 0 1 1 ${cx - 0.01} ${cy - r} Z`
     } else if (innerR > 0) {
       const ix1 = cx + innerR * Math.cos(end)
@@ -495,7 +509,7 @@ export function PieChart({
     } else {
       d = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`
     }
-    return { ...item, idx, val, frac, color, d }
+    return { ...item, idx, val, frac, color, d, fullRing }
   })
 
   const active = hovered !== null ? slices[hovered] : null
@@ -510,6 +524,7 @@ export function PieChart({
               key={s.idx}
               d={s.d}
               fill={s.color}
+              fillRule={s.fullRing ? 'evenodd' : undefined}
               opacity={hovered === null || hovered === s.idx ? 1 : 0.45}
               stroke={theme.bg.editor}
               strokeWidth={1.5}
@@ -546,8 +561,8 @@ export function PieChart({
             >
               <span style={{ width: 9, height: 9, borderRadius: 2, background: s.color, flex: 'none' }} />
               <span style={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: theme.text.primary }}>{s.label}</span>
-              <span style={{ fontFamily: theme.typography.mono, color: theme.text.secondary }}>{formatVal(s.val)}</span>
-              <span style={{ fontFamily: theme.typography.mono, color: theme.text.tertiary, width: 42, textAlign: 'right' }}>{`${(s.frac * 100).toFixed(1)}%`}</span>
+              <span style={{ fontFamily: theme.typography.mono, color: theme.text.secondary, flexShrink: 0 }}>{formatVal(s.val)}</span>
+              <span style={{ fontFamily: theme.typography.mono, color: theme.text.tertiary, minWidth: 48, textAlign: 'right', flexShrink: 0 }}>{`${(s.frac * 100).toFixed(1)}%`}</span>
             </div>
           ))}
         </div>
@@ -572,13 +587,14 @@ export function UsageBar({ segments = [], total, title, showLegend = true, heigh
         {valid.map((seg, idx) => {
           const colorKey = seg.color ?? usageColorSequence[idx % usageColorSequence.length]
           const bg = resolveColor(colorKey, idx, theme)
-          const pct = (Number(seg.value) / denom) * 100
+          const val = Number(seg.value)
           const label = [seg.label, seg.displayValue ?? String(seg.value)].filter(Boolean).join(': ')
-          const segmentStyle = { width: `${pct}%`, background: bg, minWidth: 2 }
+          const segmentStyle = { flex: `${val} 1 0%`, background: bg, minWidth: 2 }
           return showLegend ? <div key={seg.label ?? idx} title={label} style={segmentStyle} /> : (
             <button key={seg.label ?? idx} type="button" aria-label={label} title={label} onClick={() => setActive(idx)} onFocus={() => setActive(idx)} style={{ ...segmentStyle, border: 0, padding: 0, cursor: 'pointer' }} />
           )
         })}
+        {denom > sum ? <div style={{ flex: `${denom - sum} 1 0%` }} /> : null}
       </div>
       {!showLegend && valid[active] ? <div style={{ marginTop: 6, fontSize: 12, color: theme.text.secondary }}>{[valid[active].label, valid[active].displayValue ?? String(valid[active].value)].filter(Boolean).join(': ')}</div> : null}
       {showLegend ? (

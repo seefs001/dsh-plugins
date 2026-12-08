@@ -40,7 +40,7 @@ export function Row({ gap = 10, align = 'center', justify, wrap = false, style, 
 
 export function Grid({ columns = 2, gap = 12, minColumnWidth, style, children }) {
   const template = minColumnWidth
-    ? `repeat(auto-fit, minmax(${typeof minColumnWidth === 'number' ? `${minColumnWidth}px` : minColumnWidth}, 1fr))`
+    ? `repeat(auto-fit, minmax(min(100%, ${typeof minColumnWidth === 'number' ? `${minColumnWidth}px` : minColumnWidth}), 1fr))`
     : typeof columns === 'number'
       ? `repeat(${columns}, minmax(0, 1fr))`
       : columns
@@ -374,6 +374,8 @@ export function TextInput({ value, onChange, placeholder, label, disabled = fals
         onChange={e => onChange?.(e.target.value)}
         style={mergeStyle(
           {
+            width: '100%',
+            minWidth: 0,
             height: 30,
             padding: '0 9px',
             borderRadius: theme.radius.sm,
@@ -382,7 +384,6 @@ export function TextInput({ value, onChange, placeholder, label, disabled = fals
             color: theme.text.primary,
             fontSize: 12.5,
             fontFamily: theme.typography.sans,
-            outline: 'none',
           },
           style,
         )}
@@ -432,6 +433,8 @@ export function Select({ value, onChange, options = [], label, disabled = false,
         onChange={e => onChange?.(e.target.value)}
         style={mergeStyle(
           {
+            width: '100%',
+            minWidth: 0,
             height: 30,
             padding: '0 8px',
             borderRadius: theme.radius.sm,
@@ -642,7 +645,7 @@ export function DiffView({ lines = [], style }) {
   const theme = useHostTheme()
   if (!Array.isArray(lines) || lines.length === 0) return null
   return (
-    <div style={mergeStyle({ width: '100%', overflowX: 'auto', fontFamily: theme.typography.mono, fontSize: 12, lineHeight: '19px' }, style)}>
+    <div style={mergeStyle({ width: '100%', overflowX: 'auto', display: 'grid', gridTemplateColumns: 'minmax(max-content, 100%)', fontFamily: theme.typography.mono, fontSize: 12, lineHeight: '19px' }, style)}>
       {lines.map((line, idx) => {
         const isAdd = line.type === 'added'
         const isDel = line.type === 'removed'
@@ -651,7 +654,7 @@ export function DiffView({ lines = [], style }) {
         const fg = isAdd ? theme.diff.addedText : isDel ? theme.diff.removedText : isHunk ? theme.text.tertiary : theme.text.primary
         const prefix = isAdd ? '+' : isDel ? '-' : isHunk ? '@' : ' '
         return (
-          <div key={idx} style={{ display: 'flex', background: bg, color: fg, minWidth: 'max-content' }}>
+          <div key={idx} style={{ display: 'flex', background: bg, color: fg }}>
             <span style={{ width: 42, padding: '0 6px', textAlign: 'right', color: theme.text.quaternary, userSelect: 'none', flex: 'none' }}>{line.oldLine ?? ''}</span>
             <span style={{ width: 42, padding: '0 6px', textAlign: 'right', color: theme.text.quaternary, userSelect: 'none', flex: 'none' }}>{line.newLine ?? ''}</span>
             <span style={{ width: 18, textAlign: 'center', userSelect: 'none', flex: 'none' }}>{prefix}</span>
@@ -711,6 +714,17 @@ export function TodoListCard({ title = 'Checklist', items = [], onToggle, style 
   )
 }
 
+function trimSvgText(raw, maxWidth, fontSize) {
+  const chars = Array.from(String(raw ?? ''))
+  let used = 0
+  const limit = Math.max(24, maxWidth)
+  for (let i = 0; i < chars.length; i++) {
+    used += chars[i].codePointAt(0) > 255 ? fontSize : fontSize * 0.62
+    if (used > limit) return `${chars.slice(0, Math.max(0, i - 1)).join('')}…`
+  }
+  return String(raw ?? '')
+}
+
 export function DAGView({ nodes = [], edges = [], direction = 'TB', nodeWidth = 168, nodeHeight = 54, onNodeClick, style }) {
   const theme = useHostTheme()
   const layout = React.useMemo(
@@ -721,7 +735,7 @@ export function DAGView({ nodes = [], edges = [], direction = 'TB', nodeWidth = 
   const markerId = React.useId()
   return (
     <div style={mergeStyle({ width: '100%', overflowX: 'auto' }, style)}>
-      <svg width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} style={{ display: 'block', maxWidth: '100%', height: 'auto' }}>
+      <svg width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} style={{ display: 'block' }}>
         <defs>
           <marker id={markerId} markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto">
             <path d="M 0 0 L 7 3.5 L 0 7 z" fill={theme.stroke.primary} />
@@ -739,19 +753,21 @@ export function DAGView({ nodes = [], edges = [], direction = 'TB', nodeWidth = 
         ))}
         {layout.nodes.map(node => {
           const palette = node.tone ? toneColors(node.tone, theme) : { fg: theme.text.primary, bg: theme.bg.chrome, border: theme.stroke.secondary }
+          const maxLabelW = node.width - 16
           return (
             <g
               key={node.id}
               onClick={onNodeClick ? () => onNodeClick(node) : undefined}
               style={{ cursor: onNodeClick ? 'pointer' : 'default' }}
             >
+              <title>{node.subtitle ? `${node.label} — ${node.subtitle}` : node.label}</title>
               <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={theme.radius.sm} fill={palette.bg} stroke={palette.border} strokeWidth={1.25} />
               <text x={node.cx} y={node.subtitle ? node.cy - 4 : node.cy + 4} textAnchor="middle" fill={palette.fg} fontSize={12} fontWeight={600} fontFamily={theme.typography.sans}>
-                {node.label}
+                {trimSvgText(node.label, maxLabelW, 12)}
               </text>
               {node.subtitle ? (
                 <text x={node.cx} y={node.cy + 13} textAnchor="middle" fill={theme.text.tertiary} fontSize={10.5} fontFamily={theme.typography.sans}>
-                  {node.subtitle}
+                  {trimSvgText(node.subtitle, maxLabelW, 10.5)}
                 </text>
               ) : null}
             </g>

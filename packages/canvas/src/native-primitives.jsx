@@ -1,4 +1,5 @@
 import React from 'react'
+import { createPortal } from 'react-dom'
 import { useCanvasAction, useCanvasHostBridge, useHostTheme } from './context.js'
 import { Markdown } from './artifacts.jsx'
 import { Button, Checkbox, IconButton, TextInput, Toggle, mergeStyle } from './components.jsx'
@@ -111,11 +112,11 @@ export function PathLabel({ path = '', maxWidth, openOnClick = false, line, colu
       )}
     >
       {dir ? (
-        <span style={{ color: theme.text.tertiary, overflow: 'hidden', textOverflow: 'ellipsis', direction: 'rtl', textAlign: 'left', flexShrink: 1 }}>
-          {dir}
+        <span style={{ display: 'inline-flex', justifyContent: 'flex-end', color: theme.text.tertiary, overflow: 'hidden', minWidth: 0, flex: '0 1 auto', maskImage: 'linear-gradient(to right, transparent, black 12px)', WebkitMaskImage: 'linear-gradient(to right, transparent, black 12px)' }}>
+          <span style={{ marginRight: 'auto' }}>{dir}</span>
         </span>
       ) : null}
-      <span style={{ color: clickable ? theme.text.link : theme.text.primary, fontWeight: 500, flexShrink: 0 }}>
+      <span style={{ color: clickable ? theme.text.link : theme.text.primary, fontWeight: 500, minWidth: 0, flexShrink: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
         {file || normalized}
       </span>
       {Number.isInteger(line) ? (
@@ -453,25 +454,79 @@ export function ShortcutKeys({ keys = [], style }) {
   )
 }
 
+function computeFloatingPos(rect, side, maxWidth) {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 640
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 480
+  const pad = 8
+  const gap = 6
+  const width = Math.min(maxWidth, Math.max(120, vw - pad * 2))
+  if (side === 'right') {
+    const canRight = rect.right + gap + width <= vw - pad
+    const left = canRight ? rect.right + gap : Math.max(pad, Math.min(rect.left, vw - width - pad))
+    const top = canRight
+      ? Math.max(pad, Math.min(rect.top, vh - 120))
+      : Math.min(vh - 80, rect.bottom + gap)
+    return { left, top, maxWidth: width }
+  }
+  const preferTop = side === 'top'
+  const showTop = preferTop ? rect.top > 56 : rect.bottom + 80 > vh && rect.top > 56
+  const centerX = rect.left + rect.width / 2
+  const left = Math.max(pad, Math.min(centerX - width / 2, vw - width - pad))
+  if (showTop) {
+    return { left, bottom: vh - rect.top + gap, maxWidth: width }
+  }
+  return { left, top: rect.bottom + gap, maxWidth: width }
+}
+
 export function Tooltip({ label, side = 'top', delayMs = 240, disabled = false, style, children }) {
   const theme = useHostTheme()
   const [open, setOpen] = React.useState(false)
+  const [pos, setPos] = React.useState(null)
+  const anchorRef = React.useRef(null)
   const timerRef = React.useRef(null)
   React.useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
   if (!label || disabled) return children
+  const measure = () => {
+    const el = anchorRef.current
+    if (!el) return
+    setPos(computeFloatingPos(el.getBoundingClientRect(), side, 260))
+  }
   const show = () => {
     if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => setOpen(true), delayMs)
+    timerRef.current = setTimeout(() => {
+      measure()
+      setOpen(true)
+    }, delayMs)
   }
   const hide = () => {
     if (timerRef.current) clearTimeout(timerRef.current)
     setOpen(false)
   }
-  const posStyle = side === 'bottom'
-    ? { top: 'calc(100% + 6px)', left: '50%', transform: 'translateX(-50%)' }
-    : { bottom: 'calc(100% + 6px)', left: '50%', transform: 'translateX(-50%)' }
+  const tipNode = open && pos ? (
+    <span
+      role="tooltip"
+      style={{
+        position: 'fixed',
+        zIndex: 1200,
+        pointerEvents: 'none',
+        padding: '4px 8px',
+        borderRadius: theme.radius.sm,
+        background: theme.bg.elevated,
+        border: `1px solid ${theme.stroke.primary}`,
+        color: theme.text.primary,
+        fontSize: 11.5,
+        lineHeight: '16px',
+        overflowWrap: 'anywhere',
+        boxShadow: `0 6px 20px ${theme.palette.mask}`,
+        ...pos,
+      }}
+    >
+      {label}
+    </span>
+  ) : null
   return (
     <span
+      ref={anchorRef}
       onPointerEnter={show}
       onPointerLeave={hide}
       onFocus={show}
@@ -479,28 +534,7 @@ export function Tooltip({ label, side = 'top', delayMs = 240, disabled = false, 
       style={mergeStyle({ position: 'relative', display: 'inline-flex', alignItems: 'center' }, style)}
     >
       {children}
-      {open ? (
-        <span
-          role="tooltip"
-          style={{
-            position: 'absolute',
-            zIndex: 900,
-            pointerEvents: 'none',
-            whiteSpace: 'nowrap',
-            padding: '4px 8px',
-            borderRadius: theme.radius.sm,
-            background: theme.bg.elevated,
-            border: `1px solid ${theme.stroke.primary}`,
-            color: theme.text.primary,
-            fontSize: 11.5,
-            lineHeight: '16px',
-            boxShadow: `0 6px 20px ${theme.palette.mask}`,
-            ...posStyle,
-          }}
-        >
-          {label}
-        </span>
-      ) : null}
+      {tipNode && typeof document !== 'undefined' ? createPortal(tipNode, document.body) : tipNode}
     </span>
   )
 }
@@ -508,52 +542,56 @@ export function Tooltip({ label, side = 'top', delayMs = 240, disabled = false, 
 export function HoverCard({ anchor, content, openDelayMs = 350, disabled = false, side = 'bottom', width = 260, style }) {
   const theme = useHostTheme()
   const [open, setOpen] = React.useState(false)
+  const [pos, setPos] = React.useState(null)
+  const anchorRef = React.useRef(null)
   const timerRef = React.useRef(null)
   React.useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
   if (disabled || !content) return anchor
   const scheduleOpen = () => {
     if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => setOpen(true), openDelayMs)
+    timerRef.current = setTimeout(() => {
+      const el = anchorRef.current
+      if (el) setPos(computeFloatingPos(el.getBoundingClientRect(), side, Math.min(width, 340)))
+      setOpen(true)
+    }, openDelayMs)
   }
   const scheduleClose = () => {
     if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => setOpen(false), 120)
+    timerRef.current = setTimeout(() => setOpen(false), 140)
   }
-  const posStyle = side === 'top'
-    ? { bottom: 'calc(100% + 6px)', left: 0 }
-    : side === 'right'
-      ? { left: 'calc(100% + 8px)', top: 0 }
-      : { top: 'calc(100% + 6px)', left: 0 }
+  const cardNode = open && pos ? (
+    <div
+      onPointerEnter={() => { if (timerRef.current) clearTimeout(timerRef.current) }}
+      onPointerLeave={scheduleClose}
+      style={{
+        position: 'fixed',
+        zIndex: 1200,
+        width: pos.maxWidth,
+        maxHeight: '60vh',
+        overflowY: 'auto',
+        padding: '10px 12px',
+        borderRadius: theme.radius.md,
+        background: theme.bg.elevated,
+        border: `1px solid ${theme.stroke.primary}`,
+        color: theme.text.primary,
+        fontSize: 12,
+        lineHeight: '18px',
+        boxShadow: `0 12px 30px ${theme.palette.mask}`,
+        ...pos,
+      }}
+    >
+      {content}
+    </div>
+  ) : null
   return (
     <span
+      ref={anchorRef}
       onPointerEnter={scheduleOpen}
       onPointerLeave={scheduleClose}
       style={mergeStyle({ position: 'relative', display: 'inline-block', maxWidth: '100%' }, style)}
     >
       {anchor}
-      {open ? (
-        <div
-          onPointerEnter={() => { if (timerRef.current) clearTimeout(timerRef.current) }}
-          onPointerLeave={scheduleClose}
-          style={{
-            position: 'absolute',
-            zIndex: 950,
-            width,
-            maxWidth: 'min(90vw, 340px)',
-            padding: '10px 12px',
-            borderRadius: theme.radius.md,
-            background: theme.bg.elevated,
-            border: `1px solid ${theme.stroke.primary}`,
-            color: theme.text.primary,
-            fontSize: 12,
-            lineHeight: '18px',
-            boxShadow: `0 12px 30px ${theme.palette.mask}`,
-            ...posStyle,
-          }}
-        >
-          {content}
-        </div>
-      ) : null}
+      {cardNode && typeof document !== 'undefined' ? createPortal(cardNode, document.body) : cardNode}
     </span>
   )
 }
@@ -721,6 +759,9 @@ export function RiskConfirmation({
         style={{
           width: '100%',
           maxWidth: 440,
+          maxHeight: '85vh',
+          display: 'flex',
+          flexDirection: 'column',
           borderRadius: theme.radius.lg,
           border: `1px solid ${theme.categories.red.border}`,
           background: theme.bg.editor,
@@ -729,24 +770,24 @@ export function RiskConfirmation({
           overflow: 'hidden',
         }}
       >
-        <div style={{ padding: '14px 16px 10px', display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+        <div style={{ padding: '14px 16px 10px', display: 'flex', alignItems: 'flex-start', gap: 10, overflowY: 'auto', flex: '1 1 auto', minHeight: 0 }}>
           <Icon name="AlertTriangle" size={18} color={theme.status.error} style={{ marginTop: 2, flexShrink: 0 }} />
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14, fontWeight: 600 }}>{title}</div>
-            {description ? <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: 5, lineHeight: 1.5 }}>{description}</div> : null}
+            {description ? <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: 5, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{description}</div> : null}
           </div>
         </div>
-        <div style={{ padding: '6px 16px 12px' }}>
+        <div style={{ padding: '6px 16px 12px', flexShrink: 0 }}>
           <Checkbox checked={acked} disabled={busy} onChange={setAcked} label={acknowledgeLabel} />
         </div>
-        <div style={{ padding: '10px 16px', borderTop: `1px solid ${theme.stroke.secondary}`, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+        <div style={{ padding: '10px 16px', borderTop: `1px solid ${theme.stroke.secondary}`, display: 'flex', justifyContent: 'flex-end', gap: 8, flexShrink: 0 }}>
           <Button size="sm" variant="secondary" disabled={busy} onClick={onCancel}>{cancelLabel}</Button>
           <Button
             size="sm"
             variant="primary"
             disabled={busy || !acked}
             onClick={onConfirm}
-            style={{ background: theme.status.error, borderColor: theme.status.error }}
+            style={{ background: theme.palette.error, borderColor: theme.palette.error, color: '#ffffff' }}
           >
             {confirmLabel}
           </Button>
@@ -758,11 +799,13 @@ export function RiskConfirmation({
 
 export function Toast({ open, message, tone = 'info', durationMs = 2800, action, onDone, style }) {
   const theme = useHostTheme()
+  const onDoneRef = React.useRef(onDone)
+  onDoneRef.current = onDone
   React.useEffect(() => {
     if (!open || !durationMs) return undefined
-    const id = setTimeout(() => onDone?.(), durationMs)
+    const id = setTimeout(() => onDoneRef.current?.(), durationMs)
     return () => clearTimeout(id)
-  }, [open, message, durationMs, onDone])
+  }, [open, message, durationMs])
   if (!open || !message) return null
   const palette = resolveTonePalette(tone, theme)
   return (
@@ -791,7 +834,7 @@ export function Toast({ open, message, tone = 'info', durationMs = 2800, action,
         style,
       )}
     >
-      <StateDot state={tone === 'info' ? 'ongoing' : tone} size={8} />
+      {tone === 'info' ? <Icon name="Info" size={14} color={palette.fg} style={{ flexShrink: 0 }} /> : <StateDot state={tone} size={8} />}
       <span style={{ overflowWrap: 'anywhere' }}>{message}</span>
       {action ? (
         <Button size="sm" variant="ghost" onClick={action.onClick} style={{ color: palette.fg, height: 22, padding: '0 6px' }}>
@@ -1023,7 +1066,7 @@ export function Zoomable({ initialZoom = 1, min = 0.4, max = 3, height = 380, st
       )}
     >
       <div style={{ width: '100%', height: '100%', overflow: 'auto', padding: 12 }}>
-        <div style={{ transform: `scale(${zoom})`, transformOrigin: 'top left', width: `${100 / zoom}%` }}>
+        <div style={{ transform: `scale(${zoom})`, transformOrigin: 'top left', width: zoom < 1 ? `${100 / zoom}%` : '100%' }}>
           {children}
         </div>
       </div>
@@ -1037,6 +1080,7 @@ export function Zoomable({ initialZoom = 1, min = 0.4, max = 3, height = 380, st
 export function useVirtualList({ count, itemHeight = 36, gap = 0, overscan = 6, containerRef }) {
   const [scrollTop, setScrollTop] = React.useState(0)
   const [viewportHeight, setViewportHeight] = React.useState(360)
+  const hasItems = count > 0
 
   React.useEffect(() => {
     const el = containerRef?.current
@@ -1044,6 +1088,7 @@ export function useVirtualList({ count, itemHeight = 36, gap = 0, overscan = 6, 
     const syncSize = () => setViewportHeight(el.clientHeight || 360)
     const onScroll = () => setScrollTop(el.scrollTop)
     syncSize()
+    onScroll()
     el.addEventListener('scroll', onScroll, { passive: true })
     let ro = null
     if (typeof ResizeObserver === 'function') {
@@ -1054,7 +1099,7 @@ export function useVirtualList({ count, itemHeight = 36, gap = 0, overscan = 6, 
       el.removeEventListener('scroll', onScroll)
       ro?.disconnect()
     }
-  }, [containerRef])
+  }, [containerRef, hasItems])
 
   const stride = Math.max(1, itemHeight + gap)
   const totalHeight = count > 0 ? count * stride - gap : 0
@@ -1120,7 +1165,8 @@ export function VirtualList({ items = [], itemHeight = 38, height = 360, gap = 4
                 top: 0,
                 left: 0,
                 width: '100%',
-                minHeight: vRow.size,
+                height: vRow.size,
+                overflow: 'hidden',
                 transform: `translateY(${vRow.start}px)`,
               }}
             >
@@ -1136,10 +1182,29 @@ export function VirtualList({ items = [], itemHeight = 38, height = 360, gap = 4
 export function DockTabs({ panes = [], initialActiveId, initialSecondaryId, initialSplit = false, allowSplit = true, height = 420, style }) {
   const theme = useHostTheme()
   const [split, setSplit] = React.useState(Boolean(initialSplit && panes.length > 1))
+  const [wide, setWide] = React.useState(true)
   const [leftId, setLeftId] = React.useState(initialActiveId ?? panes[0]?.id ?? '')
   const [rightId, setRightId] = React.useState(initialSecondaryId ?? panes[1]?.id ?? panes[0]?.id ?? '')
   const [ratio, setRatio] = React.useState(0.5)
   const wrapRef = React.useRef(null)
+  const dragCleanupRef = React.useRef(null)
+
+  React.useLayoutEffect(() => {
+    const el = wrapRef.current
+    if (!el) return undefined
+    const sync = () => {
+      if (el.clientWidth > 0) setWide(el.clientWidth >= 520)
+    }
+    sync()
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(sync)
+      ro.observe(el)
+      return () => ro.disconnect()
+    }
+    return undefined
+  }, [])
+
+  React.useEffect(() => () => { dragCleanupRef.current?.() }, [])
 
   React.useEffect(() => {
     if (!panes.some(p => p.id === leftId) && panes[0]) setLeftId(panes[0].id)
@@ -1148,23 +1213,29 @@ export function DockTabs({ panes = [], initialActiveId, initialSecondaryId, init
 
   const leftPane = panes.find(p => p.id === leftId) ?? panes[0] ?? null
   const rightPane = panes.find(p => p.id === rightId) ?? panes[1] ?? panes[0] ?? null
+  const isSplit = split && wide && panes.length > 1
 
   const startDrag = e => {
     const el = wrapRef.current
     if (!el) return
     e.preventDefault()
+    dragCleanupRef.current?.()
     const rect = el.getBoundingClientRect()
     const onMove = ev => {
       if (rect.width <= 0) return
       const next = (ev.clientX - rect.left) / rect.width
       setRatio(Math.max(0.25, Math.min(0.75, next)))
     }
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointerup', cleanup)
+      window.removeEventListener('pointercancel', cleanup)
+      dragCleanupRef.current = null
     }
+    dragCleanupRef.current = cleanup
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointerup', cleanup)
+    window.addEventListener('pointercancel', cleanup)
   }
 
   const swapPanes = () => {
@@ -1197,6 +1268,7 @@ export function DockTabs({ panes = [], initialActiveId, initialSecondaryId, init
                 fontWeight: active ? 600 : 500,
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
+                flexShrink: 0,
               }}
             >
               {p.icon ? <Icon name={p.icon} size={12} /> : null}
@@ -1229,26 +1301,26 @@ export function DockTabs({ panes = [], initialActiveId, initialSecondaryId, init
         style,
       )}
     >
-      <div style={{ flex: split ? `0 0 ${ratio * 100}%` : '1 1 100%', minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div style={{ flex: isSplit ? `0 0 ${ratio * 100}%` : '1 1 100%', minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         {renderStrip(
           leftPane.id,
           setLeftId,
-          allowSplit && panes.length > 1 ? (
+          allowSplit && wide && panes.length > 1 ? (
             <>
-              {split ? (
+              {isSplit ? (
                 <IconButton label="Swap panes" onClick={swapPanes} style={{ width: 22, height: 22, border: 0 }}>
                   <Icon name="ArrowRight" size={11} />
                 </IconButton>
               ) : null}
-              <IconButton label={split ? 'Single pane' : 'Split pane'} onClick={() => setSplit(v => !v)} style={{ width: 22, height: 22, border: 0 }}>
-                <Icon name={split ? 'Minimize2' : 'Columns3'} size={12} />
+              <IconButton label={isSplit ? 'Single pane' : 'Split pane'} onClick={() => setSplit(v => !v)} style={{ width: 22, height: 22, border: 0 }}>
+                <Icon name={isSplit ? 'Minimize2' : 'Columns3'} size={12} />
               </IconButton>
             </>
           ) : null,
         )}
         <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: 12 }}>{leftPane.content}</div>
       </div>
-      {split && rightPane ? (
+      {isSplit && rightPane ? (
         <>
           <div
             role="separator"
