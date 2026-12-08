@@ -2,10 +2,13 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 
 export const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
+export const STALE_GATES = ['off', 'warn', 'block']
 export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
 export const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
 export const LINK_KINDS = ['memorial', 'canvas', 'file']
 export const MEMORIAL_SUBTYPES = ['doc', 'board']
+export const EVIDENCE_KIND_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
+export const AS_BUILT_HEADING = '## As-built · Deviations from Plan'
 export const STAGE_COLORS = ['#6b7280', '#4f46e5', '#0891b2', '#16a34a', '#d97706', '#ea580c', '#dc2626', '#7c3aed', '#db2777']
 export const LABEL_COLORS = ['#7c3aed', '#4f46e5', '#0284c7', '#059669', '#ca8a04', '#ea580c', '#dc2626', '#db2777', '#475569']
 
@@ -25,6 +28,10 @@ export const MAX_SESSIONS_PER_TASK = 24
 export const MAX_LINKS_PER_TASK = 24
 export const MAX_LINK_REF_LEN = 512
 export const MAX_LINK_TITLE_LEN = 180
+export const MAX_REQUIRED_EVIDENCES = 8
+export const MAX_EVIDENCES_PER_TASK = 16
+export const MAX_EVIDENCE_SUMMARY_LEN = 400
+export const MAX_EVIDENCE_URI_LEN = 512
 export const MAX_SESSION_LINKS = 400
 export const MAX_BULK_ITEMS = 50
 export const MAX_CONTEXT_REFS = 5
@@ -111,7 +118,7 @@ const DEFAULT_STAGES = [
 ]
 
 const DEFAULT_PROJECTS = [
-  { id: DEFAULT_PROJECT_ID, key: 'TASK', name: 'General', cwd: null, nextNumber: 1, color: '#7c3aed', version: 1 },
+  { id: DEFAULT_PROJECT_ID, key: 'TASK', name: 'General', cwd: null, nextNumber: 1, color: '#7c3aed', staleGate: 'block', requiredEvidences: [], version: 1 },
 ]
 
 const DEFAULT_SETTINGS = {
@@ -229,6 +236,87 @@ function normalizeLinksList(rawLinks, fallbackNow) {
   return out
 }
 
+export function normalizeStaleGate(value, { strict = false, fallback = 'block' } = {}) {
+  if (value === undefined || value === null || value === '') return fallback
+  if (typeof value === 'string' && STALE_GATES.includes(value.trim())) return value.trim()
+  if (strict) throw new OpError(`staleGate must be one of ${STALE_GATES.join(', ')}`, 'invalid_stale_gate')
+  return fallback
+}
+
+export function normalizeRequiredEvidences(value, { strict = false } = {}) {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) {
+    if (strict) throw new OpError('requiredEvidences must be an array of evidence kind slugs', 'invalid_required_evidences')
+    return []
+  }
+  const out = []
+  const seen = new Set()
+  for (const raw of value) {
+    if (typeof raw !== 'string') {
+      if (strict) throw new OpError('Each required evidence kind must be a string', 'invalid_required_evidences')
+      continue
+    }
+    const slug = raw.trim().toLowerCase()
+    if (!slug) continue
+    if (!EVIDENCE_KIND_RE.test(slug)) {
+      if (strict) throw new OpError(`Invalid evidence kind "${raw.trim()}"`, 'invalid_evidence_kind')
+      continue
+    }
+    if (seen.has(slug)) continue
+    if (out.length >= MAX_REQUIRED_EVIDENCES) {
+      if (strict) throw new OpError(`At most ${MAX_REQUIRED_EVIDENCES} required evidences allowed per project`, 'max_required_evidences')
+      break
+    }
+    seen.add(slug)
+    out.push(slug)
+  }
+  return out
+}
+
+function normalizeEvidenceItem(raw, fallbackNow, { strict = false, defaultAuthor = 'user' } = {}) {
+  if (!isRecord(raw)) {
+    if (strict) throw new OpError('Evidence item must be an object', 'invalid_evidence')
+    return null
+  }
+  const kind = typeof raw.kind === 'string' ? raw.kind.trim().toLowerCase() : ''
+  if (!EVIDENCE_KIND_RE.test(kind)) {
+    if (strict) throw new OpError(`Invalid evidence kind "${raw.kind ?? ''}"`, 'invalid_evidence_kind')
+    return null
+  }
+  const summary = typeof raw.summary === 'string' ? raw.summary.trim().slice(0, MAX_EVIDENCE_SUMMARY_LEN) : ''
+  if (!summary) {
+    if (strict) throw new OpError('Evidence summary must be a non-empty string', 'invalid_evidence_summary')
+    return null
+  }
+  let uri = null
+  if (raw.uri !== undefined && raw.uri !== null && raw.uri !== '') {
+    if (typeof raw.uri !== 'string') {
+      if (strict) throw new OpError('Evidence uri must be a string or null', 'invalid_evidence_uri')
+    } else {
+      const clean = raw.uri.trim().slice(0, MAX_EVIDENCE_URI_LEN)
+      uri = clean || null
+    }
+  }
+  const author = raw.author === 'agent' ? 'agent' : (raw.author === 'user' ? 'user' : defaultAuthor)
+  const verifiedAt = Number.isFinite(raw.verifiedAt) ? Math.trunc(raw.verifiedAt) : fallbackNow
+  const id = isId(raw.id) ? raw.id : makeId('evd')
+  return { id, kind, summary, uri, author, verifiedAt }
+}
+
+function normalizeEvidencesList(rawList, fallbackNow) {
+  if (!Array.isArray(rawList) || rawList.length === 0) return []
+  const out = []
+  const seen = new Set()
+  for (const raw of rawList) {
+    const item = normalizeEvidenceItem(raw, fallbackNow)
+    if (!item || seen.has(item.id)) continue
+    seen.add(item.id)
+    out.push(item)
+    if (out.length >= MAX_EVIDENCES_PER_TASK) break
+  }
+  return out
+}
+
 export function extractTaskAssetIds(text) {
   if (typeof text !== 'string' || !text.includes('/task-board/asset?id=')) return []
   const out = []
@@ -330,7 +418,7 @@ export function createInitialState() {
     version: 1,
     rev: 1,
     settings: { ...DEFAULT_SETTINGS },
-    projects: DEFAULT_PROJECTS.map(p => ({ ...p })),
+    projects: DEFAULT_PROJECTS.map(p => ({ ...p, requiredEvidences: [...p.requiredEvidences] })),
     stages: DEFAULT_STAGES.map(s => ({ ...s })),
     labels: [],
     tasks: [],
@@ -464,12 +552,14 @@ export function normalizeState(raw) {
       cwd: normalizeCwd(item.cwd),
       nextNumber,
       color: normalizeColor(item.color, '#8b5cf6'),
+      staleGate: normalizeStaleGate(item.staleGate),
+      requiredEvidences: normalizeRequiredEvidences(item.requiredEvidences),
       version,
     })
     if (projects.length >= MAX_PROJECTS) break
   }
   if (projects.length === 0) {
-    projects.push({ ...DEFAULT_PROJECTS[0] })
+    projects.push({ ...DEFAULT_PROJECTS[0], requiredEvidences: [...DEFAULT_PROJECTS[0].requiredEvidences] })
     seenProjectIds.add(DEFAULT_PROJECT_ID)
     seenProjectKeys.add('TASK')
   }
@@ -561,6 +651,10 @@ export function normalizeState(raw) {
     const completedAt = Number.isFinite(item.completedAt) ? item.completedAt : null
     const dueAt = typeof item.dueAt === 'string' && ISO_DATE_RE.test(item.dueAt) ? item.dueAt : null
     const links = normalizeLinksList(item.links, createdAt)
+    const evidences = normalizeEvidencesList(item.evidences, updatedAt)
+    const specRev = Number.isInteger(item.specRev) && item.specRev >= 1 ? item.specRev : 1
+    const rawPub = Number.isInteger(item.publishedSpecRev) && item.publishedSpecRev >= 1 ? item.publishedSpecRev : 1
+    const publishedSpecRev = Math.min(specRev, rawPub)
     seenTaskIds.add(item.id)
     tasks.push({
       id: item.id,
@@ -577,7 +671,10 @@ export function normalizeState(raw) {
       primarySessionId,
       sessionIds,
       links,
+      evidences,
       notes,
+      specRev,
+      publishedSpecRev,
       version: Number.isInteger(item.version) && item.version >= 1 ? item.version : 1,
       createdAt,
       updatedAt,
@@ -593,14 +690,21 @@ export function normalizeState(raw) {
     project.nextNumber = Math.max(project.nextNumber, maxNumberByProject.get(project.id) ?? 1)
   }
 
+  const tasksById = new Map(tasks.map(t => [t.id, t]))
   const sessionLinks = {}
   if (isRecord(raw.sessionLinks)) {
     for (const [sid, link] of Object.entries(raw.sessionLinks)) {
       if (!isId(sid) || !isRecord(link)) continue
       const activeTaskId = isId(link.activeTaskId) && seenTaskIds.has(link.activeTaskId) ? link.activeTaskId : null
       if (!activeTaskId) continue
+      const linkedTask = tasksById.get(activeTaskId)
+      const boundSpecRev = Number.isInteger(link.boundSpecRev) && link.boundSpecRev >= 1
+        ? link.boundSpecRev
+        : (link.boundSpecRev === null ? null : (linkedTask?.publishedSpecRev ?? 1))
       sessionLinks[sid] = {
         activeTaskId,
+        boundSpecRev,
+        warnEmitted: link.warnEmitted === true,
         updatedAt: Number.isFinite(link.updatedAt) ? link.updatedAt : Date.now(),
       }
     }
@@ -780,9 +884,107 @@ function ensureWorkspaceProject(state, cwd, nameOverride) {
     cwd: norm,
     nextNumber: 1,
     color: LABEL_COLORS[state.projects.length % LABEL_COLORS.length],
+    staleGate: 'block',
+    requiredEvidences: [],
     version: 1,
   }
   return { state: { ...state, projects: [...state.projects, project] }, project }
+}
+
+export function getSessionStaleStatus(state, sessionId) {
+  if (!state || !isId(sessionId)) return null
+  const link = state.sessionLinks?.[sessionId]
+  if (!link?.activeTaskId) return null
+  const task = state.tasks.find(t => t.id === link.activeTaskId)
+  if (!task) return null
+  const project = state.projects.find(p => p.id === task.projectId) ?? null
+  const specRev = Number.isInteger(task.specRev) && task.specRev >= 1 ? task.specRev : 1
+  const publishedSpecRev = Number.isInteger(task.publishedSpecRev) && task.publishedSpecRev >= 1
+    ? Math.min(specRev, task.publishedSpecRev)
+    : 1
+  const boundSpecRev = Number.isInteger(link.boundSpecRev) && link.boundSpecRev >= 1
+    ? link.boundSpecRev
+    : publishedSpecRev
+  const staleGate = STALE_GATES.includes(project?.staleGate) ? project.staleGate : 'block'
+  return {
+    taskId: task.id,
+    identifier: taskIdentifier(state, task),
+    boundSpecRev,
+    publishedSpecRev,
+    specRev,
+    stale: boundSpecRev < publishedSpecRev,
+    staleGate,
+    warnEmitted: link.warnEmitted === true,
+    projectId: task.projectId,
+  }
+}
+
+export function missingRequiredEvidences(state, task) {
+  if (!state || !task) return []
+  const project = state.projects.find(p => p.id === task.projectId)
+  const required = Array.isArray(project?.requiredEvidences) ? project.requiredEvidences : []
+  if (required.length === 0) return []
+  const present = new Set(
+    (Array.isArray(task.evidences) ? task.evidences : [])
+      .map(item => String(item?.kind ?? '').trim().toLowerCase())
+      .filter(Boolean),
+  )
+  return required.filter(kind => !present.has(kind))
+}
+
+export function upsertAsBuiltSection(description, sectionBody) {
+  const desc = String(description ?? '').replace(/\r\n?/g, '\n')
+  const rawBody = String(sectionBody ?? '')
+    .replace(/\r\n?/g, '\n')
+    .trim()
+    .replace(/^#{1,3}\s+As-built\s*[·\-:]\s*Deviations from Plan[ \t]*(?:\n+|$)/i, '')
+    .trim()
+  const block = rawBody ? `${AS_BUILT_HEADING}\n\n${rawBody}` : AS_BUILT_HEADING
+  const lines = desc.split('\n')
+  const headingRe = /^##\s+As-built\s*·\s*Deviations from Plan[ \t]*$/i
+  let inFence = false
+  let fenceChar = ''
+  let fenceLen = 0
+  let startIdx = -1
+  let endIdx = lines.length
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line)
+    if (fenceMatch) {
+      const token = fenceMatch[1]
+      if (!inFence) {
+        inFence = true
+        fenceChar = token[0]
+        fenceLen = token.length
+      } else if (token[0] === fenceChar && token.length >= fenceLen) {
+        inFence = false
+      }
+      continue
+    }
+    if (inFence) continue
+    if (startIdx < 0) {
+      if (headingRe.test(line)) {
+        startIdx = i
+      }
+    } else if (/^#{1,2}\s+/.test(line)) {
+      endIdx = i
+      break
+    }
+  }
+  let merged
+  if (startIdx >= 0) {
+    const before = lines.slice(0, startIdx).join('\n').trimEnd()
+    const after = lines.slice(endIdx).join('\n').replace(/^\n+/, '')
+    const parts = []
+    if (before) parts.push(before)
+    parts.push(block)
+    if (after) parts.push(after)
+    merged = parts.join('\n\n')
+  } else {
+    const trimmedDesc = desc.trimEnd()
+    merged = trimmedDesc ? `${trimmedDesc}\n\n${block}` : block
+  }
+  return clampBytes(merged, MAX_DESC_BYTES)
 }
 
 function reindexStageTasks(tasks, statusId, movedId, targetIndex) {
@@ -850,6 +1052,7 @@ function createSingleTask(state, op, ctx = {}) {
   const sessionId = isId(op.sessionId) ? op.sessionId : (op.linkCurrentSession === true && isId(ctx.sessionId) ? ctx.sessionId : null)
   const sessionIds = sessionId ? [sessionId] : []
   const links = normalizeLinksList(op.links, now)
+  const evidences = normalizeEvidencesList(op.evidences, now)
   const number = project.nextNumber
   const task = {
     id: makeId('tsk'),
@@ -866,7 +1069,10 @@ function createSingleTask(state, op, ctx = {}) {
     primarySessionId: sessionId,
     sessionIds,
     links,
+    evidences,
     notes: [],
+    specRev: 1,
+    publishedSpecRev: 1,
     version: 1,
     createdAt: now,
     updatedAt: now,
@@ -875,7 +1081,10 @@ function createSingleTask(state, op, ctx = {}) {
   const projects = working.projects.map(p => (p.id === project.id ? { ...p, nextNumber: number + 1 } : p))
   let sessionLinks = working.sessionLinks
   if (sessionId && op.setActiveSession !== false) {
-    sessionLinks = { ...sessionLinks, [sessionId]: { activeTaskId: task.id, updatedAt: now } }
+    sessionLinks = {
+      ...sessionLinks,
+      [sessionId]: { activeTaskId: task.id, boundSpecRev: task.publishedSpecRev, warnEmitted: false, updatedAt: now },
+    }
   }
   const tasks = working.tasks.map(t => t.statusId === stage.id ? { ...t, position: t.position + 1 } : t)
   tasks.push(task)
@@ -961,10 +1170,52 @@ function updateSingleTask(state, op, ctx = {}) {
     if (!curParent || curParent.projectId !== projectId) parentTaskId = null
   }
 
+  const prevStage = working.stages.find(s => s.id === existing.statusId)
   const nextStage = working.stages.find(s => s.id === statusId)
-  const wasClosed = isClosedCategory(working.stages.find(s => s.id === existing.statusId)?.category)
+  const wasClosed = isClosedCategory(prevStage?.category)
   const nowClosed = isClosedCategory(nextStage?.category)
+  const movingToCompleted = nextStage?.category === 'completed' && prevStage?.category !== 'completed'
+  const evidences = op.evidences !== undefined
+    ? normalizeEvidencesList(op.evidences, now)
+    : (Array.isArray(existing.evidences) ? existing.evidences : [])
+
+  if (movingToCompleted && (ctx.enforceGates === true || ctx.enforceStaleGate === true) && isId(ctx.sessionId)) {
+    const staleStatus = getSessionStaleStatus(working, ctx.sessionId)
+    if (staleStatus && staleStatus.taskId === existing.id && staleStatus.stale && staleStatus.staleGate === 'block') {
+      throw new OpError(
+        `STALE_SPEC: Bound task ${staleStatus.identifier} spec changed (@${staleStatus.boundSpecRev} -> @${staleStatus.publishedSpecRev}). Read the latest task file and ack before completing.`,
+        'stale_spec',
+        409,
+        {
+          boundSpecRev: staleStatus.boundSpecRev,
+          publishedSpecRev: staleStatus.publishedSpecRev,
+          identifier: staleStatus.identifier,
+        },
+      )
+    }
+  }
+
+  const allowForceComplete = op.forceComplete === true && ctx.author !== 'agent'
+  if (movingToCompleted && (ctx.enforceGates === true || ctx.enforceEvidenceGate === true) && !allowForceComplete) {
+    const missing = missingRequiredEvidences(working, { ...existing, projectId, evidences })
+    if (missing.length > 0) {
+      const targetProject = working.projects.find(p => p.id === projectId)
+      throw new OpError(
+        `Missing required verification evidences: ${missing.join(', ')}`,
+        'missing_evidences',
+        409,
+        { missing, required: targetProject?.requiredEvidences ?? [] },
+      )
+    }
+  }
+
   const completedAt = nowClosed ? (wasClosed ? existing.completedAt ?? now : now) : null
+  const prevSpecRev = Number.isInteger(existing.specRev) && existing.specRev >= 1 ? existing.specRev : 1
+  const prevPublishedSpecRev = Number.isInteger(existing.publishedSpecRev) && existing.publishedSpecRev >= 1
+    ? Math.min(prevSpecRev, existing.publishedSpecRev)
+    : 1
+  const specChanged = title !== existing.title || description !== existing.description
+  const specRev = specChanged ? prevSpecRev + 1 : prevSpecRev
 
   const updated = {
     ...existing,
@@ -977,6 +1228,9 @@ function updateSingleTask(state, op, ctx = {}) {
     labelIds,
     parentTaskId,
     dueAt,
+    evidences,
+    specRev,
+    publishedSpecRev: prevPublishedSpecRev,
     version: existing.version + 1,
     updatedAt: now,
     completedAt,
@@ -1016,6 +1270,8 @@ export function applyOp(state, op, ctx = {}) {
       if (keys.has(key)) throw new OpError(`Project key "${key}" already exists`, 'duplicate_project_key')
       const cwd = normalizeCwd(op.cwd)
       if (cwd && state.projects.some(p => p.cwd === cwd)) throw new OpError(`A project already tracks "${cwd}"`, 'duplicate_project_cwd')
+      const staleGate = normalizeStaleGate(op.staleGate, { strict: op.staleGate !== undefined })
+      const requiredEvidences = normalizeRequiredEvidences(op.requiredEvidences, { strict: op.requiredEvidences !== undefined })
       const project = {
         id: makeId('prj'),
         key,
@@ -1023,6 +1279,8 @@ export function applyOp(state, op, ctx = {}) {
         cwd,
         nextNumber: 1,
         color: normalizeColor(op.color, LABEL_COLORS[state.projects.length % LABEL_COLORS.length]),
+        staleGate,
+        requiredEvidences,
         version: 1,
       }
       return finalize(state, { ...state, projects: [...state.projects, project] }, { project })
@@ -1041,7 +1299,13 @@ export function applyOp(state, op, ctx = {}) {
         throw new OpError(`A project already tracks "${cwd}"`, 'duplicate_project_cwd')
       }
       const color = op.color !== undefined ? normalizeColor(op.color, existing.color) : existing.color
-      const updated = { ...existing, name, key, cwd, color, version: existing.version + 1 }
+      const staleGate = op.staleGate !== undefined
+        ? normalizeStaleGate(op.staleGate, { strict: true })
+        : (existing.staleGate ?? 'block')
+      const requiredEvidences = op.requiredEvidences !== undefined
+        ? normalizeRequiredEvidences(op.requiredEvidences, { strict: true })
+        : (existing.requiredEvidences ?? [])
+      const updated = { ...existing, name, key, cwd, color, staleGate, requiredEvidences, version: existing.version + 1 }
       return finalize(state, { ...state, projects: state.projects.map(p => (p.id === existing.id ? updated : p)) }, { project: updated })
     }
     case 'delete_project': {
@@ -1372,8 +1636,138 @@ export function applyOp(state, op, ctx = {}) {
       const tasks = state.tasks.map(t => (t.id === existing.id ? updated : t))
       const sessionLinks = op.setActive === false
         ? state.sessionLinks
-        : { ...state.sessionLinks, [sessionId]: { activeTaskId: existing.id, updatedAt: now } }
+        : {
+            ...state.sessionLinks,
+            [sessionId]: {
+              activeTaskId: existing.id,
+              boundSpecRev: Number.isInteger(existing.publishedSpecRev) && existing.publishedSpecRev >= 1 ? existing.publishedSpecRev : 1,
+              warnEmitted: false,
+              updatedAt: now,
+            },
+          }
       return finalize(state, { ...state, tasks, sessionLinks }, { task: updated, identifier: taskIdentifier(state, updated) })
+    }
+    case 'publish_spec': {
+      const ref = op.taskId ?? op.id ?? op.task
+      const existing = resolveTask(state, ref)
+      if (!existing) throw new OpError(`Task "${ref}" not found`, 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      const specRev = Number.isInteger(existing.specRev) && existing.specRev >= 1 ? existing.specRev : 1
+      const updated = {
+        ...existing,
+        specRev,
+        publishedSpecRev: specRev,
+        version: existing.version + 1,
+        updatedAt: now,
+      }
+      const tasks = state.tasks.map(t => (t.id === existing.id ? updated : t))
+      const sessionLinks = { ...state.sessionLinks }
+      const staleSessionIds = []
+      for (const [sid, link] of Object.entries(sessionLinks)) {
+        if (link?.activeTaskId !== existing.id) continue
+        const bound = Number.isInteger(link.boundSpecRev) && link.boundSpecRev >= 1 ? link.boundSpecRev : 1
+        if (bound < specRev) {
+          sessionLinks[sid] = { ...link, boundSpecRev: bound, warnEmitted: false, updatedAt: now }
+          staleSessionIds.push(sid)
+        }
+      }
+      return finalize(state, { ...state, tasks, sessionLinks }, {
+        task: updated,
+        publishedSpecRev: specRev,
+        staleSessionIds,
+        identifier: taskIdentifier(state, updated),
+      })
+    }
+    case 'ack_spec': {
+      const sessionId = isId(op.sessionId) ? op.sessionId : (isId(ctx.sessionId) ? ctx.sessionId : null)
+      if (!sessionId) throw new OpError('sessionId is required')
+      const ref = op.taskId ?? op.id ?? op.task
+      const existingLink = state.sessionLinks?.[sessionId] ?? null
+      const task = ref ? resolveTask(state, ref) : (existingLink?.activeTaskId ? state.tasks.find(t => t.id === existingLink.activeTaskId) ?? null : null)
+      if (!task) throw new OpError(`Task "${ref ?? ''}" not found`, 'not_found', 404)
+      if (existingLink?.activeTaskId && existingLink.activeTaskId !== task.id) {
+        throw new OpError('Session is bound to a different active task', 'invalid_op', 409)
+      }
+      const published = Number.isInteger(task.publishedSpecRev) && task.publishedSpecRev >= 1 ? task.publishedSpecRev : 1
+      const requested = Number.isInteger(op.specRev) && op.specRev >= 1 ? op.specRev : published
+      const nextBound = Math.min(published, requested)
+      const sessionLinks = {
+        ...state.sessionLinks,
+        [sessionId]: {
+          activeTaskId: existingLink?.activeTaskId ?? task.id,
+          boundSpecRev: nextBound,
+          warnEmitted: false,
+          updatedAt: now,
+        },
+      }
+      return finalize(state, { ...state, sessionLinks }, {
+        sessionId,
+        taskId: task.id,
+        identifier: taskIdentifier(state, task),
+        boundSpecRev: nextBound,
+        publishedSpecRev: published,
+        stale: nextBound < published,
+      })
+    }
+    case 'mark_stale_warned': {
+      const sessionId = isId(op.sessionId) ? op.sessionId : (isId(ctx.sessionId) ? ctx.sessionId : null)
+      if (!sessionId) throw new OpError('sessionId is required')
+      const existingLink = state.sessionLinks?.[sessionId]
+      if (!existingLink || existingLink.warnEmitted === true) {
+        return { state, result: { sessionId, warnEmitted: Boolean(existingLink?.warnEmitted) } }
+      }
+      const sessionLinks = {
+        ...state.sessionLinks,
+        [sessionId]: { ...existingLink, warnEmitted: true },
+      }
+      return finalize(state, { ...state, sessionLinks }, { sessionId, warnEmitted: true })
+    }
+    case 'add_evidence': {
+      const ref = op.taskId ?? op.task ?? op.id
+      const existing = resolveTask(state, ref)
+      if (!existing) throw new OpError(`Task "${ref}" not found`, 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      const explicitEvId = isId(op.evidenceId)
+        ? op.evidenceId
+        : ((op.taskId || op.task) && isId(op.id) ? op.id : undefined)
+      const defaultAuthor = ctx.author === 'agent' ? 'agent' : 'user'
+      const evidence = normalizeEvidenceItem({
+        ...(explicitEvId ? { id: explicitEvId } : {}),
+        kind: op.evidenceKind ?? op.kind,
+        summary: op.summary,
+        uri: op.uri,
+        author: op.author ?? defaultAuthor,
+        verifiedAt: op.verifiedAt ?? now,
+      }, now, { strict: true, defaultAuthor })
+      const prevList = Array.isArray(existing.evidences) ? existing.evidences : []
+      const existingIdx = prevList.findIndex(item => item.id === evidence.id)
+      let nextEvidences
+      if (existingIdx >= 0) {
+        nextEvidences = prevList.map((item, idx) => (idx === existingIdx ? evidence : item))
+      } else {
+        if (prevList.length >= MAX_EVIDENCES_PER_TASK) {
+          throw new OpError(`At most ${MAX_EVIDENCES_PER_TASK} evidences allowed per task`, 'max_evidences')
+        }
+        nextEvidences = [...prevList, evidence]
+      }
+      const updated = { ...existing, evidences: nextEvidences, version: existing.version + 1, updatedAt: now }
+      const tasks = state.tasks.map(t => (t.id === existing.id ? updated : t))
+      return finalize(state, { ...state, tasks }, { task: updated, evidence, identifier: taskIdentifier(state, updated) })
+    }
+    case 'delete_evidence': {
+      const ref = op.taskId ?? op.task ?? op.id
+      const existing = resolveTask(state, ref)
+      if (!existing) throw new OpError(`Task "${ref}" not found`, 'not_found', 404)
+      checkExpectedVersion(existing, op)
+      if (!isId(op.evidenceId)) throw new OpError('evidenceId is required')
+      const prevList = Array.isArray(existing.evidences) ? existing.evidences : []
+      const nextEvidences = prevList.filter(item => item.id !== op.evidenceId)
+      if (nextEvidences.length === prevList.length) {
+        return { state, result: { task: existing, removed: false, identifier: taskIdentifier(state, existing) } }
+      }
+      const updated = { ...existing, evidences: nextEvidences, version: existing.version + 1, updatedAt: now }
+      const tasks = state.tasks.map(t => (t.id === existing.id ? updated : t))
+      return finalize(state, { ...state, tasks }, { task: updated, removed: true, identifier: taskIdentifier(state, updated) })
     }
     case 'link_resource': {
       const ref = op.taskId ?? op.id ?? op.task

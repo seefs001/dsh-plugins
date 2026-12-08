@@ -26,6 +26,8 @@ description: 借鉴 Orbit 设计的本地优先看板与列表任务台，支持
 - **回复快捷入口**：每条助手回复旁提供 **转到看板** 图标按钮，支持划词摘录或自动从 Host 读取整条助手回复创建任务或追加笔记。
 - **斜杠命令、`#` 引用与设置**：支持 `/board` 打开任务看板、`/task` 搜索/关联/新建/取消关联任务（若与其他插件冲突则自动回退为 `/board-task`）；自带独立 `#` 菜单宿主（与其他 `#` 插件共存时自动融合），键入 `#` 即可引用任务编号并在下轮对话自动注入上下文；同时接入原生 **设置 -> 任务看板** 入口。
 - **L1 上下文指针注入**：`agent/pre-step` 通过 fingerprint 去重注入 `<dsh-task-pointers>`，同时覆盖当前绑定的 `<active-task>` 与本轮用户消息命中的 `<mentioned-task>`（最多 5 条），超过 1,024 字节阈值时以紧凑文件路径指针引导按需读取。
+- **上游规格同步门禁（`specRev` / `publishedSpecRev`）**：Spec 工作台自动保存仅递增 `rev` 与 `specRev`，不会打断运行中的 Agent；人工点击「同步变更给会话」推进 `publishedSpecRev` 后，按项目级 `staleGate`（`off | warn | block`，默认 `block`）执行三级拦截：`agent/pre-step` 首行告警、`tools/pre-execute` 阻断写代码工具并在重读最新任务文件时自动 `ack`、未同步前禁止 Agent 关单。实时绑定状态投影至 `~/.dsh/ro/board/runtime.json`，并附带外部 ACP CLI 可选挂载的 `scripts/stale-spec-hook.mjs` 薄钩子。
+- **结构化验证证据与 As-built 偏差回写**：项目可配置必填证据清单 `requiredEvidences`（如 `check`、`runtime_verify`、`merge`、`staging_preview`、`staging_verify`），任务支持在前置字段 `evidences[]` 或详情检查器登记证据；Agent 缺证据移入完成阶段直接被拒绝，人类在 Web 端确认后可显式放行。收尾支持一键触发 `POST /task-board/as-built`，基于 Git 变更、备注、证据与只读会话摘要幂等写回 `## As-built · Deviations from Plan` 小节；另附 `scripts/patrol-stale-refs.mjs` 支持失效文档引用巡检。
 
 ## DSH-FS v2 文件接口与软退役工具
 

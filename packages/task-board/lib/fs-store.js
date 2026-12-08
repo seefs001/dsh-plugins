@@ -13,9 +13,13 @@ import {
 } from './dsh-fs.js'
 import {
   DEFAULT_PROJECT_ID,
+  EVIDENCE_KIND_RE,
   LINK_KINDS,
   MAX_ACTIVE_TASKS,
   MAX_DESC_BYTES,
+  MAX_EVIDENCE_SUMMARY_LEN,
+  MAX_EVIDENCE_URI_LEN,
+  MAX_EVIDENCES_PER_TASK,
   MAX_KICKOFF_TEMPLATE_BYTES,
   MAX_LABELS,
   MAX_LINK_REF_LEN,
@@ -25,16 +29,20 @@ import {
   MAX_NOTE_BYTES,
   MAX_NOTES_PER_TASK,
   MAX_PROJECTS,
+  MAX_REQUIRED_EVIDENCES,
   MAX_SESSIONS_PER_TASK,
   MAX_STAGES,
   MAX_TITLE_LEN,
   MEMORIAL_SUBTYPES,
   PRIORITIES,
   STAGE_CATEGORIES,
+  STALE_GATES,
   createInitialState,
   defaultStageForProject,
+  getSessionStaleStatus,
   isClosedCategory,
   labelsForProject,
+  missingRequiredEvidences,
   normalizeCwd,
   normalizeKickoffTemplate,
   normalizeState,
@@ -65,7 +73,7 @@ export const BOARD_SCHEMA_MD = [
   '# board/_SCHEMA.md (read-only)',
   '',
   'Layout:',
-  '- `schema/projects.yaml` [rw] - projects: `{ id, key (^[A-Z][A-Z0-9_]{1,11}$), name, color, cwd, nextNumber, version }`',
+  '- `schema/projects.yaml` [rw] - projects: `{ id, key (^[A-Z][A-Z0-9_]{1,11}$), name, color, cwd, nextNumber, staleGate? (off|warn|block, default block), requiredEvidences? (string[], max 8), version }`',
   '- `schema/stages.yaml` [rw] - global (`projectId: null`) & per-project stages: `{ id, projectId, name, category (unstarted|started|completed|cancelled), color, position, collapsedByDefault, version }`',
   '- `schema/labels.yaml` [rw] - global & per-project labels: `{ id, projectId, name, color, version }`',
   '- `schema/settings.yaml` [rw] - `{ autoMoveToReviewOnTurnEnd: boolean, kickoffPromptTemplate?: string }`',
@@ -74,8 +82,8 @@ export const BOARD_SCHEMA_MD = [
   '- `tasks/<KEY>-<N>.notes.jsonl` [rw] - notes (max 20/task; editable/deletable by `id`): `{"id":"nte_...","ts":...,"author":"agent","sessionId":"...","body":"..."}`',
   '- `tasks/new-<slug>.md` [create-only] - omit `rev`, `uid`, `id`; host allocates `nextNumber` and assigns canonical `<KEY>-<N>.md`',
   '- `tasks/_created.jsonl` [ro] - recent draft-to-canonical rename records (max 200)',
-  '- `sessions/<sessionId>.json` [rw] - `{ "activeTaskId": "tsk_...", "updatedAt": 1765159000000 }` (max 400 sessions)',
-  '- Read-only live session runtime lives at `~/.dsh/ro/board/runtime.json`',
+  '- `sessions/<sessionId>.json` [rw] - `{ "activeTaskId": "tsk_...", "boundSpecRev": 1, "warnEmitted": false, "updatedAt": 1765159000000 }` (max 400 sessions)',
+  '- Read-only live session runtime lives at `~/.dsh/ro/board/runtime.json` (includes active task `binding` with `specRev`, `publishedSpecRev`, `boundSpecRev`, `stale`, `staleGate`, `warnEmitted`)',
   '',
   'Task file template (keep key order; omit null optional fields):',
   '```markdown',
@@ -93,6 +101,8 @@ export const BOARD_SCHEMA_MD = [
   'dueAt: 2026-12-20',
   'primarySessionId: s_91c',
   'sessionIds: [s_91c]',
+  'specRev: 2',
+  'publishedSpecRev: 2',
   'links:',
   '  - id: lnk_01',
   '    kind: memorial',
@@ -100,6 +110,13 @@ export const BOARD_SCHEMA_MD = [
   '    subtype: doc',
   '    title: Rollout brief',
   '    addedAt: 1765159000000',
+  'evidences:',
+  '  - id: evd_01',
+  '    kind: check',
+  '    summary: pnpm run check passed',
+  '    uri: logs/check.txt',
+  '    author: agent',
+  '    verifiedAt: 1765159100000',
   'createdAt: 1765150000000',
   'updatedAt: 1765159000000',
   '---',
@@ -111,6 +128,9 @@ export const BOARD_SCHEMA_MD = [
   '- `priority`: `urgent | high | medium | low | none`.',
   '- `stage`: stage ID or exact stage name within the task\'s project/global stages (`category` is one of `unstarted | started | completed | cancelled`; there is no `backlog` category).',
   '- `uid` is immutable; changing `project` or renaming a project `key` causes the host to rename `<KEY>-<N>.md` while keeping `uid`, `parent`, `sessionIds`, and `assets` intact.',
+  '- `specRev` increments automatically only when `title` or Markdown spec body changes; `publishedSpecRev` is human-published and cannot be edited directly by agents (omitted when both are 1).',
+  '- `evidences[]`: structured verification proofs (max 16/task, omitted when empty); `kind` matches `^[a-z0-9][a-z0-9_-]{0,31}$`.',
+  '- Completion gates: moving a task to a `completed` stage fails with `stale_spec` when the bound session has not synced the latest `publishedSpecRev` under `staleGate: block`, and fails with `missing_evidences` when project `requiredEvidences` are not all satisfied in `evidences[]`.',
   '- `links[].kind`: `memorial | canvas | file` (`subtype`: `doc | board` only when `kind: memorial`; relative `file` links include `cwd`).',
   '- Keep `rev` intact on edits; host increments it on accept.',
   '- Close/cancel tasks by moving `stage` to a `completed` or `cancelled` category stage; do not `rm` task files.',
@@ -815,6 +835,8 @@ export function serializeProjectsYaml(projects) {
     color: p.color,
     cwd: p.cwd ?? null,
     nextNumber: p.nextNumber,
+    ...(p.staleGate && p.staleGate !== 'block' ? { staleGate: p.staleGate } : {}),
+    ...(Array.isArray(p.requiredEvidences) && p.requiredEvidences.length > 0 ? { requiredEvidences: p.requiredEvidences } : {}),
     version: p.version,
   }))
   return stringifyYaml({ projects: items })
@@ -883,6 +905,14 @@ export function serializeTaskMd(state, task) {
   if (Array.isArray(task.sessionIds) && task.sessionIds.length > 0) {
     lines.push(`sessionIds: [${task.sessionIds.map(formatFlowItem).join(', ')}]`)
   }
+  const specRev = Number.isInteger(task.specRev) && task.specRev >= 1 ? task.specRev : 1
+  const publishedSpecRev = Number.isInteger(task.publishedSpecRev) && task.publishedSpecRev >= 1
+    ? Math.min(specRev, task.publishedSpecRev)
+    : 1
+  if (specRev > 1 || publishedSpecRev > 1) {
+    lines.push(`specRev: ${specRev}`)
+    lines.push(`publishedSpecRev: ${publishedSpecRev}`)
+  }
   if (Array.isArray(task.links) && task.links.length > 0) {
     const serializedLinks = task.links.map(link => ({
       id: link.id,
@@ -894,6 +924,17 @@ export function serializeTaskMd(state, task) {
       addedAt: link.addedAt,
     }))
     lines.push(`links:\n${formatYamlValue(serializedLinks, 2)}`)
+  }
+  if (Array.isArray(task.evidences) && task.evidences.length > 0) {
+    const serializedEvidences = task.evidences.map(ev => ({
+      id: ev.id,
+      kind: ev.kind,
+      summary: ev.summary,
+      ...(ev.uri ? { uri: ev.uri } : {}),
+      author: ev.author === 'agent' ? 'agent' : 'user',
+      verifiedAt: Number.isFinite(ev.verifiedAt) ? Math.trunc(ev.verifiedAt) : Date.now(),
+    }))
+    lines.push(`evidences:\n${formatYamlValue(serializedEvidences, 2)}`)
   }
   lines.push(`createdAt: ${Number.isFinite(task.createdAt) ? Math.trunc(task.createdAt) : Date.now()}`)
   lines.push(`updatedAt: ${Number.isFinite(task.updatedAt) ? Math.trunc(task.updatedAt) : Date.now()}`)
@@ -921,6 +962,12 @@ export function serializeSessionJson(sessionId, link) {
   const safeId = safePathSegment(sessionId)
   const payload = {
     activeTaskId: link.activeTaskId ?? null,
+    ...(link.activeTaskId
+      ? {
+          boundSpecRev: Number.isInteger(link.boundSpecRev) && link.boundSpecRev >= 1 ? link.boundSpecRev : null,
+          warnEmitted: link.warnEmitted === true,
+        }
+      : {}),
     updatedAt: Number.isFinite(link.updatedAt) ? Math.trunc(link.updatedAt) : Date.now(),
     ...(safeId !== sessionId ? { sessionId } : {}),
   }
@@ -941,6 +988,8 @@ function taskCoreEqual(a, b) {
     && a.parentTaskId === b.parentTaskId
     && a.dueAt === b.dueAt
     && a.primarySessionId === b.primarySessionId
+    && a.specRev === b.specRev
+    && a.publishedSpecRev === b.publishedSpecRev
     && a.version === b.version
     && a.createdAt === b.createdAt
     && a.updatedAt === b.updatedAt
@@ -948,6 +997,7 @@ function taskCoreEqual(a, b) {
     && JSON.stringify(a.labelIds) === JSON.stringify(b.labelIds)
     && JSON.stringify(a.sessionIds) === JSON.stringify(b.sessionIds)
     && JSON.stringify(a.links) === JSON.stringify(b.links)
+    && JSON.stringify(a.evidences ?? []) === JSON.stringify(b.evidences ?? [])
 }
 
 function isAncestor(tasksById, candidateAncestorId, taskId) {
@@ -1015,7 +1065,16 @@ function hasDomainData(state) {
   if (state.settings?.kickoffPromptTemplate) return true
   if (state.projects.length !== 1) return true
   const only = state.projects[0]
-  if (only && (only.id !== DEFAULT_PROJECT_ID || only.key !== 'TASK' || only.name !== 'General' || only.cwd !== null || only.nextNumber > 1 || only.version > 1)) {
+  if (only && (
+    only.id !== DEFAULT_PROJECT_ID
+    || only.key !== 'TASK'
+    || only.name !== 'General'
+    || only.cwd !== null
+    || only.nextNumber > 1
+    || (only.staleGate && only.staleGate !== 'block')
+    || (Array.isArray(only.requiredEvidences) && only.requiredEvidences.length > 0)
+    || only.version > 1
+  )) {
     return true
   }
   if (state.stages.length !== 5 || state.stages.some(s => s.projectId !== null || s.version > 1)) return true
@@ -1283,6 +1342,111 @@ export function createBoardFsStore({
     return { ok: true, links: out }
   }
 
+  const validateEvidences = (rawEvidences, path, line) => {
+    if (rawEvidences === undefined || rawEvidences === null) return { ok: true, evidences: [] }
+    if (!Array.isArray(rawEvidences)) {
+      return makeErr(path, 'invalid_field', {
+        line,
+        field: 'evidences',
+        got: typeof rawEvidences,
+        hint: 'evidences must be an array of { id?, kind, summary, uri?, author?, verifiedAt? }.',
+      })
+    }
+    if (rawEvidences.length > MAX_EVIDENCES_PER_TASK) {
+      return makeErr(path, 'size_limit_exceeded', {
+        line,
+        field: 'evidences',
+        got: rawEvidences.length,
+        hint: `At most ${MAX_EVIDENCES_PER_TASK} evidences allowed per task.`,
+      })
+    }
+    const now = Date.now()
+    const out = []
+    const seenIds = new Set()
+    for (let i = 0; i < rawEvidences.length; i += 1) {
+      const raw = rawEvidences[i]
+      if (!isRecord(raw)) {
+        return makeErr(path, 'invalid_field', {
+          line,
+          field: `evidences[${i}]`,
+          got: raw,
+          hint: 'Each evidence must be an object with kind and summary.',
+        })
+      }
+      const kind = typeof raw.kind === 'string' ? raw.kind.trim().toLowerCase() : ''
+      if (!EVIDENCE_KIND_RE.test(kind)) {
+        return makeErr(path, 'invalid_field', {
+          line,
+          field: 'evidences[].kind',
+          got: raw.kind ?? null,
+          hint: 'Evidence kind must match ^[a-z0-9][a-z0-9_-]{0,31}$.',
+        })
+      }
+      if (typeof raw.summary !== 'string' || !raw.summary.trim()) {
+        return makeErr(path, 'missing_field', {
+          line,
+          field: 'evidences[].summary',
+          hint: 'Each evidence requires a non-empty summary string.',
+        })
+      }
+      const summary = raw.summary.trim()
+      if (summary.length > MAX_EVIDENCE_SUMMARY_LEN) {
+        return makeErr(path, 'size_limit_exceeded', {
+          line,
+          field: 'evidences[].summary',
+          got: summary.length,
+          hint: `Evidence summary exceeds ${MAX_EVIDENCE_SUMMARY_LEN} characters.`,
+        })
+      }
+      let uri = null
+      if (raw.uri !== undefined && raw.uri !== null && raw.uri !== '') {
+        if (typeof raw.uri !== 'string') {
+          return makeErr(path, 'invalid_field', {
+            line,
+            field: 'evidences[].uri',
+            got: typeof raw.uri,
+            hint: 'Evidence uri must be a string or null.',
+          })
+        }
+        const trimmedUri = raw.uri.trim()
+        if (trimmedUri.length > MAX_EVIDENCE_URI_LEN) {
+          return makeErr(path, 'size_limit_exceeded', {
+            line,
+            field: 'evidences[].uri',
+            got: trimmedUri.length,
+            hint: `Evidence uri exceeds ${MAX_EVIDENCE_URI_LEN} characters.`,
+          })
+        }
+        uri = trimmedUri || null
+      }
+      const author = raw.author === undefined || raw.author === null ? 'agent' : raw.author
+      if (author !== 'agent' && author !== 'user') {
+        return makeErr(path, 'invalid_field', {
+          line,
+          field: 'evidences[].author',
+          got: author,
+          allowed: ['agent', 'user'],
+          hint: 'Evidence author must be "agent" or "user".',
+        })
+      }
+      const id = typeof raw.id === 'string' && SAFE_ENTITY_ID_RE.test(raw.id.trim())
+        ? raw.id.trim()
+        : makeId('evd', seenIds)
+      if (seenIds.has(id)) {
+        return makeErr(path, 'invalid_field', {
+          line,
+          field: 'evidences[].id',
+          got: id,
+          hint: `Duplicate evidence id "${id}".`,
+        })
+      }
+      seenIds.add(id)
+      const verifiedAt = Number.isFinite(raw.verifiedAt) ? Math.trunc(raw.verifiedAt) : now
+      out.push({ id, kind, summary, uri, author, verifiedAt })
+    }
+    return { ok: true, evidences: out }
+  }
+
   const validateProjectsFile = (state, path, rawText) => {
     let parsed
     try {
@@ -1372,7 +1536,69 @@ export function createBoardFsStore({
       if (!Number.isInteger(rawVer) || rawVer < 1) {
         return makeErr(path, 'invalid_field', { field: 'version', got: rawVer, hint: 'version must be a positive integer.' })
       }
-      const changed = !prev || prev.key !== key || prev.name !== item.name.trim() || prev.cwd !== cwd || prev.color !== colorRaw.toLowerCase()
+      const rawStaleGate = item.staleGate === undefined || item.staleGate === null
+        ? (prev?.staleGate ?? 'block')
+        : item.staleGate
+      if (typeof rawStaleGate !== 'string' || !STALE_GATES.includes(rawStaleGate.trim())) {
+        return makeErr(path, 'invalid_field', {
+          field: 'staleGate',
+          got: rawStaleGate,
+          allowed: STALE_GATES,
+          hint: `staleGate must be one of ${STALE_GATES.join(', ')}.`,
+        })
+      }
+      const staleGate = rawStaleGate.trim()
+      let requiredEvidences = Array.isArray(prev?.requiredEvidences) ? [...prev.requiredEvidences] : []
+      if (item.requiredEvidences !== undefined) {
+        if (item.requiredEvidences === null) {
+          requiredEvidences = []
+        } else if (!Array.isArray(item.requiredEvidences)) {
+          return makeErr(path, 'invalid_field', {
+            field: 'requiredEvidences',
+            got: typeof item.requiredEvidences,
+            hint: 'requiredEvidences must be an array of evidence kind slugs.',
+          })
+        } else {
+          const dedup = []
+          const seenEv = new Set()
+          for (const rawSlug of item.requiredEvidences) {
+            if (typeof rawSlug !== 'string') {
+              return makeErr(path, 'invalid_field', {
+                field: 'requiredEvidences',
+                got: rawSlug,
+                hint: 'Each required evidence kind must be a string slug.',
+              })
+            }
+            const slug = rawSlug.trim().toLowerCase()
+            if (!slug) continue
+            if (!EVIDENCE_KIND_RE.test(slug)) {
+              return makeErr(path, 'invalid_field', {
+                field: 'requiredEvidences',
+                got: rawSlug,
+                hint: 'Each required evidence kind must match ^[a-z0-9][a-z0-9_-]{0,31}$.',
+              })
+            }
+            if (seenEv.has(slug)) continue
+            if (dedup.length >= MAX_REQUIRED_EVIDENCES) {
+              return makeErr(path, 'size_limit_exceeded', {
+                field: 'requiredEvidences',
+                got: item.requiredEvidences.length,
+                hint: `At most ${MAX_REQUIRED_EVIDENCES} required evidences allowed per project.`,
+              })
+            }
+            seenEv.add(slug)
+            dedup.push(slug)
+          }
+          requiredEvidences = dedup
+        }
+      }
+      const changed = !prev
+        || prev.key !== key
+        || prev.name !== item.name.trim()
+        || prev.cwd !== cwd
+        || prev.color !== colorRaw.toLowerCase()
+        || (prev.staleGate ?? 'block') !== staleGate
+        || JSON.stringify(prev.requiredEvidences ?? []) !== JSON.stringify(requiredEvidences)
       const version = prev && changed && rawVer === prev.version ? prev.version + 1 : rawVer
       seenIds.add(id)
       seenKeys.add(key)
@@ -1384,6 +1610,8 @@ export function createBoardFsStore({
         color: colorRaw.toLowerCase(),
         cwd,
         nextNumber,
+        staleGate,
+        requiredEvidences,
         version,
       })
     }
@@ -1959,8 +2187,73 @@ export function createBoardFsStore({
       : { ok: true, links: existing ? existing.links : [] }
     if (!linksValidation.ok) return linksValidation
 
-    const wasClosed = existing ? isClosedCategory(state.stages.find(s => s.id === existing.statusId)?.category) : false
+    const evidencesValidation = data.evidences !== undefined
+      ? validateEvidences(data.evidences, path, fieldLines.evidences ?? 2)
+      : { ok: true, evidences: existing ? (existing.evidences ?? []) : [] }
+    if (!evidencesValidation.ok) return evidencesValidation
+
+    let nextSpecRev = 1
+    let nextPublishedSpecRev = 1
+    if (!existing) {
+      if (data.publishedSpecRev !== undefined && data.publishedSpecRev !== null && data.publishedSpecRev !== 1) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.publishedSpecRev ?? 2,
+          field: 'publishedSpecRev',
+          got: data.publishedSpecRev,
+          allowed: [1],
+          hint: 'publishedSpecRev is managed by the host and cannot be modified directly.',
+        })
+      }
+    } else {
+      const curSpecRev = Number.isInteger(existing.specRev) && existing.specRev >= 1 ? existing.specRev : 1
+      const curPublishedSpecRev = Number.isInteger(existing.publishedSpecRev) && existing.publishedSpecRev >= 1
+        ? Math.min(curSpecRev, existing.publishedSpecRev)
+        : 1
+      if (data.publishedSpecRev !== undefined && data.publishedSpecRev !== null && data.publishedSpecRev !== curPublishedSpecRev) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.publishedSpecRev ?? 2,
+          field: 'publishedSpecRev',
+          got: data.publishedSpecRev,
+          allowed: [curPublishedSpecRev],
+          hint: 'publishedSpecRev is human-published and cannot be modified directly.',
+        })
+      }
+      const specChanged = title !== existing.title || body !== existing.description
+      nextSpecRev = specChanged ? curSpecRev + 1 : curSpecRev
+      nextPublishedSpecRev = curPublishedSpecRev
+    }
+
+    const prevStageCategory = existing ? state.stages.find(s => s.id === existing.statusId)?.category : null
+    const wasClosed = existing ? isClosedCategory(prevStageCategory) : false
     const nowClosed = isClosedCategory(stage.category)
+    const movingToCompleted = stage.category === 'completed' && prevStageCategory !== 'completed'
+
+    if (existing && movingToCompleted && sessionId) {
+      const staleInfo = getSessionStaleStatus(state, sessionId)
+      if (staleInfo && staleInfo.taskId === existing.id && staleInfo.stale && staleInfo.staleGate === 'block') {
+        return makeErr(path, 'stale_spec', {
+          line: fieldLines.stage ?? 2,
+          field: 'stage',
+          boundSpecRev: staleInfo.boundSpecRev,
+          publishedSpecRev: staleInfo.publishedSpecRev,
+          hint: 'Bound task spec changed. Read the latest task file and ack before completing.',
+        })
+      }
+    }
+
+    if (movingToCompleted) {
+      const missing = missingRequiredEvidences(state, { projectId: project.id, evidences: evidencesValidation.evidences })
+      if (missing.length > 0) {
+        return makeErr(path, 'missing_evidences', {
+          line: fieldLines.stage ?? 2,
+          field: 'evidences',
+          missing,
+          required: project.requiredEvidences ?? [],
+          hint: 'Add required verification evidences in frontmatter evidences[] before moving task to Done.',
+        })
+      }
+    }
+
     if (!existing && !nowClosed && countActiveTasks(state) >= MAX_ACTIVE_TASKS) {
       return makeErr(path, 'size_limit_exceeded', {
         field: 'tasks',
@@ -2009,7 +2302,10 @@ export function createBoardFsStore({
       primarySessionId,
       sessionIds,
       links: linksValidation.links,
+      evidences: evidencesValidation.evidences,
       notes: existing ? existing.notes : [],
+      specRev: nextSpecRev,
+      publishedSpecRev: nextPublishedSpecRev,
       version: nextVersion,
       createdAt,
       updatedAt: now,
@@ -2164,6 +2460,7 @@ export function createBoardFsStore({
       ? parsed.sessionId.trim().slice(0, 200)
       : safeSessionId
     let activeTaskId = null
+    let resolvedTask = null
     if (parsed.activeTaskId !== undefined && parsed.activeTaskId !== null && parsed.activeTaskId !== '') {
       const resolved = resolveTask(state, String(parsed.activeTaskId).trim())
       if (!resolved) {
@@ -2175,14 +2472,35 @@ export function createBoardFsStore({
         })
       }
       activeTaskId = resolved.id
+      resolvedTask = resolved
+    }
+    const prevLink = state.sessionLinks?.[logicalSessionId] ?? null
+    const published = resolvedTask
+      ? (Number.isInteger(resolvedTask.publishedSpecRev) && resolvedTask.publishedSpecRev >= 1 ? resolvedTask.publishedSpecRev : 1)
+      : 1
+    let boundSpecRev = null
+    let warnEmitted = false
+    if (activeTaskId) {
+      if (Number.isInteger(parsed.boundSpecRev) && parsed.boundSpecRev >= 1) {
+        boundSpecRev = Math.min(published, parsed.boundSpecRev)
+      } else if (prevLink && prevLink.activeTaskId === activeTaskId && Number.isInteger(prevLink.boundSpecRev) && prevLink.boundSpecRev >= 1) {
+        boundSpecRev = prevLink.boundSpecRev
+      } else {
+        boundSpecRev = published
+      }
+      if (typeof parsed.warnEmitted === 'boolean') {
+        warnEmitted = parsed.warnEmitted
+      } else if (prevLink && prevLink.activeTaskId === activeTaskId) {
+        warnEmitted = prevLink.warnEmitted === true
+      }
     }
     const updatedAt = Number.isFinite(parsed.updatedAt) ? Math.trunc(parsed.updatedAt) : Date.now()
     return {
       ok: true,
       canonicalPath: path,
-      normalizedText: serializeSessionJson(logicalSessionId, { activeTaskId, updatedAt }),
-      meta: { kind: 'session', sessionId: logicalSessionId, safeSessionId, activeTaskId, updatedAt },
-      receipt: { sessionId: logicalSessionId, activeTaskId },
+      normalizedText: serializeSessionJson(logicalSessionId, { activeTaskId, boundSpecRev, warnEmitted, updatedAt }),
+      meta: { kind: 'session', sessionId: logicalSessionId, safeSessionId, activeTaskId, boundSpecRev, warnEmitted, updatedAt },
+      receipt: { sessionId: logicalSessionId, activeTaskId, boundSpecRev, warnEmitted },
     }
   }
 
@@ -2383,7 +2701,13 @@ export function createBoardFsStore({
       const filePath = join(sessDir, `${safePathSegment(sid)}.json`)
       nextSafeFiles.add(filePath)
       const oldLink = prevLinks[sid]
-      if (!oldLink || oldLink.activeTaskId !== link.activeTaskId || oldLink.updatedAt !== link.updatedAt) {
+      if (
+        !oldLink
+        || oldLink.activeTaskId !== link.activeTaskId
+        || oldLink.boundSpecRev !== link.boundSpecRev
+        || oldLink.warnEmitted !== link.warnEmitted
+        || oldLink.updatedAt !== link.updatedAt
+      ) {
         await writeFileAtomic(filePath, serializeSessionJson(sid, link), {
           readOnly: false,
           skipIfUnchanged: true,
@@ -2555,7 +2879,12 @@ export function createBoardFsStore({
       await mutateState(current => {
         const sessionLinks = { ...current.sessionLinks }
         if (meta.activeTaskId) {
-          sessionLinks[meta.sessionId] = { activeTaskId: meta.activeTaskId, updatedAt: meta.updatedAt }
+          sessionLinks[meta.sessionId] = {
+            activeTaskId: meta.activeTaskId,
+            boundSpecRev: meta.boundSpecRev ?? null,
+            warnEmitted: meta.warnEmitted === true,
+            updatedAt: meta.updatedAt,
+          }
         } else {
           delete sessionLinks[meta.sessionId]
         }
@@ -2865,7 +3194,10 @@ export function createBoardFsStore({
           primarySessionId: typeof d.primarySessionId === 'string' && d.primarySessionId.trim() ? d.primarySessionId.trim() : null,
           sessionIds: Array.isArray(d.sessionIds) ? d.sessionIds.filter(s => typeof s === 'string' && s.trim()) : [],
           links: Array.isArray(d.links) ? d.links : [],
+          evidences: Array.isArray(d.evidences) ? d.evidences : [],
           notes: notesByIdent.get(ident) ?? [],
+          specRev: Number.isInteger(d.specRev) && d.specRev >= 1 ? d.specRev : 1,
+          publishedSpecRev: Number.isInteger(d.publishedSpecRev) && d.publishedSpecRev >= 1 ? d.publishedSpecRev : 1,
           version: Number.isInteger(d.rev) && d.rev >= 1 ? d.rev : 1,
           createdAt: Number.isFinite(d.createdAt) ? d.createdAt : Date.now(),
           updatedAt: Number.isFinite(d.updatedAt) ? d.updatedAt : Date.now(),
@@ -2891,6 +3223,8 @@ export function createBoardFsStore({
         const sid = typeof parsed.sessionId === 'string' && parsed.sessionId.trim() ? parsed.sessionId.trim() : sessMatch[1]
         sessionLinks[sid] = {
           activeTaskId: parsed.activeTaskId,
+          ...(Number.isInteger(parsed.boundSpecRev) && parsed.boundSpecRev >= 1 ? { boundSpecRev: parsed.boundSpecRev } : {}),
+          ...(typeof parsed.warnEmitted === 'boolean' ? { warnEmitted: parsed.warnEmitted } : {}),
           updatedAt: Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : Date.now(),
         }
         foundAny = true

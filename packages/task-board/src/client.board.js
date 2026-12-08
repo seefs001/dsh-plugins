@@ -51,6 +51,10 @@ window.__ModuleLoader__.load({
 
     const VALID_LAYOUTS = ['board', 'list', 'focus']
     const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
+    const STALE_GATES = ['off', 'warn', 'block']
+    const PRESET_EVIDENCE_KINDS = ['check', 'runtime_verify', 'merge', 'staging_preview', 'staging_verify']
+    const EVIDENCE_KIND_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
+    const MAX_REQUIRED_EVIDENCES = 8
     const PRIORITY_ORDER = ['urgent', 'high', 'medium', 'low', 'none']
     const PRIORITY_SCORE = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
     const STAGE_COLORS = ['#6b7280', '#4f46e5', '#0891b2', '#16a34a', '#d97706', '#ea580c', '#dc2626', '#7c3aed', '#db2777']
@@ -499,6 +503,45 @@ window.__ModuleLoader__.load({
       specMoreActions: 'More actions',
       specStagePipeline: 'Delivery stages',
       specRetrySave: 'Retry save',
+      staleGateLabel: 'Spec drift gate',
+      staleGateHint: 'Controls how linked sessions react after you publish Spec edits.',
+      staleGate_off: 'Off',
+      staleGate_warn: 'Warn',
+      staleGate_block: 'Block',
+      requiredEvidencesLabel: 'Required completion evidences',
+      requiredEvidencesHint: 'Agents must attach these evidence kinds before moving tasks to Done ({n}/8).',
+      customEvidencePh: 'Custom slug (e.g. e2e_pass)…',
+      customEvidenceInvalid: 'Use lowercase letters, digits, _ or - (max 32 chars).',
+      syncSpecBtn: 'Sync spec',
+      syncSpecTip: 'Publish latest Spec revision to linked sessions',
+      syncSpecDone: 'Published Spec v{rev} to linked sessions',
+      specStaleBadge: 'Spec stale',
+      sectionEvidences: 'Verification evidences',
+      evidenceAddTrigger: 'Add verification evidence',
+      evidenceAddBtn: 'Add evidence',
+      evidenceKindLabel: 'Kind',
+      evidenceKindCustom: 'Custom kind…',
+      evidenceRequiredTag: 'Required',
+      evidenceSummaryPh: 'Concise verification summary (command, result, scope)…',
+      evidenceUriPh: 'Optional link, log path, or URL…',
+      evidenceAdded: 'Verification evidence added',
+      evidenceDeleted: 'Verification evidence removed',
+      evidenceCopyUri: 'Copy URI / path',
+      evidenceOpenUri: 'Open link',
+      evidenceRemove: 'Remove evidence',
+      evidenceMissingHint: 'Missing: {kinds}',
+      evidencePulse: 'Evidences {done}/{total}',
+      evidencePulseCount: 'Evidences {n}',
+      forceCompleteTitle: 'Missing required evidences',
+      forceCompleteDesc: '{id} is missing required verification evidences before moving to “{stage}”. Complete anyway?',
+      forceCompleteConfirm: 'Complete anyway',
+      asBuiltWriteBtn: 'Write As-built',
+      asBuiltRefreshBtn: 'Refresh As-built',
+      asBuiltRunning: 'Generating As-built…',
+      asBuiltSavedLlm: 'As-built written to Spec (LLM distilled)',
+      asBuiltSavedFallback: 'As-built written to Spec (structured summary)',
+      asBuiltFailed: 'Failed to generate As-built',
+      projEvidencesBadge: '{n} req. ev.',
     }
 
     const ZH = {
@@ -923,6 +966,45 @@ window.__ModuleLoader__.load({
       specMoreActions: '更多操作',
       specStagePipeline: '交付阶段',
       specRetrySave: '重试保存',
+      staleGateLabel: 'Spec 变更阻断',
+      staleGateHint: '控制发布 Spec 变更后，对已关联未同步会话的约束方式。',
+      staleGate_off: '关闭',
+      staleGate_warn: '仅提醒',
+      staleGate_block: '阻断',
+      requiredEvidencesLabel: '完工必填验证证据',
+      requiredEvidencesHint: 'Agent 将任务移入完成阶段前须补齐这些验证证据（{n}/8）。',
+      customEvidencePh: '自定义标识（如 e2e_pass）…',
+      customEvidenceInvalid: '请使用小写字母、数字、下划线或短横线（最多 32 字符）。',
+      syncSpecBtn: '同步变更给会话',
+      syncSpecTip: '向已关联会话发布最新 Spec 版本',
+      syncSpecDone: '已向关联会话发布 Spec v{rev}',
+      specStaleBadge: '待同步',
+      sectionEvidences: '验证证据',
+      evidenceAddTrigger: '添加验证证据',
+      evidenceAddBtn: '添加证据',
+      evidenceKindLabel: '类型',
+      evidenceKindCustom: '自定义类型…',
+      evidenceRequiredTag: '必填',
+      evidenceSummaryPh: '简明验证结论（命令、结果、范围）…',
+      evidenceUriPh: '可选链接、日志路径或 URL…',
+      evidenceAdded: '已添加验证证据',
+      evidenceDeleted: '已移除验证证据',
+      evidenceCopyUri: '复制链接 / 路径',
+      evidenceOpenUri: '打开链接',
+      evidenceRemove: '移除证据',
+      evidenceMissingHint: '待补齐：{kinds}',
+      evidencePulse: '证据 {done}/{total}',
+      evidencePulseCount: '证据 {n}',
+      forceCompleteTitle: '缺少必填验证证据',
+      forceCompleteDesc: '{id} 移入「{stage}」前尚缺以下必填验证证据，仍要标记完成吗？',
+      forceCompleteConfirm: '仍标记完成',
+      asBuiltWriteBtn: '生成 As-built 回写',
+      asBuiltRefreshBtn: '更新 As-built',
+      asBuiltRunning: '正在生成 As-built…',
+      asBuiltSavedLlm: '已通过模型蒸馏并回写 As-built',
+      asBuiltSavedFallback: '已生成结构化 As-built 并回写',
+      asBuiltFailed: '生成 As-built 失败',
+      projEvidencesBadge: '{n} 项证据',
     }
 
 
@@ -979,6 +1061,52 @@ window.__ModuleLoader__.load({
         }
       }
       return best ?? { state: 'idle', sessionId: task.primarySessionId ?? null }
+    }
+
+    function hasUnpublishedSpec(task) {
+      if (!task || !Array.isArray(task.sessionIds) || task.sessionIds.length === 0) return false
+      const specRev = Number.isInteger(task.specRev) && task.specRev >= 1 ? task.specRev : 1
+      const published = Number.isInteger(task.publishedSpecRev) && task.publishedSpecRev >= 1 ? task.publishedSpecRev : 1
+      return specRev > published
+    }
+
+    function isSessionStaleForTask(state, runtime, task, sid) {
+      if (!task || !sid) return false
+      const binding = runtime?.[sid]?.binding
+      if (binding && binding.taskId === task.id) return binding.stale === true
+      const link = state?.sessionLinks?.[sid]
+      if (!link || link.activeTaskId !== task.id) return false
+      const published = Number.isInteger(task.publishedSpecRev) && task.publishedSpecRev >= 1 ? task.publishedSpecRev : 1
+      const bound = Number.isInteger(link.boundSpecRev) && link.boundSpecRev >= 1 ? link.boundSpecRev : published
+      return bound < published
+    }
+
+    function getMissingRequiredEvidences(state, task, targetProjectId = null) {
+      if (!state || !task) return []
+      const pid = targetProjectId ?? task.projectId
+      const project = state.projects.find(p => p.id === pid)
+      const required = Array.isArray(project?.requiredEvidences) ? project.requiredEvidences : []
+      if (required.length === 0) return []
+      const present = new Set(
+        (Array.isArray(task.evidences) ? task.evidences : [])
+          .map(item => String(item?.kind ?? '').trim().toLowerCase())
+          .filter(Boolean),
+      )
+      return required.filter(kind => !present.has(kind))
+    }
+
+    function hasAsBuiltSection(md) {
+      return /^##\s+As-built\s*·\s*Deviations from Plan[ \t]*$/im.test(String(md ?? ''))
+    }
+
+    function isReviewOrDoneStage(stage) {
+      if (!stage) return false
+      if (stage.category === 'completed') return true
+      return stage.category === 'started' && /review|验收|审查/i.test(stage.name ?? '')
+    }
+
+    function isHttpUrl(raw) {
+      return /^https?:\/\/\S+$/i.test(String(raw ?? '').trim())
     }
 
     function todayIso() {
@@ -1602,6 +1730,23 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function requestAsBuilt(taskId) {
+        const fn = getFetch()
+        if (typeof fn !== 'function') throw new Error('fetch unavailable')
+        const res = await fn('task-board/as-built', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ taskId }),
+        })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json || json.ok === false) {
+          const err = new Error(json?.message || `HTTP ${res.status}`)
+          err.code = json?.code
+          throw err
+        }
+        return json
+      }
+
       let specEditorViews = null
       let specEditorPromise = null
       const initSpecEditor = mod => {
@@ -1743,9 +1888,9 @@ window.__ModuleLoader__.load({
       }
 
       const isConflictResult = res => Boolean(res && !res.ok && (
-        res.status === 409
-        || res.code === 'version_conflict'
-        || /version conflict|409/i.test(String(res.message ?? ''))
+        res.code === 'version_conflict'
+        || (res.status === 409 && res.code !== 'missing_evidences' && res.code !== 'stale_spec')
+        || /version conflict/i.test(String(res.message ?? ''))
       ))
 
       function PortalMenu({ trigger, items, align = 'start', selectedId }) {
@@ -3203,11 +3348,151 @@ window.__ModuleLoader__.load({
         return h(TaskComposerModal, props)
       }
 
+      function ProjectPolicyFields({ staleGate, onChangeStaleGate, requiredEvidences, onChangeRequiredEvidences, disabled, idPrefix }) {
+        const [customSlug, setCustomSlug] = React.useState('')
+        const [slugError, setSlugError] = React.useState(null)
+        const list = Array.isArray(requiredEvidences) ? requiredEvidences : []
+        const customActive = list.filter(item => !PRESET_EVIDENCE_KINDS.includes(item))
+
+        const toggleEvidence = slug => {
+          if (disabled) return
+          setSlugError(null)
+          if (list.includes(slug)) {
+            onChangeRequiredEvidences(list.filter(item => item !== slug))
+            return
+          }
+          if (list.length >= MAX_REQUIRED_EVIDENCES) return
+          onChangeRequiredEvidences([...list, slug])
+        }
+
+        const addCustomEvidence = () => {
+          if (disabled) return
+          const slug = customSlug.trim().toLowerCase()
+          if (!slug) return
+          if (!EVIDENCE_KIND_RE.test(slug)) {
+            setSlugError(t('customEvidenceInvalid'))
+            return
+          }
+          if (list.includes(slug)) {
+            setCustomSlug('')
+            setSlugError(null)
+            return
+          }
+          if (list.length >= MAX_REQUIRED_EVIDENCES) return
+          onChangeRequiredEvidences([...list, slug])
+          setCustomSlug('')
+          setSlugError(null)
+        }
+
+        const gateItems = STALE_GATES.map(mode => ({
+          id: `${idPrefix}-sg-${mode}`,
+          panelId: `${idPrefix}-sg-panel`,
+          value: mode,
+          label: t(`staleGate_${mode}`),
+        }))
+
+        return h('div', { className: 'tbp-policy-box', id: `${idPrefix}-sg-panel` },
+          h('div', { className: 'tbp-field' },
+            h('span', { className: 'tbp-field-label' }, t('staleGateLabel')),
+            SegmentedTabs
+              ? h(SegmentedTabs, {
+                size: 'sm',
+                label: t('staleGateLabel'),
+                value: STALE_GATES.includes(staleGate) ? staleGate : 'block',
+                items: gateItems,
+                onChange: val => { if (!disabled) onChangeStaleGate(val) },
+              })
+              : h('div', { className: 'tbp-policy-chips' },
+                STALE_GATES.map(mode => h('button', {
+                  key: mode,
+                  type: 'button',
+                  className: 'tbp-chip',
+                  disabled,
+                  'aria-pressed': staleGate === mode,
+                  onClick: () => onChangeStaleGate(mode),
+                }, t(`staleGate_${mode}`)))),
+            h('span', { className: 'tbp-policy-hint' }, t('staleGateHint'))),
+          h('div', { className: 'tbp-field' },
+            h('span', { className: 'tbp-field-label' }, t('requiredEvidencesLabel')),
+            h('div', { className: 'tbp-policy-chips' },
+              PRESET_EVIDENCE_KINDS.map(kind => {
+                const active = list.includes(kind)
+                return h('button', {
+                  key: kind,
+                  type: 'button',
+                  className: 'tbp-chip tbp-ev-chip',
+                  disabled: disabled || (!active && list.length >= MAX_REQUIRED_EVIDENCES),
+                  'aria-pressed': active,
+                  onClick: () => toggleEvidence(kind),
+                }, kind)
+              }),
+              customActive.map(kind => h('button', {
+                key: kind,
+                type: 'button',
+                className: 'tbp-chip tbp-ev-chip',
+                disabled,
+                'aria-pressed': true,
+                onClick: () => toggleEvidence(kind),
+              }, kind, h(IconCloseOutlineRegular, { size: 10 })))),
+            h('div', { className: 'tbp-inline-add' },
+              h(Input, {
+                id: `${idPrefix}-custom-ev`,
+                className: 'tbp-input',
+                value: customSlug,
+                disabled: disabled || list.length >= MAX_REQUIRED_EVIDENCES,
+                placeholder: t('customEvidencePh'),
+                'aria-label': t('customEvidencePh'),
+                onChange: e => { setCustomSlug(e.target.value); if (slugError) setSlugError(null) },
+                onKeyDown: e => {
+                  if (isComposingEvent(e)) return
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    addCustomEvidence()
+                  } else if (e.key === 'Escape' && customSlug) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setCustomSlug('')
+                    setSlugError(null)
+                  }
+                },
+              }),
+              h(Button, {
+                size: 'sm',
+                variant: 'outline',
+                disabled: disabled || !customSlug.trim() || list.length >= MAX_REQUIRED_EVIDENCES,
+                onClick: addCustomEvidence,
+              }, t('addLabelBtn'))),
+            slugError
+              ? h('span', { className: 'tbp-policy-err', role: 'alert' }, slugError)
+              : h('span', { className: 'tbp-policy-hint' }, tf('requiredEvidencesHint', { n: list.length }))))
+      }
+
+      function ForceCompleteModal({ pending, busy, onCancel, onConfirm }) {
+        if (!pending) return null
+        return h(Modal, {
+          open: true,
+          tone: 'warning',
+          title: t('forceCompleteTitle'),
+          description: tf('forceCompleteDesc', { id: pending.identifier, stage: pending.stageName }),
+          closeLabel: t('cancel'),
+          className: 'tbp-modal tbp-modal-md',
+          contentClassName: 'tbp-modal-content',
+          onClose: () => { if (!busy) onCancel() },
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', disabled: busy, 'data-modal-autofocus': true, onClick: onCancel }, t('cancel')),
+            h(Button, { variant: 'primary', disabled: busy, onClick: onConfirm }, t('forceCompleteConfirm'))),
+        },
+        h('div', { className: 'tbp-missing-ev-list' },
+          (pending.missing ?? []).map(kind => h(Tag, { key: kind, tone: 'warning' }, kind))))
+      }
+
       function NewProjectModal({ onClose, onCreated, showToast }) {
         const [name, setName] = React.useState('')
         const [key, setKey] = React.useState('')
         const [cwd, setCwd] = React.useState('')
         const [color, setColor] = React.useState(LABEL_COLORS[0])
+        const [staleGate, setStaleGate] = React.useState('block')
+        const [requiredEvidences, setRequiredEvidences] = React.useState([])
         const [busy, setBusy] = React.useState(false)
         const [error, setError] = React.useState(null)
 
@@ -3216,7 +3501,7 @@ window.__ModuleLoader__.load({
           if (!name.trim() || busy) return
           setBusy(true)
           setError(null)
-          const op = { action: 'create_project', name: name.trim(), color }
+          const op = { action: 'create_project', name: name.trim(), color, staleGate, requiredEvidences }
           if (key.trim()) op.key = key.trim().toUpperCase()
           if (cwd.trim()) op.cwd = cwd.trim()
           const res = await execOp(op)
@@ -3262,7 +3547,15 @@ window.__ModuleLoader__.load({
                 'aria-label': c,
                 'aria-pressed': color === c,
                 onClick: () => setColor(c),
-              }))))))
+              })))),
+          h(ProjectPolicyFields, {
+            staleGate,
+            onChangeStaleGate: setStaleGate,
+            requiredEvidences,
+            onChangeRequiredEvidences: setRequiredEvidences,
+            disabled: busy,
+            idPrefix: 'tbp-np',
+          })))
       }
 
       function StageFormModal({ stage, defaultProjectId, projects, onClose, showToast }) {
@@ -3661,6 +3954,8 @@ window.__ModuleLoader__.load({
             key: projDraft.key.trim().toUpperCase(),
             cwd: projDraft.cwd.trim() || null,
             color: projDraft.color,
+            staleGate: projDraft.staleGate ?? 'block',
+            requiredEvidences: Array.isArray(projDraft.requiredEvidences) ? projDraft.requiredEvidences : [],
           })
           setBusy(false)
           if (!res.ok) { setError(res.message); return }
@@ -3941,6 +4236,12 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'tbp-manage-name' }, prj.name),
                     h('div', { className: 'tbp-manage-meta' },
                       h(Tag, { tone: 'neutral' }, prj.key),
+                      Array.isArray(prj.requiredEvidences) && prj.requiredEvidences.length > 0
+                        ? h(Tag, { tone: 'outline' }, tf('projEvidencesBadge', { n: prj.requiredEvidences.length }))
+                        : null,
+                      prj.staleGate && prj.staleGate !== 'block'
+                        ? h(Tag, { tone: 'outline' }, t(`staleGate_${prj.staleGate}`))
+                        : null,
                       h('span', { className: 'tbp-manage-count' }, tf('tasksCount', { n: count }))),
                     h('div', { className: 'tbp-manage-acts' },
                       wrapTip(t('edit'), h('button', {
@@ -3949,7 +4250,14 @@ window.__ModuleLoader__.load({
                           if (editing) { setEditProjId(null); setProjDraft(null) }
                           else {
                             setEditProjId(prj.id)
-                            setProjDraft({ name: prj.name, key: prj.key, cwd: prj.cwd ?? '', color: prj.color })
+                            setProjDraft({
+                              name: prj.name,
+                              key: prj.key,
+                              cwd: prj.cwd ?? '',
+                              color: prj.color,
+                              staleGate: prj.staleGate ?? 'block',
+                              requiredEvidences: Array.isArray(prj.requiredEvidences) ? [...prj.requiredEvidences] : [],
+                            })
                             setConfirmDelProjId(null)
                           }
                         },
@@ -3972,6 +4280,14 @@ window.__ModuleLoader__.load({
                       h(Input, { className: 'tbp-input', value: projDraft.name, placeholder: t('projectName'), 'aria-label': t('projectName'), onChange: e => setProjDraft(d => ({ ...d, name: e.target.value })) }),
                       h(Input, { className: 'tbp-input', value: projDraft.key, placeholder: 'KEY', 'aria-label': t('projectKey'), onChange: e => setProjDraft(d => ({ ...d, key: e.target.value.toUpperCase() })) })),
                     h(Input, { className: 'tbp-input', value: projDraft.cwd, placeholder: '~/work/repo', 'aria-label': t('projectCwd'), onChange: e => setProjDraft(d => ({ ...d, cwd: e.target.value })) }),
+                    h(ProjectPolicyFields, {
+                      staleGate: projDraft.staleGate ?? 'block',
+                      onChangeStaleGate: val => setProjDraft(d => ({ ...d, staleGate: val })),
+                      requiredEvidences: projDraft.requiredEvidences ?? [],
+                      onChangeRequiredEvidences: next => setProjDraft(d => ({ ...d, requiredEvidences: next })),
+                      disabled: busy,
+                      idPrefix: `tbp-ep-${prj.id}`,
+                    }),
                     h('div', { className: 'tbp-manage-foot-row' },
                       h('div', { className: 'tbp-swatches' },
                         LABEL_COLORS.map(c => h('button', {
@@ -4342,6 +4658,7 @@ window.__ModuleLoader__.load({
                 const sTitle = sessionTitleOf(sid)
                 const label = sTitle || sid.slice(0, 8)
                 const selected = sid === activeSessionId
+                const isStale = rt.binding?.taskId === task?.id && rt.binding?.stale === true
                 return h('button', {
                   key: sid,
                   type: 'button',
@@ -4352,11 +4669,15 @@ window.__ModuleLoader__.load({
                   onClick: () => onSelectSessionId?.(sid),
                 },
                 h(StateDot, { state: dotStateOf(rt.state), size: rt.state === 'running' ? 10 : 7 }),
-                h('span', { className: 'tbp-embed-tab-txt' }, label))
+                h('span', { className: 'tbp-embed-tab-txt' }, label),
+                isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null)
               })
               : h('div', { className: 'tbp-embed-single', title: sessionTitleOf(activeSessionId) || activeSessionId || '' },
                 h(StateDot, { state: dotStateOf(activeRtState), size: activeRtState === 'running' ? 11 : 7 }),
-                h('span', { className: 'tbp-embed-tab-txt' }, singleTitle)),
+                h('span', { className: 'tbp-embed-tab-txt' }, singleTitle),
+                activeRt?.binding?.taskId === task?.id && activeRt?.binding?.stale === true
+                  ? h(Tag, { tone: 'warning' }, t('specStaleBadge'))
+                  : null),
             wrapTip(t('newLinkedChat'), h('button', {
               type: 'button',
               className: 'tbp-btn',
@@ -4929,6 +5250,15 @@ window.__ModuleLoader__.load({
         const [linkChatOpen, setLinkChatOpen] = React.useState(false)
         const [linkPickerOpen, setLinkPickerOpen] = React.useState(false)
         const [previewTarget, setPreviewTarget] = React.useState(null)
+        const [evComposerOpen, setEvComposerOpen] = React.useState(false)
+        const [evKind, setEvKind] = React.useState('check')
+        const [evCustomKind, setEvCustomKind] = React.useState('')
+        const [evSummary, setEvSummary] = React.useState('')
+        const [evUri, setEvUri] = React.useState('')
+        const [evError, setEvError] = React.useState(null)
+        const [syncSpecBusy, setSyncSpecBusy] = React.useState(false)
+        const [asBuiltBusy, setAsBuiltBusy] = React.useState(false)
+        const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
         const [busy, setBusy] = React.useState(false)
         const [hardBusy, setHardBusy] = React.useState(false)
 
@@ -4948,8 +5278,10 @@ window.__ModuleLoader__.load({
         const editorApiRef = React.useRef(null)
         const subtaskInputRef = React.useRef(null)
         const noteInputRef = React.useRef(null)
+        const evSummaryInputRef = React.useRef(null)
         const specSecRef = React.useRef(null)
         const subtasksSecRef = React.useRef(null)
+        const evidencesSecRef = React.useRef(null)
         const chatsSecRef = React.useRef(null)
         const linksSecRef = React.useRef(null)
         const timelineSecRef = React.useRef(null)
@@ -5168,6 +5500,12 @@ window.__ModuleLoader__.load({
             setConfirmDelNoteId(null)
             setLinkPickerOpen(false)
             setPreviewTarget(null)
+            setEvComposerOpen(false)
+            setEvCustomKind('')
+            setEvSummary('')
+            setEvUri('')
+            setEvError(null)
+            setPendingForceComplete(null)
           } else {
             const titleWasDirty = titleRef.current.trim() !== baseTitleRef.current
             baseTitleRef.current = task.title
@@ -5198,9 +5536,29 @@ window.__ModuleLoader__.load({
         }, [task.id, task.version, task.title, task.description, clearSpecTimers, onActiveSpecChange, updateSpecSaveState])
 
         const mutate = React.useCallback(async (op, toastMsg = null) => {
+          const isMoveOp = Boolean(op && (op.action === 'update_task' || op.action === 'move_task') && op.statusId && op.forceComplete !== true)
+          if (isMoveOp) {
+            const targetTask = tasksById.get(op.taskId) ?? (op.taskId === task.id ? task : null)
+            const curSt = targetTask ? stageById.get(targetTask.statusId) : null
+            const nextSt = stageById.get(op.statusId)
+            if (targetTask && nextSt?.category === 'completed' && curSt?.category !== 'completed') {
+              const missing = getMissingRequiredEvidences(state, targetTask, op.projectId ?? targetTask.projectId)
+              if (missing.length > 0) {
+                const targetProj = state.projects.find(p => p.id === (op.projectId ?? targetTask.projectId))
+                setPendingForceComplete({
+                  op,
+                  identifier: `${targetProj?.key ?? 'TASK'}-${targetTask.number}`,
+                  stageName: nextSt.name,
+                  missing,
+                  toastMsg,
+                })
+                return false
+              }
+            }
+          }
           setBusy(true)
           let nextOp = op
-          if (nextOp && nextOp.taskId === task.id && (nextOp.action === 'update_task' || nextOp.action === 'delete_task')) {
+          if (nextOp && nextOp.taskId === task.id && (nextOp.action === 'update_task' || nextOp.action === 'delete_task' || nextOp.action === 'publish_spec' || nextOp.action === 'add_evidence' || nextOp.action === 'delete_evidence')) {
             await waitForSpecFlight()
             if (Object.hasOwn(nextOp, 'expectedVersion')) {
               nextOp = { ...nextOp, expectedVersion: latestVersionRef.current }
@@ -5209,6 +5567,20 @@ window.__ModuleLoader__.load({
           const res = await execOp(nextOp)
           setBusy(false)
           if (!res.ok) {
+            if (res.code === 'missing_evidences' && nextOp && nextOp.forceComplete !== true) {
+              const targetTask = tasksById.get(nextOp.taskId) ?? (nextOp.taskId === task.id ? task : null)
+              const nextSt = nextOp.statusId ? stageById.get(nextOp.statusId) : null
+              const targetProj = targetTask ? state.projects.find(p => p.id === (nextOp.projectId ?? targetTask.projectId)) : null
+              const missing = targetTask ? getMissingRequiredEvidences(state, targetTask, nextOp.projectId ?? targetTask.projectId) : []
+              setPendingForceComplete({
+                op: nextOp,
+                identifier: targetTask ? `${targetProj?.key ?? 'TASK'}-${targetTask.number}` : identifier,
+                stageName: nextSt?.name ?? '',
+                missing: missing.length > 0 ? missing : [res.message],
+                toastMsg,
+              })
+              return false
+            }
             if (isConflictResult(res)) {
               setConflict(true)
               if (isSpecLayoutRef.current) updateSpecSaveState('conflict')
@@ -5228,7 +5600,7 @@ window.__ModuleLoader__.load({
           setConflict(false)
           if (toastMsg) showToast(toastMsg)
           return true
-        }, [task.id, waitForSpecFlight, showToast, updateSpecSaveState])
+        }, [task, state, tasksById, stageById, identifier, waitForSpecFlight, showToast, updateSpecSaveState])
 
         const titleDirty = title.trim() !== task.title
 
@@ -5340,6 +5712,62 @@ window.__ModuleLoader__.load({
           )
         }, [busy, mutate, task.id, task.statusId])
 
+        const handlePublishSpec = React.useCallback(async () => {
+          if (syncSpecBusy || hardBusy) return false
+          setSyncSpecBusy(true)
+          try {
+            await saveTitle()
+            if (isSpecLayoutRef.current) {
+              const saved = await flushSpecSave()
+              if (!saved) return false
+            }
+            const res = await execOp({ action: 'publish_spec', taskId: task.id })
+            if (!res.ok) {
+              showToast(`${t('opFailed')}: ${res.message}`, 'error')
+              return false
+            }
+            const pubRev = res.data?.result?.publishedSpecRev ?? res.data?.result?.task?.publishedSpecRev ?? task.specRev ?? 1
+            const returnedTask = res.data?.result?.task
+            if (returnedTask && Number.isFinite(returnedTask.version)) {
+              latestVersionRef.current = Math.max(latestVersionRef.current, returnedTask.version)
+            }
+            showToast(tf('syncSpecDone', { rev: pubRev }))
+            return true
+          } finally {
+            setSyncSpecBusy(false)
+          }
+        }, [syncSpecBusy, hardBusy, saveTitle, flushSpecSave, task.id, task.specRev, showToast])
+
+        const handleGenerateAsBuilt = React.useCallback(async () => {
+          if (asBuiltBusy || hardBusy) return false
+          setAsBuiltBusy(true)
+          try {
+            await saveTitle()
+            if (isSpecLayoutRef.current) {
+              const saved = await flushSpecSave()
+              if (!saved) return false
+            }
+            const json = await requestAsBuilt(task.id)
+            await store.refresh?.({ force: true })
+            const updated = json?.task ?? store.getSnapshot().state?.tasks?.find(tk => tk.id === task.id)
+            if (updated) {
+              latestVersionRef.current = Math.max(latestVersionRef.current, updated.version ?? latestVersionRef.current)
+              lastSavedDescRef.current = updated.description ?? ''
+              draftDescRef.current = updated.description ?? ''
+              setActiveSpecMd(updated.description ?? '')
+              onActiveSpecChange?.(updated.description ?? '')
+              setEditorNonce(n => n + 1)
+            }
+            showToast(t(json?.source === 'llm' ? 'asBuiltSavedLlm' : 'asBuiltSavedFallback'))
+            return true
+          } catch (error) {
+            showToast(`${t('asBuiltFailed')}: ${error?.message || String(error)}`, 'error')
+            return false
+          } finally {
+            setAsBuiltBusy(false)
+          }
+        }, [asBuiltBusy, hardBusy, saveTitle, flushSpecSave, task.id, onActiveSpecChange, showToast])
+
         React.useEffect(() => {
           if (!workspaceApiRef) return
           workspaceApiRef.current = {
@@ -5357,12 +5785,14 @@ window.__ModuleLoader__.load({
             copySpecMarkdown,
             copySpecDraft,
             advanceToStage,
+            publishSpec: handlePublishSpec,
+            generateAsBuilt: handleGenerateAsBuilt,
             focusEditor: () => editorApiRef.current?.focus?.(),
           }
           return () => {
             if (workspaceApiRef) workspaceApiRef.current = null
           }
-        }, [workspaceApiRef, saveTitle, flushSpecSave, copySpecMarkdown, copySpecDraft, advanceToStage])
+        }, [workspaceApiRef, saveTitle, flushSpecSave, copySpecMarkdown, copySpecDraft, advanceToStage, handlePublishSpec, handleGenerateAsBuilt])
 
         const toggleLabel = async id => {
           if (busy) return
@@ -5439,6 +5869,88 @@ window.__ModuleLoader__.load({
         }
 
         const taskLinks = Array.isArray(task.links) ? task.links : []
+        const taskEvidences = Array.isArray(task.evidences) ? task.evidences : []
+        const requiredEvidences = Array.isArray(project?.requiredEvidences) ? project.requiredEvidences : []
+        const missingEvidences = React.useMemo(
+          () => getMissingRequiredEvidences(state, task),
+          [state, task],
+        )
+        const requiredEvidenceSet = React.useMemo(() => new Set(requiredEvidences), [requiredEvidences])
+        const verifiedRequiredCount = requiredEvidences.length - missingEvidences.length
+        const taskHasUnpublishedSpec = hasUnpublishedSpec(task)
+        const taskHasAsBuilt = hasAsBuiltSection(activeSpecMd || task.description)
+        const canShowAsBuilt = isReviewOrDoneStage(currentStage) || task.sessionIds.length > 0 || Boolean(project?.cwd)
+
+        const evidenceKindChoices = React.useMemo(() => {
+          const ordered = []
+          const seen = new Set()
+          for (const k of missingEvidences) {
+            if (!seen.has(k)) { seen.add(k); ordered.push({ kind: k, required: true, missing: true }) }
+          }
+          for (const k of requiredEvidences) {
+            if (!seen.has(k)) { seen.add(k); ordered.push({ kind: k, required: true, missing: false }) }
+          }
+          for (const k of PRESET_EVIDENCE_KINDS) {
+            if (!seen.has(k)) { seen.add(k); ordered.push({ kind: k, required: false, missing: false }) }
+          }
+          return ordered
+        }, [missingEvidences, requiredEvidences])
+
+        const openEvidenceComposer = preferredKind => {
+          const nextKind = preferredKind || missingEvidences[0] || requiredEvidences[0] || PRESET_EVIDENCE_KINDS[0]
+          setEvKind(nextKind)
+          setEvCustomKind('')
+          setEvError(null)
+          setEvComposerOpen(true)
+          const raf = typeof window !== 'undefined' && window.requestAnimationFrame
+            ? window.requestAnimationFrame(() => evSummaryInputRef.current?.focus({ preventScroll: true }))
+            : 0
+          if (!raf) evSummaryInputRef.current?.focus({ preventScroll: true })
+        }
+
+        const submitEvidence = async () => {
+          if (busy) return
+          const resolvedKind = (evKind === '__custom__' ? evCustomKind : evKind).trim().toLowerCase()
+          if (!EVIDENCE_KIND_RE.test(resolvedKind)) {
+            setEvError(t('customEvidenceInvalid'))
+            return
+          }
+          const summary = evSummary.trim()
+          if (!summary) return
+          setEvError(null)
+          const ok = await mutate({
+            action: 'add_evidence',
+            taskId: task.id,
+            expectedVersion: latestVersionRef.current,
+            kind: resolvedKind,
+            summary,
+            ...(evUri.trim() ? { uri: evUri.trim() } : {}),
+            author: 'user',
+          }, t('evidenceAdded'))
+          if (ok) {
+            setEvSummary('')
+            setEvUri('')
+            setEvCustomKind('')
+            setEvComposerOpen(false)
+          }
+        }
+
+        const handleDeleteEvidence = async evidenceId => {
+          if (busy) return
+          await mutate({
+            action: 'delete_evidence',
+            taskId: task.id,
+            expectedVersion: latestVersionRef.current,
+            evidenceId,
+          }, t('evidenceDeleted'))
+        }
+
+        const handleCopyEvidenceUri = async uri => {
+          if (!uri) return
+          if (await copyToClipboard(uri)) showToast(t('linkCopiedPath'))
+          else showToast(t('opFailed'), 'error')
+        }
+
         const selectedLabels = React.useMemo(
           () => task.labelIds.map(id => availLabels.find(l => l.id === id)).filter(Boolean),
           [task.labelIds, availLabels],
@@ -5716,7 +6228,15 @@ window.__ModuleLoader__.load({
             type: 'button',
             className: 'tbp-pulse-pill',
             onClick: () => scrollToRef(taskLinks.length > 0 ? linksSecRef : timelineSecRef),
-          }, tf('specPulseDeliverables', { n: deliverablesCount })))
+          }, tf('specPulseDeliverables', { n: deliverablesCount })),
+          (requiredEvidences.length > 0 || taskEvidences.length > 0) ? h('button', {
+            type: 'button',
+            className: 'tbp-pulse-pill',
+            'data-tone': requiredEvidences.length > 0 ? (missingEvidences.length === 0 ? 'ok' : 'warn') : undefined,
+            onClick: () => scrollToRef(evidencesSecRef),
+          }, requiredEvidences.length > 0
+            ? tf('evidencePulse', { done: verifiedRequiredCount, total: requiredEvidences.length })
+            : tf('evidencePulseCount', { n: taskEvidences.length })) : null)
 
         const specChecklistBadge = specChecklistTotal > 0
           ? h('span', {
@@ -5759,6 +6279,11 @@ window.__ModuleLoader__.load({
                 specChecklistBadge,
                 specImageBadge),
               h('div', { className: 'tbp-spec-preview-head-r' },
+                taskHasUnpublishedSpec ? h(Button, {
+                  size: 'sm', variant: 'outline', className: 'tbp-sync-spec-btn', disabled: hardBusy || syncSpecBusy,
+                  icon: h(IconRefreshOutlineRegular, { size: 12 }),
+                  onClick: () => void handlePublishSpec(),
+                }, t('syncSpecBtn')) : null,
                 h(Button, {
                   size: 'sm', variant: 'ghost', disabled: hardBusy,
                   icon: h(IconEditOutlineRegular, { size: 12 }),
@@ -6084,6 +6609,7 @@ window.__ModuleLoader__.load({
                 const sTitle = sessionTitleOf(sid)
                 const isPrimary = sid === task.primarySessionId
                 const isActive = canEmbedChat && sid === activeSessionId
+                const isStale = isSessionStaleForTask(state, runtime, task, sid)
                 return h('div', { key: sid, className: `tbp-sess-row${isActive ? ' is-active' : ''}${isSpecLayout ? ' is-stacked' : ''}` },
                   h('div', { className: 'tbp-sess-top' },
                     h(StateDot, { state: dotState, size: rt.state === 'running' ? 11 : 7 }),
@@ -6102,6 +6628,7 @@ window.__ModuleLoader__.load({
                         title: sTitle || sid,
                         onClick: () => onOpenSession(sid),
                       }, sTitle ?? sid),
+                    !isSpecLayout && isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null,
                     !isSpecLayout && rt.state !== 'idle' ? h(Tag, {
                       tone: rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'info' : 'success',
                     }, rtLabel) : null,
@@ -6119,12 +6646,176 @@ window.__ModuleLoader__.load({
                         type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('unlink'),
                         onClick: () => setConfirmUnlinkTarget({ kind: 'session', sid, label: sTitle || sid }),
                       }, h(IconCloseOutlineRegular, { size: 12 })), 'top'))),
-                  isSpecLayout && (rt.state !== 'idle' || isPrimary) ? h('div', { className: 'tbp-sess-badges' },
+                  isSpecLayout && (isStale || rt.state !== 'idle' || isPrimary) ? h('div', { className: 'tbp-sess-badges' },
+                    isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null,
                     rt.state !== 'idle' ? h(Tag, {
                       tone: rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'info' : 'success',
                     }, rtLabel) : null,
                     isPrimary ? h(Tag, { tone: 'outline' }, t('primarySession')) : null) : null)
               })))
+
+        const evidencesNode = h('section', { ref: evidencesSecRef, className: 'tbp-section' },
+          h('div', { className: 'tbp-sec-head' },
+            h('h3', { className: 'tbp-sec-title' },
+              h(IconChecklistOutlineRegular, { size: 14 }),
+              t('sectionEvidences'),
+              requiredEvidences.length > 0
+                ? h(Tag, { tone: missingEvidences.length === 0 ? 'success' : 'warning' }, `${verifiedRequiredCount}/${requiredEvidences.length}`)
+                : (taskEvidences.length > 0 ? h('span', { className: 'tbp-sec-cnt' }, taskEvidences.length) : null)),
+            (taskEvidences.length > 0 || requiredEvidences.length > 0) && !evComposerOpen ? h(Button, {
+              size: 'sm', variant: 'ghost', disabled: busy,
+              icon: h(IconPlusOutlineRegular, { size: 12 }),
+              onClick: () => openEvidenceComposer(),
+            }, t('addLabelBtn')) : null),
+          missingEvidences.length > 0 ? h('div', { className: 'tbp-ev-missing-bar' },
+            missingEvidences.map(kind => h('button', {
+              key: kind,
+              type: 'button',
+              className: 'tbp-ev-missing-btn',
+              disabled: busy,
+              onClick: () => openEvidenceComposer(kind),
+            }, h(IconPlusOutlineRegular, { size: 10 }), kind))) : null,
+          taskEvidences.length > 0 ? h('div', { className: 'tbp-ev-list' },
+            taskEvidences.map(ev => {
+              const isReq = requiredEvidenceSet.has(ev.kind)
+              const hasUrl = Boolean(ev.uri && isHttpUrl(ev.uri))
+              return h('div', { key: ev.id, className: 'tbp-ev-row' },
+                h('div', { className: 'tbp-ev-top' },
+                  h(Tag, { tone: isReq ? 'success' : 'neutral' }, ev.kind),
+                  h('span', { className: 'tbp-ev-meta' }, `${t(ev.author === 'agent' ? 'authorAgent' : 'authorUser')} · ${formatAgo(ev.verifiedAt)}`),
+                  h('div', { className: 'tbp-row-hover-acts tbp-tl-acts' },
+                    ev.uri ? wrapTip(t('evidenceCopyUri'), h('button', {
+                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('evidenceCopyUri'),
+                      onClick: () => void handleCopyEvidenceUri(ev.uri),
+                    }, h(IconCopyOutlineRegular, { size: 12 })), 'top') : null,
+                    wrapTip(t('evidenceRemove'), h('button', {
+                      type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('evidenceRemove'),
+                      onClick: () => void handleDeleteEvidence(ev.id),
+                    }, h(IconTrashOutlineRegular, { size: 12 })), 'top'))),
+                h('div', { className: 'tbp-ev-summary' }, ev.summary),
+                ev.uri ? (hasUrl
+                  ? h('a', {
+                    href: ev.uri,
+                    target: '_blank',
+                    rel: 'noreferrer noopener',
+                    className: 'tbp-ev-uri',
+                    title: ev.uri,
+                  }, h(IconRightUpOutlineRegular, { size: 11 }), h('span', null, ev.uri))
+                  : h('button', {
+                    type: 'button',
+                    className: 'tbp-ev-uri',
+                    title: ev.uri,
+                    onClick: () => {
+                      if (project?.cwd && !ev.uri.startsWith('/')) {
+                        setPreviewTarget({ path: ev.uri, cwd: project.cwd, title: ev.uri })
+                      } else {
+                        void handleCopyEvidenceUri(ev.uri)
+                      }
+                    },
+                  }, h(IconCopyOutlineRegular, { size: 11 }), h('span', null, ev.uri))) : null)
+            })) : null,
+          evComposerOpen ? h('div', { className: 'tbp-ev-composer' },
+            h('div', { className: 'tbp-ev-form-row' },
+              h(PortalMenu, {
+                align: 'start',
+                selectedId: evKind,
+                items: [
+                  ...evidenceKindChoices.map(item => ({
+                    key: item.kind,
+                    label: item.required ? `${item.kind} (${t('evidenceRequiredTag')})` : item.kind,
+                    onSelect: () => { setEvKind(item.kind); setEvError(null) },
+                  })),
+                  '-',
+                  {
+                    key: '__custom__',
+                    label: t('evidenceKindCustom'),
+                    onSelect: () => { setEvKind('__custom__'); setEvError(null) },
+                  },
+                ],
+                trigger: ({ toggle }) => h('button', {
+                  type: 'button',
+                  className: 'tbp-btn tbp-ev-kind-btn',
+                  disabled: busy,
+                  'aria-label': t('evidenceKindLabel'),
+                  onClick: toggle,
+                },
+                h('span', { className: 'tbp-kv-mono' }, evKind === '__custom__' ? t('evidenceKindCustom') : evKind),
+                h(IconChevronDownOutlineRegular, { size: 11 })),
+              }),
+              evKind === '__custom__' ? h(Input, {
+                className: 'tbp-input',
+                value: evCustomKind,
+                disabled: busy,
+                placeholder: t('customEvidencePh'),
+                'aria-label': t('customEvidencePh'),
+                onChange: e => { setEvCustomKind(e.target.value); if (evError) setEvError(null) },
+                onKeyDown: e => {
+                  if (isComposingEvent(e)) return
+                  if (e.key === 'Escape') { e.preventDefault(); setEvComposerOpen(false) }
+                },
+              }) : null),
+            h(Input, {
+              ref: evSummaryInputRef,
+              className: 'tbp-input',
+              value: evSummary,
+              disabled: busy,
+              placeholder: t('evidenceSummaryPh'),
+              'aria-label': t('evidenceSummaryPh'),
+              onChange: e => setEvSummary(e.target.value),
+              onKeyDown: e => {
+                if (isComposingEvent(e)) return
+                if (e.key === 'Enter' && evSummary.trim()) {
+                  e.preventDefault()
+                  void submitEvidence()
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setEvComposerOpen(false)
+                }
+              },
+            }),
+            h(Input, {
+              className: 'tbp-input',
+              value: evUri,
+              disabled: busy,
+              placeholder: t('evidenceUriPh'),
+              'aria-label': t('evidenceUriPh'),
+              onChange: e => setEvUri(e.target.value),
+              onKeyDown: e => {
+                if (isComposingEvent(e)) return
+                if (e.key === 'Enter' && evSummary.trim()) {
+                  e.preventDefault()
+                  void submitEvidence()
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setEvComposerOpen(false)
+                }
+              },
+            }),
+            evError ? h('span', { className: 'tbp-policy-err', role: 'alert' }, evError) : null,
+            h('div', { className: 'tbp-note-composer-foot' },
+              h('span', null),
+              h('div', { style: { display: 'flex', gap: 6 } },
+                h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setEvComposerOpen(false); setEvError(null) } }, t('cancel')),
+                h(Button, {
+                  size: 'sm',
+                  variant: 'primary',
+                  disabled: busy || !evSummary.trim() || (evKind === '__custom__' && !evCustomKind.trim()),
+                  onClick: () => void submitEvidence(),
+                }, t('evidenceAddBtn')))))
+            : (taskEvidences.length === 0 && requiredEvidences.length === 0 ? h('button', {
+              type: 'button',
+              className: 'tbp-ghost-add-btn',
+              disabled: busy,
+              onClick: () => openEvidenceComposer(),
+            }, h(IconPlusOutlineRegular, { size: 12 }), h('span', null, t('evidenceAddTrigger'))) : null),
+          canShowAsBuilt ? h('div', { className: 'tbp-asbuilt-row' },
+            h(Button, {
+              size: 'sm',
+              variant: 'outline',
+              disabled: asBuiltBusy || hardBusy,
+              icon: h(taskHasAsBuilt ? IconRefreshOutlineRegular : IconListPenOutlineRegular, { size: 12 }),
+              onClick: () => void handleGenerateAsBuilt(),
+            }, asBuiltBusy ? t('asBuiltRunning') : t(taskHasAsBuilt ? 'asBuiltRefreshBtn' : 'asBuiltWriteBtn'))) : null)
 
         const linksNode = h('section', { ref: linksSecRef, className: 'tbp-section' },
           h('div', { className: 'tbp-sec-head' },
@@ -6445,7 +7136,18 @@ window.__ModuleLoader__.load({
                   }
                 },
               }, t('unlink'))),
-          }) : null)
+          }) : null,
+          h(ForceCompleteModal, {
+            pending: pendingForceComplete,
+            busy,
+            onCancel: () => setPendingForceComplete(null),
+            onConfirm: async () => {
+              const target = pendingForceComplete
+              if (!target || busy) return
+              setPendingForceComplete(null)
+              await mutate({ ...target.op, forceComplete: true }, target.toastMsg)
+            },
+          }))
 
         if (isSpecLayout) {
           return h('div', { className: `tbp-spec-body${railOpen ? '' : ' is-rail-closed'}` },
@@ -6459,6 +7161,7 @@ window.__ModuleLoader__.load({
             railOpen ? h('aside', { className: 'tbp-spec-rail' },
               railInspectorNode,
               chatsNode,
+              evidencesNode,
               linksNode,
               specImagesRailNode) : null,
             modalsNode)
@@ -6471,6 +7174,7 @@ window.__ModuleLoader__.load({
           specNode,
           subtasksNode,
           chatsNode,
+          evidencesNode,
           linksNode,
           notesNode,
           modalsNode)
@@ -6766,6 +7470,9 @@ window.__ModuleLoader__.load({
         const [confirmDelete, setConfirmDelete] = React.useState(false)
         const [pendingLeave, setPendingLeave] = React.useState(null)
         const [activeSpecMd, setActiveSpecMd] = React.useState(task.description)
+        const [syncSpecBusy, setSyncSpecBusy] = React.useState(false)
+        const [asBuiltBusy, setAsBuiltBusy] = React.useState(false)
+        const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
         const saveStateRef = React.useRef('idle')
         const workspaceApiRef = React.useRef(null)
         const lastChatTriggerRef = React.useRef(chatTriggerNonce)
@@ -6875,6 +7582,19 @@ window.__ModuleLoader__.load({
             await workspaceApiRef.current.advanceToStage(nextStage)
             return
           }
+          if (nextStage.category === 'completed' && currentStage?.category !== 'completed') {
+            const missing = getMissingRequiredEvidences(state, task)
+            if (missing.length > 0) {
+              setPendingForceComplete({
+                op: { action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: nextStage.id },
+                identifier,
+                stageName: nextStage.name,
+                missing,
+                toastMsg: tf('specMovedStage', { stage: nextStage.name }),
+              })
+              return
+            }
+          }
           const res = await execOp({
             action: 'update_task',
             taskId: task.id,
@@ -6882,8 +7602,62 @@ window.__ModuleLoader__.load({
             statusId: nextStage.id,
           })
           if (res.ok) showToast(tf('specMovedStage', { stage: nextStage.name }))
-          else showToast(`${t('opFailed')}: ${res.message}`, 'error')
+          else if (res.code === 'missing_evidences') {
+            const missing = getMissingRequiredEvidences(state, task)
+            setPendingForceComplete({
+              op: { action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: nextStage.id },
+              identifier,
+              stageName: nextStage.name,
+              missing: missing.length > 0 ? missing : [res.message],
+              toastMsg: tf('specMovedStage', { stage: nextStage.name }),
+            })
+          } else showToast(`${t('opFailed')}: ${res.message}`, 'error')
         }
+
+        const handleSyncSpecFromTopbar = async () => {
+          if (syncSpecBusy) return
+          if (workspaceApiRef.current?.publishSpec) {
+            setSyncSpecBusy(true)
+            try { await workspaceApiRef.current.publishSpec() } finally { setSyncSpecBusy(false) }
+            return
+          }
+          setSyncSpecBusy(true)
+          try {
+            const res = await execOp({ action: 'publish_spec', taskId: task.id })
+            if (res.ok) {
+              const pubRev = res.data?.result?.publishedSpecRev ?? task.specRev ?? 1
+              showToast(tf('syncSpecDone', { rev: pubRev }))
+            } else {
+              showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            }
+          } finally {
+            setSyncSpecBusy(false)
+          }
+        }
+
+        const handleAsBuiltFromTopbar = async () => {
+          if (asBuiltBusy) return
+          if (workspaceApiRef.current?.generateAsBuilt) {
+            setAsBuiltBusy(true)
+            try { await workspaceApiRef.current.generateAsBuilt() } finally { setAsBuiltBusy(false) }
+            return
+          }
+          setAsBuiltBusy(true)
+          try {
+            const json = await requestAsBuilt(task.id)
+            await store.refresh?.({ force: true })
+            if (json?.task?.description !== undefined) setActiveSpecMd(json.task.description)
+            showToast(t(json?.source === 'llm' ? 'asBuiltSavedLlm' : 'asBuiltSavedFallback'))
+          } catch (error) {
+            showToast(`${t('asBuiltFailed')}: ${error?.message || String(error)}`, 'error')
+          } finally {
+            setAsBuiltBusy(false)
+          }
+        }
+
+        const taskHasUnpublishedSpec = hasUnpublishedSpec(task)
+        const taskHasAsBuilt = hasAsBuiltSection(activeSpecMd || task.description)
+        const canShowAsBuilt = isReviewOrDoneStage(currentStage) || task.sessionIds.length > 0 || Boolean(project?.cwd)
 
         const modeTabs = React.useMemo(() => {
           const items = [{ id: 'tbp-sv-spec', panelId: 'tbp-spec-panel', value: 'spec', label: t('specTabDoc') }]
@@ -6954,6 +7728,15 @@ window.__ModuleLoader__.load({
             icon: h(IconListPenOutlineRegular, { size: 13 }),
             onSelect: () => void copyBrief(),
           },
+          ...(canShowAsBuilt
+            ? [{
+                key: 'as-built',
+                label: asBuiltBusy ? t('asBuiltRunning') : t(taskHasAsBuilt ? 'asBuiltRefreshBtn' : 'asBuiltWriteBtn'),
+                icon: h(taskHasAsBuilt ? IconRefreshOutlineRegular : IconListPenOutlineRegular, { size: 13 }),
+                disabled: asBuiltBusy,
+                onSelect: () => void handleAsBuiltFromTopbar(),
+              }]
+            : []),
           '-',
           {
             key: 'delete',
@@ -7012,6 +7795,14 @@ window.__ModuleLoader__.load({
                 },
               })) : null,
             h('div', { className: 'tbp-spec-top-right' },
+              taskHasUnpublishedSpec ? wrapTip(t('syncSpecTip'), h(Button, {
+                size: 'sm',
+                variant: 'outline',
+                className: 'tbp-sync-spec-btn',
+                disabled: syncSpecBusy,
+                icon: h(IconRefreshOutlineRegular, { size: 12 }),
+                onClick: () => void handleSyncSpecFromTopbar(),
+              }, t('syncSpecBtn'))) : null,
               contextualActionNode,
               effectiveMode !== 'chat' ? wrapTip(t('specToggleRail'), h('button', {
                 type: 'button',
@@ -7118,7 +7909,20 @@ window.__ModuleLoader__.load({
                   fn?.()
                 },
               }, t('specDiscard'))),
-          }) : null)
+          }) : null,
+          h(ForceCompleteModal, {
+            pending: pendingForceComplete,
+            busy: false,
+            onCancel: () => setPendingForceComplete(null),
+            onConfirm: async () => {
+              const target = pendingForceComplete
+              if (!target) return
+              setPendingForceComplete(null)
+              const res = await execOp({ ...target.op, forceComplete: true })
+              if (res.ok && target.toastMsg) showToast(target.toastMsg)
+              else if (!res.ok) showToast(`${t('opFailed')}: ${res.message}`, 'error')
+            },
+          }))
       }
 
       function TriageFocusView({
@@ -7277,8 +8081,7 @@ window.__ModuleLoader__.load({
                       type: 'button',
                       className: 'tbp-btn',
                       onClick: () => {
-                        onChangeStage(selectedTask, completedStage.id)
-                        showToast(t('markedDone'))
+                        onChangeStage(selectedTask, completedStage.id, t('markedDone'))
                       },
                     }, h(IconCheck, { size: 13 }), t('markDone')) : null,
                     selectedSubCounts.total > 0 ? h('button', {
@@ -7396,6 +8199,8 @@ window.__ModuleLoader__.load({
         const [deleteTaskTarget, setDeleteTaskTarget] = React.useState(null)
         const [pendingDrop, setPendingDrop] = React.useState(null)
         const [dropBusy, setDropBusy] = React.useState(false)
+        const [pendingForceComplete, setPendingForceComplete] = React.useState(null)
+        const [forceCompleteBusy, setForceCompleteBusy] = React.useState(false)
         const [ctxMenu, setCtxMenu] = React.useState(null)
         const [palette, setPalette] = React.useState(null)
         const [toast, setToast] = React.useState(null)
@@ -7802,9 +8607,43 @@ window.__ModuleLoader__.load({
           }
         }, [canEmbedChat, handleOpenSession, layout])
 
-        const runMutate = React.useCallback(async op => {
+        const runMutate = React.useCallback(async (op, toastMsg = null) => {
+          const isMoveOp = Boolean(op && (op.action === 'update_task' || op.action === 'move_task') && op.statusId && op.forceComplete !== true)
+          if (isMoveOp && state) {
+            const targetTask = tasksById.get(op.taskId)
+            const curSt = targetTask ? stageById.get(targetTask.statusId) : null
+            const nextSt = stageById.get(op.statusId)
+            if (targetTask && nextSt?.category === 'completed' && curSt?.category !== 'completed') {
+              const missing = getMissingRequiredEvidences(state, targetTask, op.projectId ?? targetTask.projectId)
+              if (missing.length > 0) {
+                const targetProj = projectById.get(op.projectId ?? targetTask.projectId)
+                setPendingForceComplete({
+                  op,
+                  identifier: `${targetProj?.key ?? 'TASK'}-${targetTask.number}`,
+                  stageName: nextSt.name,
+                  missing,
+                  toastMsg,
+                })
+                return false
+              }
+            }
+          }
           const res = await execOp(op)
           if (!res.ok) {
+            if (res.code === 'missing_evidences' && op && op.forceComplete !== true && state) {
+              const targetTask = tasksById.get(op.taskId)
+              const nextSt = op.statusId ? stageById.get(op.statusId) : null
+              const targetProj = targetTask ? projectById.get(op.projectId ?? targetTask.projectId) : null
+              const missing = targetTask ? getMissingRequiredEvidences(state, targetTask, op.projectId ?? targetTask.projectId) : []
+              setPendingForceComplete({
+                op,
+                identifier: targetTask ? `${targetProj?.key ?? 'TASK'}-${targetTask.number}` : String(op.taskId ?? ''),
+                stageName: nextSt?.name ?? '',
+                missing: missing.length > 0 ? missing : [res.message],
+                toastMsg,
+              })
+              return false
+            }
             if (isConflictResult(res)) {
               showToast(t('conflictBanner'), 'error')
               void store.refresh?.({ force: true })
@@ -7813,8 +8652,9 @@ window.__ModuleLoader__.load({
             }
             return false
           }
+          if (toastMsg) showToast(toastMsg)
           return true
-        }, [showToast])
+        }, [state, tasksById, stageById, projectById, showToast])
 
         const handleLinkSession = React.useCallback(async (task, sid) => {
           const ok = await runMutate({ action: 'link_session', taskId: task.id, sessionId: sid, setActive: true })
@@ -7824,9 +8664,9 @@ window.__ModuleLoader__.load({
           }
         }, [runMutate, showToast])
 
-        const handleChangeStage = React.useCallback((task, statusId) => {
+        const handleChangeStage = React.useCallback((task, statusId, toastMsg = null) => {
           if (task.statusId === statusId) return
-          void runMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId })
+          void runMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId }, toastMsg)
         }, [runMutate])
 
         const handleChangePriority = React.useCallback((task, priority) => {
@@ -7900,9 +8740,7 @@ window.__ModuleLoader__.load({
           if (completedStage && stage?.category !== 'completed') {
             items.push({ id: 'mark-done', label: t('markDone'), icon: h(IconCheck, { size: 13 }) })
             handlers.set('mark-done', () => {
-              void runMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: completedStage.id }).then(ok => {
-                if (ok) showToast(t('markedDone'))
-              })
+              void runMutate({ action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: completedStage.id }, t('markedDone'))
             })
           }
 
@@ -9151,6 +9989,22 @@ window.__ModuleLoader__.load({
                 },
               }, pendingDrop.confirmLabel)),
           }) : null,
+          h(ForceCompleteModal, {
+            pending: pendingForceComplete,
+            busy: forceCompleteBusy,
+            onCancel: () => setPendingForceComplete(null),
+            onConfirm: async () => {
+              const target = pendingForceComplete
+              if (!target || forceCompleteBusy) return
+              setForceCompleteBusy(true)
+              try {
+                await runMutate({ ...target.op, forceComplete: true }, target.toastMsg)
+              } finally {
+                setForceCompleteBusy(false)
+                setPendingForceComplete(null)
+              }
+            },
+          }),
           manageOpen && state ? h(ManageModal, {
             state,
             initialScopeProjectId: projectFilter,
@@ -9311,7 +10165,7 @@ window.__ModuleLoader__.load({
 [role="dialog"].tbp-modal.tbp-modal-xl{width:min(600px,100%)}
 .tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-tpl-card,.tbp-tpl-card *,.tbp-tpl-card *::before,.tbp-tpl-card *::after{box-sizing:border-box}
-.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible){outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible){outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .tbp-input.tbp-input{display:flex;width:100%;min-width:0}
@@ -9654,7 +10508,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-sec-cnt{font-size:11px;font-weight:500;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
 .tbp-sec-acts{display:inline-flex;align-items:center;gap:2px;flex:none}
 .tbp-row-hover-acts{display:inline-flex;align-items:center;gap:1px;flex:none;opacity:0;transition:opacity .12s}
-.tbp-sub-row:focus-within .tbp-row-hover-acts,.tbp-sess-row:focus-within .tbp-row-hover-acts,.tbp-link-row:focus-within .tbp-row-hover-acts,.tbp-tl-item:focus-within .tbp-row-hover-acts{opacity:1}
+.tbp-sub-row:focus-within .tbp-row-hover-acts,.tbp-sess-row:focus-within .tbp-row-hover-acts,.tbp-link-row:focus-within .tbp-row-hover-acts,.tbp-tl-item:focus-within .tbp-row-hover-acts,.tbp-ev-row:focus-within .tbp-row-hover-acts{opacity:1}
 .tbp-empty-action-row{display:inline-flex;align-items:center;gap:6px;width:100%;padding:7px 9px;border:.5px dashed var(--tbp-b2);border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12px;text-align:left;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-ghost-add-btn{display:inline-flex;align-items:center;gap:5px;align-self:flex-start;height:26px;padding:0 7px;margin-left:-7px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12px;cursor:pointer;transition:background-color .12s,color .12s}
 .tbp-chain-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border:.5px solid color-mix(in srgb,var(--tbp-ac) 38%,transparent);border-radius:999px;background:var(--tbp-ac-bg);color:var(--tbp-ac);font:inherit;font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s}
@@ -9776,6 +10630,28 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--tbp-t3)}
 .tbp-empty-state p{margin:0}
 .tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));color:var(--dsw-alias-label-primary-foreground)}
+.tbp-policy-box{display:flex;flex-direction:column;gap:12px;padding:10px 12px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md);background:var(--tbp-col-bg)}
+.tbp-policy-chips{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.tbp-ev-chip{font-family:var(--tbp-mono);font-size:11px}
+.tbp-policy-hint{font-size:11.5px;color:var(--tbp-t3);line-height:1.45}
+.tbp-policy-err{font-size:11.5px;color:var(--tbp-er)}
+.tbp-missing-ev-list{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:4px}
+.tbp-sync-spec-btn{border-color:color-mix(in srgb,var(--tbp-wn) 45%,transparent);background:var(--tbp-wn-bg);color:var(--tbp-wn)}
+.tbp-ev-missing-bar{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.tbp-ev-missing-btn{display:inline-flex;align-items:center;gap:3px;height:21px;padding:0 7px;border:.5px dashed color-mix(in srgb,var(--tbp-wn) 48%,transparent);border-radius:999px;background:var(--tbp-wn-bg);color:var(--tbp-wn);font:inherit;font-family:var(--tbp-mono);font-size:10.5px;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s}
+.tbp-ev-missing-btn:disabled{opacity:.45;cursor:default}
+.tbp-ev-list{display:flex;flex-direction:column;gap:4px}
+.tbp-ev-row{display:flex;flex-direction:column;gap:4px;padding:7px 8px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,7px);background:var(--tbp-col-bg);min-width:0;transition:border-color .12s,background-color .12s}
+.tbp-ev-top{display:flex;align-items:center;gap:6px;min-width:0}
+.tbp-ev-meta{font-size:11px;color:var(--tbp-t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tbp-ev-summary{font-size:12.5px;line-height:18px;color:var(--tbp-t1);overflow-wrap:anywhere}
+.tbp-ev-uri{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;max-width:100%;min-width:0;padding:0;border:0;background:none;color:var(--tbp-ac);font:inherit;font-family:var(--tbp-mono);font-size:11px;text-decoration:none;cursor:pointer;overflow:hidden;white-space:nowrap}
+.tbp-ev-uri>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbp-ev-composer{display:flex;flex-direction:column;gap:7px;padding:8px 9px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg)}
+.tbp-ev-form-row{display:flex;align-items:center;gap:6px;min-width:0}
+.tbp-ev-kind-btn{flex:none;height:30px;padding:0 8px}
+.tbp-asbuilt-row{display:flex;align-items:center;gap:6px;padding-top:4px;flex-wrap:wrap}
+@media (hover:hover){.tbp-ev-row:hover{border-color:var(--tbp-b3)}.tbp-ev-row:hover .tbp-row-hover-acts{opacity:1}.tbp-ev-missing-btn:hover:not(:disabled){border-color:var(--tbp-wn)}.tbp-ev-uri:hover{text-decoration:underline}}
 @media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover,.tbp-res-item:hover:not(:disabled),.tbp-kv-btn:hover:not(:disabled),.tbp-kv-due-wrap:hover,.tbp-lbl-pop-row:hover,.tbp-lbl-pop-create:hover:not(:disabled),.tbp-spec-preview-empty:hover:not(:disabled),.tbp-ghost-add-btn:hover:not(:disabled),.tbp-sub-row:hover,.tbp-sess-row:hover,.tbp-link-row:hover,.tbp-pipe-cur-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled),.tbp-id-pill:hover,.tbp-pipe-next:hover:not(:disabled),.tbp-pulse-pill:hover,.tbp-prop-pill:hover:not(:disabled),.tbp-kv-add-lbl:hover:not(:disabled),.tbp-empty-action-row:hover:not(:disabled),.tbp-tl-sess-chip:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-spec-live-btn:hover,.tbp-chain-pill:hover:not(:disabled){filter:brightness(1.06)}.tbp-pipe-step:hover:not(:disabled){opacity:.85;height:6px}.tbp-card:hover,.tbp-focus-item:hover,.tbp-res-item:hover:not(:disabled),.tbp-spec-thumb-btn:hover{border-color:var(--tbp-b3)}.tbp-link-main:hover .tbp-link-title{text-decoration:underline}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat,.tbp-sub-row:hover .tbp-row-hover-acts,.tbp-sess-row:hover .tbp-row-hover-acts,.tbp-link-row:hover .tbp-row-hover-acts,.tbp-tl-item:hover .tbp-row-hover-acts,.tbp-kv-row:hover .tbp-kv-clear,.tbp-lbl-pop-row:hover .tbp-lbl-pop-del{opacity:1}.tbp-kv-clear:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-kv-label-x:hover:not(:disabled),.tbp-lbl-pop-del:hover:not(:disabled){opacity:1;background:var(--tbp-er-bg);color:var(--tbp-er)}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover:not(:focus):not(:disabled){background:var(--tbp-hv)}}
 @media (max-width:1120px){.tbp-spec-top{display:flex;flex-wrap:wrap;justify-content:space-between}.tbp-spec-split-chat{min-width:0}}
 @media (max-width:900px){.tbp-spec-body{flex-direction:column}.tbp-spec-main{padding:16px 14px 36px}.tbp-spec-rail{width:100%;flex:none;border-left:0;border-top:.5px solid var(--tbp-b1);max-height:46dvh}}

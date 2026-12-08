@@ -1,26 +1,29 @@
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { open, readdir, realpath, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, extname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
-import { attachDshFsHostRuntime, getDshHomeDir } from './dsh-fs.js'
+import { promisify } from 'node:util'
+import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir } from './dsh-fs.js'
 import { createBoardFsStore } from './fs-store.js'
 import { createRuntimeTracker } from './runtime.js'
 import {
   ASSET_MEDIA_TYPES,
   DOMAIN_SPEC,
-  LINK_KINDS,
   MAX_BULK_ITEMS,
   MAX_CONTEXT_REFS,
   MEMORIAL_SUBTYPES,
   OpError,
   PRIORITIES,
   STAGE_CATEGORIES,
+  STALE_GATES,
   applyOp,
   buildKickoffPrompt,
   extractTaskAssetIds,
   findTaskIds,
   firstStartedStage,
   formatPreStepContext,
+  getSessionStaleStatus,
   isClosedCategory,
   normalizeCwd,
   pruneState,
@@ -31,7 +34,10 @@ import {
   reviewStageForProject,
   taskContextFingerprint,
   taskIdentifier,
+  upsertAsBuiltSection,
 } from './state.js'
+
+const execFileAsync = promisify(execFile)
 
 export const name = 'task-board'
 export const inject = ['storageDomain', 'webServer', 'connection', 'sessionController', 'workingDirectory']
@@ -40,6 +46,8 @@ export const STATE_PATH = '/task-board/state'
 export const OP_PATH = '/task-board/op'
 export const START_SESSION_PATH = '/task-board/start-session'
 export const ACK_RUNTIME_PATH = '/task-board/ack'
+export const ACK_SPEC_PATH = '/task-board/ack-spec'
+export const AS_BUILT_PATH = '/task-board/as-built'
 export const MESSAGE_PATH = '/task-board/message'
 export const RESOURCES_PATH = '/task-board/resources'
 export const FILE_PREVIEW_PATH = '/task-board/file-preview'
@@ -64,8 +72,11 @@ const WRITE_ACTIONS = [
   'delete_note',
   'link_session',
   'unlink_session',
+  'ack_spec',
   'link_resource',
   'unlink_resource',
+  'add_evidence',
+  'delete_evidence',
   'create_stage',
   'update_stage',
   'reorder_stages',
@@ -87,6 +98,34 @@ const MAX_INJECTED_ENTRIES = 300
 const MAX_MENTION_CACHE_ENTRIES = 64
 const PRUNE_INTERVAL_MS = 10 * 60_000
 const PROMPT_TIMEOUT_MS = 30_000
+const AS_BUILT_TIMEOUT_MS = 25_000
+const AS_BUILT_MAX_CHARS = 1500
+const GIT_TIMEOUT_MS = 5_000
+const READ_ACK_TOOL_NAMES = new Set(['read', 'read_file', 'view', 'board_read'])
+const MUTATING_TOOL_NAMES = new Set([
+  'write',
+  'write_file',
+  'edit',
+  'edit_file',
+  'str_replace_editor',
+  'patch',
+  'apply_patch',
+  'bash',
+  'shell',
+  'run_command',
+  'terminal',
+])
+const RUNTIME_FLUSH_ACTIONS = new Set([
+  'publish_spec',
+  'ack_spec',
+  'mark_stale_warned',
+  'link_session',
+  'unlink_session',
+  'set_session_active_task',
+  'update_project',
+  'delete_task',
+  'delete',
+])
 const MAX_CANVAS_RESULTS = 50
 const MAX_DOC_RESULTS = 200
 const MAX_SCAN_VISITS = 1600
@@ -134,7 +173,8 @@ const WRITE_TOOL_DESCRIPTION = [
   'Mutate the local DSH Task Board.',
   'Tasks can be addressed by id or project identifier (e.g. PROJ-12). Pass expectedVersion for optimistic concurrency checks.',
   'Actions: create, bulk_create, update, move, bulk_update, delete, add_subtask, add_note, update_note, delete_note,',
-  'link_session, unlink_session, link_resource, unlink_resource, create_stage, update_stage, reorder_stages, delete_stage, reset_project_stages,',
+  'link_session, unlink_session, ack_spec, link_resource, unlink_resource, add_evidence, delete_evidence,',
+  'create_stage, update_stage, reorder_stages, delete_stage, reset_project_stages,',
   'create_label, update_label, delete_label, create_project, update_project, delete_project.',
 ].join(' ')
 
@@ -682,9 +722,242 @@ async function readFilePreview(rawPath, rawCwd) {
   }
 }
 
+function cleanModelRoute(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const provider = typeof raw.provider === 'string' ? raw.provider.trim() : ''
+  const model = typeof raw.model === 'string' ? raw.model.trim() : ''
+  if (!provider || !model) return null
+  const effort = typeof raw.reasoningEffort === 'string' ? raw.reasoningEffort.trim() : ''
+  return { provider, model, ...(effort ? { reasoningEffort: effort } : {}) }
+}
+
+function extractLastSessionRoute(events) {
+  if (!Array.isArray(events)) return null
+  let pending = null
+  let lastUsed = null
+  let fallback = null
+  for (const ev of events) {
+    if (!ev || typeof ev !== 'object') continue
+    if (ev.type === 'model/selection') {
+      const sel = cleanModelRoute(ev.data)
+      if (sel) pending = sel
+    } else if (ev.type === 'request/header') {
+      const cfg = cleanModelRoute(ev.data?.header?.config)
+      if (cfg) {
+        lastUsed = cfg
+        if (pending && pending.provider === cfg.provider && pending.model === cfg.model) pending = null
+      }
+    } else if (ev.type === 'assistant/message') {
+      const src = cleanModelRoute(ev.data?.message?.source ?? ev.data?.source)
+      if (src) fallback = src
+    }
+  }
+  return pending ?? lastUsed ?? fallback
+}
+
+function extractRecentAssistantText(events, maxMessages = 2, maxChars = 2400) {
+  if (!Array.isArray(events) || events.length === 0) return ''
+  const picked = []
+  for (let i = events.length - 1; i >= 0 && picked.length < maxMessages; i -= 1) {
+    const ev = events[i]
+    if (ev?.type !== 'assistant/message') continue
+    const content = ev.data?.message?.content ?? ev.data?.content
+    const text = extractTextFromBlocks(content).join('\n\n').trim()
+    if (text) picked.unshift(text)
+  }
+  const combined = picked.join('\n\n---\n\n').trim()
+  if (combined.length <= maxChars) return combined
+  return `${combined.slice(0, maxChars - 1)}…`
+}
+
+function scoreNativeModel(model) {
+  const text = `${String(model?.id ?? '').toLowerCase()} ${String(model?.name ?? '').toLowerCase()}`
+  if (/flash|mini|lite|haiku/.test(text)) return 3
+  if (/sonnet|gpt-5|gpt-6|pro\b|sol\b|astra\b/.test(text)) return 2
+  return 1
+}
+
+function resolveAsBuiltRoute(ctx, catalog, sessionRoute) {
+  const llm = ctx.get?.('llm')
+  const registered = typeof llm?.listProviders === 'function'
+    ? new Set(llm.listProviders().map(p => p?.id).filter(Boolean))
+    : null
+  const isAllowedProvider = provider => Boolean(
+    provider
+    && !provider.startsWith('acp-')
+    && (!registered || registered.size === 0 || registered.has(provider)),
+  )
+  const groups = (Array.isArray(catalog?.groups) ? catalog.groups : []).filter(g => (
+    typeof g?.id === 'string'
+    && isAllowedProvider(g.id)
+    && Array.isArray(g.models)
+    && g.models.length > 0
+  ))
+  if (sessionRoute && isAllowedProvider(sessionRoute.provider)) {
+    return sessionRoute
+  }
+  try {
+    const defSel = cleanModelRoute(ctx.get?.('agentDefaultModel')?.currentSelection?.())
+    if (defSel && isAllowedProvider(defSel.provider)) {
+      const matched = groups.length === 0
+        || groups.some(g => g.id === defSel.provider && g.models.some(m => m?.id === defSel.model))
+      if (matched) return defSel
+    }
+  } catch {}
+  let best = null
+  let bestScore = -1
+  for (const g of groups) {
+    for (const m of g.models) {
+      if (!m?.id) continue
+      const score = scoreNativeModel(m)
+      if (score > bestScore) {
+        bestScore = score
+        best = { provider: g.id, model: m.id }
+      }
+    }
+  }
+  return best
+}
+
+async function runGitCommand(cwd, args) {
+  try {
+    const { stdout } = await execFileAsync('git', args, {
+      cwd,
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: 256 * 1024,
+      windowsHide: true,
+    })
+    return typeof stdout === 'string' ? stdout.trim() : ''
+  } catch {
+    return ''
+  }
+}
+
+async function collectGitSummary(cwd) {
+  if (!cwd) return null
+  const check = await runGitCommand(cwd, ['rev-parse', '--is-inside-work-tree'])
+  if (check !== 'true') return null
+  const [status, diffHead, commits] = await Promise.all([
+    runGitCommand(cwd, ['status', '--short']),
+    runGitCommand(cwd, ['diff', '--stat', 'HEAD']),
+    runGitCommand(cwd, ['log', '-n', '5', '--oneline']),
+  ])
+  const diffStat = diffHead || await runGitCommand(cwd, ['diff', '--stat'])
+  return {
+    status: status.slice(0, 1800),
+    diffStat: diffStat.slice(0, 1800),
+    commits: commits.slice(0, 900),
+  }
+}
+
+function buildFallbackAsBuilt({ stage, git, evidences, notes, assistantText, preferZh }) {
+  const lines = []
+  if (preferZh) {
+    lines.push('未启用自动摘要模型，以下为基于工作区变更与任务记录生成的结构化收尾摘要：')
+  } else {
+    lines.push('Structured wrap-up generated from workspace changes and task records (LLM unavailable):')
+  }
+  if (stage?.name) {
+    lines.push(preferZh ? `- **当前阶段**：${stage.name}` : `- **Stage**: ${stage.name}`)
+  }
+  if (git?.diffStat) {
+    const statLines = git.diffStat.split('\n').slice(0, 12).map(l => `  ${l}`).join('\n')
+    lines.push(preferZh ? `- **变更统计**：\n\`\`\`text\n${statLines}\n\`\`\`` : `- **Diff summary**:\n\`\`\`text\n${statLines}\n\`\`\``)
+  } else if (git?.status) {
+    const statusLines = git.status.split('\n').slice(0, 12).map(l => `  ${l}`).join('\n')
+    lines.push(preferZh ? `- **工作区文件状态**：\n\`\`\`text\n${statusLines}\n\`\`\`` : `- **Working tree status**:\n\`\`\`text\n${statusLines}\n\`\`\``)
+  }
+  if (git?.commits) {
+    const commitItems = git.commits.split('\n').slice(0, 5).map(l => `  - ${l}`).join('\n')
+    lines.push(preferZh ? `- **最近提交**：\n${commitItems}` : `- **Recent commits**:\n${commitItems}`)
+  }
+  if (evidences.length > 0) {
+    const evItems = evidences.slice(0, 8).map(ev => (
+      `  - \`${ev.kind}\`: ${ev.summary}${ev.uri ? ` (${ev.uri})` : ''}`
+    )).join('\n')
+    lines.push(preferZh ? `- **验证证据**：\n${evItems}` : `- **Verification evidences**:\n${evItems}`)
+  }
+  if (notes.length > 0) {
+    const noteItems = notes.slice(-3).map(n => `  - (${n.author}) ${n.body.replace(/\s+/g, ' ').slice(0, 180)}`).join('\n')
+    lines.push(preferZh ? `- **关键备注**：\n${noteItems}` : `- **Key notes**:\n${noteItems}`)
+  }
+  if (!git?.diffStat && !git?.status && evidences.length === 0 && notes.length === 0 && assistantText) {
+    lines.push(preferZh
+      ? `- **最近会话结论**：${assistantText.replace(/\s+/g, ' ').slice(0, 320)}`
+      : `- **Latest session summary**: ${assistantText.replace(/\s+/g, ' ').slice(0, 320)}`)
+  }
+  if (lines.length === 1) {
+    lines.push(preferZh ? '- 暂无额外变更记录，按原 Spec 推进。' : '- No recorded workspace diffs or deviations from the original plan.')
+  }
+  const body = lines.join('\n')
+  return body.length <= AS_BUILT_MAX_CHARS ? body : `${body.slice(0, AS_BUILT_MAX_CHARS - 1)}…`
+}
+
+async function distillAsBuiltWithLlm(ctx, { task, identifier, project, stage, git, evidences, notes, assistantText, sessionRoute, preferZh }) {
+  const llm = ctx.get?.('llm')
+  if (!llm || typeof llm.stream !== 'function' || typeof llm.resolveCallConfig !== 'function') return null
+  const catalog = await ctx.get?.('modelController')?.catalog?.().catch(() => ({ groups: [] }))
+  const route = resolveAsBuiltRoute(ctx, catalog, sessionRoute)
+  if (!route) return null
+  if (typeof llm.listProviders === 'function' && !llm.listProviders().some(p => p?.id === route.provider)) {
+    return null
+  }
+  const signal = AbortSignal.timeout(AS_BUILT_TIMEOUT_MS)
+  const resolvedRoute = await llm.resolveCallConfig(route, signal)
+  const promptLines = [
+    preferZh
+      ? '请根据以下任务原 Spec、Git 变更、验证证据、备注与关联会话最新结论，生成一段精炼的 Markdown 正文，用于写入「## As-built · Deviations from Plan」小节。'
+      : 'Based on the original task Spec, Git diff/status, verification evidences, notes, and latest session summary, write a concise Markdown body for the "## As-built · Deviations from Plan" section.',
+    preferZh
+      ? '要求：直接输出要点正文（不要输出标题行、不要包裹外层代码块），总长度不超过 1200 字。清晰列出相对原方案的实际偏差与原因；若完全按原方案落地，明确写明「无偏离原方案」并简述最终落地结果与验证状态。'
+      : 'Requirements: Output only the concise Markdown body (no heading line, no outer code fence), under 1200 characters. Clearly state concrete deviations from the original plan and why; if implemented as planned, explicitly state "No deviations from plan" and briefly summarize landed outcome and verification.',
+    '',
+    `Task: [${identifier}] ${task.title}`,
+    ...(project ? [`Project: ${project.name}${project.cwd ? ` (${project.cwd})` : ''}`] : []),
+    ...(stage ? [`Stage: ${stage.name} (${stage.category})`] : []),
+    '',
+    'Original Spec:',
+    String(task.description ?? '').slice(0, 6000) || '(empty)',
+    ...(evidences.length > 0
+      ? ['', 'Verification evidences:', ...evidences.map(ev => `- [${ev.kind}] ${ev.summary}${ev.uri ? ` (${ev.uri})` : ''}`)]
+      : []),
+    ...(notes.length > 0
+      ? ['', 'Recent notes:', ...notes.slice(-5).map(n => `- (${n.author}) ${n.body.slice(0, 300)}`)]
+      : []),
+    ...(git?.diffStat ? ['', 'Git diff --stat:', git.diffStat] : []),
+    ...(git?.status ? ['', 'Git status --short:', git.status] : []),
+    ...(git?.commits ? ['', 'Recent git commits:', git.commits] : []),
+    ...(assistantText ? ['', 'Latest assistant summary:', assistantText] : []),
+  ]
+  const blocks = new Map()
+  let finish = null
+  for await (const chunk of llm.stream({
+    ...resolvedRoute,
+    messages: [{ role: 'user', content: [{ type: 'text', text: promptLines.join('\n') }] }],
+    purpose: 'task-board-as-built',
+    signal,
+  })) {
+    signal.throwIfAborted?.()
+    if (chunk.type === 'text-delta') {
+      blocks.set(chunk.index, (blocks.get(chunk.index) ?? '') + chunk.text)
+    } else if (chunk.type === 'block-end' && chunk.block?.type === 'text') {
+      blocks.set(chunk.index, chunk.block.text)
+    } else if (chunk.type === 'finish') {
+      finish = chunk.reason
+    }
+  }
+  if (finish?.kind !== 'stop') return null
+  let output = [...blocks.entries()].toSorted((a, b) => a[0] - b[0]).map(([, v]) => v).join('\n\n').trim()
+  output = /^```(?:markdown|md)\s*\n([\s\S]*?)\n```\s*$/i.exec(output)?.[1]?.trim() || output
+  output = output.replace(/^#{1,3}\s+As-built\s*[·\-:]\s*Deviations from Plan[ \t]*(?:\n+|$)/i, '').trim()
+  if (!output) return null
+  return output.length <= AS_BUILT_MAX_CHARS ? output : `${output.slice(0, AS_BUILT_MAX_CHARS - 1)}…`
+}
+
 export function apply(ctx) {
   let closed = false
   let tail = Promise.resolve()
+  let latestState = null
   const injectedBySession = new Map()
   const mentionCache = new Map()
 
@@ -695,9 +968,45 @@ export function apply(ctx) {
   const dshHome = ephemeralHome || getDshHomeDir()
   const bus = ephemeralHome ? null : attachDshFsHostRuntime(ctx)
 
+  const resolveLiveSessionCwd = sid => {
+    if (!sid) return null
+    const session = ctx.get?.('agents')?.get?.(sid)?.session ?? ctx.get?.('sessions')?.get?.(sid) ?? null
+    if (!session) return null
+    return normalizeCwd(ctx.workingDirectory?.get?.(session) ?? session?.header?.cwd ?? '')
+  }
+
+  const buildRuntimeSnapshot = (state, sessionIds = null) => {
+    const snap = sessionIds !== null
+      ? runtime.snapshotFor(sessionIds)
+      : runtime.snapshotAll(state ? collectRuntimeSessionIds(state) : [])
+    if (!state) return snap
+    for (const [sid, entry] of Object.entries(snap)) {
+      const staleInfo = getSessionStaleStatus(state, sid)
+      if (!staleInfo) continue
+      const project = state.projects.find(p => p.id === staleInfo.projectId) ?? null
+      const cwd = resolveLiveSessionCwd(sid) ?? project?.cwd ?? null
+      const taskPath = join(fsStore.tasksDir, `${staleInfo.identifier}.md`)
+      entry.binding = {
+        taskId: staleInfo.taskId,
+        identifier: staleInfo.identifier,
+        taskPath,
+        cwd,
+        specRev: staleInfo.specRev,
+        publishedSpecRev: staleInfo.publishedSpecRev,
+        boundSpecRev: staleInfo.boundSpecRev,
+        stale: staleInfo.stale,
+        staleGate: staleInfo.staleGate,
+        warnEmitted: staleInfo.warnEmitted,
+      }
+    }
+    return snap
+  }
+
   const readState = async () => {
     const domain = await ready
-    return domain.global.get()
+    const cur = domain.global.get()
+    latestState = cur
+    return cur
   }
 
   const mutate = (fn, opts = {}) => {
@@ -705,15 +1014,22 @@ export function apply(ctx) {
       if (closed) throw new OpError('Task board is unloading', 'unloading', 503)
       const domain = await ready
       const current = domain.global.get()
+      latestState = current
       const outcome = await fn(current)
       if (!outcome) return { state: current, result: {} }
       const next = outcome.state ?? current
       if (next !== current) {
+        latestState = next
         await domain.global.set(next)
         if (!opts.skipDiskSync) {
           await fsStore.syncDiffToDisk(current, next).catch(error => {
             ctx.logger?.warn?.(`task-board: disk sync failed: ${error?.message ?? error}`)
           })
+        }
+        if (opts.flushRuntime) {
+          await fsStore.writeRuntimeSnapshot(buildRuntimeSnapshot(next)).catch(() => {})
+        } else {
+          fsStore.scheduleRuntimeExport(() => buildRuntimeSnapshot(latestState))
         }
         fsStore.emitChange(next.rev, opts.changePath)
       }
@@ -749,13 +1065,14 @@ export function apply(ctx) {
     if (closed) return domain
     try {
       const initInfo = await fsStore.initialize(domain)
+      latestState = initInfo.state
       if (!closed) {
         if (initInfo.canonicalRoot !== registeredRoot) {
           unregisterMount?.()
           registeredRoot = initInfo.canonicalRoot
           unregisterMount = registerBoardMount(registeredRoot)
         }
-        void fsStore.writeRuntimeSnapshot(runtime.snapshotAll(collectRuntimeSessionIds(initInfo.state)))
+        void fsStore.writeRuntimeSnapshot(buildRuntimeSnapshot(initInfo.state))
       }
     } catch (error) {
       ctx.logger?.warn?.(`task-board: DSH-FS init failed: ${error?.message ?? error}`)
@@ -779,7 +1096,7 @@ export function apply(ctx) {
     }
   }, 'task-board: storage domain')
 
-  const runOp = (op, opCtx = {}) => mutate(current => applyOp(current, op, opCtx))
+  const runOp = (op, opCtx = {}, mutateOpts = {}) => mutate(current => applyOp(current, op, opCtx), mutateOpts)
 
   const handleTurnReady = async sessionId => {
     try {
@@ -810,7 +1127,7 @@ export function apply(ctx) {
   const runtime = createRuntimeTracker(ctx, {
     onTurnReady: handleTurnReady,
     onChange: () => {
-      fsStore.scheduleRuntimeExport(() => runtime.snapshotAll())
+      fsStore.scheduleRuntimeExport(() => buildRuntimeSnapshot(latestState))
     },
   })
   ctx.effect(() => () => runtime.dispose(), 'task-board: runtime tracker')
@@ -934,7 +1251,7 @@ export function apply(ctx) {
         ? Number.parseInt(rawSinceRev.trim(), 10)
         : null
       const sessionId = (params.get('sessionId') ?? '').trim()
-      const runtimeSnap = runtime.snapshotFor(collectRuntimeSessionIds(state, sessionId ? [sessionId] : []))
+      const runtimeSnap = buildRuntimeSnapshot(state, collectRuntimeSessionIds(state, sessionId ? [sessionId] : []))
       const capabilities = {
         worktrees: Boolean(ctx.get?.('worktrees')),
         attachments: Boolean(ctx.get?.('attachments')),
@@ -1233,7 +1550,7 @@ export function apply(ctx) {
       const op = await readJsonObject(req, res)
       if (!op) return
       try {
-        const opCtx = {}
+        const opCtx = { enforceEvidenceGate: true }
         if (typeof op.sessionId === 'string' && op.sessionId.trim()) {
           opCtx.sessionId = op.sessionId.trim()
           if (!op.cwd) {
@@ -1241,8 +1558,8 @@ export function apply(ctx) {
             if (cwd) opCtx.cwd = cwd
           }
         }
-        const { state, result } = await runOp(op, opCtx)
-        const runtimeSnap = runtime.snapshotFor(collectRuntimeSessionIds(state, opCtx.sessionId ? [opCtx.sessionId] : []))
+        const { state, result } = await runOp(op, opCtx, { flushRuntime: RUNTIME_FLUSH_ACTIONS.has(op.action) })
+        const runtimeSnap = buildRuntimeSnapshot(state, collectRuntimeSessionIds(state, opCtx.sessionId ? [opCtx.sessionId] : []))
         const sessionContext = opCtx.sessionId ? await buildSessionContext(state, opCtx.sessionId) : undefined
         sendJson(res, 200, {
           ok: true,
@@ -1432,7 +1749,7 @@ export function apply(ctx) {
           }
         }
 
-        const runtimeSnap = runtime.snapshotFor(collectRuntimeSessionIds(nextState, [sessionId]))
+        const runtimeSnap = buildRuntimeSnapshot(nextState, collectRuntimeSessionIds(nextState, [sessionId]))
         const sessionContext = await buildSessionContext(nextState, sessionId)
         sendJson(res, 200, {
           ok: true,
@@ -1466,10 +1783,140 @@ export function apply(ctx) {
       }
       runtime.acknowledge(sessionId)
       const state = await readState().catch(() => null)
-      const runtimeSnap = runtime.snapshotFor(state ? collectRuntimeSessionIds(state, [sessionId]) : [sessionId])
+      const runtimeSnap = buildRuntimeSnapshot(state, state ? collectRuntimeSessionIds(state, [sessionId]) : [sessionId])
       return sendJson(res, 200, { ok: true, runtime: runtimeSnap })
     },
   }), `task-board: POST ${ACK_RUNTIME_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: ACK_SPEC_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'POST only' }, { allow: 'POST' })
+      }
+      const body = await readJsonObject(req, res)
+      if (!body) return
+      try {
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+        if (!sessionId) {
+          throw new OpError('sessionId is required', 'invalid_op', 400)
+        }
+        const { state, result } = await runOp({
+          action: 'ack_spec',
+          sessionId,
+          ...(body.taskId !== undefined ? { taskId: body.taskId } : {}),
+          ...(body.task !== undefined ? { task: body.task } : {}),
+          ...(body.specRev !== undefined ? { specRev: body.specRev } : {}),
+        }, {}, { flushRuntime: true })
+        const runtimeSnap = buildRuntimeSnapshot(state, collectRuntimeSessionIds(state, [sessionId]))
+        return sendJson(res, 200, {
+          ok: true,
+          rev: state.rev,
+          result,
+          state,
+          runtime: runtimeSnap,
+        })
+      } catch (error) {
+        return sendOpError(res, error, 'ack_spec_failed')
+      }
+    },
+  }), `task-board: POST ${ACK_SPEC_PATH}`)
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: AS_BUILT_PATH,
+    handler: async (req, res, peer) => {
+      if (!requireOwner(res, peer)) return
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { ok: false, code: 'method_not_allowed', message: 'POST only' }, { allow: 'POST' })
+      }
+      const body = await readJsonObject(req, res)
+      if (!body) return
+      try {
+        const ref = body.taskId ?? body.task ?? body.id
+        const state = await readState()
+        const task = resolveTask(state, ref)
+        if (!task) throw new OpError(`Task "${ref ?? ''}" not found`, 'not_found', 404)
+        const identifier = taskIdentifier(state, task)
+        const project = state.projects.find(p => p.id === task.projectId) ?? null
+        const stage = state.stages.find(s => s.id === task.statusId) ?? null
+        const primarySid = task.primarySessionId ?? task.sessionIds[0] ?? ''
+        const [sessionInfo, git] = await Promise.all([
+          primarySid ? resolveSessionInfo(primarySid).catch(() => ({ cwd: '', session: null, events: null })) : Promise.resolve({ cwd: '', session: null, events: null }),
+          collectGitSummary(project?.cwd || ''),
+        ])
+        const events = sessionInfo?.events ?? []
+        const assistantText = extractRecentAssistantText(events)
+        const sessionRoute = extractLastSessionRoute(events)
+        const evidences = Array.isArray(task.evidences) ? task.evidences : []
+        const notes = Array.isArray(task.notes) ? task.notes : []
+        const preferZh = /[\u4e00-\u9fff]/.test(`${task.title}\n${task.description}`)
+
+        let section = null
+        let source = 'fallback'
+        try {
+          section = await distillAsBuiltWithLlm(ctx, {
+            task,
+            identifier,
+            project,
+            stage,
+            git,
+            evidences,
+            notes,
+            assistantText,
+            sessionRoute,
+            preferZh,
+          })
+          if (section) source = 'llm'
+        } catch (error) {
+          ctx.logger?.warn?.(`task-board: as-built LLM distillation failed, using fallback: ${error?.message ?? error}`)
+        }
+        if (!section) {
+          section = buildFallbackAsBuilt({
+            stage,
+            git,
+            evidences,
+            notes,
+            assistantText,
+            preferZh,
+          })
+          source = 'fallback'
+        }
+
+        const { state: nextState, result } = await mutate(current => {
+          const curTask = resolveTask(current, task.id)
+          if (!curTask) throw new OpError(`Task "${task.id}" not found`, 'not_found', 404)
+          const now = Date.now()
+          const nextDescription = upsertAsBuiltSection(curTask.description, section)
+          const updatedTask = {
+            ...curTask,
+            description: nextDescription,
+            version: curTask.version + 1,
+            updatedAt: now,
+          }
+          const tasks = current.tasks.map(t => (t.id === curTask.id ? updatedTask : t))
+          return {
+            state: pruneState({ ...current, rev: current.rev + 1, tasks }),
+            result: { task: updatedTask },
+          }
+        })
+        const runtimeSnap = buildRuntimeSnapshot(nextState, collectRuntimeSessionIds(nextState))
+        return sendJson(res, 200, {
+          ok: true,
+          rev: nextState.rev,
+          task: result.task,
+          section,
+          source,
+          state: nextState,
+          runtime: runtimeSnap,
+        })
+      } catch (error) {
+        return sendOpError(res, error, 'as_built_failed')
+      }
+    },
+  }), `task-board: POST ${AS_BUILT_PATH}`)
 
   ctx.on?.('agent/pre-step', async ({ agent, signal }, next) => {
     const decision = await next()
@@ -1490,10 +1937,14 @@ export function apply(ctx) {
     const activeTask = activeTaskId ? (state.tasks.find(t => t.id === activeTaskId) ?? null) : null
     if (sid && !activeTask) injectedBySession.delete(sid)
 
+    const staleInfo = sid ? getSessionStaleStatus(state, sid) : null
+    const isStaleActive = Boolean(staleInfo && staleInfo.stale && staleInfo.staleGate !== 'off')
+    const mustWarnStale = Boolean(isStaleActive && !staleInfo.warnEmitted)
+
     const prevInjected = sid ? injectedBySession.get(sid) : undefined
     const curFingerprint = activeTask ? taskContextFingerprint(state, activeTask) : ''
     const sameAsLast = Boolean(activeTask && prevInjected && prevInjected.taskId === activeTask.id && prevInjected.fingerprint === curFingerprint)
-    const shouldInjectActive = Boolean(activeTask && !sameAsLast)
+    const shouldInjectActive = Boolean(activeTask && (!sameAsLast || mustWarnStale))
 
     const projectKeys = state.projects.map(p => p.key)
     const mentionedTasks = []
@@ -1516,11 +1967,21 @@ export function apply(ctx) {
       }
     }
 
-    const text = formatPreStepContext(state, {
+    const baseText = formatPreStepContext(state, {
       activeTask: shouldInjectActive ? activeTask : null,
       mentionedTasks,
       tasksDir: fsStore.tasksDir,
     })
+
+    let text = baseText
+    if (isStaleActive && (mustWarnStale || baseText)) {
+      const taskFilePath = join(fsStore.tasksDir, `${staleInfo.identifier}.md`)
+      const warningLine = `! [${staleInfo.identifier}] Spec updated (specRev @${staleInfo.boundSpecRev} -> @${staleInfo.publishedSpecRev}). Read ${taskFilePath} to sync latest requirements before editing code.`
+      text = baseText ? `${warningLine}\n\n${baseText}` : warningLine
+      if (mustWarnStale) {
+        await runOp({ action: 'mark_stale_warned', sessionId: sid }, {}, { flushRuntime: true }).catch(() => {})
+      }
+    }
     if (!text) return decision
 
     if (shouldInjectActive && sid && activeTask) {
@@ -1544,6 +2005,75 @@ export function apply(ctx) {
   })
 
   ctx.inject(['tools'], toolCtx => {
+    toolCtx.effect(() => toolCtx.on?.('tools/pre-execute', async (exec, next) => {
+      if (!exec) return next()
+      const sid = exec.agent?.session?.id ?? exec.agent?.id ?? ''
+      if (!sid) return next()
+      let state
+      try {
+        state = await readState()
+      } catch {
+        return next()
+      }
+      const staleInfo = getSessionStaleStatus(state, sid)
+      if (!staleInfo || !staleInfo.stale || staleInfo.staleGate === 'off') return next()
+      const taskFilePath = join(fsStore.tasksDir, `${staleInfo.identifier}.md`)
+      const args = exec.arguments && typeof exec.arguments === 'object' ? exec.arguments : {}
+
+      if (READ_ACK_TOOL_NAMES.has(exec.name)) {
+        let readsLatestTask = false
+        if (exec.name === 'board_read') {
+          const ref = args.task ?? args.taskId
+          if (args.action === 'get' && ref && resolveTask(state, ref)?.id === staleInfo.taskId) {
+            readsLatestTask = true
+          }
+        } else {
+          const rawPath = typeof args.path === 'string'
+            ? args.path
+            : (typeof args.file_path === 'string'
+                ? args.file_path
+                : (typeof args.filePath === 'string'
+                    ? args.filePath
+                    : (typeof args.Path === 'string' ? args.Path : '')))
+          if (rawPath.trim()) {
+            let expanded = rawPath.trim()
+            if (expanded === '~') expanded = homedir()
+            else if (expanded.startsWith('~/')) expanded = `${homedir()}${expanded.slice(1)}`
+            const cwd = exec.agent?.session
+              ? (ctx.workingDirectory?.get?.(exec.agent.session) ?? exec.agent.session?.header?.cwd ?? ctx.workingDirectory?.defaultDirectory ?? process.cwd())
+              : (ctx.workingDirectory?.defaultDirectory ?? process.cwd())
+            try {
+              const [resolvedTarget, resolvedTaskFile] = await Promise.all([
+                canonicalizeNearest(isAbsolute(expanded) ? expanded : resolvePath(cwd, expanded)),
+                canonicalizeNearest(taskFilePath),
+              ])
+              if (resolvedTarget === resolvedTaskFile) readsLatestTask = true
+            } catch {}
+          }
+        }
+        if (readsLatestTask) {
+          const res = await next()
+          if (res?.kind !== 'deny') {
+            await runOp({
+              action: 'ack_spec',
+              sessionId: sid,
+              taskId: staleInfo.taskId,
+              specRev: staleInfo.publishedSpecRev,
+            }, {}, { flushRuntime: true }).catch(() => {})
+          }
+          return res
+        }
+      }
+
+      if (staleInfo.staleGate === 'block' && staleInfo.warnEmitted && MUTATING_TOOL_NAMES.has(exec.name)) {
+        return {
+          kind: 'deny',
+          reason: `STALE_SPEC: Task ${staleInfo.identifier} spec changed (@${staleInfo.boundSpecRev} -> @${staleInfo.publishedSpecRev}). Read ${taskFilePath} first to sync latest requirements and unlock editing.`,
+        }
+      }
+      return next()
+    }), 'task-board: stale-spec tool guard')
+
     toolCtx.effect(() => toolCtx.tools.register({
       name: READ_TOOL,
       description: READ_TOOL_DESCRIPTION,
@@ -1583,7 +2113,7 @@ export function apply(ctx) {
         const session = exec?.agent?.session ?? null
         const sessionId = session?.id ?? (typeof args?.sessionId === 'string' && args.sessionId.trim() ? args.sessionId.trim() : null)
         const cwd = session ? (ctx.workingDirectory?.get?.(session) ?? session?.header?.cwd ?? null) : null
-        const runtimeSnap = runtime.snapshotFor(collectRuntimeSessionIds(state, sessionId ? [sessionId] : []))
+        const runtimeSnap = buildRuntimeSnapshot(state, collectRuntimeSessionIds(state, sessionId ? [sessionId] : []))
 
         switch (action) {
           case 'schema':
@@ -1689,7 +2219,14 @@ export function apply(ctx) {
           setActive: { type: 'boolean', description: 'link_session: mark linked task as active for the session.' },
           setActiveSession: { type: 'boolean', description: 'create: whether to mark linked session active.' },
           makePrimary: { type: 'boolean', description: 'link_session: set session as primarySessionId.' },
-          kind: { type: 'string', enum: LINK_KINDS, description: 'link_resource / unlink_resource: resource type (memorial, canvas, or file).' },
+          kind: { type: 'string', description: 'link_resource / unlink_resource: memorial, canvas, or file; add_evidence: evidence kind slug (e.g. check, runtime_verify).' },
+          evidenceKind: { type: 'string', description: 'add_evidence: alias for kind.' },
+          evidenceId: { type: 'string', description: 'add_evidence / delete_evidence: evidence id.' },
+          summary: { type: 'string', description: 'add_evidence: concise verification summary.' },
+          uri: { ...NULLABLE_STRING, description: 'add_evidence: optional link, file path, or log reference.' },
+          specRev: { type: 'integer', description: 'ack_spec: acknowledged publishedSpecRev.' },
+          staleGate: { type: 'string', enum: STALE_GATES, description: 'create_project / update_project: stale spec gate mode (off, warn, block).' },
+          requiredEvidences: { type: 'array', items: { type: 'string' }, description: 'create_project / update_project: required verification evidence kinds for completion.' },
           ref: { type: 'string', description: 'link_resource / unlink_resource: memorial id, canvas path, or workspace file path.' },
           subtype: { type: 'string', enum: MEMORIAL_SUBTYPES, description: 'link_resource: memorial subtype (doc or board).' },
           linkId: { type: 'string', description: 'unlink_resource: linked resource id.' },
@@ -1727,11 +2264,12 @@ export function apply(ctx) {
         const callerCwd = session ? (ctx.workingDirectory?.get?.(session) ?? session?.header?.cwd ?? null) : null
         const opCtx = {
           author: 'agent',
+          enforceGates: true,
           ...(callerSessionId ? { sessionId: callerSessionId } : {}),
           ...(callerCwd ? { cwd: callerCwd } : {}),
         }
         const op = normalizeWriteOp(args)
-        const { state, result } = await runOp(op, opCtx)
+        const { state, result } = await runOp(op, opCtx, { flushRuntime: RUNTIME_FLUSH_ACTIONS.has(op.action) })
         return { ok: true, rev: state.rev, ...result }
       },
     }), `task-board: ${WRITE_TOOL} tool`)
