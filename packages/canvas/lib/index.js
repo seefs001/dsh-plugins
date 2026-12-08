@@ -1165,6 +1165,71 @@ export function apply(ctx) {
       return asOpError(() => buildCanvasRecord(cwd, resolveCanvasPath(cwd, op.path), undefined, true))
     }
 
+    if (op.action === 'compare') {
+      await ready
+      const cwd = resolveSessionCwd(sessionId, op.cwd)
+      if (!cwd || !op.path) throw new OpError('Canvas path and workspace are required.')
+      const full = await asOpError(() => resolveCanvasPath(cwd, op.path))
+      let entries = revisionMap.get(full)?.entries ?? []
+      if (entries.length === 0) {
+        const file = await asOpError(() => readCanvasFile(cwd, full))
+        entries = [{ revision: 1, time: file.mtimeMs ?? Date.now(), reason: 'Current file', errorCount: 0, source: file.source }]
+      }
+      const parseRev = value => {
+        if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 1 ? value : null
+        if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+          const num = Number(value.trim())
+          return Number.isSafeInteger(num) && num >= 1 ? num : null
+        }
+        return null
+      }
+      let fromSide
+      if (op.fromRevision === 0 || op.fromRevision === '0' || op.fromRevision === 'empty') {
+        fromSide = { revision: 0, time: null, reason: '', errorCount: 0, empty: true, source: '' }
+      } else {
+        const fromNum = parseRev(op.fromRevision)
+        if (fromNum === null) throw new OpError(`Invalid revision: ${String(op.fromRevision)}`)
+        const foundFrom = entries.find(r => r.revision === fromNum)
+        if (!foundFrom) throw new OpError(`Revision ${fromNum} not found`)
+        fromSide = { ...foundFrom, empty: false }
+      }
+      let toSide
+      if (op.toRevision === 'draft') {
+        if (typeof op.draftSource !== 'string') throw new OpError('draftSource must be a string')
+        toSide = { revision: 'draft', time: Date.now(), reason: 'Unsaved draft', errorCount: 0, isDraft: true, source: op.draftSource }
+      } else {
+        const toNum = parseRev(op.toRevision)
+        if (toNum === null) throw new OpError(`Invalid revision: ${String(op.toRevision)}`)
+        const foundTo = entries.find(r => r.revision === toNum)
+        if (!foundTo) throw new OpError(`Revision ${toNum} not found`)
+        toSide = { ...foundTo, isDraft: false }
+      }
+      const summary = computeLineDiff(fromSide.source, toSide.source)
+      return {
+        ok: true,
+        path: full,
+        relativePath: relativeDisplayPath(cwd, full),
+        kind: getArtifactKind(full),
+        from: {
+          revision: fromSide.revision,
+          time: fromSide.time ?? null,
+          reason: fromSide.reason ?? '',
+          errorCount: fromSide.errorCount ?? 0,
+          empty: Boolean(fromSide.empty),
+        },
+        to: {
+          revision: toSide.revision,
+          time: toSide.time ?? null,
+          reason: toSide.reason ?? '',
+          errorCount: toSide.errorCount ?? 0,
+          isDraft: Boolean(toSide.isDraft),
+        },
+        fromSource: fromSide.source,
+        toSource: toSide.source,
+        stats: { added: summary.added, removed: summary.removed },
+      }
+    }
+
     if (op.action === 'queryData') {
       await ready
       const cwd = resolveSessionCwd(sessionId, op.cwd)
