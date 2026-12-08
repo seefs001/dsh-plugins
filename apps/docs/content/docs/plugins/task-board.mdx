@@ -1,37 +1,46 @@
 ---
 title: 任务看板
-description: 借鉴 Orbit 设计的本地优先看板与列表任务台，支持自定义阶段与标签、子任务、对话双向绑定、上下文自动注入与 Agent 读写工具。
+description: 借鉴 Orbit 设计的本地优先看板与列表任务台，支持自定义阶段与标签、子任务、富文本图片附件、对话双向绑定、DSH-FS 文件同步（~/.dsh/fs/board/）与上下文指针注入。
 ---
 
 <PluginFacts slug="task-board" />
 
-在 DSH 本地管理项目任务、子任务与关联会话。任务状态保存在 Host 上，支持跨标签页同步、与对话实时双向联动，并通过 `agent/pre-step` 自动向智能体注入当前绑定与提及的任务上下文。
+在 DSH 本地管理项目任务、子任务与关联会话。任务数据以 Markdown 与 YAML 落地至 DSH-FS v2 目录 `~/.dsh/fs/board/`，支持与对话实时双向联动，并通过 `agent/pre-step` 自动向智能体注入当前绑定与提及的任务上下文指针。
 
 ## 安装
 
 <InstallCommand slug="task-board" />
 
-需要 `@deepseek-ai/dsh-storage-domain`（默认 profile 已包含）。如需从任务卡片一键新建隔离分支会话，还需启用 worktree 服务。
+需要 `@deepseek-ai/dsh-storage-domain`（默认 profile 已包含，用于旧库首次自动迁移与回滚保留）。如需从任务卡片一键新建隔离分支会话，还需启用 worktree 服务。
 
 ## 看板与阶段管理
 
 - **多视图与分组**：在左侧栏打开 **任务看板**（关联会话等待审批或报错时显示橙色角标，仅待验收时显示绿色角标），可在看板（Board）与列表（List）视图间切换，按阶段、优先级、项目或标签分组，开启泳道（Swimlane）与排序，按需显隐已完成任务和子任务。
 - **自定义阶段、标签与项目**：内置 `Todo`、`In Progress`、`Review`、`Done`、`Cancelled` 五个默认阶段，对应 `unstarted`、`started`、`completed`、`cancelled` 四类语义。支持全局或按项目新增、改名、配色、排序、默认折叠阶段（含一键恢复全局阶段），管理标签，以及编辑或迁移删除项目。
-- **拖拽与子任务**：拖拽卡片跨列流转阶段或调整顺序，按住 `Alt` 拖拽可嵌套为子任务；任务详情抽屉支持 Markdown 预览、笔记编辑删除与已有会话关联；启动会话前支持预览编辑任务简报并可选隔离 worktree 与分支名。
+- **拖拽、子任务与富文本附件**：拖拽卡片跨列流转阶段或调整顺序，按住 `Alt` 拖拽可嵌套为子任务；任务详情抽屉支持宽幅 Spec 编辑、Markdown 预览、图片粘贴/拖拽内联（依托 DSH 原生 `ctx.attachments` 经 `/task-board/asset?id=<attachmentId>` 渲染）、笔记编辑删除与已有会话关联；启动会话前支持预览编辑任务简报并可选隔离 worktree 与分支名。
 
 ## 对话内联动
 
-- **右侧会话面板**：在会话右侧栏直接查看和修改当前绑定任务的阶段、优先级与子任务勾选，未绑定时收起为轻量单行入口以快速新建或关联已有任务，并展示对话中通过编号（如 `DSH-12`）提及的任务。
+- **右侧会话面板**：在会话右侧栏直接查看和修改当前绑定任务的阶段、优先级与子任务勾选，未绑定时收起为轻量单行入口以快速新建或关联已有任务，并展示对话中通过编号（如 `PROJ-12`）提及的任务。
 - **输入框托盘**：当会话绑定了任务时，在输入框下方显示无边框轻量任务状态胶囊，点击直达看板或通过更多菜单取消关联；未绑定时自动隐藏。
 - **回复快捷入口**：每条助手回复旁提供 **转到看板** 图标按钮，支持划词摘录或自动从 Host 读取整条助手回复创建任务或追加笔记。
 - **斜杠命令、`#` 引用与设置**：支持 `/board` 打开任务看板、`/task` 搜索/关联/新建/取消关联任务（若与其他插件冲突则自动回退为 `/board-task`）；自带独立 `#` 菜单宿主（与其他 `#` 插件共存时自动融合），键入 `#` 即可引用任务编号并在下轮对话自动注入上下文；同时接入原生 **设置 -> 任务看板** 入口。
+- **L1 上下文指针注入**：`agent/pre-step` 通过 fingerprint 去重注入 `<dsh-task-pointers>`，同时覆盖当前绑定的 `<active-task>` 与本轮用户消息命中的 `<mentioned-task>`（最多 5 条），超过 1,024 字节阈值时以紧凑文件路径指针引导按需读取。
 
-## Agent 工具
+## DSH-FS v2 文件接口与软退役工具
 
-- **`board_read`**（只读）：支持 `schema`（项目/阶段/标签/设置）、`current`（当前会话绑定与工作区项目任务）、`list`（多条件筛选与分页）、`get`（单任务详情、子任务与实时会话状态）。
-- **`board_write`**（写入）：支持 `create`、`bulk_create`、`update`、`move`、`bulk_update`、`delete`、`add_subtask`、`add_note`、`update_note`、`delete_note`、`link_session`、`unlink_session`，以及阶段、标签和项目的增删改排（含 `delete_project` 与 `reset_project_stages`），支持 `expectedVersion` 乐观锁校验。
+- **可写目录布局（`~/.dsh/fs/board/`）**（写前请先读只读受护的 `_SCHEMA.md`）：
+  - `schema/projects.yaml`、`schema/stages.yaml`、`schema/labels.yaml`、`schema/settings.yaml`（可写）：项目、全局与项目级阶段/标签及看板设置。修改 `projects.yaml` 中的 `cwd` 仅影响手动点击「启动会话」的目标目录，绝不会隐式调用 `sandboxPolicy.registerWritableRoot` 提权。
+  - `schema/assets.json`（只读受护）：`ctx.attachments` 图片附件元数据索引（上限 400）。
+  - `tasks/<KEY>-<N>.md`（可写）：单任务文件（YAML frontmatter 含不可变 `uid` 与乐观锁 `rev` + Markdown 正文）。更换项目或项目改 `key` 时 Host 按 `uid` 原子重命名文件并保留 `parent`、`sessionIds` 与附件；编辑时保持 `rev` 不变，由 Host 验收递增；关闭/取消任务应调整 `stage`，不要直接删除文件。
+  - `tasks/<KEY>-<N>.notes.jsonl`（可写）：任务备注流（单任务上限 20 条，按 `id` 支持改删）。
+  - `tasks/new-<slug>.md`（create-only 新建草稿）：省略 `rev`、`uid`、`id`，Host 在串行队列递增 `nextNumber` 并赋号落盘为 `<KEY>-<N>.md`（同步路径返回 `DSH_FS_COMMIT`，外部 CLI 异步路径追加记录至只读的 `tasks/_created.jsonl`）。
+  - `sessions/<sessionId>.json`（可写）：会话与活跃任务绑定（上限 400 会话）。
+- **只读运行态投影**：`~/.dsh/ro/board/runtime.json` 单向只读导出关联会话实时运行态（`idle | running | ready | needs_attention`），绝不开放可写。
+- **校验与实时同步**：经 `pi-tools` 写入受同步校验保护（失败抛 `DSH_FS_ERROR <json>`）；外部编辑器或 ACP CLI 携带过期 `rev` 或非法字段写入时，Host 保留内存有效态并生成只读受护的 `*.conflict.md` / `*.error.json`。浏览器端通过工具卡片路径监听、共享轻量 `GET /dsh-fs/events`（页面可见时复用）与 `BroadcastChannel` 实时刷新。
+- **Phase 4 软退役工具**：原 `board_read` 与 `board_write`（25 个 action）仍保留注册作为回退能力，但在 `pi` 预设中已统一移入 `optInTools` 与 `codemodeTools`（默认关闭，可在会话 **Tools** 选择器按需勾选并在 `codemode` 内调用），在 `dsh-acp-workbench` 中亦默认隐藏（设置 `DSH_ACP_EXPOSE_RETIRED_TOOLS=1` 可临时恢复）。
 
-## 数据与规则
+## 数据与回滚
 
-- 数据保存在 Host 的 `task_board` storage domain，不向外部服务同步。
-- 活跃任务与已关闭任务各有容量上限并定期裁剪；浏览器端采用按需 `GET`、写后回写与 `BroadcastChannel` 同步，不常驻 SSE 连接。
+- 主存位于 `~/.dsh/fs/board/`，不向外部服务同步。首次启动检测到旧 `task_board` storage domain 非空时自动无损迁移并写入 `.migrated.json`，同时**完整保留 `~/.dsh/storages` 中的旧 `task_board` 域**作回滚备份。
+- 活跃任务与已关闭任务各有容量上限并定期裁剪。

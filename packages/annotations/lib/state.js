@@ -11,6 +11,7 @@ export const MAX_PATH_CHARS = 512
 export const MAX_DIGEST_CHARS = 128
 export const MAX_INJECT_ITEMS = 20
 export const MAX_INJECT_BYTES = 24 * 1024
+export const INLINE_THRESHOLD_BYTES = 1024
 export const CONTEXT_SUMMARY_MAX_CHARS = 120
 
 export const INTENTS = ['note', 'fix', 'question', 'revise', 'constraint']
@@ -442,4 +443,32 @@ export function formatAnnotationsContext(items, turn) {
   const summary = boundSummary(`${includedItems.length} annotation${includedItems.length === 1 ? '' : 's'}: ${labels.join(', ')}${extra}`)
   const text = `${header}\n${blocks.join('\n')}\n${footer}`
   return { text, summary, annotationIds: includedIds, count: includedItems.length }
+}
+
+export function summarizeAnnotationIntents(items) {
+  if (!Array.isArray(items) || items.length === 0) return ''
+  const counts = new Map()
+  for (const item of items) {
+    const intent = INTENTS.includes(item?.intent) ? item.intent : 'note'
+    counts.set(intent, (counts.get(intent) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([intent, count]) => `${intent}:${count}`)
+    .join(',')
+}
+
+export function formatAnnotationsPointer(items, batch, path) {
+  if (!Array.isArray(items) || items.length === 0) return ''
+  const intents = summarizeAnnotationIntents(items)
+  const attrs = [
+    `pending="${items.length}"`,
+    ...(intents ? [`intents="${escapeAttr(intents)}"`] : []),
+    `batch="${escapeAttr(batch)}"`,
+    `path="${escapeAttr(path)}"`,
+  ]
+  return [
+    `<annotations ${attrs.join(' ')} />`,
+    `Read the immutable JSONL batch file at ${path} for full annotation details for this turn.`,
+  ].join('\n')
 }

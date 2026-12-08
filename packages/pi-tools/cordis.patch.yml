@@ -149,9 +149,7 @@
               globalTools:
                 - grok_search
                 - openai_search
-                - list_providers
                 - spawn_agent
-                - read_agent_result
                 - interrupt_agent
                 - session_search
                 - session_event_search
@@ -164,6 +162,21 @@
               codemodeTools:
                 - plugin_manager
                 - plugin_market
+                - board_read
+                - board_write
+                - memorial_submit
+                - memorial_read
+                - memorial_board
+                - roles
+                - canvas_write
+                - canvas_state
+                - session_groups
+                - model_favorites
+                - cheat_sheet
+                - paseo_hub
+                - paseo_hub_write
+                - list_providers
+                - read_agent_result
               # Mounted and listed in the picker, but off until the session selects them.
               optInTools:
                 - present
@@ -196,6 +209,21 @@
                 - terminal_list
                 - user_terminal_list
                 - user_terminal_read
+                - board_read
+                - board_write
+                - memorial_submit
+                - memorial_read
+                - memorial_board
+                - roles
+                - canvas_write
+                - canvas_state
+                - session_groups
+                - model_favorites
+                - cheat_sheet
+                - paseo_hub
+                - paseo_hub_write
+                - list_providers
+                - read_agent_result
           - id: pi-project-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:

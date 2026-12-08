@@ -1,11 +1,11 @@
 ---
 title: 自动审查模型
-description: 为实验性 Auto review 单独指定审查模型与提示词，并在会话内实时查看审查日志。
+description: 为实验性 Auto review 单独指定审查模型与提示词，放行 DSH-FS 与技能只读根，并在会话内实时查看审查日志。
 ---
 
 <PluginFacts slug="auto-review-model" />
 
-将 Auto review 审查请求（`purpose: "auto-review"`）路由到指定模型与推理强度，支持追加或替换内置审查提示词，并在会话内提供实时审查日志。
+将 Auto review 审查请求（`purpose: "auto-review"`）路由到指定模型与推理强度，支持追加或替换内置审查提示词，并在会话内提供实时审查日志与只读镜像导出。
 
 <Callout type="warn" title="前置条件">
 需要已启用 `@deepseek-ai/dsh-experimental-auto-review` 与 `@deepseek-ai/dsh-storage-domain`。
@@ -29,15 +29,19 @@ description: 为实验性 Auto review 单独指定审查模型与提示词，并
 Auto review 只接受 `{"risk":"low|medium","decision":"allow"}` 或 `{"risk":"medium|high","decision":"deny","reason":"..."}` 这类回答，格式不合法会导致审查失败并拦截工具调用。替换模式已自动补上格式要求，但自定义策略不应要求模型输出其他内容。
 </Callout>
 
-## 规则预审
+## 规则预审与 DSH-FS / 技能只读白名单
 
-会话工作区内的只读调用（`read`、`read_image`、`grep`、`glob`、Pi 预设的 `find` / `ls`，以及 `cordis_inspect` 运行时查询）在内置策略中属于低风险。**规则预审** 用本地规则识别这类调用：
+工作区及受信任只读根内的只读调用（`read`、`read_image`、`grep`、`glob`、Pi 预设的 `find` / `ls`，以及 `cordis_inspect` 运行时查询）在内置策略中属于低风险。**规则预审** 用本地规则识别这类调用：
 
 - **关闭（`off`）**：所有调用都交给审查模型。
 - **仅记录（`shadow`，默认）**：仍由审查模型判定，日志会标出规则可放行的调用；若审查模型没有放行，会额外提示两者不一致，方便确认后再切换。
-- **直接放行（`enforce`）**：命中的调用跳过审查模型直接执行，其余调用照常送审。路径须位于会话工作区内，`~` 开头或工作区外的路径一律交给审查模型。
+- **直接放行（`enforce`）**：命中的调用跳过审查模型直接执行，其余调用照常送审。允许快速放行的目标路径包含：
+  - 当前会话工作区 `<cwd>` 内路径；
+  - DSH-FS 与技能只读白名单（须为规范化绝对路径）：`~/.dsh/fs/`、`~/.dsh/ro/`、`~/.dsh/run/`、`~/.dsh/skills/`、`~/.agents/skills/`、`~/.agents/docs/`；
+  - 处于 `.agents/worktrees/` 内时对应主仓的 `<mainRepoRoot>/.dsh/` 与 `<mainRepoRoot>/.agents/skills/`。
+  - 白名单不包含任何凭据目录；以 `~` 开头的未展开路径或白名单外的路径一律交给审查模型。
 
-规则只产生放行，不会拒绝任何调用。放行后 DSH 仍按原生审批策略处理。
+规则只产生放行，不会拒绝任何调用。放行后 DSH 仍按原生审批策略处理，且技能目录绝不会注册为可写根。
 
 ## 会话审查日志
 
@@ -48,6 +52,7 @@ Auto 模式下，输入框左侧显示审查标签与本会话计数。点击打
 - 点击跳转到对话中对应的工具调用（含 `run_code` PTC 父调用）；
 - 快捷打开审查设置页或点击 **Clear** 清空本会话记录。
 
-## 存储
+## 存储与 DSH-FS 只读投影
 
-设置保存在 profile 的 `cordis.patch.yml`；日志存在本机 Host 的 `auto_review_log` storage domain，每会话最多保留最近 200 条、全局最多保留 300 个会话，工具参数截断至 4000 字符，理由截断至 2000 字符。
+- **宿主权威源**：设置保存在 profile 的 `cordis.patch.yml`；日志存在本机 Host 的 `auto_review_log` storage domain，每会话最多保留最近 200 条、全局最多保留 300 个会话，工具参数截断至 4000 字符，理由截断至 2000 字符。
+- **单向只读投影**：Host 将当前配置与日志单向镜像到 `~/.dsh/ro/config/auto-review/prompt.md`、`~/.dsh/ro/config/auto-review/rules.yaml` 与 `~/.dsh/ro/logs/auto-review/<sessionId>.jsonl`。该目录永不注册为可写根，Host 绝不反向加载磁盘修改，防止自批自放。

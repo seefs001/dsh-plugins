@@ -9,7 +9,7 @@
 | 入口 | 方式 | 适用场景 |
 | --- | --- | --- |
 | **会话内直接执行** | 在模型选择器选中 `acp-*` 提供方下的模型 | 将整条 DSH 会话交给外部 CLI，保留原生输入框、附件、停止按钮与消息时间线 |
-| **跨引擎双向委派** | 原生 DSH 与任意 ACP CLI 共用聚合工具 `spawn_agent`、`list_providers`、`send_message`、`list_agents`、`read_agent_result`、`interrupt_agent` | 任意方向互相派生可续聊子会话（支持 `isolation: "worktree"` 隔离工作树），结果自动回流并在 2 秒静默窗口内批合并唤醒父 Agent |
+| **跨引擎双向委派** | 原生 DSH 与任意 ACP CLI 共用核心控制工具 `spawn_agent`、`send_message`、`list_agents`、`interrupt_agent`（查询类 `list_providers` 与 `read_agent_result` 在 `dsh-pi-tools` 已软退役至 `optInTools` + `codemodeTools`，优先直读只读投影文件） | 任意方向互相派生可续聊子会话（支持 `isolation: "worktree"` 隔离工作树），结果自动回流并批合并唤醒父 Agent |
 | **ACP 工作台**（左侧栏） | 提供方与模型目录管理中心 | 配置本机 CLI 提供方、检测协议能力、拉取与筛选展示在 DSH 模型选择器中的模型 |
 
 父代理用 `send_message` 给自己的 ACP 子代理补充要求时，回执只确认 DSH 已接收。正在运行的外部 CLI 不会被打断；补充要求留给下一次 ACP 请求。要改变当前请求，请由用户在工作台使用实时引导，且 CLI 必须声明支持该能力。
@@ -30,7 +30,7 @@ dsh plugin --profile web add "github:seefs001/dsh-plugins#main&path:/packages/ac
 dsh plugin --profile web add "link:$PWD/packages/acp-workbench"
 ```
 
-`cordis.patch.yml` 会自动注册插件，为原生 DSH 模型注册聚合委派工具（`spawn_agent`、`list_providers`、`read_agent_result`，搭配 DSH 内置 `send_message` / `list_agents` / `interrupt_agent`），并在连接外部 ACP CLI 时自动注入本机 Session-scoped MCP 桥接（`http` 优先，不支持时自动回退 `stdio`）。
+`cordis.patch.yml` 会自动注册插件，为原生 DSH 模型注册委派工具（`spawn_agent`，另保留 `list_providers`/`read_agent_result` 在 `dsh-pi-tools` 中作为 `optInTools` 回退，搭配 DSH 内置 `send_message` / `list_agents` / `interrupt_agent`），并在连接外部 ACP CLI 时自动注入本机 Session-scoped MCP 桥接（`http` 优先，不支持时自动回退 `stdio`）。
 
 ### 2. 配置本机 CLI
 
@@ -74,6 +74,7 @@ dsh plugin --profile web add "link:$PWD/packages/acp-workbench"
 
 ## 上下文交接与恢复
 
+- **DSH-FS v2 集成**：连接 ACP 会话前自动创建并按 CLI 能力透传 `additionalDirectories`（`~/.dsh/fs`、`~/.dsh/ro`、`<mainRepoRoot>/.dsh`、`~/.dsh/run/<sessionId>`），在首轮有真实唤醒消息时通过 `user` `snapshot` 注入一次 `<dsh-fs>` 静态路由（兼容忽略 `systemPromptAppend` 的 Claude Code 与 Codex）；嵌套 worktree 通过 `git rev-parse --git-common-dir` 锚定主仓根路径。提供方配置（`providers/<providerId>.yaml`，严禁开放可写以防 CLI 命令注入）、内置模板（`templates.json`）、手动刷新的配额缓存（`usage.json`）与子代理协作树（`tree.json`、`<name>/{status.json,result.md,trace.jsonl}`）单向只读导出至 `~/.dsh/ro/acp/` 与 `~/.dsh/run/<rootSessionId>/view/agents/`（永不反向加载）。已由 DSH-FS 替代的旧 CRUD 工具默认从 `dsh_mcp` 隐藏，设置 `DSH_ACP_EXPOSE_RETIRED_TOOLS=1` 可临时恢复。
 - **提示过滤与辅助补全回退**：转发给外部 CLI 时会自动跳过 DSH 宿主专属的 `skill` 目录提醒，并将重复包含 JSON 与 `rendered_markdown` 的 Nowledge Mem 上下文快照折叠为 Markdown 正文；当第三方功能（如 `@deepseek-ai/dsh-timeline` 周期摘要）向 `acp-*` 路由发起带 `purpose` 的辅助补全请求时，可通过 `config.utilityProvider` / `config.utilityModel` / `config.utilityReasoningEffort`（或环境变量 `DSH_ACP_UTILITY_PROVIDER` / `DSH_ACP_UTILITY_MODEL` / `DSH_ACP_UTILITY_EFFORT`）透明回退到普通文本模型。
 - 每个 DSH 会话与每个 ACP 提供方一一绑定；会话分叉会建立新的远端上下文。
 - 首次接入或从普通 DSH 模型切回时，自动交接未同步的历史文本（上限 **200,000 字符**，超限报错）。
@@ -97,7 +98,8 @@ dsh plugin --profile web add "link:$PWD/packages/acp-workbench"
 | `lib/manager.js` | 外部会话生命周期、能力探测、模型发现与交互仲裁 |
 | `lib/native.js` | `acp-*` LLM 适配器、`SubagentProvider` 注册、上下文交接、逐模型属性下发与流式事件转换 |
 | `lib/native-tools.js` | ACP 工具调用/结果/任务计划到 DSH 原生工具与 PTC 事件的映射 |
-| `lib/delegation.js` / `continuations.js` / `mcp-bridge.js` / `mcp-stdio.js` | 跨引擎双向委派工具、`dsh_agents` 与 `dsh_mcp` 代理桥接（转发 DSH MCP 服务、`memorial` 及自动发现的宿主插件工具 `dsh_tools`，并在桥接提示中附带实时首句摘要） |
+| `lib/dsh-fs.js` | 零依赖 DSH-FS v2 总线助手、主仓根路径解析、`<dsh-fs>` 快照生成与单向只读投影器 |
+| `lib/delegation.js` / `continuations.js` / `mcp-bridge.js` / `mcp-stdio.js` | 跨引擎双向委派工具、`dsh_agents` 与 `dsh_mcp` 代理桥接（转发 DSH MCP 服务与活跃宿主插件工具 `dsh_tools`，默认过滤已软退役的 CRUD 工具） |
 | `lib/models.js` / `adapters.js` / `templates.js` | 参数化模型协议、Grok Build 模型目录解析、CLI 协议适配与内置提供方预设模板 |
 | `lib/trace.js` / `forms.js` / `notices.js` / `usage.js` / `subscription.js` / `activity.js` | 轨迹折叠、表单校验、提醒与用量投影、订阅配额探针与本地统计、活动状态汇总 |
 | `lib/client.js` | 浏览器端界面组件（提供方与模型工作台、右侧会话面板子智能体分栏、顶栏子智能体切换器、输入框快捷属性栏、CLI 设置与审批交互） |

@@ -1,7 +1,9 @@
+import { join } from 'node:path'
 import { DOMAIN_SPEC } from './store.js'
 import { Workbench } from './manager.js'
 import { NativeAcp } from './native.js'
 import { formatErrorMessage } from './activity.js'
+import { getDshFsBus, getDshHomeDir } from './dsh-fs.js'
 
 export const name = 'acp-workbench'
 export const inject = ['storageDomain', 'subprocess', 'webServer', 'connection', 'llm', 'agents', 'sessions', 'subagents', 'attachments']
@@ -99,14 +101,30 @@ export async function apply(ctx, config = {}) {
     mcpServersFor: (session, adapter) => bridge.native?.mcpServersFor(session, adapter) ?? [],
     spawnEnvFor: () => bridge.native?.spawnEnv?.(),
     hostBridgePromptFor: (session, adapter) => bridge.native?.hostBridgePromptFor(session, adapter) ?? '',
-    onInteractionOpen: payload => ctx.emit('acp-workbench/interaction-open', payload),
-    onInteractionClose: payload => ctx.emit('acp-workbench/interaction-close', payload),
+    onInteractionOpen: payload => {
+      ctx.emit('acp-workbench/interaction-open', payload)
+      bridge.native?.scheduleAgentViewForSessionId(payload?.dshSessionId)
+    },
+    onInteractionClose: payload => {
+      ctx.emit('acp-workbench/interaction-close', payload)
+      bridge.native?.scheduleAgentViewForSessionId(payload?.dshSessionId)
+    },
     chunkRetentionDays: config.chunkRetentionDays,
     archivedChunkRetentionDays: config.archivedChunkRetentionDays,
-    maxChunkBytes: config.maxChunkBytes })
-  const native = new NativeAcp(ctx, manager, config)
+    maxChunkBytes: config.maxChunkBytes,
+    projectDshFs: true })
+  const native = new NativeAcp(ctx, manager, { ...config, projectDshFs: true })
   bridge.native = native
-  try { await manager.initialize(); await native.initialize() } catch (error) { await native.close(); await manager.close(); throw error }
+  const unregisterDshFsMount = getDshFsBus().registerMount({
+    id: 'acp',
+    plugin: 'dsh-acp-workbench',
+    scope: 'global-ro',
+    root: join(getDshHomeDir(), 'ro', 'acp'),
+    mode: 'ro',
+    summary: 'Read-only ACP providers (providers/*.yaml), templates.json, and manual usage.json; per-session agent trees live under <run>/view/agents/',
+  })
+  ctx.effect(() => () => { unregisterDshFsMount() }, 'acp-workbench: dsh-fs mount')
+  try { await manager.initialize(); await native.initialize() } catch (error) { unregisterDshFsMount(); await native.close(); await manager.close(); throw error }
 
   const admit = (res, peer) => {
     if (peer === undefined) { res.statusCode = 401; res.end(); return null }

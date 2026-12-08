@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { open, readdir, realpath, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { open, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, extname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
+import { attachDshFsHostRuntime, getDshHomeDir } from './dsh-fs.js'
+import { createBoardFsStore } from './fs-store.js'
 import { createRuntimeTracker } from './runtime.js'
 import {
   ASSET_MEDIA_TYPES,
@@ -686,24 +688,19 @@ export function apply(ctx) {
   const injectedBySession = new Map()
   const mentionCache = new Map()
 
-  const ready = openDomain(ctx)
-  ready.catch(error => ctx.logger?.warn?.(`task-board: cannot open storage: ${error?.message ?? error}`))
-
-  ctx.effect(() => async () => {
-    closed = true
-    injectedBySession.clear()
-    mentionCache.clear()
-    await tail
-    const domain = await ready.catch(() => null)
-    await domain?.close()
-  }, 'task-board: storage domain')
+  const customDshHome = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  const ephemeralHome = !customDshHome && Boolean(process.env.NODE_TEST_CONTEXT)
+    ? join(tmpdir(), `dsh-task-board-test-${randomUUID()}`)
+    : null
+  const dshHome = ephemeralHome || getDshHomeDir()
+  const bus = ephemeralHome ? null : attachDshFsHostRuntime(ctx)
 
   const readState = async () => {
     const domain = await ready
     return domain.global.get()
   }
 
-  const mutate = fn => {
+  const mutate = (fn, opts = {}) => {
     const task = tail.then(async () => {
       if (closed) throw new OpError('Task board is unloading', 'unloading', 503)
       const domain = await ready
@@ -713,12 +710,74 @@ export function apply(ctx) {
       const next = outcome.state ?? current
       if (next !== current) {
         await domain.global.set(next)
+        if (!opts.skipDiskSync) {
+          await fsStore.syncDiffToDisk(current, next).catch(error => {
+            ctx.logger?.warn?.(`task-board: disk sync failed: ${error?.message ?? error}`)
+          })
+        }
+        fsStore.emitChange(next.rev, opts.changePath)
       }
       return { state: next, result: outcome.result ?? {} }
     })
     tail = task.catch(() => {})
     return task
   }
+
+  const fsStore = createBoardFsStore({
+    dshHome,
+    bus,
+    readState,
+    mutateState: mutate,
+    logger: ctx.logger,
+  })
+
+  let registeredRoot = fsStore.root
+  const registerBoardMount = rootDir => bus?.registerMount({
+    id: 'board',
+    plugin: 'dsh-task-board',
+    scope: 'global-rw',
+    root: rootDir,
+    mode: 'rw',
+    schemaFile: join(rootDir, '_SCHEMA.md'),
+    summary: 'Kanban tasks, projects, stages, labels, notes (tasks/*.md)',
+    validateWrite: input => fsStore.validateWrite(input),
+    commitWrite: input => fsStore.commitWrite(input),
+  }) ?? null
+  let unregisterMount = registerBoardMount(registeredRoot)
+
+  const ready = openDomain(ctx).then(async domain => {
+    if (closed) return domain
+    try {
+      const initInfo = await fsStore.initialize(domain)
+      if (!closed) {
+        if (initInfo.canonicalRoot !== registeredRoot) {
+          unregisterMount?.()
+          registeredRoot = initInfo.canonicalRoot
+          unregisterMount = registerBoardMount(registeredRoot)
+        }
+        void fsStore.writeRuntimeSnapshot(runtime.snapshotAll(collectRuntimeSessionIds(initInfo.state)))
+      }
+    } catch (error) {
+      ctx.logger?.warn?.(`task-board: DSH-FS init failed: ${error?.message ?? error}`)
+    }
+    return domain
+  })
+  ready.catch(error => ctx.logger?.warn?.(`task-board: cannot open storage: ${error?.message ?? error}`))
+
+  ctx.effect(() => async () => {
+    closed = true
+    unregisterMount?.()
+    unregisterMount = null
+    injectedBySession.clear()
+    mentionCache.clear()
+    await tail
+    await fsStore.dispose()
+    const domain = await ready.catch(() => null)
+    await domain?.close()
+    if (ephemeralHome) {
+      await rm(ephemeralHome, { recursive: true, force: true }).catch(() => {})
+    }
+  }, 'task-board: storage domain')
 
   const runOp = (op, opCtx = {}) => mutate(current => applyOp(current, op, opCtx))
 
@@ -748,7 +807,12 @@ export function apply(ctx) {
     }
   }
 
-  const runtime = createRuntimeTracker(ctx, { onTurnReady: handleTurnReady })
+  const runtime = createRuntimeTracker(ctx, {
+    onTurnReady: handleTurnReady,
+    onChange: () => {
+      fsStore.scheduleRuntimeExport(() => runtime.snapshotAll())
+    },
+  })
   ctx.effect(() => () => runtime.dispose(), 'task-board: runtime tracker')
 
   ctx.effect(() => {
@@ -982,7 +1046,8 @@ export function apply(ctx) {
         let cwd = normalizeCwd(params.get('cwd'))
         const projectId = (params.get('projectId') ?? '').trim()
         if (!cwd && projectId) {
-          const proj = resolveProject(currentState(), projectId)
+          const state = await readState().catch(() => null)
+          const proj = state ? resolveProject(state, projectId) : null
           if (proj?.cwd) cwd = proj.cwd
         }
         if (!cwd) cwd = normalizeCwd(ctx.workingDirectory?.defaultDirectory || process.cwd())
@@ -1403,6 +1468,7 @@ export function apply(ctx) {
     const text = formatPreStepContext(state, {
       activeTask: shouldInjectActive ? activeTask : null,
       mentionedTasks,
+      tasksDir: fsStore.tasksDir,
     })
     if (!text) return decision
 

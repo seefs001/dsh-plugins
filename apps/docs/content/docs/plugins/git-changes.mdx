@@ -1,11 +1,11 @@
 ---
 title: Git 变更
-description: 在输入框下方显示当前分支与未提交改动统计，点击打开右侧 diff。
+description: 在输入框下方显示当前分支与未提交改动统计，点击打开右侧 diff，并支持一键生成提交信息并提交推送。
 ---
 
 <PluginFacts slug="git-changes" />
 
-在输入框底部状态栏显示当前 Git 分支、未提交增删行数和变更文件数，点击直接在右侧边栏打开本地变更面板，并将新开标签默认切到 **未提交** 范围。
+在输入框底部状态栏显示当前 Git 分支、未提交增删行数和变更文件数，点击直接在右侧边栏打开本地变更面板（默认切到 **未提交** 范围），并在存在未提交改动时提供带二次确认的 **提交并推送** 能力（Host + Web）。
 
 <Callout type="info" title="依赖 Forge 服务">
 需要启用 `Change requests & worktrees`（`@deepseek-ai/dsh-experimental-forge-bundle`）。非 Git 目录或未启用 Forge 时自动隐藏。
@@ -17,6 +17,10 @@ description: 在输入框下方显示当前分支与未提交改动统计，点�
 
 ## 工作方式
 
-- 订阅 `forgePanel.follow` 流，在工作区或提交变化时以 400 ms 防抖查询 `uncommitted` 差异统计（含未跟踪文件数）。
-- 点击打开右侧 `local` 变更面板，自动将新开标签的默认范围切为 **未提交**。
-- 纯 Web 端消费 Forge 数据流，无额外配置。
+- **未提交状态药丸**：Web 端订阅 `forgePanel.follow` 流，在工作区或提交变化时以防抖调用 `forgePanel.localDiff({ kind: 'uncommitted' })` 统计增删行数、变更文件数与未跟踪文件提示；点击药丸直接打开右侧 `local` 变更面板并将新开标签默认切为 **未提交**。
+- **一键提交并推送（Host 后端 `POST /git-changes/commit-push`）**：非游离 HEAD 且存在未提交改动时，在药丸旁显示 **提交并推送** 按钮（窄屏 `<= 600px` 折叠为图标）。点击后弹出确认对话框展示当前分支、仓库目录与改动统计（并支持直接打开右侧 diff 面板核对）；确认后 Host 端校验 `sessionId` 对应的 Git 根目录，拒绝游离 HEAD、进行中的 merge/rebase、冲突或缺少上游追踪分支的状态，调用轻量工具模型生成英文 Conventional Commit 提交信息（失败时自动回退为 `chore: update <N> files`），依次执行 `git add -A`、`git commit` 与 `git push`。
+
+## 配置与边界
+
+- 插件在 profile 的 `cordis.patch.yml` 中支持可选配置：`provider`、`model`、`reasoningEffort`（指定生成提交信息的模型路由）与 `allowCreateUpstream`（默认 `false`，是否允许为未设上游追踪分支的本地分支推送建上游）。
+- 不注册 Agent 工具，也不纳入 DSH-FS 文件化（无额外持久化存储域）。

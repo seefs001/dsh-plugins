@@ -1,5 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { isAbsolute, relative, resolve as resolvePath, sep } from 'node:path'
+import { createHash, randomBytes } from 'node:crypto'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 
 export const name = 'auto-review-model'
 export const inject = ['llm', 'webServer', 'connection', 'storageDomain']
@@ -141,10 +144,69 @@ export function cwdOf(messages) {
   return typeof cwd === 'string' && isAbsolute(cwd) ? cwd : ''
 }
 
+function getDshHomeDir() {
+  const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  return custom ? resolvePath(custom) : join(homedir(), '.dsh')
+}
+
+function safeSegment(raw) {
+  return String(raw ?? '').trim().replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '_').slice(0, 120) || 'unknown'
+}
+
+async function writeRoAtomic(targetPath, text) {
+  const abs = resolvePath(targetPath)
+  const dir = dirname(abs)
+  await mkdir(dir, { recursive: true })
+  const digest = createHash('sha256').update(text).digest('hex')
+  try {
+    const prev = await readFile(abs, 'utf8')
+    if (createHash('sha256').update(prev).digest('hex') === digest) return
+  } catch {}
+  const tmp = join(dir, `.${basename(abs)}.tmp.${process.pid}.${randomBytes(3).toString('hex')}`)
+  try {
+    await writeFile(tmp, text, { encoding: 'utf8', mode: 0o444 })
+    if (process.platform === 'win32') await chmod(abs, 0o644).catch(() => {})
+    await rename(tmp, abs)
+    await chmod(abs, 0o444).catch(() => {})
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
+function dshFsReadRoots(cwd) {
+  const home = getDshHomeDir()
+  const userHome = homedir()
+  const roots = [
+    join(home, 'fs'),
+    join(home, 'ro'),
+    join(home, 'run'),
+    join(home, 'skills'),
+    join(userHome, '.agents', 'skills'),
+    join(userHome, '.agents', 'docs'),
+  ]
+  const marker = `${sep}.agents${sep}worktrees${sep}`
+  const idx = cwd.indexOf(marker)
+  if (idx > 0) {
+    const mainRoot = cwd.slice(0, idx)
+    roots.push(
+      join(mainRoot, '.dsh'),
+      join(mainRoot, '.agents', 'skills'),
+    )
+  }
+  return roots
+}
+
 function within(root, target) {
   if (target.startsWith('~')) return false
   const rel = relative(root, resolvePath(root, target))
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+function withinAllowedReadRoot(cwd, target) {
+  if (within(cwd, target)) return true
+  if (!isAbsolute(target)) return false
+  return dshFsReadRoots(cwd).some(extra => within(extra, target))
 }
 
 export function ruleAllows(messages) {
@@ -152,7 +214,7 @@ export function ruleAllows(messages) {
   const keys = call === undefined ? undefined : READ_ONLY_TOOLS.get(call.name)
   const root = cwdOf(messages)
   if (keys === undefined || root === '' || call.args === null || typeof call.args !== 'object' || Array.isArray(call.args)) return false
-  return keys.every(key => call.args[key] === undefined || (typeof call.args[key] === 'string' && within(root, call.args[key])))
+  return keys.every(key => call.args[key] === undefined || (typeof call.args[key] === 'string' && withinAllowedReadRoot(root, call.args[key])))
 }
 
 export async function* ruleAllowStream() {
@@ -325,6 +387,29 @@ export function apply(ctx, config) {
   const rerouted = new WeakSet()
   let warnedMissing = false
 
+  const exportConfigMirrors = cfg => {
+    const dir = join(getDshHomeDir(), 'ro', 'config', 'auto-review')
+    const rulesLines = [
+      `ruleMode: ${JSON.stringify(ruleModeOf(cfg))}`,
+      `promptMode: ${JSON.stringify(PROMPT_MODES.includes(cfg?.promptMode) ? cfg.promptMode : 'default')}`,
+      `provider: ${JSON.stringify(str(cfg?.provider))}`,
+      `model: ${JSON.stringify(str(cfg?.model))}`,
+      `reasoningEffort: ${JSON.stringify(str(cfg?.reasoningEffort))}`,
+      '',
+    ].join('\n')
+    const promptBody = typeof cfg?.prompt === 'string' ? cfg.prompt : ''
+    void writeRoAtomic(join(dir, 'rules.yaml'), rulesLines).catch(() => {})
+    void writeRoAtomic(join(dir, 'prompt.md'), promptBody).catch(() => {})
+  }
+
+  const exportSessionLogMirror = (sessionId, entries) => {
+    const target = join(getDshHomeDir(), 'ro', 'logs', 'auto-review', `${safeSegment(sessionId)}.jsonl`)
+    const body = entries.map(item => JSON.stringify(item)).join('\n') + (entries.length > 0 ? '\n' : '')
+    void writeRoAtomic(target, body).catch(() => {})
+  }
+
+  exportConfigMirrors(config)
+
   let closed = false
   let tail = Promise.resolve()
   const ready = openLogDomain(ctx)
@@ -365,6 +450,7 @@ export function apply(ctx, config) {
     const current = table.get(sessionId) ?? { updatedAt: 0, entries: [] }
     const next = { updatedAt: entry.at, entries: [...current.entries, entry].slice(-MAX_ENTRIES) }
     await table.put(sessionId, next)
+    exportSessionLogMirror(sessionId, next.entries)
     notify(sessionId, next)
     if (table.size > MAX_SESSIONS) {
       const stale = [...table.entries()].toSorted((a, b) => a[1].updatedAt - b[1].updatedAt)
@@ -376,7 +462,10 @@ export function apply(ctx, config) {
   const clear = sessionId => serial(async () => {
     if (closed) throw new Error('review log is unloading')
     const table = (await ready).table('sessions')
-    if (await table.delete(sessionId)) notify(sessionId, { updatedAt: Date.now(), entries: [] })
+    if (await table.delete(sessionId)) {
+      exportSessionLogMirror(sessionId, [])
+      notify(sessionId, { updatedAt: Date.now(), entries: [] })
+    }
   })
 
   const settle = (sessionId, id, effective) => serial(async () => {
@@ -387,6 +476,7 @@ export function apply(ctx, config) {
     if (index < 0) return
     const next = { updatedAt: current.updatedAt, entries: current.entries.with(index, { ...current.entries[index], effective }) }
     await table.put(sessionId, next)
+    exportSessionLogMirror(sessionId, next.entries)
     notify(sessionId, next)
   })
 
@@ -528,6 +618,7 @@ export function apply(ctx, config) {
         ctx.logger?.warn?.(`auto-review-model: failed to save settings: ${error?.message ?? error}`)
         return sendJson(res, 409, { message: String(error?.message ?? error) })
       }
+      exportConfigMirrors({ provider, model, reasoningEffort, promptMode, prompt: promptText, ruleMode: nextRuleMode })
       sendJson(res, 200, { provider, model, reasoningEffort, promptMode, prompt: promptText, ruleMode: nextRuleMode, defaultPrompt: observedDefaultPrompt })
     },
   }), `auto-review-model: POST ${SET_PATH}`)

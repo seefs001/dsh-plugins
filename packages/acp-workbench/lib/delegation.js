@@ -3,12 +3,13 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { networkInterfaces } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { isBypassModeId, visibleModels, withBypassMode } from './models.js'
 import { resolveAdapter } from './adapters.js'
 import { formatErrorMessage } from './activity.js'
+import { safePathSegment } from './dsh-fs.js'
 import {
   HOST_TOOLS_SERVER_NAME,
   MCP_META_KEYS,
@@ -157,9 +158,24 @@ async function runGit(cwd, args, signal) {
   return stdout.trim()
 }
 
+async function resolveWorktreeRepoRoot(sourceCwd, signal) {
+  let commonDir = ''
+  try {
+    commonDir = await runGit(sourceCwd, ['rev-parse', '--git-common-dir'], signal)
+  } catch {}
+  if (commonDir) {
+    const resolvedCommon = resolve(sourceCwd, commonDir)
+    if (basename(resolvedCommon) === '.git') return dirname(resolvedCommon)
+  }
+  const topLevel = await runGit(sourceCwd, ['rev-parse', '--show-toplevel'], signal)
+  if (topLevel) return resolve(sourceCwd, topLevel)
+  if (commonDir) return dirname(resolve(sourceCwd, commonDir))
+  return ''
+}
+
 export async function createChildWorktree(sourceCwd, { name, branch, baseRef } = {}, signal) {
   if (!sourceCwd) throw new Error('Worktree isolation requires a parent session with a working directory')
-  const repoRoot = await runGit(sourceCwd, ['rev-parse', '--show-toplevel'], signal)
+  const repoRoot = await resolveWorktreeRepoRoot(sourceCwd, signal)
   if (!repoRoot) throw new Error('Current directory is not inside a Git repository')
   const suffix = randomBytes(3).toString('hex')
   const safeBase = baseRef ? sanitizeRef(baseRef) : 'HEAD'
@@ -172,13 +188,13 @@ export async function createChildWorktree(sourceCwd, { name, branch, baseRef } =
   const targetPath = resolve(poolDir, `${dirSlug}-${suffix}`)
   let branchExists = false
   try {
-    await runGit(repoRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${chosenBranch}`], signal)
+    await runGit(sourceCwd, ['show-ref', '--verify', '--quiet', `refs/heads/${chosenBranch}`], signal)
     branchExists = true
   } catch {}
   const args = branchExists && !baseRef
     ? ['worktree', 'add', targetPath, chosenBranch]
     : ['worktree', 'add', '-b', chosenBranch, targetPath, safeBase]
-  await runGit(repoRoot, args, signal)
+  await runGit(sourceCwd, args, signal)
   return { path: targetPath, branch: chosenBranch, repoRoot }
 }
 
@@ -402,6 +418,7 @@ export class DelegationHub {
     const lines = [
       'DSH Host Bridge:',
       '- This session runs inside DeepSeek Harness (DSH). Keep your own built-in tools for file/code operations (prefer dedicated file read/edit tools over shell cat/bat so DSH renders native tool rows).',
+      '- DSH host state is also accessible as local files under DSH-FS roots (see the `<dsh-fs>` snapshot in this conversation; read `<dir>/_SCHEMA.md` before writing to a writable area and never edit read-only projections).',
       '- Subagents (only when authorized by user/workspace rules): prefer the `dsh_agents` MCP tools (`list_providers`, `spawn_agent`, `list_agents`, `send_message`, `read_agent_result`, `interrupt_agent`) instead of built-in `invoke_subagent`, `Agent`, `Task`, `swarm`, or `run_workflow`, so children integrate into the DSH subagent tree and can target any DSH or ACP engine. By default, omit `provider`, `model`, and `modeId` in `spawn_agent` to inherit the current session engine, model, and mode/permissions unless the user explicitly asks for another.',
     ]
     if (forwarded.length) {
@@ -749,6 +766,8 @@ export class DelegationHub {
       signal,
     })
 
+    this.native.scheduleAgentViewForAgent?.(caller)
+
     return {
       agent: activation.name,
       sessionId: activation.childId,
@@ -815,6 +834,113 @@ export class DelegationHub {
       capacity: this.ctx.subagents.capacityOf(caller),
       agents: rows,
     }
+  }
+
+  async collectAgentTreeSnapshot(rootId, signal) {
+    if (!rootId || typeof this.ctx.subagents?.listDescendants !== 'function') return null
+    let descendants
+    try {
+      descendants = await this.ctx.subagents.listDescendants(rootId, signal)
+    } catch {
+      return null
+    }
+    const archivedIds = new Set(this.ctx.get?.('workspaceRegistry')?.archivedSessionIds ?? [])
+
+    const extractReplies = session => {
+      if (!session || typeof session.snapshotEvents !== 'function') return []
+      let events
+      try {
+        events = session.snapshotEvents(0)
+      } catch {
+        return []
+      }
+      if (!Array.isArray(events)) return []
+      const byTurn = new Map()
+      for (const event of events) {
+        if (event?.type !== 'assistant/message') continue
+        const text = textFromContent(event.data?.message?.content)
+        if (!text) continue
+        const turn = event.data?.turn ?? 0
+        byTurn.set(turn, text)
+      }
+      return [...byTurn.entries()].slice(-5).map(([turn, text]) => ({ turn, text: compactText(text) }))
+    }
+
+    const describeNode = (sessionId, fullName, parentName, mode, label) => {
+      const live = this.ctx.agents?.get?.(sessionId)
+      const session = live?.session ?? this.ctx.sessions?.get?.(sessionId)
+      const selection = live?.model?.current?.() ?? null
+      const acpBindings = this.native.sessions(sessionId, false).filter(s => !s.native.retired && !s.archived)
+      const latestAcp = acpBindings.at(-1) ?? null
+      const runtime = latestAcp ? this.manager.runtimes.get(latestAcp.id) : null
+      const interactions = runtime
+        ? [...runtime.interactions.values()]
+          .filter(item => !item.responding)
+          .map(item => ({
+            id: item.public.id,
+            kind: item.public.kind,
+            title: item.public.params?.title ?? item.public.params?.toolCall?.title ?? item.public.kind,
+          }))
+        : []
+      const bg = this.native.pendingBackgroundWorkFor?.(sessionId) ?? { backgroundCalls: 0, deferredEnd: false, hasPending: false }
+      const archived = archivedIds.has(sessionId)
+      const dirName = safePathSegment(fullName)
+      const status = archived ? 'archived' : (live?.status ?? (latestAcp ? latestAcp.state : 'idle'))
+      const provider = selection?.provider ?? latestAcp?.native?.route ?? null
+      const model = selection?.model ?? null
+      const cwd = live ? this.native.cwd(live) : (latestAcp?.cwd ?? null)
+      const treeRow = {
+        name: fullName,
+        dirName,
+        sessionId,
+        parent: parentName,
+        mode,
+        label: label ?? null,
+        status,
+        archived,
+        provider,
+        model,
+        cwd,
+        pendingInteractions: interactions.length,
+        pendingBackgroundWork: bg.hasPending,
+        ...(bg.backgroundCalls > 0 ? { openBackgroundCalls: bg.backgroundCalls } : {}),
+      }
+      const statusDoc = {
+        version: 1,
+        ...treeRow,
+        rootSessionId: rootId,
+        interactions,
+        acpSessionId: latestAcp?.id ?? null,
+        acpState: latestAcp?.state ?? null,
+      }
+      return {
+        treeRow,
+        snapshot: {
+          status: statusDoc,
+          replies: extractReplies(session),
+          latestAcp,
+        },
+      }
+    }
+
+    const rootNode = describeNode(rootId, 'lead', null, 'root', null)
+    const agents = [rootNode.treeRow]
+    const snapshots = [rootNode.snapshot]
+    const nameById = new Map([[rootId, 'lead']])
+    for (const item of Array.isArray(descendants) ? descendants : []) {
+      if (item?.kind !== 'child') continue
+      const parentId = item.parentId ?? rootId
+      const parentPath = nameById.get(parentId) ?? parentId
+      const fullName = item.path
+        ?? (item.name
+          ? (parentPath === 'lead' ? item.name : `${parentPath}/${item.name}`)
+          : item.id)
+      nameById.set(item.id, fullName)
+      const node = describeNode(item.id, fullName, parentPath, item.mode, item.label)
+      agents.push(node.treeRow)
+      snapshots.push(node.snapshot)
+    }
+    return { rootSessionId: rootId, agents, snapshots }
   }
 
   async sendMessage(caller, args, signal) {

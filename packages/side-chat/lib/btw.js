@@ -1,10 +1,103 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 const MAX_THREADS = 64
 const MAX_TURNS = 24
 const MAX_QUESTION_CHARS = 32_000
 const MAX_QUOTE_CHARS = 16_000
 const MAX_BODY_BYTES = 128 * 1024
+const roWriteQueues = new Map()
+
+function getDshHomeDir() {
+  const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  return custom ? resolve(custom) : join(homedir(), '.dsh')
+}
+
+function safeSegment(raw, fallback = 'unknown') {
+  const cleaned = String(raw ?? '').trim().replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '_').slice(0, 120)
+  return cleaned || fallback
+}
+
+function isWithinDir(root, target) {
+  if (typeof root !== 'string' || typeof target !== 'string' || root.includes('\0') || target.includes('\0')) return false
+  const rel = relative(resolve(root), resolve(target))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+async function writeRoAtomic(targetPath, text) {
+  const abs = resolve(targetPath)
+  const dir = dirname(abs)
+  await mkdir(dir, { recursive: true })
+  const digest = createHash('sha256').update(text).digest('hex')
+  try {
+    const prev = await readFile(abs, 'utf8')
+    if (createHash('sha256').update(prev).digest('hex') === digest) return
+  } catch {}
+  const tmp = join(dir, `.${basename(abs)}.tmp.${process.pid}.${randomBytes(3).toString('hex')}`)
+  try {
+    await writeFile(tmp, text, { encoding: 'utf8', mode: 0o444 })
+    if (process.platform === 'win32') await chmod(abs, 0o644).catch(() => {})
+    await rename(tmp, abs)
+    await chmod(abs, 0o444).catch(() => {})
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
+function enqueueRoWrite(key, task) {
+  const prev = roWriteQueues.get(key) ?? Promise.resolve()
+  const run = prev.then(task).catch(() => {})
+  roWriteQueues.set(key, run)
+  run.finally(() => {
+    if (roWriteQueues.get(key) === run) roWriteQueues.delete(key)
+  })
+  return run
+}
+
+function formatBtwThreadMarkdown(sessionId, thread) {
+  const route = thread ? routeOf(thread.header) : null
+  const updatedAt = thread && Number.isFinite(thread.updatedAt)
+    ? new Date(thread.updatedAt).toISOString()
+    : new Date().toISOString()
+  const turns = Array.isArray(thread?.turns) ? thread.turns : []
+  const lines = [
+    '---',
+    `sessionId: ${JSON.stringify(sessionId)}`,
+    ...(route ? [`provider: ${JSON.stringify(route.provider)}`, `model: ${JSON.stringify(route.model)}`] : []),
+    ...(route?.reasoningEffort ? [`reasoningEffort: ${JSON.stringify(route.reasoningEffort)}`] : []),
+    ...(thread && Number.isFinite(thread.anchorSeq) ? [`anchorSeq: ${thread.anchorSeq}`] : []),
+    `turnCount: ${turns.length}`,
+    `updatedAt: ${JSON.stringify(updatedAt)}`,
+    '---',
+    '',
+    '# /btw Side Chat Archive',
+    '',
+  ]
+  if (turns.length === 0) {
+    lines.push('_No active /btw turns._', '')
+    return lines.join('\n')
+  }
+  turns.forEach((turn, idx) => {
+    const stamp = Number.isFinite(turn.createdAt) ? new Date(turn.createdAt).toISOString() : ''
+    lines.push(`## Turn ${idx + 1}${stamp ? ` (${stamp})` : ''}`, '')
+    lines.push('### Question', '')
+    if (typeof turn.quote === 'string' && turn.quote.trim() !== '') {
+      for (const qLine of turn.quote.trim().split('\n')) lines.push(`> ${qLine}`)
+      lines.push('')
+    }
+    lines.push(String(turn.question ?? '').trimEnd(), '')
+    lines.push('### Answer', '')
+    lines.push(String(turn.reply ?? '').trimEnd(), '')
+    const notes = []
+    if (turn.toolBlocked) notes.push('tool calls blocked in /btw')
+    if (turn.truncated) notes.push('reply truncated at output token limit')
+    if (notes.length > 0) lines.push(`_${notes.join('; ')}_`, '')
+  })
+  return `${lines.join('\n').trimEnd()}\n`
+}
 
 const BTW_REMINDER = [
   '<system-reminder>',
@@ -243,9 +336,18 @@ export class BtwRuntime {
     return this.summarize(thread, live)
   }
 
+  exportThreadArchive(sessionId, thread) {
+    const runRoot = join(getDshHomeDir(), 'run')
+    const targetPath = join(runRoot, safeSegment(sessionId), 'view', 'side-chat', 'thread.md')
+    if (!isWithinDir(runRoot, targetPath)) return
+    const markdown = formatBtwThreadMarkdown(sessionId, thread)
+    void enqueueRoWrite(targetPath, () => writeRoAtomic(targetPath, markdown))
+  }
+
   reset(sessionId) {
     const id = validateText(sessionId, 'sessionId', 200)
     this.threads.delete(id)
+    this.exportThreadArchive(id, null)
     return { ok: true }
   }
 
@@ -411,6 +513,7 @@ export class BtwRuntime {
         thread.turns.push(turn)
         thread.updatedAt = Date.now()
         this.touch(id, thread)
+        this.exportThreadArchive(id, thread)
       }
 
       emit({

@@ -26,6 +26,10 @@ const MAX_FAILING_CHECKS = 20
 const MAX_DETAILED_CHECKS = 5
 const MAX_ANNOTATIONS = 10
 const MAX_ANNOTATION_CHARS = 500
+const MAX_DETAIL_BODY_BYTES = 64 * 1024
+const MAX_DETAIL_COMMENTS = 20
+const MAX_COMMENT_BODY_BYTES = 8 * 1024
+const MAX_DETAIL_FILES = 50
 const FAILING_CONCLUSIONS = new Set(['failure', 'action_required', 'timed_out', 'cancelled', 'startup_failure'])
 const PASSING_CONCLUSIONS = new Set(['success', 'neutral', 'skipped'])
 const ANSI_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g')
@@ -279,6 +283,24 @@ export function parseGitHubRemoteUrl(rawUrl, allowedHosts = normalizeHosts()) {
   if (parts.length !== 2) return null
 
   return validateRepoTarget(host, parts[0], parts[1], allowedHosts)
+}
+
+export function parseGitHubRepoInput(raw, defaultHost = 'github.com', allowedHosts = normalizeHosts()) {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (trimmed.includes('://') || /^(?:[^@\s/]+@)?[A-Za-z0-9.-]+:[^\s]+$/.test(trimmed)) {
+    return parseGitHubRemoteUrl(trimmed, allowedHosts)
+  }
+  const clean = trimmed.replace(/^\/+/, '').replace(/\/+$/, '').replace(/\.git$/i, '')
+  const parts = clean.split('/').filter(Boolean)
+  if (parts.length === 2) {
+    return validateRepoTarget(defaultHost || 'github.com', parts[0], parts[1], allowedHosts)
+  }
+  if (parts.length === 3) {
+    return validateRepoTarget(parts[0], parts[1], parts[2], allowedHosts)
+  }
+  return null
 }
 
 export function parseGitRemotesOutput(text) {
@@ -1433,6 +1455,256 @@ export async function fetchGitHubPrChecks(target, prNumber, signal) {
       ...(check.logTail ? { logTail: check.logTail } : {}),
     })),
     truncated: failing.length > shown.length,
+    fetchedAt: Date.now(),
+  }
+}
+
+const PR_DETAIL_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    pullRequest(number: $number) {
+      number
+      title
+      url
+      state
+      isDraft
+      createdAt
+      updatedAt
+      mergedAt
+      closedAt
+      headRefName
+      baseRefName
+      reviewDecision
+      additions
+      deletions
+      changedFiles
+      body
+      author { login }
+      labels(first: 20) { nodes { name color } }
+      assignees(first: 10) { nodes { login } }
+      comments(last: ${MAX_DETAIL_COMMENTS}) {
+        totalCount
+        nodes {
+          author { login }
+          createdAt
+          updatedAt
+          body
+        }
+      }
+      files(first: ${MAX_DETAIL_FILES}) {
+        totalCount
+        nodes {
+          path
+          additions
+          deletions
+          changeType
+        }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            oid
+            statusCheckRollup { state }
+          }
+        }
+      }
+    }
+  }
+}
+`
+
+const ISSUE_DETAIL_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    issue(number: $number) {
+      number
+      title
+      url
+      state
+      stateReason
+      createdAt
+      updatedAt
+      closedAt
+      body
+      author { login }
+      labels(first: 20) { nodes { name color } }
+      assignees(first: 10) { nodes { login } }
+      comments(last: ${MAX_DETAIL_COMMENTS}) {
+        totalCount
+        nodes {
+          author { login }
+          createdAt
+          updatedAt
+          body
+        }
+      }
+    }
+  }
+}
+`
+
+function truncateUtf8(raw, maxBytes, suffix = '\n\n[... truncated ...]') {
+  const str = typeof raw === 'string' ? raw : ''
+  if (Buffer.byteLength(str, 'utf8') <= maxBytes) return { text: str, truncated: false }
+  const suffixBytes = Buffer.byteLength(suffix, 'utf8')
+  const budget = Math.max(0, maxBytes - suffixBytes)
+  let buf = Buffer.from(str, 'utf8').subarray(0, budget)
+  let end = buf.length
+  while (end > 0 && (buf[end - 1] & 0xc0) === 0x80) end--
+  if (end > 0) {
+    const lead = buf[end - 1]
+    const seqLen = (lead & 0x80) === 0 ? 1 : ((lead & 0xe0) === 0xc0 ? 2 : ((lead & 0xf0) === 0xe0 ? 3 : 4))
+    if (buf.length - (end - 1) < seqLen) buf = buf.subarray(0, end - 1)
+  }
+  return { text: `${buf.toString('utf8')}${suffix}`, truncated: true }
+}
+
+function mapDetailComments(connection) {
+  return (connection?.nodes ?? [])
+    .filter(Boolean)
+    .slice(-MAX_DETAIL_COMMENTS)
+    .map(node => {
+      const body = truncateUtf8(node.body ?? '', MAX_COMMENT_BODY_BYTES)
+      return {
+        author: node.author?.login ?? 'ghost',
+        createdAt: node.createdAt ?? null,
+        updatedAt: node.updatedAt ?? null,
+        body: body.text,
+        truncated: body.truncated,
+      }
+    })
+}
+
+function resolveDetailTarget(target, options) {
+  const hosts = options?.allowedHosts instanceof Set
+    ? options.allowedHosts
+    : (Array.isArray(options?.allowedHosts)
+      ? normalizeHosts(options.allowedHosts)
+      : normalizeHosts(target?.host ? [target.host] : undefined))
+  const validated = validateRepoTarget(target?.host, target?.owner, target?.repo, hosts)
+  if (!validated) throw new Error('Repository is not an allowed GitHub target.')
+  return validated
+}
+
+export async function fetchGitHubPrDetail(target, prNumber, signal, options = {}) {
+  if (!Number.isSafeInteger(prNumber) || prNumber <= 0) {
+    throw new Error('Invalid pull request number.')
+  }
+  const validated = resolveDetailTarget(target, options)
+  const payload = await runGhGraphqlTolerant([
+    'api', 'graphql',
+    '--hostname', validated.host,
+    '-f', `owner=${validated.owner}`,
+    '-f', `name=${validated.repo}`,
+    '-F', `number=${prNumber}`,
+    '-f', `query=${PR_DETAIL_QUERY}`,
+  ], signal)
+  const repoNode = payload?.data?.repository
+  if (!repoNode) {
+    throw new Error(payload?.errors?.[0]?.message || 'Repository not found.')
+  }
+  const prNode = repoNode.pullRequest
+  if (!prNode) {
+    throw new Error(payload?.errors?.[0]?.message || `Pull request #${prNumber} not found in ${validated.fullName}.`)
+  }
+  const canonicalFull = repoNode.nameWithOwner || validated.fullName
+  const [canonicalOwner, canonicalRepo] = canonicalFull.includes('/') ? canonicalFull.split('/') : [validated.owner, validated.repo]
+  const body = truncateUtf8(prNode.body ?? '', MAX_DETAIL_BODY_BYTES)
+  const comments = mapDetailComments(prNode.comments)
+  const files = (prNode.files?.nodes ?? [])
+    .filter(Boolean)
+    .slice(0, MAX_DETAIL_FILES)
+    .map(file => ({
+      path: typeof file.path === 'string' ? file.path : '',
+      additions: Number.isFinite(file.additions) ? file.additions : 0,
+      deletions: Number.isFinite(file.deletions) ? file.deletions : 0,
+      changeType: typeof file.changeType === 'string' ? file.changeType : null,
+    }))
+  const lastCommit = prNode.commits?.nodes?.[0]?.commit
+  return {
+    kind: 'pr',
+    host: validated.host,
+    owner: canonicalOwner,
+    repo: canonicalRepo,
+    fullName: canonicalFull,
+    number: prNode.number,
+    title: prNode.title ?? '',
+    url: prNode.url ?? `${validated.url}/pull/${prNumber}`,
+    state: prNode.state ?? 'UNKNOWN',
+    isDraft: Boolean(prNode.isDraft),
+    createdAt: prNode.createdAt ?? null,
+    updatedAt: prNode.updatedAt ?? null,
+    mergedAt: prNode.mergedAt ?? null,
+    closedAt: prNode.closedAt ?? null,
+    headRefName: prNode.headRefName ?? '',
+    baseRefName: prNode.baseRefName ?? '',
+    reviewDecision: prNode.reviewDecision ?? null,
+    checksState: lastCommit?.statusCheckRollup?.state ?? null,
+    headSha: lastCommit?.oid ?? null,
+    additions: prNode.additions ?? 0,
+    deletions: prNode.deletions ?? 0,
+    changedFiles: prNode.changedFiles ?? 0,
+    author: prNode.author?.login ?? 'ghost',
+    labels: mapLabels(prNode.labels),
+    assignees: (prNode.assignees?.nodes ?? []).filter(Boolean).map(user => user.login),
+    body: body.text,
+    bodyTruncated: body.truncated,
+    commentsCount: prNode.comments?.totalCount ?? comments.length,
+    comments,
+    filesCount: prNode.files?.totalCount ?? files.length,
+    files,
+    fetchedAt: Date.now(),
+  }
+}
+
+export async function fetchGitHubIssueDetail(target, issueNumber, signal, options = {}) {
+  if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0) {
+    throw new Error('Invalid issue number.')
+  }
+  const validated = resolveDetailTarget(target, options)
+  const payload = await runGhGraphqlTolerant([
+    'api', 'graphql',
+    '--hostname', validated.host,
+    '-f', `owner=${validated.owner}`,
+    '-f', `name=${validated.repo}`,
+    '-F', `number=${issueNumber}`,
+    '-f', `query=${ISSUE_DETAIL_QUERY}`,
+  ], signal)
+  const repoNode = payload?.data?.repository
+  if (!repoNode) {
+    throw new Error(payload?.errors?.[0]?.message || 'Repository not found.')
+  }
+  const issueNode = repoNode.issue
+  if (!issueNode) {
+    throw new Error(payload?.errors?.[0]?.message || `Issue #${issueNumber} not found in ${validated.fullName}.`)
+  }
+  const canonicalFull = repoNode.nameWithOwner || validated.fullName
+  const [canonicalOwner, canonicalRepo] = canonicalFull.includes('/') ? canonicalFull.split('/') : [validated.owner, validated.repo]
+  const body = truncateUtf8(issueNode.body ?? '', MAX_DETAIL_BODY_BYTES)
+  const comments = mapDetailComments(issueNode.comments)
+  return {
+    kind: 'issue',
+    host: validated.host,
+    owner: canonicalOwner,
+    repo: canonicalRepo,
+    fullName: canonicalFull,
+    number: issueNode.number,
+    title: issueNode.title ?? '',
+    url: issueNode.url ?? `${validated.url}/issues/${issueNumber}`,
+    state: issueNode.state ?? 'UNKNOWN',
+    stateReason: issueNode.stateReason ?? null,
+    createdAt: issueNode.createdAt ?? null,
+    updatedAt: issueNode.updatedAt ?? null,
+    closedAt: issueNode.closedAt ?? null,
+    author: issueNode.author?.login ?? 'ghost',
+    labels: mapLabels(issueNode.labels),
+    assignees: (issueNode.assignees?.nodes ?? []).filter(Boolean).map(user => user.login),
+    body: body.text,
+    bodyTruncated: body.truncated,
+    commentsCount: issueNode.comments?.totalCount ?? comments.length,
+    comments,
     fetchedAt: Date.now(),
   }
 }

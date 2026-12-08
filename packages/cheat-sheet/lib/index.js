@@ -1,6 +1,8 @@
 import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { attachDshFsHostRuntime, attachWritableDirGrant } from './dsh-fs.js'
+import { MOUNT_ID, createCheatSheetFsStore, pinnedEqual } from './fs-store.js'
 import {
   DOMAIN_SPEC, InputError, applyManualBackfill, explicitSkill, isSkillName, loadedSkill, recordUse, setPinned,
 } from './state.js'
@@ -109,17 +111,57 @@ export async function apply(ctx) {
   const domain = await openDomain(ctx)
   let closed = false
   let tail = Promise.resolve()
-  const write = change => {
-    const result = tail.then(async () => {
-      if (closed) return domain.global.get()
-      const current = domain.global.get()
-      const next = change(current)
-      if (next !== current) await domain.global.set(next)
-      return domain.global.get()
-    })
+
+  const enqueue = fn => {
+    const result = tail.then(fn)
     tail = result.catch(() => {})
     return result
   }
+
+  const bus = attachDshFsHostRuntime(ctx)
+  const fsStore = createCheatSheetFsStore({
+    bus,
+    logger: ctx.logger,
+    getState: () => domain.global.get(),
+    applyExternalPinned: async (nextPinned, meta = {}) => {
+      if (closed) return
+      const current = domain.global.get()
+      if (!pinnedEqual(current.pinned, nextPinned)) {
+        await domain.global.set({ ...current, pinned: nextPinned })
+      }
+      bus.emitChange({ mount: MOUNT_ID, rev: meta.rev, ...(meta.path ? { path: meta.path } : {}) })
+    },
+    enqueue,
+  })
+  attachWritableDirGrant(ctx, () => fsStore.getPrefsDir())
+
+  const write = change => enqueue(async () => {
+    if (closed) return domain.global.get()
+    const current = domain.global.get()
+    const next = change(current)
+    if (next !== current) {
+      await domain.global.set(next)
+      if (!closed) {
+        if (!pinnedEqual(current.pinned, next.pinned)) {
+          try {
+            await fsStore.syncPinnedToDisk(next.pinned)
+          } catch (error) {
+            ctx.logger?.warn?.(`cheat-sheet: DSH-FS sync failed: ${error?.message ?? error}`)
+          }
+        }
+        if (next.counts !== current.counts
+          || next.manualCounts !== current.manualCounts
+          || next.manualBackfilled !== current.manualBackfilled) {
+          try {
+            await fsStore.syncUsageMirror(next)
+          } catch (error) {
+            ctx.logger?.warn?.(`cheat-sheet: usage mirror sync failed: ${error?.message ?? error}`)
+          }
+        }
+      }
+    }
+    return domain.global.get()
+  })
   const pendingUses = []
   let observeTimer = null
   const flushUses = () => {
@@ -134,9 +176,20 @@ export async function apply(ctx) {
   ctx.effect(() => async () => {
     await flushUses().catch(() => {})
     closed = true
+    fsStore.dispose()
     await tail
     await domain.close()
   }, 'cheat-sheet: storage')
+
+  try {
+    const current = domain.global.get()
+    const syncedPinned = await fsStore.init(current)
+    if (!closed && Array.isArray(syncedPinned) && !pinnedEqual(current.pinned, syncedPinned)) {
+      await domain.global.set({ ...domain.global.get(), pinned: syncedPinned })
+    }
+  } catch (error) {
+    ctx.logger?.warn?.(`cheat-sheet: DSH-FS init failed: ${error?.message ?? error}`)
+  }
 
   const operate = async op => {
     if (op?.action === 'state') {

@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { Schema, WebSocket } from './runtime.js'
 import {
   HubHttpError,
@@ -13,7 +14,9 @@ import {
 } from './hub.js'
 import { HUB_SERVER, HubBridge } from './bridge.js'
 import { resolveModes } from './catalog.js'
-import { HubApi, ApiError, apiFailure, registerApiTools } from './api.js'
+import { HubApi, ApiError, apiFailure, registerApiTools, remoteMutationApproval } from './api.js'
+import { attachDshFsHostRuntime } from './dsh-fs.js'
+import { createPaseoFsStore } from './fs-store.js'
 import { getCachedHostMachineKind, primeHostMachineKind, resolveHostname, waitForHostMachineKind } from './machine.js'
 
 export const name = 'paseo-hub'
@@ -588,16 +591,44 @@ async function openDomain(ctx) {
 
 export function apply(ctx, config) {
   void primeHostMachineKind()
+  const bus = attachDshFsHostRuntime(ctx)
+  const fsStore = createPaseoFsStore({ bus, logger: ctx.logger })
+  let registeredRoot = fsStore.rwRoot
+  const registerPaseoMount = rootDir => bus.registerMount({
+    id: 'paseo',
+    plugin: 'dsh-paseo-hub',
+    scope: 'global-rw',
+    root: rootDir,
+    mode: 'rw',
+    schemaFile: join(rootDir, '_SCHEMA.md'),
+    summary: 'Paseo Hub GitOps trigger YAML (triggers/<name>.yaml) and legacy .paseo/ bundles (projects/<slug>/.paseo/)',
+    validateWrite: input => fsStore.validateWrite(input),
+    commitWrite: input => fsStore.commitWrite(input),
+  })
+  let unregisterMount = registerPaseoMount(registeredRoot)
   let connector
   let store
   let journal
-  const api = new HubApi(ctx.credentials, { add: entry => journal?.add(entry) })
+  const api = new HubApi(ctx.credentials, { add: entry => journal?.add(entry) }, {
+    fsStore,
+    getDaemonSnapshot: () => connector?.snapshot?.() ?? null,
+  })
   const fibers = new Map()
   const toolCalls = new WeakMap()
   const outcomeWrites = new Map()
   let closing = false
+  const fsInit = fsStore.initialize().then(({ rwRoot }) => {
+    if (!closing && rwRoot !== registeredRoot) {
+      unregisterMount?.()
+      registeredRoot = rwRoot
+      unregisterMount = registerPaseoMount(registeredRoot)
+    }
+  }).catch(error => {
+    ctx.logger?.warn?.(`paseo-hub: DSH-FS init failed: ${error?.message ?? error}`)
+  })
   const ready = openDomain(ctx).then(async domain => {
     if (closing) return domain
+    await fsInit
     store = new RunStore(domain)
     journal = new Journal(domain, (level, msg) => ctx.logger?.[level]?.(`paseo-hub: ${msg}`))
     connector = new Connector(ctx, config, domain, store, journal)
@@ -605,9 +636,11 @@ export function apply(ctx, config) {
     return domain
   })
   ready.catch(error => ctx.logger?.error?.(`paseo-hub: storage unavailable: ${error?.message ?? error}`))
-  registerApiTools(ctx, api, ready)
+  registerApiTools(ctx, api, ready, fsStore)
   ctx.effect(() => async () => {
     closing = true
+    unregisterMount?.()
+    unregisterMount = null
     await connector?.stop()
     await Promise.allSettled(Array.from(fibers.values(), fiber => fiber?.dispose?.()))
     fibers.clear()
@@ -718,6 +751,8 @@ export function apply(ctx, config) {
   ctx.on('tools/pre-execute', async (exec, next) => {
     const run = exec.agent === undefined ? undefined : store?.bySession(exec.agent.id)
     if (run !== undefined && run.preapproved?.some(tool => exec.name === `mcp__${HUB_SERVER}__${tool}`)) return { kind: 'allow' }
+    const approval = remoteMutationApproval(exec)
+    if (approval !== null) return approval
     return next()
   }, { prepend: true })
 

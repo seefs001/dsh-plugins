@@ -1,3 +1,7 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve as resolvePath } from 'node:path'
 import { addPiAiRequestTransform, catalogProvidersWithApi } from './pi-ai-hook.js'
 
 export const name = 'service-tier'
@@ -89,8 +93,51 @@ export function serviceTierTransform(readTiers) {
   }
 }
 
+function getDshHomeDir() {
+  const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  return custom ? resolvePath(custom) : join(homedir(), '.dsh')
+}
+
+async function writeRoAtomic(targetPath, text) {
+  const abs = resolvePath(targetPath)
+  const dir = dirname(abs)
+  await mkdir(dir, { recursive: true })
+  const digest = createHash('sha256').update(text).digest('hex')
+  try {
+    const prev = await readFile(abs, 'utf8')
+    if (createHash('sha256').update(prev).digest('hex') === digest) return
+  } catch {}
+  const tmp = join(dir, `.${basename(abs)}.tmp.${process.pid}.${randomBytes(3).toString('hex')}`)
+  try {
+    await writeFile(tmp, text, { encoding: 'utf8', mode: 0o444 })
+    if (process.platform === 'win32') await chmod(abs, 0o644).catch(() => {})
+    await rename(tmp, abs)
+    await chmod(abs, 0o444).catch(() => {})
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
+export function serializeServiceTiersYaml(raw) {
+  const entries = Object.entries(normalizeTiers(raw)).toSorted(([a], [b]) => a.localeCompare(b))
+  if (entries.length === 0) return 'tiers: {}\n'
+  const lines = ['tiers:']
+  for (const [key, value] of entries) {
+    lines.push(`  ${JSON.stringify(key)}: ${JSON.stringify(value)}`)
+  }
+  return `${lines.join('\n')}\n`
+}
+
 export async function apply(ctx, config) {
   let tiers = normalizeTiers(config?.tiers)
+  let mirrorTail = Promise.resolve()
+  const exportMirror = snapshot => {
+    const target = join(getDshHomeDir(), 'ro', 'config', 'service-tiers.yaml')
+    const text = serializeServiceTiersYaml(snapshot)
+    mirrorTail = mirrorTail.then(() => writeRoAtomic(target, text)).catch(() => {})
+  }
+  exportMirror(tiers)
 
   let disposed = false
   let hook = null
@@ -149,6 +196,7 @@ export async function apply(ctx, config) {
           return { ...current, tiers: next }
         })
         tiers = next
+        exportMirror(tiers)
         sendJson(res, 200, { tiers })
       } catch (error) {
         sendJson(res, 409, { message: error?.message ?? String(error) })

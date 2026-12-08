@@ -1,14 +1,22 @@
+import { join } from 'node:path'
+import { safePathSegment } from './dsh-fs.js'
+import { createPaseoFsStore } from './fs-store.js'
 import { normalizeHubOrigin } from './hub.js'
+import { resolveHostname } from './machine.js'
 
 const CREDENTIAL_KEY = 'paseo-hub/api'
 const WRITE_ACTIONS = new Set(['install-trigger', 'install-configuration', 'dispatch', 'rotate-webhook-secret'])
+const SYNC_APPROVAL_ACTIONS = new Set(['apply', 'rotate-webhook-secret'])
+const LEGACY_APPROVAL_ACTIONS = new Set(['install-trigger', 'install-configuration', 'rotate-webhook-secret'])
 export const API_ACTIONS = ['status', 'check', 'projects', 'triggers', 'get-trigger', 'resources', 'setup-resources', 'validate-trigger', 'install-trigger', 'rotate-webhook-secret', 'validate-configuration', 'install-configuration', 'dispatch', 'run-journal']
+export const SYNC_ACTIONS = ['status', 'check', 'pull', 'validate', 'apply', 'dispatch', 'rotate-webhook-secret']
 const ENDPOINTS = {
   credential: ['GET', '/api/v1/credential', null],
   projects: ['GET', '/api/v1/projects', 'projects:read'],
   triggers: ['GET', '/api/v1/triggers', 'configuration:validate'],
   resources: ['GET', '/api/v1/configuration-resources', 'configuration:validate'],
   'setup-resources': ['GET', '/api/v1/setup-resources', 'configuration:validate'],
+  configuration: ['GET', '/api/v1/configurations', 'configuration:validate'],
   'validate-trigger': ['POST', '/api/v1/triggers/validate', 'configuration:validate'],
   'install-trigger': ['POST', '/api/v1/triggers/install', 'configuration:install'],
   'rotate-webhook-secret': ['POST', '/api/v1/triggers/webhook-secret', 'configuration:install'],
@@ -33,6 +41,26 @@ const pageOf = (items, args) => {
   const page = Math.max(1, Math.min(pages, Number.parseInt(args.page, 10) || 1))
   return { items: items.slice((page - 1) * pageSize, page * pageSize), total: items.length, page, pageSize, pages }
 }
+const stripOrigin = value => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const copy = { ...value }
+  delete copy.origin
+  return copy
+}
+const arrayCounts = value => {
+  if (!value || typeof value !== 'object') return {}
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => Array.isArray(item)).map(([key, item]) => [key, item.length]))
+}
+const parseExecArguments = raw => {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+    } catch {}
+  }
+  return null
+}
 
 export class ApiError extends Error {
   constructor(message, status = 400, extra = {}) {
@@ -43,10 +71,47 @@ export class ApiError extends Error {
 }
 export const apiFailure = error => ({ message: error?.message ?? String(error), ...(error instanceof ApiError ? error.extra : {}) })
 
+export function remoteMutationApproval(exec) {
+  const name = exec?.name
+  if (name !== 'paseo_sync' && name !== 'paseo_hub_write') return null
+  const args = parseExecArguments(exec?.arguments)
+  const action = typeof args?.action === 'string' ? args.action : ''
+  if (name === 'paseo_sync' && !SYNC_APPROVAL_ACTIONS.has(action)) return null
+  if (name === 'paseo_hub_write' && !LEGACY_APPROVAL_ACTIONS.has(action)) return null
+
+  if (action === 'rotate-webhook-secret') {
+    const target = args?.trigger || args?.triggerId || args?.projectSlug || 'webhook trigger'
+    const en = `Rotate the remote Paseo Hub webhook secret for ${target}. The existing secret will stop working immediately.`
+    const zh = `轮换远端 Paseo Hub 触发器 ${target} 的 Webhook 密钥，旧密钥将立即失效。`
+    return { kind: 'ask', reason: en, displayReason: { en, zh } }
+  }
+  const target = args?.path || args?.trigger || args?.projectSlug || (action === 'install-configuration' ? 'legacy configuration' : 'trigger YAML')
+  const en = `Install remote Paseo Hub configuration (${target}). This replaces or activates the remote trigger immediately.`
+  const zh = `将配置（${target}）安装到远端 Paseo Hub，生效后将立即替换或激活远端触发器。`
+  return { kind: 'ask', reason: en, displayReason: { en, zh } }
+}
+
 export class HubApi {
-  constructor(credentials, journal) {
+  constructor(credentials, journal, options = {}) {
     this.credentials = credentials
     this.journal = journal
+    this.fsStore = options.fsStore ?? null
+    this.getDaemonSnapshot = typeof options.getDaemonSnapshot === 'function' ? options.getDaemonSnapshot : null
+  }
+
+  daemonSummary() {
+    const snap = this.getDaemonSnapshot?.()
+    if (!snap || typeof snap !== 'object') return null
+    return {
+      state: snap.state ?? null,
+      hubOrigin: snap.hubOrigin ?? null,
+      daemonId: snap.daemonId ?? null,
+      slug: snap.slug ?? null,
+      permissions: Array.isArray(snap.permissions) ? snap.permissions : [],
+      enrolledAt: snap.enrolledAt ?? null,
+      connectedAt: snap.connectedAt ?? null,
+      lastError: snap.lastError ?? null,
+    }
   }
 
   async credential() {
@@ -108,10 +173,36 @@ export class HubApi {
     return payload
   }
 
-  async run(args, { source = 'page', signal } = {}) {
+  async fetchConfiguration(saved, projectSlug, signal) {
+    try {
+      const payload = await this.request(saved, 'configuration', undefined, signal, {
+        query: new URLSearchParams({ projectSlug }).toString(),
+      })
+      if (Array.isArray(payload?.files)) return payload.files
+      if (Array.isArray(payload?.configuration?.files)) return payload.configuration.files
+      return null
+    } catch (error) {
+      if (error?.status === 404 || error?.status === 405) return null
+      throw error
+    }
+  }
+
+  async recordStatusSnapshot(patch) {
+    if (!this.fsStore) return
+    await this.fsStore.writeStatusSnapshot(patch, { merge: true }).catch(() => {})
+  }
+
+  async run(args, { source = 'page', signal, skipSnapshot = false } = {}) {
     if (!API_ACTIONS.includes(args?.action)) throw new Error('Unknown Hub API action')
     const { action } = args
-    if (action === 'status') return this.status()
+    if (action === 'status') {
+      const status = await this.status()
+      if (!skipSnapshot) {
+        const daemon = this.daemonSummary()
+        await this.recordStatusSnapshot({ origin: status.origin, api: status, ...(daemon ? { daemon } : {}) })
+      }
+      return status
+    }
     const saved = await this.credential()
     if (!saved) throw new Error('Configure an organization API key in Paseo Hub → Hub API first')
     if (source === 'agent' && WRITE_ACTIONS.has(action) && !saved.toolWrites) throw new ApiError('Agent writes are disabled; enable them in Paseo Hub → Hub API.', 403)
@@ -122,16 +213,28 @@ export class HubApi {
       } catch (error) {
         if (error?.status !== 404 && error?.status !== 405) throw error
       }
+      let out
       if (credential !== null) {
-        return { origin: saved.origin, credential, scopes: credential.scopes }
+        out = { origin: saved.origin, credential, scopes: credential.scopes }
+      } else {
+        const results = await Promise.all(['projects', 'triggers', 'resources'].map(async op => {
+          try {
+            const result = await this.request(saved, op, undefined, signal)
+            return { action: op, ok: true, counts: arrayCounts(result) }
+          } catch (error) { return { action: op, ok: false, ...apiFailure(error) } }
+        }))
+        out = { origin: saved.origin, results, note: 'Read checks only; write scopes are verified by Hub on use.' }
       }
-      const results = await Promise.all(['projects', 'triggers', 'resources'].map(async op => {
-        try {
-          const result = await this.request(saved, op, undefined, signal)
-          return { action: op, ok: true, counts: Object.fromEntries(Object.entries(result).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.length])) }
-        } catch (error) { return { action: op, ok: false, ...apiFailure(error) } }
-      }))
-      return { origin: saved.origin, results, note: 'Read checks only; write scopes are verified by Hub on use.' }
+      if (!skipSnapshot) {
+        const daemon = this.daemonSummary()
+        await this.recordStatusSnapshot({
+          origin: saved.origin,
+          api: { configured: true, origin: saved.origin, toolWrites: saved.toolWrites === true },
+          ...(daemon ? { daemon } : {}),
+          check: stripOrigin(out),
+        })
+      }
+      return out
     }
     let body
     if (action === 'validate-trigger') {
@@ -188,6 +291,7 @@ export class HubApi {
         const result = await this.request(saved, 'triggers', undefined, signal, { query: params.toString() })
         const list = result.triggers
         if (!Array.isArray(list)) throw new ApiError('Invalid Hub response: missing triggers', 502)
+        let out
         if (typeof result.total === 'number') {
           const pages = Math.max(1, Math.ceil(result.total / pageSize))
           const items = list.map(item => ({
@@ -198,12 +302,17 @@ export class HubApi {
             ...item.revisionId ? { revisionId: item.revisionId } : {},
             ...item.version ? { version: item.version } : {},
           }))
-          return { origin: saved.origin, items, total: result.total, page: Math.min(page, pages), pageSize, pages, nextCursor: result.nextCursor ?? null }
+          out = { origin: saved.origin, items, total: result.total, page: Math.min(page, pages), pageSize, pages, nextCursor: result.nextCursor ?? null }
+        } else {
+          const lower = q.toLowerCase()
+          const filtered = list.filter(item => !lower || [item.name, item.id].some(v => v?.toLowerCase().includes(lower)))
+            .map(item => ({ id: item.id, name: item.name, enabled: item.enabled, format: item.format }))
+          out = { origin: saved.origin, ...pageOf(filtered, args) }
         }
-        const lower = q.toLowerCase()
-        const filtered = list.filter(item => !lower || [item.name, item.id].some(v => v?.toLowerCase().includes(lower)))
-          .map(item => ({ id: item.id, name: item.name, enabled: item.enabled, format: item.format }))
-        return { origin: saved.origin, ...pageOf(filtered, args) }
+        if (!skipSnapshot) {
+          await this.recordStatusSnapshot({ origin: saved.origin, triggers: { ok: true, ...stripOrigin(out) } })
+        }
+        return out
       }
       const result = await this.request(saved, action, body, signal)
       if (action === 'projects') {
@@ -211,7 +320,18 @@ export class HubApi {
         const list = result.projects
         if (!Array.isArray(list)) throw new ApiError('Invalid Hub response: missing projects', 502)
         const filtered = list.filter(item => !q || [item.name, item.slug, item.id].some(v => v?.toLowerCase().includes(q)))
-        return { origin: saved.origin, ...pageOf(filtered, args) }
+        const out = { origin: saved.origin, ...pageOf(filtered, args) }
+        if (!skipSnapshot) {
+          await this.recordStatusSnapshot({ origin: saved.origin, projects: { ok: true, ...stripOrigin(out) } })
+        }
+        return out
+      }
+      if (action === 'resources' && !skipSnapshot) {
+        await this.recordStatusSnapshot({ origin: saved.origin, resources: { ok: true, ...result } })
+      } else if (action === 'setup-resources' && !skipSnapshot) {
+        await this.recordStatusSnapshot({ origin: saved.origin, setupResources: { ok: true, ...result } })
+      } else if (action === 'run-journal' && !skipSnapshot && this.fsStore) {
+        await this.fsStore.writeRunJournal(body.triggerRunId, result).catch(() => {})
       }
       if (WRITE_ACTIONS.has(action) || action.startsWith('validate-')) {
         const label = result.name ?? result.configuredTriggerName ?? result.projectSlug ?? (action === 'rotate-webhook-secret' ? body.triggerId : '')
@@ -225,7 +345,418 @@ export class HubApi {
   }
 }
 
-export function registerApiTools(ctx, api, ready) {
+function settledSection(settled) {
+  if (settled.status === 'fulfilled') return { ok: true, ...stripOrigin(settled.value) }
+  return { ok: false, ...apiFailure(settled.reason) }
+}
+
+export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
+  if (!SYNC_ACTIONS.includes(args?.action)) throw new Error('Unknown paseo_sync action')
+  const { action } = args
+
+  if (action === 'status' || action === 'check') {
+    const apiStatus = await api.status()
+    const daemon = api.daemonSummary()
+    if (!apiStatus.configured) {
+      if (action === 'check') throw new Error('Configure an organization API key in Paseo Hub → Hub API first')
+      const path = await fsStore.writeStatusSnapshot({
+        origin: null,
+        api: apiStatus,
+        ...(daemon ? { daemon } : {}),
+        remote: null,
+      })
+      return {
+        ok: true,
+        action,
+        configured: false,
+        origin: null,
+        toolWrites: false,
+        ...(daemon ? { daemon } : {}),
+        path,
+      }
+    }
+    const checkResult = action === 'check'
+      ? await api.run({ action: 'check' }, { source: 'agent', signal, skipSnapshot: true })
+      : null
+    const listArgs = {
+      ...(args.query ? { query: args.query } : {}),
+      ...(args.cursor ? { cursor: args.cursor } : {}),
+      page: args.page ?? 1,
+      pageSize: args.pageSize ?? 100,
+    }
+    const [projectsRes, triggersRes, resourcesRes, setupRes] = await Promise.allSettled([
+      api.run({ action: 'projects', ...listArgs }, { source: 'agent', signal, skipSnapshot: true }),
+      api.run({ action: 'triggers', ...listArgs }, { source: 'agent', signal, skipSnapshot: true }),
+      api.run({ action: 'resources' }, { source: 'agent', signal, skipSnapshot: true }),
+      api.run({ action: 'setup-resources' }, { source: 'agent', signal, skipSnapshot: true }),
+    ])
+    const projectsSnap = settledSection(projectsRes)
+    const triggersSnap = settledSection(triggersRes)
+    const resourcesSnap = settledSection(resourcesRes)
+    const setupSnap = settledSection(setupRes)
+    const path = await fsStore.writeStatusSnapshot({
+      origin: apiStatus.origin,
+      api: apiStatus,
+      ...(daemon ? { daemon } : {}),
+      ...(checkResult ? { check: stripOrigin(checkResult) } : {}),
+      projects: projectsSnap,
+      triggers: triggersSnap,
+      resources: resourcesSnap,
+      setupResources: setupSnap,
+    }, { merge: true })
+    return {
+      ok: true,
+      action,
+      configured: apiStatus.configured,
+      origin: apiStatus.origin,
+      toolWrites: apiStatus.toolWrites,
+      ...(daemon ? { daemon } : {}),
+      ...(checkResult ? { check: stripOrigin(checkResult) } : {}),
+      summary: {
+        projects: projectsSnap.ok
+          ? {
+              ok: true,
+              total: projectsSnap.total ?? projectsSnap.items?.length ?? 0,
+              items: (projectsSnap.items ?? []).slice(0, 20).map(p => ({ id: p.id, slug: p.slug, name: p.name })),
+            }
+          : projectsSnap,
+        triggers: triggersSnap.ok
+          ? {
+              ok: true,
+              total: triggersSnap.total ?? triggersSnap.items?.length ?? 0,
+              nextCursor: triggersSnap.nextCursor ?? null,
+              items: (triggersSnap.items ?? []).slice(0, 20).map(item => ({
+                id: item.id,
+                name: item.name,
+                enabled: item.enabled,
+                format: item.format,
+                ...(item.revisionId ? { revisionId: item.revisionId } : {}),
+              })),
+            }
+          : triggersSnap,
+        resources: resourcesSnap.ok ? { ok: true, counts: arrayCounts(resourcesSnap) } : resourcesSnap,
+        setupResources: setupSnap.ok ? { ok: true, counts: arrayCounts(setupSnap) } : setupSnap,
+      },
+      path,
+    }
+  }
+
+  if (action === 'pull') {
+    const target = args.target
+      || (args.runId ? 'journal'
+        : args.trigger ? 'trigger'
+          : args.projectSlug ? 'bundle' : 'triggers')
+
+    if (target === 'journal') {
+      const runId = text(args.runId, 'runId', 100)
+      const result = await api.run({ action: 'run-journal', triggerRunId: runId }, { source: 'agent', signal, skipSnapshot: true })
+      const written = await fsStore.writeRunJournal(runId, result)
+      return {
+        ok: true,
+        action: 'pull',
+        target: 'journal',
+        origin: result.origin,
+        runId,
+        path: written.path,
+        entryCount: written.entryCount,
+        summary: written.meta,
+      }
+    }
+
+    if (target === 'trigger') {
+      const triggerKey = text(args.trigger, 'trigger', 200)
+      const { origin, trigger } = await api.run({ action: 'get-trigger', name: triggerKey }, { source: 'agent', signal })
+      if (typeof trigger?.yaml === 'string' && trigger.yaml.trim()) {
+        const localPath = await fsStore.writeTriggerFile(trigger.name || triggerKey, trigger.yaml, trigger.revisionId ?? null)
+        return {
+          ok: true,
+          action: 'pull',
+          target: 'trigger',
+          origin,
+          path: localPath,
+          trigger: {
+            id: trigger.id ?? null,
+            name: trigger.name ?? triggerKey,
+            enabled: trigger.enabled ?? null,
+            format: trigger.format ?? null,
+            revisionId: trigger.revisionId ?? null,
+            version: trigger.version ?? null,
+          },
+        }
+      }
+      if (Array.isArray(trigger?.files) && trigger.files.length > 0) {
+        const slug = args.projectSlug || trigger.projectSlug || trigger.name || triggerKey
+        const written = await fsStore.writeBundleFiles(slug, trigger.files)
+        return {
+          ok: true,
+          action: 'pull',
+          target: 'bundle',
+          origin,
+          projectSlug: slug,
+          root: written.root,
+          paths: written.paths,
+          fileCount: written.paths.length,
+        }
+      }
+      throw new ApiError(`Trigger "${triggerKey}" did not return YAML content from Hub.`, 502)
+    }
+
+    if (target === 'bundle') {
+      const projectSlug = text(args.projectSlug, 'projectSlug', 100)
+      const saved = await api.credential()
+      if (!saved) throw new Error('Configure an organization API key in Paseo Hub → Hub API first')
+      let files = null
+      try {
+        const listed = await api.run({ action: 'projects', query: projectSlug, pageSize: 100 }, { source: 'agent', signal, skipSnapshot: true })
+        const project = listed.items?.find(item => item.slug === projectSlug || item.id === projectSlug)
+        if (Array.isArray(project?.files) && project.files.length > 0) files = project.files
+        else if (Array.isArray(project?.configuration?.files) && project.configuration.files.length > 0) files = project.configuration.files
+      } catch (error) {
+        if (error?.status !== 403 && error?.status !== 404) throw error
+      }
+      if (!files) {
+        files = await api.fetchConfiguration(saved, projectSlug, signal)
+      }
+      if (Array.isArray(files) && files.length > 0) {
+        const written = await fsStore.writeBundleFiles(projectSlug, files)
+        return {
+          ok: true,
+          action: 'pull',
+          target: 'bundle',
+          origin: saved.origin,
+          projectSlug,
+          root: written.root,
+          paths: written.paths,
+          fileCount: written.paths.length,
+        }
+      }
+      const expectedDir = join(fsStore.projectsDir, safePathSegment(projectSlug, 'project'), '.paseo')
+      return {
+        ok: false,
+        action: 'pull',
+        target: 'bundle',
+        code: 'unsupported_remote_bundle_pull',
+        origin: saved.origin,
+        projectSlug,
+        path: expectedDir,
+        message: 'This Paseo Hub server does not expose a remote legacy configuration download endpoint. Author or edit files under the returned .paseo/ directory, then run paseo_sync validate and apply.',
+      }
+    }
+
+    const listed = await api.run({
+      action: 'triggers',
+      ...(args.query ? { query: args.query } : {}),
+      ...(args.cursor ? { cursor: args.cursor } : {}),
+      page: args.page ?? 1,
+      pageSize: args.pageSize ?? 50,
+    }, { source: 'agent', signal, skipSnapshot: true })
+    const items = Array.isArray(listed.items) ? listed.items : []
+    const pulled = []
+    const skipped = []
+    const concurrency = 4
+    for (let i = 0; i < items.length; i += concurrency) {
+      const batch = items.slice(i, i + concurrency)
+      const results = await Promise.allSettled(batch.map(async item => {
+        const fetched = await api.run({ action: 'get-trigger', name: item.id || item.name }, { source: 'agent', signal })
+        const trig = fetched.trigger
+        if (typeof trig?.yaml !== 'string' || !trig.yaml.trim()) {
+          return { skipped: true, id: item.id ?? null, name: item.name ?? null, reason: 'no_yaml' }
+        }
+        const localPath = await fsStore.writeTriggerFile(trig.name || item.name || item.id, trig.yaml, trig.revisionId ?? item.revisionId ?? null)
+        return {
+          skipped: false,
+          id: trig.id ?? item.id ?? null,
+          name: trig.name ?? item.name ?? null,
+          revisionId: trig.revisionId ?? item.revisionId ?? null,
+          path: localPath,
+        }
+      }))
+      for (let j = 0; j < results.length; j++) {
+        const res = results[j]
+        const item = batch[j]
+        if (res.status === 'fulfilled') {
+          if (res.value.skipped) skipped.push(res.value)
+          else pulled.push({ id: res.value.id, name: res.value.name, revisionId: res.value.revisionId, path: res.value.path })
+        } else {
+          skipped.push({ id: item.id ?? null, name: item.name ?? null, reason: res.reason?.message ?? String(res.reason) })
+        }
+      }
+    }
+    let statusPath = null
+    if (target === 'all') {
+      try {
+        const statusRes = await runPaseoSync(api, fsStore, { action: 'status', query: args.query, page: args.page, pageSize: args.pageSize }, { signal })
+        statusPath = statusRes.path ?? null
+      } catch {}
+    }
+    return {
+      ok: true,
+      action: 'pull',
+      target,
+      origin: listed.origin,
+      paths: pulled.map(item => item.path),
+      pulled,
+      ...(skipped.length > 0 ? { skipped } : {}),
+      total: listed.total ?? items.length,
+      nextCursor: listed.nextCursor ?? null,
+      ...(statusPath ? { statusPath } : {}),
+    }
+  }
+
+  if (action === 'validate') {
+    const target = await fsStore.resolveLocalTarget({ path: args.path, trigger: args.trigger, projectSlug: args.projectSlug })
+    if (target.kind === 'trigger') {
+      const local = await fsStore.readTriggerFile(target.path)
+      const result = await api.run({ action: 'validate-trigger', yaml: local.yaml }, { source: 'agent', signal })
+      return {
+        ok: true,
+        action: 'validate',
+        kind: 'trigger',
+        path: local.path,
+        ...(local.revisionId ? { localRevisionId: local.revisionId } : {}),
+        ...result,
+      }
+    }
+    const projectSlug = text(args.projectSlug || target.inferredSlug, 'projectSlug', 100)
+    const bundle = await fsStore.readBundleDirectory(target.path)
+    const result = await api.run({ action: 'validate-configuration', projectSlug, files: bundle.files }, { source: 'agent', signal })
+    return {
+      ok: true,
+      action: 'validate',
+      kind: 'configuration',
+      projectSlug,
+      path: bundle.path,
+      fileCount: bundle.files.length,
+      ...result,
+    }
+  }
+
+  if (action === 'apply') {
+    const saved = await api.credential()
+    if (!saved) throw new Error('Configure an organization API key in Paseo Hub → Hub API first')
+    if (!saved.toolWrites) throw new ApiError('Agent writes are disabled; enable them in Paseo Hub → Hub API.', 403)
+    const target = await fsStore.resolveLocalTarget({ path: args.path, trigger: args.trigger, projectSlug: args.projectSlug })
+    if (target.kind === 'trigger') {
+      const local = await fsStore.readTriggerFile(target.path)
+      const expectedRevisionId = (typeof args.expectedRevisionId === 'string' && args.expectedRevisionId.trim())
+        ? args.expectedRevisionId.trim()
+        : local.revisionId
+      const result = await api.run({
+        action: 'install-trigger',
+        yaml: local.yaml,
+        ...(expectedRevisionId ? { expectedRevisionId } : {}),
+      }, { source: 'agent', signal })
+      if (typeof result?.revisionId === 'string' && result.revisionId.trim()) {
+        await fsStore.updateTriggerRevisionHeader(local.path, local.yaml, result.revisionId).catch(() => {})
+      }
+      return {
+        ok: true,
+        action: 'apply',
+        kind: 'trigger',
+        path: local.path,
+        ...(expectedRevisionId ? { expectedRevisionId } : {}),
+        ...result,
+      }
+    }
+    const projectSlug = text(args.projectSlug || target.inferredSlug, 'projectSlug', 100)
+    const bundle = await fsStore.readBundleDirectory(target.path)
+    const result = await api.run({ action: 'install-configuration', projectSlug, files: bundle.files }, { source: 'agent', signal })
+    return {
+      ok: true,
+      action: 'apply',
+      kind: 'configuration',
+      projectSlug,
+      path: bundle.path,
+      fileCount: bundle.files.length,
+      ...result,
+    }
+  }
+
+  if (action === 'dispatch') {
+    const actor = (typeof args.actor === 'string' && args.actor.trim())
+      ? args.actor.trim()
+      : (api.daemonSummary()?.slug || resolveHostname() || process.env.USER || process.env.USERNAME || 'dsh')
+    const result = await api.run({
+      action: 'dispatch',
+      projectSlug: args.projectSlug,
+      trigger: args.trigger,
+      actor,
+      deliveryKey: args.deliveryKey,
+      ...(args.expectedVersionId ? { expectedVersionId: args.expectedVersionId } : {}),
+      input: args.input ?? '',
+    }, { source: 'agent', signal })
+    return { ok: true, action: 'dispatch', ...result }
+  }
+
+  if (action === 'rotate-webhook-secret') {
+    const saved = await api.credential()
+    if (!saved) throw new Error('Configure an organization API key in Paseo Hub → Hub API first')
+    if (!saved.toolWrites) throw new ApiError('Agent writes are disabled; enable them in Paseo Hub → Hub API.', 403)
+    let triggerId = typeof args.triggerId === 'string' && args.triggerId.trim() ? args.triggerId.trim() : ''
+    if (!triggerId) {
+      const triggerName = text(args.trigger, 'trigger', 200)
+      const fetched = await api.run({ action: 'get-trigger', name: triggerName }, { source: 'agent', signal })
+      triggerId = typeof fetched?.trigger?.id === 'string' && fetched.trigger.id.trim()
+        ? fetched.trigger.id.trim()
+        : triggerName
+    }
+    const result = await api.run({ action: 'rotate-webhook-secret', triggerId }, { source: 'agent', signal })
+    return {
+      ok: true,
+      action: 'rotate-webhook-secret',
+      ...(args.projectSlug ? { projectSlug: args.projectSlug } : {}),
+      ...(args.trigger ? { trigger: args.trigger } : {}),
+      triggerId,
+      ...result,
+    }
+  }
+
+  throw new Error('Unknown paseo_sync action')
+}
+
+export function registerPaseoSyncTool(ctx, api, ready, fsStore = null) {
+  const store = fsStore ?? api.fsStore ?? createPaseoFsStore({ logger: ctx.logger })
+  ctx.effect(() => ctx.tools.register({
+    name: 'paseo_sync',
+    description: 'Manage remote Paseo Hub via GitOps files in ~/.dsh/fs/paseo/ (status, check, pull, validate, apply, dispatch, rotate-webhook-secret). Edit triggers/<name>.yaml or projects/<slug>/.paseo/ locally, then validate and apply by path; apply and rotate-webhook-secret require toolWrites and approval.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: SYNC_ACTIONS, description: 'Sync operation to perform against Paseo Hub.' },
+        target: { type: 'string', enum: ['trigger', 'triggers', 'bundle', 'journal', 'all'], description: 'pull: target type (inferred from trigger, projectSlug, or runId when omitted).' },
+        path: { type: 'string', description: 'validate/apply: local path inside ~/.dsh/fs/paseo/ (trigger YAML file or .paseo/ directory).' },
+        projectSlug: { type: 'string', description: 'Project slug for legacy .paseo/ bundle, dispatch, or rotate-webhook-secret.' },
+        trigger: { type: 'string', description: 'Trigger name or ID for pull, validate, apply, dispatch, or rotate-webhook-secret.' },
+        triggerId: { type: 'string', description: 'Optional trigger UUID for rotate-webhook-secret.' },
+        runId: { type: 'string', description: 'pull: remote trigger run UUID to save to ~/.dsh/ro/paseo/runs/<runId>/journal.jsonl.' },
+        expectedRevisionId: { type: 'string', description: 'apply: optional active trigger revision UUID (defaults to # revisionId header in YAML).' },
+        actor: { type: 'string', description: 'dispatch: actor matching the trigger from_users filter (defaults to local daemon/host).' },
+        deliveryKey: { type: 'string', description: 'dispatch: unique stable key per intended run; reuse on retry.' },
+        expectedVersionId: { type: 'string', description: 'dispatch: optional active configuration revision guard.' },
+        input: { description: 'dispatch: prompt text or JSON payload for the manual run.' },
+        query: { type: 'string', description: 'status/pull: case-insensitive filter for projects or triggers.' },
+        cursor: { type: 'string', description: 'status/pull: optional server-side pagination cursor for triggers.' },
+        page: { type: 'integer', minimum: 1 },
+        pageSize: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: { schema: { type: 'object' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    timeoutMs: 60_000,
+    async execute(args, exec) {
+      await ready
+      if (!SYNC_ACTIONS.includes(args?.action)) throw new Error('This action is not available through paseo_sync')
+      try {
+        return await runPaseoSync(api, store, args, { signal: exec?.signal })
+      } catch (error) {
+        return { ok: false, ...apiFailure(error) }
+      }
+    },
+  }), 'paseo-hub: paseo_sync tool')
+}
+
+export function registerApiTools(ctx, api, ready, fsStore = null) {
   const properties = {
     action: { type: 'string' },
     query: { type: 'string', description: 'Case-insensitive list filter.' },
@@ -262,4 +793,5 @@ export function registerApiTools(ctx, api, ready) {
       },
     }), `paseo-hub: ${write ? 'write' : 'read'} API tool`)
   }
+  registerPaseoSyncTool(ctx, api, ready, fsStore)
 }

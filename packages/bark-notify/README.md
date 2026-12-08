@@ -1,6 +1,6 @@
 # dsh-bark-notify
 
-当 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）智能体暂停等待回答、计划审阅或权限审批时，通过 [Bark](https://bark.day.app/) 发送手机推送。
+当 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）智能体暂停等待回答、计划审阅或权限审批时，通过 [Bark](https://bark.day.app/) 发送手机推送，并维护只读配置镜像与脱敏推送审计日志。
 
 ## 安装
 
@@ -26,6 +26,9 @@ dsh plugin --profile web add "github:seefs001/dsh-plugins#main&path:/packages/ba
 2. 保存后点击 **发送测试通知** 验证送达。
 3. 可配置请求方式（`GET` / `POST` JSON）、触发场景开关、延迟推送（`0` 到 `600000` 毫秒，延迟内已处理则自动取消）、铃声与分组、是否在正文附带摘要，以及点击跳转链接。
 
-普通配置保存在 `cordis.patch.yml`；Device Key 仅保存在本机 Host 凭据 `bark-notify/device` 中。
+## 存储、只读镜像与审计日志
+
+- **权威存储与凭据隔离**：普通配置保存在 `cordis.patch.yml`；Device Key 严格保存在本机 Host 凭据 `bark-notify/device` 中，绝不投影到磁盘。
+- **DSH-FS 单向只读投影**：Host 单向导出不含密钥的配置镜像至 `~/.dsh/ro/config/bark-notify.yaml`，并将每次推送的脱敏审计记录追加到 `~/.dsh/ro/logs/bark-notify.jsonl`（写盘前经密钥脱敏并按条数/体积轮转）。为防止篡改 `serverUrl` 窃密，配置严禁可写，Host 绝不反向加载磁盘文件。
 
 详细文档见[在线文档](https://seefs001.github.io/dsh-plugins/docs/plugins/bark-notify)。

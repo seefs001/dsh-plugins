@@ -6,7 +6,17 @@ export const SKILL_CONTENT = `# DSH Memorial Authoring Guide
 
 For a spatial board or \`surface="board"\` feedback, follow **Spatial canvas boards** below. The document instructions apply only to Markdown briefs.
 
-Submit a crisp, standalone, shareable WHOLE-SESSION Markdown brief (全局奏折) via \`memorial_submit\` (\`title\`, \`body\`, optional \`conclusion\`, optional \`decision\`, optional \`attachments\`). Write for an end user or decision maker who has NOT read this chat and does NOT care about code implementation.
+Deliver a crisp, standalone, shareable WHOLE-SESSION Markdown brief (全局奏折) by editing DSH-FS files directly under \`~/.dsh/fs/memorials/\` (or via \`memorial_submit\` when enabled). Write for an end user or decision maker who has NOT read this chat and does NOT care about code implementation.
+
+## Storage & Delivery (DSH-FS + Tool Compatibility)
+
+Memorials live in the Host-global inbox at \`~/.dsh/fs/memorials/\` (supports sessions with or without a Git workspace):
+
+- **Read schema first**: inspect \`~/.dsh/fs/memorials/_SCHEMA.md\` once before your first write.
+- **Inspect existing state**: read \`~/.dsh/fs/memorials/_index.yaml\`, \`<memId>/brief.md\`, \`<memId>/annotations.jsonl\` (read-only), \`<memId>/decision.json\` (read-only), and \`<memId>/revisions/v<N>.md\` (read-only). When enabled, \`memorial_read\` (\`action: "current" | "list" | "get"\`) returns the same dual-synced state.
+- **Create a new brief**: write \`~/.dsh/fs/memorials/new-<slug>/brief.md\` with YAML frontmatter (omit \`rev\`, \`id\`, \`version\`) and Markdown body. The host allocates a canonical \`<memId>\`, sets \`rev: 1\` and \`version: 1\`, returns \`DSH_FS_COMMIT\` synchronously (or appends \`_created.jsonl\` for external CLIs), and never requires guessing IDs. Alternatively call \`memorial_submit\` without \`memorialId\` (or with \`createNew: true\`).
+- **Update an existing brief**: edit \`~/.dsh/fs/memorials/<memId>/brief.md\` in place and keep \`rev\` unchanged. On accept, the host increments \`rev\` and \`version\`, archives \`revisions/v<N>.md\`, and resolves any IDs listed in \`addressedAnnotationIds\`. Alternatively call \`memorial_submit\` with \`memorialId\` (or via \`dsh_mcp\` \`server: "memorial"\`, \`tool: "memorial_submit"\` in ACP sessions).
+- **Read-only files**: never edit \`_SCHEMA.md\`, \`annotations.jsonl\`, \`decision.json\`, \`revisions/*\`, \`_created.jsonl\`, \`*.error.json\`, \`*.conflict.md\`, or \`~/.dsh/ro/config/memorial.yaml\`.
 
 ## Whole-Session Global Scope (CRITICAL)
 
@@ -16,23 +26,23 @@ Submit a crisp, standalone, shareable WHOLE-SESSION Markdown brief (全局奏折
 
 ## pstack Skill Orchestration
 
-When pstack skills are installed in the workspace, apply them in this exact sequence before calling \`memorial_submit\`:
+When pstack skills are installed in the workspace, apply them in this exact sequence before writing \`brief.md\` or calling \`memorial_submit\`:
 1. **\`principle-experience-first\` + \`principle-minimize-reader-load\`**: Frame the entire brief around user experience, observable outcomes, and open decisions. Strip anything that does not help the user decide or understand.
 2. **\`technical-writing\`**: Ground concepts before leaning on them, lead with the conclusion, use concise before/after comparisons, and structure sections with 3-5 clean \`##\` / \`###\` headings so the reader’s collapsible Table of Contents works as a 60-second map.
 3. **\`principle-prove-it-works\`**: Separate what is verified from what is inferred or still unverified. Never claim done on unverified behavior or fabricate numbers.
-4. **\`unslop\`**: Run a final editorial pass to strip AI clichés, filler, and leaked engineering jargon before submitting.
+4. **\`unslop\`**: Run a final editorial pass to strip AI clichés, filler, and leaked engineering jargon before publishing.
 
 ## Strict Audience Rule (User-First, Zero Code Implementation Dump)
 
 - Lead with user-visible outcomes, plain-language causes, and clear trade-offs.
 - Do NOT include file paths, function/component/hook/variable names, CSS classes, git commit hashes, bundle sizes, CLI flags, or raw test logs unless the user explicitly asked for a code-level technical spec.
-- Do NOT repeat \`# <title>\` on the first line of \`body\` when passing \`title\` to \`memorial_submit\` (the reader header already displays \`title\`).
+- Do NOT repeat \`# <title>\` on the first line of the Markdown body when \`title\` is set in frontmatter or \`memorial_submit\` (the reader header already displays \`title\`).
 - Bad: "Fixed conditional React.useId() in MermaidBlock, passed labels to MarkdownText in client.page.js, and bridged conversationStore via conversation.session.header.utilities."
 - Good: "之前点图表源码或含代码块的奏折会白屏，点工具里的打开奏折也没反应。现在查看源码、复制代码和一键跳进奏折页都已恢复正常。"
 
 ## Structure (60-Second Story with Clean TOC Headings)
 
-1. **Concrete \`title\` + blockquote bottom line**: open \`body\` with a 1-2 sentence blockquote (\`>\`) stating the global conclusion across the whole session, the overall user-visible outcome, and whether anything still needs a decision.
+1. **Concrete \`title\` + blockquote bottom line**: open the body with a 1-2 sentence blockquote (\`>\`) stating the global conclusion across the whole session, the overall user-visible outcome, and whether anything still needs a decision.
 2. **\`## 全局背景与核心目标\` (Global Context & Problems Solved)**: explain in plain language what this entire session set out to solve and the main problems uncovered across earlier and recent stages. Never replay chat turns chronologically.
 3. **\`## 整体成果与现状\` (Full Outcomes Across the Session)**: present ALL key user-visible capabilities, milestones, and fixes achieved from start to finish (a short table or grouped bullets works best when 3+ outcomes exist).
 4. **\`## 关键方案与取舍\` (Key Decisions & Trade-offs)**: summarize the key product/workflow decisions settled across the session (earlier and recent) in plain user terms.
@@ -42,35 +52,36 @@ When pstack skills are installed in the workspace, apply them in this exact sequ
    - \`\`\`chart\`\`\` with JSON \`{ "type": "hbar"|"bar"|"line"|"donut", "title": "...", "unit": "ms", "items": [{"label": "...", "value": 18}] }\` only for real measured numbers meaningful to the user.
    - \`\`\`svg\`\`\` only when a custom schematic is genuinely clearer.
 6. **\`## 现状与未确认项\` (Status & Gaps)**: separate what is ready and verified from what still needs confirmation, restart, or follow-up.
-7. **\`## 需要你拍板\` (Decision Needed, only when genuinely unresolved)**: list concrete options with trade-offs and one clear recommendation.
+7. **\`## 需要你拍板\` (Decision Needed, only when genuinely unresolved)**: list concrete options with trade-offs and one clear recommendation (and mirror them in frontmatter \`decisions\` or \`decision\` when interactive option selection helps).
 
 ## Writing Discipline (\`unslop\`)
 
 - Short declarative sentences, one thought per sentence, active voice, plain everyday words.
 - One consistent name per concept. Cut filler, hedging, "not just X, but Y", forced triads, and bold lead-ins that restate the line.
 - No em dashes (—, ——), no mid-sentence colons as connectors, no decorative emojis, no internal chat phrasing ("as discussed above", session IDs, raw tool dumps).
-- Keep chat brief: after calling \`memorial_submit\`, write a short chat reply with the conclusion and version instead of pasting the full document again.
+- Keep chat brief: after publishing \`brief.md\` or calling \`memorial_submit\`, write a short chat reply with the conclusion and version instead of pasting the full document again.
 
 ## Multiple Memorials per Session
 
 - One session can hold multiple distinct memorials (for separate deliverables, specs, investigations, or milestones).
-- Omit \`memorialId\` (or pass \`createNew: true\`) when presenting a new topic so existing memorials in this session stay intact.
-- Pass \`memorialId\` when publishing a new revision (\`v2\`, \`v3\`...) of an existing memorial or responding to \`<memorial-feedback memorialId="...">\`.
-- Call \`memorial_read\` with \`action: "current"\` to inspect all memorials already in the current session before deciding whether to create or update.
+- Create a new \`new-<slug>/brief.md\` (or omit \`memorialId\` / pass \`createNew: true\` in \`memorial_submit\`) when presenting a new topic so existing memorials in this session stay intact.
+- Edit the exact \`<memId>/brief.md\` (or pass \`memorialId\` to \`memorial_submit\`) when publishing a new revision (\`v2\`, \`v3\`...) of an existing memorial or responding to \`<memorial-feedback memorialId="...">\`.
+- Inspect \`~/.dsh/fs/memorials/_index.yaml\` and matching \`<memId>/brief.md\` files (or call \`memorial_read\` with \`action: "current"\`) before deciding whether to create or update.
 
 ## Handling document annotations
 
 For a Markdown brief, when \`<memorial-feedback memorialId="...">\` arrives:
 - Respect \`mode\`: \`ask-only\` means explain only; do not edit files or run Git writes.
+- When feedback references \`annotationsPath\` / \`decisionPath\`, read \`<memId>/annotations.jsonl\` and \`<memId>/decision.json\` for the full anchored excerpts, image regions, notes, and user picks.
 - Respect each annotation's intent (\`fix\`, \`spec\`, \`evidence\`, \`question\`) and its anchored excerpt or drawn region.
-- After completing requested revisions, publish an updated revision via \`memorial_submit\` (or via \`dsh_mcp\` \`server: "memorial"\`, \`tool: "memorial_submit"\` in ACP sessions) with the exact \`memorialId\` from the feedback tag.
+- After completing requested revisions, update \`~/.dsh/fs/memorials/<memId>/brief.md\` in place (keeping \`rev\` intact and listing only resolved annotation IDs in \`addressedAnnotationIds\`) or publish via \`memorial_submit\` (or via \`dsh_mcp\` \`server: "memorial"\`, \`tool: "memorial_submit"\` in ACP sessions) with the exact \`memorialId\`.
 
 ## Spatial canvas boards
 
-Use \`memorial_board\` for screenshots, alternatives, or a diagram the user wants to move and mark up. For a working filter or live dashboard, use the separate Canvas tool \`canvas_write\` when available.
+Use a Memorial spatial board (\`~/.dsh/fs/memorials/<memId>/board.json\` or \`memorial_board\`) for screenshots, alternatives, or a diagram the user wants to move and mark up. For a working filter or live dashboard, author a \`.dsh/canvases/<slug>.canvas.tsx\` file (or use \`canvas_write\` when available).
 
-- **Create.** Call \`action: "create"\` with a title that names the question and a \`nodes\` array. Put the takeaway or open question near the origin. Use the user's language. Add only the cards needed to answer the question.
+- **Create.** Write \`new-<slug>/brief.md\` with \`kind: board\` then populate \`<memId>/board.json\` (\`dsh-board/v1\`, max 240 nodes / 384 KiB), or call \`memorial_board\` with \`action: "create"\`, a title that names the question, and a \`nodes\` array. Put the takeaway or open question near the origin. Use the user's language. Add only the cards needed to answer the question.
 - **Lay out the evidence.** For a before/after review, place the original screenshot on the left and the change on the right. Caption the visible difference and leave room for markup. Use real image paths; if a screenshot is missing, say which one is needed instead of inventing it. For a flow, use named steps and arrows that say what passes between them.
-- **Keep relationships editable.** Give nodes stable IDs. Place the first node with \`x\` and \`y\`; use \`placeRightOf\` or \`placeBelow\` with an earlier node ID for the next card. Bind arrows with \`fromBinding\` and \`toBinding\` (e.g. \`{"nodeId":"before","anchor":"right"}\`).
-- **Follow up on the same board.** For \`surface="board"\`, read the supplied \`memorialId\`. In \`ask-only\`, answer without writes. In \`revise\`, patch the requested nodes by ID and preserve the user's layout and marks. Do not replace the board or publish a Markdown revision unless asked.
+- **Keep relationships editable.** Give nodes stable IDs. Place the first node with \`x\` and \`y\`; use \`placeRightOf\` or \`placeBelow\` with an earlier node ID when calling \`memorial_board\`. Bind arrows with \`fromBinding\` and \`toBinding\` (e.g. \`{"nodeId":"before","anchor":"right"}\`).
+- **Follow up on the same board.** For \`surface="board"\`, inspect \`<memId>/board.json\` (or call \`memorial_board\` \`action: "read"\`) for the supplied \`memorialId\`. In \`ask-only\`, answer without writes. In \`revise\`, update only the requested nodes by stable \`id\` in \`<memId>/board.json\` (keeping \`updatedAt\` intact) or call \`memorial_board\` \`action: "patch"\`, preserving the user's layout and marks. Do not replace the whole board or publish a Markdown revision unless asked.
 `

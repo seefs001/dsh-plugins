@@ -6,6 +6,7 @@ export function createRuntimeTracker(ctx, options = {}) {
   const attention = new Map()
   const erroredTurns = new Map()
   const onTurnReady = typeof options.onTurnReady === 'function' ? options.onTurnReady : null
+  const onChange = typeof options.onChange === 'function' ? options.onChange : null
 
   const trim = () => {
     while (entries.size > MAX_RUNTIME_ENTRIES) {
@@ -25,6 +26,7 @@ export function createRuntimeTracker(ctx, options = {}) {
     entries.delete(sid)
     entries.set(sid, { ...next, updatedAt: Date.now() })
     trim()
+    if (onChange) onChange(sid)
   }
 
   const addAttention = (sid, key, reason, detail) => {
@@ -156,6 +158,44 @@ export function createRuntimeTracker(ctx, options = {}) {
           }
         } else {
           out[sid] = { state: 'idle' }
+        }
+      }
+      return out
+    },
+    snapshotAll(extraSessionIds = []) {
+      const agents = ctx.get?.('agents')
+      const allIds = new Set([...entries.keys(), ...attention.keys(), ...extraSessionIds])
+      const out = {}
+      const now = Date.now()
+      for (const sid of allIds) {
+        if (!sid) continue
+        const cached = entries.get(sid)
+        const updatedAt = Number.isFinite(cached?.updatedAt) ? cached.updatedAt : now
+        const att = attention.get(sid)
+        if (att && att.size > 0) {
+          const last = [...att.values()][att.size - 1]
+          out[sid] = {
+            state: 'needs_attention',
+            reason: last.reason,
+            ...(last.detail ? { detail: last.detail } : {}),
+            updatedAt,
+          }
+          continue
+        }
+        const live = agents?.get?.(sid)
+        if (live?.status === 'running') {
+          out[sid] = { state: 'running', updatedAt }
+          continue
+        }
+        if (cached) {
+          out[sid] = {
+            state: cached.state === 'running' ? 'idle' : cached.state,
+            ...(cached.reason ? { reason: cached.reason } : {}),
+            ...(cached.detail ? { detail: cached.detail } : {}),
+            updatedAt,
+          }
+        } else {
+          out[sid] = { state: 'idle', updatedAt }
         }
       }
       return out

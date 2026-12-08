@@ -2,10 +2,20 @@ import { randomUUID } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve as resolvePath, sep } from 'node:path'
 import {
+  annotationsViewDir,
+  getDshHomeDir,
+  safePathSegment,
+  writeSessionProjection,
+  writeTurnBatchSnapshot,
+} from './dsh-fs.js'
+import {
   DOMAIN_SPEC,
+  INLINE_THRESHOLD_BYTES,
+  MAX_PER_SESSION,
   OpError,
   applyOp,
   formatAnnotationsContext,
+  formatAnnotationsPointer,
   getSessionItems,
   markConsumed,
   pendingDraftItems,
@@ -149,13 +159,30 @@ export function apply(ctx) {
     await domain?.close()
   }, 'annotations: storage domain')
 
+  const syncSessionProjection = async (sessionId, state, fallbackUpdatedAt = 0) => {
+    const sid = typeof sessionId === 'string' ? sessionId.trim() : ''
+    if (!validSessionId(sid)) return
+    const bucket = state.sessions[sid]
+    const allItems = getSessionItems(state, sid).slice(0, MAX_PER_SESSION)
+    const pendingItems = pendingDraftItems(state, sid)
+    const updatedAt = bucket?.updatedAt ?? fallbackUpdatedAt
+    try {
+      await writeSessionProjection({ sessionId: sid, pendingItems, allItems, updatedAt })
+    } catch (error) {
+      ctx.logger?.warn?.(`annotations: failed to write read-only view: ${error?.message ?? error}`)
+    }
+  }
+
   const run = op => {
     const task = tail.then(async () => {
       if (closed) throw new OpError('annotations plugin is unloading')
       const domain = await ready
       const current = domain.global.get()
       const { state, result } = applyOp(current, op)
-      if (state !== current) await domain.global.set(state)
+      if (state !== current) {
+        await domain.global.set(state)
+        await syncSessionProjection(result.sessionId, state, result.updatedAt)
+      }
       return result
     })
     tail = task.catch(() => {})
@@ -168,7 +195,27 @@ export function apply(ctx) {
       const domain = await ready
       const current = domain.global.get()
       const next = markConsumed(current, sessionId, ids, turn)
-      if (next !== current) await domain.global.set(next)
+      if (next !== current) {
+        await domain.global.set(next)
+        const sid = sessionId.trim()
+        await syncSessionProjection(sid, next, next.sessions[sid]?.updatedAt ?? Date.now())
+      }
+    })
+    tail = task.catch(() => {})
+    return task
+  }
+
+  const readPendingForPreStep = sessionId => {
+    const task = tail.then(async () => {
+      if (closed) return []
+      const domain = await ready
+      const state = domain.global.get()
+      const pending = pendingDraftItems(state, sessionId)
+      if (pending.length > 0) {
+        const sid = sessionId.trim()
+        await syncSessionProjection(sid, state, state.sessions[sid]?.updatedAt ?? 0)
+      }
+      return pending
     })
     tail = task.catch(() => {})
     return task
@@ -198,10 +245,9 @@ export function apply(ctx) {
 
     let pending = []
     try {
-      await tail
       if (closed || signal?.aborted) return decision
-      const domain = await ready
-      pending = pendingDraftItems(domain.global.get(), sessionId)
+      pending = await readPendingForPreStep(sessionId)
+      if (closed || signal?.aborted) return decision
     } catch {
       return decision
     }
@@ -213,7 +259,23 @@ export function apply(ctx) {
 
     const formatted = formatAnnotationsContext(checked, turn)
     if (!formatted) return decision
-    const injected = buildInjectedMessage(formatted, turn)
+
+    const includedIds = new Set(formatted.annotationIds)
+    const batchItems = checked.filter(item => includedIds.has(item.id))
+    let snapshot = null
+    try {
+      snapshot = await writeTurnBatchSnapshot({ sessionId, turn, items: batchItems })
+    } catch (error) {
+      ctx.logger?.warn?.(`annotations: failed to write batch snapshot: ${error?.message ?? error}`)
+    }
+    if (closed || signal?.aborted) return decision
+
+    const inlineBytes = Buffer.byteLength(formatted.text, 'utf8')
+    const text = inlineBytes > INLINE_THRESHOLD_BYTES && snapshot
+      ? formatAnnotationsPointer(batchItems, snapshot.batch, snapshot.path)
+      : formatted.text
+
+    const injected = buildInjectedMessage({ ...formatted, text }, turn)
     const messages = [
       ...decision.messages.slice(0, firstUserIndex),
       injected,
@@ -273,12 +335,21 @@ export function apply(ctx) {
 }
 
 export {
+  annotationsViewDir,
+  getDshHomeDir,
+  safePathSegment,
+}
+
+export {
   ACTIONS,
   DOMAIN_SPEC,
+  INLINE_THRESHOLD_BYTES,
   OpError,
   applyOp,
   formatAnnotationsContext,
+  formatAnnotationsPointer,
   getSessionItems,
   markConsumed,
   pendingDraftItems,
+  summarizeAnnotationIntents,
 } from './state.js'

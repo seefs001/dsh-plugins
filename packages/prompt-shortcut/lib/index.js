@@ -1,48 +1,22 @@
+import { attachDshFsHostRuntime } from './dsh-fs.js'
+import {
+  createSnippetStore,
+  isRecord,
+  MAX_BODY_BYTES,
+  MAX_ITEMS,
+  normalizeItem,
+  normalizeState,
+} from './store.js'
+
 export const name = 'prompt-shortcut'
 
 export const STATE_PATH = '/prompt-shortcut/state'
 export const OP_PATH = '/prompt-shortcut/op'
 
-const MAX_ITEMS = 200
-const MAX_TITLE = 120
-const MAX_BODY = 16_000
-const MAX_BODY_BYTES = 256 * 1024
-
 class InputError extends Error {
   constructor(message) {
     super(message)
     this.name = 'InputError'
-  }
-}
-
-const isRecord = v => v !== null && typeof v === 'object' && !Array.isArray(v)
-
-function normalizeItem(raw) {
-  if (!isRecord(raw)) return null
-  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 64) : ''
-  const body = typeof raw.body === 'string' ? raw.body.slice(0, MAX_BODY) : ''
-  if (!id || !body.trim()) return null
-  const title = (typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : body.trim().split(/\r?\n/, 1)[0]).slice(0, MAX_TITLE)
-  const pinnedAt = Number.isSafeInteger(raw.pinnedAt) && raw.pinnedAt > 0 ? raw.pinnedAt : 0
-  const usedAt = Number.isSafeInteger(raw.usedAt) && raw.usedAt > 0 ? raw.usedAt : 0
-  return { id, title, body, pinnedAt, usedAt }
-}
-
-function normalizeState(raw) {
-  const s = isRecord(raw) ? raw : {}
-  const seen = new Set()
-  const items = []
-  for (const entry of Array.isArray(s.items) ? s.items : []) {
-    const clean = normalizeItem(entry)
-    if (!clean || seen.has(clean.id)) continue
-    seen.add(clean.id)
-    items.push(clean)
-    if (items.length >= MAX_ITEMS) break
-  }
-  return {
-    version: 1,
-    items,
-    sampleHidden: s.sampleHidden === true,
   }
 }
 
@@ -156,29 +130,22 @@ async function openDomain(storageDomain) {
 }
 
 export function apply(ctx) {
+  const bus = attachDshFsHostRuntime(ctx)
+
   ctx.inject(['storageDomain', 'webServer'], scope => {
     let closed = false
-    let tail = Promise.resolve()
-    const ready = openDomain(scope.storageDomain)
-    ready.catch(error => ctx.logger?.warn?.(`prompt-shortcut: cannot open storage: ${error?.message ?? error}`))
-
-    const write = change => {
-      const task = tail.then(async () => {
-        if (closed) throw new Error('prompt-shortcut is unloading')
-        const domain = await ready
-        if (closed) throw new Error('prompt-shortcut is unloading')
-        const current = domain.global.get()
-        const next = change(current)
-        if (next !== current) await domain.global.set(next)
-        return domain.global.get()
-      })
-      tail = task.catch(() => {})
-      return task
-    }
+    const store = createSnippetStore({ bus, logger: ctx.logger })
+    const ready = (async () => {
+      const domain = await openDomain(scope.storageDomain)
+      if (closed) return domain
+      await store.init(domain)
+      return domain
+    })()
+    ready.catch(error => ctx.logger?.warn?.(`prompt-shortcut: cannot initialize storage: ${error?.message ?? error}`))
 
     scope.effect(() => async () => {
       closed = true
-      await tail
+      await store.dispose()
       const domain = await ready.catch(() => null)
       await domain?.close()
     }, 'prompt-shortcut: storage')
@@ -196,9 +163,8 @@ export function apply(ctx) {
           return
         }
         try {
-          const domain = await ready
-          await tail
-          sendJson(res, 200, domain.global.get())
+          await ready
+          sendJson(res, 200, await store.readState())
         } catch (error) {
           sendJson(res, 503, { message: `storage unavailable: ${error instanceof Error ? error.message : String(error)}` })
         }
@@ -218,8 +184,9 @@ export function apply(ctx) {
           return
         }
         try {
+          await ready
           const body = await readJsonBody(req)
-          const next = await write(state => applyOp(state, body))
+          const next = await store.mutate(state => applyOp(state, body))
           sendJson(res, 200, next)
         } catch (error) {
           sendJson(res, error instanceof InputError ? 400 : 500, { message: error instanceof Error ? error.message : String(error) })

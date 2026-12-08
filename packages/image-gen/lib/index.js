@@ -277,7 +277,7 @@ async function modelSeesImages(ctx, exec) {
   }
 }
 
-export async function saveImages(ctx, exec, b, images, outputDir) {
+export async function saveImages(ctx, exec, b, images, outputDir, metaInput = undefined) {
   const cwd = await cwdOf(ctx, exec)
   const fs = ctx.get('fs')
   const useHostFs = typeof fs?.resolve === 'function' && typeof fs?.writeBytes === 'function'
@@ -288,7 +288,9 @@ export async function saveImages(ctx, exec, b, images, outputDir) {
   const attachments = ctx.get('attachments')
   const out = []
   for (const [i, image] of images.entries()) {
-    const file = `${base}${images.length > 1 ? `-${i + 1}` : ''}.${EXT[image.mediaType]}`
+    const stem = `${base}${images.length > 1 ? `-${i + 1}` : ''}`
+    const file = `${stem}.${EXT[image.mediaType]}`
+    const metaFile = `${stem}.meta.json`
     let path
     if (useHostFs) {
       const target = await fs.resolve(join(outputDir, file), { cwd, signal: exec?.signal })
@@ -303,6 +305,36 @@ export async function saveImages(ctx, exec, b, images, outputDir) {
       attachment = await attachments?.saveImage({ data: image.bytes, mediaType: image.mediaType, name: file })
     } catch (error) {
       ctx.logger?.warn?.(`image-gen: attachment store rejected ${file}: ${error?.message ?? error}`)
+    }
+    const attachmentId = typeof attachment?.attachmentId === 'string'
+      ? attachment.attachmentId
+      : (typeof attachment?.id === 'string' ? attachment.id : undefined)
+    const sidecar = {
+      provider: b.provider,
+      model: b.model,
+      prompt: typeof metaInput?.prompt === 'string' ? metaInput.prompt : '',
+      ...(image.revisedPrompt ? { revisedPrompt: image.revisedPrompt } : {}),
+      ...(typeof metaInput?.size === 'string' && metaInput.size !== '' ? { size: metaInput.size } : {}),
+      ...(typeof metaInput?.quality === 'string' && metaInput.quality !== '' ? { quality: metaInput.quality } : {}),
+      ...(typeof metaInput?.background === 'string' && metaInput.background !== '' ? { background: metaInput.background } : {}),
+      ...(typeof metaInput?.aspectRatio === 'string' && metaInput.aspectRatio !== '' ? { aspectRatio: metaInput.aspectRatio } : {}),
+      createdAt: new Date().toISOString(),
+      imagePath: path,
+      ...(attachmentId ? { attachmentId } : {}),
+    }
+    const sidecarText = `${JSON.stringify(sidecar, null, 2)}\n`
+    try {
+      if (useHostFs && typeof fs?.writeText === 'function') {
+        const metaTarget = await fs.resolve(join(outputDir, metaFile), { cwd, signal: exec?.signal })
+        await fs.writeText(metaTarget, sidecarText, { kind: 'createIfAbsent' }, exec?.signal, policy)
+      } else if (useHostFs) {
+        const metaTarget = await fs.resolve(join(outputDir, metaFile), { cwd, signal: exec?.signal })
+        await fs.writeBytes(metaTarget, Buffer.from(sidecarText, 'utf8'), { kind: 'createIfAbsent' }, exec?.signal, policy)
+      } else {
+        await writeFile(join(dir, metaFile), sidecarText, { encoding: 'utf8', flag: 'wx' })
+      }
+    } catch (error) {
+      ctx.logger?.warn?.(`image-gen: failed to write sidecar ${metaFile}: ${error?.message ?? error}`)
     }
     out.push({
       path,
@@ -419,7 +451,13 @@ export function toolOf(ctx, b, settings) {
       const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(timeoutMs)])
       try {
         const images = await generate(ctx, b, args, signal)
-        const saved = await saveImages(ctx, exec, b, images, outputDir)
+        const saved = await saveImages(ctx, exec, b, images, outputDir, {
+          prompt: promptOf(args),
+          size: typeof args?.size === 'string' ? args.size : undefined,
+          quality: typeof args?.quality === 'string' ? args.quality : undefined,
+          background: typeof args?.background === 'string' ? args.background : undefined,
+          aspectRatio: typeof args?.aspect_ratio === 'string' ? args.aspect_ratio : undefined,
+        })
         const visible = saved.some(image => image.attachment) && await modelSeesImages(ctx, exec)
         return { provider: `${b.provider}/${b.model}`, model: b.model, visible, images: saved }
       } catch (error) {

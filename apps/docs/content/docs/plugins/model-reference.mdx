@@ -1,6 +1,6 @@
 ---
 title: '# 引用模型'
-description: 在输入框输入 # 插入模型标签，自动带上该模型上次的推理强度和快速模式。
+description: 在输入框输入 # 插入模型标签，自动带上该模型上次的推理强度和快速模式，并单向导出推理强度只读镜像。
 ---
 
 <PluginFacts slug="model-reference" />
@@ -36,9 +36,10 @@ description: 在输入框输入 # 插入模型标签，自动带上该模型上�
 </Step>
 </Steps>
 
-## 状态记忆与联动
+## 状态记忆、只读镜像与联动
 
-- **推理强度记忆**：Host 监听顶层会话的 `model/selection` 事件（忽略子代理），按 `provider/model` 记录最后选用的推理强度并保存到 `cordis.patch.yml` 的 `efforts` 字段；切换回该模型或插入 `#` 标签时自动恢复。
+- **推理强度记忆（宿主权威源）**：Host 监听顶层会话的 `model/selection` 事件（忽略子代理），按 `provider/model` 记录最后选用的推理强度并保存到 `cordis.patch.yml` 的 `efforts` 字段；切换回该模型或插入 `#` 标签时自动恢复。
+- **DSH-FS 单向只读镜像**：Host 将扁平 `efforts` 映射单向只读导出至 `~/.dsh/ro/config/model-efforts.yaml` 供 Agent 或脚本查看（永不注册可写根，绝不反向重载）。
 - **快速模式联动**：同时安装 [快速模式](/docs/plugins/service-tier) 时，标签会自动同步该模型的 `priority` 或 `ultrafast` 档位。
 - **共享 `#` 菜单**：同时安装 [角色管理](/docs/plugins/roles) 时，模型与角色会合并显示在同一个 `#` 菜单中。
 - 插入 `#` 引用只向消息写入文本，不会切换当前会话的模型。

@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { BUILTIN_ROLES } from './builtin.js'
+import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir } from './dsh-fs.js'
+import { createRolesFsStore } from './fs-store.js'
 
 export const name = 'roles'
 export const inject = ['storageDomain', 'webServer', 'connection', 'systemPrompt']
@@ -57,7 +60,7 @@ export function extractRoleReferenceIds(message) {
   return ids
 }
 
-export function buildRoleReferenceMessage(roleIds, libraryRoles) {
+export function buildRoleReferenceMessage(roleIds, libraryRoles, rolesRoot = join(getDshHomeDir(), 'fs', 'roles')) {
   if (!Array.isArray(roleIds) || roleIds.length === 0) return null
   const byId = new Map((libraryRoles ?? []).map(r => [r.id, r]))
   const sections = []
@@ -76,12 +79,15 @@ export function buildRoleReferenceMessage(roleIds, libraryRoles) {
     } else {
       const title = `${role.icon ? `${role.icon} ` : ''}${role.name}`
       names.push(role.name)
+      const roleFile = join(rolesRoot, role.id, 'ROLE.md')
+      const skillTemplate = join(rolesRoot, role.id, 'skills', '<skillName>', 'SKILL.md')
       const lines = [
         `## Referenced role: ${title} (id=${role.id})`,
+        `File: \`${roleFile}\``,
         role.prompt.trim(),
       ]
       if (role.skills.length > 0) {
-        lines.push('', `Inline skills: ${role.skills.map(s => `${s.name} (${s.description})`).join('; ')}. Call the \`roles\` tool with \`{ action: "get", roleId: "${role.id}" }\` if you need their full skill content.`)
+        lines.push('', `Inline skills: ${role.skills.map(s => `${s.name} (${s.description})`).join('; ')}. Read \`${skillTemplate}\` (or \`${roleFile}\`) if you need their full skill content, or call the \`roles\` tool with \`{ action: "get", roleId: "${role.id}" }\` when available.`)
       }
       if (role.localSkills?.length) {
         lines.push('', `Local skill references: ${role.localSkills.join(', ')} (load with the native \`skill\` tool when relevant).`)
@@ -318,7 +324,7 @@ export function renderRolePrompt(role) {
   return lines.join('\n')
 }
 
-export const ROLE_REFERENCE_HINT = 'When a user message includes `#role(id=<roleId>, name=<name>)`, it references a role from the `roles` library without switching the current session\'s role. Call the `roles` tool with `{ action: "get", roleId }` when you need that role\'s prompt or skills to follow it or pass them to a subagent.'
+export const ROLE_REFERENCE_HINT = 'When a user message includes `#role(id=<roleId>, name=<name>)`, it references a role from the `roles` library without switching the current session\'s role. Read `~/.dsh/fs/roles/<roleId>/ROLE.md` (and `~/.dsh/fs/roles/<roleId>/skills/<skillName>/SKILL.md`) or call the `roles` tool with `{ action: "get", roleId }` when you need that role\'s prompt or skills to follow it or pass them to a subagent.'
 
 function sendJson(res, status, payload, headers = {}) {
   res.statusCode = status
@@ -369,23 +375,122 @@ export function apply(ctx) {
   let openDomainRef = null
   let library = { version: 1, roles: [] }
   let sessions = new Map()
-  const currentLibrary = () => (openDomainRef && !closed ? openDomainRef.global.get() : library)
-  const ready = openDomain(ctx).then(domain => {
+  let mountRev = 0
+  const rolesRoot = join(getDshHomeDir(), 'fs', 'roles')
+  const bus = attachDshFsHostRuntime(ctx)
+  const currentLibrary = () => library
+
+  const enqueue = fn => {
+    const task = tail.then(fn)
+    tail = task.catch(() => {})
+    return task
+  }
+
+  const syncSessionsTable = async (table, nextSessions) => {
+    const prevMap = new Map(table.entries())
+    const toDelete = []
+    for (const sid of prevMap.keys()) {
+      if (!nextSessions.has(sid)) toDelete.push(sid)
+    }
+    if (toDelete.length > 0) await table.deleteMany(toDelete)
+    for (const [sid, sel] of nextSessions) {
+      const prev = prevMap.get(sid)
+      if (!prev || prev.roleId !== sel.roleId || prev.at !== sel.at) {
+        await table.put(sid, sel)
+      }
+    }
+  }
+
+  const applyExternalMutation = async (mutate, meta = {}) => {
+    if (closed) return false
+    const result = mutate(library, sessions)
+    if (!result?.changed) return false
+    const nextLibrary = result.library ?? library
+    const nextSessions = result.sessions ?? sessions
+    const domain = openDomainRef
+    if (domain && !closed) {
+      if (nextLibrary !== library) {
+        await domain.global.set(nextLibrary)
+      }
+      if (nextSessions !== sessions) {
+        await syncSessionsTable(domain.table('sessions'), nextSessions)
+      }
+    }
+    library = nextLibrary
+    sessions = nextSessions
+    refreshSkills()
+    broadcast()
+    bus.emitChange({ mount: 'roles', rev: meta.rev ?? ++mountRev, ...(meta.path ? { path: meta.path } : {}) })
+    return true
+  }
+
+  const fsStore = createRolesFsStore({
+    rolesRoot,
+    getLibrary: () => library,
+    getSessions: () => sessions,
+    applyExternalMutation,
+    enqueue,
+    awaitReady: () => ready,
+    logger: ctx.logger,
+  })
+
+  let registeredRoot = rolesRoot
+  const registerRolesMount = rootDir => bus.registerMount({
+    id: 'roles',
+    plugin: 'dsh-roles',
+    scope: 'global-rw',
+    root: rootDir,
+    mode: 'rw',
+    schemaFile: join(rootDir, '_SCHEMA.md'),
+    summary: 'User roles, system prompts, inline skills, and session role selections (<roleId>/ROLE.md)',
+    validateWrite: fsStore.validateWrite,
+    commitWrite: fsStore.commitWrite,
+  })
+  let unregisterMount = registerRolesMount(registeredRoot)
+
+  const ready = openDomain(ctx).then(async domain => {
     openDomainRef = domain
-    library = domain.global.get()
-    sessions = new Map(domain.table('sessions').entries())
+    const domainLibrary = domain.global.get()
+    const domainSessions = new Map(domain.table('sessions').entries())
+    library = domainLibrary
+    sessions = domainSessions
+    try {
+      const initResult = await fsStore.initialize(domainLibrary, domainSessions)
+      if (!closed) {
+        const canonicalRoot = await canonicalizeNearest(rolesRoot)
+        if (canonicalRoot !== registeredRoot) {
+          unregisterMount?.()
+          registeredRoot = canonicalRoot
+          unregisterMount = registerRolesMount(registeredRoot)
+        }
+        library = initResult.library
+        sessions = initResult.sessions
+        if (!initResult.migrated) {
+          if (JSON.stringify(library) !== JSON.stringify(domainLibrary)) {
+            await domain.global.set(library)
+          }
+          await syncSessionsTable(domain.table('sessions'), sessions)
+        }
+        await fsStore.startWatching()
+      }
+    } catch (error) {
+      ctx.logger?.warn?.(`roles: DSH-FS init failed: ${error?.message ?? error}`)
+    }
     return domain
   })
   ready.catch(error => ctx.logger?.warn?.(`roles: cannot open storage: ${error?.message ?? error}`))
   ctx.effect(() => async () => {
     closed = true
+    unregisterMount?.()
+    unregisterMount = null
+    fsStore.dispose()
     await tail
     const domain = await ready.catch(() => null)
     openDomainRef = null
     await domain?.close()
   }, 'roles: storage domain')
 
-  ready.then(() => refreshSkills(), () => {})
+  ready.then(() => { refreshSkills(); broadcast() }, () => {})
 
   const roleOfSession = sessionId => {
     const roleId = sessions.get(sessionId)?.roleId
@@ -517,7 +622,7 @@ export function apply(ctx) {
       nextMessages.push(message)
       const ids = extractRoleReferenceIds(message)
       if (ids.length === 0) continue
-      const refMsg = buildRoleReferenceMessage(ids, liveRoles)
+      const refMsg = buildRoleReferenceMessage(ids, liveRoles, registeredRoot)
       if (refMsg) {
         nextMessages.push(refMsg)
         injected = true
@@ -562,12 +667,11 @@ export function apply(ctx) {
         .map(s => ({ name: s.name, description: s.description, source: s.source, path: s.path ?? s.resourceBase.path }))
       return { skills, complete: result.complete }
     }
-    const task = tail.then(async () => {
+    return enqueue(async () => {
       if (closed) throw new OpError('roles are unloading')
       const domain = await ready
       const effective = op?.action === 'select' && op.sessionId === undefined ? { ...op, sessionId: callerSessionId } : op
-      const current = domain.global.get()
-      library = current
+      const current = library
       const { library: next, result, select } = applyOp(current, effective)
       let changed = false
       if (next !== current) {
@@ -596,20 +700,25 @@ export function apply(ctx) {
       if (stale.length > 0) { await table.deleteMany(stale); changed = true }
       if (changed) {
         sessions = new Map(table.entries())
+        await fsStore.syncOpChanges({
+          prevLibrary: current,
+          nextLibrary: library,
+          select: roleSwitched,
+          prunedSessionIds: stale,
+        })
         refreshSkills()
         if (roleSwitched && !fromTool) {
           const nextRole = roleSwitched.roleId === null ? null : library.roles.find(r => r.id === roleSwitched.roleId) ?? null
           injectRoleNotice(roleSwitched.sessionId, nextRole)
         }
         broadcast()
+        bus.emitChange({ mount: 'roles', rev: ++mountRev })
       }
       if (op?.action === 'list' && fromTool) {
         return { roles: library.roles.map(summaryOf), currentRoleId: callerSessionId ? sessions.get(callerSessionId)?.roleId ?? null : null }
       }
       return { ...result, ...snapshot() }
     })
-    tail = task.catch(() => {})
-    return task
   }
 
   const rejected = (res, peer) => {

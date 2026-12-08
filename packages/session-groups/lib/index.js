@@ -1,3 +1,6 @@
+import { attachDshFsHostRuntime, attachWritableDirGrant } from './dsh-fs.js'
+import { MOUNT_ID, createSessionGroupsFsStore, groupsEqual } from './fs-store.js'
+
 export const name = 'session-groups'
 export const inject = ['storageDomain', 'webServer', 'connection']
 
@@ -206,14 +209,17 @@ const TOOL_DESCRIPTION = [
 export function apply(ctx) {
   let closed = false
   let tail = Promise.resolve()
-  const ready = openDomain(ctx)
-  ready.catch(error => ctx.logger?.warn?.(`session-groups: cannot open storage: ${error?.message ?? error}`))
-  ctx.effect(() => async () => {
-    closed = true
-    await tail
-    const domain = await ready.catch(() => null)
-    await domain?.close()
-  }, 'session-groups: storage domain')
+  let openDomainRef = null
+  const enableDshFs = Boolean(process.env.DSH_HOME?.trim())
+    || typeof ctx?.on === 'function'
+    || Boolean(ctx?.connection)
+  const bus = enableDshFs ? attachDshFsHostRuntime(ctx) : null
+
+  const enqueue = fn => {
+    const task = tail.then(fn)
+    tail = task.catch(() => {})
+    return task
+  }
 
   const streams = new Set()
   const broadcast = state => {
@@ -230,21 +236,71 @@ export function apply(ctx) {
     }
   }
 
-  const run = op => {
-    const task = tail.then(async () => {
-      if (closed) throw new OpError('session groups are unloading')
-      const domain = await ready
-      const current = domain.global.get()
-      const { state, result } = applyOp(current, op)
-      if (state !== current) {
-        await domain.global.set(state)
-        broadcast(state)
-      }
-      return { ...result, groups: state.groups }
-    })
-    tail = task.catch(() => {})
-    return task
+  const fsStore = enableDshFs
+    ? createSessionGroupsFsStore({
+        bus,
+        logger: ctx.logger,
+        getState: () => openDomainRef?.global?.get?.() ?? { version: 1, groups: [] },
+        applyExternalState: async (nextState, meta = {}) => {
+          if (closed || !openDomainRef) return
+          const current = openDomainRef.global.get()
+          if (!groupsEqual(current.groups, nextState.groups)) {
+            await openDomainRef.global.set(nextState)
+            broadcast(nextState)
+          }
+          bus?.emitChange?.({ mount: MOUNT_ID, rev: meta.rev, ...(meta.path ? { path: meta.path } : {}) })
+        },
+        enqueue,
+      })
+    : null
+
+  if (enableDshFs && fsStore) {
+    attachWritableDirGrant(ctx, () => fsStore.getPrefsDir())
   }
+
+  const ready = openDomain(ctx).then(async domain => {
+    openDomainRef = domain
+    if (fsStore && !closed) {
+      try {
+        const synced = await fsStore.init(domain.global.get())
+        if (!closed && synced && !groupsEqual(domain.global.get().groups, synced.groups)) {
+          await domain.global.set(synced)
+          broadcast(synced)
+        }
+      } catch (error) {
+        ctx.logger?.warn?.(`session-groups: DSH-FS init failed: ${error?.message ?? error}`)
+      }
+    }
+    return domain
+  })
+  ready.catch(error => ctx.logger?.warn?.(`session-groups: cannot open storage: ${error?.message ?? error}`))
+  ctx.effect(() => async () => {
+    closed = true
+    fsStore?.dispose()
+    await tail
+    const domain = await ready.catch(() => null)
+    openDomainRef = null
+    await domain?.close()
+  }, 'session-groups: storage domain')
+
+  const run = op => enqueue(async () => {
+    if (closed) throw new OpError('session groups are unloading')
+    const domain = await ready
+    const current = domain.global.get()
+    const { state, result } = applyOp(current, op)
+    if (state !== current) {
+      await domain.global.set(state)
+      if (fsStore && !closed) {
+        try {
+          await fsStore.syncToDisk(state)
+        } catch (error) {
+          ctx.logger?.warn?.(`session-groups: DSH-FS sync failed: ${error?.message ?? error}`)
+        }
+      }
+      broadcast(state)
+    }
+    return { ...result, groups: state.groups }
+  })
 
   const rejected = (res, peer) => {
     if (peer?.principal?.kind === 'owner') return false
@@ -260,6 +316,7 @@ export function apply(ctx) {
       if (rejected(res, peer)) return
       if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
       try {
+        await tail
         const domain = await ready
         sendJson(res, 200, { groups: domain.global.get().groups })
       } catch (error) {

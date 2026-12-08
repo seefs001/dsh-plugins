@@ -1,3 +1,5 @@
+import { attachDshFsHostRuntime, attachWritableDirGrant } from './dsh-fs.js'
+import { MOUNT_ID, createModelFavoritesFsStore, favoritesEqual } from './fs-store.js'
 import { ACTIONS, DOMAIN_SPEC, OpError, applyOp } from './state.js'
 
 export const name = 'model-favorites'
@@ -49,28 +51,81 @@ const TOOL_DESCRIPTION = [
 export function apply(ctx) {
   let closed = false
   let tail = Promise.resolve()
-  const ready = openDomain(ctx)
+  let openDomainRef = null
+  const enableDshFs = Boolean(process.env.DSH_HOME?.trim())
+    || typeof ctx?.on === 'function'
+    || Boolean(ctx?.connection)
+  const bus = enableDshFs ? attachDshFsHostRuntime(ctx) : null
+
+  const enqueue = fn => {
+    const task = tail.then(fn)
+    tail = task.catch(() => {})
+    return task
+  }
+
+  const fsStore = enableDshFs
+    ? createModelFavoritesFsStore({
+        bus,
+        logger: ctx.logger,
+        getState: () => openDomainRef?.global?.get?.() ?? { version: 1, favorites: [] },
+        applyExternalState: async (nextState, meta = {}) => {
+          if (closed || !openDomainRef) return
+          const current = openDomainRef.global.get()
+          if (!favoritesEqual(current.favorites, nextState.favorites)) {
+            await openDomainRef.global.set(nextState)
+          }
+          bus?.emitChange?.({ mount: MOUNT_ID, rev: meta.rev, ...(meta.path ? { path: meta.path } : {}) })
+        },
+        enqueue,
+      })
+    : null
+
+  if (enableDshFs && fsStore) {
+    attachWritableDirGrant(ctx, () => fsStore.getPrefsDir())
+  }
+
+  const ready = openDomain(ctx).then(async domain => {
+    openDomainRef = domain
+    if (fsStore && !closed) {
+      try {
+        const synced = await fsStore.init(domain.global.get())
+        if (!closed && synced && !favoritesEqual(domain.global.get().favorites, synced.favorites)) {
+          await domain.global.set(synced)
+        }
+      } catch (error) {
+        ctx.logger?.warn?.(`model-favorites: DSH-FS init failed: ${error?.message ?? error}`)
+      }
+    }
+    return domain
+  })
   ready.catch(error => ctx.logger?.warn?.(`model-favorites: cannot open storage: ${error?.message ?? error}`))
 
   ctx.effect(() => async () => {
     closed = true
+    fsStore?.dispose()
     await tail
     const domain = await ready.catch(() => null)
+    openDomainRef = null
     await domain?.close()
   }, 'model-favorites: storage domain')
 
-  const run = op => {
-    const task = tail.then(async () => {
-      if (closed) throw new OpError('model favorites are unloading')
-      const domain = await ready
-      const current = domain.global.get()
-      const { state, result } = applyOp(current, op)
-      if (state !== current) await domain.global.set(state)
-      return { ...result, favorites: state.favorites }
-    })
-    tail = task.catch(() => {})
-    return task
-  }
+  const run = op => enqueue(async () => {
+    if (closed) throw new OpError('model favorites are unloading')
+    const domain = await ready
+    const current = domain.global.get()
+    const { state, result } = applyOp(current, op)
+    if (state !== current) {
+      await domain.global.set(state)
+      if (fsStore && !closed) {
+        try {
+          await fsStore.syncToDisk(state)
+        } catch (error) {
+          ctx.logger?.warn?.(`model-favorites: DSH-FS sync failed: ${error?.message ?? error}`)
+        }
+      }
+    }
+    return { ...result, favorites: state.favorites }
+  })
 
   const rejected = (res, peer) => {
     if (peer?.principal?.kind === 'owner') return false

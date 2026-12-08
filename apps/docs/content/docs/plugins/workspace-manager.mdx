@@ -1,11 +1,11 @@
 ---
 title: 工作区管理
-description: 检查已保存的工作区目录状态，单条或批量清理失效记录，保留磁盘文件与会话。
+description: 检查并一步清理失效工作区、遗留后台任务与干净旧 worktree，支持多项目会话挂载（session_projects）与 DSH-FS 只读视图投影。
 ---
 
 <PluginFacts slug="workspace-manager" />
 
-清理已删除或移动目录后残留的工作区记录。仅移除 DSH 工作区列表中的条目，磁盘文件和会话记录均保留。
+清理已删除或移动目录后残留的工作区记录，并为跨仓库任务提供多项目目录挂载与会话只读视图。清理操作仅移除 DSH 列表条目或无改动的旧 worktree，磁盘源码与历史会话记录均保留。
 
 ## 安装
 
@@ -18,7 +18,7 @@ description: 检查已保存的工作区目录状态，单条或批量清理失�
 
 ### 打开工作区管理
 
-在左侧栏点击 **工作区管理**，查看已登记的工作区名称、路径与关联会话数，支持按名称或路径搜索。
+在左侧栏点击 **工作区管理**，查看已登记的工作区名称、路径与关联会话数，支持按名称或路径搜索；新会话页的工作区选择器会按关联会话数优先排序。
 
 </Step>
 <Step>
@@ -54,6 +54,15 @@ description: 检查已保存的工作区目录状态，单条或批量清理失�
 
 </Step>
 </Steps>
+
+## 多项目挂载、`session_projects` 与 DSH-FS 只读视图
+
+- **多项目会话（Multi-Project）**：在新会话顶部或对话输入框左侧点击多项目图标，为当前会话挂载附加项目目录（最多 16 个，可从已保存工作区勾选、系统目录选择器选取或手填绝对路径）。挂载后自动注入多仓上下文（含各目录 `AGENTS.md` / `CLAUDE.md` 路径提示）并通过 `sandboxPolicy.registerWritableRoot` 授予跨仓写入权限。
+- **保留提权工具 `session_projects`**：在 DSH-FS v2 中保留默认可用，供 Agent 查询或请求挂载/移除附加项目目录。为防止绕过沙箱边界，新增跨仓可写根只能通过 `session_projects`（受宿主权限策略审批）或界面操作完成，绝不允许通过修改磁盘文件隐式提权。
+- **DSH-FS 只读投影（绝不注册可写根，Host 只写不读）**：
+  - `~/.dsh/run/<sessionId>/view/workspaces/mounts.json`：当前会话已挂载的附加项目目录只读快照。
+  - `~/.dsh/run/<sessionId>/view/workspaces/inventory.json` 与 `~/.dsh/ro/workspaces/inventory.json`：最近一次清理巡检（`cleanup-scan`）生成的只读快照。
+- 多项目挂载记录持久化保存在 Host `workspace_manager_projects` storage domain。
 
 <Callout type="warn" title="确认外接磁盘或网络卷已挂载">
 未挂载的外接磁盘或网络目录在检查时会显示为「目录不存在」，批量清理前请在确认弹窗中核对路径。

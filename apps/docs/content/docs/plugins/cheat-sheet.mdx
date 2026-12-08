@@ -1,6 +1,6 @@
 ---
 title: 技能速查
-description: 在输入框旁搜索当前会话可用技能、置顶常用项、按实际使用次数排序，直接把 /命令 写入输入框开头。
+description: 在输入框旁搜索当前会话可用技能、置顶常用项、按实际使用次数排序，采用读写分离的 DSH-FS 存储并直接把 /命令 写入输入框开头。
 ---
 
 <PluginFacts slug="cheat-sheet" />
@@ -11,16 +11,18 @@ description: 在输入框旁搜索当前会话可用技能、置顶常用项、�
 
 <InstallCommand slug="cheat-sheet" />
 
-依赖 `@deepseek-ai/dsh-storage-domain`（默认 profile 已包含）。
+依赖 `@deepseek-ai/dsh-storage-domain`（默认 profile 已包含，用于首次自动迁移与回滚保留）。
 
 ## 使用方法
 
 - **搜索与筛选**：列出当前会话的技能目录，默认聚焦仅手动触发的技能，可按需开启「包含 Agent 可自动调用的技能」。本机存在 `~/.agents/skills/short-descriptions.zh.json` 时，会优先展示其中的中文简述。
 - **置顶与真实计数**：点击置顶图标将常用技能固定在顶部，其余技能按实际使用次数降序排列。Host 实时统计生效的 `/skill` 手动调用与成功的 `skill` 工具调用（含 `codemode` 嵌套调用）。
-- **`/` 菜单频次排序**：输入 `/` 时，保持原生「添加 / 指令」在上方，在「技能」分组内按手动 `/skill` 调用次数从多到少排列（不计模型自动调用；首次启用自动从历史会话回填手动调用计数）。
+- **`/` 菜单频次排序**：输入 `/` 时，保持原生「添加 / 指令」在上方，在「技能」分组内按手动 `/skill` 调用次数从多到少排列（不计模型自动调用；首次启用自动从历史会话回填手动调用计数并记录 `manualBackfilled`）。
 - **写入输入框**：点击或按 `Enter` 会把 `/skill-name ` 插到输入框开头，保留你已写的内容，不会直接发送。
-- **Agent 工具**：注册 `cheat_sheet` 工具，支持读取置顶与使用计数（`state`）以及切换置顶（`pin`）。
+- **DSH-FS 文件与软退役工具**：推荐通过读写 `~/.dsh/fs/prefs/cheat-sheet.yaml` 管理置顶列表，并从只读文件 `~/.dsh/ro/prefs/cheat-sheet-usage.json` 查看使用计数。原 `cheat_sheet` 工具（`state`、`pin`）仍保留作回退，但在 `pi` 预设中已移入 `optInTools` 与 `codemodeTools`（默认关闭，可在会话 **Tools** 选择器按需勾选并在 `codemode` 内调用）。
 
-## 数据存储
+## DSH-FS v2 读写分离存储
 
-置顶列表和技能使用计数保存在 Host 的 `cheat_sheet` storage domain，由同一 Host 上的所有会话共享。
+- **可写置顶列表**：`~/.dsh/fs/prefs/cheat-sheet.yaml`（单文件单属主，`{ pinned: ["skill-a", ...] }`，写前可查阅只读受护的 `~/.dsh/fs/prefs/_SCHEMA.md`）。仅 `pinned` 字段可写，同步校验会拒绝在其中写入用量统计。
+- **只读用量镜像**：`~/.dsh/ro/prefs/cheat-sheet-usage.json`（单向只读导出 `{ counts, manualCounts, manualBackfilled }`，绝不注册可写根，Host 永不反向加载）。
+- **迁移与回滚保留**：首次启动自动从旧 `cheat_sheet` storage domain 无损迁移，同时**完整保留 `~/.dsh/storages` 中的旧 `cheat_sheet` 域**作回滚备份，由同一 Host 上的所有会话共享。

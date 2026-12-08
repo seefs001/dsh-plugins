@@ -1,0 +1,3027 @@
+import { watch } from 'node:fs'
+import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises'
+import { basename, dirname, join, relative, sep } from 'node:path'
+import {
+  assertRealpathWithin,
+  canonicalizeNearest,
+  createEchoSuppressor,
+  getDshHomeDir,
+  isProtectedReadOnlyPath,
+  isWithinDir,
+  safePathSegment,
+  writeFileAtomic,
+} from './dsh-fs.js'
+import {
+  DEFAULT_PROJECT_ID,
+  LINK_KINDS,
+  MAX_ACTIVE_TASKS,
+  MAX_DESC_BYTES,
+  MAX_LABELS,
+  MAX_LINK_REF_LEN,
+  MAX_LINK_TITLE_LEN,
+  MAX_LINKS_PER_TASK,
+  MAX_NAME_LEN,
+  MAX_NOTE_BYTES,
+  MAX_NOTES_PER_TASK,
+  MAX_PROJECTS,
+  MAX_SESSIONS_PER_TASK,
+  MAX_STAGES,
+  MAX_TITLE_LEN,
+  MEMORIAL_SUBTYPES,
+  PRIORITIES,
+  STAGE_CATEGORIES,
+  createInitialState,
+  defaultStageForProject,
+  isClosedCategory,
+  labelsForProject,
+  normalizeCwd,
+  normalizeState,
+  pruneState,
+  resolveProject,
+  resolveStage,
+  resolveTask,
+  sortStages,
+  stageKeyOf,
+  stagesForProject,
+  taskIdentifier,
+} from './state.js'
+
+const WATCH_DEBOUNCE_MS = 120
+const MAX_CREATED_LOG = 200
+const NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
+const YAML_KEY_RE = /^([a-zA-Z0-9_.-]+|"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*(?:''[^']*)*')\s*:(?:\s+(.*)|\s*)$/
+const KEY_RE = /^[A-Z][A-Z0-9_]{1,11}$/
+const COLOR_RE = /^#[0-9a-f]{6}$/i
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const SAFE_ENTITY_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/
+const TASK_MD_RE = /^([A-Z][A-Z0-9_]{1,11})-([1-9][0-9]{0,14})\.md$/
+const TASK_NOTES_RE = /^([A-Z][A-Z0-9_]{1,11})-([1-9][0-9]{0,14})\.notes\.jsonl$/
+const DRAFT_TASK_RE = /^new-([a-zA-Z0-9][a-zA-Z0-9._-]{0,80})\.md$/
+const SESSION_JSON_RE = /^([a-zA-Z0-9._-]{1,120})\.json$/
+
+export const BOARD_SCHEMA_MD = [
+  '# board/_SCHEMA.md (read-only)',
+  '',
+  'Layout:',
+  '- `schema/projects.yaml` [rw] - projects: `{ id, key (^[A-Z][A-Z0-9_]{1,11}$), name, color, cwd, nextNumber, version }`',
+  '- `schema/stages.yaml` [rw] - global (`projectId: null`) & per-project stages: `{ id, projectId, name, category (unstarted|started|completed|cancelled), color, position, collapsedByDefault, version }`',
+  '- `schema/labels.yaml` [rw] - global & per-project labels: `{ id, projectId, name, color, version }`',
+  '- `schema/settings.yaml` [rw] - `{ autoMoveToReviewOnTurnEnd: boolean }`',
+  '- `schema/assets.json` [ro] - image attachment metadata registry (`ctx.attachments`, max 400)',
+  '- `tasks/<KEY>-<N>.md` [rw] - one task per file (YAML frontmatter + Markdown spec; inline images reference `/task-board/asset?id=<attachmentId>`)',
+  '- `tasks/<KEY>-<N>.notes.jsonl` [rw] - notes (max 20/task; editable/deletable by `id`): `{"id":"nte_...","ts":...,"author":"agent","sessionId":"...","body":"..."}`',
+  '- `tasks/new-<slug>.md` [create-only] - omit `rev`, `uid`, `id`; host allocates `nextNumber` and assigns canonical `<KEY>-<N>.md`',
+  '- `tasks/_created.jsonl` [ro] - recent draft-to-canonical rename records (max 200)',
+  '- `sessions/<sessionId>.json` [rw] - `{ "activeTaskId": "tsk_...", "updatedAt": 1765159000000 }` (max 400 sessions)',
+  '- Read-only live session runtime lives at `~/.dsh/ro/board/runtime.json`',
+  '',
+  'Task file template (keep key order; omit null optional fields):',
+  '```markdown',
+  '---',
+  'rev: 1',
+  'uid: tsk_01j9x7k2',
+  'id: PROJ-12',
+  'project: prj_proj',
+  'title: Short imperative title',
+  'stage: stg_in_progress',
+  'priority: medium',
+  'position: 1000',
+  'labels: [lbl_backend, lbl_sync]',
+  'parent: tsk_01j9x700',
+  'dueAt: 2026-12-20',
+  'primarySessionId: s_91c',
+  'sessionIds: [s_91c]',
+  'links:',
+  '  - id: lnk_01',
+  '    kind: memorial',
+  '    ref: mem_04',
+  '    subtype: doc',
+  '    title: Rollout brief',
+  '    addedAt: 1765159000000',
+  'createdAt: 1765150000000',
+  'updatedAt: 1765159000000',
+  '---',
+  '',
+  'Markdown specification here.',
+  '```',
+  '',
+  'Rules:',
+  '- `priority`: `urgent | high | medium | low | none`.',
+  '- `stage`: stage ID or exact stage name within the task\'s project/global stages (`category` is one of `unstarted | started | completed | cancelled`; there is no `backlog` category).',
+  '- `uid` is immutable; changing `project` or renaming a project `key` causes the host to rename `<KEY>-<N>.md` while keeping `uid`, `parent`, `sessionIds`, and `assets` intact.',
+  '- `links[].kind`: `memorial | canvas | file` (`subtype`: `doc | board` only when `kind: memorial`; relative `file` links include `cwd`).',
+  '- Keep `rev` intact on edits; host increments it on accept.',
+  '- Close/cancel tasks by moving `stage` to a `completed` or `cancelled` category stage; do not `rm` task files.',
+  '- Validation errors: sync tools fail with `DSH_FS_ERROR <json>` (containing `allowed`); external CLIs inspect `tasks/<KEY>-<N>.error.json` or `*.conflict.md`.',
+  '',
+].join('\n')
+
+class YamlParseError extends Error {
+  constructor(message, line = 1) {
+    super(message)
+    this.name = 'YamlParseError'
+    this.line = line
+  }
+}
+
+const isRecord = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+const asciiLower = v => String(v ?? '').trim().replace(/[A-Z]+/g, m => m.toLowerCase())
+
+function makeId(prefix, existing = null) {
+  for (let i = 0; i < 32; i += 1) {
+    const candidate = `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+    if (!existing || !existing.has(candidate)) return candidate
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+}
+
+function stripYamlComment(raw) {
+  let quote = ''
+  let escaped = false
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]
+    if (quote === '"') {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') quote = ''
+      continue
+    }
+    if (quote === "'") {
+      if (ch === "'") {
+        if (raw[i + 1] === "'") i += 1
+        else quote = ''
+      }
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      continue
+    }
+    if (ch === '#' && (i === 0 || /\s/.test(raw[i - 1]))) {
+      return raw.slice(0, i).trimEnd()
+    }
+  }
+  return raw.trimEnd()
+}
+
+function parseDoubleQuoted(raw, lineNo) {
+  let out = ''
+  let i = 1
+  while (i < raw.length) {
+    const ch = raw[i]
+    if (ch === '"') {
+      if (raw.slice(i + 1).trim()) {
+        throw new YamlParseError('Unexpected characters after closing double quote', lineNo)
+      }
+      return out
+    }
+    if (ch === '\\') {
+      i += 1
+      if (i >= raw.length) throw new YamlParseError('Unterminated escape sequence', lineNo)
+      const esc = raw[i]
+      if (esc === 'n') out += '\n'
+      else if (esc === 'r') out += '\r'
+      else if (esc === 't') out += '\t'
+      else if (esc === '"' || esc === '\\' || esc === '/') out += esc
+      else if (esc === 'b') out += '\b'
+      else if (esc === 'f') out += '\f'
+      else if (esc === 'u') {
+        const hex = raw.slice(i + 1, i + 5)
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new YamlParseError('Invalid unicode escape', lineNo)
+        out += String.fromCharCode(Number.parseInt(hex, 16))
+        i += 4
+      } else {
+        out += esc
+      }
+      i += 1
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  throw new YamlParseError('Unterminated double-quoted string', lineNo)
+}
+
+function parseSingleQuoted(raw, lineNo) {
+  let out = ''
+  let i = 1
+  while (i < raw.length) {
+    const ch = raw[i]
+    if (ch === "'") {
+      if (raw[i + 1] === "'") {
+        out += "'"
+        i += 2
+        continue
+      }
+      if (raw.slice(i + 1).trim()) {
+        throw new YamlParseError('Unexpected characters after closing single quote', lineNo)
+      }
+      return out
+    }
+    out += ch
+    i += 1
+  }
+  throw new YamlParseError('Unterminated single-quoted string', lineNo)
+}
+
+function parseFlow(raw, lineNo) {
+  let pos = 0
+  const skipWs = () => {
+    while (pos < raw.length && /\s/.test(raw[pos])) pos += 1
+  }
+  const readDouble = () => {
+    pos += 1
+    let out = ''
+    while (pos < raw.length) {
+      const ch = raw[pos]
+      if (ch === '"') {
+        pos += 1
+        return out
+      }
+      if (ch === '\\') {
+        pos += 1
+        if (pos >= raw.length) throw new YamlParseError('Unterminated escape in flow string', lineNo)
+        const esc = raw[pos]
+        if (esc === 'n') out += '\n'
+        else if (esc === 'r') out += '\r'
+        else if (esc === 't') out += '\t'
+        else if (esc === '"' || esc === '\\' || esc === '/') out += esc
+        else if (esc === 'b') out += '\b'
+        else if (esc === 'f') out += '\f'
+        else if (esc === 'u') {
+          const hex = raw.slice(pos + 1, pos + 5)
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new YamlParseError('Invalid unicode escape', lineNo)
+          out += String.fromCharCode(Number.parseInt(hex, 16))
+          pos += 4
+        } else {
+          out += esc
+        }
+        pos += 1
+        continue
+      }
+      out += ch
+      pos += 1
+    }
+    throw new YamlParseError('Unterminated double-quoted string in flow collection', lineNo)
+  }
+  const readSingle = () => {
+    pos += 1
+    let out = ''
+    while (pos < raw.length) {
+      const ch = raw[pos]
+      if (ch === "'") {
+        if (raw[pos + 1] === "'") {
+          out += "'"
+          pos += 2
+          continue
+        }
+        pos += 1
+        return out
+      }
+      out += ch
+      pos += 1
+    }
+    throw new YamlParseError('Unterminated single-quoted string in flow collection', lineNo)
+  }
+  const readValue = stopChars => {
+    skipWs()
+    if (pos >= raw.length) throw new YamlParseError('Unexpected end of flow collection', lineNo)
+    const ch = raw[pos]
+    if (ch === '[') return readArray()
+    if (ch === '{') return readObject()
+    if (ch === '"') return readDouble()
+    if (ch === "'") return readSingle()
+    const start = pos
+    while (pos < raw.length && !stopChars.includes(raw[pos])) pos += 1
+    return parseScalar(raw.slice(start, pos).trim(), lineNo)
+  }
+  const readArray = () => {
+    pos += 1
+    const arr = []
+    skipWs()
+    if (raw[pos] === ']') {
+      pos += 1
+      return arr
+    }
+    while (pos < raw.length) {
+      arr.push(readValue(',]'))
+      skipWs()
+      if (raw[pos] === ',') {
+        pos += 1
+        skipWs()
+        if (raw[pos] === ']') {
+          pos += 1
+          return arr
+        }
+        continue
+      }
+      if (raw[pos] === ']') {
+        pos += 1
+        return arr
+      }
+      throw new YamlParseError('Expected "," or "]" in flow sequence', lineNo)
+    }
+    throw new YamlParseError('Unclosed "[" in flow sequence', lineNo)
+  }
+  const readObject = () => {
+    pos += 1
+    const obj = {}
+    skipWs()
+    if (raw[pos] === '}') {
+      pos += 1
+      return obj
+    }
+    while (pos < raw.length) {
+      skipWs()
+      let key
+      if (raw[pos] === '"') key = readDouble()
+      else if (raw[pos] === "'") key = readSingle()
+      else {
+        const start = pos
+        while (pos < raw.length && raw[pos] !== ':' && raw[pos] !== ',' && raw[pos] !== '}') pos += 1
+        key = raw.slice(start, pos).trim()
+      }
+      skipWs()
+      if (raw[pos] !== ':') throw new YamlParseError('Expected ":" in flow mapping', lineNo)
+      pos += 1
+      obj[key] = readValue(',}')
+      skipWs()
+      if (raw[pos] === ',') {
+        pos += 1
+        skipWs()
+        if (raw[pos] === '}') {
+          pos += 1
+          return obj
+        }
+        continue
+      }
+      if (raw[pos] === '}') {
+        pos += 1
+        return obj
+      }
+      throw new YamlParseError('Expected "," or "}" in flow mapping', lineNo)
+    }
+    throw new YamlParseError('Unclosed "{" in flow mapping', lineNo)
+  }
+  const value = readValue('')
+  skipWs()
+  if (pos < raw.length) throw new YamlParseError('Unexpected trailing characters after flow collection', lineNo)
+  return value
+}
+
+function parseScalar(raw, lineNo) {
+  const s = raw.trim()
+  if (!s || s === 'null' || s === 'Null' || s === 'NULL' || s === '~') return null
+  if (s === 'true' || s === 'True' || s === 'TRUE') return true
+  if (s === 'false' || s === 'False' || s === 'FALSE') return false
+  if (s.startsWith('"')) return parseDoubleQuoted(s, lineNo)
+  if (s.startsWith("'")) return parseSingleQuoted(s, lineNo)
+  if (s.startsWith('[') || s.startsWith('{')) return parseFlow(s, lineNo)
+  if (NUMBER_RE.test(s)) {
+    const n = Number(s)
+    if (Number.isFinite(n)) return n
+  }
+  return s
+}
+
+function parseKeyToken(rawKey, lineNo) {
+  const trimmed = rawKey.trim()
+  if (trimmed.startsWith('"')) return parseDoubleQuoted(trimmed, lineNo)
+  if (trimmed.startsWith("'")) return parseSingleQuoted(trimmed, lineNo)
+  return trimmed
+}
+
+function flowBalanceDelta(text) {
+  let depth = 0
+  let quote = ''
+  let escaped = false
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (quote === '"') {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') quote = ''
+      continue
+    }
+    if (quote === "'") {
+      if (ch === "'") {
+        if (text[i + 1] === "'") i += 1
+        else quote = ''
+      }
+      continue
+    }
+    if (ch === '"' || ch === "'") quote = ch
+    else if (ch === '[' || ch === '{') depth += 1
+    else if (ch === ']' || ch === '}') depth -= 1
+  }
+  return depth
+}
+
+function parseBlockScalar(rawLines, startIdx, header, parentIndent) {
+  const m = /^([|>])([+-]?)(\d*)$/.exec(header.trim())
+  if (!m) return null
+  const style = m[1]
+  const chomp = m[2]
+  const explicitIndent = m[3] ? Number.parseInt(m[3], 10) : 0
+  let idx = startIdx
+  const collected = []
+  let contentIndent = explicitIndent > 0 ? parentIndent + explicitIndent : -1
+  while (idx < rawLines.length) {
+    const line = rawLines[idx]
+    if (/^\s*$/.test(line)) {
+      collected.push({ blank: true, text: '' })
+      idx += 1
+      continue
+    }
+    const lead = line.match(/^ */)[0].length
+    if (contentIndent < 0) {
+      if (lead <= parentIndent) break
+      contentIndent = lead
+    }
+    if (lead < contentIndent) break
+    collected.push({ blank: false, text: line.slice(contentIndent) })
+    idx += 1
+  }
+  let trailingBlanks = 0
+  while (collected.length > 0 && collected[collected.length - 1].blank) {
+    collected.pop()
+    trailingBlanks += 1
+  }
+  let value = ''
+  if (style === '|') {
+    value = collected.map(item => (item.blank ? '' : item.text)).join('\n')
+  } else {
+    const out = []
+    for (let i = 0; i < collected.length; i += 1) {
+      const cur = collected[i]
+      if (cur.blank) {
+        out.push('\n')
+        continue
+      }
+      const prev = i > 0 ? collected[i - 1] : null
+      if (prev && !prev.blank) {
+        const moreIndented = cur.text.startsWith(' ') || prev.text.startsWith(' ')
+        out.push(moreIndented ? '\n' : ' ')
+      }
+      out.push(cur.text)
+    }
+    value = out.join('')
+  }
+  if (chomp === '+') {
+    value += '\n'.repeat(trailingBlanks + (collected.length > 0 ? 1 : 0))
+  } else if (chomp === '') {
+    if (collected.length > 0) value += '\n'
+  }
+  return { value, nextIdx: idx }
+}
+
+export function parseYaml(source, fieldLines = null) {
+  const normalized = String(source ?? '').replace(/\r\n?/g, '\n')
+  const rawLines = normalized.split('\n')
+
+  const isBlankOrComment = idx => {
+    const raw = rawLines[idx]
+    if (/^\s*$/.test(raw)) return true
+    return raw.trimStart().startsWith('#')
+  }
+
+  const lineInfo = idx => {
+    const raw = rawLines[idx]
+    const ws = raw.match(/^[ \t]*/)[0]
+    if (ws.includes('\t')) {
+      throw new YamlParseError('Tabs are not allowed in YAML indentation', idx + 1)
+    }
+    const stripped = stripYamlComment(raw.slice(ws.length))
+    return { lineNo: idx + 1, indent: ws.length, text: stripped }
+  }
+
+  const skipEmpty = idx => {
+    while (idx < rawLines.length && isBlankOrComment(idx)) idx += 1
+    return idx
+  }
+
+  const collectFlowText = (firstText, startIdx, lineNo) => {
+    let combined = firstText
+    let depth = flowBalanceDelta(combined)
+    let idx = startIdx
+    while (depth > 0 && idx < rawLines.length) {
+      const next = stripYamlComment(rawLines[idx]).trim()
+      if (next) {
+        combined += ` ${next}`
+        depth += flowBalanceDelta(next)
+      }
+      idx += 1
+    }
+    if (depth !== 0) throw new YamlParseError('Unclosed flow collection', lineNo)
+    return { value: parseFlow(combined, lineNo), nextIdx: idx }
+  }
+
+  const parseValueExpr = (expr, nextIdx, parentIndent, lineNo) => {
+    const trimmed = expr.trim()
+    if (!trimmed) {
+      const childIdx = skipEmpty(nextIdx)
+      if (childIdx >= rawLines.length) return { value: null, nextIdx: childIdx }
+      const child = lineInfo(childIdx)
+      if (child.indent > parentIndent || (child.indent === parentIndent && (child.text === '-' || child.text.startsWith('- ')))) {
+        return parseNode(childIdx)
+      }
+      return { value: null, nextIdx: childIdx }
+    }
+    if (/^[|>][+-]?\d*$/.test(trimmed)) {
+      return parseBlockScalar(rawLines, nextIdx, trimmed, parentIndent)
+    }
+    if ((trimmed.startsWith('[') || trimmed.startsWith('{')) && flowBalanceDelta(trimmed) > 0) {
+      return collectFlowText(trimmed, nextIdx, lineNo)
+    }
+    return { value: parseScalar(trimmed, lineNo), nextIdx }
+  }
+
+  const parseMappingEntries = (startIdx, mapIndent, initialObj = {}, recordTop = false) => {
+    const obj = initialObj
+    let idx = skipEmpty(startIdx)
+    while (idx < rawLines.length) {
+      const info = lineInfo(idx)
+      if (info.indent < mapIndent) break
+      if (info.indent > mapIndent) {
+        throw new YamlParseError('Unexpected indentation in YAML mapping', info.lineNo)
+      }
+      if (info.text === '-' || info.text.startsWith('- ')) break
+      const m = YAML_KEY_RE.exec(info.text)
+      if (!m) throw new YamlParseError(`Invalid YAML mapping entry: ${info.text}`, info.lineNo)
+      const key = parseKeyToken(m[1], info.lineNo)
+      if (recordTop && fieldLines && !Object.hasOwn(fieldLines, key)) {
+        fieldLines[key] = info.lineNo
+      }
+      const rest = m[2] ?? ''
+      const parsed = parseValueExpr(rest, idx + 1, mapIndent, info.lineNo)
+      obj[key] = parsed.value
+      idx = skipEmpty(parsed.nextIdx)
+    }
+    return { value: obj, nextIdx: idx }
+  }
+
+  const parseSequence = (startIdx, seqIndent) => {
+    const arr = []
+    let idx = skipEmpty(startIdx)
+    while (idx < rawLines.length) {
+      const info = lineInfo(idx)
+      if (info.indent < seqIndent) break
+      if (info.indent > seqIndent) {
+        throw new YamlParseError('Unexpected indentation in YAML sequence', info.lineNo)
+      }
+      if (info.text !== '-' && !info.text.startsWith('- ')) break
+      const afterDash = info.text === '-' ? '' : info.text.slice(1)
+      const leadingSpaces = afterDash.match(/^ */)[0].length
+      const content = afterDash.slice(leadingSpaces)
+      const itemIndent = seqIndent + 1 + Math.max(1, leadingSpaces)
+      if (!content) {
+        const childIdx = skipEmpty(idx + 1)
+        if (childIdx >= rawLines.length) {
+          arr.push(null)
+          idx = childIdx
+          continue
+        }
+        const child = lineInfo(childIdx)
+        if (child.indent <= seqIndent) {
+          arr.push(null)
+          idx = childIdx
+          continue
+        }
+        const parsed = parseNode(childIdx)
+        arr.push(parsed.value)
+        idx = skipEmpty(parsed.nextIdx)
+        continue
+      }
+      const keyMatch = YAML_KEY_RE.exec(content)
+      if (keyMatch) {
+        const key = parseKeyToken(keyMatch[1], info.lineNo)
+        const rest = keyMatch[2] ?? ''
+        const firstVal = parseValueExpr(rest, idx + 1, itemIndent, info.lineNo)
+        const obj = { [key]: firstVal.value }
+        const fullObj = parseMappingEntries(firstVal.nextIdx, itemIndent, obj, false)
+        arr.push(fullObj.value)
+        idx = skipEmpty(fullObj.nextIdx)
+        continue
+      }
+      const parsed = parseValueExpr(content, idx + 1, itemIndent, info.lineNo)
+      arr.push(parsed.value)
+      idx = skipEmpty(parsed.nextIdx)
+    }
+    return { value: arr, nextIdx: idx }
+  }
+
+  const parseNode = (startIdx, isRoot = false) => {
+    const idx = skipEmpty(startIdx)
+    if (idx >= rawLines.length) return { value: null, nextIdx: idx }
+    const info = lineInfo(idx)
+    if (info.text === '-' || info.text.startsWith('- ')) {
+      return parseSequence(idx, info.indent)
+    }
+    if (YAML_KEY_RE.test(info.text)) {
+      return parseMappingEntries(idx, info.indent, {}, isRoot)
+    }
+    if ((info.text.startsWith('[') || info.text.startsWith('{')) && flowBalanceDelta(info.text) > 0) {
+      return collectFlowText(info.text, idx + 1, info.lineNo)
+    }
+    return { value: parseScalar(info.text, info.lineNo), nextIdx: idx + 1 }
+  }
+
+  const firstIdx = skipEmpty(0)
+  if (firstIdx >= rawLines.length) return {}
+  const result = parseNode(firstIdx, true)
+  const trailingIdx = skipEmpty(result.nextIdx)
+  if (trailingIdx < rawLines.length) {
+    const extra = lineInfo(trailingIdx)
+    throw new YamlParseError(`Unexpected YAML content: ${extra.text}`, extra.lineNo)
+  }
+  return result.value
+}
+
+function hasControlChar(str, allowBlockWhitespace = false) {
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i)
+    if (code === 127) return true
+    if (code < 32) {
+      if (allowBlockWhitespace && (code === 9 || code === 10)) continue
+      return true
+    }
+  }
+  return false
+}
+
+function needsYamlQuotes(str) {
+  if (str === '') return true
+  if (/^\s|\s$/.test(str)) return true
+  if (/^(?:null|Null|NULL|~|true|True|TRUE|false|False|FALSE|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF)$/.test(str)) return true
+  if (NUMBER_RE.test(str)) return true
+  if (/^[-?:,[\]{}#&*!|>'"%@`]/.test(str)) return true
+  if (/[:]\s|:$|\s#/.test(str)) return true
+  if (hasControlChar(str)) return true
+  return false
+}
+
+function formatYamlScalar(value, indent = 0) {
+  if (value === null || value === undefined) return 'null'
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : 'null'
+  const str = String(value)
+  if (str.includes('\n') && !hasControlChar(str, true)) {
+    const pad = ' '.repeat(indent + 2)
+    const chomp = str.endsWith('\n') ? '' : '-'
+    const body = str.replace(/\n$/, '').split('\n').map(l => (l === '' ? '' : `${pad}${l}`)).join('\n')
+    return `|${chomp}\n${body}`
+  }
+  return needsYamlQuotes(str) ? JSON.stringify(str) : str
+}
+
+function formatFlowItem(value) {
+  const str = String(value ?? '')
+  if (!str || /[,[\]{}:#"'\\\s]/.test(str) || needsYamlQuotes(str)) return JSON.stringify(str)
+  return str
+}
+
+function formatYamlKey(key) {
+  return /^[a-zA-Z0-9_.-]+$/.test(key) ? key : JSON.stringify(key)
+}
+
+function formatYamlValue(value, indent = 0) {
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]'
+    const pad = ' '.repeat(indent)
+    return value.map(item => {
+      if (isRecord(item)) {
+        const entries = Object.entries(item).filter(([, v]) => v !== undefined)
+        if (entries.length === 0) return `${pad}- {}`
+        return entries.map(([k, v], idx) => {
+          const prefix = idx === 0 ? `${pad}- ` : `${pad}  `
+          const keyPart = formatYamlKey(k)
+          if (Array.isArray(v)) {
+            if (v.length === 0) return `${prefix}${keyPart}: []`
+            return `${prefix}${keyPart}:\n${formatYamlValue(v, indent + 4)}`
+          }
+          if (isRecord(v)) {
+            const subEntries = Object.entries(v).filter(([, sv]) => sv !== undefined)
+            if (subEntries.length === 0) return `${prefix}${keyPart}: {}`
+            return `${prefix}${keyPart}:\n${formatYamlValue(v, indent + 4)}`
+          }
+          return `${prefix}${keyPart}: ${formatYamlScalar(v, indent + 2)}`
+        }).join('\n')
+      }
+      if (Array.isArray(item)) {
+        if (item.length === 0) return `${pad}- []`
+        return `${pad}-\n${formatYamlValue(item, indent + 2)}`
+      }
+      return `${pad}- ${formatYamlScalar(item, indent)}`
+    }).join('\n')
+  }
+  if (isRecord(value)) {
+    const entries = Object.entries(value).filter(([, v]) => v !== undefined)
+    if (entries.length === 0) return '{}'
+    const pad = ' '.repeat(indent)
+    return entries.map(([k, v]) => {
+      const keyPart = formatYamlKey(k)
+      if (Array.isArray(v)) {
+        if (v.length === 0) return `${pad}${keyPart}: []`
+        return `${pad}${keyPart}:\n${formatYamlValue(v, indent + 2)}`
+      }
+      if (isRecord(v)) {
+        const subEntries = Object.entries(v).filter(([, sv]) => sv !== undefined)
+        if (subEntries.length === 0) return `${pad}${keyPart}: {}`
+        return `${pad}${keyPart}:\n${formatYamlValue(v, indent + 2)}`
+      }
+      return `${pad}${keyPart}: ${formatYamlScalar(v, indent)}`
+    }).join('\n')
+  }
+  return formatYamlScalar(value, indent)
+}
+
+export function stringifyYaml(value) {
+  return `${formatYamlValue(value, 0)}\n`
+}
+
+export function parseFrontmatterDoc(rawText) {
+  const clean = String(rawText ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  const lines = clean.split('\n')
+  if (!/^---[ \t]*$/.test(lines[0] ?? '')) {
+    return {
+      ok: false,
+      error: {
+        code: 'invalid_yaml',
+        line: 1,
+        hint: 'Markdown file must begin with YAML frontmatter delimited by --- lines.',
+      },
+    }
+  }
+  let endLineIdx = -1
+  for (let i = 1; i < lines.length; i += 1) {
+    if (/^---[ \t]*$/.test(lines[i])) {
+      endLineIdx = i
+      break
+    }
+  }
+  if (endLineIdx < 0) {
+    return {
+      ok: false,
+      error: {
+        code: 'invalid_yaml',
+        line: 1,
+        hint: 'Missing closing --- delimiter for YAML frontmatter.',
+      },
+    }
+  }
+  const yamlText = lines.slice(1, endLineIdx).join('\n')
+  const rawFieldLines = {}
+  let data
+  try {
+    data = parseYaml(yamlText, rawFieldLines)
+  } catch (error) {
+    const line = error instanceof YamlParseError ? error.line + 1 : 2
+    return {
+      ok: false,
+      error: {
+        code: 'invalid_yaml',
+        line,
+        hint: error?.message || 'Malformed YAML frontmatter.',
+      },
+    }
+  }
+  if (!isRecord(data)) {
+    return {
+      ok: false,
+      error: {
+        code: 'invalid_yaml',
+        line: 2,
+        hint: 'YAML frontmatter must be a mapping object.',
+      },
+    }
+  }
+  const fieldLines = {}
+  for (const [k, v] of Object.entries(rawFieldLines)) {
+    fieldLines[k] = v + 1
+  }
+  let bodyLines = lines.slice(endLineIdx + 1)
+  if (bodyLines.length > 0 && bodyLines[0] === '') bodyLines = bodyLines.slice(1)
+  const body = bodyLines.join('\n').replace(/\n+$/, '')
+  return { ok: true, data, body, fieldLines }
+}
+
+export function serializeProjectsYaml(projects) {
+  const items = (Array.isArray(projects) ? projects : []).map(p => ({
+    id: p.id,
+    key: p.key,
+    name: p.name,
+    color: p.color,
+    cwd: p.cwd ?? null,
+    nextNumber: p.nextNumber,
+    version: p.version,
+  }))
+  return stringifyYaml({ projects: items })
+}
+
+export function serializeStagesYaml(stages) {
+  const items = sortStages(Array.isArray(stages) ? stages : []).map(s => ({
+    id: s.id,
+    projectId: s.projectId ?? null,
+    name: s.name,
+    category: s.category,
+    color: s.color,
+    position: s.position,
+    collapsedByDefault: s.collapsedByDefault === true,
+    version: s.version,
+  }))
+  return stringifyYaml({ stages: items })
+}
+
+export function serializeLabelsYaml(labels) {
+  const items = (Array.isArray(labels) ? labels : []).map(l => ({
+    id: l.id,
+    projectId: l.projectId ?? null,
+    name: l.name,
+    color: l.color,
+    version: l.version,
+  }))
+  return stringifyYaml({ labels: items })
+}
+
+export function serializeSettingsYaml(settings) {
+  return stringifyYaml({
+    autoMoveToReviewOnTurnEnd: settings?.autoMoveToReviewOnTurnEnd === true,
+  })
+}
+
+export function serializeAssetsJson(assets) {
+  return `${JSON.stringify({ version: 1, assets: isRecord(assets) ? assets : {} }, null, 2)}\n`
+}
+
+export function serializeTaskMd(state, task) {
+  const ident = taskIdentifier(state, task)
+  const lines = [
+    '---',
+    `rev: ${Number.isInteger(task.version) && task.version >= 1 ? task.version : 1}`,
+    `uid: ${formatYamlScalar(task.id)}`,
+    `id: ${ident}`,
+    `project: ${formatYamlScalar(task.projectId)}`,
+    `title: ${formatYamlScalar(task.title)}`,
+    `stage: ${formatYamlScalar(task.statusId)}`,
+    `priority: ${task.priority}`,
+    `position: ${Number.isFinite(task.position) ? task.position : 0}`,
+    `labels: [${(task.labelIds ?? []).map(formatFlowItem).join(', ')}]`,
+  ]
+  if (task.parentTaskId) {
+    lines.push(`parent: ${formatYamlScalar(task.parentTaskId)}`)
+  }
+  if (task.dueAt) {
+    lines.push(`dueAt: ${task.dueAt}`)
+  }
+  if (task.primarySessionId) {
+    lines.push(`primarySessionId: ${formatYamlScalar(task.primarySessionId)}`)
+  }
+  if (Array.isArray(task.sessionIds) && task.sessionIds.length > 0) {
+    lines.push(`sessionIds: [${task.sessionIds.map(formatFlowItem).join(', ')}]`)
+  }
+  if (Array.isArray(task.links) && task.links.length > 0) {
+    const serializedLinks = task.links.map(link => ({
+      id: link.id,
+      kind: link.kind,
+      ref: link.ref,
+      ...(link.kind === 'memorial' && link.subtype ? { subtype: link.subtype } : {}),
+      ...(link.title ? { title: link.title } : {}),
+      ...(link.cwd ? { cwd: link.cwd } : {}),
+      addedAt: link.addedAt,
+    }))
+    lines.push(`links:\n${formatYamlValue(serializedLinks, 2)}`)
+  }
+  lines.push(`createdAt: ${Number.isFinite(task.createdAt) ? Math.trunc(task.createdAt) : Date.now()}`)
+  lines.push(`updatedAt: ${Number.isFinite(task.updatedAt) ? Math.trunc(task.updatedAt) : Date.now()}`)
+  if (Number.isFinite(task.completedAt)) {
+    lines.push(`completedAt: ${Math.trunc(task.completedAt)}`)
+  }
+  lines.push('---')
+  const body = String(task.description ?? '').replace(/\r\n?/g, '\n').replace(/\n+$/, '')
+  return body ? `${lines.join('\n')}\n\n${body}\n` : `${lines.join('\n')}\n`
+}
+
+export function serializeNotesJsonl(notes) {
+  const list = Array.isArray(notes) ? notes : []
+  if (list.length === 0) return ''
+  return `${list.map(n => JSON.stringify({
+    id: n.id,
+    ts: Number.isFinite(n.createdAt) ? Math.trunc(n.createdAt) : Date.now(),
+    author: n.author === 'agent' ? 'agent' : 'user',
+    ...(n.sessionId ? { sessionId: n.sessionId } : {}),
+    body: n.body,
+  })).join('\n')}\n`
+}
+
+export function serializeSessionJson(sessionId, link) {
+  const safeId = safePathSegment(sessionId)
+  const payload = {
+    activeTaskId: link.activeTaskId ?? null,
+    updatedAt: Number.isFinite(link.updatedAt) ? Math.trunc(link.updatedAt) : Date.now(),
+    ...(safeId !== sessionId ? { sessionId } : {}),
+  }
+  return `${JSON.stringify(payload, null, 2)}\n`
+}
+
+function taskCoreEqual(a, b) {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.id === b.id
+    && a.projectId === b.projectId
+    && a.number === b.number
+    && a.title === b.title
+    && a.description === b.description
+    && a.statusId === b.statusId
+    && a.priority === b.priority
+    && a.position === b.position
+    && a.parentTaskId === b.parentTaskId
+    && a.dueAt === b.dueAt
+    && a.primarySessionId === b.primarySessionId
+    && a.version === b.version
+    && a.createdAt === b.createdAt
+    && a.updatedAt === b.updatedAt
+    && a.completedAt === b.completedAt
+    && JSON.stringify(a.labelIds) === JSON.stringify(b.labelIds)
+    && JSON.stringify(a.sessionIds) === JSON.stringify(b.sessionIds)
+    && JSON.stringify(a.links) === JSON.stringify(b.links)
+}
+
+function isAncestor(tasksById, candidateAncestorId, taskId) {
+  let cursor = candidateAncestorId
+  let depth = 0
+  while (cursor && depth < 64) {
+    if (cursor === taskId) return true
+    cursor = tasksById.get(cursor)?.parentTaskId ?? null
+    depth += 1
+  }
+  return false
+}
+
+function countActiveTasks(state) {
+  const stageById = new Map(state.stages.map(s => [s.id, s]))
+  let count = 0
+  for (const t of state.tasks) {
+    const s = stageById.get(t.statusId)
+    if (!s || !isClosedCategory(s.category)) count += 1
+  }
+  return count
+}
+
+function mapStageToProject(state, currentStageId, targetProjectId) {
+  const currentStage = state.stages.find(s => s.id === currentStageId)
+  const targetStages = stagesForProject(state, targetProjectId)
+  return (currentStage && targetStages.find(s => stageKeyOf(s) === stageKeyOf(currentStage)))
+    ?? (currentStage && targetStages.find(s => s.category === currentStage.category))
+    ?? defaultStageForProject(state, targetProjectId)
+    ?? targetStages[0]
+}
+
+function makeErr(path, code, extra = {}) {
+  return {
+    ok: false,
+    error: {
+      code,
+      path,
+      ...extra,
+    },
+  }
+}
+
+function errorSidecarPathOf(absPath) {
+  const dir = dirname(absPath)
+  const base = basename(absPath)
+  if (base.endsWith('.notes.jsonl')) return join(dir, `${base.slice(0, -'.jsonl'.length)}.error.json`)
+  const stem = base.replace(/\.[^.]+$/, '')
+  return join(dir, `${stem}.error.json`)
+}
+
+function conflictSidecarPathOf(absPath) {
+  const dir = dirname(absPath)
+  const base = basename(absPath)
+  const stem = base.replace(/\.[^.]+$/, '')
+  return join(dir, `${stem}.conflict.md`)
+}
+
+function hasDomainData(state) {
+  if (!state) return false
+  if (state.tasks.length > 0 || state.labels.length > 0) return true
+  if (Object.keys(state.sessionLinks ?? {}).length > 0) return true
+  if (Object.keys(state.assets ?? {}).length > 0) return true
+  if (state.settings?.autoMoveToReviewOnTurnEnd === true) return true
+  if (state.projects.length !== 1) return true
+  const only = state.projects[0]
+  if (only && (only.id !== DEFAULT_PROJECT_ID || only.key !== 'TASK' || only.name !== 'General' || only.cwd !== null || only.nextNumber > 1 || only.version > 1)) {
+    return true
+  }
+  if (state.stages.length !== 5 || state.stages.some(s => s.projectId !== null || s.version > 1)) return true
+  return state.rev > 1
+}
+
+export function createBoardFsStore({
+  dshHome = getDshHomeDir(),
+  bus = null,
+  readState,
+  mutateState,
+  logger = null,
+} = {}) {
+  const resolvedHome = dshHome || getDshHomeDir()
+  const root = join(resolvedHome, 'fs', 'board')
+  const schemaDir = join(root, 'schema')
+  const tasksDir = join(root, 'tasks')
+  const sessionsDir = join(root, 'sessions')
+  const migratedFile = join(root, '.migrated.json')
+  const createdLogFile = join(tasksDir, '_created.jsonl')
+  const runtimeFile = join(resolvedHome, 'ro', 'board', 'runtime.json')
+
+  const echoSuppressor = createEchoSuppressor(5000)
+  const reservedNumbers = new Map()
+  const reservedUids = new Set()
+  const pendingTimers = new Map()
+  const watchers = []
+
+  let canonicalRoot = root
+  let disposed = false
+  let watchChain = Promise.resolve()
+  let createdLogChain = Promise.resolve()
+  let runtimeTimer = null
+  let runtimeChain = Promise.resolve()
+
+  const canonicalSubdir = sub => join(canonicalRoot, sub)
+
+  const writeErrorSidecar = async (targetPath, err) => {
+    try {
+      const sidecar = await assertRealpathWithin(canonicalRoot, errorSidecarPathOf(targetPath))
+      await writeFileAtomic(sidecar, `${JSON.stringify({ ok: false, ...err }, null, 2)}\n`, {
+        readOnly: false,
+        echoSuppressor,
+      })
+    } catch {}
+  }
+
+  const clearErrorSidecar = async targetPath => {
+    try {
+      const sidecar = await assertRealpathWithin(canonicalRoot, errorSidecarPathOf(targetPath))
+      await unlink(sidecar).catch(() => {})
+    } catch {}
+  }
+
+  const writeConflictSidecar = async (targetPath, rawText) => {
+    try {
+      const sidecar = await assertRealpathWithin(canonicalRoot, conflictSidecarPathOf(targetPath))
+      await writeFileAtomic(sidecar, rawText, { readOnly: false, echoSuppressor })
+    } catch {}
+  }
+
+  const appendCreatedLog = entry => {
+    const run = createdLogChain.then(async () => {
+      if (disposed) return
+      const logPath = join(canonicalSubdir('tasks'), '_created.jsonl')
+      let lines = []
+      try {
+        const raw = await readFile(logPath, 'utf8')
+        lines = raw.split('\n').map(l => l.trim()).filter(Boolean)
+      } catch {}
+      lines.push(JSON.stringify(entry))
+      if (lines.length > MAX_CREATED_LOG) lines = lines.slice(-MAX_CREATED_LOG)
+      await writeFileAtomic(logPath, `${lines.join('\n')}\n`, {
+        readOnly: true,
+        echoSuppressor,
+      })
+    }).catch(() => {})
+    createdLogChain = run
+    return run
+  }
+
+  const classifyPath = async candidatePath => {
+    let canonicalTarget
+    try {
+      canonicalTarget = await assertRealpathWithin(canonicalRoot, candidatePath)
+    } catch {
+      return { kind: 'outside', canonicalTarget: String(candidatePath ?? '') }
+    }
+    if (isProtectedReadOnlyPath(canonicalTarget, resolvedHome)) {
+      return { kind: 'read_only', canonicalTarget }
+    }
+    const rel = relative(canonicalRoot, canonicalTarget).split(sep).join('/')
+    if (rel === 'schema/projects.yaml') return { kind: 'schema_projects', canonicalTarget, rel }
+    if (rel === 'schema/stages.yaml') return { kind: 'schema_stages', canonicalTarget, rel }
+    if (rel === 'schema/labels.yaml') return { kind: 'schema_labels', canonicalTarget, rel }
+    if (rel === 'schema/settings.yaml') return { kind: 'schema_settings', canonicalTarget, rel }
+    if (rel === 'schema/assets.json') return { kind: 'read_only', canonicalTarget, rel }
+    if (rel.startsWith('tasks/')) {
+      const name = rel.slice('tasks/'.length)
+      if (name.includes('/')) return { kind: 'invalid_path', canonicalTarget, rel }
+      if (name === '_created.jsonl' || name.endsWith('.error.json') || name.endsWith('.conflict.md')) {
+        return { kind: 'read_only', canonicalTarget, rel }
+      }
+      const draftMatch = DRAFT_TASK_RE.exec(name)
+      if (draftMatch) {
+        return { kind: 'create_task', canonicalTarget, rel, slug: draftMatch[1], draftName: name }
+      }
+      const taskMatch = TASK_MD_RE.exec(name)
+      if (taskMatch) {
+        return {
+          kind: 'update_task',
+          canonicalTarget,
+          rel,
+          key: taskMatch[1],
+          number: Number(taskMatch[2]),
+          identifier: `${taskMatch[1]}-${taskMatch[2]}`,
+        }
+      }
+      const notesMatch = TASK_NOTES_RE.exec(name)
+      if (notesMatch) {
+        return {
+          kind: 'update_notes',
+          canonicalTarget,
+          rel,
+          key: notesMatch[1],
+          number: Number(notesMatch[2]),
+          identifier: `${notesMatch[1]}-${notesMatch[2]}`,
+        }
+      }
+      return { kind: 'invalid_path', canonicalTarget, rel }
+    }
+    if (rel.startsWith('sessions/')) {
+      const name = rel.slice('sessions/'.length)
+      if (name.includes('/')) return { kind: 'invalid_path', canonicalTarget, rel }
+      if (name.endsWith('.error.json') || name.endsWith('.conflict.md')) {
+        return { kind: 'read_only', canonicalTarget, rel }
+      }
+      const sessMatch = SESSION_JSON_RE.exec(name)
+      if (sessMatch) {
+        return { kind: 'session', canonicalTarget, rel, safeSessionId: sessMatch[1] }
+      }
+      return { kind: 'invalid_path', canonicalTarget, rel }
+    }
+    return { kind: 'invalid_path', canonicalTarget, rel }
+  }
+
+  const allocateNumber = (state, projectId) => {
+    const project = state.projects.find(p => p.id === projectId)
+    let num = Math.max(project?.nextNumber ?? 1, reservedNumbers.get(projectId) ?? 1)
+    while (state.tasks.some(t => t.projectId === projectId && t.number === num)) num += 1
+    reservedNumbers.set(projectId, num + 1)
+    return num
+  }
+
+  const allocateTaskUid = state => {
+    const existing = new Set(state.tasks.map(t => t.id))
+    for (const uid of reservedUids) existing.add(uid)
+    const uid = makeId('tsk', existing)
+    reservedUids.add(uid)
+    return uid
+  }
+
+  const validateLinks = (rawLinks, path, line, projectCwd) => {
+    if (rawLinks === undefined || rawLinks === null) return { ok: true, links: [] }
+    if (!Array.isArray(rawLinks)) {
+      return makeErr(path, 'invalid_field', {
+        line,
+        field: 'links',
+        got: typeof rawLinks,
+        hint: 'links must be an array of { id?, kind, ref, subtype?, title?, cwd?, addedAt? }.',
+      })
+    }
+    if (rawLinks.length > MAX_LINKS_PER_TASK) {
+      return makeErr(path, 'size_limit_exceeded', {
+        line,
+        field: 'links',
+        got: rawLinks.length,
+        hint: `At most ${MAX_LINKS_PER_TASK} links allowed per task.`,
+      })
+    }
+    const now = Date.now()
+    const out = []
+    const seen = new Set()
+    for (let i = 0; i < rawLinks.length; i += 1) {
+      const raw = rawLinks[i]
+      if (!isRecord(raw)) {
+        return makeErr(path, 'invalid_field', {
+          line,
+          field: `links[${i}]`,
+          got: raw,
+          hint: 'Each link must be an object with kind and ref.',
+        })
+      }
+      if (typeof raw.kind !== 'string' || !LINK_KINDS.includes(raw.kind)) {
+        return makeErr(path, 'invalid_field', {
+          line,
+          field: 'links[].kind',
+          got: raw.kind ?? null,
+          allowed: LINK_KINDS,
+          hint: `links[].kind must be one of ${LINK_KINDS.join(', ')}.`,
+        })
+      }
+      if (typeof raw.ref !== 'string' || !raw.ref.trim()) {
+        return makeErr(path, 'missing_field', {
+          line,
+          field: 'links[].ref',
+          hint: 'Each link requires a non-empty ref string.',
+        })
+      }
+      let ref = raw.ref.trim()
+      if (raw.kind !== 'memorial') {
+        ref = ref.replaceAll('\\', '/')
+        if (ref.startsWith('./')) ref = ref.slice(2)
+      }
+      if (ref.length > MAX_LINK_REF_LEN) {
+        return makeErr(path, 'size_limit_exceeded', {
+          line,
+          field: 'links[].ref',
+          got: ref.length,
+          hint: `Link ref exceeds ${MAX_LINK_REF_LEN} characters.`,
+        })
+      }
+      let subtype
+      if (raw.kind === 'memorial') {
+        if (raw.subtype !== undefined && raw.subtype !== null && !MEMORIAL_SUBTYPES.includes(raw.subtype)) {
+          return makeErr(path, 'invalid_field', {
+            line,
+            field: 'links[].subtype',
+            got: raw.subtype,
+            allowed: MEMORIAL_SUBTYPES,
+            hint: `memorial link subtype must be one of ${MEMORIAL_SUBTYPES.join(', ')}.`,
+          })
+        }
+        subtype = raw.subtype === 'board' ? 'board' : 'doc'
+      } else if (raw.subtype !== undefined && raw.subtype !== null) {
+        return makeErr(path, 'invalid_field', {
+          line,
+          field: 'links[].subtype',
+          got: raw.subtype,
+          allowed: [],
+          hint: 'subtype is only allowed when links[].kind is "memorial".',
+        })
+      }
+      const key = `${raw.kind}:${ref}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const id = typeof raw.id === 'string' && SAFE_ENTITY_ID_RE.test(raw.id) ? raw.id : makeId('lnk')
+      const title = typeof raw.title === 'string' && raw.title.trim()
+        ? raw.title.trim().slice(0, MAX_LINK_TITLE_LEN)
+        : (basename(ref) || ref).slice(0, MAX_LINK_TITLE_LEN)
+      const cwd = raw.cwd !== undefined && raw.cwd !== null
+        ? normalizeCwd(String(raw.cwd))
+        : (raw.kind !== 'memorial' && !ref.startsWith('/') ? projectCwd : null)
+      const addedAt = Number.isFinite(raw.addedAt) ? Math.trunc(raw.addedAt) : now
+      out.push({
+        id,
+        kind: raw.kind,
+        ref,
+        title,
+        ...(subtype ? { subtype } : {}),
+        ...(cwd ? { cwd } : {}),
+        addedAt,
+      })
+    }
+    return { ok: true, links: out }
+  }
+
+  const validateProjectsFile = (state, path, rawText) => {
+    let parsed
+    try {
+      parsed = parseYaml(rawText)
+    } catch (error) {
+      return makeErr(path, 'invalid_yaml', {
+        line: error instanceof YamlParseError ? error.line : 1,
+        hint: error?.message || 'Invalid YAML in schema/projects.yaml.',
+      })
+    }
+    const rawList = Array.isArray(parsed) ? parsed : (isRecord(parsed) ? parsed.projects : null)
+    if (!Array.isArray(rawList)) {
+      return makeErr(path, 'missing_field', {
+        field: 'projects',
+        hint: 'schema/projects.yaml must contain a top-level projects array.',
+      })
+    }
+    if (rawList.length === 0) {
+      return makeErr(path, 'invalid_field', {
+        field: 'projects',
+        got: 0,
+        hint: 'At least one project must exist.',
+      })
+    }
+    if (rawList.length > MAX_PROJECTS) {
+      return makeErr(path, 'size_limit_exceeded', {
+        field: 'projects',
+        got: rawList.length,
+        hint: `At most ${MAX_PROJECTS} projects allowed.`,
+      })
+    }
+    const prevById = new Map(state.projects.map(p => [p.id, p]))
+    const seenIds = new Set()
+    const seenKeys = new Set()
+    const seenCwds = new Set()
+    const projects = []
+    for (let i = 0; i < rawList.length; i += 1) {
+      const item = rawList[i]
+      if (!isRecord(item)) {
+        return makeErr(path, 'invalid_field', { field: `projects[${i}]`, hint: 'Each project must be a YAML object.' })
+      }
+      const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : makeId('prj', seenIds)
+      if (!SAFE_ENTITY_ID_RE.test(id)) {
+        return makeErr(path, 'invalid_id', { field: 'id', got: id, hint: 'Project id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$.' })
+      }
+      if (seenIds.has(id)) {
+        return makeErr(path, 'invalid_field', { field: 'id', got: id, hint: `Duplicate project id "${id}".` })
+      }
+      if (typeof item.key !== 'string' || !KEY_RE.test(item.key.trim().toUpperCase())) {
+        return makeErr(path, 'invalid_field', {
+          field: 'key',
+          got: item.key ?? null,
+          hint: 'Project key must match ^[A-Z][A-Z0-9_]{1,11}$.',
+        })
+      }
+      const key = item.key.trim().toUpperCase()
+      if (seenKeys.has(key)) {
+        return makeErr(path, 'invalid_field', { field: 'key', got: key, hint: `Duplicate project key "${key}".` })
+      }
+      if (typeof item.name !== 'string' || !item.name.trim()) {
+        return makeErr(path, 'missing_field', { field: 'name', hint: 'Project name must be a non-empty string.' })
+      }
+      if (item.name.trim().length > MAX_NAME_LEN) {
+        return makeErr(path, 'size_limit_exceeded', { field: 'name', got: item.name.trim().length, hint: `Project name must be <= ${MAX_NAME_LEN} chars.` })
+      }
+      const prev = prevById.get(id)
+      const colorRaw = item.color === undefined || item.color === null ? (prev?.color ?? '#7c3aed') : String(item.color).trim()
+      if (!COLOR_RE.test(colorRaw)) {
+        return makeErr(path, 'invalid_field', { field: 'color', got: item.color, hint: 'Project color must be a 6-digit hex color like #7c3aed.' })
+      }
+      if (item.cwd !== undefined && item.cwd !== null && typeof item.cwd !== 'string') {
+        return makeErr(path, 'invalid_field', { field: 'cwd', got: typeof item.cwd, hint: 'Project cwd must be a path string or null.' })
+      }
+      const cwd = normalizeCwd(item.cwd)
+      if (cwd && seenCwds.has(cwd)) {
+        return makeErr(path, 'invalid_field', { field: 'cwd', got: cwd, hint: `Another project already tracks "${cwd}".` })
+      }
+      const maxTaskNum = state.tasks
+        .filter(t => t.projectId === id)
+        .reduce((acc, t) => Math.max(acc, t.number), 0)
+      const rawNext = item.nextNumber === undefined || item.nextNumber === null ? (prev?.nextNumber ?? 1) : item.nextNumber
+      if (!Number.isInteger(rawNext) || rawNext < 1) {
+        return makeErr(path, 'invalid_field', { field: 'nextNumber', got: rawNext, hint: 'nextNumber must be a positive integer.' })
+      }
+      const nextNumber = Math.max(rawNext, maxTaskNum + 1, reservedNumbers.get(id) ?? 1)
+      const rawVer = item.version === undefined || item.version === null ? (prev?.version ?? 1) : item.version
+      if (!Number.isInteger(rawVer) || rawVer < 1) {
+        return makeErr(path, 'invalid_field', { field: 'version', got: rawVer, hint: 'version must be a positive integer.' })
+      }
+      const changed = !prev || prev.key !== key || prev.name !== item.name.trim() || prev.cwd !== cwd || prev.color !== colorRaw.toLowerCase()
+      const version = prev && changed && rawVer === prev.version ? prev.version + 1 : rawVer
+      seenIds.add(id)
+      seenKeys.add(key)
+      if (cwd) seenCwds.add(cwd)
+      projects.push({
+        id,
+        key,
+        name: item.name.trim(),
+        color: colorRaw.toLowerCase(),
+        cwd,
+        nextNumber,
+        version,
+      })
+    }
+    for (const task of state.tasks) {
+      if (!seenIds.has(task.projectId)) {
+        return makeErr(path, 'invalid_field', {
+          field: 'projects',
+          got: task.projectId,
+          hint: `Project "${task.projectId}" still has tasks; move or close/reassign them before removing the project.`,
+        })
+      }
+    }
+    const normalizedText = serializeProjectsYaml(projects)
+    return {
+      ok: true,
+      canonicalPath: path,
+      normalizedText,
+      meta: { kind: 'schema_projects', projects },
+      receipt: { count: projects.length },
+    }
+  }
+
+  const validateStagesFile = (state, path, rawText) => {
+    let parsed
+    try {
+      parsed = parseYaml(rawText)
+    } catch (error) {
+      return makeErr(path, 'invalid_yaml', {
+        line: error instanceof YamlParseError ? error.line : 1,
+        hint: error?.message || 'Invalid YAML in schema/stages.yaml.',
+      })
+    }
+    const rawList = Array.isArray(parsed) ? parsed : (isRecord(parsed) ? parsed.stages : null)
+    if (!Array.isArray(rawList)) {
+      return makeErr(path, 'missing_field', {
+        field: 'stages',
+        hint: 'schema/stages.yaml must contain a top-level stages array.',
+      })
+    }
+    if (rawList.length === 0 || rawList.length > MAX_STAGES) {
+      return makeErr(path, 'size_limit_exceeded', {
+        field: 'stages',
+        got: rawList.length,
+        hint: `Stages count must be between 1 and ${MAX_STAGES}.`,
+      })
+    }
+    const projectIds = new Set(state.projects.map(p => p.id))
+    const prevById = new Map(state.stages.map(s => [s.id, s]))
+    const seenIds = new Set()
+    const seenNamesByScope = new Set()
+    const stages = []
+    for (let i = 0; i < rawList.length; i += 1) {
+      const item = rawList[i]
+      if (!isRecord(item)) {
+        return makeErr(path, 'invalid_field', { field: `stages[${i}]`, hint: 'Each stage must be a YAML object.' })
+      }
+      const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : makeId('stg', seenIds)
+      if (!SAFE_ENTITY_ID_RE.test(id)) {
+        return makeErr(path, 'invalid_id', { field: 'id', got: id, hint: 'Stage id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$.' })
+      }
+      if (seenIds.has(id)) {
+        return makeErr(path, 'invalid_field', { field: 'id', got: id, hint: `Duplicate stage id "${id}".` })
+      }
+      const projectId = item.projectId === undefined || item.projectId === null || item.projectId === '' ? null : String(item.projectId).trim()
+      if (projectId !== null && !projectIds.has(projectId)) {
+        return makeErr(path, 'invalid_field', {
+          field: 'projectId',
+          got: projectId,
+          allowed: [null, ...projectIds],
+          hint: 'Stage projectId must be null (global) or an existing project id.',
+        })
+      }
+      if (typeof item.name !== 'string' || !item.name.trim()) {
+        return makeErr(path, 'missing_field', { field: 'name', hint: 'Stage name must be a non-empty string.' })
+      }
+      const name = item.name.trim()
+      if (name.length > MAX_NAME_LEN) {
+        return makeErr(path, 'size_limit_exceeded', { field: 'name', got: name.length, hint: `Stage name must be <= ${MAX_NAME_LEN} chars.` })
+      }
+      const nameScopeKey = `${projectId ?? '*'}::${asciiLower(name)}`
+      if (seenNamesByScope.has(nameScopeKey)) {
+        return makeErr(path, 'invalid_field', { field: 'name', got: name, hint: `Duplicate stage name "${name}" in the same scope.` })
+      }
+      if (typeof item.category !== 'string' || !STAGE_CATEGORIES.includes(item.category)) {
+        return makeErr(path, 'invalid_field', {
+          field: 'category',
+          got: item.category ?? null,
+          allowed: STAGE_CATEGORIES,
+          hint: `Stage category must be one of ${STAGE_CATEGORIES.join(', ')} (there is no backlog category).`,
+        })
+      }
+      const prev = prevById.get(id)
+      const colorRaw = item.color === undefined || item.color === null ? (prev?.color ?? '#6b7280') : String(item.color).trim()
+      if (!COLOR_RE.test(colorRaw)) {
+        return makeErr(path, 'invalid_field', { field: 'color', got: item.color, hint: 'Stage color must be a 6-digit hex color like #6b7280.' })
+      }
+      const position = item.position === undefined || item.position === null ? i : item.position
+      if (typeof position !== 'number' || !Number.isFinite(position)) {
+        return makeErr(path, 'invalid_field', { field: 'position', got: position, hint: 'Stage position must be a finite number.' })
+      }
+      const collapsedByDefault = item.collapsedByDefault === true
+      const rawVer = item.version === undefined || item.version === null ? (prev?.version ?? 1) : item.version
+      if (!Number.isInteger(rawVer) || rawVer < 1) {
+        return makeErr(path, 'invalid_field', { field: 'version', got: rawVer, hint: 'version must be a positive integer.' })
+      }
+      const changed = !prev || prev.name !== name || prev.category !== item.category || prev.color !== colorRaw.toLowerCase() || prev.position !== position || prev.collapsedByDefault !== collapsedByDefault
+      const version = prev && changed && rawVer === prev.version ? prev.version + 1 : rawVer
+      seenIds.add(id)
+      seenNamesByScope.add(nameScopeKey)
+      stages.push({
+        id,
+        projectId,
+        name,
+        category: item.category,
+        color: colorRaw.toLowerCase(),
+        position,
+        collapsedByDefault,
+        version,
+      })
+    }
+    if (!stages.some(s => s.projectId === null)) {
+      return makeErr(path, 'invalid_field', {
+        field: 'stages',
+        hint: 'At least one global stage (projectId: null) is required.',
+      })
+    }
+    for (const task of state.tasks) {
+      if (!seenIds.has(task.statusId)) {
+        return makeErr(path, 'invalid_field', {
+          field: 'stages',
+          got: task.statusId,
+          hint: `Stage "${task.statusId}" is still used by existing tasks; move those tasks before removing the stage.`,
+        })
+      }
+    }
+    const sorted = sortStages(stages)
+    return {
+      ok: true,
+      canonicalPath: path,
+      normalizedText: serializeStagesYaml(sorted),
+      meta: { kind: 'schema_stages', stages: sorted },
+      receipt: { count: sorted.length },
+    }
+  }
+
+  const validateLabelsFile = (state, path, rawText) => {
+    let parsed
+    try {
+      parsed = parseYaml(rawText)
+    } catch (error) {
+      return makeErr(path, 'invalid_yaml', {
+        line: error instanceof YamlParseError ? error.line : 1,
+        hint: error?.message || 'Invalid YAML in schema/labels.yaml.',
+      })
+    }
+    const rawList = Array.isArray(parsed) ? parsed : (isRecord(parsed) ? parsed.labels : null)
+    if (!Array.isArray(rawList)) {
+      return makeErr(path, 'missing_field', {
+        field: 'labels',
+        hint: 'schema/labels.yaml must contain a top-level labels array.',
+      })
+    }
+    if (rawList.length > MAX_LABELS) {
+      return makeErr(path, 'size_limit_exceeded', {
+        field: 'labels',
+        got: rawList.length,
+        hint: `At most ${MAX_LABELS} labels allowed.`,
+      })
+    }
+    const projectIds = new Set(state.projects.map(p => p.id))
+    const prevById = new Map(state.labels.map(l => [l.id, l]))
+    const seenIds = new Set()
+    const seenNamesByScope = new Set()
+    const labels = []
+    for (let i = 0; i < rawList.length; i += 1) {
+      const item = rawList[i]
+      if (!isRecord(item)) {
+        return makeErr(path, 'invalid_field', { field: `labels[${i}]`, hint: 'Each label must be a YAML object.' })
+      }
+      const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : makeId('lbl', seenIds)
+      if (!SAFE_ENTITY_ID_RE.test(id)) {
+        return makeErr(path, 'invalid_id', { field: 'id', got: id, hint: 'Label id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$.' })
+      }
+      if (seenIds.has(id)) {
+        return makeErr(path, 'invalid_field', { field: 'id', got: id, hint: `Duplicate label id "${id}".` })
+      }
+      const projectId = item.projectId === undefined || item.projectId === null || item.projectId === '' ? null : String(item.projectId).trim()
+      if (projectId !== null && !projectIds.has(projectId)) {
+        return makeErr(path, 'invalid_field', {
+          field: 'projectId',
+          got: projectId,
+          allowed: [null, ...projectIds],
+          hint: 'Label projectId must be null (global) or an existing project id.',
+        })
+      }
+      if (typeof item.name !== 'string' || !item.name.trim()) {
+        return makeErr(path, 'missing_field', { field: 'name', hint: 'Label name must be a non-empty string.' })
+      }
+      const name = item.name.trim()
+      if (name.length > MAX_NAME_LEN) {
+        return makeErr(path, 'size_limit_exceeded', { field: 'name', got: name.length, hint: `Label name must be <= ${MAX_NAME_LEN} chars.` })
+      }
+      const scopeKey = `${projectId ?? '*'}::${asciiLower(name)}`
+      if (seenNamesByScope.has(scopeKey)) {
+        return makeErr(path, 'invalid_field', { field: 'name', got: name, hint: `Duplicate label "${name}" in the same scope.` })
+      }
+      const prev = prevById.get(id)
+      const colorRaw = item.color === undefined || item.color === null ? (prev?.color ?? '#7c3aed') : String(item.color).trim()
+      if (!COLOR_RE.test(colorRaw)) {
+        return makeErr(path, 'invalid_field', { field: 'color', got: item.color, hint: 'Label color must be a 6-digit hex color like #7c3aed.' })
+      }
+      const rawVer = item.version === undefined || item.version === null ? (prev?.version ?? 1) : item.version
+      if (!Number.isInteger(rawVer) || rawVer < 1) {
+        return makeErr(path, 'invalid_field', { field: 'version', got: rawVer, hint: 'version must be a positive integer.' })
+      }
+      const changed = !prev || prev.name !== name || prev.color !== colorRaw.toLowerCase() || prev.projectId !== projectId
+      const version = prev && changed && rawVer === prev.version ? prev.version + 1 : rawVer
+      seenIds.add(id)
+      seenNamesByScope.add(scopeKey)
+      labels.push({
+        id,
+        projectId,
+        name,
+        color: colorRaw.toLowerCase(),
+        version,
+      })
+    }
+    return {
+      ok: true,
+      canonicalPath: path,
+      normalizedText: serializeLabelsYaml(labels),
+      meta: { kind: 'schema_labels', labels },
+      receipt: { count: labels.length },
+    }
+  }
+
+  const validateSettingsFile = (path, rawText) => {
+    let parsed
+    try {
+      parsed = parseYaml(rawText)
+    } catch (error) {
+      return makeErr(path, 'invalid_yaml', {
+        line: error instanceof YamlParseError ? error.line : 1,
+        hint: error?.message || 'Invalid YAML in schema/settings.yaml.',
+      })
+    }
+    if (!isRecord(parsed)) {
+      return makeErr(path, 'invalid_yaml', { line: 1, hint: 'schema/settings.yaml must be a YAML mapping object.' })
+    }
+    if (parsed.autoMoveToReviewOnTurnEnd !== undefined && typeof parsed.autoMoveToReviewOnTurnEnd !== 'boolean') {
+      return makeErr(path, 'invalid_field', {
+        field: 'autoMoveToReviewOnTurnEnd',
+        got: parsed.autoMoveToReviewOnTurnEnd,
+        allowed: [true, false],
+        hint: 'autoMoveToReviewOnTurnEnd must be a boolean.',
+      })
+    }
+    const settings = { autoMoveToReviewOnTurnEnd: parsed.autoMoveToReviewOnTurnEnd === true }
+    return {
+      ok: true,
+      canonicalPath: path,
+      normalizedText: serializeSettingsYaml(settings),
+      meta: { kind: 'schema_settings', settings },
+      receipt: settings,
+    }
+  }
+
+  const validateTaskFields = (state, path, parsedDoc, { existing, info, cwd, sessionId }) => {
+    const { data, body, fieldLines } = parsedDoc
+    const now = Date.now()
+
+    if (Buffer.byteLength(body, 'utf8') > MAX_DESC_BYTES) {
+      return makeErr(path, 'size_limit_exceeded', {
+        field: 'description',
+        got: Buffer.byteLength(body, 'utf8'),
+        hint: `Task Markdown specification exceeds ${MAX_DESC_BYTES} bytes.`,
+      })
+    }
+
+    if (!existing) {
+      if (data.uid !== undefined && data.uid !== null && String(data.uid).trim() !== '') {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.uid ?? 2,
+          field: 'uid',
+          got: data.uid,
+          hint: 'Omit uid in new-<slug>.md; host allocates an immutable tsk_... uid.',
+        })
+      }
+      if (data.id !== undefined && data.id !== null && String(data.id).trim() !== '') {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.id ?? 2,
+          field: 'id',
+          got: data.id,
+          hint: 'Omit id in new-<slug>.md; host allocates the sequential <KEY>-<N> identifier.',
+        })
+      }
+      if (data.rev !== undefined && data.rev !== null) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.rev ?? 2,
+          field: 'rev',
+          got: data.rev,
+          hint: 'Omit rev in new-<slug>.md; host initializes rev: 1.',
+        })
+      }
+    } else {
+      if (data.uid !== undefined && data.uid !== null && String(data.uid).trim() !== existing.id) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.uid ?? 2,
+          field: 'uid',
+          got: data.uid,
+          allowed: [existing.id],
+          hint: `uid is immutable and must remain "${existing.id}".`,
+        })
+      }
+      if (!Number.isInteger(data.rev) || data.rev !== existing.version) {
+        return makeErr(path, 'rev_conflict', {
+          line: fieldLines.rev ?? 2,
+          field: 'rev',
+          got: data.rev ?? null,
+          currentRev: existing.version,
+          allowed: [existing.version],
+          hint: `Keep rev: ${existing.version} unchanged; host increments it on accept.`,
+        })
+      }
+    }
+
+    let project
+    const rawProject = data.project ?? data.projectId
+    if (rawProject !== undefined && rawProject !== null && String(rawProject).trim() !== '') {
+      project = resolveProject(state, String(rawProject).trim())
+      if (!project) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.project ?? fieldLines.projectId ?? 2,
+          field: 'project',
+          got: rawProject,
+          allowed: state.projects.map(p => p.id),
+          hint: `Unknown project "${rawProject}". Use one of the project IDs or keys from schema/projects.yaml.`,
+        })
+      }
+    } else if (existing) {
+      project = state.projects.find(p => p.id === existing.projectId) ?? state.projects[0]
+    } else {
+      project = resolveProject(state, null, cwd) ?? state.projects[0]
+    }
+
+    if (typeof data.title !== 'string' || !data.title.trim()) {
+      return makeErr(path, 'missing_field', {
+        line: fieldLines.title ?? 2,
+        field: 'title',
+        hint: 'Task frontmatter requires a non-empty title.',
+      })
+    }
+    const title = data.title.trim()
+    if (title.length > MAX_TITLE_LEN) {
+      return makeErr(path, 'size_limit_exceeded', {
+        line: fieldLines.title ?? 2,
+        field: 'title',
+        got: title.length,
+        hint: `Task title must be <= ${MAX_TITLE_LEN} characters.`,
+      })
+    }
+
+    const projectChanged = Boolean(existing && project.id !== existing.projectId)
+    const allowedStages = stagesForProject(state, project.id)
+    const rawStage = data.stage ?? data.statusId
+    let stage
+    if (rawStage !== undefined && rawStage !== null && String(rawStage).trim() !== '') {
+      stage = resolveStage(state, project.id, String(rawStage).trim())
+      if (!stage && projectChanged && String(rawStage).trim() === existing.statusId) {
+        stage = mapStageToProject(state, existing.statusId, project.id)
+      }
+      if (!stage) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.stage ?? fieldLines.statusId ?? 2,
+          field: 'stage',
+          got: rawStage,
+          allowed: allowedStages.map(s => s.id),
+          hint: `${existing ? `Keep rev: ${existing.version} unchanged and set` : 'Set'} stage to one of the allowed stage IDs (${allowedStages.map(s => s.id).join(', ')}) or exact names (${allowedStages.map(s => s.name).join(', ')}).`,
+        })
+      }
+    } else if (existing) {
+      stage = projectChanged
+        ? mapStageToProject(state, existing.statusId, project.id)
+        : (state.stages.find(s => s.id === existing.statusId) ?? defaultStageForProject(state, project.id))
+    } else {
+      stage = defaultStageForProject(state, project.id)
+    }
+
+    const rawPriority = data.priority === undefined || data.priority === null
+      ? (existing ? existing.priority : 'none')
+      : data.priority
+    if (typeof rawPriority !== 'string' || !PRIORITIES.includes(rawPriority)) {
+      return makeErr(path, 'invalid_field', {
+        line: fieldLines.priority ?? 2,
+        field: 'priority',
+        got: rawPriority,
+        allowed: ['urgent', 'high', 'medium', 'low', 'none'],
+        hint: 'priority must be one of urgent, high, medium, low, none.',
+      })
+    }
+
+    let position = existing ? existing.position : 0
+    if (data.position !== undefined && data.position !== null) {
+      if (typeof data.position !== 'number' || !Number.isFinite(data.position)) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.position ?? 2,
+          field: 'position',
+          got: data.position,
+          hint: 'position must be a finite number.',
+        })
+      }
+      position = data.position
+    }
+
+    const availableLabels = labelsForProject(state, project.id)
+    let labelIds = existing ? existing.labelIds.filter(id => availableLabels.some(l => l.id === id)) : []
+    const rawLabels = data.labels ?? data.labelIds
+    if (rawLabels !== undefined && rawLabels !== null) {
+      if (!Array.isArray(rawLabels)) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.labels ?? fieldLines.labelIds ?? 2,
+          field: 'labels',
+          got: typeof rawLabels,
+          hint: 'labels must be an array of label IDs or names.',
+        })
+      }
+      labelIds = []
+      for (const rawLbl of rawLabels) {
+        const token = typeof rawLbl === 'string' ? rawLbl.trim() : ''
+        if (!token) continue
+        const hit = availableLabels.find(l => l.id === token) ?? availableLabels.find(l => asciiLower(l.name) === asciiLower(token))
+        if (!hit) {
+          return makeErr(path, 'invalid_field', {
+            line: fieldLines.labels ?? fieldLines.labelIds ?? 2,
+            field: 'labels',
+            got: token,
+            allowed: availableLabels.map(l => l.id),
+            hint: `Label "${token}" does not exist in project scope. Define new labels in schema/labels.yaml first.`,
+          })
+        }
+        if (!labelIds.includes(hit.id)) labelIds.push(hit.id)
+      }
+    }
+
+    let parentTaskId = existing ? existing.parentTaskId : null
+    const rawParent = data.parent !== undefined ? data.parent : data.parentTaskId
+    if (rawParent !== undefined) {
+      if (rawParent === null || rawParent === '') {
+        parentTaskId = null
+      } else {
+        const targetParent = resolveTask(state, String(rawParent).trim())
+        if (!targetParent) {
+          return makeErr(path, 'invalid_field', {
+            line: fieldLines.parent ?? fieldLines.parentTaskId ?? 2,
+            field: 'parent',
+            got: rawParent,
+            hint: `Parent task "${rawParent}" not found.`,
+          })
+        }
+        if (existing && targetParent.id === existing.id) {
+          return makeErr(path, 'invalid_field', {
+            line: fieldLines.parent ?? fieldLines.parentTaskId ?? 2,
+            field: 'parent',
+            got: rawParent,
+            hint: 'A task cannot be its own parent.',
+          })
+        }
+        if (targetParent.projectId !== project.id) {
+          return makeErr(path, 'invalid_field', {
+            line: fieldLines.parent ?? fieldLines.parentTaskId ?? 2,
+            field: 'parent',
+            got: rawParent,
+            hint: 'Parent task must belong to the same project.',
+          })
+        }
+        if (existing) {
+          const tasksById = new Map(state.tasks.map(t => [t.id, t]))
+          if (isAncestor(tasksById, targetParent.id, existing.id)) {
+            return makeErr(path, 'invalid_field', {
+              line: fieldLines.parent ?? fieldLines.parentTaskId ?? 2,
+              field: 'parent',
+              got: rawParent,
+              hint: 'Cannot nest a task inside its own descendant.',
+            })
+          }
+        }
+        parentTaskId = targetParent.id
+      }
+    } else if (projectChanged && parentTaskId) {
+      const curParent = state.tasks.find(t => t.id === parentTaskId)
+      if (!curParent || curParent.projectId !== project.id) parentTaskId = null
+    }
+
+    let dueAt = existing ? existing.dueAt : null
+    if (data.dueAt !== undefined) {
+      if (data.dueAt === null || data.dueAt === '') {
+        dueAt = null
+      } else if (typeof data.dueAt !== 'string' || !ISO_DATE_RE.test(data.dueAt.trim())) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.dueAt ?? 2,
+          field: 'dueAt',
+          got: data.dueAt,
+          hint: 'dueAt must use YYYY-MM-DD format or be omitted/null.',
+        })
+      } else {
+        dueAt = data.dueAt.trim()
+      }
+    }
+
+    let sessionIds = existing ? [...existing.sessionIds] : []
+    if (data.sessionIds !== undefined) {
+      if (data.sessionIds === null) {
+        sessionIds = []
+      } else if (!Array.isArray(data.sessionIds)) {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.sessionIds ?? 2,
+          field: 'sessionIds',
+          got: typeof data.sessionIds,
+          hint: 'sessionIds must be an array of session IDs.',
+        })
+      } else {
+        sessionIds = [...new Set(data.sessionIds.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim()))].slice(0, MAX_SESSIONS_PER_TASK)
+      }
+    }
+    let primarySessionId = existing ? existing.primarySessionId : null
+    if (data.primarySessionId !== undefined) {
+      if (data.primarySessionId === null || data.primarySessionId === '') {
+        primarySessionId = null
+      } else if (typeof data.primarySessionId !== 'string') {
+        return makeErr(path, 'invalid_field', {
+          line: fieldLines.primarySessionId ?? 2,
+          field: 'primarySessionId',
+          got: typeof data.primarySessionId,
+          hint: 'primarySessionId must be a session ID string or null.',
+        })
+      } else {
+        primarySessionId = data.primarySessionId.trim()
+      }
+    }
+    if (primarySessionId && !sessionIds.includes(primarySessionId)) {
+      sessionIds = [primarySessionId, ...sessionIds].slice(0, MAX_SESSIONS_PER_TASK)
+    } else if (!primarySessionId && sessionIds.length > 0) {
+      primarySessionId = sessionIds[0]
+    }
+
+    const linksValidation = data.links !== undefined
+      ? validateLinks(data.links, path, fieldLines.links ?? 2, project.cwd)
+      : { ok: true, links: existing ? existing.links : [] }
+    if (!linksValidation.ok) return linksValidation
+
+    const wasClosed = existing ? isClosedCategory(state.stages.find(s => s.id === existing.statusId)?.category) : false
+    const nowClosed = isClosedCategory(stage.category)
+    if (!existing && !nowClosed && countActiveTasks(state) >= MAX_ACTIVE_TASKS) {
+      return makeErr(path, 'size_limit_exceeded', {
+        field: 'tasks',
+        hint: `At most ${MAX_ACTIVE_TASKS} active tasks allowed.`,
+      })
+    }
+
+    const createdAt = existing
+      ? existing.createdAt
+      : (Number.isFinite(data.createdAt) ? Math.trunc(data.createdAt) : now)
+    const completedAt = nowClosed
+      ? (wasClosed ? (existing?.completedAt ?? now) : (Number.isFinite(data.completedAt) ? Math.trunc(data.completedAt) : now))
+      : null
+
+    let uid
+    let number
+    let nextVersion
+    let oldIdentifier = null
+    if (!existing) {
+      uid = allocateTaskUid(state)
+      number = allocateNumber(state, project.id)
+      nextVersion = 1
+    } else {
+      uid = existing.id
+      nextVersion = existing.version + 1
+      if (projectChanged) {
+        oldIdentifier = taskIdentifier(state, existing)
+        number = allocateNumber(state, project.id)
+      } else {
+        number = existing.number
+      }
+    }
+
+    const nextTask = {
+      id: uid,
+      projectId: project.id,
+      number,
+      title,
+      description: body,
+      statusId: stage.id,
+      priority: rawPriority,
+      position,
+      labelIds,
+      parentTaskId,
+      dueAt,
+      primarySessionId,
+      sessionIds,
+      links: linksValidation.links,
+      notes: existing ? existing.notes : [],
+      version: nextVersion,
+      createdAt,
+      updatedAt: now,
+      completedAt,
+    }
+
+    const identifier = `${project.key}-${number}`
+    const targetPath = join(canonicalSubdir('tasks'), `${identifier}.md`)
+    const previewState = { ...state, projects: state.projects }
+    const normalizedText = serializeTaskMd(previewState, nextTask)
+
+    return {
+      ok: true,
+      canonicalPath: targetPath,
+      normalizedText,
+      meta: {
+        kind: existing ? 'update_task' : 'create_task',
+        task: nextTask,
+        identifier,
+        projectId: project.id,
+        number,
+        projectChanged,
+        oldIdentifier,
+        draftName: info.draftName ?? null,
+        sessionId: sessionId ?? null,
+      },
+      receipt: {
+        id: identifier,
+        uid,
+        rev: nextVersion,
+        ...(oldIdentifier && oldIdentifier !== identifier ? { renamedFrom: oldIdentifier } : {}),
+      },
+    }
+  }
+
+  const validateNotesFile = (state, path, identifier, rawText) => {
+    const existing = resolveTask(state, identifier)
+    if (!existing) {
+      return makeErr(path, 'invalid_id', {
+        field: 'id',
+        got: identifier,
+        hint: `Task "${identifier}" does not exist. Create the task first via tasks/new-<slug>.md.`,
+      })
+    }
+    const clean = String(rawText ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+    const rawLines = clean.split('\n')
+    const notes = []
+    const seenIds = new Set()
+    const now = Date.now()
+    for (let i = 0; i < rawLines.length; i += 1) {
+      const trimmed = rawLines[i].trim()
+      if (!trimmed) continue
+      let item
+      try {
+        item = JSON.parse(trimmed)
+      } catch (error) {
+        return makeErr(path, 'invalid_jsonl_line', {
+          line: i + 1,
+          hint: `Invalid JSON on line ${i + 1}: ${error?.message ?? 'parse error'}`,
+        })
+      }
+      if (!isRecord(item)) {
+        return makeErr(path, 'invalid_jsonl_line', {
+          line: i + 1,
+          hint: `Line ${i + 1} must be a JSON object.`,
+        })
+      }
+      const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : makeId('nte', seenIds)
+      if (!SAFE_ENTITY_ID_RE.test(id)) {
+        return makeErr(path, 'invalid_id', {
+          line: i + 1,
+          field: 'id',
+          got: id,
+          hint: 'Note id must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$.',
+        })
+      }
+      if (seenIds.has(id)) {
+        return makeErr(path, 'invalid_jsonl_line', {
+          line: i + 1,
+          field: 'id',
+          got: id,
+          hint: `Duplicate note id "${id}" on line ${i + 1}.`,
+        })
+      }
+      if (typeof item.body !== 'string' || !item.body.trim()) {
+        return makeErr(path, 'missing_field', {
+          line: i + 1,
+          field: 'body',
+          hint: `Line ${i + 1} requires a non-empty string body.`,
+        })
+      }
+      const body = item.body.trim()
+      if (Buffer.byteLength(body, 'utf8') > MAX_NOTE_BYTES) {
+        return makeErr(path, 'size_limit_exceeded', {
+          line: i + 1,
+          field: 'body',
+          got: Buffer.byteLength(body, 'utf8'),
+          hint: `Note body on line ${i + 1} exceeds ${MAX_NOTE_BYTES} bytes.`,
+        })
+      }
+      const author = item.author === undefined || item.author === null ? 'agent' : item.author
+      if (author !== 'agent' && author !== 'user') {
+        return makeErr(path, 'invalid_field', {
+          line: i + 1,
+          field: 'author',
+          got: author,
+          allowed: ['agent', 'user'],
+          hint: 'Note author must be "agent" or "user".',
+        })
+      }
+      const ts = Number.isFinite(item.ts)
+        ? Math.trunc(item.ts)
+        : (Number.isFinite(item.createdAt) ? Math.trunc(item.createdAt) : now)
+      const sessionId = typeof item.sessionId === 'string' && item.sessionId.trim() ? item.sessionId.trim().slice(0, 160) : null
+      seenIds.add(id)
+      notes.push({ id, author, sessionId, body, createdAt: ts })
+      if (notes.length > MAX_NOTES_PER_TASK) {
+        return makeErr(path, 'size_limit_exceeded', {
+          line: i + 1,
+          field: 'notes',
+          got: notes.length,
+          hint: `At most ${MAX_NOTES_PER_TASK} notes allowed per task.`,
+        })
+      }
+    }
+    return {
+      ok: true,
+      canonicalPath: path,
+      normalizedText: serializeNotesJsonl(notes),
+      meta: { kind: 'update_notes', taskId: existing.id, identifier, notes },
+      receipt: { id: identifier, uid: existing.id, noteCount: notes.length },
+    }
+  }
+
+  const validateSessionFile = (state, path, safeSessionId, rawText) => {
+    let parsed
+    try {
+      parsed = JSON.parse(String(rawText ?? ''))
+    } catch (error) {
+      return makeErr(path, 'invalid_yaml', {
+        line: 1,
+        hint: `Invalid JSON in session binding file: ${error?.message ?? 'parse error'}`,
+      })
+    }
+    if (!isRecord(parsed)) {
+      return makeErr(path, 'invalid_field', {
+        hint: 'Session binding must be a JSON object: { "activeTaskId": "tsk_..." | null, "updatedAt": number }.',
+      })
+    }
+    const logicalSessionId = typeof parsed.sessionId === 'string' && parsed.sessionId.trim()
+      ? parsed.sessionId.trim().slice(0, 200)
+      : safeSessionId
+    let activeTaskId = null
+    if (parsed.activeTaskId !== undefined && parsed.activeTaskId !== null && parsed.activeTaskId !== '') {
+      const resolved = resolveTask(state, String(parsed.activeTaskId).trim())
+      if (!resolved) {
+        return makeErr(path, 'invalid_field', {
+          field: 'activeTaskId',
+          got: parsed.activeTaskId,
+          allowed: state.tasks.slice(0, 50).map(t => t.id),
+          hint: `Task "${parsed.activeTaskId}" not found. Pass a valid task uid, identifier, or null.`,
+        })
+      }
+      activeTaskId = resolved.id
+    }
+    const updatedAt = Number.isFinite(parsed.updatedAt) ? Math.trunc(parsed.updatedAt) : Date.now()
+    return {
+      ok: true,
+      canonicalPath: path,
+      normalizedText: serializeSessionJson(logicalSessionId, { activeTaskId, updatedAt }),
+      meta: { kind: 'session', sessionId: logicalSessionId, safeSessionId, activeTaskId, updatedAt },
+      receipt: { sessionId: logicalSessionId, activeTaskId },
+    }
+  }
+
+  const validateWrite = async input => {
+    if (disposed) {
+      return makeErr(String(input?.canonicalPath || input?.path || ''), 'unavailable', {
+        hint: 'task-board is unloading.',
+      })
+    }
+    const info = await classifyPath(input?.canonicalPath || input?.path)
+    if (info.kind === 'outside') return { ok: true }
+    if (info.kind === 'read_only') {
+      return makeErr(info.canonicalTarget, 'read_only_path', {
+        hint: 'This path is host-authoritative read-only and cannot be modified by an agent.',
+      })
+    }
+    if (info.kind === 'invalid_path') {
+      return makeErr(info.canonicalTarget, 'invalid_id', {
+        hint: 'Unsupported path inside board mount. Read _SCHEMA.md for allowed paths (schema/*.yaml, tasks/<KEY>-<N>.md, tasks/new-<slug>.md, tasks/<KEY>-<N>.notes.jsonl, sessions/<sessionId>.json).',
+      })
+    }
+
+    const state = await readState()
+    const afterText = typeof input?.afterText === 'string' ? input.afterText : ''
+
+    const finish = res => {
+      if (res?.ok && res.canonicalPath && typeof res.normalizedText === 'string') {
+        echoSuppressor.record(res.canonicalPath, res.normalizedText)
+      }
+      return res
+    }
+
+    if (info.kind === 'schema_projects') return finish(validateProjectsFile(state, info.canonicalTarget, afterText))
+    if (info.kind === 'schema_stages') return finish(validateStagesFile(state, info.canonicalTarget, afterText))
+    if (info.kind === 'schema_labels') return finish(validateLabelsFile(state, info.canonicalTarget, afterText))
+    if (info.kind === 'schema_settings') return finish(validateSettingsFile(info.canonicalTarget, afterText))
+    if (info.kind === 'update_notes') return finish(validateNotesFile(state, info.canonicalTarget, info.identifier, afterText))
+    if (info.kind === 'session') return finish(validateSessionFile(state, info.canonicalTarget, info.safeSessionId, afterText))
+
+    const parsedDoc = parseFrontmatterDoc(afterText)
+    if (!parsedDoc.ok) {
+      return makeErr(info.canonicalTarget, parsedDoc.error.code, parsedDoc.error)
+    }
+
+    if (info.kind === 'create_task') {
+      return finish(validateTaskFields(state, info.canonicalTarget, parsedDoc, {
+        existing: null,
+        info,
+        cwd: input?.cwd,
+        sessionId: input?.sessionId,
+      }))
+    }
+
+    if (info.kind === 'update_task') {
+      const uidRef = typeof parsedDoc.data.uid === 'string' && parsedDoc.data.uid.trim() ? parsedDoc.data.uid.trim() : null
+      const byIdent = resolveTask(state, info.identifier)
+      const byUid = uidRef ? state.tasks.find(t => t.id === uidRef) ?? null : null
+      const existing = byIdent ?? byUid
+      if (!existing) {
+        return makeErr(info.canonicalTarget, 'invalid_id', {
+          field: 'id',
+          got: info.identifier,
+          hint: `Task "${info.identifier}" does not exist. Create new tasks via tasks/new-<slug>.md so the host can allocate the next sequential number.`,
+        })
+      }
+      if (byIdent && byUid && byIdent.id !== byUid.id) {
+        return makeErr(info.canonicalTarget, 'invalid_field', {
+          line: parsedDoc.fieldLines.uid ?? 2,
+          field: 'uid',
+          got: uidRef,
+          allowed: [byIdent.id],
+          hint: `uid "${uidRef}" does not match task "${info.identifier}" (${byIdent.id}).`,
+        })
+      }
+      if (typeof input?.beforeText === 'string' && input.beforeText.trim()) {
+        const beforeDoc = parseFrontmatterDoc(input.beforeText)
+        if (beforeDoc.ok && Number.isInteger(beforeDoc.data.rev) && beforeDoc.data.rev !== existing.version) {
+          return makeErr(info.canonicalTarget, 'rev_conflict', {
+            line: parsedDoc.fieldLines.rev ?? 2,
+            field: 'rev',
+            got: beforeDoc.data.rev,
+            currentRev: existing.version,
+            allowed: [existing.version],
+            hint: `Stale file revision (${beforeDoc.data.rev} vs current ${existing.version}). Re-read the task file before editing.`,
+          })
+        }
+      }
+      return finish(validateTaskFields(state, info.canonicalTarget, parsedDoc, {
+        existing,
+        info,
+        cwd: input?.cwd,
+        sessionId: input?.sessionId,
+      }))
+    }
+
+    return makeErr(info.canonicalTarget, 'invalid_id', { hint: 'Unsupported path.' })
+  }
+
+  const syncDiffToDisk = async (prev, next) => {
+    if (disposed) return
+    const sDir = canonicalSubdir('schema')
+    const tDir = canonicalSubdir('tasks')
+    const sessDir = canonicalSubdir('sessions')
+
+    if (!prev || prev.projects !== next.projects) {
+      await writeFileAtomic(join(sDir, 'projects.yaml'), serializeProjectsYaml(next.projects), {
+        readOnly: false,
+        skipIfUnchanged: true,
+        echoSuppressor,
+      })
+    }
+    if (!prev || prev.stages !== next.stages) {
+      await writeFileAtomic(join(sDir, 'stages.yaml'), serializeStagesYaml(next.stages), {
+        readOnly: false,
+        skipIfUnchanged: true,
+        echoSuppressor,
+      })
+    }
+    if (!prev || prev.labels !== next.labels) {
+      await writeFileAtomic(join(sDir, 'labels.yaml'), serializeLabelsYaml(next.labels), {
+        readOnly: false,
+        skipIfUnchanged: true,
+        echoSuppressor,
+      })
+    }
+    if (!prev || prev.settings !== next.settings) {
+      await writeFileAtomic(join(sDir, 'settings.yaml'), serializeSettingsYaml(next.settings), {
+        readOnly: false,
+        skipIfUnchanged: true,
+        echoSuppressor,
+      })
+    }
+    if (!prev || prev.assets !== next.assets) {
+      await writeFileAtomic(join(sDir, 'assets.json'), serializeAssetsJson(next.assets), {
+        readOnly: true,
+        skipIfUnchanged: true,
+        echoSuppressor,
+      })
+    }
+
+    const prevTasksById = new Map((prev?.tasks ?? []).map(t => [t.id, t]))
+    const nextTasksById = new Map(next.tasks.map(t => [t.id, t]))
+    const activeFiles = new Set()
+
+    for (const task of next.tasks) {
+      const ident = taskIdentifier(next, task)
+      const mdPath = join(tDir, `${ident}.md`)
+      const notesPath = join(tDir, `${ident}.notes.jsonl`)
+      activeFiles.add(mdPath)
+      if (task.notes.length > 0) activeFiles.add(notesPath)
+      const oldTask = prevTasksById.get(task.id)
+      const oldIdent = oldTask && prev ? taskIdentifier(prev, oldTask) : null
+      const renamed = Boolean(oldIdent && oldIdent !== ident)
+      if (!oldTask || renamed || !taskCoreEqual(oldTask, task)) {
+        await writeFileAtomic(mdPath, serializeTaskMd(next, task), {
+          readOnly: false,
+          skipIfUnchanged: true,
+          echoSuppressor,
+        })
+      }
+      const notesChanged = !oldTask || renamed || JSON.stringify(oldTask.notes) !== JSON.stringify(task.notes)
+      if (notesChanged) {
+        if (task.notes.length > 0) {
+          await writeFileAtomic(notesPath, serializeNotesJsonl(task.notes), {
+            readOnly: false,
+            skipIfUnchanged: true,
+            echoSuppressor,
+          })
+        } else {
+          await unlink(notesPath).catch(() => {})
+        }
+      }
+    }
+
+    for (const oldTask of prev?.tasks ?? []) {
+      const oldIdent = taskIdentifier(prev, oldTask)
+      const nextTask = nextTasksById.get(oldTask.id)
+      const nextIdent = nextTask ? taskIdentifier(next, nextTask) : null
+      if (!nextTask || nextIdent !== oldIdent) {
+        const oldMd = join(tDir, `${oldIdent}.md`)
+        const oldNotes = join(tDir, `${oldIdent}.notes.jsonl`)
+        if (!activeFiles.has(oldMd)) {
+          await unlink(oldMd).catch(() => {})
+          await clearErrorSidecar(oldMd)
+          await unlink(conflictSidecarPathOf(oldMd)).catch(() => {})
+        }
+        if (!activeFiles.has(oldNotes)) {
+          await unlink(oldNotes).catch(() => {})
+          await clearErrorSidecar(oldNotes)
+        }
+      }
+    }
+
+    const prevLinks = prev?.sessionLinks ?? {}
+    const nextLinks = next.sessionLinks ?? {}
+    const nextSafeFiles = new Set()
+    for (const [sid, link] of Object.entries(nextLinks)) {
+      const filePath = join(sessDir, `${safePathSegment(sid)}.json`)
+      nextSafeFiles.add(filePath)
+      const oldLink = prevLinks[sid]
+      if (!oldLink || oldLink.activeTaskId !== link.activeTaskId || oldLink.updatedAt !== link.updatedAt) {
+        await writeFileAtomic(filePath, serializeSessionJson(sid, link), {
+          readOnly: false,
+          skipIfUnchanged: true,
+          echoSuppressor,
+        })
+      }
+    }
+    for (const sid of Object.keys(prevLinks)) {
+      if (Object.hasOwn(nextLinks, sid)) continue
+      const filePath = join(sessDir, `${safePathSegment(sid)}.json`)
+      if (!nextSafeFiles.has(filePath)) {
+        await unlink(filePath).catch(() => {})
+        await clearErrorSidecar(filePath)
+      }
+    }
+  }
+
+  const commitWrite = async input => {
+    if (disposed) return undefined
+    let validation = input?.validation ?? null
+    if (!validation || !validation.meta) {
+      validation = await validateWrite(input)
+      if (!validation || validation.ok === false) return validation
+    }
+    const meta = validation.meta
+    if (!meta) return undefined
+    const targetPath = validation.canonicalPath || input?.canonicalPath || input?.path
+    if (typeof input?.afterText === 'string' && targetPath) {
+      echoSuppressor.record(targetPath, input.afterText)
+    }
+
+    if (meta.kind === 'schema_projects') {
+      await mutateState(current => ({
+        state: pruneState({ ...current, rev: current.rev + 1, projects: meta.projects }),
+        result: { projects: meta.projects },
+      }), { changePath: targetPath })
+      await clearErrorSidecar(targetPath)
+      return { ok: true, receipt: validation.receipt }
+    }
+
+    if (meta.kind === 'schema_stages') {
+      await mutateState(current => {
+        const now = Date.now()
+        const prevMap = new Map(current.stages.map(s => [s.id, s]))
+        const nextMap = new Map(meta.stages.map(s => [s.id, s]))
+        const tasks = current.tasks.map(t => {
+          const prevStage = prevMap.get(t.statusId)
+          const nextStage = nextMap.get(t.statusId)
+          if (!prevStage || !nextStage) return t
+          const wasClosed = isClosedCategory(prevStage.category)
+          const nowClosed = isClosedCategory(nextStage.category)
+          if (wasClosed === nowClosed) return t
+          return {
+            ...t,
+            completedAt: nowClosed ? (t.completedAt ?? now) : null,
+            version: t.version + 1,
+            updatedAt: now,
+          }
+        })
+        return {
+          state: pruneState({ ...current, rev: current.rev + 1, stages: meta.stages, tasks }),
+          result: { stages: meta.stages },
+        }
+      }, { changePath: targetPath })
+      await clearErrorSidecar(targetPath)
+      return { ok: true, receipt: validation.receipt }
+    }
+
+    if (meta.kind === 'schema_labels') {
+      await mutateState(current => {
+        const now = Date.now()
+        const keep = new Set(meta.labels.map(l => l.id))
+        const tasks = current.tasks.map(t => (t.labelIds.some(id => !keep.has(id))
+          ? { ...t, labelIds: t.labelIds.filter(id => keep.has(id)), version: t.version + 1, updatedAt: now }
+          : t))
+        return {
+          state: pruneState({ ...current, rev: current.rev + 1, labels: meta.labels, tasks }),
+          result: { labels: meta.labels },
+        }
+      }, { changePath: targetPath })
+      await clearErrorSidecar(targetPath)
+      return { ok: true, receipt: validation.receipt }
+    }
+
+    if (meta.kind === 'schema_settings') {
+      await mutateState(current => ({
+        state: pruneState({ ...current, rev: current.rev + 1, settings: meta.settings }),
+        result: { settings: meta.settings },
+      }), { changePath: targetPath })
+      await clearErrorSidecar(targetPath)
+      return { ok: true, receipt: validation.receipt }
+    }
+
+    if (meta.kind === 'create_task') {
+      await mutateState(current => {
+        const projects = current.projects.map(p => (p.id === meta.projectId
+          ? { ...p, nextNumber: Math.max(p.nextNumber, meta.number + 1) }
+          : p))
+        const tasks = current.tasks.some(t => t.id === meta.task.id)
+          ? current.tasks.map(t => (t.id === meta.task.id ? meta.task : t))
+          : [...current.tasks, meta.task]
+        return {
+          state: pruneState({ ...current, rev: current.rev + 1, projects, tasks }),
+          result: { task: meta.task, identifier: meta.identifier },
+        }
+      }, { changePath: targetPath })
+      reservedUids.delete(meta.task.id)
+      if (meta.draftName) {
+        const draftPath = join(canonicalSubdir('tasks'), meta.draftName)
+        await clearErrorSidecar(draftPath)
+      }
+      await clearErrorSidecar(targetPath)
+      await appendCreatedLog({
+        draft: meta.draftName,
+        id: meta.identifier,
+        uid: meta.task.id,
+        canonicalPath: targetPath,
+        rev: 1,
+        createdAt: meta.task.createdAt,
+      })
+      return { ok: true, receipt: validation.receipt }
+    }
+
+    if (meta.kind === 'update_task') {
+      await mutateState(current => {
+        const now = Date.now()
+        const projects = meta.projectChanged
+          ? current.projects.map(p => (p.id === meta.projectId ? { ...p, nextNumber: Math.max(p.nextNumber, meta.number + 1) } : p))
+          : current.projects
+        const tasks = current.tasks.map(t => {
+          if (t.id === meta.task.id) return { ...meta.task, notes: t.notes }
+          if (meta.projectChanged && t.parentTaskId === meta.task.id) {
+            return { ...t, parentTaskId: null, version: t.version + 1, updatedAt: now }
+          }
+          return t
+        })
+        return {
+          state: pruneState({ ...current, rev: current.rev + 1, projects, tasks }),
+          result: { task: meta.task, identifier: meta.identifier },
+        }
+      }, { changePath: targetPath })
+      await clearErrorSidecar(targetPath)
+      if (input?.path && input.path !== targetPath) {
+        await clearErrorSidecar(input.path)
+      }
+      return { ok: true, receipt: validation.receipt }
+    }
+
+    if (meta.kind === 'update_notes') {
+      await mutateState(current => {
+        const now = Date.now()
+        const tasks = current.tasks.map(t => (t.id === meta.taskId
+          ? { ...t, notes: meta.notes, updatedAt: now }
+          : t))
+        return {
+          state: pruneState({ ...current, rev: current.rev + 1, tasks }),
+          result: { taskId: meta.taskId, notes: meta.notes },
+        }
+      }, { changePath: targetPath, skipDiskSync: true })
+      await clearErrorSidecar(targetPath)
+      return { ok: true, receipt: validation.receipt }
+    }
+
+    if (meta.kind === 'session') {
+      await mutateState(current => {
+        const sessionLinks = { ...current.sessionLinks }
+        if (meta.activeTaskId) {
+          sessionLinks[meta.sessionId] = { activeTaskId: meta.activeTaskId, updatedAt: meta.updatedAt }
+        } else {
+          delete sessionLinks[meta.sessionId]
+        }
+        return {
+          state: pruneState({ ...current, rev: current.rev + 1, sessionLinks }),
+          result: { sessionId: meta.sessionId, activeTaskId: meta.activeTaskId },
+        }
+      }, { changePath: targetPath })
+      await clearErrorSidecar(targetPath)
+      return { ok: true, receipt: validation.receipt }
+    }
+
+    return undefined
+  }
+
+  const processExternalChange = async absPath => {
+    if (disposed) return
+    const info = await classifyPath(absPath)
+    if (info.kind === 'outside' || info.kind === 'read_only' || info.kind === 'invalid_path') return
+
+    let diskText = null
+    try {
+      diskText = await readFile(info.canonicalTarget, 'utf8')
+    } catch (error) {
+      if (error?.code !== 'ENOENT') return
+    }
+
+    if (diskText === null) {
+      const current = await readState().catch(() => null)
+      if (!current) return
+      if (info.kind === 'session') {
+        const matchedSid = Object.keys(current.sessionLinks ?? {}).find(sid => safePathSegment(sid) === info.safeSessionId)
+        if (matchedSid) {
+          await mutateState(cur => {
+            if (!Object.hasOwn(cur.sessionLinks ?? {}, matchedSid)) return { state: cur, result: {} }
+            const sessionLinks = { ...cur.sessionLinks }
+            delete sessionLinks[matchedSid]
+            return { state: pruneState({ ...cur, rev: cur.rev + 1, sessionLinks }), result: {} }
+          }, { changePath: info.canonicalTarget })
+        }
+        await clearErrorSidecar(info.canonicalTarget)
+        return
+      }
+      if (info.kind === 'update_notes') {
+        const existing = resolveTask(current, info.identifier)
+        if (existing && existing.notes.length > 0) {
+          await mutateState(cur => ({
+            state: pruneState({
+              ...cur,
+              rev: cur.rev + 1,
+              tasks: cur.tasks.map(t => (t.id === existing.id ? { ...t, notes: [], updatedAt: Date.now() } : t)),
+            }),
+            result: {},
+          }), { changePath: info.canonicalTarget, skipDiskSync: true })
+        }
+        await clearErrorSidecar(info.canonicalTarget)
+        return
+      }
+      if (info.kind === 'update_task') {
+        const existing = resolveTask(current, info.identifier)
+        if (existing) {
+          logger?.warn?.(`task-board: tombstone — external unlink detected for ${info.identifier} (${existing.id}); retaining references without silent cascade deletion`)
+        }
+        return
+      }
+      if (info.kind.startsWith('schema_')) {
+        await syncDiffToDisk(null, current).catch(() => {})
+      }
+      return
+    }
+
+    if (echoSuppressor.isEcho(absPath, diskText) || echoSuppressor.isEcho(info.canonicalTarget, diskText)) {
+      return
+    }
+
+    const validation = await validateWrite({
+      path: info.canonicalTarget,
+      canonicalPath: info.canonicalTarget,
+      beforeText: null,
+      afterText: diskText,
+    })
+
+    if (!validation || validation.ok === false) {
+      const err = validation?.error ?? { code: 'validation_error', path: info.canonicalTarget }
+      if (err.code === 'rev_conflict' && info.kind === 'update_task') {
+        await writeConflictSidecar(info.canonicalTarget, diskText)
+        await writeErrorSidecar(info.canonicalTarget, err)
+        const latest = await readState().catch(() => null)
+        const existing = latest ? resolveTask(latest, info.identifier) : null
+        if (latest && existing) {
+          await writeFileAtomic(info.canonicalTarget, serializeTaskMd(latest, existing), {
+            readOnly: false,
+            echoSuppressor,
+          }).catch(() => {})
+        }
+      } else {
+        await writeErrorSidecar(info.canonicalTarget, err)
+      }
+      return
+    }
+
+    const finalPath = validation.canonicalPath || info.canonicalTarget
+    const finalText = typeof validation.normalizedText === 'string' ? validation.normalizedText : diskText
+    await writeFileAtomic(finalPath, finalText, {
+      readOnly: false,
+      skipIfUnchanged: true,
+      echoSuppressor,
+    })
+    if (info.kind === 'create_task' && finalPath !== info.canonicalTarget) {
+      await unlink(info.canonicalTarget).catch(() => {})
+    }
+    await commitWrite({
+      path: info.canonicalTarget,
+      canonicalPath: finalPath,
+      beforeText: null,
+      afterText: finalText,
+      validation,
+    })
+  }
+
+  const scheduleWatchedFile = (subdir, rawName) => {
+    if (disposed || typeof rawName !== 'string' || !rawName) return
+    const base = basename(rawName)
+    if (!base || base.startsWith('.')) return
+    if (base === '_SCHEMA.md' || base === '_created.jsonl' || base === 'assets.json') return
+    if (base.endsWith('.error.json') || base.endsWith('.conflict.md')) return
+    const absPath = join(canonicalSubdir(subdir), base)
+    if (!isWithinDir(canonicalRoot, absPath)) return
+    const prev = pendingTimers.get(absPath)
+    if (prev) clearTimeout(prev)
+    const timer = setTimeout(() => {
+      pendingTimers.delete(absPath)
+      watchChain = watchChain
+        .then(() => processExternalChange(absPath))
+        .catch(error => {
+          logger?.warn?.(`task-board: watch sync error for ${subdir}/${base}: ${error?.message ?? error}`)
+        })
+    }, WATCH_DEBOUNCE_MS)
+    timer.unref?.()
+    pendingTimers.set(absPath, timer)
+  }
+
+  const startWatching = async () => {
+    if (disposed || watchers.length > 0) return
+    for (const subdir of ['schema', 'tasks', 'sessions']) {
+      const dirPath = canonicalSubdir(subdir)
+      await mkdir(dirPath, { recursive: true })
+      try {
+        const watcher = watch(dirPath, { persistent: false }, (_eventType, filename) => {
+          if (typeof filename === 'string' && filename) {
+            scheduleWatchedFile(subdir, filename)
+          }
+        })
+        watcher.on('error', error => {
+          logger?.warn?.(`task-board: fs.watch error on ${subdir}: ${error?.message ?? error}`)
+        })
+        watchers.push(watcher)
+      } catch (error) {
+        logger?.warn?.(`task-board: cannot watch ${dirPath}: ${error?.message ?? error}`)
+      }
+    }
+  }
+
+  const hydrateFromDisk = async fallbackState => {
+    const base = fallbackState ?? createInitialState()
+    const sDir = canonicalSubdir('schema')
+    const tDir = canonicalSubdir('tasks')
+    const sessDir = canonicalSubdir('sessions')
+
+    let projects = base.projects
+    let stages = base.stages
+    let labels = base.labels
+    let settings = base.settings
+    let assets = { ...base.assets }
+    let foundAny = false
+
+    try {
+      const raw = await readFile(join(sDir, 'projects.yaml'), 'utf8')
+      const parsed = parseYaml(raw)
+      const list = Array.isArray(parsed) ? parsed : (isRecord(parsed) ? parsed.projects : null)
+      if (Array.isArray(list) && list.length > 0) {
+        projects = list
+        foundAny = true
+      }
+    } catch {}
+
+    try {
+      const raw = await readFile(join(sDir, 'stages.yaml'), 'utf8')
+      const parsed = parseYaml(raw)
+      const list = Array.isArray(parsed) ? parsed : (isRecord(parsed) ? parsed.stages : null)
+      if (Array.isArray(list) && list.length > 0) {
+        stages = list
+        foundAny = true
+      }
+    } catch {}
+
+    try {
+      const raw = await readFile(join(sDir, 'labels.yaml'), 'utf8')
+      const parsed = parseYaml(raw)
+      const list = Array.isArray(parsed) ? parsed : (isRecord(parsed) ? parsed.labels : null)
+      if (Array.isArray(list)) {
+        labels = list
+        foundAny = true
+      }
+    } catch {}
+
+    try {
+      const raw = await readFile(join(sDir, 'settings.yaml'), 'utf8')
+      const parsed = parseYaml(raw)
+      if (isRecord(parsed)) {
+        settings = { autoMoveToReviewOnTurnEnd: parsed.autoMoveToReviewOnTurnEnd === true }
+        foundAny = true
+      }
+    } catch {}
+
+    try {
+      const raw = await readFile(join(sDir, 'assets.json'), 'utf8')
+      const parsed = JSON.parse(raw)
+      if (isRecord(parsed) && isRecord(parsed.assets)) {
+        assets = { ...parsed.assets, ...assets }
+      }
+    } catch {}
+
+    const tempState = normalizeState({
+      version: 1,
+      rev: base.rev,
+      settings,
+      projects,
+      stages,
+      labels,
+      tasks: [],
+      sessionLinks: {},
+      assets,
+    })
+    const projectByKey = new Map(tempState.projects.map(p => [p.key.toUpperCase(), p]))
+    const projectById = new Map(tempState.projects.map(p => [p.id, p]))
+
+    const notesByIdent = new Map()
+    let taskEntries = []
+    try {
+      taskEntries = await readdir(tDir, { withFileTypes: true })
+    } catch {}
+
+    for (const entry of taskEntries) {
+      if (!entry.isFile()) continue
+      const notesMatch = TASK_NOTES_RE.exec(entry.name)
+      if (!notesMatch) continue
+      const ident = `${notesMatch[1]}-${notesMatch[2]}`
+      try {
+        const raw = await readFile(join(tDir, entry.name), 'utf8')
+        const parsedNotes = []
+        for (const line of raw.split('\n')) {
+          const trimmed = line.trim()
+          if (!trimmed) continue
+          const obj = JSON.parse(trimmed)
+          if (!isRecord(obj) || typeof obj.id !== 'string' || typeof obj.body !== 'string') continue
+          parsedNotes.push({
+            id: obj.id,
+            author: obj.author === 'agent' ? 'agent' : 'user',
+            sessionId: typeof obj.sessionId === 'string' && obj.sessionId ? obj.sessionId : null,
+            body: obj.body,
+            createdAt: Number.isFinite(obj.ts) ? obj.ts : (Number.isFinite(obj.createdAt) ? obj.createdAt : Date.now()),
+          })
+        }
+        notesByIdent.set(ident, parsedNotes.slice(0, MAX_NOTES_PER_TASK))
+      } catch {}
+    }
+
+    const tasks = []
+    for (const entry of taskEntries) {
+      if (!entry.isFile()) continue
+      const taskMatch = TASK_MD_RE.exec(entry.name)
+      if (!taskMatch) continue
+      const fileKey = taskMatch[1].toUpperCase()
+      const fileNum = Number(taskMatch[2])
+      const ident = `${fileKey}-${fileNum}`
+      try {
+        const raw = await readFile(join(tDir, entry.name), 'utf8')
+        const doc = parseFrontmatterDoc(raw)
+        if (!doc.ok) continue
+        const d = doc.data
+        const proj = (typeof d.project === 'string' && projectById.get(d.project))
+          ?? projectByKey.get(fileKey)
+          ?? tempState.projects[0]
+        const stage = (typeof d.stage === 'string' && resolveStage(tempState, proj.id, d.stage))
+          ?? defaultStageForProject(tempState, proj.id)
+        const availLabels = labelsForProject(tempState, proj.id)
+        const rawLabels = Array.isArray(d.labels) ? d.labels : []
+        const labelIds = rawLabels
+          .map(tok => availLabels.find(l => l.id === tok || asciiLower(l.name) === asciiLower(tok))?.id)
+          .filter(Boolean)
+        tasks.push({
+          id: typeof d.uid === 'string' && d.uid.trim() ? d.uid.trim() : makeId('tsk'),
+          projectId: proj.id,
+          number: fileNum,
+          title: typeof d.title === 'string' && d.title.trim() ? d.title.trim() : ident,
+          description: doc.body,
+          statusId: stage.id,
+          priority: typeof d.priority === 'string' && PRIORITIES.includes(d.priority) ? d.priority : 'none',
+          position: Number.isFinite(d.position) ? d.position : tasks.length,
+          labelIds,
+          parentTaskId: typeof d.parent === 'string' && d.parent.trim() ? d.parent.trim() : null,
+          dueAt: typeof d.dueAt === 'string' && ISO_DATE_RE.test(d.dueAt) ? d.dueAt : null,
+          primarySessionId: typeof d.primarySessionId === 'string' && d.primarySessionId.trim() ? d.primarySessionId.trim() : null,
+          sessionIds: Array.isArray(d.sessionIds) ? d.sessionIds.filter(s => typeof s === 'string' && s.trim()) : [],
+          links: Array.isArray(d.links) ? d.links : [],
+          notes: notesByIdent.get(ident) ?? [],
+          version: Number.isInteger(d.rev) && d.rev >= 1 ? d.rev : 1,
+          createdAt: Number.isFinite(d.createdAt) ? d.createdAt : Date.now(),
+          updatedAt: Number.isFinite(d.updatedAt) ? d.updatedAt : Date.now(),
+          completedAt: Number.isFinite(d.completedAt) ? d.completedAt : null,
+        })
+        foundAny = true
+      } catch {}
+    }
+
+    const sessionLinks = {}
+    let sessEntries = []
+    try {
+      sessEntries = await readdir(sessDir, { withFileTypes: true })
+    } catch {}
+    for (const entry of sessEntries) {
+      if (!entry.isFile()) continue
+      const sessMatch = SESSION_JSON_RE.exec(entry.name)
+      if (!sessMatch) continue
+      try {
+        const raw = await readFile(join(sessDir, entry.name), 'utf8')
+        const parsed = JSON.parse(raw)
+        if (!isRecord(parsed) || typeof parsed.activeTaskId !== 'string' || !parsed.activeTaskId) continue
+        const sid = typeof parsed.sessionId === 'string' && parsed.sessionId.trim() ? parsed.sessionId.trim() : sessMatch[1]
+        sessionLinks[sid] = {
+          activeTaskId: parsed.activeTaskId,
+          updatedAt: Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : Date.now(),
+        }
+        foundAny = true
+      } catch {}
+    }
+
+    if (!foundAny) return { foundAny: false, state: base }
+    const hydrated = normalizeState({
+      version: 1,
+      rev: Math.max(base.rev, 1),
+      settings,
+      projects,
+      stages,
+      labels,
+      tasks,
+      sessionLinks,
+      assets,
+    })
+    return { foundAny: true, state: hydrated }
+  }
+
+  const verifyExportedReadable = async exportedState => {
+    const sDir = canonicalSubdir('schema')
+    const tDir = canonicalSubdir('tasks')
+    for (const name of ['projects.yaml', 'stages.yaml', 'labels.yaml', 'settings.yaml']) {
+      const raw = await readFile(join(sDir, name), 'utf8')
+      parseYaml(raw)
+    }
+    JSON.parse(await readFile(join(sDir, 'assets.json'), 'utf8'))
+    for (const task of exportedState.tasks) {
+      const ident = taskIdentifier(exportedState, task)
+      const raw = await readFile(join(tDir, `${ident}.md`), 'utf8')
+      const doc = parseFrontmatterDoc(raw)
+      if (!doc.ok || doc.data.uid !== task.id) {
+        throw new Error(`Migration verification failed for ${ident}.md`)
+      }
+    }
+  }
+
+  const writeRuntimeSnapshot = snapshot => {
+    if (disposed) return runtimeChain
+    const payload = `${JSON.stringify({
+      version: 1,
+      updatedAt: Date.now(),
+      sessions: isRecord(snapshot) ? snapshot : {},
+    }, null, 2)}\n`
+    runtimeChain = runtimeChain
+      .then(() => writeFileAtomic(runtimeFile, payload, { readOnly: true, skipIfUnchanged: true }))
+      .catch(() => {})
+    return runtimeChain
+  }
+
+  const scheduleRuntimeExport = getSnapshot => {
+    if (disposed) return
+    if (runtimeTimer) clearTimeout(runtimeTimer)
+    runtimeTimer = setTimeout(() => {
+      runtimeTimer = null
+      if (!disposed) void writeRuntimeSnapshot(getSnapshot())
+    }, 80)
+    runtimeTimer.unref?.()
+  }
+
+  const initialize = async domain => {
+    await mkdir(schemaDir, { recursive: true })
+    await mkdir(tasksDir, { recursive: true })
+    await mkdir(sessionsDir, { recursive: true })
+    canonicalRoot = await canonicalizeNearest(root)
+
+    await writeFileAtomic(join(canonicalRoot, '_SCHEMA.md'), BOARD_SCHEMA_MD, {
+      readOnly: true,
+      skipIfUnchanged: true,
+      echoSuppressor,
+    })
+
+    let hasMigrated = false
+    try {
+      await stat(join(canonicalRoot, '.migrated.json'))
+      hasMigrated = true
+    } catch {}
+
+    const domainState = normalizeState(domain.global.get())
+    let activeState = domainState
+
+    if (!hasMigrated) {
+      if (hasDomainData(domainState)) {
+        await syncDiffToDisk(null, domainState)
+        await verifyExportedReadable(domainState)
+        const marker = `${JSON.stringify({
+          version: 1,
+          migratedAt: Date.now(),
+          sourceDomain: 'task_board',
+          itemCount: domainState.tasks.length,
+        }, null, 2)}\n`
+        await writeFileAtomic(join(canonicalRoot, '.migrated.json'), marker, {
+          readOnly: true,
+          skipIfUnchanged: true,
+          echoSuppressor,
+        })
+      } else {
+        const disk = await hydrateFromDisk(domainState)
+        if (disk.foundAny) {
+          activeState = disk.state
+          await domain.global.set(activeState)
+        } else {
+          await syncDiffToDisk(null, domainState)
+        }
+      }
+    } else {
+      const disk = await hydrateFromDisk(domainState)
+      if (disk.foundAny) {
+        activeState = disk.state
+        if (JSON.stringify(activeState) !== JSON.stringify(domainState)) {
+          activeState = { ...activeState, rev: Math.max(domainState.rev, activeState.rev) + 1 }
+          await domain.global.set(activeState)
+        }
+      } else {
+        await syncDiffToDisk(null, domainState)
+      }
+    }
+
+    for (const project of activeState.projects) {
+      reservedNumbers.set(project.id, Math.max(project.nextNumber, reservedNumbers.get(project.id) ?? 1))
+    }
+
+    if (!disposed) {
+      await startWatching()
+    }
+    return {
+      canonicalRoot,
+      schemaFile: join(canonicalRoot, '_SCHEMA.md'),
+      tasksDir: canonicalSubdir('tasks'),
+      state: activeState,
+    }
+  }
+
+  const dispose = async () => {
+    disposed = true
+    if (runtimeTimer) {
+      clearTimeout(runtimeTimer)
+      runtimeTimer = null
+    }
+    for (const timer of pendingTimers.values()) clearTimeout(timer)
+    pendingTimers.clear()
+    while (watchers.length > 0) {
+      const w = watchers.pop()
+      try { w.close() } catch {}
+    }
+    echoSuppressor.clear()
+    reservedNumbers.clear()
+    reservedUids.clear()
+    await Promise.allSettled([watchChain, createdLogChain, runtimeChain])
+  }
+
+  return {
+    get root() { return canonicalRoot },
+    get schemaFile() { return join(canonicalRoot, '_SCHEMA.md') },
+    get tasksDir() { return canonicalSubdir('tasks') },
+    runtimeFile,
+    createdLogFile,
+    migratedFile,
+    initialize,
+    syncDiffToDisk,
+    validateWrite,
+    commitWrite,
+    writeRuntimeSnapshot,
+    scheduleRuntimeExport,
+    emitChange(rev, path) {
+      bus?.emitChange?.({ mount: 'board', rev, ...(path ? { path } : {}) })
+    },
+    dispose,
+  }
+}

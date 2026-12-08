@@ -1,11 +1,11 @@
 ---
 title: Bark 通知
-description: 智能体提问、提交计划审阅或请求权限审批时发送 Bark 推送。
+description: 智能体提问、提交计划审阅或请求权限审批时发送 Bark 推送，并单向导出只读配置镜像与脱敏推送审计日志。
 ---
 
 <PluginFacts slug="bark-notify" />
 
-当 DSH 智能体暂停等待你处理时，异步向手机发送一条 [Bark](https://bark.day.app/) 推送。
+当 DSH 智能体暂停等待你处理时，异步向手机发送一条 [Bark](https://bark.day.app/) 推送，并在本地记录脱敏后的推送审计日志。
 
 ## 安装
 
@@ -19,7 +19,7 @@ description: 智能体提问、提交计划审阅或请求权限审批时发送 
 - `session/event`（`turn/end`）：主会话轮次完成提醒，跳过子代理与报错轮次（默认关闭）。
 - `acp-workbench/interaction-open` / `interaction-close`：`dsh-acp-workbench` 外部 ACP CLI 的权限审批、提问与计划审阅，延迟内已处理则自动取消（默认开启）。
 
-## 配置
+## 配置与安全边界
 
 在 **设置 → Bark 通知** 中配置：
 
@@ -27,4 +27,8 @@ description: 智能体提问、提交计划审阅或请求权限审批时发送 
 2. 保存后点击 **发送测试通知** 确认送达。
 3. 按需调整请求方式（`GET` / `POST` JSON）、触发场景开关、延迟推送（`0` 到 `600000` 毫秒，超时前已在界面处理则自动取消）、铃声与分组、正文摘要开关及点击跳转链接。
 
-普通配置写入 profile 的 `cordis.patch.yml`；Device Key 仅存于本机 Host 凭据 `bark-notify/device`。
+## 存储、DSH-FS 只读镜像与脱敏审计日志
+
+- **宿主权威配置与凭据**：13 项通知配置保留在 profile 的 `cordis.patch.yml` 作为唯一权威源；Device Key 严格存于本机 Host 凭据 `bark-notify/device`，绝不写入配置文件或磁盘视图。
+- **只读配置镜像（`~/.dsh/ro/config/bark-notify.yaml`）**：Host 单向导出不含 Device Key 的配置镜像供查询。为防止通过修改 `serverUrl` 窃取 Device Key，该配置**严禁开放可写，绝不注册可写根，也绝不从磁盘反向加载**。
+- **脱敏推送审计日志（`~/.dsh/ro/logs/bark-notify.jsonl`）**：记录每次推送的脱敏审计条目（写盘前经密钥脱敏处理，按条数/体积自动轮转），严格只读，方便排查通知送达情况。

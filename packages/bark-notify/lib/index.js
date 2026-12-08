@@ -1,4 +1,7 @@
-import { basename } from 'node:path'
+import { createHash, randomBytes } from 'node:crypto'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve as resolvePath } from 'node:path'
 
 export const name = 'bark-notify'
 export const inject = ['credentials', 'webServer', 'connection']
@@ -14,6 +17,8 @@ const FETCH_TIMEOUT_MS = 8_000
 const MAX_DELAY_MS = 600_000
 const DEDUPE_TTL_MS = 30_000
 const DEDUPE_MAX = 200
+const AUDIT_LOG_MAX_LINES = 500
+const AUDIT_LOG_MAX_BYTES = 256 * 1024
 
 export const DEFAULTS = {
   enabled: true,
@@ -137,6 +142,80 @@ export function redactSecret(text, secret) {
   const s = typeof text === 'string' ? text : String(text ?? '')
   if (!secret) return s
   return s.replaceAll(secret, '[redacted]').replaceAll(encodeURIComponent(secret), '[redacted]')
+}
+
+function redactAll(value, secrets) {
+  let out = typeof value === 'string' ? value : String(value ?? '')
+  for (const secret of secrets) {
+    if (secret) out = redactSecret(out, secret)
+  }
+  return out
+}
+
+function getDshHomeDir() {
+  const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  return custom ? resolvePath(custom) : join(homedir(), '.dsh')
+}
+
+async function writeRoAtomic(targetPath, text) {
+  const abs = resolvePath(targetPath)
+  const dir = dirname(abs)
+  await mkdir(dir, { recursive: true })
+  const digest = createHash('sha256').update(text).digest('hex')
+  try {
+    const prev = await readFile(abs, 'utf8')
+    if (createHash('sha256').update(prev).digest('hex') === digest) return
+  } catch {}
+  const tmp = join(dir, `.${basename(abs)}.tmp.${process.pid}.${randomBytes(3).toString('hex')}`)
+  try {
+    await writeFile(tmp, text, { encoding: 'utf8', mode: 0o444 })
+    if (process.platform === 'win32') await chmod(abs, 0o644).catch(() => {})
+    await rename(tmp, abs)
+    await chmod(abs, 0o444).catch(() => {})
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
+export function serializeBarkConfigYaml(raw) {
+  const s = settingsOf(raw)
+  return [
+    `enabled: ${s.enabled}`,
+    `serverUrl: ${JSON.stringify(s.serverUrl)}`,
+    `method: ${JSON.stringify(s.method)}`,
+    `notifyQuestions: ${s.notifyQuestions}`,
+    `notifyApprovals: ${s.notifyApprovals}`,
+    `notifyErrors: ${s.notifyErrors}`,
+    `notifyFinished: ${s.notifyFinished}`,
+    `notifyAcp: ${s.notifyAcp}`,
+    `delayMs: ${s.delayMs}`,
+    `sound: ${JSON.stringify(s.sound)}`,
+    `group: ${JSON.stringify(s.group)}`,
+    `includeContent: ${s.includeContent}`,
+    `openUrl: ${JSON.stringify(s.openUrl)}`,
+    '',
+  ].join('\n')
+}
+
+export function capAuditLines(lines, maxLines = AUDIT_LOG_MAX_LINES, maxBytes = AUDIT_LOG_MAX_BYTES) {
+  const kept = []
+  let totalBytes = 0
+  for (let i = lines.length - 1; i >= 0 && kept.length < maxLines; i--) {
+    const line = lines[i]
+    if (!line) continue
+    const lineBytes = Buffer.byteLength(line, 'utf8') + 1
+    if (kept.length > 0 && totalBytes + lineBytes > maxBytes) break
+    if (kept.length === 0 && lineBytes > maxBytes) {
+      kept.push(line)
+      totalBytes += lineBytes
+      break
+    }
+    kept.push(line)
+    totalBytes += lineBytes
+  }
+  kept.reverse()
+  return kept.length > 0 ? `${kept.join('\n')}\n` : ''
 }
 
 const safeSegment = (text, max) => clip(singleLine(text).replaceAll('/', '⁄') || 'DSH', max)
@@ -326,6 +405,29 @@ export async function apply(ctx, config) {
   const erroredTurns = new Map()
   const recent = new Map()
   let closed = false
+  let configMirrorTail = Promise.resolve()
+  let auditTail = Promise.resolve()
+
+  const exportConfigMirror = raw => {
+    const target = join(getDshHomeDir(), 'ro', 'config', 'bark-notify.yaml')
+    const text = serializeBarkConfigYaml(raw)
+    configMirrorTail = configMirrorTail.then(() => writeRoAtomic(target, text)).catch(() => {})
+  }
+
+  const appendAuditLog = entry => {
+    const target = join(getDshHomeDir(), 'ro', 'logs', 'bark-notify.jsonl')
+    const line = JSON.stringify(entry)
+    auditTail = auditTail.then(async () => {
+      let prev = ''
+      try { prev = await readFile(target, 'utf8') } catch {}
+      const existing = prev ? prev.split(/\r?\n/u).filter(Boolean) : []
+      const nextText = capAuditLines([...existing, line])
+      await writeRoAtomic(target, nextText)
+    }).catch(() => {})
+    return auditTail
+  }
+
+  exportConfigMirror(settings)
 
   const admitOwner = (res, peer) => {
     if (peer === undefined) { res.statusCode = 401; res.end(); return false }
@@ -343,9 +445,30 @@ export async function apply(ctx, config) {
     }
   }
 
-  const pushBark = async (payload, override = settings, explicitKey = '') => {
+  const pushBark = async (payload, override = settings, explicitKey = '', meta = {}) => {
     const resolved = explicitKey ? { key: explicitKey, source: 'explicit' } : await resolveKey(ctx)
-    if (resolved.key === '') throw new Error('Bark device key is not configured')
+    const secrets = [...new Set([resolved.key, explicitKey, str(process.env[ENV_REF])].filter(Boolean))]
+    const recordAttempt = (status, errorMessage) => {
+      const entry = {
+        ts: redactAll(new Date().toISOString(), secrets),
+        event: redactAll(clip(singleLine(meta?.event || 'notification'), 64), secrets),
+        ...(typeof meta?.sessionId === 'string' && meta.sessionId.trim() !== ''
+          ? { sessionId: redactAll(clip(singleLine(meta.sessionId), 200), secrets) }
+          : {}),
+        title: redactAll(clip(singleLine(payload?.title ?? ''), 200), secrets),
+        status: redactAll(status, secrets),
+        ...(errorMessage !== undefined
+          ? { error: redactAll(clip(singleLine(errorMessage), 500), secrets) }
+          : {}),
+      }
+      return appendAuditLog(entry)
+    }
+
+    if (resolved.key === '') {
+      const message = 'Bark device key is not configured'
+      await recordAttempt('error', message)
+      throw new Error(message)
+    }
     const req = buildBarkRequest({
       serverUrl: override.serverUrl,
       deviceKey: resolved.key,
@@ -361,14 +484,19 @@ export async function apply(ctx, config) {
     try {
       response = await fetch(req.url, { ...req.init, redirect: 'error', signal })
     } catch (error) {
-      const wrapped = new Error(redactSecret(error?.message ?? error, resolved.key), { cause: error })
+      const message = redactAll(error?.message ?? error, secrets)
+      await recordAttempt('error', message)
+      const wrapped = new Error(message, { cause: error })
       if (error?.name === 'AbortError') wrapped.name = 'AbortError'
       throw wrapped
     }
     if (!response.ok) {
       const text = await response.text().catch(() => '')
-      throw new Error(redactSecret(`Bark HTTP ${response.status}${text ? `: ${clip(singleLine(text), 160)}` : ''}`, resolved.key))
+      const message = redactAll(`Bark HTTP ${response.status}${text ? `: ${clip(singleLine(text), 160)}` : ''}`, secrets)
+      await recordAttempt('error', message)
+      throw new Error(message)
     }
+    await recordAttempt('ok')
   }
 
   const shouldDedupe = key => {
@@ -387,7 +515,7 @@ export async function apply(ctx, config) {
     return false
   }
 
-  const scheduleNotification = (dedupeKey, buildPayload, signal, next) => {
+  const scheduleNotification = (dedupeKey, buildPayload, signal, next, meta = {}) => {
     const outcomePromise = next()
     if (closed || !settings.enabled) return outcomePromise
     if (signal?.aborted || shouldDedupe(dedupeKey)) return outcomePromise
@@ -396,7 +524,7 @@ export async function apply(ctx, config) {
       if (closed || signal?.aborted) return
       let payload
       try { payload = buildPayload() } catch { return }
-      void pushBark(payload).catch(error => {
+      void pushBark(payload, settings, '', meta).catch(error => {
         if (!closed && error?.name !== 'AbortError') {
           ctx.logger?.warn?.(`bark-notify: failed to send notification: ${error?.message ?? error}`)
         }
@@ -442,6 +570,7 @@ export async function apply(ctx, config) {
       () => formatQuestionNotification(ctx, request, settings.includeContent),
       request?.signal,
       next,
+      { event: 'question', sessionId: sid },
     )
   }, { prepend: true })
 
@@ -455,14 +584,15 @@ export async function apply(ctx, config) {
       () => formatApprovalNotification(ctx, request, settings.includeContent),
       request?.signal,
       next,
+      { event: 'approval', sessionId: sid },
     )
   }, { prepend: true })
 
-  const fireStandalone = (dedupeKey, buildPayload) => {
+  const fireStandalone = (dedupeKey, buildPayload, meta = {}) => {
     if (closed || !settings.enabled || shouldDedupe(dedupeKey)) return
     let payload
     try { payload = buildPayload() } catch { return }
-    void pushBark(payload).catch(error => {
+    void pushBark(payload, settings, '', meta).catch(error => {
       if (!closed && error?.name !== 'AbortError') {
         ctx.logger?.warn?.(`bark-notify: failed to send notification: ${error?.message ?? error}`)
       }
@@ -480,7 +610,11 @@ export async function apply(ctx, config) {
     }
     if (!settings.enabled || !settings.notifyErrors) return
     const dedupeKey = sid ? `e:${sid}:${payload?.turn ?? ''}:${payload?.step ?? ''}` : ''
-    fireStandalone(dedupeKey, () => formatErrorNotification(ctx, payload, settings.includeContent))
+    fireStandalone(
+      dedupeKey,
+      () => formatErrorNotification(ctx, payload, settings.includeContent),
+      { event: 'error', sessionId: sid },
+    )
   })
 
   ctx.on('session/event', (session, event) => {
@@ -496,7 +630,11 @@ export async function apply(ctx, config) {
       return
     }
     const dedupeKey = sid ? `f:${sid}:${event?.seq ?? turn ?? ''}` : ''
-    fireStandalone(dedupeKey, () => formatFinishedNotification(ctx, session, settings.includeContent))
+    fireStandalone(
+      dedupeKey,
+      () => formatFinishedNotification(ctx, session, settings.includeContent),
+      { event: 'finished', sessionId: sid },
+    )
   })
 
   ctx.on('acp-workbench/interaction-open', payload => {
@@ -504,11 +642,13 @@ export async function apply(ctx, config) {
     const id = typeof payload?.id === 'string' ? payload.id : ''
     const dedupeKey = id ? `acp:${id}` : ''
     if (shouldDedupe(dedupeKey)) return
+    const acpSession = payload?.session
+    const sid = acpSession?.native?.rootSessionId ?? acpSession?.native?.sessionId ?? acpSession?.id ?? ''
     const sendNow = () => {
       if (closed) return
       let body
       try { body = formatAcpInteractionNotification(ctx, payload, settings.includeContent) } catch { return }
-      void pushBark(body).catch(error => {
+      void pushBark(body, settings, '', { event: 'acp-interaction', sessionId: sid }).catch(error => {
         if (!closed && error?.name !== 'AbortError') {
           ctx.logger?.warn?.(`bark-notify: failed to send notification: ${error?.message ?? error}`)
         }
@@ -608,6 +748,7 @@ export async function apply(ctx, config) {
         ctx.logger?.warn?.(`bark-notify: failed to save settings: ${error?.message ?? error}`)
         return sendJson(res, 409, { message: String(error?.message ?? error) })
       }
+      exportConfigMirror(parsed.value)
       sendJson(res, 200, confirmed)
     },
   }), `bark-notify: POST ${SET_PATH}`)
@@ -631,6 +772,7 @@ export async function apply(ctx, config) {
           { title: '[DSH] 测试通知', content: 'Bark 通知已连接，Agent 等待你确认时会推送到这里' },
           parsed.value,
           parsed.deviceKey ?? '',
+          { event: 'test' },
         )
         sendJson(res, 200, { ok: true })
       } catch (error) {

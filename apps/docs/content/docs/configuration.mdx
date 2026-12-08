@@ -1,40 +1,89 @@
 ---
 title: 配置与数据
-description: 各插件的配置、storage domain、凭据、会话日志与浏览器本地存储位置。
+description: DSH-FS v2 本地文件树、profile 配置、storage domain、凭据、会话日志与浏览器本地存储位置。
 ---
 
-带设置界面的插件会通过 DSH `configEditor` 将配置写入当前 profile 的 `cordis.patch.yml`，通常无需手改 YAML。
+带设置界面的插件通过 DSH `configEditor` 将配置写入当前 profile 的 `cordis.patch.yml`，通常无需手改 YAML。文档型与树状业务状态、只读策略镜像及会话运行态视图统一通过 **DSH-FS v2** 暴露在本地文件树中（若设置了 `DSH_HOME`，`~/.dsh` 解析为对应绝对路径）。
+
+## DSH-FS v2 本地文件树
+
+DSH-FS v2 在物理目录层面将**可写业务域**与**宿主权威只读投影域**彻底隔离，不再仅靠 POSIX `0444` 兜底：
+
+### 1. 可写业务域与协作目录
+
+- **Host 全局可写业务域 `~/.dsh/fs/`**（按已启用插件逐子目录注册到会话 `sandboxPolicy.registerWritableRoot`）：
+  - `board/`（`task-board`）：`_SCHEMA.md`、`schema/{projects,stages,labels,settings}.yaml`、`schema/assets.json`、`tasks/<KEY>-<N>.md`、`tasks/<KEY>-<N>.notes.jsonl`、`tasks/new-<slug>.md`、`tasks/_created.jsonl`、`sessions/<sessionId>.json`
+  - `memorials/`（`memorial`）：`_SCHEMA.md`、`_index.yaml`、`<memId>/{brief.md,board.json,annotations.jsonl,decision.json,revisions/v<N>.md}`、`new-<slug>/brief.md`
+  - `roles/`（`roles`）：`_SCHEMA.md`、`_order.yaml`、`<roleId>/ROLE.md`、`<roleId>/skills/<skillName>/SKILL.md`、`sessions/<sessionId>.json`
+  - `snippets/`（`prompt-shortcut`）：`_SCHEMA.md`、`_meta.yaml`、`<safeId>.md`
+  - `prefs/`（单文件单属主，禁止跨插件合写）：`_SCHEMA.md`、`model-favorites.yaml`、`session-groups.yaml`、`cheat-sheet.yaml`
+  - `paseo/`（`paseo-hub` 纯本地 GitOps 草稿，需 `paseo_sync` 才生效）：`_SCHEMA.md`、`triggers/<name>.yaml`、`projects/<slug>/.paseo/...`
+- **主项目协作域 `<mainRepoRoot>/.dsh/`**（通过 `git rev-parse --git-common-dir` 锚定主仓根，非 Git 目录回退 `<cwd>`）：
+  - `shared/<topic>/<agentName>.md`：多 Agent 与 worktree 子代理共享的可写异步黑板
+  - `boards/<slug>-<suffix>.board.json`：`memorial` 空间白板的工作区只读镜像兼容
+- **分支 / Worktree 域 `<cwd>/.dsh/canvases/`**（位于当前工作区写边界内）：
+  - `<slug>.canvas.{tsx,html,svg}` 画布源码（支持子目录，深度上限 4）、`_SCHEMA.md`，以及只读受护元数据 `.meta/{.gitignore,index.json,<key>/{state.json,diagnostics.json,revisions/}}`
+- **会话临时可写区 `~/.dsh/run/<sessionId>/scratch/`**：
+  - 仅此子目录注册为可写根，供 `codemode` 脚本落盘超过 `store()` 上限的中间数据（`<key>.json`），会话归档时按策略清理
+
+> 写入保护：原生 `pi-tools` 对 `write` 与 `edit` 执行同步写前校验，校验失败不落盘并抛出带单行 `DSH_FS_ERROR <json>` 的错误，通过则递增 `rev`（或将 `new-<slug>.md` 直接赋号落盘）并附加 `DSH_FS_COMMIT <json>`；外部 ACP CLI 与编辑器通过 `fs.watch` 异步校验，冲突或报错分别写出 `*.conflict.md` 与 `*.error.json`，不覆盖内存有效态。
+
+### 2. 宿主权威只读投影域（绝不注册可写根，永不反向重载）
+
+Host 对以下目录只写不读，即使在高权限模式下篡改磁盘文件也不会改变运行中策略，同时受 `pi-tools` 与根级 `tools/pre-execute` 写入拦截保护：
+
+- **Host 全局只读投影域 `~/.dsh/ro/`**：
+  - `mounts.json`：已启用插件的自注册挂载清单
+  - `board/runtime.json`：`task-board` 关联会话实时运行态
+  - `prefs/cheat-sheet-usage.json`：`cheat-sheet` 技能使用次数与手动调用统计
+  - `config/`：宿主权威配置的单向只读镜像，包含 `auto-review/{prompt.md,rules.yaml}`、`bark-notify.yaml`（不含 Device Key）、`service-tiers.yaml`、`model-efforts.yaml`、`title-model.yaml`、`memorial.yaml`、`pi-tools-defaults.json`
+  - `acp/`：`providers/<providerId>.yaml`、`templates.json`、`usage.json`
+  - `paseo/`：`status.json`、`runs/<runId>/journal.jsonl`
+  - `github/<host>/<owner>/<repo>/`：跨会话、跨子代理共享的仓库级 GitHub 只读缓存（`index.json`、`overview.json`、`prs/<num>/{detail.md,checks.json}`、`issues/<num>/detail.md`，每仓 LRU 100 PR + 100 Issue，带 `fetchedAt` 新鲜度元信息）
+  - `logs/`：`auto-review/<sessionId>.jsonl`（审查拦截日志）、`bark-notify.jsonl`（脱敏后的推送审计日志）
+- **会话运行态只读视图 `~/.dsh/run/<sessionId>/view/`**（会话归档后按策略清理）：
+  - `annotations/`：不可变轮次批次快照 `turn-<turn>-<batchId>.jsonl`、`pending.jsonl`、`all.json`
+  - `agents/`：`tree.json`、`<name>/{status.json,result.md,trace.jsonl}`
+  - `github/`：`repo.json`（含共享 `cacheRoot` 指针）、`links.json`、`mentions.json`
+  - `skills/`：`index.json`（当前会话 `ctx.skills.list()` 生效技能清单与真实路径）与 `runtime/<name>.md`（仅导出无本地文件的运行时动态技能）
+  - `workspaces/`：`mounts.json`、`inventory.json`
+  - `side-chat/thread.md`：当前会话唯一 `/btw` 侧栏追问只读归档
+  - `explanations/<messageId>-<hash8>.md`：`Wait, what?` 解释缓存
+  - `search-cache/<ts>-<slug>.md`：`web-access` 联网搜索结果缓存
 
 ## 数据存放位置
 
-| 插件 | 保存内容 | 存储位置 |
+| 插件 | 保存内容 | 存储与投影位置 |
 | --- | --- | --- |
-| `# 引用模型` | 每个 `provider/model` 最近使用的推理强度 | `cordis.patch.yml`（`efforts`） |
-| `快速模式` | 开启 `priority` / `ultrafast` 的 `provider/model` | `cordis.patch.yml`（`tiers`） |
-| `记住上次模型` | 新会话默认模型与推理强度；可选 `onlyAfterTurn` 开关 | DSH 原生 `agent-default-model` 配置 + `cordis.patch.yml` |
-| `标题模型` | 标题生成器模型路由 | 对应原生标题生成器条目配置 |
-| `自动审查模型` | 审查模型、推理强度、提示词模式与正文 | `cordis.patch.yml` |
-| `自动审查模型` | 审查记录（每会话最多 200 条，上限 300 会话） | Host `auto_review_log` storage domain |
-| `角色管理` | 角色库（上限 100）与会话绑定（上限 2000） | Host `roles` storage domain |
-| `会话分组` | 分组、成员、顺序与组内置顶 | Host `session_groups` storage domain |
-| `GitHub 面板` | 企业主机列表；单会话隐藏的提及项 | `cordis.patch.yml`（`hosts`）+ 浏览器 `localStorage` |
-| `画布` | 会话开关、交互状态（上限 200 键 / 256 KB）与修订历史（最近 25 次）；画布源码 | Host `canvas` storage domain + 工作区 `<cwd>/.dsh/canvases/` `.canvas.{tsx,html,svg}` |
-| `Wait, what? 回复解释` | 专用解释模型与推理强度 | `cordis.patch.yml` |
-| `Wait, what? 回复解释` | 最近 200 份解释缓存 | Host `message_actions` storage domain |
-| `ACP 工作台` | 提供方、隐藏模型、顶层模式/选项默认值、会话绑定、运行摘要与事件分块 | Host `acp_workbench` storage domain |
-| `常用片段` | 文本片段库（上限 200 条，自动迁移旧本地数据） | Host `prompt_shortcut` storage domain（无存储域时回退浏览器 `localStorage`） |
-| `技能速查` | 置顶技能与使用次数 | Host `cheat_sheet` storage domain |
-| `联网搜索` | 搜索工具开关、模型、子工具与超时 | `cordis.patch.yml` |
-| `画图` | 画图后端开关、模型与 `outputDir`；图片输出 | `cordis.patch.yml` + 工作目录文件 + DSH 附件 |
-| `Pi 工具` | 每会话工具选择；预设级默认工具差异 | 会话日志（`plugin:dsh-pi-tools/selection`）+ Host `pi_tools_defaults` |
-| `Pi MCP 服务器` | 在 DSH 中禁用或强制直载的服务名 | `cordis.patch.yml`（`disabledServers`、`eagerServers`） |
-| `Paseo Hub` | daemon 信息、本机运行（上限 300）与活动日志（上限 1000） | Host `paseo_hub` storage domain |
-| `Paseo Hub` | daemon 凭据与组织 API Key | DSH credentials（`paseo-hub/daemon`、`paseo-hub/api`） |
-| `Bark 通知` | 通知开关、服务器地址、延迟与样式；Device Key | `cordis.patch.yml` + DSH credentials（`bark-notify/device`） |
+| `收藏模型` | 收藏模型列表与顺序（上限 200） | `~/.dsh/fs/prefs/model-favorites.yaml`（保留旧 `model_favorites` 域作回滚） |
+| `# 引用模型` | 每个 `provider/model` 最近使用的推理强度 | `cordis.patch.yml`（`efforts`）+ `~/.dsh/ro/config/model-efforts.yaml`（只读镜像） |
+| `快速模式` | 开启 `priority` / `ultrafast` 的 `provider/model` | `cordis.patch.yml`（`tiers`）+ `~/.dsh/ro/config/service-tiers.yaml`（只读镜像） |
+| `标题模型` | 标题生成器模型路由 | 对应原生标题生成器条目配置 + `~/.dsh/ro/config/title-model.yaml`（只读镜像） |
+| `自动审查模型` | 审查模型、推理强度、规则模式与提示词；审查日志（每会话上限 200 条，最多 300 会话） | `cordis.patch.yml` + Host `auto_review_log` 域 + `~/.dsh/ro/config/auto-review/` 与 `~/.dsh/ro/logs/auto-review/<sessionId>.jsonl`（只读镜像） |
+| `角色管理` | 角色库（上限 100）、专属技能与会话绑定（上限 2000） | `~/.dsh/fs/roles/`（保留旧 `roles` 域作回滚） |
+| `会话分组` | 分组、成员、顺序与组内置顶（上限 200） | `~/.dsh/fs/prefs/session-groups.yaml`（保留旧 `session_groups` 域作回滚）+ 折叠态在 `localStorage` |
+| `任务看板` | 项目、阶段、标签、任务 Markdown、备注流、图片附件索引与会话绑定 | `~/.dsh/fs/board/` + `~/.dsh/ro/board/runtime.json`（保留旧 `task_board` 域作回滚） |
+| `工作区管理` | 附加项目目录挂载与最近清理巡检快照 | Host `workspace_manager_projects` 域 + `~/.dsh/run/<sessionId>/view/workspaces/{mounts,inventory}.json` |
+| `Git 变更` | 提交信息生成模型配置 | `cordis.patch.yml` |
+| `GitHub 面板` | 企业主机列表、手动关联链接、仓库级缓存与会话提及 | `cordis.patch.yml`（`hosts`）+ Host `github_panel` 域 + `~/.dsh/ro/github/<host>/<owner>/<repo>/` + `<run>/view/github/` + 隐藏提及在 `localStorage` |
+| `画布` | 画布源码、交互状态（上限 200 键 / 256 KiB）、诊断与修订历史（最近 25 版） | `<cwd>/.dsh/canvases/` 与 `.meta/` + Host `canvas` 域 |
+| `侧边对话` | 内存 `/btw` 线程（上限 64）与当前会话只读归档 | 内存态 + `~/.dsh/run/<sessionId>/view/side-chat/thread.md` |
+| `标注` | 会话标注（上限 80 条）与不可变轮次批次快照 | Host `annotations` 域 + `~/.dsh/run/<sessionId>/view/annotations/` |
+| `奏折` | 奏折正文、空间白板、朱批、拍板与版本快照；全局设置 | `~/.dsh/fs/memorials/` + `<workspacePath>/.dsh/boards/` + `~/.dsh/ro/config/memorial.yaml`（保留旧 `memorial` 域作回滚） |
+| `Wait, what? 回复解释` | 专用解释模型与推理强度；最近 200 份解释缓存 | `cordis.patch.yml` + Host `message_actions` 域 + `<run>/view/explanations/<messageId>-<hash8>.md` |
+| `ACP 工作台` | 提供方、隐藏模型、模式/选项默认值、会话绑定、运行摘要与子代理视图 | Host `acp_workbench` 域 + `~/.dsh/ro/acp/` + `<run>/view/agents/` + UI 折叠态在 `localStorage` |
 | `AI 吉祥物` | 位置、尺寸、收起状态与动画偏好 | 浏览器 `localStorage`（`dsh-ai-mascot:preferences`） |
+| `常用片段` | 文本片段库（上限 200 条，含置顶与最近使用时间） | `~/.dsh/fs/snippets/`（保留旧 `prompt_shortcut` 域作回滚；无 Host 存储时回退 `localStorage`） |
+| `技能速查` | 置顶技能；观察使用次数与手动调用次数 | `~/.dsh/fs/prefs/cheat-sheet.yaml` + `~/.dsh/ro/prefs/cheat-sheet-usage.json`（保留旧 `cheat_sheet` 域作回滚） |
+| `联网搜索` | 搜索工具开关、模型、子工具与超时；搜索结果缓存 | `cordis.patch.yml` + `<run>/view/search-cache/<ts>-<slug>.md` |
+| `画图` | 画图后端开关、模型与 `outputDir`；图片与元数据 sidecar | `cordis.patch.yml` + `<cwd>/<outputDir>/*.{png,meta.json}` + DSH 附件 |
+| `Pi 工具` | 每会话工具选择、预设级默认差异、会话临时区与技能视图 | 会话日志（`plugin:dsh-pi-tools/selection`）+ Host `pi_tools_defaults` 域 + `~/.dsh/ro/config/pi-tools-defaults.json` + `<run>/scratch/` + `<run>/view/skills/` |
+| `Pi MCP 服务器` | 共享 Pi MCP 配置；在 DSH 中禁用或直载的服务名 | `~/.pi/agent/mcp.json` + `cordis.patch.yml`（`disabledServers`、`eagerServers`） |
+| `Paseo Hub` | daemon 信息、本机运行（上限 300）与活动日志（上限 1000）；本地 GitOps 草稿与远端快照；凭据 | Host `paseo_hub` 域 + `~/.dsh/fs/paseo/` + `~/.dsh/ro/paseo/` + DSH credentials（`paseo-hub/daemon`、`paseo-hub/api`） |
+| `Bark 通知` | 通知开关、服务器地址、延迟与样式；脱敏推送日志；Device Key | `cordis.patch.yml` + `~/.dsh/ro/config/bark-notify.yaml` + `~/.dsh/ro/logs/bark-notify.jsonl` + DSH credentials（`bark-notify/device`） |
 
-## 凭据与同步
+## 凭据、回滚与同步
 
-- **凭据**：`联网搜索`与 `画图` 复用 `llm-pi-ai` provider 配置；`Pi MCP 服务器`将 `${VAR}` 转为 `${credential:VAR}`；`Bark 通知`与 `Paseo Hub` 的密钥保存在 DSH credentials，不写入配置文件。
-- **同步范围**：写入 Host storage domain 与 `cordis.patch.yml` 的数据（含 `常用片段`）在所有浏览器间共享；前端折叠与视图偏好（如 `会话分组` 折叠状态、`GitHub 面板` 单会话隐藏提及、`AI 吉祥物` 偏好等）保存在当前浏览器的 `localStorage` 中。
-- **存储路径**：默认 JSON 后端下，storage domain 文件位于 `~/.dsh/storages/`。如需跨机迁移对话无关配置，可使用 [配置备份](/docs/plugins/config-backup)。
+- **凭据隔离**：`联网搜索`与 `画图` 复用 `llm-pi-ai` provider 配置；`Pi MCP 服务器`将 `${VAR}` 转为 `${credential:VAR}`；`Bark 通知`（`bark-notify/device`）与 `Paseo Hub`（`paseo-hub/daemon`、`paseo-hub/api`）的密钥严格保存在 DSH credentials，绝不写入 `cordis.patch.yml` 或任何 DSH-FS 文件视图。`bark-notify.jsonl` 写盘前会经过密钥脱敏处理。
+- **旧 storageDomain 回滚保护**：已迁入 `~/.dsh/fs/` 的插件首次启动会自动将旧 `storageDomain` 无损导出并在对应目录写入 `.migrated.json`，同时**完整保留 `~/.dsh/storages/` 中的旧存储域不删**，保障安全回滚。
+- **同步与备份范围**：写入 `~/.dsh/fs/`、Host storage domain 与 `cordis.patch.yml` 的数据在所有浏览器间共享；纯 UI 偏好保存在各自浏览器的 `localStorage` 中。如需跨机迁移对话无关配置及白名单化的 `~/.dsh/fs/` 持久文件，可使用 [配置备份](/docs/plugins/config-backup)。

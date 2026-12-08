@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, unlink } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
   collectSessionArtifacts,
   deleteMemorialFiles,
@@ -13,8 +14,9 @@ import {
   BOARD_NODE_TYPES,
   BoardCapacityError,
   formatBoardFeedback,
-  syncBoardToDisk,
 } from './board.js'
+import { attachDshFsHostRuntime } from './dsh-fs.js'
+import { createMemorialFsStore, getMemorialDirPath } from './fs-store.js'
 import { DEFAULT_GENERATE_PROMPT, generateMemorialFromSession, resolveBackgroundRoute, resolveRouteLabel, resolveSessionRoute } from './generator.js'
 import { createRuntimeTracker } from './runtime.js'
 import { SKILL_CONTENT, SKILL_DESCRIPTION, SKILL_NAME, SKILL_WHEN_TO_USE } from './skill.js'
@@ -23,6 +25,7 @@ import {
   DISPATCH_MODES,
   DOMAIN_SPEC,
   EVIDENCE_STATUSES,
+  INLINE_FEEDBACK_THRESHOLD_BYTES,
   OpError,
   REVIEW_STATUSES,
   SECTION_TYPES,
@@ -247,10 +250,8 @@ export function apply(ctx) {
     if (idx >= 0) queue.splice(idx, 1)
     if (queue.length === 0) pendingDispatches.delete(sessionId)
   }
-  const ready = openDomain(ctx)
-  ready.catch(error => ctx.logger?.warn?.(`memorial: cannot open storage: ${error?.message ?? error}`))
-
-  const runtime = createRuntimeTracker(ctx)
+  const bus = attachDshFsHostRuntime(ctx)
+  let fsStore = null
 
   const readState = async () => {
     await tail
@@ -258,16 +259,22 @@ export function apply(ctx) {
     return normalizeState(domain.global.get())
   }
 
-  const mutate = fn => {
+  const mutate = (fn, options = {}) => {
     const task = tail.then(async () => {
       if (closed) throw new OpError('memorial plugin is unloading', 'unloading', 503)
       const domain = await ready
       const current = normalizeState(domain.global.get())
       const next = fn(current)
-      if (next.state !== current) await domain.global.set(next.state)
-      const item = next.result?.memorial
-      if (item?.board && item.workspacePath && item.boardPath && item.board.updatedAt !== findMemorial(current, item.id)?.board?.updatedAt) {
-        await syncBoardToDisk(item.workspacePath, item.boardPath, item.board).catch(() => {})
+      if (next.state !== current) {
+        await domain.global.set(next.state)
+        await fsStore?.syncStateToDisk(current, next.state).catch(error => {
+          ctx.logger?.warn?.(`memorial: disk sync failed: ${error?.message ?? error}`)
+        })
+        bus.emitChange({
+          mount: 'memorials',
+          rev: next.state.rev,
+          ...(options.changePath ? { path: options.changePath } : {}),
+        })
       }
       return next
     })
@@ -275,10 +282,63 @@ export function apply(ctx) {
     return task
   }
 
+  fsStore = createMemorialFsStore({
+    readState,
+    mutate,
+    logger: ctx.logger,
+  })
+
+  let disposeMount = () => {}
+  const registerMount = mountRoot => {
+    disposeMount()
+    disposeMount = bus.registerMount({
+      id: 'memorials',
+      plugin: 'dsh-memorial',
+      scope: 'global-rw',
+      root: mountRoot,
+      mode: 'rw',
+      schemaFile: join(mountRoot, '_SCHEMA.md'),
+      summary: 'Memorial briefs, boards, annotations, decisions (<memId>/brief.md, board.json)',
+      validateWrite: async input => {
+        await ready
+        return fsStore.validateWrite(input)
+      },
+      commitWrite: async input => {
+        await ready
+        return fsStore.commitWrite(input)
+      },
+    })
+  }
+
+  const ready = (async () => {
+    const domain = await openDomain(ctx)
+    if (closed) {
+      await domain.close().catch(() => {})
+      return domain
+    }
+    await fsStore.initialize(domain).catch(error => {
+      ctx.logger?.warn?.(`memorial: DSH-FS init failed: ${error?.message ?? error}`)
+    })
+    if (!closed) {
+      const canonicalRoot = fsStore.getCanonicalRoot()
+      if (canonicalRoot && canonicalRoot !== fsStore.root) {
+        registerMount(canonicalRoot)
+      }
+    }
+    return domain
+  })()
+  ready.catch(error => ctx.logger?.warn?.(`memorial: cannot open storage: ${error?.message ?? error}`))
+
+  registerMount(fsStore.root)
+
+  const runtime = createRuntimeTracker(ctx)
+
   const runOp = (op, opCtx = {}) => mutate(current => applyNormalizedOp(current, op, opCtx))
 
   ctx.effect(() => async () => {
     closed = true
+    disposeMount()
+    fsStore.dispose()
     pendingDispatches.clear()
     await tail
     const domain = await ready.catch(() => null)
@@ -333,7 +393,11 @@ export function apply(ctx) {
     if (groups.length === 0) return decision
     const injectedMessages = []
     for (const group of groups) {
-      const formatted = formatFeedbackBlock(group.memorial, group.items, { mode: 'revise' })
+      const formatted = formatFeedbackBlock(group.memorial, group.items, {
+        mode: 'revise',
+        memorialDir: getMemorialDirPath(group.memorial.id),
+        inlineThresholdBytes: INLINE_FEEDBACK_THRESHOLD_BYTES,
+      })
       if (formatted) injectedMessages.push(buildInjectedMessage(group.memorial.id, formatted, turn))
     }
     if (injectedMessages.length === 0) return decision
@@ -882,6 +946,9 @@ export function apply(ctx) {
         const snapshots = normalizeDispatchSnapshots(body.snapshots)
         const snapshotShortIds = snapshots.flatMap(s => s.annotationShortIds)
         const isBoardDispatch = body.surface === 'board' || (memorial.kind === 'board' && body.surface !== 'doc')
+        const memorialDir = getMemorialDirPath(memorial.id)
+        const boardFsPath = join(memorialDir, 'board.json')
+        const textOnlyThreshold = snapshots.length === 0 && !body.extraNote ? INLINE_FEEDBACK_THRESHOLD_BYTES : 0
         const formatted = isBoardDispatch
           ? formatBoardFeedback(memorial, {
               mode,
@@ -889,12 +956,15 @@ export function apply(ctx) {
               selectedNodeIds: body.selectedNodeIds,
               snapshotShortIds,
               hasBoardSnapshot: snapshots.length > 0,
+              boardFsPath,
             })
           : formatFeedbackBlock(memorial, draftItems, {
               mode,
               extraNote: body.extraNote,
               observedVersion: body.observedVersion,
               snapshotShortIds,
+              memorialDir,
+              ...(textOnlyThreshold > 0 ? { inlineThresholdBytes: textOnlyThreshold } : {}),
             })
         if (!formatted) {
           throw new OpError('Add at least one annotation, decision pick, or follow-up note first')
@@ -929,11 +999,14 @@ export function apply(ctx) {
                   extraNote: body.extraNote,
                   selectedNodeIds: body.selectedNodeIds,
                   hasBoardSnapshot: false,
+                  boardFsPath,
                 })
               : formatFeedbackBlock(memorial, draftItems, {
                   mode,
                   extraNote: body.extraNote,
                   observedVersion: body.observedVersion,
+                  memorialDir,
+                  ...(!body.extraNote ? { inlineThresholdBytes: INLINE_FEEDBACK_THRESHOLD_BYTES } : {}),
                 })) ?? formatted
             const fallbackEntry = { memorialId: memorial.id, formatted: fallbackFormatted }
             enqueuePendingDispatch(memorial.sessionId, fallbackEntry)

@@ -1,11 +1,11 @@
 ---
 title: Paseo Hub
-description: 将 DSH Host 作为 daemon 接入 Paseo Hub 在本地运行触发会话，或通过组织 API 管理触发器。
+description: 将 DSH Host 作为 daemon 接入 Paseo Hub 在本地运行触发会话，并通过 ~/.dsh/fs/paseo/ 本地 GitOps 副本与审批门控的 paseo_sync 管理触发器与配置。
 ---
 
 <PluginFacts slug="paseo-hub" />
 
-将当前 DSH Host 注册为 [Paseo Hub](https://github.com/getpaseo/hub) 的 daemon。接入后，Hub 来自 GitHub、Slack、Discord、Linear、Telegram、Orbit、Webhook、定时或手动触发的任务会在本机跑成原生 DSH 会话；同时内置组织 API 控制台与 Agent 工具。
+将当前 DSH Host 注册为 [Paseo Hub](https://github.com/getpaseo/hub) 的 daemon。接入后，Hub 来自 GitHub、Slack、Discord、Linear、Telegram、Orbit、Webhook、定时或手动触发的任务会在本机跑成原生 DSH 会话；同时内置组织 API 控制台、DSH-FS 本地 GitOps 工作副本与审批门控的 `paseo_sync` 工具。
 
 <Callout type="info" title="前置要求">
 需要支持 daemon 上报 provider 的 Paseo Hub（或已支持 `dsh` 的旧版 Hub），以及 `@deepseek-ai/dsh-permission-presets` 和 `@deepseek-ai/dsh-storage-domain`（默认 profile 已包含）。
@@ -42,12 +42,32 @@ run:
 | **概览** | 运行统计（点击可按状态跳转）、daemon 连接状态、重连/断开，以及最近 5 条运行与活动 |
 | **运行** | 本机承载的全部 Hub 运行（搜索、状态筛选、分页），展开可查看预设/模型/worktree/报错，支持停止、归档与恢复 |
 | **活动** | 记录连接、运行与组织 API 操作日志（保留最近 1000 条） |
-| **Hub API** | 独立保存组织 API Key，支持触发器搜索、YAML 校验与安装、带 `deliveryKey` 的手动触发以及旧版配置 bundle |
+| **Hub API** | 独立保存组织 API Key，控制 Agent 写入总开关（`toolWrites`），支持触发器搜索、YAML 校验与安装、带 `deliveryKey` 的手动触发以及旧版配置 bundle |
 | **设置** | 查看映射到 Hub 的 mode 列表、可复制的触发器模板与当前插件配置 |
 
-## Agent 工具与边界
+## DSH-FS v2 GitOps 文件流、`paseo_sync` 与审批卡
 
-- **工具**：`paseo_hub` 负责只读查询与校验（`status`、`check`、`projects`、`triggers`、`get-trigger`、`run-journal`、`resources`、`setup-resources`、`validate-trigger`、`validate-configuration`）；`paseo_hub_write` 负责写入（`install-trigger` 支持 `expectedRevisionId` 乐观锁、`rotate-webhook-secret`、`install-configuration`、`dispatch`），默认关闭，需在 **Hub API** 页显式开启。
+避免将动辄数百 KB 的完整 YAML 塞进工具参数，插件采用两段式本地 GitOps 流程：
+
+- **可写本地工作副本（`~/.dsh/fs/paseo/`）**（仅本地草稿，不会自动推送远端，写前可查阅只读受护的 `_SCHEMA.md`）：
+  - `triggers/<name>.yaml`：远端触发器的本地 YAML 副本（顶部保留 `# revisionId: <uuid>` 用于乐观并发校验）。
+  - `projects/<slug>/.paseo/...`：旧版配置包（1–100 文件，单文件上限 1,000,000 字符）。
+- **只读远端快照（`~/.dsh/ro/paseo/`）**（单向导出，绝不注册可写根）：
+  - `status.json`：最近一次拉取的 Hub 状态、项目与资源清单。
+  - `runs/<runId>/journal.jsonl`：拉取保存的远端触发运行日志。
+- **统一 `paseo_sync` 工具（保留在 `codemode` 默认可用）**：
+  - `status` / `check`：刷新远端组织、项目与资源状态并写入 `~/.dsh/ro/paseo/status.json`。
+  - `pull`：按 `target`（`trigger`、`triggers`、`bundle`、`journal`、`all`）或 `trigger` / `projectSlug` / `runId` 拉取远端触发器、配置或运行日志到本地文件。
+  - `validate`：对 `~/.dsh/fs/paseo/` 内的触发器 YAML 或 `.paseo/` 目录执行远端 dry-run 校验。
+  - `apply`：将本地 `path` 安装到远端（默认读取 YAML 顶部 `# revisionId` 作为 `expectedRevisionId`），需要开启 `toolWrites` 并通过显式 `tools/pre-execute` 审批卡确认。
+  - `dispatch`：按 `projectSlug`、`trigger`、`actor`、`deliveryKey`、可选 `expectedVersionId` 与 `input` 执行幂等手动触发。
+  - `rotate-webhook-secret`：轮换远端 Webhook 密钥（旧密钥立即失效），需要开启 `toolWrites` 并通过显式 `tools/pre-execute` 审批卡确认。
+- **显式审批卡与 Phase 4 软退役**：
+  - `paseo_sync` 的 `apply` 与 `rotate-webhook-secret`（以及旧 `paseo_hub_write` 的远端变更操作）均受 `tools/pre-execute` 显式审批卡门控，即使在自动权限模式下也会弹出确认卡。
+  - 旧版 `paseo_hub`（只读查询与校验）与 `paseo_hub_write`（内联写操作）仍保留注册作回退，在 `pi` 预设中已统一移入 `optInTools` 与 `codemodeTools`（默认关闭，可在会话 **Tools** 选择器按需勾选）。
+
+## 运行边界与存储
+
 - **审批与会话链接**：Hub 会话触发审批或提问时会上报 `permission_requested` / `attention_required` / `permission_resolved` 与 `requiresAttention`；在插件配置中填写 `sessionUrlTemplate`（含 `{agentId}`）后，Hub 的会话打开页会直接跳转 DSH Web；工作区标签（`run.labels`）会持久化并回传。
 - **会话隔离**：Hub 的 `reply`、`finish_execution` MCP 工具及环境变量（`PASEO_*`、`GH_TOKEN`）仅挂载到 Hub 触发的会话，不影响日常会话；所用预设需支持会话级 MCP 工具（如 `standard` 或 `pi`）。
-- **worktree 与凭据**：worktree 支持 `branch-off` 模式（需启用 worktree 服务）；一台 Host 同一时间接入一个 Hub。daemon 与组织 API 密钥分别保存在 DSH credentials 的 `paseo-hub/daemon` 与 `paseo-hub/api`，请求锁定已保存 origin。
+- **存储与凭据**：daemon 配对、本机运行记录（上限 300）与活动日志（上限 1000）继续保存在 Host `paseo_hub` storage domain；daemon 与组织 API 密钥严格保存在 DSH credentials 的 `paseo-hub/daemon` 与 `paseo-hub/api`（绝不投影到磁盘），请求锁定已保存 origin。worktree 支持 `branch-off` 模式，一台 Host 同一时间接入一个 Hub。

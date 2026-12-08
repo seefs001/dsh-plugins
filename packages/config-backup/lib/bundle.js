@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import {
   CREDENTIAL_FILES,
   HOME_FILES,
@@ -20,12 +20,25 @@ import {
   diffText,
   diffValues,
   expandHomePaths,
+  expandHomePathsInText,
   isPlainObject,
   mergeLayers,
   normalizeHomePaths,
+  normalizeHomePathsInText,
   restorePreservedSecrets,
   stripSecretsBySchema,
 } from './diff.js'
+import {
+  MAX_DSH_FS_EXPORT_BYTES,
+  areaForDomain,
+  assertRealpathWithin,
+  canonicalizeNearest,
+  detectInstalledDshFsPlugins,
+  detectMigratedAreas,
+  matchDshFsAllowlist,
+  resolveDshHome,
+  scanAllowlistedDshFs,
+} from './dsh-fs.js'
 import { mergeCredentialFile, sha256Hex } from './merge-files.js'
 
 const SELF_ENTRY_ID = 'config-backup'
@@ -43,7 +56,7 @@ async function readOptionalUtf8(filePath) {
 
 async function writeAtomic(filePath, content, mode) {
   await mkdir(dirname(filePath), { recursive: true })
-  const tmp = join(dirname(filePath), `.${randomUUID()}.tmp`)
+  const tmp = join(dirname(filePath), `.${basename(filePath)}.tmp.${randomUUID().slice(0, 8)}`)
   try {
     const handle = await open(tmp, 'wx', mode)
     try {
@@ -57,6 +70,37 @@ async function writeAtomic(filePath, content, mode) {
     await rm(tmp, { force: true }).catch(() => {})
     throw error
   }
+}
+
+async function resolveSafeDshFsTarget(fsRoot, relPath) {
+  const rawTarget = join(fsRoot, ...relPath.split('/'))
+  const canonicalRoot = await canonicalizeNearest(fsRoot)
+  const expectedTarget = join(canonicalRoot, ...relPath.split('/'))
+  const verified = await assertRealpathWithin(fsRoot, rawTarget)
+  if (verified !== expectedTarget) {
+    throw new Error(`Refusing to follow symbolic link inside ~/.dsh/fs: ${relPath}`)
+  }
+  try {
+    const info = await lstat(rawTarget)
+    if (info.isSymbolicLink()) throw new Error(`Refusing to access symbolic link: ${relPath}`)
+    if (info.isDirectory()) throw new Error(`Target path is a directory: ${relPath}`)
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+  return verified
+}
+
+async function writeDshFsAtomic(fsRoot, relPath, content) {
+  const targetBefore = await resolveSafeDshFsTarget(fsRoot, relPath)
+  await mkdir(dirname(targetBefore), { recursive: true })
+  const targetAfter = await resolveSafeDshFsTarget(fsRoot, relPath)
+  await writeAtomic(targetAfter, content, 0o644)
+}
+
+function formatBytesShort(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${bytes ?? 0} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
 function byteLength(value) {
@@ -125,7 +169,7 @@ function isEmptyHomePatch(content) {
 }
 
 export async function inspectInventory(ctx) {
-  const home = ctx.profileContext.home
+  const home = resolveDshHome(ctx)
   const profileName = ctx.profileContext.name
   const configs = []
   for (const { entry, inherited, override } of ctx.configEditor.configuration()) {
@@ -147,6 +191,45 @@ export async function inspectInventory(ctx) {
 
   const storageDomain = ctx.get('storageDomain')
   const openDomains = discoverOpenDomains(storageDomain)
+  const [installedDshFsPlugins, migratedAreas] = await Promise.all([
+    detectInstalledDshFsPlugins(ctx, home, openDomains),
+    detectMigratedAreas(home),
+  ])
+  const scannedDshFs = await scanAllowlistedDshFs(home, installedDshFsPlugins)
+  const dshFs = []
+  const dshFsWarnings = []
+  const scannedAreaIds = new Set()
+  let dshFsUsedBytes = 0
+  let dshFsTotalBytes = 0
+  for (const entry of scannedDshFs) {
+    const content = await readOptionalUtf8(entry.fullPath)
+    if (content === null) continue
+    const entryBytes = byteLength({
+      relPath: entry.relPath,
+      area: entry.area,
+      plugin: entry.plugin,
+      content,
+    })
+    dshFsTotalBytes += entryBytes
+    const oversized = dshFsUsedBytes + entryBytes > MAX_DSH_FS_EXPORT_BYTES
+    if (oversized) {
+      dshFsWarnings.push(`Skipped ~/.dsh/fs/${entry.relPath} (${formatBytesShort(entryBytes)}): exceeds the ${formatBytesShort(MAX_DSH_FS_EXPORT_BYTES)} DSH-FS backup budget`)
+    } else {
+      dshFsUsedBytes += entryBytes
+      scannedAreaIds.add(entry.area)
+    }
+    dshFs.push({
+      relPath: entry.relPath,
+      area: entry.area,
+      plugin: entry.plugin,
+      bytes: entryBytes,
+      lines: content.split('\n').length,
+      oversized,
+      defaultSelected: !oversized,
+    })
+  }
+  dshFs.sort((a, b) => a.relPath.localeCompare(b.relPath))
+
   const domains = []
   for (const [domainName, domain] of openDomains) {
     const rule = classifyDomain(domainName)
@@ -154,19 +237,22 @@ export async function inspectInventory(ctx) {
     const { payload, recordCount, availableTables } = readDomainSnapshot(domain, rule)
     const bytes = byteLength(payload)
     const oversized = bytes > MAX_DOMAIN_EXPORT_BYTES
+    const migratedArea = areaForDomain(domainName)
+    const migratedToDshFs = Boolean(migratedArea && migratedAreas.has(migratedArea.id) && scannedAreaIds.has(migratedArea.id))
     domains.push({
       name: domainName,
       version: payload.version,
       category: rule.category,
-      defaultSelected: oversized ? false : rule.defaultSelected,
+      defaultSelected: oversized || migratedToDshFs ? false : rule.defaultSelected,
       hasGlobal: payload.hasGlobal,
       includedTables: payload.includedTables,
       excludedTables: availableTables.filter(table => !payload.includedTables.includes(table)),
       recordCount,
       bytes,
       oversized,
+      migratedToDshFs,
       restartRecommended: Boolean(rule.restartRecommended),
-      noteKey: rule.noteKey ?? null,
+      noteKey: migratedToDshFs ? 'migratedToDshFs' : (rule.noteKey ?? null),
     })
   }
   const categoryRank = { plugin: 0, host: 1, optional: 2, other: 3 }
@@ -207,20 +293,26 @@ export async function inspectInventory(ctx) {
     domains,
     homeFiles,
     credentials,
+    dshFs,
+    dshFsBudgetBytes: MAX_DSH_FS_EXPORT_BYTES,
+    dshFsTotalBytes,
+    dshFsWarnings,
   }
 }
 
 export async function buildExportBundle(ctx, request = {}) {
-  const home = ctx.profileContext.home
+  const home = resolveDshHome(ctx)
   const osHome = homedir()
   const includeSecrets = Boolean(request.includeSecrets)
   const includeCredentials = Boolean(request.includeCredentials)
+  const includeDshFs = request.includeDshFs !== false
   const normalizeHome = request.normalizeHome !== false
   const passphrase = typeof request.passphrase === 'string' ? request.passphrase : ''
   const selectedConfigs = Array.isArray(request.configIds) ? new Set(request.configIds) : null
   const selectedDomains = Array.isArray(request.domainNames) ? new Set(request.domainNames) : null
   const selectedHomeFiles = Array.isArray(request.homeFileIds) ? new Set(request.homeFileIds) : null
   const selectedCredentials = Array.isArray(request.credentialIds) ? new Set(request.credentialIds) : null
+  const selectedDshFs = Array.isArray(request.dshFsPaths) ? new Set(request.dshFsPaths) : null
 
   const transform = value => (normalizeHome ? normalizeHomePaths(value, osHome) : value)
 
@@ -249,10 +341,62 @@ export async function buildExportBundle(ctx, request = {}) {
 
   const storageDomain = ctx.get('storageDomain')
   const openDomains = discoverOpenDomains(storageDomain)
+  const [installedDshFsPlugins, migratedAreas] = await Promise.all([
+    detectInstalledDshFsPlugins(ctx, home, openDomains),
+    detectMigratedAreas(home),
+  ])
+
+  const dshFs = []
+  const warnings = []
+  const skippedDshFs = []
+  const includedMigratedDomains = new Set()
+  if (includeDshFs) {
+    const scannedDshFs = await scanAllowlistedDshFs(home, installedDshFsPlugins)
+    let dshFsUsedBytes = 0
+    for (const entry of scannedDshFs) {
+      if (selectedDshFs && !selectedDshFs.has(entry.relPath)) continue
+      const rawContent = await readOptionalUtf8(entry.fullPath)
+      if (rawContent === null) continue
+      const content = normalizeHome ? normalizeHomePathsInText(rawContent, osHome) : rawContent
+      const exportedItem = {
+        relPath: entry.relPath,
+        area: entry.area,
+        plugin: entry.plugin,
+        content,
+      }
+      const entryBytes = byteLength(exportedItem)
+      if (dshFsUsedBytes + entryBytes > MAX_DSH_FS_EXPORT_BYTES) {
+        skippedDshFs.push({
+          relPath: entry.relPath,
+          area: entry.area,
+          plugin: entry.plugin,
+          bytes: entryBytes,
+          reason: 'exceeds_budget',
+        })
+        warnings.push(`Skipped ~/.dsh/fs/${entry.relPath} (${formatBytesShort(entryBytes)}): exceeds the ${formatBytesShort(MAX_DSH_FS_EXPORT_BYTES)} DSH-FS backup budget`)
+        continue
+      }
+      dshFsUsedBytes += entryBytes
+      dshFs.push(exportedItem)
+      if (migratedAreas.has(entry.area)) {
+        includedMigratedDomains.add(entry.domain)
+      }
+    }
+    dshFs.sort((a, b) => a.relPath.localeCompare(b.relPath))
+  }
+
   const domains = []
+  const deduplicatedDomains = []
   for (const [domainName, domain] of openDomains) {
     const rule = classifyDomain(domainName)
     if (!rule) continue
+    if (includedMigratedDomains.has(domainName)) {
+      deduplicatedDomains.push(domainName)
+      if (selectedDomains?.has(domainName)) {
+        warnings.push(`Skipped legacy storage domain "${domainName}": already exported via migrated ~/.dsh/fs/ files`)
+      }
+      continue
+    }
     if (selectedDomains) {
       if (!selectedDomains.has(domainName)) continue
     } else if (!rule.defaultSelected) {
@@ -319,6 +463,7 @@ export async function buildExportBundle(ctx, request = {}) {
     domains,
     homeFiles,
     credentials,
+    dshFs,
   }
 
   const output = passphrase ? await encryptBundle(payload, passphrase) : payload
@@ -333,7 +478,11 @@ export async function buildExportBundle(ctx, request = {}) {
       domains: domains.length,
       homeFiles: homeFiles.length,
       credentials: credentials.length,
+      dshFs: dshFs.length,
     },
+    warnings,
+    ...(skippedDshFs.length > 0 ? { skippedDshFs } : {}),
+    ...(deduplicatedDomains.length > 0 ? { deduplicatedDomains } : {}),
     bundle: output,
   }
 }
@@ -372,7 +521,7 @@ export async function previewImport(ctx, request = {}) {
   const shouldExpand = payload.options?.normalizeHome !== false
   const osHome = homedir()
   const expand = value => (shouldExpand ? expandHomePaths(value, osHome) : value)
-  const home = ctx.profileContext.home
+  const home = resolveDshHome(ctx)
 
   const configMap = new Map()
   for (const row of ctx.configEditor.configuration()) {
@@ -558,7 +707,85 @@ export async function previewImport(ctx, request = {}) {
     }
   }
 
-  const allItems = [...configs, ...domains, ...homeFiles, ...credentials]
+  const installedDshFsPlugins = await detectInstalledDshFsPlugins(ctx, home)
+  const fsRoot = join(home, 'fs')
+  const dshFs = []
+  const seenDshFs = new Set()
+  for (const item of Array.isArray(payload.dshFs) ? payload.dshFs : []) {
+    if (!item || typeof item.relPath !== 'string' || typeof item.content !== 'string') continue
+    if (seenDshFs.has(item.relPath)) continue
+    seenDshFs.add(item.relPath)
+    const spec = matchDshFsAllowlist(item.relPath)
+    if (!spec) {
+      dshFs.push({
+        relPath: item.relPath,
+        area: typeof item.area === 'string' ? item.area : 'unknown',
+        plugin: typeof item.plugin === 'string' ? item.plugin : 'unknown',
+        status: 'incompatible',
+        reason: 'Path is not allowed by the DSH-FS backup allowlist',
+        baseSha256: null,
+        added: 0,
+        removed: 0,
+        lines: [],
+        truncated: 0,
+        defaultSelected: false,
+      })
+      continue
+    }
+    if (!installedDshFsPlugins.has(spec.plugin)) {
+      dshFs.push({
+        relPath: spec.relPath,
+        area: spec.area,
+        plugin: spec.plugin,
+        status: 'uninstalled',
+        reason: `Plugin "${spec.plugin}" is not installed in this profile`,
+        baseSha256: null,
+        added: 0,
+        removed: 0,
+        lines: [],
+        truncated: 0,
+        defaultSelected: false,
+      })
+      continue
+    }
+    let targetPath
+    try {
+      targetPath = await resolveSafeDshFsTarget(fsRoot, spec.relPath)
+    } catch (error) {
+      dshFs.push({
+        relPath: spec.relPath,
+        area: spec.area,
+        plugin: spec.plugin,
+        status: 'incompatible',
+        reason: error?.message ?? 'Path escapes ~/.dsh/fs boundary',
+        baseSha256: null,
+        added: 0,
+        removed: 0,
+        lines: [],
+        truncated: 0,
+        defaultSelected: false,
+      })
+      continue
+    }
+    const current = await readOptionalUtf8(targetPath)
+    const nextContent = shouldExpand ? expandHomePathsInText(item.content, osHome) : item.content
+    const unchanged = current === nextContent
+    const diff = unchanged ? { added: 0, removed: 0, lines: [], truncated: 0 } : diffText(current ?? '', nextContent)
+    dshFs.push({
+      relPath: spec.relPath,
+      area: spec.area,
+      plugin: spec.plugin,
+      status: unchanged ? 'unchanged' : current === null ? 'new' : 'modified',
+      baseSha256: sha256Hex(current),
+      added: diff.added,
+      removed: diff.removed,
+      lines: diff.lines,
+      truncated: diff.truncated,
+      defaultSelected: !unchanged,
+    })
+  }
+
+  const allItems = [...configs, ...domains, ...homeFiles, ...credentials, ...dshFs]
   const summary = {
     total: allItems.length,
     actionable: allItems.filter(i => i.status === 'new' || i.status === 'modified').length,
@@ -581,6 +808,7 @@ export async function previewImport(ctx, request = {}) {
     domains,
     homeFiles,
     credentials,
+    dshFs,
   }
 }
 
@@ -592,12 +820,13 @@ export async function applyImport(ctx, request = {}) {
   const shouldExpand = payload.options?.normalizeHome !== false
   const osHome = homedir()
   const expand = value => (shouldExpand ? expandHomePaths(value, osHome) : value)
-  const home = ctx.profileContext.home
+  const home = resolveDshHome(ctx)
 
   const selectedConfigs = new Set(Array.isArray(request.configIds) ? request.configIds : [])
   const selectedDomains = new Set(Array.isArray(request.domainNames) ? request.domainNames : [])
   const selectedHomeFiles = new Set(Array.isArray(request.homeFileIds) ? request.homeFileIds : [])
   const selectedCredentials = new Set(Array.isArray(request.credentialIds) ? request.credentialIds : [])
+  const selectedDshFs = new Set(Array.isArray(request.dshFsPaths) ? request.dshFsPaths : [])
 
   const results = []
   const restartItems = []
@@ -704,6 +933,42 @@ export async function applyImport(ctx, request = {}) {
       restartItems.push(spec.relPath)
     } catch (error) {
       results.push({ kind: 'credential', id: spec.id, status: 'failed', message: error?.message ?? String(error) })
+    }
+  }
+
+  if (selectedDshFs.size > 0 && Array.isArray(payload.dshFs)) {
+    const installedDshFsPlugins = await detectInstalledDshFsPlugins(ctx, home)
+    const fsRoot = join(home, 'fs')
+    const seenDshFs = new Set()
+    for (const item of payload.dshFs) {
+      if (!item || typeof item.relPath !== 'string' || !selectedDshFs.has(item.relPath) || typeof item.content !== 'string') continue
+      if (seenDshFs.has(item.relPath)) continue
+      seenDshFs.add(item.relPath)
+      const spec = matchDshFsAllowlist(item.relPath)
+      if (!spec) {
+        results.push({ kind: 'dshFs', id: item.relPath, status: 'skipped', message: 'Path is not allowed by the DSH-FS backup allowlist' })
+        continue
+      }
+      if (!installedDshFsPlugins.has(spec.plugin)) {
+        results.push({ kind: 'dshFs', id: spec.relPath, status: 'skipped', message: `Plugin "${spec.plugin}" is not installed in this profile` })
+        continue
+      }
+      try {
+        const targetPath = await resolveSafeDshFsTarget(fsRoot, spec.relPath)
+        const current = await readOptionalUtf8(targetPath)
+        const expected = expectedHashOf(expectedHashes, 'dshFs', spec.relPath)
+        if (expected.checked && sha256Hex(current) !== expected.value) {
+          results.push({ kind: 'dshFs', id: spec.relPath, status: 'stale', message: STALE_MESSAGE })
+          continue
+        }
+        const nextContent = shouldExpand ? expandHomePathsInText(item.content, osHome) : item.content
+        if (nextContent !== current) {
+          await writeDshFsAtomic(fsRoot, spec.relPath, nextContent)
+        }
+        results.push({ kind: 'dshFs', id: spec.relPath, status: 'applied' })
+      } catch (error) {
+        results.push({ kind: 'dshFs', id: spec.relPath, status: 'failed', message: error?.message ?? String(error) })
+      }
     }
   }
 

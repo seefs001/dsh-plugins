@@ -1,11 +1,11 @@
 ---
 title: Pi 工具
-description: 独立的 pi 预设：Pi 编程工具、MoeJS codemode，以及按会话勾选的 DSH 与 MCP 工具。
+description: 独立的 pi 预设：Pi 编程工具、MoeJS codemode、DSH-FS v2 写前校验与沙箱授权，以及按会话勾选的 DSH 与 MCP 工具。
 ---
 
 <PluginFacts slug="pi-tools" />
 
-为 DSH 新增独立的 **`pi`** Agent 预设，把 Pi 编程工具、系统提示词和 MoeJS `codemode` 沙箱接入 DSH 的会话、权限、沙箱、模型路由与 MCP 体系中，不影响默认预设和其他会话。
+为 DSH 新增独立的 **`pi`** Agent 预设，把 Pi 编程工具、系统提示词、MoeJS `codemode` 沙箱与 DSH-FS v2 运行时接入 DSH 的会话、权限、沙箱、模型路由与 MCP 体系中，不影响默认预设和其他会话。
 
 <Callout type="info" title="环境要求与扩展">
 运行环境中需提供 `rg` 与 `fd`（也可通过 `rgCommand` / `fdCommand` 指定路径）。需要任务树和进展报告时，另行启用官方 `@deepseek-ai/dsh-timeline`，`pi` 预设会自动透传 `timeline_*` 工具。
@@ -19,11 +19,11 @@ description: 独立的 pi 预设：Pi 编程工具、MoeJS codemode，以及按�
 
 ## 预设包含的工具
 
-<Tabs items={['Pi 编程工具', '挂载的 DSH 能力', '会话工具选择器与 MCP']}>
+<Tabs items={['Pi 编程工具', 'DSH-FS v2 与沙箱', '挂载的 DSH 能力', '会话工具选择器与 MCP']}>
 <Tab value="Pi 编程工具">
 
 - **文件与命令行**：`read`、`bash`、`edit`、`write`、`ls`、`find`、`grep`，保持 Pi 的工具名、描述与参数格式，底层受 DSH 的 `ctx.fs`、`ctx.subprocess` 和 `ctx.sandbox` 约束。`find` 中含 `/` 的模式（如 `src/*.ts`、`./src/*.ts`）锚定在搜索根目录，匹配任意层级使用 `**/src/*.ts`；不含 `/` 的模式（如 `*.ts`）匹配所有层级。
-- **`codemode`**：常驻 Go 子进程运行 MoeJS 沙箱，每次脚本独享一个 runtime，支持 `Promise.allSettled`、`store` / `load`、`ALL_TOOLS`、`searchTools`、`describeTool` 与 `describeNamespace`。脚本无 Node、文件系统或直连网络 API，所有外调均经由当前步的 DSH 工具管线。
+- **`codemode`**：常驻 Go 子进程运行 MoeJS 沙箱，每次脚本独享一个 runtime，支持 `Promise.allSettled`、`store` / `load`、`ALL_TOOLS`、`searchTools`、`describeTool` 与 `describeNamespace`。超过 `store()` 大小限制的中间结果可写入 `~/.dsh/run/<sessionId>/scratch/<key>.json`。脚本无 Node、文件系统或直连网络 API，所有外调均经由当前步的 DSH 工具管线。
 - **命令失败摘要**：`bash` 非零退出且原回包超过 4,000 字符时，显示捕获到的错误片段、退出码与临时日志路径；无法识别错误时显示末尾片段，保留成功输出、短错误与 `codemode` 结构化返回。
 - **回传预算**：默认整批文本保留约 8,000 字符；单项超出时保留首尾，多项超出时按项分配预算（短项完整保留、长项各保首尾，不丢中间项），完整文本写入返回路径供 `read` 分段查看。图片照常返回；可在脚本首行设置 `// @options: {"max_output_tokens": 4000}` 调整单次预算。
 - **重复读取提醒**：会话内按内容哈希追踪未改动文件的重复 `read` 与已注入的 `agent-instructions`，不缓存或替换原文，仅在结果末尾提示复用已有内容或 `store()` / `load()`，`edit` / `write` 后自动失效。
@@ -31,6 +31,15 @@ description: 独立的 pi 预设：Pi 编程工具、MoeJS codemode，以及按�
 - **`tool_search` 与延迟插件工具**：默认开启 `globalExposure: codemode`，高频全局工具留在 `globalTools`，其余自动发现的插件工具与 `codemodeTools` 按工具 `description` 自动生成一行发现索引，通过 `tool_search` / `describeTool` 按需查参数并在 `codemode` 内调用，不改写顶层工具声明以保持前缀缓存稳定。
 - **Skill 正文提醒**：请求前追踪哪些 Skill 的完整指令仍留在上下文中，正文被裁剪或压缩移除后自动更新名单。
 - **请求适配**：在兼容路由上恢复 `constrainedSampling`；孤立的 `SyntaxError` / `ReferenceError` 会附带 `String.raw` 等转义指引；`anthropic-messages` 中继将纯工具结果误报为 `assistant message prefill`（HTTP 400）时自动重试一次该请求，不重跑工具。
+
+</Tab>
+<Tab value="DSH-FS v2 与沙箱">
+
+- **跨插件总线与共享失效流**：根级入口（`presentationOnly: true`）通过进程级 `Symbol.for('dsh-plugins.dsh-fs.bus.v1')` 维护插件挂载清单并原子写出只读的 `~/.dsh/ro/mounts.json`，同时提供共享轻量 SSE `GET /dsh-fs/events` 供无独立 SSE 的插件在页面可见时按需刷新。
+- **物理 RW / RO 隔离与沙箱授权**：在默认 `workspace-write` 模式下，按会话逐子目录调用 `sandboxPolicy.registerWritableRoot` 放行已注册的可写目录（`~/.dsh/fs/<mount>`、`~/.dsh/run/<sessionId>/scratch/` 及 worktree 下的 `<mainRepoRoot>/.dsh/shared/`），**绝不注册** `~/.dsh/ro/` 与 `~/.dsh/run/<sessionId>/view/`。同时注册根级 `tools/pre-execute` 守卫拦截对只读路径与 `_SCHEMA.md` / `*.error.json` / `*.conflict.md` 的写入。
+- **同步写前校验与错误契约**：在 `pi` 预设内同时包装 `write` 与 `edit`，校验失败时不写盘并抛出包含单行 `DSH_FS_ERROR <json>`（含合法枚举 `allowed`）的错误，方便 `codemode` 在 `try/catch` 中单轮自修；校验通过则递增 `rev`（或直接将 `new-<slug>.md` 赋号落盘），并在返回末尾附加 `DSH_FS_COMMIT <json>`。浏览器端工具行会自动把冗长的 DSH-FS 路径折叠为语义标签（如「看板 · PAY-42」「奏折 · mem_19」「GitHub · owner/repo#187」），并将 `DSH_FS_COMMIT` / `DSH_FS_ERROR` 清洗为可读徽章与提示（完整载荷留给 Inspect）。
+- **L0 静态路由表与 Skills 只读视图**：通过 `ctx.systemPrompt.context`（`dsh-fs:index`，`order: 214`）注入不含动态时间戳或计数的静态目录路由；在会话运行态下同步导出 `~/.dsh/run/<sessionId>/view/skills/index.json`（`ctx.skills.list()` 生效技能清单与真实路径）与 `runtime/<name>.md`（仅导出无本地文件的运行时动态技能）。会话归档时自动清理 `~/.dsh/run/<sessionId>/`。
+- **Phase 4 软退役工具**：已迁入 DSH-FS 的 15 个 CRUD 与查询工具（`board_read`、`board_write`、`memorial_submit`、`memorial_read`、`memorial_board`、`roles`、`canvas_write`、`canvas_state`、`session_groups`、`model_favorites`、`cheat_sheet`、`paseo_hub`、`paseo_hub_write`、`list_providers`、`read_agent_result`）已同时放入 `optInTools` 与 `codemodeTools`，默认关闭、不占顶层声明；需要回退时可在会话 **Tools** 选择器勾选，勾选后仍走 `codemode` 调用。`canvas_check`、`title_model`、`message_actions`、`paseo_sync`、`github_fetch` 等保留默认可用。
 
 </Tab>
 <Tab value="挂载的 DSH 能力">
@@ -42,8 +51,8 @@ description: 独立的 pi 预设：Pi 编程工具、MoeJS codemode，以及按�
 | 工作与计划 | 独立 `planMode`（`exit_plan_mode`）；启用官方 `@deepseek-ai/dsh-timeline` 后透传 `timeline_*`（按需勾选） |
 | 子代理与提问 | `subagent`、`list_subagent_models`、`send_message`、`list_agents`、`wait_agent`、`ask_user_question` |
 | 技能、目标与任务 | `skill`、`job_*`、`/goal`，以及按需勾选的 `create_goal` / `get_goal` / `update_goal`、`workflow`（DSH PTC）、`schedule_*` |
-| 联网、展示与扩展 | `web_fetch`、`web_search`，以及按需勾选的 `present`、`office_*`、`plugin_manager`、`plugin_market`、`cordis_inspect` |
-| 全局工具透传 | 默认开启 `grok_search`、`openai_search`，以及启用对应官方可选包后的 `session_*`、`enter_worktree` / `exit_worktree`；按需勾选 `openai_image`、`grok_image`、`subagent_antigravity`、`subagent_cursor`、`subagent_acp_claude_code`、`timeline_*`、`terminal_*` |
+| 联网、展示与扩展 | `web_fetch`、`web_search`、`document_*`，以及按需勾选的 `present`、`plugin_manager`、`plugin_market`、`cordis_inspect` |
+| 全局工具透传 | 顶层保留 `grok_search`、`openai_search`、`spawn_agent`、`interrupt_agent`、`session_*`、`enter_worktree` / `exit_worktree`；其余插件工具默认进 `codemode`；`optInTools` 含 `openai_image`、`grok_image`、ACP 子代理快捷工具、`timeline_*`、`terminal_*` 及 15 个已软退役的旧版 CRUD/查询工具 |
 | 上下文管理 | `tool-result-pruner` 与 `compaction-basic`（可通过 `DSH_PI_SUMMARY_PROVIDER` / `DSH_PI_SUMMARY_MODEL` 指定摘要模型） |
 
 </Tab>
@@ -52,7 +61,7 @@ description: 独立的 pi 预设：Pi 编程工具、MoeJS codemode，以及按�
 在空白 `pi` 会话中点击 **Tools** 打开选择器（首轮开始后锁定）：
 
 - **精简视图 / 逐个设置**：按 Pi、DSH 分类与 MCP 服务分组勾选，支持 **只看已保留** 与 **恢复默认**。
-- **设为默认**：将当前勾选与默认规则的差异存入 Host 的 `pi_tools_defaults` storage domain，对之后新建的 `pi` 会话生效。
+- **设为默认**：将当前勾选与默认规则的差异存入 Host 的 `pi_tools_defaults` storage domain，同时单向只读导出至 `~/.dsh/ro/config/pi-tools-defaults.json`（永不反向重载，防改默认工具集提权），对之后新建的 `pi` 会话生效。
 - **刷新 MCP**：重启已桥接的 DSH MCP 服务器（最多等待 20 秒）并刷新工具目录。配合 [Pi MCP 服务器](/docs/plugins/pi-mcp) 使用时，修改 `~/.pi/agent/mcp.json` 后可在此直接刷新。
 
 </Tab>
@@ -62,4 +71,4 @@ description: 独立的 pi 预设：Pi 编程工具、MoeJS codemode，以及按�
 
 - 默认配置 `mcpServers: ['*']`、`mcpExposure: codemode`、`globalExposure: codemode`、`maxParallel: 10`，高频全局工具留在 `globalTools`，其余自动发现的插件工具与全局 DSH MCP 工具自动收入 `codemode` / `tool_search` 延迟发现目录并实时同步摘要。
 - 所有工具（包括 `codemode` 内嵌套调用）均遵守 DSH 原生权限、沙箱与当前步条件（如 `planMode` 限制）。
-- 会话工具选择写入会话日志的 `plugin:dsh-pi-tools/selection`；更新插件后新建 `pi` 会话即可应用新配置。
+- 会话工具选择写入会话日志的 `plugin:dsh-pi-tools/selection`；预设级默认工具存于 `pi_tools_defaults` 域并单向镜像至 `~/.dsh/ro/config/pi-tools-defaults.json`。更新插件后新建 `pi` 会话即可应用新配置。

@@ -1,4 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve as resolvePath } from 'node:path'
 
 export const name = 'model-reference'
 export const inject = ['webServer', 'connection']
@@ -101,8 +104,51 @@ export function isTopLevelSession(agents, sessionId) {
   return agent === undefined || agents.roots().includes(agent)
 }
 
+function getDshHomeDir() {
+  const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  return custom ? resolvePath(custom) : join(homedir(), '.dsh')
+}
+
+async function writeRoAtomic(targetPath, text) {
+  const abs = resolvePath(targetPath)
+  const dir = dirname(abs)
+  await mkdir(dir, { recursive: true })
+  const digest = createHash('sha256').update(text).digest('hex')
+  try {
+    const prev = await readFile(abs, 'utf8')
+    if (createHash('sha256').update(prev).digest('hex') === digest) return
+  } catch {}
+  const tmp = join(dir, `.${basename(abs)}.tmp.${process.pid}.${randomBytes(3).toString('hex')}`)
+  try {
+    await writeFile(tmp, text, { encoding: 'utf8', mode: 0o444 })
+    if (process.platform === 'win32') await chmod(abs, 0o644).catch(() => {})
+    await rename(tmp, abs)
+    await chmod(abs, 0o444).catch(() => {})
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
+export function serializeModelEffortsYaml(raw) {
+  const entries = Object.entries(normalizeEfforts(raw)).toSorted(([a], [b]) => a.localeCompare(b))
+  if (entries.length === 0) return 'efforts: {}\n'
+  const lines = ['efforts:']
+  for (const [key, value] of entries) {
+    lines.push(`  ${JSON.stringify(key)}: ${JSON.stringify(value)}`)
+  }
+  return `${lines.join('\n')}\n`
+}
+
 export function apply(ctx, config) {
   let efforts = normalizeEfforts(config?.efforts)
+  let mirrorTail = Promise.resolve()
+  const exportMirror = snapshot => {
+    const target = join(getDshHomeDir(), 'ro', 'config', 'model-efforts.yaml')
+    const text = serializeModelEffortsYaml(snapshot)
+    mirrorTail = mirrorTail.then(() => writeRoAtomic(target, text)).catch(() => {})
+  }
+  exportMirror(efforts)
 
   ctx.on('session/event', (session, event) => {
     if (event?.type !== 'model/selection') return
@@ -121,6 +167,7 @@ export function apply(ctx, config) {
     if (entry === undefined || editor === undefined) return
     const saved = efforts
     editor.edit(entry, current => ({ ...current, efforts: saved }))
+      .then(() => exportMirror(saved))
       .catch(error => ctx.logger?.warn?.(`model-reference: failed to save efforts: ${error?.message ?? error}`))
   })
 

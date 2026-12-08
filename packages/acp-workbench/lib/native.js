@@ -31,6 +31,16 @@ import {
 } from './models.js'
 import { allocateSubagentName, extractToolImages, hasToolInput, isToolTerminal, makeCallId, mapPlanTodos, mapToolCall, mapToolResult } from './native-tools.js'
 import { acpToolNameOf, booleanSelectValues, compactContextPolicy, isGrokBuildProtocol, isInteractivePermission, normalizeContextPolicy, resolveAdapter } from './adapters.js'
+import {
+  ensureDshFsDirectories,
+  formatDshFsIndex,
+  getDshFsBus,
+  isDshFsDiskEnabled,
+  resolveMainRepoRoot,
+  serializeBoundedTraceJsonl,
+  sha256,
+  writeAgentTreeProjection,
+} from './dsh-fs.js'
 
 const MAX_FILE_LINK_BUFFER = 2048
 
@@ -1350,9 +1360,11 @@ class AcpTurn {
       const prefs = this.native.preferencesOf(this.session.native?.sessionId, this.session.native?.route, this.session, this.model)
       const initialConfigOptions = this.native.initialConfigOptionsFor(this.session, this.model, this.effort)
       const systemPromptAppend = policy.systemPromptAppend ? extractSystemPromptText(options.messages) : ''
+      const additionalDirectories = await this.native.dshFsAdditionalDirectoriesFor(this.session)
       const connectOptions = {
         ...(initialConfigOptions.length ? { initialConfigOptions } : {}),
         ...(systemPromptAppend ? { systemPromptAppend } : {}),
+        ...(additionalDirectories.length ? { additionalDirectories } : {}),
         yoloMode: this.native.isBypassPreferences(prefs),
       }
       await this.native.manager.connect(this.session, connectOptions)
@@ -1558,6 +1570,7 @@ class AcpTurn {
       }
     } finally {
       if (this.native.active.get(this.agent.id) === this) this.native.active.delete(this.agent.id)
+      this.native.scheduleAgentViewForAgent?.(this.agent)
       this.doneDeferred.resolve()
     }
   }
@@ -1948,8 +1961,188 @@ export class NativeAcp {
     this.sessionOptions = new Map()
     this.suppressedContext = new Map()
     this.finishedTurns = new Map()
+    this.dshFsInjectedSessions = new Set()
+    this.projectDshFs = typeof this.config?.projectDshFs === 'boolean' ? this.config.projectDshFs : undefined
+    this.agentViewTimers = new Map()
+    this.agentViewChains = new Map()
+    this.agentViewDigests = new Map()
+    this.agentTraceSeqs = new Map()
     this.preStepAcpScope = new AsyncLocalStorage()
     this.delegation = new DelegationHub(this, isRoute)
+  }
+
+  shouldProjectDshFs() {
+    if (this.closing) return false
+    if (typeof this.projectDshFs === 'boolean') return this.projectDshFs
+    return isDshFsDiskEnabled()
+  }
+
+  markDshFsInjected(sessionId) {
+    if (!sessionId) return
+    this.dshFsInjectedSessions.add(sessionId)
+    if (this.dshFsInjectedSessions.size > 512) {
+      this.dshFsInjectedSessions.delete(this.dshFsInjectedSessions.values().next().value)
+    }
+  }
+
+  hasPriorDshFsSnapshot(session) {
+    if (!session || typeof session.snapshotEvents !== 'function') return false
+    try {
+      const events = session.snapshotEvents(0)
+      if (!Array.isArray(events)) return false
+      return events.some(event => event?.type === 'user/message' && event.data?.source?.kind === 'dsh-fs')
+    } catch {
+      return false
+    }
+  }
+
+  async buildDshFsSnapshotMessage(agent) {
+    if (!agent?.id) return null
+    if (this.dshFsInjectedSessions.has(agent.id)) return null
+    if (this.hasPriorDshFsSnapshot(agent.session)) {
+      this.markDshFsInjected(agent.id)
+      return null
+    }
+    const bus = getDshFsBus()
+    if (bus.listMounts().length === 0) return null
+    const cwd = this.cwd(agent)
+    const mainRepoRoot = cwd ? await resolveMainRepoRoot(cwd) : ''
+    const text = formatDshFsIndex({
+      sessionId: agent.id,
+      cwd,
+      mainRepoRoot,
+      includeCodemodeNote: false,
+    })
+    this.markDshFsInjected(agent.id)
+    return {
+      id: randomUUID(),
+      role: 'user',
+      source: {
+        kind: 'dsh-fs',
+        form: 'snapshot',
+        sections: [{ name: 'dsh-fs-index', text }],
+      },
+      content: [{ type: 'text', text }],
+    }
+  }
+
+  async dshFsAdditionalDirectoriesFor(session) {
+    const sessionId = session?.native?.sessionId
+    const rootSessionId = session?.native?.rootSessionId
+    const parentSessionId = session?.native?.parentSessionId
+    const cwd = session?.cwd
+    return ensureDshFsDirectories({
+      sessionId,
+      rootSessionId,
+      parentSessionId,
+      cwd,
+      forceDisk: this.projectDshFs === true,
+    })
+  }
+
+  rootSessionIdFor(agentOrSessionId) {
+    if (!agentOrSessionId) return null
+    if (typeof agentOrSessionId === 'object') {
+      try {
+        return this.ctx.subagents?.rootOf?.(agentOrSessionId)?.id ?? agentOrSessionId.id ?? null
+      } catch {
+        return agentOrSessionId.id ?? null
+      }
+    }
+    if (typeof agentOrSessionId === 'string') {
+      const live = this.ctx.agents?.get?.(agentOrSessionId)
+      if (live) return this.rootSessionIdFor(live)
+      const latest = this.sessions(agentOrSessionId, false).at(-1)
+      return latest?.native?.rootSessionId ?? agentOrSessionId
+    }
+    return null
+  }
+
+  scheduleAgentViewForAgent(agent) {
+    this.scheduleAgentView(this.rootSessionIdFor(agent))
+  }
+
+  scheduleAgentViewForSessionId(sessionId) {
+    this.scheduleAgentView(this.rootSessionIdFor(sessionId))
+  }
+
+  scheduleAgentView(rootSessionId) {
+    if (!rootSessionId || !this.shouldProjectDshFs()) return
+    if (typeof this.ctx.subagents?.listDescendants !== 'function') return
+    const existing = this.agentViewTimers.get(rootSessionId)
+    if (existing) clearTimeout(existing)
+    const timer = setTimeout(() => {
+      this.agentViewTimers.delete(rootSessionId)
+      const prev = this.agentViewChains.get(rootSessionId) ?? Promise.resolve()
+      const next = prev
+        .then(() => this.projectAgentTree(rootSessionId))
+        .catch(() => {})
+        .finally(() => {
+          if (this.agentViewChains.get(rootSessionId) === next) {
+            this.agentViewChains.delete(rootSessionId)
+          }
+        })
+      this.agentViewChains.set(rootSessionId, next)
+    }, 150)
+    timer.unref?.()
+    this.agentViewTimers.set(rootSessionId, timer)
+  }
+
+  clearAgentViewState(sessionId) {
+    if (!sessionId) return
+    const timer = this.agentViewTimers.get(sessionId)
+    if (timer) {
+      clearTimeout(timer)
+      this.agentViewTimers.delete(sessionId)
+    }
+    this.agentViewDigests.delete(sessionId)
+    const prefix = `${sessionId}:`
+    for (const key of this.agentTraceSeqs.keys()) {
+      if (key.startsWith(prefix)) this.agentTraceSeqs.delete(key)
+    }
+  }
+
+  async projectAgentTree(rootSessionId) {
+    if (!rootSessionId || !this.shouldProjectDshFs()) return
+    const collected = await this.delegation.collectAgentTreeSnapshot(rootSessionId)
+    if (!collected) return
+    const semanticDigest = sha256(JSON.stringify({ rootSessionId, agents: collected.agents }))
+    const cached = this.agentViewDigests.get(rootSessionId)
+    const updatedAt = cached && cached.digest === semanticDigest ? cached.updatedAt : timestamp()
+    this.agentViewDigests.set(rootSessionId, { digest: semanticDigest, updatedAt })
+    if (this.agentViewDigests.size > 256) {
+      this.agentViewDigests.delete(this.agentViewDigests.keys().next().value)
+    }
+    const tree = {
+      version: 1,
+      rootSessionId,
+      updatedAt,
+      agents: collected.agents,
+    }
+    for (const snapshot of collected.snapshots) {
+      const traceKey = `${rootSessionId}:${snapshot.status.name}`
+      const latestAcp = snapshot.latestAcp
+      if (latestAcp && typeof this.manager.store.events === 'function') {
+        const seqSig = `${latestAcp.id}:${latestAcp.eventSeq ?? 0}`
+        if (this.agentTraceSeqs.get(traceKey) !== seqSig) {
+          const after = Math.max(0, (latestAcp.eventSeq ?? 0) - 200)
+          const page = this.manager.store.events(latestAcp, after, 200)
+          snapshot.traceText = serializeBoundedTraceJsonl(page?.events ?? [])
+          this.agentTraceSeqs.set(traceKey, seqSig)
+        }
+      } else if (!this.agentTraceSeqs.has(traceKey)) {
+        snapshot.traceText = ''
+        this.agentTraceSeqs.set(traceKey, 'empty')
+      }
+      if (this.agentTraceSeqs.size > 512) {
+        this.agentTraceSeqs.delete(this.agentTraceSeqs.keys().next().value)
+      }
+    }
+    await writeAgentTreeProjection({
+      rootSessionId,
+      tree,
+      agentSnapshots: collected.snapshots,
+    })
   }
 
   ensureExecuteHook(fallbackTools) {
@@ -2436,14 +2629,19 @@ export class NativeAcp {
     }))
     this.disposers.push(this.ctx.on('agent/status', ({ agent }) => {
       if (isRoute(agent.model.current()?.provider)) this.manager.changed(undefined, agent.id)
+      this.scheduleAgentViewForAgent(agent)
     }))
     this.disposers.push(this.ctx.on('session/event', (dshSession, event) => {
-      if (event.type === 'model/selection') this.manager.changed(undefined, dshSession.id)
+      if (event.type === 'model/selection') {
+        this.manager.changed(undefined, dshSession.id)
+        this.scheduleAgentViewForSessionId(dshSession.id)
+      }
       if (event.type === 'turn/end') {
         this.clearSuppressedContext(dshSession.id, event.data.turn)
         this.clearFinishedTurn(dshSession.id, event.data.turn)
         const current = this.active.get(dshSession.id)
         if (current && current.turn === event.data.turn) void current.cleanup(event.data.reason)
+        this.scheduleAgentViewForSessionId(dshSession.id)
         return
       }
       if (event.type === 'user/message') {
@@ -2488,6 +2686,8 @@ export class NativeAcp {
       this.clearSessionOptions(sessionId)
       this.clearSuppressedContext(sessionId)
       this.clearFinishedTurn(sessionId)
+      this.dshFsInjectedSessions.delete(sessionId)
+      this.clearAgentViewState(sessionId)
       await Promise.all(this.sessions(sessionId, false).map(s => this.manager.disconnect(s, 'native-session-archived').catch(error => this.manager.log?.(error.message))))
       this.manager.changed()
     }))
@@ -2499,6 +2699,10 @@ export class NativeAcp {
       this.clearSessionOptions(agent.id)
       this.clearSuppressedContext(agent.id)
       this.clearFinishedTurn(agent.id)
+      this.dshFsInjectedSessions.delete(agent.id)
+      const rootId = this.rootSessionIdFor(agent)
+      this.clearAgentViewState(agent.id)
+      if (rootId && rootId !== agent.id) this.scheduleAgentView(rootId)
       const current = this.active.get(agent.id)
       if (current) {
         current.controller.abort(new Error('Native DSH agent disposed'))
@@ -3113,7 +3317,11 @@ export class NativeAcp {
           }
           if (!this.manager.runtimes.has(session.id)) {
             const prefs = this.preferencesOf(sessionId, route, session, agent.model.current()?.model)
-            await this.manager.connect(session, { yoloMode: this.isBypassPreferences(prefs) })
+            const additionalDirectories = await this.dshFsAdditionalDirectoriesFor(session)
+            await this.manager.connect(session, {
+              ...(additionalDirectories.length ? { additionalDirectories } : {}),
+              yoloMode: this.isBypassPreferences(prefs),
+            })
           }
           else if (session.state !== 'idle') throw new Error('The external connection is busy')
           signal.throwIfAborted()
@@ -3663,9 +3871,15 @@ export class NativeAcp {
   async close() {
     this.closing = true
     this.delegation.clearTokens()
+    for (const timer of this.agentViewTimers.values()) clearTimeout(timer)
+    this.agentViewTimers.clear()
     const operations = [...this.active.values(), ...this.maintenance]
     for (const { controller } of operations) controller.abort(new Error('ACP integration unloaded'))
-    await Promise.allSettled(operations.map(value => value.done))
+    await Promise.allSettled([...operations.map(value => value.done), ...this.agentViewChains.values()])
+    this.agentViewChains.clear()
+    this.agentViewDigests.clear()
+    this.agentTraceSeqs.clear()
+    this.dshFsInjectedSessions.clear()
     for (const dispose of this.disposers.splice(0)) await dispose()
     for (const dispose of this.children.values()) await dispose()
     this.children.clear()

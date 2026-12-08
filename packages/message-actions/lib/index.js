@@ -1,4 +1,7 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 
 export const name = 'message-actions'
 export const inject = ['storageDomain', 'sessionQuery', 'llm', 'webServer', 'connection', 'tools', 'modelController']
@@ -71,6 +74,91 @@ const settingsOf = config => ({
   reasoningEffort: config?.reasoningEffort?.trim() || '',
 })
 const keyOf = (sessionId, messageId, source) => hash([1, sessionId, messageId, source.message, source.user, source.route, WAIT_WHAT_PROMPT])
+const roWriteQueues = new Map()
+
+function getDshHomeDir() {
+  const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  return custom ? resolvePath(custom) : join(homedir(), '.dsh')
+}
+
+function safeSegment(raw, fallback = 'unknown') {
+  const cleaned = String(raw ?? '').trim().replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '_').slice(0, 120)
+  return cleaned || fallback
+}
+
+function isWithinDir(root, target) {
+  if (typeof root !== 'string' || typeof target !== 'string' || root.includes('\0') || target.includes('\0')) return false
+  const rel = relative(resolvePath(root), resolvePath(target))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+async function writeRoAtomic(targetPath, content) {
+  const abs = resolvePath(targetPath)
+  const dir = dirname(abs)
+  await mkdir(dir, { recursive: true })
+  const digest = createHash('sha256').update(content).digest('hex')
+  try {
+    const prev = await readFile(abs, 'utf8')
+    if (createHash('sha256').update(prev).digest('hex') === digest) return
+  } catch {}
+  const tmp = join(dir, `.${basename(abs)}.tmp.${process.pid}.${randomBytes(3).toString('hex')}`)
+  try {
+    await writeFile(tmp, content, { encoding: 'utf8', mode: 0o444 })
+    if (process.platform === 'win32') await chmod(abs, 0o644).catch(() => {})
+    await rename(tmp, abs)
+    await chmod(abs, 0o444).catch(() => {})
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
+function enqueueExport(key, task) {
+  const prev = roWriteQueues.get(key) ?? Promise.resolve()
+  const run = prev.then(task, task)
+  const settled = run.catch(() => {})
+  roWriteQueues.set(key, settled)
+  settled.finally(() => {
+    if (roWriteQueues.get(key) === settled) roWriteQueues.delete(key)
+  })
+  return run
+}
+
+function formatExplanationMarkdown(result) {
+  const createdIso = Number.isFinite(result.createdAt) ? new Date(result.createdAt).toISOString() : ''
+  const lines = [
+    '---',
+    `sessionId: ${JSON.stringify(result.sessionId)}`,
+    `messageId: ${JSON.stringify(result.messageId)}`,
+    `cacheKey: ${JSON.stringify(result.key)}`,
+    `provider: ${JSON.stringify(result.provider)}`,
+    `model: ${JSON.stringify(result.model)}`,
+    ...(typeof result.reasoningEffort === 'string' && result.reasoningEffort !== ''
+      ? [`reasoningEffort: ${JSON.stringify(result.reasoningEffort)}`]
+      : []),
+    `createdAt: ${JSON.stringify(createdIso)}`,
+    '---',
+    '',
+    String(result.text ?? '').trimEnd(),
+    '',
+  ]
+  return lines.join('\n')
+}
+
+async function exportExplanationView(result) {
+  if (!result || typeof result !== 'object') return undefined
+  const runRoot = join(getDshHomeDir(), 'run')
+  const safeSid = safeSegment(result.sessionId)
+  const safeMid = safeSegment(result.messageId)
+  const hash8 = safeSegment(String(result.key ?? '').slice(0, 8), '00000000')
+  const targetPath = join(runRoot, safeSid, 'view', 'explanations', `${safeMid}-${hash8}.md`)
+  if (!isWithinDir(runRoot, targetPath)) return undefined
+  const markdown = formatExplanationMarkdown(result)
+  return await enqueueExport(targetPath, async () => {
+    await writeRoAtomic(targetPath, markdown)
+    return targetPath
+  }).catch(() => undefined)
+}
 
 export class MessageActions {
   constructor(ctx, domain, config) {
@@ -133,7 +221,10 @@ export class MessageActions {
       case 'save_settings': return this.saveSettings(op, signal)
       case 'inspect': {
         const source = await this.source(sessionId, op.messageId, signal)
-        return { source, result: this.domain.table('results').get(keyOf(sessionId, op.messageId, source)) ?? null }
+        const cached = this.domain.table('results').get(keyOf(sessionId, op.messageId, source)) ?? null
+        if (!cached) return { source, result: null }
+        const cachePath = await exportExplanationView(cached)
+        return { source, result: cached, ...(cachePath ? { cachePath } : {}) }
       }
       case 'generate': {
         const prompt = WAIT_WHAT_PROMPT
@@ -142,7 +233,10 @@ export class MessageActions {
         const key = keyOf(sessionId, op.messageId, source)
         const table = this.domain.table('results')
         const cached = table.get(key)
-        if (cached && !op.force) return { result: cached, cached: true }
+        if (cached && !op.force) {
+          const cachePath = await exportExplanationView(cached)
+          return { result: cached, cached: true, ...(cachePath ? { cachePath } : {}) }
+        }
         if (this.pending.has(key)) throw new Error('This explanation is already generating; try again when they finish')
         this.pending.add(key)
         try {
@@ -171,7 +265,8 @@ export class MessageActions {
             const oldest = [...table.entries()].toSorted((a, b) => a[1].createdAt - b[1].createdAt)
             await table.deleteMany(oldest.slice(0, Math.max(0, oldest.length - MAX_RESULTS)).map(([id]) => id))
           })
-          return { result, cached: false }
+          const cachePath = await exportExplanationView(result)
+          return { result, cached: false, ...(cachePath ? { cachePath } : {}) }
         } finally { this.pending.delete(key) }
       }
       default: throw new Error('Unknown message action')

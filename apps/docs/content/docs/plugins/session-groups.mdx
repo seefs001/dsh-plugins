@@ -1,27 +1,26 @@
 ---
 title: 会话分组
-description: 自定义会话分组与组内置顶，通过 Host 在浏览器和 Agent 间实时同步。
+description: 自定义会话分组与组内置顶，主存落地至 ~/.dsh/fs/prefs/session-groups.yaml，通过 Host 在浏览器和 Agent 间实时同步。
 ---
 
 <PluginFacts slug="session-groups" />
 
-按项目或主题整理侧栏会话。分组作为折叠文件夹显示在工作区列表上方，状态保存在 Host 上，通过 SSE 实时同步到所有打开的客户端和 Agent。
+按项目或主题整理侧栏会话。分组作为折叠文件夹显示在工作区列表上方，主存保存在可写文件 `~/.dsh/fs/prefs/session-groups.yaml`，通过 SSE 与 `fs.watch` 实时同步到所有打开的客户端和 Agent。
 
 ## 安装
 
 <InstallCommand slug="session-groups" />
 
-需要 `@deepseek-ai/dsh-storage-domain`（默认 profile 已包含）。
+需要 `@deepseek-ai/dsh-storage-domain`（默认 profile 已包含，用于首次自动迁移与回滚保留）。
 
 ## 使用方法
 
 - **侧栏文件夹与拖拽**：分组显示在工作区列表上方，支持拖入已有分组、拖到新建区建组，或拖回原列表移出分组。
 - **右键菜单**：在会话上右键可 **加入分组**、**移到分组**、**组内置顶 / 取消置顶** 或 **移出分组**。置顶会话固定排在组内顶部，其余按最近活动排列。
 - **分组管理页**：点击侧栏 **会话分组** 图标，集中新建、重命名、排序、搜索添加会话或删除分组。
-- **Agent 工具**：注册 `session_groups` 工具（`list`、`create`、`rename`、`delete`、`move_group`、`add`、`remove`、`pin`）。
+- **DSH-FS 文件与软退役工具**：推荐直接读写 `~/.dsh/fs/prefs/session-groups.yaml`（`{ groups: [{ id, name, sessionIds, pinned }] }`，写前可参阅只读受护的 `~/.dsh/fs/prefs/_SCHEMA.md`）。原 `session_groups` 工具（`list`、`create`、`rename`、`delete`、`move_group`、`add`、`remove`、`pin`）仍保留作回退，在 `pi` 预设中已移入 `optInTools` 与 `codemodeTools`（默认关闭，可在会话 **Tools** 选择器按需勾选并在 `codemode` 内调用）。
 
 ## 数据与规则
 
-- 数据保存在 Host 的 `session_groups` storage domain。
-- 每个会话最多属于一个分组，加入新分组时自动从原分组移出。
-- 最多支持 **200** 个分组；删除分组只解散分组，保留其中的会话。
+- **主存与回滚**：主存位于单文件单属主的 `~/.dsh/fs/prefs/session-groups.yaml`，首次启动自动将旧 `session_groups` storage domain 无损导出到文件，并**完整保留旧 `session_groups` 域**作回滚备份。分组折叠状态保存在各浏览器的 `localStorage`。
+- **同步与限制**：通过 `GET /session-groups/events`（SSE）与 `fs.watch` 实时同步。每个会话最多属于一个分组，加入新分组时自动从原分组移出；最多支持 **200** 个分组（组名上限 80 字符）；删除分组只解散分组，保留其中的会话。

@@ -1,5 +1,7 @@
-import { realpath, stat } from 'node:fs/promises'
-import { basename, isAbsolute, join } from 'node:path'
+import { createHash, randomBytes } from 'node:crypto'
+import { chmod, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
 
 export const PROJECTS_PATH = '/workspace-manager/session-projects'
 export const PROJECTS_TOOL_NAME = 'session_projects'
@@ -14,6 +16,54 @@ const PROBE_TTL_MS = 15_000
 const PROBE_CONCURRENCY = 4
 const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md']
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const roWriteQueues = new Map()
+
+export function getDshHomeDir() {
+  const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  return custom ? resolvePath(custom) : join(homedir(), '.dsh')
+}
+
+export function safeSegment(raw, fallback = 'unknown') {
+  const cleaned = String(raw ?? '').trim().replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '_').slice(0, 120)
+  return cleaned || fallback
+}
+
+export function isWithinDir(root, target) {
+  if (typeof root !== 'string' || typeof target !== 'string' || root.includes('\0') || target.includes('\0')) return false
+  const rel = relative(resolvePath(root), resolvePath(target))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+export async function writeRoAtomic(targetPath, text) {
+  const abs = resolvePath(targetPath)
+  const dir = dirname(abs)
+  await mkdir(dir, { recursive: true })
+  const digest = createHash('sha256').update(text).digest('hex')
+  try {
+    const prev = await readFile(abs, 'utf8')
+    if (createHash('sha256').update(prev).digest('hex') === digest) return
+  } catch {}
+  const tmp = join(dir, `.${basename(abs)}.tmp.${process.pid}.${randomBytes(3).toString('hex')}`)
+  try {
+    await writeFile(tmp, text, { encoding: 'utf8', mode: 0o444 })
+    if (process.platform === 'win32') await chmod(abs, 0o644).catch(() => {})
+    await rename(tmp, abs)
+    await chmod(abs, 0o444).catch(() => {})
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
+export function enqueueRoWrite(key, task) {
+  const prev = roWriteQueues.get(key) ?? Promise.resolve()
+  const run = prev.then(task).catch(() => {})
+  roWriteQueues.set(key, run)
+  run.finally(() => {
+    if (roWriteQueues.get(key) === run) roWriteQueues.delete(key)
+  })
+  return run
+}
 
 export class ProjectsOpError extends Error {
   constructor(message, statusCode = 400) {
@@ -163,10 +213,36 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
   let closed = false
   let tail = Promise.resolve()
   const cachedSessions = new Map()
+  const clearedAtBySession = new Map()
   const probeCache = new Map()
   const grantsBySession = new WeakMap()
   const activeDisposers = new Set()
   let currentSandboxPolicy = null
+
+  const setClearedAt = (sessionId, timestamp) => {
+    clearedAtBySession.delete(sessionId)
+    clearedAtBySession.set(sessionId, timestamp)
+    while (clearedAtBySession.size > MAX_PROJECT_SESSIONS) {
+      const oldest = clearedAtBySession.keys().next().value
+      if (oldest === undefined) break
+      clearedAtBySession.delete(oldest)
+    }
+  }
+
+  const exportMountsView = (sessionId, record = null) => {
+    if (closed || !isValidSessionId(sessionId)) return
+    const dirs = Array.isArray(record?.dirs)
+      ? record.dirs.map(item => ({ path: item.path, label: item.label, addedAt: item.addedAt }))
+      : []
+    const updatedAt = record && Number.isFinite(record.updatedAt)
+      ? record.updatedAt
+      : (clearedAtBySession.get(sessionId) ?? 0)
+    const runRoot = join(getDshHomeDir(), 'run')
+    const targetPath = join(runRoot, safeSegment(sessionId), 'view', 'workspaces', 'mounts.json')
+    if (!isWithinDir(runRoot, targetPath)) return
+    const payload = `${JSON.stringify({ version: 1, sessionId, updatedAt, dirs }, null, 2)}\n`
+    void enqueueRoWrite(targetPath, () => writeRoAtomic(targetPath, payload))
+  }
 
   const syncCacheFromState = state => {
     cachedSessions.clear()
@@ -301,9 +377,10 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
 
   const reconcileSessionGrants = (session, verifiedDirs = null, primaryCanonical = '') => {
     if (!session || closed) return
+    const record = cachedSessions.get(session.id)
+    exportMountsView(session.id, record ?? null)
     const policy = currentSandboxPolicy
     if (!policy || typeof policy.registerWritableRoot !== 'function') return
-    const record = cachedSessions.get(session.id)
     if (!record || record.dirs.length === 0) {
       revokeSessionGrants(session)
       return
@@ -371,6 +448,7 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     const record = cachedSessions.get(session.id)
     if (!record || record.dirs.length === 0) {
       revokeSessionGrants(session)
+      exportMountsView(session.id, null)
       return
     }
     const rawPrimary = ctx.get?.('workingDirectory')?.get?.(session) ?? session.header?.cwd ?? ''
@@ -423,7 +501,9 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
       const now = Date.now()
       if (nextDirs.length === 0) {
         cachedSessions.delete(sessionId)
+        setClearedAt(sessionId, now)
       } else {
+        clearedAtBySession.delete(sessionId)
         cachedSessions.set(sessionId, { dirs: nextDirs, updatedAt: now })
       }
       const nextState = sessionsObjectFromMap(cachedSessions)
@@ -431,6 +511,7 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
       syncCacheFromState(domain.global.get())
       const activeSession = liveSession ?? ctx.get?.('sessions')?.get?.(sessionId) ?? null
       if (activeSession) await prepareSession(activeSession, true)
+      else exportMountsView(sessionId, cachedSessions.get(sessionId) ?? null)
       const view = await buildSessionView(sessionId, activeSession, false)
       return { ...view, ...outcome.extra }
     })
@@ -568,6 +649,7 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     closed = true
     revokeAllGrants()
     cachedSessions.clear()
+    clearedAtBySession.clear()
     probeCache.clear()
     await tail
     const domain = await ready.catch(() => null)
@@ -588,6 +670,7 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     void prepareSession(session)
   })
   ctx.on('session/disposed', session => {
+    if (session?.id) clearedAtBySession.delete(session.id)
     revokeSessionGrants(session)
   })
   ctx.on('agent/created', async ({ agent }) => {

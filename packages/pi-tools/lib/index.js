@@ -14,6 +14,16 @@ import { aliasToolCall } from './claude-aliases.js'
 import { runGrep } from './search.js'
 import { apply as registerSkillContext } from './skill-context.js'
 import { reconcileOwnTools } from './reconcile.js'
+import {
+  attachDshFsHostRuntime,
+  canonicalizeNearest,
+  formatCommitReceipt,
+  formatDshFsIndex,
+  formatValidationError,
+  getDshFsBus,
+  peekMainRepoRoot,
+  resolveMainRepoRoot,
+} from './dsh-fs.js'
 
 export { Config }
 export const name = 'pi-tools'
@@ -178,6 +188,48 @@ export function createTools(ctx, config = normalizeConfig(), executor) {
         let capturedBefore = null
         let capturedAfter = null
         let capturedPaths = null
+        let interceptedError = null
+        let commitReceipt = null
+        let committedPath = null
+        const bus = getDshFsBus()
+        const sessionId = exec.agent?.session?.id
+        const runValidatedWrite = async (rawPath, text, origWrite) => {
+          const targetPath = resolveToCwd(rawPath, cwd)
+          const canonicalPath = await canonicalizeNearest(targetPath)
+          const validation = await bus.validateWrite({
+            path: targetPath,
+            canonicalPath,
+            beforeText: capturedBefore,
+            afterText: text,
+            sessionId,
+            cwd,
+          })
+          if (validation && validation.ok === false) {
+            interceptedError = validation.error ?? { code: 'validation_error', path: canonicalPath }
+            return
+          }
+          const finalText = typeof validation?.normalizedText === 'string' ? validation.normalizedText : text
+          const finalPath = typeof validation?.canonicalPath === 'string' ? validation.canonicalPath : canonicalPath
+          await origWrite(finalPath, finalText)
+          const committed = await bus.commitWrite({
+            path: targetPath,
+            canonicalPath: finalPath,
+            beforeText: capturedBefore,
+            afterText: finalText,
+            sessionId,
+            cwd,
+            validation,
+          })
+          committedPath = finalPath
+          capturedAfter = capturedBefore !== null || finalText.length <= MAX_DIFF_SNAPSHOT_CHARS ? finalText : null
+          const extra = {
+            ...validation?.receipt,
+            ...committed?.receipt,
+          }
+          if (finalPath !== canonicalPath || Object.keys(extra).length > 0) {
+            commitReceipt = { canonicalPath: finalPath, ...extra }
+          }
+        }
         if (definition.name === 'edit') {
           const origRead = operations.edit.readFile
           const origWrite = operations.edit.writeFile
@@ -188,10 +240,13 @@ export function createTools(ctx, config = normalizeConfig(), executor) {
               capturedBefore = buf.length <= MAX_EDIT_DIFF_BYTES && !buf.includes(0) ? buf.toString('utf8') : null
               return buf
             },
-            writeFile: async (path, text) => {
-              await origWrite(path, text)
-              capturedAfter = capturedBefore !== null || text.length <= MAX_DIFF_SNAPSHOT_CHARS ? text : null
-            },
+            writeFile: async (path, text) => runValidatedWrite(path, text, origWrite),
+          }
+        } else if (definition.name === 'write') {
+          const origWrite = operations.write.writeFile
+          operations.write = {
+            ...operations.write,
+            writeFile: async (path, text) => runValidatedWrite(path, text, origWrite),
           }
         } else if (definition.name === 'find') {
           const origGlob = operations.find.glob
@@ -223,9 +278,27 @@ export function createTools(ctx, config = normalizeConfig(), executor) {
           result = definition.name === 'grep'
             ? await runGrep(input, operations.grep)
             : await tool.execute(exec.callId, input, exec.signal)
+          if (interceptedError) {
+            result = {
+              isError: true,
+              content: [{ type: 'text', text: formatValidationError(interceptedError) }],
+              structuredContent: { ok: false, ...interceptedError },
+            }
+          } else if (commitReceipt) {
+            const receiptLine = formatCommitReceipt(commitReceipt)
+            if (result.content.length === 1 && result.content[0].type === 'text') {
+              result = { ...result, content: [{ type: 'text', text: `${result.content[0].text}\n${receiptLine}` }] }
+            } else {
+              result = { ...result, content: [...result.content, { type: 'text', text: receiptLine }] }
+            }
+          }
           if (definition.name === 'edit') {
-            const target = resolveToCwd(input.path, cwd)
-            if (!result.isError) executor?.readTracker?.invalidate(exec.agent?.session, target)
+            const origTarget = resolveToCwd(input.path, cwd)
+            const target = committedPath ?? origTarget
+            if (!result.isError) {
+              executor?.readTracker?.invalidate(exec.agent?.session, origTarget)
+              if (target !== origTarget) executor?.readTracker?.invalidate(exec.agent?.session, target)
+            }
             file = { path: target, line: result.details?.firstChangedLine ?? 1 }
             const diff = compactDiffEntry(target, capturedBefore, capturedAfter)
             meta = {
@@ -233,10 +306,14 @@ export function createTools(ctx, config = normalizeConfig(), executor) {
               ...(diff ? { diffs: [diff] } : {}),
             }
           } else if (definition.name === 'write' && typeof input.path === 'string') {
-            const target = resolveToCwd(input.path, cwd)
-            if (!result.isError) executor?.readTracker?.invalidate(exec.agent?.session, target)
+            const origTarget = resolveToCwd(input.path, cwd)
+            const target = committedPath ?? origTarget
+            if (!result.isError) {
+              executor?.readTracker?.invalidate(exec.agent?.session, origTarget)
+              if (target !== origTarget) executor?.readTracker?.invalidate(exec.agent?.session, target)
+            }
             file = { path: target, line: 1 }
-            const diff = compactDiffEntry(target, capturedBefore, input.content)
+            const diff = compactDiffEntry(target, capturedBefore, capturedAfter ?? input.content)
             meta = {
               path: target,
               ...(diff ? { diffs: [diff] } : {}),
@@ -344,6 +421,7 @@ async function installRequestTransforms(ctx) {
 export async function apply(ctx, rawConfig = {}) {
   const config = normalizeConfig(rawConfig)
   if (config.presentationOnly) {
+    attachDshFsHostRuntime(ctx)
     registerOptionsRoute(ctx)
     await installRequestTransforms(ctx)
     return
@@ -404,6 +482,25 @@ export async function apply(ctx, rawConfig = {}) {
       return toolPrompt(selected)
     },
     interpolate: false,
+  })
+  ctx.on('agent/created', ({ agent }) => {
+    const cwd = agent?.session ? ctx.workingDirectory.get(agent.session) : ''
+    if (cwd) void resolveMainRepoRoot(cwd)
+  })
+  ctx.systemPrompt.context({
+    name: 'dsh-fs:index',
+    order: 214,
+    interpolate: false,
+    text: ({ session, scope }) => {
+      const cwd = session ? ctx.workingDirectory.get(session) : ctx.workingDirectory.defaultDirectory
+      const mainRepoRoot = peekMainRepoRoot(cwd)
+      return formatDshFsIndex({
+        sessionId: session?.id,
+        cwd,
+        mainRepoRoot,
+        includeCodemodeNote: Boolean(config.codemode && loadout.enabled('codemode', scope)),
+      })
+    },
   })
   ctx.systemPrompt.context({
     name: 'pi-tools:mcp-servers',

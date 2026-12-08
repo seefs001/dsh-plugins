@@ -1,6 +1,6 @@
 ---
 title: 画布
-description: 沙箱隔离的交互画布（.canvas.tsx / .canvas.html / .canvas.svg），支持 0 token 本地活数据订阅、TypeScript 诊断、持久化状态与版本对比。
+description: 沙箱隔离的交互画布（.canvas.tsx / .canvas.html / .canvas.svg），支持 0 token 本地活数据订阅、.meta/ 诊断与状态投影、TypeScript 检查与版本对比。
 ---
 
 <PluginFacts slug="canvas" />
@@ -8,18 +8,30 @@ description: 沙箱隔离的交互画布（.canvas.tsx / .canvas.html / .canvas.
 在对话右侧边栏渲染沙箱隔离的交互画布，支持 `.canvas.tsx`（React）、`.canvas.html`（独立离线 HTML）与 `.canvas.svg`（矢量图），适用于数据分析报告、架构依赖图、安全审计面板和可交互排查工具。
 
 <Callout type="info" title="按会话开启，默认零注入">
-未开启 Canvas 模式的会话不会注入任何 skill、tool 或 system prompt。点击输入栏的 **画布** 开关即可为当前会话启用 `canvas` skill 与 `canvas_write` / `canvas_check` / `canvas_state` 工具；关闭开关即刻卸载。旁边的箭头或 `/canvas` 只打开面板，不改变开关。
+未开启 Canvas 模式的会话不会注入任何 skill、tool 或 system prompt。点击输入栏的 **画布** 开关即可为当前会话启用 `canvas` skill 与画布工具；关闭开关即刻卸载。旁边的箭头或 `/canvas` 只打开面板，不改变开关。
 </Callout>
 
 ## 安装
 
 <InstallCommand slug="canvas" />
 
-## 画布文件与热重载
+## 画布文件、`.meta/` 投影与热重载
 
-- **工作区目录**：会话画布默认保存在 `<cwd>/.dsh/canvases/*.canvas.{tsx,html,svg}`（同时自动发现工作区内已有画布）。
-- **增量热重载**：Host 通过文件监听检测磁盘改动并增量重编译，无论智能体写文件、调用 `canvas_write`，还是你在本地编辑器或面板源码页保存，预览都会热更新且保留交互状态。
+- **工作区目录（可写）**：会话画布默认保存在 `<cwd>/.dsh/canvases/*.canvas.{tsx,html,svg}`（同时自动发现工作区任意子目录内深度 `<= 4` 的画布，上限 50 份），并在 `<cwd>/.dsh/canvases/_SCHEMA.md` 提供只读受护契约说明。
+- **`.meta/` 只读元数据投影**：Host 在 `<cwd>/.dsh/canvases/.meta/` 自动维护只读受护元数据（禁止 Agent 直接修改）：
+  - `.meta/.gitignore`：内容为 `*`，避免本地状态、诊断与版本快照污染 `git status`。
+  - `.meta/index.json`：画布相对路径（含扩展名）到碰撞无关 `<key>` 目录的映射表。
+  - `.meta/<key>/state.json`：`useCanvasState` 持久化交互态（上限 200 键 / 256 KiB）。
+  - `.meta/<key>/diagnostics.json`：最新策略与 TypeScript 编译诊断（`{ ok, kind, errorCount, diagnostics, summary, compiledAt }`）。
+  - `.meta/<key>/revisions/`：修订快照（单画布上限 25 版，最多追踪 120 份画布）。
+- **同步编译与增量热重载**：经 `pi-tools` 的 `write` / `edit` 修改 `.canvas.tsx` 时，Host 在 `commitWrite` 阶段即同步编译并刷新 `.meta/<key>/diagnostics.json`，即使没有打开浏览器也能立即核对 `ok: true` 与 `errorCount: 0`；在本地编辑器或面板源码页保存时亦通过文件监听自动重编译并保留交互状态。
 - **零 token 本地数据订阅**：通过 `useCanvasFile` / `useCanvasGlob`（支持 `workspace://` 与 `bots://`，自动解析 JSON 与 Markdown YAML frontmatter，经 `fs.watch` + SSE 实时推送）和 `useHostData('sessions' | 'schedules' | 'git')`，后台脚本或定时任务更新磁盘即可实时刷新画布。
+
+## 工具与 Phase 4 软退役
+
+- **直接读写文件**：日常创建与修改画布直接用原生 `write` / `edit`（优先局部 `edit`）操作 `.canvas.{tsx,html,svg}`，并通过 `.meta/index.json` 读取 `state.json` 与 `diagnostics.json`。
+- **保留 `canvas_check`**：在 `codemode` 中保持默认可用，用于在不修改磁盘文件的情况下执行无落盘 dry-run 策略与 TypeScript 检查。
+- **软退役 `canvas_write` / `canvas_state`**：在 `pi` 预设中已移入 `optInTools` 与 `codemodeTools`（默认关闭），需要兼容旧工作流时可在会话 **Tools** 选择器按需勾选回退。
 
 ## 面板视图与交互
 
@@ -27,7 +39,7 @@ description: 沙箱隔离的交互画布（.canvas.tsx / .canvas.html / .canvas.
 - **源码**：直接编辑画布文件，`Cmd/Ctrl+S` 即时保存并重新编译；新建与删除画布均使用 DSH 原生 Modal 交互。
 - **历史**：查看最近 25 次修订记录与逐行 Diff，点击恢复到任意历史版本。
 - **诊断与状态**：纯类型问题显示为警告，不中断预览；语法或策略错误保留上一版可用预览。点击 **起草修复请求**（将路径与精确行号填入输入框），并可查看或重置持久化的 `useCanvasState`。
-- **对话内 Artifact 卡片**：对话流内将 `canvas_write` 渲染成专属 Artifact 卡片，点击即可定位到对应画布。
+- **对话内 Artifact 卡片**：对话流内将画布写入渲染成专属 Artifact 卡片，点击即可定位到对应画布。
 
 ## `dsh/canvas` SDK 概览
 

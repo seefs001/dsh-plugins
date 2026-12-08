@@ -1,6 +1,6 @@
 ---
 title: ACP 工作台
-description: 在 DSH 会话中直接运行 Grok Build、Antigravity、Claude Code 等本机 ACP CLI，支持跨引擎双向子代理委派、订阅用量查看与模型目录管理。
+description: 在 DSH 会话中直接运行 Grok Build、Antigravity、Claude Code 等本机 ACP CLI，支持跨引擎双向子代理委派、DSH-FS v2 兼容、订阅用量查看与模型目录管理。
 ---
 
 <PluginFacts slug="acp-workbench" />
@@ -12,7 +12,7 @@ description: 在 DSH 会话中直接运行 Grok Build、Antigravity、Claude Cod
 | 入口 | 怎么启动 | 适用场景 |
 | --- | --- | --- |
 | **会话内直接执行** | 在模型选择器选用 `acp-*` 提供方下的模型 | 把当前 DSH 会话交给 Grok Build / Antigravity / Claude Code 直接执行 |
-| **跨引擎双向委派** | 原生 DSH 与 ACP CLI 均使用聚合工具 `spawn_agent` / `list_providers` / `send_message` / `list_agents` / `read_agent_result` / `interrupt_agent` | 任意方向互相派发任务、按需开独立 Worktree、完成后自动回流唤醒，并在 DSH 原生顶栏切换器、右侧会话面板与分屏中统一查看 |
+| **跨引擎双向委派** | 原生 DSH 与 ACP CLI 共享控制工具 `spawn_agent` / `send_message` / `list_agents` / `interrupt_agent`（及按需回退的 `list_providers` / `read_agent_result`） | 任意方向互相派发任务、按需开独立 Worktree、完成后自动回流唤醒，并在 DSH 原生顶栏切换器、右侧会话面板与分屏中统一查看 |
 | **ACP 工作台（侧栏）** | 打开左侧栏 **ACP 工作台** | 配置本机 CLI 提供方、查看订阅与配额用量、检测协议能力，以及拉取和筛选主模型选择器中显示的模型 |
 
 <Callout type="warn" title="外部 CLI 运行在 DSH 沙箱之外">
@@ -45,7 +45,7 @@ description: 在 DSH 会话中直接运行 Grok Build、Antigravity、Claude Cod
 
 <InstallCommand slug="acp-workbench" />
 
-插件会自动注册 `acp-*` 模型路由、聚合跨引擎委派工具（`spawn_agent`、`list_providers`、`read_agent_result`），并在连接外部 ACP CLI 时自动注入本机 Session-scoped MCP 桥接（`dsh_agents` 与 `dsh_mcp`，`http` 优先，不支持时自动回退 `stdio`）。其中 `dsh_mcp` 自动转发外部 DSH MCP 服务、`memorial` 以及宿主插件工具（`dsh_tools`），通过 `list_tools` / `get_tool_schema` / `call_tool` 按需发现并在桥接提示中实时同步首句摘要。
+插件会自动注册 `acp-*` 模型路由、聚合跨引擎委派工具（`spawn_agent`、`list_providers`、`read_agent_result`），并在连接外部 ACP CLI 时自动注入本机 Session-scoped MCP 桥接（`dsh_agents` 与 `dsh_mcp`，`http` 优先，不支持时自动回退 `stdio`）。其中 `dsh_mcp` 自动转发外部 DSH MCP 服务与活跃宿主插件工具（`dsh_tools`），通过 `list_tools` / `get_tool_schema` / `call_tool` 按需发现并在桥接提示中实时同步首句摘要；已由 DSH-FS 替代的旧版 CRUD 工具默认从 `dsh_mcp` 隐藏，设置 `DSH_ACP_EXPOSE_RETIRED_TOOLS=1` 可临时恢复。
 
 </Step>
 <Step>
@@ -134,9 +134,18 @@ description: 在 DSH 会话中直接运行 Grok Build、Antigravity、Claude Cod
 
 原生 DSH 与所有已配置的 ACP CLI（Grok Build、Antigravity、Claude Code 等）共享同一套聚合工具契约（外部 CLI 通过本机 Session-scoped MCP 自动注入）：
 
-- **`list_providers` / `spawn_agent`**：发现可用原生 DSH 与 ACP 引擎、模型及模式，按需指定 `provider`、`model`、`modeId`、`reasoningEffort` 与 `isolation: "worktree"`（自动创建独立 Git 工作树分支，不改动父会话目录），创建真正的 DSH 可续聊子会话。
+- **`spawn_agent` / `send_message` / `interrupt_agent`（核心控制工具）**：按需指定 `provider`、`model`、`modeId`、`reasoningEffort` 与 `isolation: "worktree"`（自动创建独立 Git 工作树分支，不改动父会话目录），创建真正的 DSH 可续聊子会话。提供方目录与子代理结果已单向投影到只读文件（`~/.dsh/ro/acp/` 与 `<run>/view/agents/`）；`list_providers` 与 `read_agent_result` 在 `pi` 预设中已软退役至 `optInTools` + `codemodeTools` 供按需回退。
 - **自动回流与静默批合并**：子任务完成后结果自动投递至父会话收件箱；当父会话为 ACP 引擎且有多个并行子任务先后完成时，在 2 秒静默窗口内自动批合并唤醒，避免重复轮次；`send_message` 支持 `followup`、`steer`（支持 `_session/steering` 时实时引导）与 `interrupt`。
 - **原生界面集成**：所有跨引擎子任务自动进入 DSH 原生顶栏面包屑树、**顶栏子智能体快速切换器**（悬停或点击即可查看原生与 ACP 子智能体实时状态与待回应数，在主视图或右侧分屏打开）、右侧会话面板的 **ACP 子智能体** 分栏（展示当前工具、模型、回复预览、耗时与上下文占用，支持主视图/分屏打开及停止）以及右侧分屏 `SidebarChat`；`spawn_agent` 调用行提供 **右侧分屏打开** 按钮；后代子任务等待审批或提问时，输入框上方会出现待回应卡片。右上角会话面板按钮显示正在运行的 ACP 后台任务数。
+
+## DSH-FS v2 兼容与单向只读投影
+
+- **目录接入与能力分级**：连接外部 ACP CLI 前，Host 先创建并按 CLI 能力传入 `additionalDirectories`（`~/.dsh/fs`、`~/.dsh/ro`、`<mainRepoRoot>/.dsh`、`~/.dsh/run/<sessionId>`），不对不支持该能力的引擎下发未声明扩展字段；嵌套 worktree 通过 `git rev-parse --git-common-dir` 锚定主仓根路径，确保 `isolation: "worktree"` 子代理与主会话共用同一 `<mainRepoRoot>/.dsh/shared/` 协作黑板。
+- **首轮 `<dsh-fs>` 路由快照**：在首轮存在真实用户或唤醒消息时，通过 `agent/pre-step` 注入一次 `user` `snapshot`（`source.kind = 'dsh-fs'`），兼容将 `system` 视为 CLI 独占（`systemPromptAppend: false`）的 Claude Code 与 Codex，空步骤不误触发请求。
+- **单向只读配置与 `/proc` 视图（绝不注册可写根，永不反向重载）**：
+  - `~/.dsh/ro/acp/`：`providers/<providerId>.yaml`（含 CLI `command`/`args`/`modes`，严禁开放可写以防任意命令执行与沙箱逃逸）、`templates.json`（内置 CLI 预设模板）、`usage.json`（最近一次手动刷新的配额缓存，非轮询）。
+  - `~/.dsh/run/<rootSessionId>/view/agents/`：`tree.json`（协作树总览）、`<name>/status.json`（引擎、模型、状态、cwd、待审批数）、`<name>/result.md`（最近 1–5 轮助手回复）、`<name>/trace.jsonl`（原始 ACP 事件流）。
+- **工具过滤与回退**：已由 DSH-FS 替代的旧版 CRUD 工具默认从 `dsh_mcp` 隐藏，桥接提示优先引导直接读写 DSH-FS 文件；设置 `DSH_ACP_EXPOSE_RETIRED_TOOLS=1` 可临时恢复暴露。
 
 ## 提供方与模型目录（ACP 工作台）
 
@@ -152,7 +161,7 @@ description: 在 DSH 会话中直接运行 Grok Build、Antigravity、Claude Cod
 - **会话绑定与交接**：每个 DSH 会话与每个 ACP 提供方一一绑定，分叉会话会创建独立远端上下文。首次使用或从普通 DSH 模型切回时自动交接未同步的历史文本（上限 **200,000 字符**，超限报错）。
 - **重连与恢复**：断线重连或冷子任务续聊优先调用 `session/resume`，不支持时回退 `session/load`。Host 重启后中断的运行标记为 `interrupted`，需人工决定是否继续。
 - **附件**：CLI 支持图片时转发当前输入图片，返回图片写入 DSH 附件系统；普通文件通过本机只读路径或 resource link 传递。
-- **存储位置**：DSH 核心保存原生会话消息；外部绑定、配置与原始事件分块保存在 Host 的 `acp_workbench` storage domain（大 diff 自动窗口裁剪，并按保留天数与总容量上限自动清理旧分块）。
+- **存储位置**：DSH 核心保存原生会话消息；外部绑定、配置与原始事件分块保存在 Host 的 `acp_workbench` storage domain（大 diff 自动窗口裁剪，并按保留天数与总容量上限自动清理旧分块）；同时单向导出只读视图至 `~/.dsh/ro/acp/` 与 `<run>/view/agents/`。
 - **辅助补全回退与上下文过滤**：转发给外部 CLI 时自动跳过 DSH 宿主专属的 `skill` 目录提醒并去重 Nowledge Mem 快照；第三方功能向 `acp-*` 发起带 `purpose` 的辅助补全（如 Timeline 周期摘要）时，可通过 `config.utilityProvider` / `config.utilityModel` / `config.utilityReasoningEffort`（或 `DSH_ACP_UTILITY_*` 环境变量）透明回退到普通文本模型。
 
 更多表结构与模块划分见 [packages/acp-workbench/README.md](https://github.com/seefs001/dsh-plugins/tree/main/packages/acp-workbench/README.md)。

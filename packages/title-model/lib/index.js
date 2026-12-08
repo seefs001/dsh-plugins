@@ -1,3 +1,8 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve as resolvePath } from 'node:path'
+
 export const name = 'title-model'
 export const inject = ['configEditor', 'webServer', 'connection']
 
@@ -11,12 +16,51 @@ const MAX_BODY_BYTES = 16 * 1024
 // external: Cordis 4.1 FiberState.ACTIVE is a TS const enum with no JS export
 const ACTIVE = 2
 
+function getDshHomeDir() {
+  const custom = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+  return custom ? resolvePath(custom) : join(homedir(), '.dsh')
+}
+
+async function writeRoAtomic(targetPath, text) {
+  const abs = resolvePath(targetPath)
+  const dir = dirname(abs)
+  await mkdir(dir, { recursive: true })
+  const digest = createHash('sha256').update(text).digest('hex')
+  try {
+    const prev = await readFile(abs, 'utf8')
+    if (createHash('sha256').update(prev).digest('hex') === digest) return
+  } catch {}
+  const tmp = join(dir, `.${basename(abs)}.tmp.${process.pid}.${randomBytes(3).toString('hex')}`)
+  try {
+    await writeFile(tmp, text, { encoding: 'utf8', mode: 0o444 })
+    if (process.platform === 'win32') await chmod(abs, 0o644).catch(() => {})
+    await rename(tmp, abs)
+    await chmod(abs, 0o444).catch(() => {})
+  } catch (error) {
+    await unlink(tmp).catch(() => {})
+    throw error
+  }
+}
+
+export function serializeTitleModelYaml(snapshot) {
+  const generators = Array.isArray(snapshot?.generators) ? snapshot.generators : []
+  if (generators.length === 0) return 'generators: []\n'
+  const lines = ['generators:']
+  for (const gen of generators) {
+    lines.push(`  - id: ${JSON.stringify(String(gen?.id ?? ''))}`)
+    lines.push(`    strategy: ${JSON.stringify(String(gen?.strategy ?? ''))}`)
+    lines.push(`    provider: ${JSON.stringify(String(gen?.provider ?? ''))}`)
+    lines.push(`    model: ${JSON.stringify(String(gen?.model ?? ''))}`)
+  }
+  return `${lines.join('\n')}\n`
+}
+
 function routeOf(entry) {
   const config = entry.fiber.effectiveConfig
   return { provider: config.provider ?? '', model: config.model ?? '' }
 }
 
-export function createController(editor) {
+export function createController(editor, onChange) {
   const entries = () => editor.entries().filter(entry =>
     PROVIDERS.has(entry.options.name) && !entry.options.disabled && entry.fiber?.state === ACTIVE)
 
@@ -58,6 +102,7 @@ export function createController(editor) {
     if (accepted === undefined || accepted.provider !== provider || accepted.model !== model) {
       throw new Error('The title generator did not activate the requested model; reload its configuration')
     }
+    onChange?.(saved)
     return saved
   }
   return { state, set }
@@ -82,7 +127,16 @@ async function readJson(req) {
 }
 
 export function apply(ctx) {
-  const controller = createController(ctx.configEditor)
+  let mirrorTail = Promise.resolve()
+  const exportMirror = snapshot => {
+    const target = join(getDshHomeDir(), 'ro', 'config', 'title-model.yaml')
+    const text = serializeTitleModelYaml(snapshot)
+    mirrorTail = mirrorTail.then(() => writeRoAtomic(target, text)).catch(() => {})
+  }
+
+  const controller = createController(ctx.configEditor, exportMirror)
+  exportMirror(controller.state())
+  ctx.on?.('ready', () => exportMirror(controller.state()))
 
   for (const [path, method] of [[STATE_PATH, 'GET'], [SET_PATH, 'POST']]) {
     ctx.effect(() => ctx.webServer.register({

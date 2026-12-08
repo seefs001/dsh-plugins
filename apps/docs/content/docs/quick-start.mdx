@@ -59,4 +59,4 @@ dsh plugin --profile web add "link:$PWD/packages/model-reference"
 dsh plugin --profile web remove dsh-model-reference
 ```
 
-移除插件会保留已写入 Host storage domain 与 DSH 原生配置中的数据。
+移除插件会保留已写入 DSH-FS 本地文件（`~/.dsh/fs/`）、Host storage domain 与 DSH 原生配置中的数据。

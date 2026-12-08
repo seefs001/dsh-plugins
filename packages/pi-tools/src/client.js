@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const en = {
       tools: 'Tools', chooseTools: 'Tools for this conversation', customTools: 'Tools: {selected} of {total} enabled (customized)',
       toolsHint: 'Applies only to this conversation. The selection locks when its first turn starts.',
-      defaults: 'Restore defaults', all: 'Select all', none: 'Clear', cancel: 'Cancel', save: 'Save', saving: 'Saving…',
+      defaults: 'Restore defaults', all: 'Select all', none: 'Clear', cancel: 'Cancel', close: 'Close', save: 'Save', saving: 'Saving…',
       searchTools: 'Filter tools', noMatches: 'No matching tools', unavailable: 'Tool options are unavailable.',
       noGateway: 'Selected MCP tools need codemode or tool_search to become callable.',
       selectedCount: '{selected} of {total} selected', matchCount: '{count} matching', selectedOnly: 'Selected only',
@@ -27,8 +27,14 @@ window.__ModuleLoader__.load({
       familyPi: 'Pi', familyDsh: 'DSH', familyMcp: 'MCP', optInTag: 'opt-in',
       showDetails: 'Per-tool settings', showSimple: 'Simple view',
       saveDefaults: 'Set as default', resetDefaults: 'Use preset defaults', customDefaults: 'Custom defaults',
+      saveDefaultsTitle: 'Set as preset default?',
+      saveDefaultsDesc: 'Immediately overwrites the global default toolset for this preset with the current selection ({selected} of {total} tools), even if you later cancel this dialog.',
+      resetDefaultsTitle: 'Use preset defaults?',
+      resetDefaultsDesc: 'Permanently removes the saved custom default toolset for this preset globally. Cancelling this dialog will not undo it.',
       defaultsSaved: 'Saved as the default for new conversations of this preset.', defaultsReset: 'Defaults reset to the preset configuration.',
       refreshMcp: 'Refresh MCP', refreshingMcp: 'Refreshing MCP…', mcpRefreshed: 'MCP refreshed: {summary}', mcpNone: 'No MCP servers to refresh.',
+      refreshMcpTitle: 'Refresh MCP servers?',
+      refreshMcpDesc: 'Restarts all enabled MCP servers for this preset globally and may interrupt active MCP tool calls in other sessions.',
       simpleHint: 'Turn whole groups on or off. Open per-tool settings to pick single tools.',
       sectionPi: 'Pi coding tools', sectionAgents: 'Agents and delegation', sectionPlanning: 'Work, plans and goals',
       sectionJobs: 'Jobs and schedules', sectionWeb: 'Web, search and images', sectionFiles: 'Presentation and Office',
@@ -40,11 +46,25 @@ window.__ModuleLoader__.load({
       stepProgress: '{done}/{total} steps', stepsFailed: '{count} failed',
       streamingKb: '{kb} KB',
       ok: 'Succeeded', error: 'Failed', running: 'Running', stopped: 'Stopped',
+      dshFsReadOnly: 'Read-only path cannot be modified',
+      dshFsRevConflict: 'Revision conflict; re-read before editing',
+      dshFsRevConflictRev: 'Revision conflict (current rev {rev}); re-read before editing',
+      dshFsInvalidFieldAllowed: 'Invalid field "{field}" (allowed: {allowed})',
+      dshFsInvalidField: 'Invalid field "{field}"',
+      dshFsInvalidValueAllowed: 'Invalid value (allowed: {allowed})',
+      dshFsInvalidValue: 'Invalid field value',
+      dshFsInvalidYaml: 'Invalid YAML frontmatter',
+      dshFsInvalidYamlLine: 'Invalid YAML frontmatter (line {line})',
+      dshFsSizeLimitField: 'Field "{field}" exceeds size limit',
+      dshFsSizeLimit: 'Content exceeds size limit',
+      dshFsMissingField: 'Missing required field "{field}"',
+      dshFsValidationFailed: 'Validation failed ({code})',
+      dshFsCommitItems: '{count} items',
     }
     const zh = {
       tools: '工具', chooseTools: '本对话保留的工具', customTools: '工具：已启用 {selected}/{total}（已自定义）',
       toolsHint: '仅影响当前新对话。第一轮开始后，工具选择会锁定。',
-      defaults: '恢复默认', all: '全选', none: '清空', cancel: '取消', save: '保存', saving: '保存中…',
+      defaults: '恢复默认', all: '全选', none: '清空', cancel: '取消', close: '关闭', save: '保存', saving: '保存中…',
       searchTools: '筛选工具', noMatches: '没有匹配的工具', unavailable: '工具选项暂不可用。',
       noGateway: '已保留的 MCP 工具需要 codemode 或 tool_search 才能调用。',
       selectedCount: '已保留 {selected}/{total}', matchCount: '匹配 {count} 个', selectedOnly: '只看已保留',
@@ -55,8 +75,14 @@ window.__ModuleLoader__.load({
       familyPi: 'Pi', familyDsh: 'DSH', familyMcp: 'MCP', optInTag: '非默认',
       showDetails: '逐个设置', showSimple: '精简视图',
       saveDefaults: '设为默认', resetDefaults: '恢复预设默认', customDefaults: '自定义默认',
+      saveDefaultsTitle: '设为预设默认工具？',
+      saveDefaultsDesc: '将立即用当前选择（{selected}/{total} 个工具）覆盖此预设的全局默认工具集，即使稍后取消本弹窗也会生效。',
+      resetDefaultsTitle: '恢复预设默认工具？',
+      resetDefaultsDesc: '将永久移除此预设在全局保存的自定义默认工具集，取消本弹窗无法撤销。',
       defaultsSaved: '已设为此预设新对话的默认工具。', defaultsReset: '默认工具已恢复为预设配置。',
       refreshMcp: '刷新 MCP', refreshingMcp: '正在刷新 MCP…', mcpRefreshed: 'MCP 已刷新：{summary}', mcpNone: '没有可刷新的 MCP 服务。',
+      refreshMcpTitle: '刷新 MCP 服务？',
+      refreshMcpDesc: '将在全局重启此预设下所有已启用的 MCP 服务，可能会中断其他会话中正在执行的 MCP 工具调用。',
       simpleHint: '按分组开关工具。需要单独挑选时，点「逐个设置」。',
       sectionPi: 'Pi 编程工具', sectionAgents: '代理与委派', sectionPlanning: '工作、计划与目标',
       sectionJobs: '作业与定时', sectionWeb: '网页、搜索与画图', sectionFiles: '展示与 Office',
@@ -68,6 +94,20 @@ window.__ModuleLoader__.load({
       stepProgress: '{done}/{total} 步', stepsFailed: '{count} 步失败',
       streamingKb: '{kb} KB',
       ok: '成功', error: '失败', running: '运行中', stopped: '已中止',
+      dshFsReadOnly: '只读路径不可修改',
+      dshFsRevConflict: '版本冲突，请重新读取后再编辑',
+      dshFsRevConflictRev: '版本冲突（当前版本 {rev}），请重新读取后再编辑',
+      dshFsInvalidFieldAllowed: '字段「{field}」无效（可选值：{allowed}）',
+      dshFsInvalidField: '字段「{field}」无效',
+      dshFsInvalidValueAllowed: '字段值无效（可选值：{allowed}）',
+      dshFsInvalidValue: '字段值无效',
+      dshFsInvalidYaml: 'YAML 元数据格式无效',
+      dshFsInvalidYamlLine: 'YAML 元数据格式无效（第 {line} 行）',
+      dshFsSizeLimitField: '字段「{field}」超出大小限制',
+      dshFsSizeLimit: '内容超出大小限制',
+      dshFsMissingField: '缺少必填字段「{field}」',
+      dshFsValidationFailed: '校验失败（{code}）',
+      dshFsCommitItems: '{count} 项',
     }
 
     function isPiCall(owner) {
@@ -128,6 +168,204 @@ window.__ModuleLoader__.load({
       if (cwd && path.startsWith(`${cwd}/`)) return path.slice(cwd.length + 1)
       if (home && path.startsWith(`${home}/`)) return `~/${path.slice(home.length + 1)}`
       return path
+    }
+
+    const DSH_FS_PATH_RULES = [
+      [/^\/\.dsh\/fs\/board\/tasks\/([^/]+)\.md$/, (m, isZh) => `${isZh ? '看板' : 'Board'} · ${m[1]}`],
+      [/^\/\.dsh\/fs\/board\/tasks\/([^/]+)\.notes\.jsonl$/, (m, isZh) => `${isZh ? '看板备注' : 'Board notes'} · ${m[1]}`],
+      [/^\/\.dsh\/fs\/board\/schema\/(.+)$/, (m, isZh) => `${isZh ? '看板配置' : 'Board schema'} · ${m[1]}`],
+      [/^\/\.dsh\/fs\/memorials\/([^/]+)\/brief\.md$/, (m, isZh) => `${isZh ? '奏折' : 'Memorial'} · ${m[1]}`],
+      [/^\/\.dsh\/fs\/memorials\/([^/]+)\/board\.json$/, (m, isZh) => `${isZh ? '奏折白板' : 'Memorial board'} · ${m[1]}`],
+      [/^\/\.dsh\/fs\/memorials\/([^/]+)\/annotations\.jsonl$/, (m, isZh) => `${isZh ? '奏折朱批' : 'Memorial notes'} · ${m[1]}`],
+      [/^\/\.dsh\/fs\/roles\/([^/]+)\/ROLE\.md$/, (m, isZh) => `${isZh ? '角色' : 'Role'} · ${m[1]}`],
+      [/^\/\.dsh\/fs\/roles\/([^/]+)\/skills\/([^/]+)\/SKILL\.md$/, (m, isZh) => `${isZh ? '角色技能' : 'Role skill'} · ${m[1]}/${m[2]}`],
+      [/^\/\.dsh\/fs\/snippets\/([^/]+)\.md$/, (m, isZh) => `${isZh ? '话术' : 'Snippet'} · ${m[1]}`],
+      [/^\/\.dsh\/fs\/prefs\/(.+)$/, (m, isZh) => `${isZh ? '偏好' : 'Prefs'} · ${m[1]}`],
+      [/^\/\.dsh\/fs\/paseo\/(.+)$/, m => `Paseo · ${m[1]}`],
+      [/^\/\.dsh\/ro\/github\/[^/]+\/([^/]+)\/([^/]+)\/prs\/(\d+)\/checks\.json$/, (m, isZh) => `${isZh ? 'GitHub 检查' : 'GitHub checks'} · ${m[1]}/${m[2]}#${m[3]}`],
+      [/^\/\.dsh\/ro\/github\/[^/]+\/([^/]+)\/([^/]+)\/(?:prs|issues)\/(\d+)\/detail\.md$/, m => `GitHub · ${m[1]}/${m[2]}#${m[3]}`],
+      [/^\/\.dsh\/ro\/github\/[^/]+\/([^/]+)\/([^/]+)\/(?:overview|index)\.json$/, m => `GitHub · ${m[1]}/${m[2]}`],
+      [/^\/\.dsh\/ro\/config\/(.+)$/, (m, isZh) => `${isZh ? '只读配置' : 'Config (RO)'} · ${m[1]}`],
+      [/^\/\.dsh\/ro\/logs\/(.+)$/, (m, isZh) => `${isZh ? '日志' : 'Log'} · ${m[1]}`],
+      [/^\/\.dsh\/run\/[^/]+\/view\/annotations\/turn-(\d+)(?:-[^/]+)?\.jsonl$/, (m, isZh) => (isZh ? `标注 · 第 ${m[1]} 轮` : `Annotations · turn ${m[1]}`)],
+      [/^\/\.dsh\/run\/[^/]+\/view\/skills\/runtime\/([^/]+)\.md$/, (m, isZh) => `${isZh ? '技能' : 'Skill'} · ${m[1]}`],
+      [/^\/\.dsh\/run\/[^/]+\/view\/skills\/index\.json$/, (_m, isZh) => (isZh ? '技能索引' : 'Skills index')],
+      [/^\/\.dsh\/run\/[^/]+\/view\/agents\/([^/]+)\/.+$/, (m, isZh) => `${isZh ? '子代理' : 'Agent'} · ${m[1]}`],
+      [/^\/\.dsh\/run\/[^/]+\/view\/side-chat\/thread\.md$/, (_m, isZh) => (isZh ? '侧聊归档' : 'Side chat')],
+      [/^\/\.dsh\/run\/[^/]+\/view\/search-cache\/(.+)$/, (m, isZh) => `${isZh ? '搜索缓存' : 'Search cache'} · ${m[1]}`],
+      [/^\/\.dsh\/run\/[^/]+\/scratch\/(.+)\.json$/, (m, isZh) => `${isZh ? '暂存' : 'Scratch'} · ${m[1]}`],
+      [/^\/\.dsh\/shared\/([^/]+)\/([^/]+)\.md$/, (m, isZh) => `${isZh ? '协作黑板' : 'Shared'} · ${m[1]}/${m[2]}`],
+      [/^\/\.dsh\/canvases\/\.meta\/([^/]+)\/diagnostics\.json$/, (m, isZh) => `${isZh ? '画布诊断' : 'Canvas diag'} · ${m[1]}`],
+      [/^\/\.dsh\/canvases\/(?:.+\/)?([^/]+)\.canvas\.[^/.]+$/, (m, isZh) => `${isZh ? '画布' : 'Canvas'} · ${m[1]}`],
+      [/^\/\.dsh\/fs\/board(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '看板' : 'Board'} · ${m[1]}` : (isZh ? '看板' : 'Board'))],
+      [/^\/\.dsh\/fs\/memorials(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '奏折' : 'Memorial'} · ${m[1]}` : (isZh ? '奏折' : 'Memorials'))],
+      [/^\/\.dsh\/fs\/roles(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '角色' : 'Role'} · ${m[1]}` : (isZh ? '角色' : 'Roles'))],
+      [/^\/\.dsh\/fs\/snippets(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '话术' : 'Snippet'} · ${m[1]}` : (isZh ? '话术' : 'Snippets'))],
+      [/^\/\.dsh\/fs\/prefs$/, (_m, isZh) => (isZh ? '偏好' : 'Prefs')],
+      [/^\/\.dsh\/fs\/paseo$/, () => 'Paseo'],
+      [/^\/\.dsh\/ro\/github\/[^/]+\/([^/]+)\/([^/]+)(?:\/(.+))?$/, m => `GitHub · ${m[1]}/${m[2]}${m[3] ? `/${m[3]}` : ''}`],
+      [/^\/\.dsh\/ro\/github$/, () => 'GitHub'],
+      [/^\/\.dsh\/ro\/config$/, (_m, isZh) => (isZh ? '只读配置' : 'Config (RO)')],
+      [/^\/\.dsh\/ro\/logs$/, (_m, isZh) => (isZh ? '日志' : 'Log')],
+      [/^\/\.dsh\/run\/[^/]+\/scratch(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '暂存' : 'Scratch'} · ${m[1]}` : (isZh ? '暂存' : 'Scratch'))],
+      [/^\/\.dsh\/run\/[^/]+\/view\/skills(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '技能' : 'Skill'} · ${m[1]}` : (isZh ? '技能' : 'Skills'))],
+      [/^\/\.dsh\/run\/[^/]+\/view\/agents(?:\/([^/]+)(?:\/.*)?)?$/, (m, isZh) => (m[1] ? `${isZh ? '子代理' : 'Agent'} · ${m[1]}` : (isZh ? '子代理' : 'Agents'))],
+      [/^\/\.dsh\/run\/[^/]+\/view\/annotations(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '标注' : 'Annotations'} · ${m[1]}` : (isZh ? '标注' : 'Annotations'))],
+      [/^\/\.dsh\/run\/[^/]+\/view\/search-cache$/, (_m, isZh) => (isZh ? '搜索缓存' : 'Search cache')],
+      [/^\/\.dsh\/shared(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '协作黑板' : 'Shared'} · ${m[1]}` : (isZh ? '协作黑板' : 'Shared'))],
+      [/^\/\.dsh\/canvases(?:\/(.+))?$/, (m, isZh) => (m[1] ? `${isZh ? '画布' : 'Canvas'} · ${m[1]}` : (isZh ? '画布' : 'Canvas'))],
+    ]
+
+    function dshFsPathLabel(path, lang) {
+      if (typeof path !== 'string' || !path) return null
+      const norm = path.replace(/\\/g, '/').replace(/\/+$/, '')
+      const candidates = []
+      const lastIdx = norm.lastIndexOf('/.dsh/')
+      if (lastIdx >= 0) candidates.push(norm.slice(lastIdx))
+      const firstIdx = norm.indexOf('/.dsh/')
+      if (firstIdx >= 0 && firstIdx !== lastIdx) candidates.push(norm.slice(firstIdx))
+      if (norm.startsWith('.dsh/')) candidates.push(`/${norm}`)
+      if (!candidates.length) return null
+      const isZh = typeof lang === 'string' && lang.toLowerCase().startsWith('zh')
+      for (const rel of candidates) {
+        for (const [re, fmt] of DSH_FS_PATH_RULES) {
+          const m = re.exec(rel)
+          if (m) return fmt(m, isZh)
+        }
+      }
+      return null
+    }
+
+    function displayPathLabel(path, cwd, home, lang) {
+      return dshFsPathLabel(path, lang) ?? pathLabel(path, cwd, home)
+    }
+
+    function resolveLang(snap) {
+      const raw = typeof snap === 'string' ? snap : snap?.locale ?? snap?.lang ?? ''
+      return typeof raw === 'string' && raw.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+    }
+
+    const DSH_FS_COMMIT_PREFIX = 'DSH_FS_COMMIT '
+    const DSH_FS_ERROR_PREFIX = 'DSH_FS_ERROR '
+    const DSH_FS_ERROR_HEADER_RE = /^(?:Error:\s*)?DSH-FS validation failed \([^)]+\):/
+    const DSH_FS_ENVELOPE_TOOLS = new Set(['write', 'edit', 'codemode'])
+
+    function parseEnvelopeLine(line, prefix) {
+      const trimmed = line.trim()
+      let idx = -1
+      let source = line
+      if (trimmed.startsWith(prefix)) {
+        idx = 0
+        source = trimmed
+      } else {
+        const pos = line.indexOf(prefix)
+        if (pos > 0 && /\s/.test(line[pos - 1])) idx = pos
+      }
+      if (idx < 0) return null
+      const payload = parseJson(source.slice(idx + prefix.length).trim())
+      if (!Object.keys(payload).length) return null
+      return { payload, before: idx > 0 ? source.slice(0, idx).trimEnd() : '' }
+    }
+
+    function parseDshFsEnvelopes(text) {
+      if (typeof text !== 'string' || (!text.includes(DSH_FS_COMMIT_PREFIX) && !text.includes(DSH_FS_ERROR_PREFIX))) {
+        return { cleaned: text, commits: [], errors: [] }
+      }
+      const commits = []
+      const errors = []
+      const kept = []
+      for (const line of text.split(/\r?\n/)) {
+        const commitHit = parseEnvelopeLine(line, DSH_FS_COMMIT_PREFIX)
+        if (commitHit) {
+          if (commitHit.before) kept.push(commitHit.before)
+          commits.push(commitHit.payload)
+          continue
+        }
+        const errorHit = parseEnvelopeLine(line, DSH_FS_ERROR_PREFIX)
+        if (errorHit) {
+          if (errorHit.before && !DSH_FS_ERROR_HEADER_RE.test(errorHit.before.trim())) {
+            kept.push(errorHit.before)
+          } else if (!errorHit.before && kept.length > 0 && DSH_FS_ERROR_HEADER_RE.test(kept[kept.length - 1].trim())) {
+            kept.pop()
+          }
+          errors.push(errorHit.payload)
+          continue
+        }
+        kept.push(line)
+      }
+      while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop()
+      while (kept.length > 0 && kept[0].trim() === '') kept.shift()
+      return { cleaned: kept.join('\n'), commits, errors }
+    }
+
+    function formatDshFsCommit(commit, lang, t) {
+      if (!commit || typeof commit !== 'object') return ''
+      const id = typeof commit.id === 'string' && commit.id ? commit.id
+        : typeof commit.roleId === 'string' && commit.roleId
+          ? (typeof commit.skill === 'string' && commit.skill ? `${commit.roleId}/${commit.skill}` : commit.roleId)
+          : typeof commit.safeId === 'string' && commit.safeId ? commit.safeId : ''
+      const ver = Number.isInteger(commit.version) ? commit.version
+        : Number.isInteger(commit.rev) ? commit.rev : null
+      if (id && ver !== null) return `${id} · v${ver}`
+      if (ver !== null) return `rev ${ver}`
+      if (id) return id
+      if (Number.isInteger(commit.count)) return t('dshFsCommitItems', { count: String(commit.count) })
+      if (typeof commit.canonicalPath === 'string' && commit.canonicalPath) {
+        return dshFsPathLabel(commit.canonicalPath, lang) || ''
+      }
+      return ''
+    }
+
+    function allowedPreview(allowed) {
+      if (!Array.isArray(allowed) || allowed.length === 0) return ''
+      const items = allowed.slice(0, 4).map(value => String(value))
+      return items.join(', ') + (allowed.length > 4 ? ` +${allowed.length - 4}` : '')
+    }
+
+    function formatDshFsError(err, t) {
+      if (!err || typeof err !== 'object') return ''
+      const code = typeof err.code === 'string' ? err.code : ''
+      const field = typeof err.field === 'string' && err.field ? err.field : ''
+      const allowed = allowedPreview(err.allowed)
+      if (code === 'read_only_path') return t('dshFsReadOnly')
+      if (code === 'rev_conflict') {
+        const rev = err.currentRev ?? (Array.isArray(err.allowed) && err.allowed.length === 1 ? err.allowed[0] : undefined)
+        return rev !== undefined && rev !== null && rev !== ''
+          ? t('dshFsRevConflictRev', { rev: String(rev) })
+          : t('dshFsRevConflict')
+      }
+      if (code === 'invalid_field') {
+        if (field && allowed) return t('dshFsInvalidFieldAllowed', { field, allowed })
+        if (field) return t('dshFsInvalidField', { field })
+        if (allowed) return t('dshFsInvalidValueAllowed', { allowed })
+        return t('dshFsInvalidValue')
+      }
+      if (code === 'invalid_yaml') {
+        return Number.isInteger(err.line) && err.line > 0
+          ? t('dshFsInvalidYamlLine', { line: String(err.line) })
+          : t('dshFsInvalidYaml')
+      }
+      if (code === 'size_limit_exceeded') {
+        return field ? t('dshFsSizeLimitField', { field }) : t('dshFsSizeLimit')
+      }
+      if (code === 'missing_field' && field) {
+        return t('dshFsMissingField', { field })
+      }
+      if (typeof err.hint === 'string' && err.hint.trim()) return err.hint.trim()
+      return t('dshFsValidationFailed', { code: code || 'error' })
+    }
+
+    function formatDshFsErrorBody(errors, cleaned, t) {
+      const parts = []
+      for (const err of errors) {
+        const msg = formatDshFsError(err, t)
+        if (msg) parts.push(msg)
+        if (typeof err.hint === 'string' && err.hint.trim() && err.hint.trim() !== msg) {
+          parts.push(err.hint.trim())
+        }
+      }
+      if (cleaned) parts.push(cleaned)
+      return parts.join('\n')
     }
 
     function streamingKb(block, fields) {
@@ -210,7 +448,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'pi-tools-io-text', 'data-error': item.isError || undefined }, item.text)))))
     }
 
-    function PiRow({ toolName, phase, block, cwd, home, sessionId, openFile, inspect, expanded, toggle, useContextMenu, t, ct }) {
+    function PiRow({ toolName, phase, block, cwd, home, sessionId, openFile, inspect, expanded, toggle, useContextMenu, t, ct, lang }) {
       const { getTriggerProps } = useContextMenu()
       const settled = phase === 'result' && block && 'kind' in block
       const state = rowState(phase, block)
@@ -221,6 +459,21 @@ window.__ModuleLoader__.load({
       const details = meta.pi && typeof meta.pi === 'object' ? meta.pi : {}
       const file = meta.piFile && typeof meta.piFile === 'object' ? meta.piFile : undefined
       const text = settled ? resultText(block) : ''
+      const resolvedLang = lang ?? (t('read') === '读取' ? 'zh' : 'en')
+      const envelopes = settled && DSH_FS_ENVELOPE_TOOLS.has(toolName)
+        ? parseDshFsEnvelopes(text)
+        : { cleaned: text, commits: [], errors: [] }
+      const dshFsErrorSummary = envelopes.errors.length > 0 ? formatDshFsError(envelopes.errors[0], t) : ''
+      const visibleText = envelopes.errors.length > 0
+        ? formatDshFsErrorBody(envelopes.errors, envelopes.cleaned, t)
+        : envelopes.cleaned
+      const commitPill = state === 'ok' && envelopes.commits.length > 0
+        ? (() => {
+            const label = formatDshFsCommit(envelopes.commits[0], resolvedLang, t)
+            if (!label) return ''
+            return envelopes.commits.length > 1 ? `${label} +${envelopes.commits.length - 1}` : label
+          })()
+        : ''
       const labels = React.useMemo(() => convLabels(ct), [ct])
 
       const path = typeof file?.path === 'string' ? file.path
@@ -251,19 +504,28 @@ window.__ModuleLoader__.load({
         : ''
 
       let summary = ''
+      let summaryTitle
       if (state === 'stopped') summary = t('stopped')
-      else if (state === 'error' && text) summary = firstLine(text)
-      else if (toolName === 'codemode') summary = settled ? callSummary(calls, t) : firstLine(block?.args?.textPrefix?.('code', 120) ?? '')
+      else if (state === 'error' && (dshFsErrorSummary || visibleText)) {
+        summary = dshFsErrorSummary || firstLine(visibleText)
+        summaryTitle = path ? `${path}\n${summary}` : summary
+      } else if (toolName === 'codemode') summary = settled ? callSummary(calls, t) : firstLine(block?.args?.textPrefix?.('code', 120) ?? '')
       else if (toolName === 'tool_search') summary = settled && loaded.length ? loaded.slice(0, 4).join(', ') + (loaded.length > 4 ? ` +${loaded.length - 4}` : '') : firstLine(queryInput)
-      else if (toolName === 'grep' || toolName === 'find') summary = firstLine(typeof args.pattern === 'string' ? args.pattern : block?.args?.text?.('pattern') ?? '')
-      else if (toolName === 'ls') summary = path ? pathLabel(path, cwd, home) : '.'
-      else if (toolName === 'bash') summary = firstLine(commandInput)
+      else if (toolName === 'grep' || toolName === 'find') {
+        const pattern = firstLine(typeof args.pattern === 'string' ? args.pattern : block?.args?.text?.('pattern') ?? '')
+        const dirLabel = path ? displayPathLabel(path, cwd, home, resolvedLang) : ''
+        summary = [pattern, dirLabel].filter(Boolean).join(' · ')
+        if (path) summaryTitle = [pattern, path].filter(Boolean).join(' · ')
+      } else if (toolName === 'ls') {
+        summary = path ? displayPathLabel(path, cwd, home, resolvedLang) : '.'
+        if (path) summaryTitle = path
+      } else if (toolName === 'bash') summary = firstLine(commandInput)
 
       const settledWithCue = state === 'error' || state === 'stopped'
       const isFileTool = (toolName === 'edit' || toolName === 'write' || toolName === 'read') && Boolean(path) && !settledWithCue
       const hasBody = state !== 'preparing' && Boolean(
         diffs || readLines || searchMatches || searchPaths || (toolName === 'bash' && (commandInput || text))
-        || codeInput || queryInput || loaded.length || typeof details.diff === 'string' || text,
+        || codeInput || queryInput || loaded.length || typeof details.diff === 'string' || visibleText,
       )
       const open = expanded && hasBody
       const fileContextProps = isFileTool
@@ -281,7 +543,7 @@ window.__ModuleLoader__.load({
           if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
           fileContextProps?.onKeyDown?.(event)
         },
-      }, h(TextShimmer, null, `${pathLabel(path, cwd, home)}${line && toolName !== 'write' ? `:${line}` : ''}`)) : null
+      }, h(TextShimmer, null, `${displayPathLabel(path, cwd, home, resolvedLang)}${line && toolName !== 'write' ? `:${line}` : ''}`)) : null
 
       const collapsedContent = state === 'preparing' ? null : h(React.Fragment, null,
         isFileTool ? h(React.Fragment, null,
@@ -289,8 +551,12 @@ window.__ModuleLoader__.load({
           Tooltip ? h(Tooltip, { label: fileTip, side: 'top', delayMs: 400, portal: true }, fileButton) : fileButton)
           : summary ? h(React.Fragment, null,
             h('span', { className: 'pi-tools-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
-            h('span', { className: `pi-tools-summary${state === 'error' ? ' pi-tools-error' : state === 'stopped' ? ' pi-tools-stopped' : ''}` },
-              h(TextShimmer, null, summary))) : null,
+            h('span', {
+              className: `pi-tools-summary${state === 'error' ? ' pi-tools-error' : state === 'stopped' ? ' pi-tools-stopped' : ''}`,
+              title: summaryTitle,
+            },
+            h(TextShimmer, null, summary))) : null,
+        !settledWithCue && commitPill ? h(Tag, { tone: 'neutral', className: 'pi-tools-commit-tag', title: commitPill }, commitPill) : null,
         !settledWithCue && kb !== null ? h(TextShimmer, { className: 'pi-tools-suffix' }, t('streamingKb', { kb })) : null,
         !settledWithCue && totals && state === 'ok' ? h(TextShimmer, { className: 'pi-tools-suffix pi-tools-diff-stat' },
           h('span', { className: 'pi-tools-diff-added' }, `+${totals.added}`), ' ',
@@ -306,7 +572,7 @@ window.__ModuleLoader__.load({
           body = h(CodeBlock, { code: details.diff, lang: 'diff', diff: true, copyLabel: ct('copy'), copiedLabel: ct('copied'), toolbarLabels: labels.code, className: 'pi-tools-block' })
         } else if (toolName === 'read' && readLines) {
           body = h(ReadBlock, {
-            label: pathLabel(meta.path || path, cwd, home),
+            label: displayPathLabel(meta.path || path, cwd, home, resolvedLang),
             lines: readLines,
             totalLines: meta.totalLines,
             lang: languageForPath(meta.path || path),
@@ -333,16 +599,16 @@ window.__ModuleLoader__.load({
           body = h(React.Fragment, null,
             codeInput ? h(CodeBlock, { code: codeInput, lang: 'javascript', copyLabel: ct('copy'), copiedLabel: ct('copied'), toolbarLabels: labels.code, className: 'pi-tools-block' }) : null,
             settled && !calls.length && !block.isError ? h('div', { className: 'pi-tools-note' }, t('noCalls')) : null,
-            text ? ioCard([{ label: t('output'), text, isError: state === 'error' }]) : null)
+            visibleText ? ioCard([{ label: t('output'), text: visibleText, isError: state === 'error' }]) : null)
         } else if (toolName === 'tool_search') {
           body = h(React.Fragment, null,
             loaded.length ? h('ul', { className: 'pi-tools-loaded' }, loaded.map(name => h('li', { key: name }, h(Tag, null, name)))) : null,
             ioCard([
               queryInput ? { label: t('input'), text: queryInput, isError: false } : null,
-              text ? { label: t('output'), text, isError: state === 'error' } : null,
+              visibleText ? { label: t('output'), text: visibleText, isError: state === 'error' } : null,
             ]))
-        } else if (text) {
-          body = ioCard([{ label: t('output'), text, isError: state === 'error' }])
+        } else if (visibleText) {
+          body = ioCard([{ label: t('output'), text: visibleText, isError: state === 'error' }])
         }
       }
 
@@ -526,6 +792,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState(undefined)
       const [notice, setNotice] = React.useState(undefined)
       const [busy, setBusy] = React.useState(undefined)
+      const [confirmAction, setConfirmAction] = React.useState(null)
       const uid = React.useId()
       const ready = Array.isArray(catalog?.tools) && Array.isArray(catalog?.defaults)
       const tools = ready ? catalog.tools : []
@@ -559,7 +826,8 @@ window.__ModuleLoader__.load({
           : selected.filter(name => !changed.has(name)))
       }
       const locked = saving || Boolean(busy)
-      const close = () => { if (!locked) setOpen(false) }
+      const close = () => { if (!locked) { setConfirmAction(null); setOpen(false) } }
+      const closeConfirm = () => { if (!locked) setConfirmAction(null) }
       const run = async (kind, body, describe) => {
         if (!ready || locked) return
         setBusy(kind)
@@ -576,13 +844,21 @@ window.__ModuleLoader__.load({
       const saveDefaults = () => run('defaults', { action: 'save-defaults', tools: [...selected] }, () => t('defaultsSaved'))
       const resetDefaults = () => run('defaults', { action: 'save-defaults', tools: null }, () => t('defaultsReset'))
       const refreshMcp = () => run('mcp', { action: 'refresh-mcp' }, result => mcpSummary(result?.servers ?? [], t))
-      const resetDefaultsBtn = h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: resetDefaults, title: Tooltip ? undefined : t('customDefaults') }, t('resetDefaults'))
+      const runConfirmed = async () => {
+        const action = confirmAction
+        if (!action || !ready || locked) return
+        if (action === 'saveDefaults') await saveDefaults()
+        else if (action === 'resetDefaults') await resetDefaults()
+        else if (action === 'refreshMcp') await refreshMcp()
+        setConfirmAction(null)
+      }
+      const resetDefaultsBtn = h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setConfirmAction('resetDefaults'), title: Tooltip ? undefined : t('customDefaults') }, t('resetDefaults'))
       const extraActions = h(React.Fragment, null,
-        h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: saveDefaults }, t('saveDefaults')),
+        h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setConfirmAction('saveDefaults') }, t('saveDefaults')),
         catalog?.customDefaults
           ? (Tooltip ? h(Tooltip, { label: t('customDefaults'), side: 'top', delayMs: 400, portal: true }, resetDefaultsBtn) : resetDefaultsBtn)
           : null,
-        h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: refreshMcp },
+        h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setConfirmAction('refreshMcp') },
           t(busy === 'mcp' ? 'refreshingMcp' : 'refreshMcp')))
       const commit = async () => {
         if (!ready || locked) return
@@ -611,7 +887,8 @@ window.__ModuleLoader__.load({
         h('span', { className: 'pi-tools-section-count' },
           t('sectionCount', { selected: count, total: section.tools.length })))
       }
-      const status = [t('selectedCount', { selected: tools.filter(tool => selectedSet.has(tool.name)).length, total: tools.length }),
+      const selectedCount = tools.filter(tool => selectedSet.has(tool.name)).length
+      const status = [t('selectedCount', { selected: selectedCount, total: tools.length }),
         filtering ? t('matchCount', { count: matchCount }) : ''].filter(Boolean).join(' · ')
       const renderSection = (section, index) => {
         const isFolded = folded(section)
@@ -655,9 +932,16 @@ window.__ModuleLoader__.load({
               })))))
       }
       const triggerButton = h(Button, { variant: 'ghost', title: customLabel && !Tooltip ? customLabel : undefined, 'aria-label': customLabel, onClick: () => {
-        setDraft(undefined); setQuery(''); setSelectedOnly(false); setError(undefined); setNotice(undefined); setOpen(true); void reload()
+        setDraft(undefined); setQuery(''); setSelectedOnly(false); setError(undefined); setNotice(undefined); setConfirmAction(null); setOpen(true); void reload()
       } }, t('tools'), customized
         ? h('span', { className: 'pi-tools-trigger-count', 'aria-hidden': true }, `${activeCount}/${tools.length}`) : null)
+      const confirmSpec = open && confirmAction === 'saveDefaults'
+        ? { title: t('saveDefaultsTitle'), description: t('saveDefaultsDesc', { selected: selectedCount, total: tools.length }), confirmLabel: t('saveDefaults'), destructive: false }
+        : open && confirmAction === 'resetDefaults'
+          ? { title: t('resetDefaultsTitle'), description: t('resetDefaultsDesc'), confirmLabel: t('resetDefaults'), destructive: true }
+          : open && confirmAction === 'refreshMcp'
+            ? { title: t('refreshMcpTitle'), description: t('refreshMcpDesc'), confirmLabel: t(busy === 'mcp' ? 'refreshingMcp' : 'refreshMcp'), destructive: true }
+            : null
       return h(React.Fragment, null,
         customLabel && Tooltip ? h(Tooltip, { label: customLabel, side: 'top', delayMs: 400, disabled: open, portal: true }, triggerButton) : triggerButton,
         h(Modal, {
@@ -700,7 +984,26 @@ window.__ModuleLoader__.load({
           h('div', { className: 'pi-tools-options-list' },
             shown.length ? shown.map(renderSection) : h('p', { className: 'pi-tools-options-empty' }, t('noMatches')))),
         notice ? h('p', { role: 'status', className: 'pi-tools-notice' }, notice) : null,
-        error ? h('p', { role: 'alert', className: 'pi-tools-error' }, error) : null))
+        error ? h('p', { role: 'alert', className: 'pi-tools-error' }, error) : null),
+        confirmSpec ? h(Modal, {
+          open: true,
+          onClose: closeConfirm,
+          title: confirmSpec.title,
+          description: confirmSpec.description,
+          closeLabel: t('close'),
+          tone: 'warning',
+          backdropBlur: false,
+          className: 'pi-tools-confirm',
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', disabled: locked, 'data-modal-autofocus': true, onClick: closeConfirm }, t('cancel')),
+            h(Button, {
+              variant: 'primary',
+              className: confirmSpec.destructive ? 'pi-tools-danger-fill' : undefined,
+              disabled: !ready || locked,
+              'aria-busy': locked || undefined,
+              onClick: () => void runConfirmed(),
+            }, confirmSpec.confirmLabel)),
+        }) : null)
     }
 
     return {
@@ -766,7 +1069,8 @@ window.__ModuleLoader__.load({
                 },
               }
             }, [fallbackBase, fallbackInjected, localeRev])
-            return h(PiToolView, { ...props, ...(nativeBound ?? fallbackNative ?? undefined), t, ct })
+            const lang = resolveLang(localeSnap)
+            return h(PiToolView, { ...props, ...(nativeBound ?? fallbackNative ?? undefined), t, ct, lang })
           }
 
           for (const key of DIRECT_KEYS) {
@@ -795,7 +1099,10 @@ window.__ModuleLoader__.load({
           }
         })
       },
-      _internal: { isPiCall, parseJson, rowState, duration, callSummary, pathLabel, streamingKb, PiRow, PiToolView, DIRECT_KEYS, WRAPPED_KEYS },
+      _internal: {
+        isPiCall, parseJson, rowState, duration, callSummary, pathLabel, dshFsPathLabel,
+        parseDshFsEnvelopes, formatDshFsCommit, formatDshFsError, streamingKb, PiRow, PiToolView, DIRECT_KEYS, WRAPPED_KEYS,
+      },
     }
   },
   meta: () => ({
@@ -808,6 +1115,7 @@ window.__ModuleLoader__.load({
 .pi-tools-file{flex:0 1 auto;min-width:0;max-width:100%;margin:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));cursor:pointer;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-decoration:underline dotted;text-decoration-color:currentColor;text-decoration-thickness:1px;text-underline-offset:3px}
 .pi-tools-file:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:var(--dsw-radius-xs,4px)}
 .pi-tools-summary{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px))}
+.pi-tools-commit-tag{flex:0 1 auto;min-width:0;max-width:180px;margin-left:6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .pi-tools-suffix{flex:none;margin-left:4px;white-space:nowrap;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(24px + var(--dsh-content-font-delta,0px));font-variant-numeric:tabular-nums}
 .pi-tools-diff-stat{margin-left:10px;font-family:var(--ds-font-family-code);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 2px);transform:translateY(.5px)}
 .pi-tools-row[aria-expanded=true] .pi-tools-diff-added{color:var(--dsw-alias-state-success-primary)}
@@ -831,6 +1139,8 @@ window.__ModuleLoader__.load({
 .pi-tools-trigger-count{margin-left:6px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-active,var(--dsw-alias-interactive-bg-hover));color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
 [role="presentation"]:has(>.pi-tools-picker){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 .pi-tools-picker.pi-tools-picker{width:min(720px,100%);max-height:100%}
+.pi-tools-confirm.pi-tools-confirm{width:min(440px,100%)}
+.pi-tools-danger-fill.pi-tools-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
 .pi-tools-picker-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .pi-tools-picker .pi-tools-error{margin:10px 0 0;font-size:13px}
 .pi-tools-picker .pi-tools-notice{margin:10px 0 0;font-size:13px;color:var(--dsw-alias-label-secondary)}

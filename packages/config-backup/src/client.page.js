@@ -25,6 +25,7 @@ window.__ModuleLoader__.load({
       statConfigs: 'Plugin configs',
       statDomains: 'Storage domains',
       statHomeFiles: 'Home files',
+      statDshFs: 'DSH-FS files',
       statCredentials: 'Credentials',
       optionsTitle: 'Export options',
       optSecrets: 'Include plugin secret fields',
@@ -42,6 +43,7 @@ window.__ModuleLoader__.load({
       sectionConfigs: 'Plugin & Host config overrides',
       sectionDomains: 'Host & plugin storage domains',
       sectionHomeFiles: 'Home-level files (~/.dsh)',
+      sectionDshFs: 'DSH-FS files (~/.dsh/fs)',
       sectionCredentials: 'Credential files (sensitive)',
       selectAll: 'Select all',
       selectDefault: 'Defaults',
@@ -51,7 +53,7 @@ window.__ModuleLoader__.load({
       exportPlain: '{n} selected · Plaintext',
       exportEncrypted: '{n} selected · Encrypted',
       exporting: 'Exporting…',
-      exportDone: 'Exported {filename} ({size}) — {configs} configs, {domains} domains, {files} home files.',
+      exportDone: 'Exported {filename} ({size}) — {configs} configs, {domains} domains, {files} home files, {dshFs} DSH-FS files.',
       exportFailed: 'Export failed',
       keysCount: '{n} keys',
       secretBadge: '{n} secret',
@@ -73,6 +75,11 @@ window.__ModuleLoader__.load({
       note_scheduleJobs: 'Scheduled jobs',
       note_sessionIds: 'Contains session IDs; usually unneeded across machines',
       note_unknownDomain: 'Third-party open storage domain',
+      note_migratedToDshFs: 'Migrated to ~/.dsh/fs (backed up under DSH-FS files)',
+      dshFsFilesCount: '{selected}/{total} files',
+      dshFsOversized: '> 6 MB budget',
+      dshFsShowFiles: 'Files',
+      dshFsHideFiles: 'Hide files',
       dropTitle: 'Select or drop a backup JSON file',
       dropHint: 'Only installed plugins and active storage domains in this profile will be restored.',
       chooseFile: 'Choose file',
@@ -110,7 +117,7 @@ window.__ModuleLoader__.load({
       applyBtn: 'Apply selected ({n})',
       applying: 'Applying…',
       confirmTitle: 'Apply backup to profile “{profile}”?',
-      confirmBody: 'This will update {configs} config overrides, {domains} storage domains, {files} home files, and {creds} credential files on this Host.',
+      confirmBody: 'This will update {configs} config overrides, {domains} storage domains, {files} home files, {dshFs} DSH-FS files, and {creds} credential files on this Host.',
       confirmReplaceWarn: 'Replace mode is active: local table records not present in the backup will be deleted.',
       confirmCredWarn: 'Replace mode: credential files (.credentials.yaml / .env) will be overwritten entirely, and local-only keys will be removed.',
       confirmCredMergeWarn: 'Credential files (.credentials.yaml / .env) will be merged by key: backup keys override matching local keys, and local-only keys are kept.',
@@ -141,6 +148,7 @@ window.__ModuleLoader__.load({
       statConfigs: '插件配置',
       statDomains: '数据域',
       statHomeFiles: '全局文件',
+      statDshFs: 'DSH-FS 文件',
       statCredentials: '凭据文件',
       optionsTitle: '导出选项',
       optSecrets: '包含插件密钥字段',
@@ -158,6 +166,7 @@ window.__ModuleLoader__.load({
       sectionConfigs: '插件与宿主配置覆写',
       sectionDomains: '宿主与插件数据域',
       sectionHomeFiles: '全局文件（~/.dsh）',
+      sectionDshFs: 'DSH-FS 文件（~/.dsh/fs）',
       sectionCredentials: '凭据文件（敏感）',
       selectAll: '全选',
       selectDefault: '推荐项',
@@ -167,7 +176,7 @@ window.__ModuleLoader__.load({
       exportPlain: '已选 {n} 项 · 明文',
       exportEncrypted: '已选 {n} 项 · 加密',
       exporting: '正在导出…',
-      exportDone: '已导出 {filename}（{size}）：{configs} 项配置、{domains} 个数据域、{files} 个全局文件。',
+      exportDone: '已导出 {filename}（{size}）：{configs} 项配置、{domains} 个数据域、{files} 个全局文件、{dshFs} 个 DSH-FS 文件。',
       exportFailed: '导出失败',
       keysCount: '{n} 个配置键',
       secretBadge: '含 {n} 项密钥',
@@ -189,6 +198,11 @@ window.__ModuleLoader__.load({
       note_scheduleJobs: '定时任务配置',
       note_sessionIds: '包含会话 ID 映射，跨机器迁移通常不需要',
       note_unknownDomain: '第三方已打开的数据域',
+      note_migratedToDshFs: '已迁移至 ~/.dsh/fs（在 DSH-FS 文件中备份）',
+      dshFsFilesCount: '已选 {selected}/{total} 个文件',
+      dshFsOversized: '超出 6 MB 预算',
+      dshFsShowFiles: '展开文件',
+      dshFsHideFiles: '收起文件',
       dropTitle: '选择或拖入备份 JSON 文件',
       dropHint: '仅还原当前 profile 中已安装的插件配置和已启用的数据域，未安装项自动跳过。',
       chooseFile: '选择文件',
@@ -226,7 +240,7 @@ window.__ModuleLoader__.load({
       applyBtn: '应用所选恢复 ({n})',
       applying: '正在恢复…',
       confirmTitle: '确认将备份恢复到 “{profile}”？',
-      confirmBody: '本次将写入 {configs} 项插件配置、{domains} 个数据域、{files} 个全局文件和 {creds} 个凭据文件。',
+      confirmBody: '本次将写入 {configs} 项插件配置、{domains} 个数据域、{files} 个全局文件、{dshFs} 个 DSH-FS 文件和 {creds} 个凭据文件。',
       confirmReplaceWarn: '当前为“完全替换”模式：数据表中未出现在备份里的本机记录将被删除。',
       confirmCredWarn: '完全替换模式：将整体覆盖本机凭据文件（.credentials.yaml / .env），本机独有的键会被删除。',
       confirmCredMergeWarn: '将按键合并凭据文件（.credentials.yaml / .env）：备份中的键覆盖本机同名键，本机独有的键会保留。',
@@ -317,6 +331,7 @@ window.__ModuleLoader__.load({
         const [selConfigs, setSelConfigs] = React.useState(() => new Set())
         const [selDomains, setSelDomains] = React.useState(() => new Set())
         const [selHomeFiles, setSelHomeFiles] = React.useState(() => new Set())
+        const [selDshFs, setSelDshFs] = React.useState(() => new Set())
         const [selCredentials, setSelCredentials] = React.useState(() => new Set())
         const [includeSecrets, setIncludeSecrets] = React.useState(false)
         const [includeCredentials, setIncludeCredentials] = React.useState(false)
@@ -343,6 +358,7 @@ window.__ModuleLoader__.load({
         const [impConfigs, setImpConfigs] = React.useState(() => new Set())
         const [impDomains, setImpDomains] = React.useState(() => new Set())
         const [impHomeFiles, setImpHomeFiles] = React.useState(() => new Set())
+        const [impDshFs, setImpDshFs] = React.useState(() => new Set())
         const [impCredentials, setImpCredentials] = React.useState(() => new Set())
         const [confirmOpen, setConfirmOpen] = React.useState(false)
         const [applying, setApplying] = React.useState(false)
@@ -357,6 +373,7 @@ window.__ModuleLoader__.load({
             setSelConfigs(new Set(data.configs.filter(i => i.defaultSelected).map(i => i.id)))
             setSelDomains(new Set(data.domains.filter(i => i.defaultSelected).map(i => i.name)))
             setSelHomeFiles(new Set(data.homeFiles.filter(i => i.defaultSelected).map(i => i.id)))
+            setSelDshFs(new Set((data.dshFs ?? []).filter(i => i.defaultSelected).map(i => i.relPath)))
             setSelCredentials(new Set())
           } catch (error) {
             setInvError(`${t('loadFailed')}: ${error.message}`)
@@ -378,7 +395,7 @@ window.__ModuleLoader__.load({
           })
         }
 
-        const selectedExportCount = selConfigs.size + selDomains.size + selHomeFiles.size + (includeCredentials ? selCredentials.size : 0)
+        const selectedExportCount = selConfigs.size + selDomains.size + selHomeFiles.size + selDshFs.size + (includeCredentials ? selCredentials.size : 0)
 
         const downloadBundle = data => {
           const blob = new Blob([`${JSON.stringify(data.bundle, null, 2)}\n`], { type: 'application/json;charset=utf-8' })
@@ -410,6 +427,7 @@ window.__ModuleLoader__.load({
                 configIds: [...selConfigs],
                 domainNames: [...selDomains],
                 homeFileIds: [...selHomeFiles],
+                dshFsPaths: [...selDshFs],
                 credentialIds: includeCredentials ? [...selCredentials] : [],
                 includeSecrets,
                 includeCredentials,
@@ -418,15 +436,18 @@ window.__ModuleLoader__.load({
               }),
             })
             downloadBundle(data)
+            const warnings = Array.isArray(data.warnings) ? data.warnings : []
             setExportNotice({
-              tone: 'success',
+              tone: warnings.length > 0 ? 'warn' : 'success',
               text: tf('exportDone', {
                 filename: data.filename,
                 size: formatBytes(data.bytes),
                 configs: data.stats.configs,
                 domains: data.stats.domains,
                 files: data.stats.homeFiles,
+                dshFs: data.stats.dshFs ?? 0,
               }),
+              warnings,
             })
           } catch (error) {
             setExportNotice({ tone: 'error', text: `${t('exportFailed')}: ${error.message}` })
@@ -449,6 +470,7 @@ window.__ModuleLoader__.load({
             setImpConfigs(new Set(data.configs.filter(i => i.defaultSelected).map(i => i.id)))
             setImpDomains(new Set(data.domains.filter(i => i.defaultSelected).map(i => i.name)))
             setImpHomeFiles(new Set(data.homeFiles.filter(i => i.defaultSelected).map(i => i.id)))
+            setImpDshFs(new Set((data.dshFs ?? []).filter(i => i.defaultSelected).map(i => i.relPath)))
             setImpCredentials(new Set())
             setExpanded(new Set())
           } catch (error) {
@@ -493,11 +515,12 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const selectedImportCount = impConfigs.size + impDomains.size + impHomeFiles.size + impCredentials.size
+        const selectedImportCount = impConfigs.size + impDomains.size + impHomeFiles.size + impDshFs.size + impCredentials.size
         const isReplace = tableMode === 'replace'
         const replaceCount = !preview ? 0
           : preview.configs.filter(i => impConfigs.has(i.id) && i.status === 'modified').length
             + preview.homeFiles.filter(i => impHomeFiles.has(i.id) && i.status === 'modified').length
+            + (preview.dshFs ?? []).filter(i => impDshFs.has(i.relPath) && i.status === 'modified').length
             + (preview.credentials ?? []).filter(i => impCredentials.has(i.id) && i.status === 'modified').length
             + preview.domains.filter(i => impDomains.has(i.name)).reduce((n, i) => n + (i.tableSummary
               ? i.tableSummary.modified + i.tableSummary.removed
@@ -517,6 +540,7 @@ window.__ModuleLoader__.load({
                   configIds: [...impConfigs],
                   domainNames: [...impDomains],
                   homeFileIds: [...impHomeFiles],
+                  dshFsPaths: [...impDshFs],
                   credentialIds: [],
                   includeSecrets: false,
                   includeCredentials: false,
@@ -542,11 +566,15 @@ window.__ModuleLoader__.load({
                 configIds: [...impConfigs],
                 domainNames: [...impDomains],
                 homeFileIds: [...impHomeFiles],
+                dshFsPaths: [...impDshFs],
                 credentialIds: [...impCredentials],
                 expectedHashes: {
                   homeFiles: Object.fromEntries((preview?.homeFiles ?? [])
                     .filter(i => impHomeFiles.has(i.id) && Object.hasOwn(i, 'baseSha256'))
                     .map(i => [i.id, i.baseSha256])),
+                  dshFs: Object.fromEntries((preview?.dshFs ?? [])
+                    .filter(i => impDshFs.has(i.relPath) && Object.hasOwn(i, 'baseSha256'))
+                    .map(i => [i.relPath, i.baseSha256])),
                   credentials: Object.fromEntries((preview?.credentials ?? [])
                     .filter(i => impCredentials.has(i.id) && Object.hasOwn(i, 'baseSha256'))
                     .map(i => [i.id, i.baseSha256])),
@@ -604,6 +632,19 @@ window.__ModuleLoader__.load({
           }
           if (!inventory) return null
           const showUnencryptedWarn = (includeSecrets || (includeCredentials && selCredentials.size > 0)) && passphrase.length === 0
+          const dshFsItems = inventory.dshFs ?? []
+          const dshFsGroups = []
+          const dshFsGroupMap = new Map()
+          for (const item of dshFsItems) {
+            let group = dshFsGroupMap.get(item.area)
+            if (!group) {
+              group = { area: item.area, plugin: item.plugin, items: [], bytes: 0 }
+              dshFsGroupMap.set(item.area, group)
+              dshFsGroups.push(group)
+            }
+            group.items.push(item)
+            group.bytes += item.bytes
+          }
 
           return h(React.Fragment, null,
             h('div', { className: 'cb-stats' },
@@ -616,6 +657,9 @@ window.__ModuleLoader__.load({
               h('div', { className: 'cb-stat' },
                 h('span', { className: 'cb-stat-label' }, t('statHomeFiles')),
                 h('span', { className: 'cb-stat-val' }, `${selHomeFiles.size} / ${inventory.homeFiles.length}`)),
+              h('div', { className: 'cb-stat' },
+                h('span', { className: 'cb-stat-label' }, t('statDshFs')),
+                h('span', { className: 'cb-stat-val' }, `${selDshFs.size} / ${dshFsItems.length}`)),
               h('div', { className: 'cb-stat' },
                 h('span', { className: 'cb-stat-label' }, t('statCredentials')),
                 h('span', { className: 'cb-stat-val' }, `${includeCredentials ? selCredentials.size : 0} / ${inventory.credentials.length}`))),
@@ -746,6 +790,88 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'cb-note' }, formatBytes(item.bytes))))
                 }))),
 
+            h('section', { className: 'cb-card' },
+              h('div', { className: 'cb-card-head' },
+                h('h2', { className: 'cb-card-title' }, t('sectionDshFs')),
+                h('div', { className: 'cb-card-actions' },
+                  h(Button, { size: 'sm', variant: 'ghost', onClick: () => setSelDshFs(new Set(dshFsItems.filter(i => i.defaultSelected).map(i => i.relPath))) }, t('selectDefault')),
+                  h(Button, { size: 'sm', variant: 'ghost', onClick: () => setSelDshFs(new Set(dshFsItems.filter(i => !i.oversized).map(i => i.relPath))) }, t('selectAll')),
+                  h(Button, { size: 'sm', variant: 'ghost', onClick: () => setSelDshFs(new Set()) }, t('clearAll')))),
+              (inventory.dshFsWarnings ?? []).length > 0
+                ? h('div', { className: 'cb-banner', 'data-tone': 'warn' },
+                  h(IconWarningTriangleOutlineRegular, { size: 15 }),
+                  h('div', { className: 'cb-banner-text' },
+                    inventory.dshFsWarnings.map((msg, idx) => h('div', { key: idx }, msg))))
+                : null,
+              dshFsGroups.length === 0
+                ? h('p', { className: 'cb-note' }, t('emptySection'))
+                : h('ul', { className: 'cb-list' }, dshFsGroups.map(group => {
+                  if (group.items.length === 1) {
+                    const item = group.items[0]
+                    const checked = selDshFs.has(item.relPath)
+                    return h('li', { key: item.relPath, className: 'cb-row', 'data-selected': checked || undefined, 'data-disabled': item.oversized || undefined },
+                      h('div', { className: 'cb-row-main' },
+                        h(Checkbox, { checked, disabled: item.oversized, label: h('span', { className: 'cb-sr-only' }, `~/.dsh/fs/${item.relPath}`), onChange: next => toggleSet(setSelDshFs, item.relPath, next) }),
+                        h('div', { className: 'cb-row-copy' },
+                          h('div', { className: 'cb-row-top' },
+                            h('span', { className: 'cb-row-name cb-mono' }, `~/.dsh/fs/${item.relPath}`),
+                            h(Tag, { tone: 'quiet' }, item.plugin),
+                            h(Tag, { tone: 'quiet' }, tf('linesCount', { n: item.lines })),
+                            item.oversized ? h(Tag, { tone: 'danger' }, t('dshFsOversized')) : null)),
+                        h('span', { className: 'cb-note' }, formatBytes(item.bytes))))
+                  }
+                  const selectable = group.items.filter(i => !i.oversized)
+                  const selectedInGroup = selectable.filter(i => selDshFs.has(i.relPath)).length
+                  const groupChecked = selectable.length > 0 && selectedInGroup === selectable.length
+                  const expKey = `area:${group.area}`
+                  const isOpen = expanded.has(expKey)
+                  const oversizedCount = group.items.length - selectable.length
+                  return h('li', { key: group.area, className: 'cb-row', 'data-selected': selectedInGroup > 0 || undefined, 'data-disabled': selectable.length === 0 || undefined },
+                    h('div', { className: 'cb-row-main' },
+                      h(Checkbox, {
+                        checked: groupChecked,
+                        disabled: selectable.length === 0,
+                        label: h('span', { className: 'cb-sr-only' }, `~/.dsh/fs/${group.area}/`),
+                        onChange: next => {
+                          setSelDshFs(prev => {
+                            const updated = new Set(prev)
+                            for (const entry of selectable) {
+                              if (next) updated.add(entry.relPath)
+                              else updated.delete(entry.relPath)
+                            }
+                            return updated
+                          })
+                        },
+                      }),
+                      h('div', { className: 'cb-row-copy' },
+                        h('div', { className: 'cb-row-top' },
+                          h('span', { className: 'cb-row-name cb-mono' }, `~/.dsh/fs/${group.area}/`),
+                          h(Tag, { tone: 'quiet' }, group.plugin),
+                          h(Tag, { tone: 'quiet' }, tf('dshFsFilesCount', { selected: selectedInGroup, total: group.items.length })),
+                          oversizedCount > 0 ? h(Tag, { tone: 'danger' }, t('dshFsOversized')) : null)),
+                      h('div', { className: 'cb-row-right' },
+                        h('span', { className: 'cb-note' }, formatBytes(group.bytes)),
+                        h(Button, {
+                          size: 'sm',
+                          variant: 'ghost',
+                          icon: h(isOpen ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 13 }),
+                          onClick: () => toggleExpand(expKey),
+                        }, isOpen ? t('dshFsHideFiles') : t('dshFsShowFiles')))),
+                    isOpen
+                      ? h('ul', { className: 'cb-sublist' }, group.items.map(item => {
+                        const checked = selDshFs.has(item.relPath)
+                        return h('li', { key: item.relPath, className: 'cb-row-main', 'data-disabled': item.oversized || undefined },
+                          h(Checkbox, { checked, disabled: item.oversized, label: h('span', { className: 'cb-sr-only' }, `~/.dsh/fs/${item.relPath}`), onChange: next => toggleSet(setSelDshFs, item.relPath, next) }),
+                          h('div', { className: 'cb-row-copy' },
+                            h('div', { className: 'cb-row-top' },
+                              h('span', { className: 'cb-row-name cb-mono' }, item.relPath),
+                              h(Tag, { tone: 'quiet' }, tf('linesCount', { n: item.lines })),
+                              item.oversized ? h(Tag, { tone: 'danger' }, t('dshFsOversized')) : null)),
+                          h('span', { className: 'cb-note' }, formatBytes(item.bytes)))
+                      }))
+                      : null)
+                }))),
+
             includeCredentials
               ? h('section', { className: 'cb-card' },
                 h('div', { className: 'cb-card-head' },
@@ -767,10 +893,15 @@ window.__ModuleLoader__.load({
 
             exportNotice
               ? h('div', { className: 'cb-banner', 'data-tone': exportNotice.tone, role: exportNotice.tone === 'error' ? 'alert' : 'status' },
-                exportNotice.tone === 'error'
+                exportNotice.tone === 'error' || exportNotice.tone === 'warn'
                   ? h(IconWarningTriangleOutlineRegular, { size: 15 })
                   : h(IconCheckOutlineRegular, { size: 15 }),
-                h('span', { className: 'cb-banner-text' }, exportNotice.text))
+                h('div', { className: 'cb-banner-text' },
+                  h('div', null, exportNotice.text),
+                  (exportNotice.warnings ?? []).length > 0
+                    ? h('div', { className: 'cb-results' },
+                      exportNotice.warnings.map((msg, idx) => h('div', { key: idx, className: 'cb-result-line' }, msg)))
+                    : null))
               : null,
 
             h('div', { className: 'cb-footer-bar' },
@@ -788,8 +919,9 @@ window.__ModuleLoader__.load({
           const filteredConfigs = (preview?.configs ?? []).filter(matchesFilter)
           const filteredDomains = (preview?.domains ?? []).filter(matchesFilter)
           const filteredHomeFiles = (preview?.homeFiles ?? []).filter(matchesFilter)
+          const filteredDshFs = (preview?.dshFs ?? []).filter(matchesFilter)
           const filteredCredentials = (preview?.credentials ?? []).filter(matchesFilter)
-          const totalFiltered = filteredConfigs.length + filteredDomains.length + filteredHomeFiles.length + filteredCredentials.length
+          const totalFiltered = filteredConfigs.length + filteredDomains.length + filteredHomeFiles.length + filteredDshFs.length + filteredCredentials.length
 
           return h(React.Fragment, null,
             h('input', {
@@ -960,6 +1092,7 @@ window.__ModuleLoader__.load({
                         setImpConfigs(new Set(preview.configs.filter(i => i.defaultSelected).map(i => i.id)))
                         setImpDomains(new Set(preview.domains.filter(i => i.defaultSelected).map(i => i.name)))
                         setImpHomeFiles(new Set(preview.homeFiles.filter(i => i.defaultSelected).map(i => i.id)))
+                        setImpDshFs(new Set((preview.dshFs ?? []).filter(i => i.defaultSelected).map(i => i.relPath)))
                       },
                     }, t('selectChanged')),
                     h(Button, {
@@ -969,6 +1102,7 @@ window.__ModuleLoader__.load({
                         setImpConfigs(new Set())
                         setImpDomains(new Set())
                         setImpHomeFiles(new Set())
+                        setImpDshFs(new Set())
                         setImpCredentials(new Set())
                       },
                     }, t('clearAll')))),
@@ -1057,6 +1191,37 @@ window.__ModuleLoader__.load({
                               h('span', { className: 'cb-row-name cb-mono' }, `~/.dsh/${item.relPath}`),
                               h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status)),
                               item.added || item.removed ? h(Tag, { tone: 'quiet' }, `+${item.added} -${item.removed}`) : null)),
+                          item.lines.length > 0
+                            ? h('div', { className: 'cb-row-right' },
+                              h(Button, {
+                                size: 'sm',
+                                variant: 'ghost',
+                                icon: h(isOpen ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular, { size: 13 }),
+                                onClick: () => toggleExpand(expKey),
+                              }, isOpen ? t('hideDiff') : t('showDiff')))
+                            : null),
+                        isOpen && item.lines.length > 0 ? renderTextDiff(item.lines, item.truncated) : null)
+                    })))
+                  : null,
+
+                filteredDshFs.length > 0
+                  ? h('section', { className: 'cb-card' },
+                    h('h2', { className: 'cb-card-title' }, t('sectionDshFs')),
+                    h('ul', { className: 'cb-list' }, filteredDshFs.map(item => {
+                      const disabled = item.status === 'uninstalled' || item.status === 'incompatible'
+                      const checked = !disabled && impDshFs.has(item.relPath)
+                      const expKey = `dshfs:${item.relPath}`
+                      const isOpen = expanded.has(expKey)
+                      return h('li', { key: item.relPath, className: 'cb-row', 'data-selected': checked || undefined, 'data-disabled': disabled || undefined },
+                        h('div', { className: 'cb-row-main' },
+                          h(Checkbox, { checked, disabled, label: h('span', { className: 'cb-sr-only' }, `~/.dsh/fs/${item.relPath}`), onChange: next => toggleSet(setImpDshFs, item.relPath, next) }),
+                          h('div', { className: 'cb-row-copy' },
+                            h('div', { className: 'cb-row-top' },
+                              h('span', { className: 'cb-row-name cb-mono' }, `~/.dsh/fs/${item.relPath}`),
+                              h(Tag, { tone: statusTagTone(item.status) }, statusLabel(item.status)),
+                              item.plugin && item.plugin !== 'unknown' ? h(Tag, { tone: 'quiet' }, item.plugin) : null,
+                              item.added || item.removed ? h(Tag, { tone: 'quiet' }, `+${item.added} -${item.removed}`) : null),
+                            item.reason ? h('div', { className: 'cb-row-sub' }, item.reason) : null),
                           item.lines.length > 0
                             ? h('div', { className: 'cb-row-right' },
                               h(Button, {
@@ -1188,6 +1353,7 @@ window.__ModuleLoader__.load({
                 configs: impConfigs.size,
                 domains: impDomains.size,
                 files: impHomeFiles.size,
+                dshFs: impDshFs.size,
                 creds: impCredentials.size,
               })),
               tableMode === 'replace' && impDomains.size > 0
@@ -1237,8 +1403,8 @@ window.__ModuleLoader__.load({
 .cb-tabs{align-self:flex-start}
 .cb-tab-label{display:inline-flex;align-items:center;gap:6px}
 .cb-tabpanel{display:flex;flex-direction:column;gap:18px}
-.cb-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-@container (max-width:680px){.cb-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.cb-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+@container (max-width:760px){.cb-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .cb-stat{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);min-width:0}
 .cb-stat-label{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .cb-stat-val{font-size:20px;line-height:28px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -1265,6 +1431,8 @@ window.__ModuleLoader__.load({
 .cb-pass-row>*,.cb-pass-row input{min-width:0;width:100%}
 @container (max-width:640px){.cb-pass-row{grid-template-columns:minmax(0,1fr)}}
 .cb-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.cb-sublist{list-style:none;margin:0 0 0 26px;padding:8px 0 0;border-top:.5px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column;gap:6px}
+@container (max-width:560px){.cb-sublist{margin-left:0}}
 .cb-row{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-base);transition:border-color .15s}
 .cb-row[data-selected=true]{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 42%,var(--dsw-alias-border-l2))}
 .cb-row[data-disabled=true]{opacity:.68}

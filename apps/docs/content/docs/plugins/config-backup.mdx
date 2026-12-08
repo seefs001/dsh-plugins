@@ -1,25 +1,29 @@
 ---
 title: 配置备份
-description: 将 Host 与插件中对话无关的配置和数据导出为单个可迁移文件，并在侧栏页面以差异预览方式仅还原当前已装插件。
+description: 将 Host、插件配置与白名单化的 ~/.dsh/fs/ 持久文件导出为单个可迁移文件（可选 AES-256-GCM 加密），并在侧栏页面以差异预览方式仅还原当前已装插件。
 ---
 
 <PluginFacts slug="config-backup" />
 
-用于跨机器或切换 profile 时迁移 Host 级配置与插件数据，自动过滤会话日志和本地缓存。
+用于跨机器或切换 profile 时迁移 Host 级配置、对话无关的插件数据与白名单化的 DSH-FS 持久文件，自动过滤会话日志、只读投影和运行态缓存。
 
 ## 安装
 
 <InstallCommand slug="config-backup" />
 
-## 备份范围
+## 5 类备份范围
 
-- **插件与宿主配置覆写（`cordis.patch.yml`）**：通过 `configEditor` 仅导出用户显式改动项。声明为 `role("secret")` 的密钥字段默认脱敏剥离，导入时保留目标机已有密钥。
-- **对话无关的 `storageDomain`**：
-  - 默认勾选：`roles`（仅角色库）、`cheat_sheet`、`pi_tools_defaults`（`presets` 表）、`prompt_shortcut`、`acp_workbench`（`global` 与 `providers` 表）、`paseo_hub`（`global`）、`workspace`、`schedule`。
-  - 默认不勾选（可选）：`session_groups` 以及其他未收录的已打开数据域。
-  - 始终排除：缓存与会话产物（`session_projcache`、`dsh-context`、`auto_review_log`、`message_actions`、`forge_panel_change_requests`、`canvas`）。
-- **全局文件**：`~/.dsh/AGENTS.md` 与非空的 `~/.dsh/cordis.patch.yml`。
-- **凭据文件（手动开启）**：`~/.dsh/.credentials.yaml` 与 `~/.dsh/.env` 默认不导出；导入时默认也不勾选，需显式确认覆盖。
+1. **插件与宿主配置覆写（`cordis.patch.yml`）**：通过 `configEditor` 仅导出用户显式改动项。声明为 `role("secret")` 的密钥字段默认脱敏剥离，导入时保留目标机已有密钥。
+2. **对话无关的 `storageDomain`**：
+   - 默认勾选：`roles`（仅角色库）、`cheat_sheet`、`pi_tools_defaults`（`presets` 表）、`prompt_shortcut`、`acp_workbench`（`global` 与 `providers` 表）、`paseo_hub`（`global`）、`workspace`、`schedule`。
+   - 默认不勾选（可选）：`session_groups` 以及其他未收录的已打开数据域。
+   - **去重与旧备份兼容**：若某插件已迁移至 `~/.dsh/fs/` 且本次备份已导出其 DSH-FS 文件，会自动跳过对应的旧 `storageDomain`，避免双源重复；同时兼容将旧 v1 备份（仅含 `storageDomain`）还原到已迁移实例。
+   - 始终排除：缓存与会话产物（`session_projcache`、`dsh-context`、`auto_review_log`、`message_actions`、`forge_panel_change_requests`、`canvas`）。
+3. **全局文件**：`~/.dsh/AGENTS.md` 与非空的 `~/.dsh/cordis.patch.yml`。
+4. **凭据文件（手动开启）**：`~/.dsh/.credentials.yaml` 与 `~/.dsh/.env` 默认不导出；导入时默认也不勾选，支持合并或覆盖并需显式确认。
+5. **白名单化的 DSH-FS 持久文件（`~/.dsh/fs/`）**（新增第 5 类，单项总预算 `6 MiB`，整包请求上限 `10 MiB`）：
+   - **白名单覆盖**：`board/`（`schema/{projects,stages,labels,settings}.yaml`、任务 `tasks/*.md` 与备注 `*.notes.jsonl`）、`memorials/`（`_index.yaml`、`<memId>/{brief.md,board.json}`）、`roles/`（`_order.yaml`、`<roleId>/ROLE.md`、`<roleId>/skills/*/SKILL.md`）、`snippets/`（`_meta.yaml`、`<safeId>.md`）以及 `prefs/{model-favorites,session-groups,cheat-sheet}.yaml`。
+   - **严格排除**：`~/.dsh/ro/`、`~/.dsh/run/`、`_SCHEMA.md`、`_created.jsonl`、`board/schema/assets.json`、`board/sessions/*`、`roles/sessions/*`、`memorials/*/{annotations.jsonl,decision.json,revisions/}`、`*.error.json`、`*.conflict.md`、`.migrated*.json`、`paseo/` 远端副本以及一切符号链接。超出体积预算的文件会明确列出警告并跳过。
 
 ## 使用步骤
 
@@ -28,7 +32,7 @@ description: 将 Host 与插件中对话无关的配置和数据导出为单个�
 
 ### 导出单文件备份
 
-在左侧栏打开 **配置备份**，切换到 **导出备份**。按需勾选配置项、数据域与全局文件；跨机迁移时建议保持 **主目录路径归一化（`{{$HOME}}`）** 开启。如需包含密钥或凭据，请设置加密口令（AES-256-GCM），点击 **导出备份文件** 下载 `.json`。
+在左侧栏打开 **配置备份**，切换到 **导出备份**。按需勾选 5 类资产中的配置项、数据域、全局文件与 `~/.dsh/fs/` 文件；跨机迁移时建议保持 **主目录路径归一化（`{{$HOME}}`）** 开启（自动归一化含本机绝对路径的字段，如 `projects.yaml` 的 `cwd`）。如需包含密钥或凭据，请设置加密口令（`scrypt` + `AES-256-GCM`），点击 **导出备份文件** 下载 `.json`。
 
 </Step>
 <Step>
@@ -42,7 +46,7 @@ description: 将 Host 与插件中对话无关的配置和数据导出为单个�
 
 ### 仅还原已装插件
 
-选择表记录恢复方式（**合并写入** 保留本机额外记录，或 **完全替换** 与备份一致），勾选需要应用的条目后点击 **应用所选恢复** 并确认。当前 profile 未安装的插件与未激活的数据域会自动跳过，不会强行写入脏文件。
+选择表记录恢复方式（**合并写入** 保留本机额外记录，或 **完全替换** 与备份一致），勾选需要应用的条目后点击 **应用所选恢复** 并确认。当前 profile 未安装的插件、未激活的数据域与不在白名单内的 DSH-FS 路径会自动跳过；所有 DSH-FS 还原均经过 `realpath` 越界与软链校验并以 `0o644` 原子写入，同时检查预览后磁盘是否发生并发变动（stale 检查）。
 
 </Step>
 </Steps>

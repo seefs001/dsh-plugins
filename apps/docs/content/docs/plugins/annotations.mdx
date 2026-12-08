@@ -1,6 +1,6 @@
 ---
 title: 上下文标注
-description: 给 Git 改动、AI 回复和自己的消息添加标注，在输入框上方托盘管理并在下一轮自动隐式注入上下文。
+description: 给 Git 改动、AI 回复和自己的消息添加标注，在输入框上方托盘管理，通过不可变轮次批次快照在下一轮自动隐式注入上下文。
 ---
 
 <PluginFacts slug="annotations" />
@@ -17,8 +17,12 @@ description: 给 Git 改动、AI 回复和自己的消息添加标注，在输�
 - **标注 Git 改动**（需启用 Forge 变更面板）：在右侧 diff 的行评论框点「加入标注」，或在文件菜单点「标注此文件」；已添加的标注会直接回显在 diff 行间。
 - **管理与注入**：输入框上方托盘展示所有待注入标注，支持逐条勾选开关、点击跳回原文或对应 diff 文件、编辑、清空、从「已发送」历史重新加入，以及空草稿时一键「直接发送」。
 
-## 注入与存储说明
+## 注入、DSH-FS 只读批次投影与存储说明
 
-- 仅在每轮首次模型调用（`step === 1`）且存在用户消息时，将勾选的 `draft` 标注整理为 `<user-annotations>` 结构块插入用户消息之前，不影响 System Prompt 与历史前缀缓存。
-- 仅在 `session/event` 确认注入消息已写入会话日志后，才将对应标注翻为 `consumed`，避免被取消或拒绝的 step 丢失草稿。
-- 数据通过 `@deepseek-ai/dsh-storage-domain` 按会话持久化，单会话上限 80 条、全局上限 120 个会话并在写入时自动裁剪。
+- **轮次注入与 1,024 字节内联阈值**：仅在每轮首次模型调用（`step === 1`）且存在用户消息时触发，先执行 `annotateOutdatedItems()` 标注过期项，再写出不可变批次快照并插入用户消息之前（保留 `source.kind = 'annotations'` 与 `firstUserIndex` 前插，不影响 System Prompt 与历史前缀缓存）。序列化总长 `<= 1,024` 字节时直接内联 `<user-annotations>` 原文；超过 1,024 字节时自动改为指向本次不可变批次文件的紧凑指针（`<annotations pending="..." intents="..." batch="..." path="..." />`）。
+- **不可变批次快照与只读视图（`~/.dsh/run/<sessionId>/view/annotations/`）**：
+  - `turn-<turn>-<batchId>.jsonl`（只读）：每次派发生成的不可变批次文件。即使 `session/event` 确认入日志后将标注标为 `consumed` 并刷新 `pending.jsonl`，Agent 仍能完整读取已派发的批次文件，杜绝读前清空竞态。
+  - `pending.jsonl`（只读）：当前待消费视图，供观测使用。
+  - `all.json`（只读）：当前会话全量标注快照（上限 80 条）。
+  - 以上路径属于会话只读视图，绝不注册为可写根，Host 只写不读，会话归档后按策略清理。
+- **持久化**：权威数据通过 `@deepseek-ai/dsh-storage-domain`（`annotations`）按会话持久化，单会话上限 80 条、全局上限 120 个会话并在写入时自动裁剪。

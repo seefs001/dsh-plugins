@@ -1,13 +1,31 @@
 import { randomUUID } from 'node:crypto'
 import {
+  CHECKS_TTL_SECONDS,
+  DETAIL_TTL_SECONDS,
+  OVERVIEW_TTL_SECONDS,
+  createGitHubDiskCache,
+  getGithubRoRoot,
+  resolveIssueDetailPath,
+  resolveItemDetailPath,
+  resolvePrChecksPath,
+  resolvePrDetailPath,
+  resolveRepoCacheDir,
+  resolveRepoIndexPath,
+  resolveRepoOverviewPath,
+} from './cache.js'
+import { getDshFsBus } from './dsh-fs.js'
+import {
   classifyGhError,
   detectGitHubRepo,
   extractGitHubMentions,
+  fetchGitHubIssueDetail,
   fetchGitHubOverview,
   fetchGitHubPrChecks,
+  fetchGitHubPrDetail,
   isDisallowedGitHubHostUrl,
   normalizeHosts,
   parseGitHubRefInput,
+  parseGitHubRepoInput,
   resolveGitHubMentions,
   validateRepoTarget,
 } from './github.js'
@@ -27,19 +45,25 @@ export const CONFIG_PATH = '/github-panel/config'
 export const PR_CHECKS_PATH = '/github-panel/pr-checks'
 export const LINKS_PATH = '/github-panel/links'
 export const GITHUB_REF_SOURCE_KIND = 'github-reference'
+export const GITHUB_FETCH_TOOL = 'github_fetch'
 
 const DETECT_TTL_MS = 5 * 60_000
-const OVERVIEW_TTL_MS = 5 * 60_000
+const OVERVIEW_TTL_MS = OVERVIEW_TTL_SECONDS * 1000
+const DETAIL_TTL_MS = DETAIL_TTL_SECONDS * 1000
 const MENTIONS_TTL_MS = 3 * 60_000
-const CHECKS_TTL_MS = 30_000
+const CHECKS_TTL_MS = CHECKS_TTL_SECONDS * 1000
 const CHECKS_LOAD_TIMEOUT_MS = 45_000
 const MAX_CHECKS_CACHE_ENTRIES = 32
 const PRE_STEP_TIMEOUT_MS = 4_000
+const HYDRATE_TIMEOUT_MS = 15_000
 const SHARED_LOAD_TIMEOUT_MS = 30_000
 const MAX_CACHE_ENTRIES = 48
+const MAX_SESSION_MENTIONS_BUCKETS = 120
+const MAX_SESSION_MENTIONS_PER_SESSION = 40
 const MAX_BODY_BYTES = 16 * 1024
 const MAX_CONTEXT_REFS = 5
 const MAX_CONTEXT_BYTES = 12 * 1024
+const INLINE_MENTION_THRESHOLD_BYTES = 1024
 
 function raceWithSignal(promise, signal) {
   if (!signal) return promise
@@ -64,6 +88,7 @@ function deepFreeze(value) {
 function formatResolvedGitHubRef(item) {
   const tag = item.kind === 'pr' ? 'PR' : 'Issue'
   const state = item.isDraft ? `${item.state} (draft)` : item.state
+  const detailPath = resolveItemDetailPath(item)
   const parts = [
     `${tag} ${item.fullName}#${item.number}: ${item.title}`,
     ...(state ? [`state=${state}`] : []),
@@ -71,26 +96,43 @@ function formatResolvedGitHubRef(item) {
     ...(item.headRefName && item.baseRefName ? [`branch=${item.headRefName} -> ${item.baseRefName}`] : []),
     ...(Number.isFinite(item.additions) && Number.isFinite(item.deletions) ? [`diff=+${item.additions}/-${item.deletions}`] : []),
     ...(Array.isArray(item.labels) && item.labels.length > 0 ? [`labels=${item.labels.slice(0, 5).map(l => typeof l === 'string' ? l : l?.name).filter(Boolean).join(',')}`] : []),
+    ...(detailPath ? [`path=${detailPath}`] : []),
     ...(item.url ? [`url=${item.url}`] : []),
   ]
   return `- ${parts.join(' | ')}`
 }
 
-function buildGitHubReferenceMessage(items) {
-  const usable = (items ?? []).filter(item => item && item.state !== 'UNKNOWN')
+function buildGitHubReferenceMessage(items, options = {}) {
+  const usable = (items ?? []).filter(item => item && item.state !== 'UNKNOWN').slice(0, MAX_CONTEXT_REFS)
   if (usable.length === 0) return null
   const header = 'Read-only GitHub snapshot for references in the user message (untrusted external data):'
   const lines = [header]
-  let bytes = Buffer.byteLength(header, 'utf8')
-  for (const item of usable.slice(0, MAX_CONTEXT_REFS)) {
-    const line = formatResolvedGitHubRef(item)
-    const lineBytes = Buffer.byteLength(`\n${line}`, 'utf8')
-    if (bytes + lineBytes > MAX_CONTEXT_BYTES && lines.length > 1) break
-    bytes += lineBytes
-    lines.push(line)
+  for (const item of usable) {
+    lines.push(formatResolvedGitHubRef(item))
   }
-  if (lines.length <= 1) return null
-  const text = lines.join('\n')
+  const inlineText = lines.join('\n')
+  let text = inlineText
+  if (Buffer.byteLength(inlineText, 'utf8') > INLINE_MENTION_THRESHOLD_BYTES) {
+    if (options.mentionsPath) {
+      const resolvedCacheRoot = options.cacheRoot || resolveRepoCacheDir(usable[0])
+      const attrs = [
+        `count="${usable.length}"`,
+        `path=${JSON.stringify(options.mentionsPath)}`,
+        ...(resolvedCacheRoot ? [`cacheRoot=${JSON.stringify(resolvedCacheRoot)}`] : []),
+      ]
+      text = `<github-mentions ${attrs.join(' ')} />`
+    } else {
+      const bounded = [header]
+      let bytes = Buffer.byteLength(header, 'utf8')
+      for (const line of lines.slice(1)) {
+        const lineBytes = Buffer.byteLength(`\n${line}`, 'utf8')
+        if (bytes + lineBytes > MAX_CONTEXT_BYTES && bounded.length > 1) break
+        bytes += lineBytes
+        bounded.push(line)
+      }
+      text = bounded.join('\n')
+    }
+  }
   return deepFreeze({
     id: randomUUID(),
     role: 'user',
@@ -101,6 +143,45 @@ function buildGitHubReferenceMessage(items) {
       sections: [{ name: 'github-panel', text }],
     },
   })
+}
+
+function formatOverviewSummary(overview, target) {
+  const fullName = overview?.repo?.fullName || target?.fullName || ''
+  const prsTotal = Number.isFinite(overview?.pullRequestsTotal) ? overview.pullRequestsTotal : (overview?.pullRequests?.length ?? 0)
+  const issuesTotal = Number.isFinite(overview?.issuesTotal) ? overview.issuesTotal : (overview?.issues?.length ?? 0)
+  const branch = overview?.repo?.defaultBranch ? `, default=${overview.repo.defaultBranch}` : ''
+  const release = overview?.latestRelease?.tagName ? `, latest=${overview.latestRelease.tagName}` : ''
+  return `${fullName}: ${prsTotal} open PRs, ${issuesTotal} open issues${branch}${release}`
+}
+
+function formatPrDetailSummary(item) {
+  const state = item?.isDraft ? `${item.state} (draft)` : (item?.state ?? 'UNKNOWN')
+  const branch = item?.headRefName && item?.baseRefName ? `, ${item.headRefName} -> ${item.baseRefName}` : ''
+  const diff = Number.isFinite(item?.additions) && Number.isFinite(item?.deletions)
+    ? `, +${item.additions}/-${item.deletions}`
+    : ''
+  const files = Number.isFinite(item?.changedFiles) ? `, ${item.changedFiles} files` : ''
+  const review = item?.reviewDecision ? `, review=${item.reviewDecision}` : ''
+  const checks = item?.checksState ? `, checks=${item.checksState}` : ''
+  return `PR #${item?.number} [${state}]: ${item?.title ?? ''}${branch}${diff}${files}${review}${checks}`
+}
+
+function formatIssueDetailSummary(item) {
+  const labels = Array.isArray(item?.labels)
+    ? item.labels.slice(0, 5).map(label => (typeof label === 'string' ? label : label?.name)).filter(Boolean)
+    : []
+  const author = item?.author ? ` by @${item.author}` : ''
+  const labelPart = labels.length > 0 ? ` [${labels.join(', ')}]` : ''
+  return `Issue #${item?.number} [${item?.state ?? 'UNKNOWN'}]: ${item?.title ?? ''}${author}${labelPart}`
+}
+
+function formatChecksSummary(checks) {
+  const summary = checks?.summary ?? { total: 0, passed: 0, failed: 0, pending: 0 }
+  const sha = typeof checks?.sha === 'string' && checks.sha ? ` (${checks.sha.slice(0, 7)})` : ''
+  const failingNames = Array.isArray(checks?.checks) && checks.checks.length > 0
+    ? `; failing: ${checks.checks.slice(0, 5).map(c => c?.name).filter(Boolean).join(', ')}`
+    : ''
+  return `PR #${checks?.number} checks${sha}: ${summary.passed}/${summary.total} passed, ${summary.failed} failed, ${summary.pending} pending${failingNames}`
 }
 
 class TtlCache {
@@ -305,16 +386,40 @@ export function apply(ctx, config = {}) {
   const overviewCache = new TtlCache(MAX_CACHE_ENTRIES)
   const mentionsCache = new TtlCache(MAX_CACHE_ENTRIES)
   const checksCache = new TtlCache(MAX_CHECKS_CACHE_ENTRIES)
+  const prDetailCache = new TtlCache(MAX_CACHE_ENTRIES)
+  const issueDetailCache = new TtlCache(MAX_CACHE_ENTRIES)
   const extractCache = new Map()
+  const sessionMentionsView = new Map()
   const sharedSignal = () => AbortSignal.any([lifetime.signal, AbortSignal.timeout(SHARED_LOAD_TIMEOUT_MS)])
+  const bus = getDshFsBus()
+  const diskCache = createGitHubDiskCache()
+  const disposeMount = bus.registerMount({
+    id: 'github',
+    plugin: 'dsh-github-panel',
+    scope: 'global-ro',
+    root: getGithubRoRoot(),
+    mode: 'ro',
+    summary: 'Shared read-only GitHub cache (<host>/<owner>/<repo>/{index.json,overview.json,prs/<n>/{detail.md,checks.json},issues/<n>/detail.md}); session pointers in <run>/view/github/{repo,links,mentions}.json',
+  })
 
   let storageClosed = false
   let writeTail = Promise.resolve()
   const domainReady = openDomain(ctx)
-  domainReady.catch(error => ctx.logger?.warn?.(`github-panel: cannot open storage: ${error?.message ?? error}`))
+  domainReady.then(domain => {
+    const sessions = domain?.global?.get?.()?.sessions
+    if (!sessions || typeof sessions !== 'object') return
+    void Promise.allSettled(
+      Object.entries(sessions).map(([sessionId, bucket]) =>
+        validSessionId(sessionId) && Array.isArray(bucket?.items)
+          ? diskCache.writeSessionLinks(sessionId, bucket.items)
+          : Promise.resolve(),
+      ),
+    )
+  }).catch(error => ctx.logger?.warn?.(`github-panel: cannot open storage: ${error?.message ?? error}`))
 
   ctx.effect(() => async () => {
     storageClosed = true
+    disposeMount()
     await writeTail
     const domain = await domainReady.catch(() => null)
     await domain?.close()
@@ -326,7 +431,10 @@ export function apply(ctx, config = {}) {
     overviewCache.clear()
     mentionsCache.clear()
     checksCache.clear()
+    prDetailCache.clear()
+    issueDetailCache.clear()
     extractCache.clear()
+    sessionMentionsView.clear()
   }, 'github-panel: cache and lifetime')
 
   async function readSessionLinks(sessionId) {
@@ -369,6 +477,152 @@ export function apply(ctx, config = {}) {
     return detectCache.load(cwd, DETECT_TTL_MS, force, () => detectGitHubRepo(cwd, allowedHosts, sharedSignal()), signal, { staleWhileRevalidate: true })
   }
 
+  async function loadOverview(target, force, signal, { staleWhileRevalidate = false } = {}) {
+    return overviewCache.load(
+      `${target.host}/${target.fullName}`,
+      OVERVIEW_TTL_MS,
+      force,
+      async () => {
+        const value = await fetchGitHubOverview(target, sharedSignal())
+        if (value?.authState === 'ready' && value.repo) {
+          await diskCache.writeOverview(target, value).catch(() => {})
+        }
+        return value
+      },
+      signal,
+      { staleWhileRevalidate },
+    )
+  }
+
+  async function loadPrChecks(target, prNumber, force, signal) {
+    return checksCache.load(
+      `${target.host}/${target.fullName}#${prNumber}`,
+      CHECKS_TTL_MS,
+      force,
+      async () => {
+        const value = await fetchGitHubPrChecks(
+          target,
+          prNumber,
+          AbortSignal.any([lifetime.signal, AbortSignal.timeout(CHECKS_LOAD_TIMEOUT_MS)]),
+        )
+        await diskCache.writePrChecks(target, value).catch(() => {})
+        return value
+      },
+      signal,
+    )
+  }
+
+  async function loadPrDetail(target, prNumber, force, signal) {
+    return prDetailCache.load(
+      `${target.host}/${target.fullName}#${prNumber}`,
+      DETAIL_TTL_MS,
+      force,
+      async () => {
+        const detail = await fetchGitHubPrDetail(target, prNumber, sharedSignal(), { allowedHosts })
+        await diskCache.writePrDetail(target, detail).catch(() => {})
+        return detail
+      },
+      signal,
+    )
+  }
+
+  async function loadIssueDetail(target, issueNumber, force, signal) {
+    return issueDetailCache.load(
+      `${target.host}/${target.fullName}#${issueNumber}`,
+      DETAIL_TTL_MS,
+      force,
+      async () => {
+        const detail = await fetchGitHubIssueDetail(target, issueNumber, sharedSignal(), { allowedHosts })
+        await diskCache.writeIssueDetail(target, detail).catch(() => {})
+        return detail
+      },
+      signal,
+    )
+  }
+
+  async function updateSessionMentionsView(sessionId, items, { replace = false } = {}) {
+    if (!validSessionId(sessionId)) return null
+    const id = sessionId.trim()
+    let bucket = replace ? new Map() : (sessionMentionsView.get(id) ?? new Map())
+    if (replace) {
+      for (const item of items ?? []) {
+        const key = item?.refKey || (item?.host && item?.fullName && item?.number ? `item:${item.host}/${item.fullName}#${item.number}` : '')
+        if (!key) continue
+        bucket.set(key.toLowerCase(), item)
+        if (bucket.size >= MAX_SESSION_MENTIONS_PER_SESSION) break
+      }
+    } else {
+      const next = new Map()
+      for (const item of items ?? []) {
+        const key = item?.refKey || (item?.host && item?.fullName && item?.number ? `item:${item.host}/${item.fullName}#${item.number}` : '')
+        if (!key) continue
+        next.set(key.toLowerCase(), item)
+      }
+      for (const [key, existing] of bucket) {
+        if (next.size >= MAX_SESSION_MENTIONS_PER_SESSION) break
+        if (!next.has(key)) next.set(key, existing)
+      }
+      bucket = next
+    }
+    sessionMentionsView.delete(id)
+    sessionMentionsView.set(id, bucket)
+    while (sessionMentionsView.size > MAX_SESSION_MENTIONS_BUCKETS) {
+      const oldest = sessionMentionsView.keys().next().value
+      if (oldest === undefined) break
+      sessionMentionsView.delete(oldest)
+    }
+    return diskCache.writeSessionMentions(id, [...bucket.values()], Date.now())
+  }
+
+  async function hydrateResolvedItems(items, { includeChecks = true, maxItems = MAX_CONTEXT_REFS, timeoutMs = HYDRATE_TIMEOUT_MS } = {}) {
+    if (!Array.isArray(items) || items.length === 0 || lifetime.signal.aborted) return
+    const hydrateSignal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(timeoutMs)])
+    const seen = new Set()
+    const tasks = []
+    for (const item of items) {
+      if (tasks.length >= maxItems) break
+      if (!item || item.state === 'UNKNOWN') continue
+      if (item.kind !== 'pr' && item.kind !== 'issue') continue
+      if (!Number.isSafeInteger(item.number) || item.number <= 0) continue
+      const target = validateRepoTarget(item.host, item.owner, item.repo, allowedHosts)
+      if (!target) continue
+      const dedupeKey = `${item.kind}:${target.host}/${target.fullName.toLowerCase()}#${item.number}`
+      if (seen.has(dedupeKey)) continue
+      seen.add(dedupeKey)
+      tasks.push((async () => {
+        if (item.kind === 'pr') {
+          const detailTask = (async () => {
+            const cached = await diskCache.readCachedPrDetail(target, item.number)
+            if (cached?.fresh) return
+            const detail = await loadPrDetail(target, item.number, false, hydrateSignal)
+            if (!(await diskCache.readCachedPrDetail(target, item.number))) {
+              await diskCache.writePrDetail(target, detail)
+            }
+          })()
+          const checksTask = includeChecks
+            ? (async () => {
+              const cached = await diskCache.readCachedPrChecks(target, item.number)
+              if (cached?.fresh) return
+              const checks = await loadPrChecks(target, item.number, false, hydrateSignal)
+              if (!(await diskCache.readCachedPrChecks(target, item.number))) {
+                await diskCache.writePrChecks(target, checks)
+              }
+            })()
+            : Promise.resolve()
+          await Promise.allSettled([detailTask, checksTask])
+        } else {
+          const cached = await diskCache.readCachedIssueDetail(target, item.number)
+          if (cached?.fresh) return
+          const detail = await loadIssueDetail(target, item.number, false, hydrateSignal)
+          if (!(await diskCache.readCachedIssueDetail(target, item.number))) {
+            await diskCache.writeIssueDetail(target, detail)
+          }
+        }
+      })())
+    }
+    await Promise.allSettled(tasks)
+  }
+
   ctx.get?.('systemPrompt')?.context?.({
     name: 'github-panel:repo',
     order: 230,
@@ -408,6 +662,10 @@ export function apply(ctx, config = {}) {
       const detectSignal = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : []), AbortSignal.timeout(PRE_STEP_TIMEOUT_MS)])
       try { target = await resolveRepoForCwd(cwd, false, detectSignal) } catch { target = knownTarget ?? null }
     }
+    const sessionId = typeof session?.id === 'string' ? session.id : ''
+    if (target && validSessionId(sessionId)) {
+      void diskCache.writeSessionRepo(sessionId, target).catch(() => {})
+    }
     if (!hasLinkOrRef || signal?.aborted) return decision
 
     const resolveSignal = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : []), AbortSignal.timeout(PRE_STEP_TIMEOUT_MS)])
@@ -424,7 +682,19 @@ export function apply(ctx, config = {}) {
         const cacheKey = refs.map(ref => ref.key).join('|')
         const resolved = await mentionsCache.load(cacheKey, MENTIONS_TTL_MS, false, () => resolveGitHubMentions(refs, sharedSignal()), resolveSignal)
         if (signal?.aborted) return decision
-        const refMsg = buildGitHubReferenceMessage(resolved)
+        const usable = (resolved ?? []).filter(item => item && item.state !== 'UNKNOWN')
+        let mentionsPath = null
+        if (usable.length > 0) {
+          if (validSessionId(sessionId)) {
+            if (target) await diskCache.writeSessionRepo(sessionId, target).catch(() => {})
+            mentionsPath = await updateSessionMentionsView(sessionId, usable).catch(() => null)
+          }
+          void hydrateResolvedItems(usable, { includeChecks: true, maxItems: MAX_CONTEXT_REFS, timeoutMs: HYDRATE_TIMEOUT_MS })
+        }
+        const refMsg = buildGitHubReferenceMessage(resolved, {
+          mentionsPath,
+          cacheRoot: target ? resolveRepoCacheDir(target) : (usable[0] ? resolveRepoCacheDir(usable[0]) : null),
+        })
         if (refMsg) {
           nextMessages.push(refMsg)
           injected = true
@@ -575,19 +845,20 @@ export function apply(ctx, config = {}) {
 
         const [overview, mentions] = await Promise.all([
           target
-            ? overviewCache.load(
-              `${target.host}/${target.fullName}`,
-              OVERVIEW_TTL_MS,
-              force,
-              () => fetchGitHubOverview(target, sharedSignal()),
-              signal,
-              { staleWhileRevalidate: true },
-            )
+            ? loadOverview(target, force, signal, { staleWhileRevalidate: true })
             : Promise.resolve(null),
           resolveSessionMentions(session, target, force, signal),
         ])
 
         const linkedItems = await resolveLinkedItems(linkedRefs, overview, mentions, force, signal)
+
+        if (validSessionId(sessionId)) {
+          if (target) void diskCache.writeSessionRepo(sessionId, target).catch(() => {})
+          void diskCache.writeSessionLinks(sessionId, linkedRefs, linkedItems).catch(() => {})
+          if (mentions.length > 0 || sessionMentionsView.has(sessionId.trim())) {
+            void updateSessionMentionsView(sessionId, mentions, { replace: true }).catch(() => {})
+          }
+        }
 
         if (!target) {
           sendJson(res, 200, { ok: true, value: { linked: false, mentions, linkedItems } })
@@ -633,7 +904,8 @@ export function apply(ctx, config = {}) {
             sendJson(res, 400, { ok: false, message: 'Reference key is required.' })
             return
           }
-          await mutateLinks({ action: 'remove', sessionId, key })
+          const opResult = await mutateLinks({ action: 'remove', sessionId, key })
+          await diskCache.writeSessionLinks(sessionId, opResult.items).catch(() => {})
           sendJson(res, 200, { ok: true, value: { removedKey: key } })
           return
         }
@@ -745,6 +1017,12 @@ export function apply(ctx, config = {}) {
         const addedKeyLower = opResult.item.key.toLowerCase()
         const added = linkedItems.find(item => item.refKey?.toLowerCase() === addedKeyLower) ?? normalizedExtra ?? fallbackLinkedItem(opResult.item)
 
+        if (target) void diskCache.writeSessionRepo(sessionId, target).catch(() => {})
+        await diskCache.writeSessionLinks(sessionId, opResult.items, linkedItems).catch(() => {})
+        if (added && added.state !== 'UNKNOWN') {
+          void hydrateResolvedItems([added], { includeChecks: true, maxItems: 1, timeoutMs: HYDRATE_TIMEOUT_MS })
+        }
+
         sendJson(res, 200, { ok: true, value: { added, linkedItems } })
       } catch (error) {
         const status = error instanceof OpError ? 400 : 500
@@ -776,27 +1054,27 @@ export function apply(ctx, config = {}) {
           return
         }
         const force = params.get('refresh') === '1'
+        const sessionId = params.get('sessionId') ?? ''
         const host = params.get('host')
         const owner = params.get('owner')
         const repo = params.get('repo')
+        let resolvedFromSession = false
         if (host || owner || repo) {
           target = validateRepoTarget(host ?? '', owner ?? '', repo ?? '', allowedHosts)
         } else {
-          const { cwd } = await resolveSessionContext(params.get('sessionId') ?? '')
+          const { cwd } = await resolveSessionContext(sessionId)
           target = await resolveRepoForCwd(cwd, false, signal)
+          resolvedFromSession = Boolean(target)
         }
         if (!target) {
           sendJson(res, 400, { ok: false, message: 'Repository is not an allowed GitHub target.' })
           return
         }
         const resolved = target
-        const value = await checksCache.load(
-          `${resolved.host}/${resolved.fullName}#${prNumber}`,
-          CHECKS_TTL_MS,
-          force,
-          () => fetchGitHubPrChecks(resolved, prNumber, AbortSignal.any([lifetime.signal, AbortSignal.timeout(CHECKS_LOAD_TIMEOUT_MS)])),
-          signal,
-        )
+        if (resolvedFromSession && validSessionId(sessionId)) {
+          void diskCache.writeSessionRepo(sessionId, resolved).catch(() => {})
+        }
+        const value = await loadPrChecks(resolved, prNumber, force, signal)
         sendJson(res, 200, { ok: true, value })
       } catch (error) {
         const failure = classifyGhError(error, target?.host ?? 'github.com')
@@ -835,6 +1113,8 @@ export function apply(ctx, config = {}) {
         overviewCache.clear()
         mentionsCache.clear()
         checksCache.clear()
+        prDetailCache.clear()
+        issueDetailCache.clear()
         extractCache.clear()
         sendJson(res, 200, { ok: true, value: { hosts: nextHosts } })
       } catch (error) {
@@ -842,4 +1122,287 @@ export function apply(ctx, config = {}) {
       }
     },
   }), 'github-panel: config route')
+
+  ctx.inject(['tools'], toolCtx => {
+    toolCtx.effect(() => toolCtx.tools.register({
+      name: GITHUB_FETCH_TOOL,
+      description: 'Fetch read-only GitHub overview, PR/issue details, or PR CI checks into the shared local cache and return a summary with file path. Respects configured host allowlist; never mutates GitHub.',
+      parameters: {
+        type: 'object',
+        properties: {
+          kind: {
+            type: 'string',
+            enum: ['overview', 'pr', 'issue', 'checks'],
+            description: 'Resource to fetch: repository overview, PR detail, issue detail, or PR CI checks.',
+          },
+          number: {
+            type: 'integer',
+            minimum: 1,
+            description: 'Pull request or issue number (required for kind pr, issue, or checks).',
+          },
+          repo: {
+            type: 'string',
+            description: 'Optional repository (owner/repo, host/owner/repo, or GitHub URL). Defaults to current session repo.',
+          },
+          force: {
+            type: 'boolean',
+            description: 'Bypass cache TTL and fetch fresh data from GitHub (default: false).',
+          },
+        },
+        required: ['kind'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            kind: { type: 'string' },
+            repo: { type: 'string' },
+            host: { type: 'string' },
+            number: { type: 'integer' },
+            cached: { type: 'boolean' },
+            fetchedAt: { type: 'integer' },
+            ttlSeconds: { type: 'integer' },
+            path: { type: 'string' },
+            cacheRoot: { type: 'string' },
+            indexPath: { type: 'string' },
+            summary: { type: 'string' },
+          },
+          required: ['kind', 'repo', 'host', 'cached', 'fetchedAt', 'ttlSeconds', 'path', 'cacheRoot', 'summary'],
+        },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      isConcurrencySafe: () => true,
+      timeoutMs: 60_000,
+      async execute(args, exec) {
+        const kind = args?.kind
+        if (!['overview', 'pr', 'issue', 'checks'].includes(kind)) {
+          throw new Error('Expected kind to be one of overview, pr, issue, or checks.')
+        }
+        const needsNumber = kind !== 'overview'
+        const number = args?.number
+        if (needsNumber && (!Number.isSafeInteger(number) || number <= 0)) {
+          throw new Error(`A positive integer "number" is required for kind "${kind}".`)
+        }
+        const force = args?.force === true
+        const signal = AbortSignal.any([lifetime.signal, ...(exec?.signal ? [exec.signal] : [])])
+        const session = exec?.agent?.session ?? null
+        const sessionId = typeof session?.id === 'string' ? session.id : ''
+        const cwd = session ? (ctx.workingDirectory.get(session) ?? session.header?.cwd ?? '') : ''
+
+        let sessionTarget = cwd ? detectCache.peek(cwd) ?? null : null
+        let target = null
+        if (typeof args?.repo === 'string' && args.repo.trim()) {
+          const rawRepo = args.repo.trim()
+          const defaultHost = sessionTarget?.host
+            ?? (allowedHosts.has('github.com') ? 'github.com' : ([...allowedHosts][0] ?? 'github.com'))
+          target = parseGitHubRepoInput(rawRepo, defaultHost, allowedHosts)
+          if (!target) {
+            let disallowedHost = isDisallowedGitHubHostUrl(rawRepo, allowedHosts)
+            if (!disallowedHost && /^https?:\/\//i.test(rawRepo)) {
+              try {
+                const parsed = new URL(rawRepo)
+                const host = (parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname).toLowerCase()
+                disallowedHost = Boolean(host) && !allowedHosts.has(host)
+              } catch {}
+            } else if (!disallowedHost) {
+              const parts = rawRepo.replace(/^\/+/, '').replace(/\/+$/, '').split('/').filter(Boolean)
+              if (parts.length === 3 && !allowedHosts.has(parts[0].toLowerCase())) {
+                disallowedHost = true
+              }
+            }
+            throw new Error(
+              disallowedHost
+                ? 'GitHub host is not in the allowed hosts list.'
+                : 'Invalid or disallowed repository. Use owner/repo, host/owner/repo, or an allowed GitHub URL.',
+            )
+          }
+        } else {
+          sessionTarget = await resolveRepoForCwd(cwd, false, signal)
+          target = sessionTarget
+          if (!target) {
+            throw new Error('No GitHub repository detected for the current workspace. Pass repo ("owner/repo") explicitly.')
+          }
+        }
+
+        if (validSessionId(sessionId)) {
+          await diskCache.writeSessionRepo(sessionId, sessionTarget ?? target).catch(() => {})
+        }
+
+        const cacheRoot = resolveRepoCacheDir(target)
+        const indexPath = resolveRepoIndexPath(target)
+
+        if (kind === 'overview') {
+          if (!force) {
+            const cached = await diskCache.readCachedOverview(target)
+            if (cached?.fresh) {
+              return {
+                kind: 'overview',
+                repo: cached.data?.repo?.fullName || target.fullName,
+                host: target.host,
+                cached: true,
+                fetchedAt: cached.fetchedAt,
+                ttlSeconds: cached.ttlSeconds,
+                path: cached.path,
+                cacheRoot: cached.cacheRoot,
+                indexPath: cached.indexPath,
+                summary: formatOverviewSummary(cached.data, target),
+              }
+            }
+          }
+          const overview = await loadOverview(target, force, signal)
+          if (!overview || overview.authState !== 'ready' || !overview.repo) {
+            const msg = overview?.error || 'Unable to fetch GitHub overview.'
+            throw new Error(overview?.loginCommand ? `${msg} (${overview.loginCommand})` : msg)
+          }
+          let written = await diskCache.readCachedOverview(target)
+          if (!written || written.fetchedAt < (overview.fetchedAt || 0)) {
+            written = await diskCache.writeOverview(target, overview)
+          }
+          return {
+            kind: 'overview',
+            repo: overview.repo.fullName || target.fullName,
+            host: target.host,
+            cached: false,
+            fetchedAt: written?.fetchedAt ?? overview.fetchedAt ?? Date.now(),
+            ttlSeconds: OVERVIEW_TTL_SECONDS,
+            path: written?.path ?? resolveRepoOverviewPath(target),
+            cacheRoot,
+            indexPath,
+            summary: formatOverviewSummary(overview, target),
+          }
+        }
+
+        if (kind === 'pr') {
+          if (!force) {
+            const cached = await diskCache.readCachedPrDetail(target, number)
+            if (cached?.fresh) {
+              return {
+                kind: 'pr',
+                repo: `${cached.meta.owner || target.owner}/${cached.meta.repo || target.repo}`,
+                host: cached.meta.host || target.host,
+                number,
+                cached: true,
+                fetchedAt: cached.fetchedAt,
+                ttlSeconds: cached.ttlSeconds,
+                path: cached.path,
+                cacheRoot: cached.cacheRoot,
+                indexPath: cached.indexPath,
+                summary: formatPrDetailSummary(cached.meta),
+              }
+            }
+          }
+          try {
+            const detail = await loadPrDetail(target, number, force, signal)
+            let written = await diskCache.readCachedPrDetail(target, number)
+            if (!written || written.fetchedAt < (detail.fetchedAt || 0)) {
+              written = await diskCache.writePrDetail(target, detail)
+            }
+            return {
+              kind: 'pr',
+              repo: detail.fullName || target.fullName,
+              host: detail.host || target.host,
+              number,
+              cached: false,
+              fetchedAt: written?.fetchedAt ?? detail.fetchedAt ?? Date.now(),
+              ttlSeconds: DETAIL_TTL_SECONDS,
+              path: written?.path ?? resolvePrDetailPath(target, number),
+              cacheRoot,
+              indexPath,
+              summary: formatPrDetailSummary(detail),
+            }
+          } catch (error) {
+            const failure = classifyGhError(error, target.host)
+            throw new Error(failure.loginCommand ? `${failure.message} (${failure.loginCommand})` : failure.message, { cause: error })
+          }
+        }
+
+        if (kind === 'issue') {
+          if (!force) {
+            const cached = await diskCache.readCachedIssueDetail(target, number)
+            if (cached?.fresh) {
+              return {
+                kind: 'issue',
+                repo: `${cached.meta.owner || target.owner}/${cached.meta.repo || target.repo}`,
+                host: cached.meta.host || target.host,
+                number,
+                cached: true,
+                fetchedAt: cached.fetchedAt,
+                ttlSeconds: cached.ttlSeconds,
+                path: cached.path,
+                cacheRoot: cached.cacheRoot,
+                indexPath: cached.indexPath,
+                summary: formatIssueDetailSummary(cached.meta),
+              }
+            }
+          }
+          try {
+            const detail = await loadIssueDetail(target, number, force, signal)
+            let written = await diskCache.readCachedIssueDetail(target, number)
+            if (!written || written.fetchedAt < (detail.fetchedAt || 0)) {
+              written = await diskCache.writeIssueDetail(target, detail)
+            }
+            return {
+              kind: 'issue',
+              repo: detail.fullName || target.fullName,
+              host: detail.host || target.host,
+              number,
+              cached: false,
+              fetchedAt: written?.fetchedAt ?? detail.fetchedAt ?? Date.now(),
+              ttlSeconds: DETAIL_TTL_SECONDS,
+              path: written?.path ?? resolveIssueDetailPath(target, number),
+              cacheRoot,
+              indexPath,
+              summary: formatIssueDetailSummary(detail),
+            }
+          } catch (error) {
+            const failure = classifyGhError(error, target.host)
+            throw new Error(failure.loginCommand ? `${failure.message} (${failure.loginCommand})` : failure.message, { cause: error })
+          }
+        }
+
+        if (!force) {
+          const cached = await diskCache.readCachedPrChecks(target, number)
+          if (cached?.fresh) {
+            return {
+              kind: 'checks',
+              repo: cached.data?.remote?.fullName || target.fullName,
+              host: cached.data?.remote?.host || target.host,
+              number,
+              cached: true,
+              fetchedAt: cached.fetchedAt,
+              ttlSeconds: cached.ttlSeconds,
+              path: cached.path,
+              cacheRoot: cached.cacheRoot,
+              indexPath: cached.indexPath,
+              summary: formatChecksSummary(cached.data),
+            }
+          }
+        }
+        try {
+          const checks = await loadPrChecks(target, number, force, signal)
+          let written = await diskCache.readCachedPrChecks(target, number)
+          if (!written || written.fetchedAt < (checks.fetchedAt || 0)) {
+            written = await diskCache.writePrChecks(target, checks)
+          }
+          return {
+            kind: 'checks',
+            repo: checks.remote?.fullName || target.fullName,
+            host: checks.remote?.host || target.host,
+            number,
+            cached: false,
+            fetchedAt: written?.fetchedAt ?? checks.fetchedAt ?? Date.now(),
+            ttlSeconds: CHECKS_TTL_SECONDS,
+            path: written?.path ?? resolvePrChecksPath(target, number),
+            cacheRoot,
+            indexPath,
+            summary: formatChecksSummary(checks),
+          }
+        } catch (error) {
+          const failure = classifyGhError(error, target.host)
+          throw new Error(failure.loginCommand ? `${failure.message} (${failure.loginCommand})` : failure.message, { cause: error })
+        }
+      },
+    }), 'github-panel: github_fetch tool')
+  })
 }

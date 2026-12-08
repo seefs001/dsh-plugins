@@ -1,11 +1,11 @@
 ---
 title: 常用片段
-description: 在 DSH Host 跨浏览器收藏常用话术或指令模板，支持导入导出与 /snippets，搜索后插入输入框光标处。
+description: 在 DSH Host 跨浏览器收藏常用话术或指令模板，主存落地至 ~/.dsh/fs/snippets/，支持导入导出与 /snippets。
 ---
 
 <PluginFacts slug="prompt-shortcut" />
 
-在输入框左侧工具栏添加书签按钮（并支持 `/snippets` 快捷命令），把常用提示词和话术保存在本机 DSH Host 上跨浏览器同步，需要时搜索后直接插入光标处（或替换选中文字），不自动发送。
+在输入框左侧工具栏添加书签按钮（并支持 `/snippets` 快捷命令），把常用提示词和话术以 Markdown 文件保存在本机 `~/.dsh/fs/snippets/` 上跨浏览器同步，需要时搜索后直接插入光标处（或替换选中文字），不自动发送。
 
 ## 安装
 
@@ -14,10 +14,15 @@ description: 在 DSH Host 跨浏览器收藏常用话术或指令模板，支持
 ## 用法
 
 - **搜索与插入**：点击输入框左侧书签按钮或输入 `/snippets`，用方向键或鼠标选中片段后回车或点击，即插入光标处或替换选中文字；支持编辑器一次撤销。
-- **新建与保存**：支持新建片段（名称留空时取正文首句）或 **从当前草稿保存**，最多保存 200 条纯文本片段。
+- **新建与保存**：支持新建片段（名称留空时取正文首句）或 **从当前草稿保存**，最多保存 200 条纯文本片段（单条正文上限 16,000 字符 / 256 KiB）。
 - **管理与排序**：支持置顶、编辑和删除（带撤销提示），列表按置顶、最近使用、我的片段顺序分组。
 - **导入与导出**：支持导出或导入 JSON 片段文件（按 ID 合并去重）。
 
-## 数据存储
+## DSH-FS v2 存储与同步
 
-片段以纯文本保存在 Host 的 `prompt_shortcut` storage domain（跨浏览器同步，不包含附件）。首次连接 Host 时会自动从旧版浏览器 `localStorage` 迁移历史片段；当 Host 存储域不可用时自动回退到当前浏览器 `localStorage`（`dsh-prompt-shortcut:library:v1`）。
+- **可写文件布局（`~/.dsh/fs/snippets/`）**：
+  - `_SCHEMA.md`（只读受护）：目录格式与字段说明。
+  - `_meta.yaml`（可写）：`{ sampleHidden, order }`，维护示例显隐与列表顺序。
+  - `<safeId>.md`（可写）：YAML frontmatter（`rev`、`id`、`title`、`pinnedAt`、`usedAt`）+ Markdown 或纯文本正文。包含路径分隔符或特殊字符的历史 ID 会确定性映射为安全文件名，同时在 frontmatter 保留原逻辑 `id`，杜绝路径穿越。
+- **实时同步与写前校验**：原生 `pi-tools` 写入受同步校验保护；外部编辑后通过 `fs.watch` 与共享 `GET /dsh-fs/events` 失效流自动刷新 Web UI。
+- **迁移与回退**：首次启动自动从旧 `prompt_shortcut` storage domain（及更早的浏览器 `localStorage`）无损迁移并写入 `.migrated.json`，同时**保留旧 `prompt_shortcut` 域不删**作回滚备份。无 Host 存储可用时仍自动回退到当前浏览器 `localStorage`（`dsh-prompt-shortcut:library:v1`）。

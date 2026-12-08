@@ -292,7 +292,7 @@ Make the first view readable in a narrow sidebar. Show chart values without requ
 1. Allowed imports: \`'dsh/canvas'\`, \`'react'\`, and \`'lucide-react'\` (curated offline icon set).
 2. Must \`export default function MyCanvas() { ... }\`.
 3. Forbidden: \`fetch\`, \`XMLHttpRequest\`, \`WebSocket\`, \`EventSource\`, \`eval\`, \`Function\`, \`Worker\`, dynamic \`import()\`, \`require()\`.
-4. Save with \`canvas_write\`. On revision, reuse the same path and keep state keys for unchanged controls. Inspect the returned diagnostics: a previous preview can remain visible when the new source fails to compile.
+4. Author or revise canvases by editing workspace files directly (\`.dsh/canvases/<slug>.canvas.{tsx,html,svg}\` or any workspace subdirectory up to depth 4, preferring targeted \`edit\` over full-file \`write\`) or via \`canvas_write\` when enabled. After saving, host compiles synchronously and refreshes \`.dsh/canvases/.meta/<key>/diagnostics.json\` (look up \`<key>\` by relative path in \`.dsh/canvases/.meta/index.json\`); confirm \`ok: true\` and \`errorCount: 0\`, since a previous preview can remain visible when the new source fails to compile. Use \`canvas_check\` (for example \`tools.canvas_check({ source })\` in \`codemode\`) for dry-run checks without modifying disk. On revision, reuse the same path and keep state keys for unchanged controls.
 
 ## Live Data Hooks (0-token reactive updates)
 - \`useCanvasFile(uri, { parse?: 'auto' | 'json' | 'text' | 'markdown' | 'lines' })\`
@@ -301,7 +301,7 @@ Make the first view readable in a narrow sidebar. Show chart values without requ
   - Host watches subscribed directories and pushes updates automatically whenever files change on disk.
 - \`useHostData('sessions' | 'schedules' | 'git')\`
   - Live DSH sessions, scheduled tasks, and workspace Git status/worktrees.
-- \`useCanvasState(key, defaultValue)\` persists UI state across reloads; read it with \`canvas_state\`.
+- \`useCanvasState(key, defaultValue)\` persists UI state across reloads; read it from \`.dsh/canvases/.meta/<key>/state.json\` (look up \`<key>\` in \`.dsh/canvases/.meta/index.json\`) or via \`canvas_state\`.
 
 ## Host Actions (\`useCanvasAction()\`)
 - \`{ type: 'openFile', path, line?, column? }\`
@@ -323,8 +323,9 @@ Make the first view readable in a narrow sidebar. Show chart values without requ
 export function buildSystemPromptSection() {
   return [
     '## Canvas Mode',
-    'Canvas mode is enabled for this session. Use `canvas_write` (and `canvas_check` / `canvas_state`) to create or update live interactive artifacts beside the chat.',
-    '- Workspace artifacts default to `.dsh/canvases/<name>.canvas.tsx` relative to the session working directory (supports `.canvas.tsx`, `.canvas.html`, `.canvas.svg`).',
+    'Canvas mode is enabled for this session. Create or revise live interactive artifacts by editing `.dsh/canvases/<name>.canvas.{tsx,html,svg}` directly (preferring targeted `edit` on existing files) or via `canvas_write` when enabled; use `canvas_check` for dry-run diagnostics without writing to disk.',
+    '- Workspace artifacts default to `.dsh/canvases/<name>.canvas.tsx` relative to the session working directory (supports `.canvas.tsx`, `.canvas.html`, `.canvas.svg` up to depth 4).',
+    '- Read-only host metadata lives under `.dsh/canvases/.meta/`: look up `<key>` by relative canvas path in `.dsh/canvases/.meta/index.json`, then inspect `.dsh/canvases/.meta/<key>/diagnostics.json`, `.dsh/canvases/.meta/<key>/state.json` (or `canvas_state`), and `.dsh/canvases/.meta/<key>/revisions/`.',
     '- React canvases may import from `dsh/canvas`, `react`, and `lucide-react`, and can subscribe to live data via `useCanvasFile`, `useCanvasGlob`, and `useHostData`.',
     '- Before creating or revising an artifact, load the `canvas` skill. Use real data unless the user asks for a mockup.',
   ].join('\n')

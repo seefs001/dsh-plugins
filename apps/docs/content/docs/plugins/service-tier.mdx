@@ -1,6 +1,6 @@
 ---
 title: 快速模式（service tier）
-description: 为 OpenAI Responses 请求切换快速（priority）或超快（ultrafast）档位。
+description: 为 OpenAI Responses 请求切换快速（priority）或超快（ultrafast）档位，并单向导出只读配置镜像。
 ---
 
 <PluginFacts slug="service-tier" />
@@ -24,9 +24,9 @@ description: 为 OpenAI Responses 请求切换快速（priority）或超快（ul
 `priority` 和 `ultrafast` 会通过请求体的 `service_tier` 字段传给上游服务，可能产生对应档位费用；切回 **默认速度** 会移除覆盖项。
 </Callout>
 
-## 配置与联动
+## 配置、只读镜像与联动
 
-档位实时写入 profile 的 `cordis.patch.yml`（`tiers` 字段），并在发送 Responses 请求时通过 pi-ai 的 `onPayload` 注入 `service_tier`：
+- **宿主权威配置**：档位实时写入 profile 的 `cordis.patch.yml`（`tiers` 字段），并在发送 Responses 请求时通过 pi-ai 的 `onPayload` 注入 `service_tier`：
 
 ```yaml
 - id: service-tier
@@ -35,4 +35,5 @@ description: 为 OpenAI Responses 请求切换快速（priority）或超快（ul
       responses/gpt-6.1-sol: priority
 ```
 
-同时安装 [# 引用模型](/docs/plugins/model-reference) 时，`#` 标签会同步显示并携带对应的 `⚡` 状态。
+- **DSH-FS 单向只读镜像**：Host 将当前 `tiers` 单向导出至 `~/.dsh/ro/config/service-tiers.yaml` 供 Agent 或脚本查看。由于涉及计费档位，该文件严格只读、永不注册为可写根，Host 绝不反向加载磁盘修改。
+- **联动**：同时安装 [# 引用模型](/docs/plugins/model-reference) 时，`#` 标签会同步显示并携带对应的 `⚡` 状态。

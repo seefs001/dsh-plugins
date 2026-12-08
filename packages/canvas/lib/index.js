@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { compileArtifact, formatDiagnosticsSummary, getSdkDeclarations } from './compiler.js'
+import {
+  attachDshFsHostRuntime,
+  assertRealpathWithin,
+  canonicalizeNearest,
+  isProtectedReadOnlyPath,
+  isWithinDir,
+  sha256,
+} from './dsh-fs.js'
 import {
   createDataDirectoryWatcher,
   getBotsRootDir,
@@ -13,6 +21,7 @@ import {
   readGitHostData,
   staticPrefixOfGlob,
 } from './data.js'
+import { createCanvasMetaWriter, relativeCanvasPath, resolveCanvasMetaPaths } from './meta.js'
 import {
   buildSystemPromptSection,
   CANVAS_TEMPLATES,
@@ -33,6 +42,7 @@ import {
   discoverCanvasFiles,
   getArtifactKind,
   inferKindFromPath,
+  isCanvasFileName,
   readCanvasFile,
   renameCanvasFile,
   resolveCanvasPath,
@@ -59,6 +69,7 @@ const MAX_STATES = 200
 const MAX_REVISIONS = 120
 const MAX_DIFF_CACHE = 128
 const MAX_BATCH_ITEMS = 50
+const MAX_WORKSPACE_MOUNTS = 32
 
 function defaultSourceForKind(kind) {
   if (kind === 'html') return HTML_PROTOTYPE_TEMPLATE
@@ -166,6 +177,9 @@ export function apply(ctx) {
   let dataTick = 0
   let cursor = Date.now()
 
+  const bus = attachDshFsHostRuntime(ctx)
+  const metaWriter = createCanvasMetaWriter()
+
   const sessionMap = new Map()
   const stateMap = new Map()
   const revisionMap = new Map()
@@ -175,14 +189,211 @@ export function apply(ctx) {
   const streams = new Set()
   const agentHandles = new Map()
   const watchedDataDirs = new Set()
+  const workspaceMounts = new Map()
+  const workspaceMountPromises = new Map()
+  const diskSyncState = new Map()
 
   const ready = openDomain(ctx).then(domain => {
     for (const [key, entry] of domain.table('sessions').entries()) sessionMap.set(entry?.sessionId || key, entry)
     for (const [key, entry] of domain.table('states').entries()) stateMap.set(entry?.path || key, entry)
     for (const [key, entry] of domain.table('revisions').entries()) revisionMap.set(entry?.path || key, entry)
+    for (const entry of sessionMap.values()) {
+      if (typeof entry?.cwd === 'string' && isAbsolute(entry.cwd)) {
+        void ensureWorkspaceMount(entry.cwd)
+        if (entry.enabled) void metaWriter.ensureWorkspaceMetaBase(entry.cwd).catch(() => {})
+      }
+    }
     return domain
   })
   ready.catch(error => ctx.logger?.warn?.(`canvas: cannot open storage: ${error?.message ?? error}`))
+
+  function allocateMountId(canonicalCwd) {
+    let hasPrimary = false
+    for (const entry of workspaceMounts.values()) {
+      if (entry.id === 'canvases') {
+        hasPrimary = true
+        break
+      }
+    }
+    return hasPrimary ? `canvases-${sha256(canonicalCwd).slice(0, 8)}` : 'canvases'
+  }
+
+  function findMountForCwd(cwd) {
+    if (typeof cwd !== 'string' || !cwd.trim()) return null
+    const resolved = resolve(cwd)
+    const direct = workspaceMounts.get(resolved)
+    if (direct) return direct
+    for (const entry of workspaceMounts.values()) {
+      if (entry.cwd === resolved || entry.canonicalCwd === resolved) return entry
+    }
+    return null
+  }
+
+  function emitBusChange(cwd, rev, relPath = '') {
+    const mountId = findMountForCwd(cwd)?.id ?? 'canvases'
+    bus.emitChange({
+      mount: mountId,
+      rev: rev ?? Date.now(),
+      ...(relPath ? { path: relPath } : {}),
+    })
+  }
+
+  async function handleCanvasCommitWrite(mountEntry, input) {
+    if (closed) return undefined
+    const target = input?.canonicalPath || input?.path
+    if (typeof target !== 'string' || !target || !isCanvasFileName(target)) return undefined
+    await ready
+    if (closed) return undefined
+    const canonicalTarget = await canonicalizeNearest(target)
+    if (!isWithinDir(mountEntry.canonicalCwd, canonicalTarget)) return undefined
+    let workspaceCwd = mountEntry.cwd
+    if (typeof input?.cwd === 'string' && input.cwd.trim() && isAbsolute(input.cwd)) {
+      try {
+        const inputCanonical = await canonicalizeNearest(input.cwd)
+        if (inputCanonical === mountEntry.canonicalCwd) workspaceCwd = resolve(input.cwd)
+      } catch {}
+    }
+    const rel = relative(mountEntry.canonicalCwd, canonicalTarget)
+    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined
+    const resolvedFilePath = resolve(workspaceCwd, rel)
+    clearCompileCache(resolvedFilePath)
+    const record = await buildCanvasRecord(workspaceCwd, resolvedFilePath, 'File edit')
+    if (isSessionId(input?.sessionId) && isEnabled(input.sessionId)) {
+      await saveSessionEntry(input.sessionId, { cwd: workspaceCwd, activePath: record.path })
+    }
+    broadcastForCwd(workspaceCwd)
+    bus.emitChange({ mount: mountEntry.id, rev: record.revision, path: record.relativePath })
+    const metaPaths = resolveCanvasMetaPaths(workspaceCwd, record.relativePath)
+    return {
+      ok: record.ok,
+      path: record.path,
+      relativePath: record.relativePath,
+      key: metaPaths.key,
+      revision: record.revision,
+      errorCount: record.errorCount,
+      diagnosticsPath: metaPaths.diagnosticsPath,
+      receipt: {
+        ok: record.ok,
+        revision: record.revision,
+        errorCount: record.errorCount,
+        metaKey: metaPaths.key,
+        diagnosticsPath: metaPaths.diagnosticsPath,
+      },
+    }
+  }
+
+  function registerWorkspaceMountEntry(resolvedCwd, canonicalCwd) {
+    const existing = workspaceMounts.get(canonicalCwd)
+    if (existing) {
+      existing.cwd = resolvedCwd
+      return existing
+    }
+    if (workspaceMounts.size >= MAX_WORKSPACE_MOUNTS) {
+      const oldestKey = workspaceMounts.keys().next().value
+      if (oldestKey !== undefined) {
+        const oldest = workspaceMounts.get(oldestKey)
+        workspaceMounts.delete(oldestKey)
+        try { oldest?.dispose?.() } catch {}
+      }
+    }
+    const id = allocateMountId(canonicalCwd)
+    const schemaFile = join(canonicalCwd, '.dsh', 'canvases', '_SCHEMA.md')
+    const entry = {
+      id,
+      cwd: resolvedCwd,
+      canonicalCwd,
+      dispose: null,
+    }
+    entry.dispose = bus.registerMount({
+      id,
+      plugin: PROVIDER_NAME,
+      scope: 'workspace-rw',
+      root: canonicalCwd,
+      mode: 'rw',
+      schemaFile,
+      summary: 'Workspace Canvas artifacts (*.canvas.{tsx,html,svg}, default under .dsh/canvases/; metadata under .dsh/canvases/.meta/)',
+      async validateWrite(input) {
+        const target = input?.canonicalPath || input?.path
+        if (typeof target !== 'string' || !target) return { ok: true }
+        if (isProtectedReadOnlyPath(target)) {
+          return {
+            ok: false,
+            error: {
+              code: 'read_only_path',
+              path: target,
+              hint: 'Canvas metadata and _SCHEMA.md are read-only host projections.',
+            },
+          }
+        }
+        if (!isCanvasFileName(target)) return { ok: true }
+        try {
+          await assertRealpathWithin(canonicalCwd, target)
+        } catch {
+          return {
+            ok: false,
+            error: {
+              code: 'invalid_path',
+              path: target,
+              hint: 'Canvas path must stay within the session workspace directory.',
+            },
+          }
+        }
+        return { ok: true }
+      },
+      async commitWrite(input) {
+        const target = input?.canonicalPath || input?.path
+        if (typeof target !== 'string' || !target || !isCanvasFileName(target)) return undefined
+        return handleCanvasCommitWrite(entry, input)
+      },
+    })
+    workspaceMounts.set(canonicalCwd, entry)
+    return entry
+  }
+
+  function ensureWorkspaceMount(cwd) {
+    if (closed || typeof cwd !== 'string' || !cwd.trim() || !isAbsolute(cwd)) return Promise.resolve(null)
+    const resolvedCwd = resolve(cwd)
+    const pending = workspaceMountPromises.get(resolvedCwd)
+    if (pending) return pending
+    const existingByCwd = findMountForCwd(resolvedCwd)
+    const provisional = existingByCwd ? null : registerWorkspaceMountEntry(resolvedCwd, resolvedCwd)
+    const task = (async () => {
+      const canonicalCwd = await canonicalizeNearest(resolvedCwd)
+      if (closed) {
+        if (provisional && workspaceMounts.get(resolvedCwd) === provisional) {
+          workspaceMounts.delete(resolvedCwd)
+          try { provisional.dispose?.() } catch {}
+        }
+        return null
+      }
+      if (canonicalCwd === resolvedCwd) {
+        return workspaceMounts.get(canonicalCwd) ?? registerWorkspaceMountEntry(resolvedCwd, canonicalCwd)
+      }
+      if (provisional && workspaceMounts.get(resolvedCwd) === provisional) {
+        workspaceMounts.delete(resolvedCwd)
+        try { provisional.dispose?.() } catch {}
+      }
+      return registerWorkspaceMountEntry(resolvedCwd, canonicalCwd)
+    })()
+    workspaceMountPromises.set(resolvedCwd, task)
+    task.finally(() => {
+      if (workspaceMountPromises.get(resolvedCwd) === task) workspaceMountPromises.delete(resolvedCwd)
+    }).catch(() => {})
+    return task
+  }
+
+  const defaultWorkingDir = ctx.get?.('workingDirectory')?.defaultDirectory
+  if (typeof defaultWorkingDir === 'string' && isAbsolute(defaultWorkingDir)) {
+    void ensureWorkspaceMount(defaultWorkingDir)
+  }
+
+  if (typeof ctx.on === 'function') {
+    ctx.on('session/created', ({ session }) => {
+      const wd = ctx.get?.('workingDirectory')
+      const cwd = (typeof wd?.get === 'function' ? wd.get(session) : '') || session?.header?.cwd || ''
+      if (cwd && isAbsolute(cwd)) void ensureWorkspaceMount(cwd)
+    })
+  }
 
   const dataWatcher = createDataDirectoryWatcher(() => {
     dataTick += 1
@@ -229,18 +440,19 @@ export function apply(ctx) {
   }
 
   function pruneIdleWatchers() {
-    if (streams.size === 0) {
-      for (const entry of watchers.values()) entry.watcher.close()
-      watchers.clear()
-      if (watchedDataDirs.size > 0) {
-        watchedDataDirs.clear()
-        dataWatcher.sync([])
-      }
-      return
+    if (streams.size === 0 && watchedDataDirs.size > 0) {
+      watchedDataDirs.clear()
+      dataWatcher.sync([])
     }
     const activeCwds = new Set()
     for (const stream of streams) {
       const c = resolveSessionCwd(stream.sessionId, stream.cwd)
+      if (c) activeCwds.add(c)
+    }
+    for (const agent of agentHandles.keys()) {
+      const sid = agent.session?.id
+      if (!isSessionId(sid) || !isEnabled(sid)) continue
+      const c = agentCwd(agent) || resolveSessionCwd(sid)
       if (c) activeCwds.add(c)
     }
     for (const [cwd, entry] of watchers) {
@@ -279,7 +491,7 @@ export function apply(ctx) {
     return next
   }
 
-  async function saveStateEntry(filePath, values) {
+  async function saveStateEntry(filePath, values, cwd = '') {
     const domain = await ready
     const keys = Object.keys(values)
     if (keys.length > MAX_STATE_KEYS) throw new OpError(`Canvas state exceeds ${MAX_STATE_KEYS} keys`)
@@ -290,6 +502,19 @@ export function apply(ctx) {
     await domain.table('states').put(storageKeyOf(filePath), next)
     stateMap.set(filePath, next)
     await pruneMapTable(stateMap, domain.table('states'), MAX_STATES)
+    if (cwd && !closed) {
+      await ensureWorkspaceMount(cwd)
+      const rel = relativeCanvasPath(cwd, filePath)
+      if (rel) {
+        await metaWriter.syncCanvasState(cwd, {
+          relativePath: rel,
+          path: next.path,
+          values: next.values,
+          updatedAt: next.updatedAt,
+        })
+        emitBusChange(cwd, next.updatedAt, rel)
+      }
+    }
     return next
   }
 
@@ -315,16 +540,17 @@ export function apply(ctx) {
     if (cached && cached.source === source) {
       compileCache.delete(cacheKey)
       compileCache.set(cacheKey, cached)
-      return cached.result
+      return cached
     }
     const result = compileArtifact(source, kind)
+    const entry = { source, result, compiledAt: Date.now() }
     compileCache.delete(cacheKey)
-    compileCache.set(cacheKey, { source, result })
+    compileCache.set(cacheKey, entry)
     if (compileCache.size > MAX_COMPILE_CACHE) {
       const oldest = compileCache.keys().next().value
       if (oldest !== undefined) compileCache.delete(oldest)
     }
-    return result
+    return entry
   }
 
   function clearCompileCache(filePath) {
@@ -366,12 +592,15 @@ export function apply(ctx) {
   }
 
   async function buildCanvasRecord(cwd, filePath, reason, detail = false) {
+    await ensureWorkspaceMount(cwd)
     const file = await readCanvasFile(cwd, filePath)
     const kind = file.kind ?? getArtifactKind(file.path)
-    const compiled = compileCached(file.path, file.source, kind)
+    const { result: compiled, compiledAt } = compileCached(file.path, file.source, kind)
     const errorCount = compiled.diagnostics.filter(d => d.severity === 'error').length
     const revEntry = await recordRevision(file.path, file.source, reason ?? 'Disk sync', errorCount)
-    const state = stateMap.get(file.path)?.values ?? {}
+    const stateEntry = stateMap.get(file.path)
+    const state = stateEntry?.values ?? {}
+    const stateVersion = stateEntry?.updatedAt ?? 0
     const revisions = cachedRevisionSummaries(file.path, revEntry.entries)
     const revision = revEntry.entries.at(-1)?.revision ?? 1
     let preview = compiled.compiled
@@ -379,9 +608,28 @@ export function apply(ctx) {
     if (detail && !compiled.ok) {
       const lastGood = revEntry.entries.findLast(r => r.revision < revision && r.errorCount === 0)
       if (lastGood) {
-        preview = compileCached(file.path, lastGood.source, kind, kind + ':preview').compiled
+        preview = compileCached(file.path, lastGood.source, kind, kind + ':preview').result.compiled
         previewRevision = lastGood.revision
       }
+    }
+    if (!closed) {
+      await metaWriter.syncCanvasRecord(cwd, {
+        relativePath: file.relativePath,
+        diagnostics: {
+          ok: compiled.ok,
+          kind,
+          errorCount,
+          diagnostics: compiled.diagnostics,
+          summary: formatDiagnosticsSummary(compiled.diagnostics),
+          compiledAt,
+        },
+        state: {
+          path: file.path,
+          values: state,
+          updatedAt: stateVersion,
+        },
+        revisions: revEntry.entries,
+      })
     }
     return {
       path: file.path,
@@ -396,9 +644,45 @@ export function apply(ctx) {
       mtimeMs: file.mtimeMs,
       size: file.size,
       state,
-      stateVersion: stateMap.get(file.path)?.updatedAt ?? 0,
+      stateVersion,
       revision,
       revisions: detail ? revisions : revisions.map(({ diff, ...r }) => ({ ...r, diff: { added: diff.added, removed: diff.removed } })),
+    }
+  }
+
+  async function syncWorkspaceFromDisk(cwd) {
+    if (!cwd || closed) return
+    const key = resolve(cwd)
+    const state = diskSyncState.get(key)
+    if (state?.running) {
+      state.dirty = true
+      return
+    }
+    const nextState = { running: true, dirty: false }
+    diskSyncState.set(key, nextState)
+    try {
+      do {
+        nextState.dirty = false
+        await ready
+        if (closed) return
+        const files = await discoverCanvasFiles(cwd)
+        if (closed) return
+        if (files.length > 0) await metaWriter.ensureWorkspaceMetaBase(cwd)
+        for (const filePath of files) {
+          if (closed) return
+          try {
+            await buildCanvasRecord(cwd, filePath, 'Disk sync')
+          } catch {}
+        }
+        if (closed) return
+        await metaWriter.pruneMissingIndexEntries(cwd, rel => canvasFileExists(cwd, resolve(cwd, rel)))
+        watchers.get(cwd)?.watcher.sync(files)
+        broadcastForCwd(cwd)
+        emitBusChange(cwd, cursor)
+        if (closed) break
+      } while (nextState.dirty)
+    } finally {
+      diskSyncState.delete(key)
     }
   }
 
@@ -408,7 +692,7 @@ export function apply(ctx) {
     if (!entry) {
       entry = {
         watcher: createWorkspaceWatcher(cwd, () => {
-          broadcastForCwd(cwd)
+          void syncWorkspaceFromDisk(cwd)
         }),
       }
       watchers.set(cwd, entry)
@@ -421,14 +705,21 @@ export function apply(ctx) {
     const snapshotCursor = cursor
     const entry = sessionMap.get(sessionId) ?? { enabled: false, cwd: '', activePath: '', updatedAt: 0 }
     const cwd = resolveSessionCwd(sessionId, fallbackCwd)
+    if (cwd) await ensureWorkspaceMount(cwd)
     const files = cwd ? await discoverCanvasFiles(cwd) : []
-    if (cwd && (entry.enabled || files.length > 0)) ensureWatcher(cwd, files)
+    if (cwd && (entry.enabled || files.length > 0)) {
+      await metaWriter.ensureWorkspaceMetaBase(cwd)
+      ensureWatcher(cwd, files)
+    }
 
     const canvases = []
     for (const filePath of files) {
       try {
         canvases.push(await buildCanvasRecord(cwd, filePath))
       } catch {}
+    }
+    if (cwd && (entry.enabled || files.length > 0) && !closed) {
+      await metaWriter.pruneMissingIndexEntries(cwd, rel => canvasFileExists(cwd, resolve(cwd, rel)))
     }
     canvases.sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0) || a.relativePath.localeCompare(b.relativePath))
 
@@ -622,6 +913,7 @@ export function apply(ctx) {
           const record = await buildCanvasRecord(cwd, saved.path, args.reason ?? 'Agent update')
           await saveSessionEntry(targetSid, { cwd, activePath: saved.path })
           broadcastSession(targetSid)
+          emitBusChange(cwd, record.revision, record.relativePath)
           return {
             ok: record.ok,
             path: record.path,
@@ -724,6 +1016,8 @@ export function apply(ctx) {
       if (agentHandles.has(agent)) return
       const handle = { active: false, toolsFiber: null, skillFiber: null, skillControl: null }
       agentHandles.set(agent, handle)
+      const cwd = agentCwd(agent)
+      if (cwd && isAbsolute(cwd)) void ensureWorkspaceMount(cwd)
 
       handle.skillFiber = agent.ctx.inject(['skills'], skillScope => {
         skillScope.skills.registerProvider(control => {
@@ -775,6 +1069,7 @@ export function apply(ctx) {
       agentHandles.delete(agent)
       handle.toolsFiber?.dispose().catch(() => {})
       handle.skillFiber?.dispose().catch(() => {})
+      pruneIdleWatchers()
     }
 
     for (const agent of scope.agents.list()) install(agent)
@@ -926,6 +1221,11 @@ export function apply(ctx) {
         const wasEnabled = isEnabled(sessionId)
         await saveSessionEntry(sessionId, { enabled, ...(cwd ? { cwd } : {}) })
         syncSessionAgents(sessionId)
+        if (cwd) {
+          await ensureWorkspaceMount(cwd)
+          if (enabled) await metaWriter.ensureWorkspaceMetaBase(cwd)
+          else pruneIdleWatchers()
+        }
         if (enabled !== wasEnabled) {
           const text = enabled
             ? 'The user enabled Canvas mode for this session.'
@@ -987,6 +1287,7 @@ export function apply(ctx) {
         await saveSessionEntry(sessionId, { cwd, activePath: saved.path })
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastForCwd(cwd)
+        emitBusChange(cwd, record.revision, record.relativePath)
         return { ...snap, created: record.path }
       }
 
@@ -1006,6 +1307,7 @@ export function apply(ctx) {
         )
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastSession(sessionId)
+        emitBusChange(cwd, record.revision, record.relativePath)
         return snap
       }
 
@@ -1018,12 +1320,13 @@ export function apply(ctx) {
         if (!target) throw new OpError(`Revision ${revNum} not found`)
         await writeCanvasFile(cwd, full, target.source)
         clearCompileCache(full)
-        await buildCanvasRecord(cwd, full, `Restored revision ${revNum}`)
+        const restoredRecord = await buildCanvasRecord(cwd, full, `Restored revision ${revNum}`)
         const rel = relativeDisplayPath(cwd, full)
         const summary = `User restored canvas ${rel} to revision ${revNum}`
         injectCanvasNotice(sessionId, summary, `The user restored canvas "${rel}" to revision ${revNum}.`)
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastSession(sessionId)
+        emitBusChange(cwd, restoredRecord.revision, restoredRecord.relativePath)
         return snap
       }
 
@@ -1051,11 +1354,14 @@ export function apply(ctx) {
           await domain.table('revisions').delete(storageKeyOf(full))
           stateMap.delete(full)
           revisionMap.delete(full)
+          const rel = relativeCanvasPath(cwd, full)
+          if (rel) await metaWriter.removeCanvasMeta(cwd, rel)
           await retargetSessions(full, '')
           deleted.push(full)
         }
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastForCwd(cwd)
+        emitBusChange(cwd, cursor)
         return { ...snap, deleted }
       }
 
@@ -1077,7 +1383,7 @@ export function apply(ctx) {
           clearCompileCache(saved.path)
           await buildCanvasRecord(cwd, saved.path, 'Restored after delete')
           if (item.state && typeof item.state === 'object' && !Array.isArray(item.state) && Object.keys(item.state).length > 0) {
-            await saveStateEntry(saved.path, item.state)
+            await saveStateEntry(saved.path, item.state, cwd)
           }
           restored.push(saved.path)
         }
@@ -1085,6 +1391,7 @@ export function apply(ctx) {
         await saveSessionEntry(sessionId, { cwd, activePath: restored[0] })
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastForCwd(cwd)
+        emitBusChange(cwd, cursor)
         return { ...snap, restored }
       }
 
@@ -1101,8 +1408,11 @@ export function apply(ctx) {
           clearCompileCache(newPath)
           clearDiffCache(oldPath)
           clearDiffCache(newPath)
+          const oldRel = relativeCanvasPath(cwd, oldPath)
+          if (oldRel) await metaWriter.removeCanvasMeta(cwd, oldRel)
           await retargetSessions(oldPath, newPath)
-          await buildCanvasRecord(cwd, newPath, 'Renamed')
+          const renamedRecord = await buildCanvasRecord(cwd, newPath, 'Renamed')
+          emitBusChange(cwd, renamedRecord.revision, renamedRecord.relativePath)
         }
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastForCwd(cwd)
@@ -1119,10 +1429,11 @@ export function apply(ctx) {
         const targetPath = await asOpError(() => uniqueCanvasPath(cwd, copyName, file.kind, { dir: dirname(file.path) }))
         const saved = await writeCanvasFile(cwd, targetPath, file.source, file.kind)
         clearCompileCache(saved.path)
-        await buildCanvasRecord(cwd, saved.path, `Duplicated from ${file.name}`)
+        const dupRecord = await buildCanvasRecord(cwd, saved.path, `Duplicated from ${file.name}`)
         await saveSessionEntry(sessionId, { cwd, activePath: saved.path })
         const snap = await snapshotForSession(sessionId, cwd)
         broadcastForCwd(cwd)
+        emitBusChange(cwd, dupRecord.revision, dupRecord.relativePath)
         return { ...snap, duplicated: saved.path }
       }
 
@@ -1136,7 +1447,7 @@ export function apply(ctx) {
           throw new OpError('Invalid canvas state changes')
         }
         const values = reset ? {} : { ...stateMap.get(full)?.values, ...changes }
-        const stored = await saveStateEntry(full, values)
+        const stored = await saveStateEntry(full, values, cwd)
         const patch = { path: full, changes, reset, stateVersion: stored.updatedAt }
         broadcast('state', patch, stream => resolveSessionCwd(stream.sessionId, stream.cwd) === cwd)
         if (reset) {
@@ -1259,12 +1570,18 @@ export function apply(ctx) {
 
   ctx.effect(() => async () => {
     closed = true
+    for (const entry of workspaceMounts.values()) {
+      try { entry.dispose?.() } catch {}
+    }
+    workspaceMounts.clear()
+    workspaceMountPromises.clear()
     for (const stream of streams) stream.res.end()
     streams.clear()
     for (const entry of watchers.values()) entry.watcher.close()
     watchers.clear()
     dataWatcher.close()
     await tail
+    await metaWriter.drain()
     const domain = await ready.catch(() => null)
     await domain?.close()
   }, 'canvas: cleanup')

@@ -28,12 +28,13 @@ window.__ModuleLoader__.load({
     const MIGRATED_KEY = 'dsh-prompt-shortcut:migrated:v1'
     const CHANNEL_NAME = 'dsh-prompt-shortcut-sync'
     const OPEN_EVENT = 'dsh-prompt-shortcut:open'
+    const DSH_FS_EVENTS_KEY = Symbol.for('dsh-plugins.dsh-fs.client-events.v1')
 
     const dicts = {
       zh: {
         title: '常用片段', new: '新建', edit: '编辑片段', close: '关闭', search: '搜索名称或正文', clear: '清除搜索',
         pinned: '置顶', recent: '最近使用', yours: '我的片段', more: '更多：{title}', pin: '置顶', unpin: '取消置顶',
-        remove: '删除', removed: '已删除「{title}」。', undo: '撤销', save: '保存片段', cancel: '取消',
+        remove: '删除', removeConfirm: '确认删除「{title}」？', confirmRemove: '确认删除', removed: '已删除「{title}」。', undo: '撤销', save: '保存片段', cancel: '取消',
         name: '名称', nameHint: '默认使用正文首句', body: '片段正文', bodyHint: '写下你经常会说的话…',
         first: '写下我的第一条', fromDraft: '把这段话存下来', fromDraftShort: '从当前草稿保存', empty: '有些话不用每次重写。',
         removeSample: '移除示例', sampleRemoved: '已移除示例。', sample: '示例 · 点一下试试', sampleTitle: '先说结论', sampleBody: '先告诉我该不该改，再解释最重要的原因。',
@@ -50,7 +51,7 @@ window.__ModuleLoader__.load({
       en: {
         title: 'Prompt shortcuts', new: 'New', edit: 'Edit snippet', close: 'Close', search: 'Search names or text', clear: 'Clear search',
         pinned: 'Pinned', recent: 'Recently used', yours: 'My snippets', more: 'More: {title}', pin: 'Pin', unpin: 'Unpin',
-        remove: 'Delete', removed: 'Deleted “{title}”.', undo: 'Undo', save: 'Save snippet', cancel: 'Cancel',
+        remove: 'Delete', removeConfirm: 'Delete “{title}”?', confirmRemove: 'Confirm delete', removed: 'Deleted “{title}”.', undo: 'Undo', save: 'Save snippet', cancel: 'Cancel',
         name: 'Name', nameHint: 'Defaults to the first sentence', body: 'Snippet text', bodyHint: 'Something you often say…',
         first: 'Write my first snippet', fromDraft: 'Save this draft as a snippet', fromDraftShort: 'Save from draft', empty: 'Keep a phrase for next time.',
         removeSample: 'Remove example', sampleRemoved: 'Example removed.', sample: 'Example · try it', sampleTitle: 'Start with the conclusion', sampleBody: 'Tell me whether to make the change, then explain the most important reason.',
@@ -183,10 +184,170 @@ window.__ModuleLoader__.load({
       return data
     }
 
+    function getDshFsClientEvents() {
+      if (typeof window === 'undefined') return null
+      const existing = window[DSH_FS_EVENTS_KEY]
+      if (existing && typeof existing.subscribe === 'function') return existing
+
+      const listenersByMount = new Map()
+      let controller = null
+      let retryTimer = null
+      let retryDelay = 1000
+      let visBound = false
+
+      const hasListeners = () => {
+        for (const set of listenersByMount.values()) {
+          if (set.size > 0) return true
+        }
+        return false
+      }
+
+      const isVisible = () => typeof document === 'undefined' || document.visibilityState === 'visible'
+
+      const stopStream = () => {
+        if (retryTimer) {
+          clearTimeout(retryTimer)
+          retryTimer = null
+        }
+        if (controller) {
+          try { controller.abort() } catch {}
+          controller = null
+        }
+      }
+
+      const dispatchEvent = payload => {
+        if (!payload || typeof payload.mount !== 'string') return
+        const targeted = listenersByMount.get(payload.mount)
+        if (targeted) {
+          for (const fn of targeted) {
+            try { fn(payload) } catch {}
+          }
+        }
+        const wildcard = listenersByMount.get('*')
+        if (wildcard) {
+          for (const fn of wildcard) {
+            try { fn(payload) } catch {}
+          }
+        }
+      }
+
+      const scheduleReconnect = () => {
+        if (retryTimer || !hasListeners() || !isVisible()) return
+        const wait = retryDelay
+        retryDelay = Math.min(retryDelay * 2, 15000)
+        retryTimer = setTimeout(() => {
+          retryTimer = null
+          startStream()
+        }, wait)
+      }
+
+      const startStream = () => {
+        if (controller || !hasListeners() || !isVisible()) return
+        if (typeof fetch !== 'function' || typeof AbortController !== 'function' || typeof TextDecoder !== 'function') return
+        const ctrl = new AbortController()
+        controller = ctrl
+        void (async () => {
+          try {
+            const res = await fetch('dsh-fs/events', {
+              headers: { accept: 'text/event-stream' },
+              cache: 'no-store',
+              signal: ctrl.signal,
+            })
+            if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+            retryDelay = 1000
+            const reader = res.body.getReader()
+            const decoder = new TextDecoder()
+            let buffer = ''
+            try {
+              for (;;) {
+                const { done, value } = await reader.read()
+                if (done) break
+                buffer += decoder.decode(value, { stream: true }).replaceAll('\r\n', '\n')
+                let sepIdx = buffer.indexOf('\n\n')
+                while (sepIdx >= 0) {
+                  const block = buffer.slice(0, sepIdx)
+                  buffer = buffer.slice(sepIdx + 2)
+                  const dataLines = []
+                  for (const line of block.split('\n')) {
+                    if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
+                  }
+                  if (dataLines.length > 0) {
+                    try { dispatchEvent(JSON.parse(dataLines.join('\n'))) } catch {}
+                  }
+                  sepIdx = buffer.indexOf('\n\n')
+                }
+              }
+            } finally {
+              try { reader.releaseLock() } catch {}
+            }
+          } catch {
+          } finally {
+            if (controller === ctrl) {
+              controller = null
+              if (!ctrl.signal.aborted && hasListeners() && isVisible()) {
+                scheduleReconnect()
+              }
+            }
+          }
+        })()
+      }
+
+      const onVisibilityChange = () => {
+        if (isVisible()) {
+          retryDelay = 1000
+          startStream()
+        } else {
+          stopStream()
+        }
+      }
+
+      const syncLifecycle = () => {
+        if (hasListeners()) {
+          if (!visBound && typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', onVisibilityChange)
+            visBound = true
+          }
+          if (isVisible()) startStream()
+          else stopStream()
+        } else {
+          stopStream()
+          if (visBound && typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', onVisibilityChange)
+            visBound = false
+          }
+        }
+      }
+
+      const hub = {
+        version: 1,
+        subscribe(mount, listener) {
+          if (typeof mount !== 'string' || !mount || typeof listener !== 'function') return () => {}
+          let set = listenersByMount.get(mount)
+          if (!set) {
+            set = new Set()
+            listenersByMount.set(mount, set)
+          }
+          set.add(listener)
+          syncLifecycle()
+          return () => {
+            const cur = listenersByMount.get(mount)
+            if (cur) {
+              cur.delete(listener)
+              if (cur.size === 0) listenersByMount.delete(mount)
+            }
+            syncLifecycle()
+          }
+        },
+      }
+      window[DSH_FS_EVENTS_KEY] = hub
+      return hub
+    }
+
     function Panel({ t, span, useInput, inputActions, dismiss }) {
       const primary = useRef(null)
       const bodyField = useRef(null)
       const fileInput = useRef(null)
+      const cancelConfirmRef = useRef(null)
       const rowRefs = useRef(new Map())
       const channelRef = useRef(null)
       const aliveRef = useRef(true)
@@ -201,6 +362,7 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = useState('')
       const [form, setForm] = useState(null)
       const [more, setMore] = useState(null)
+      const [confirmRemove, setConfirmRemove] = useState(null)
       const [deleted, setDeleted] = useState(null)
       const [sampleHidden, setSampleHidden] = useState(false)
       const [saved, setSaved] = useState('')
@@ -278,6 +440,64 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
+      useEffect(() => {
+        if (!hostSynced) return undefined
+        const hub = getDshFsClientEvents()
+        if (!hub) return undefined
+        let refreshTimer = null
+        let inFlight = false
+        let queued = false
+
+        const runRefresh = async () => {
+          if (!aliveRef.current || inFlight) {
+            queued = true
+            return
+          }
+          inFlight = true
+          queued = false
+          try {
+            const state = await hostGetState()
+            if (!aliveRef.current) return
+            applySyncedState(state, false)
+          } catch {
+          } finally {
+            inFlight = false
+            if (queued && aliveRef.current) {
+              queued = false
+              scheduleRefresh()
+            }
+          }
+        }
+
+        const scheduleRefresh = () => {
+          if (!aliveRef.current) return
+          if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+          if (refreshTimer) clearTimeout(refreshTimer)
+          refreshTimer = setTimeout(() => {
+            refreshTimer = null
+            void runRefresh()
+          }, 120)
+        }
+
+        const unsub = hub.subscribe('snippets', scheduleRefresh)
+        const onVisible = () => {
+          if (document.visibilityState === 'visible') scheduleRefresh()
+        }
+        if (typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', onVisible)
+        }
+        return () => {
+          unsub()
+          if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', onVisible)
+          }
+          if (refreshTimer) {
+            clearTimeout(refreshTimer)
+            refreshTimer = null
+          }
+        }
+      }, [hostSynced])
+
       useLayoutEffect(() => {
         if (ready && modalOpen) (editing ? bodyField.current : primary.current)?.focus()
       }, [editing, hasItems, modalOpen, ready])
@@ -293,6 +513,31 @@ window.__ModuleLoader__.load({
         const timer = setTimeout(() => setStatusMsg(''), 3000)
         return () => clearTimeout(timer)
       }, [statusMsg])
+
+      useEffect(() => {
+        if (confirmRemove) cancelConfirmRef.current?.focus()
+      }, [confirmRemove])
+
+      useEffect(() => {
+        if (confirmRemove && (more !== confirmRemove || !(rows ?? []).some(r => r.id === confirmRemove))) {
+          setConfirmRemove(null)
+        }
+      }, [confirmRemove, more, rows])
+
+      useEffect(() => {
+        if (!confirmRemove) return undefined
+        const onKey = e => {
+          if (e.isComposing || e.keyCode === 229) return
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            e.stopImmediatePropagation()
+            setConfirmRemove(null)
+          }
+        }
+        window.addEventListener('keydown', onKey, true)
+        return () => window.removeEventListener('keydown', onKey, true)
+      }, [confirmRemove])
 
       async function mutate(payload, localTransform) {
         if (aliveRef.current) {
@@ -323,7 +568,7 @@ window.__ModuleLoader__.load({
       }
 
       function begin(row, text = '') {
-        setMore(null); setSaved(''); setStatusMsg(''); setError('')
+        setMore(null); setConfirmRemove(null); setSaved(''); setStatusMsg(''); setError('')
         setForm({ id: row?.id, title: row?.title ?? null, body: row?.body ?? text })
       }
 
@@ -369,12 +614,12 @@ window.__ModuleLoader__.load({
 
       async function remove(row) {
         const index = (rows ?? []).findIndex(r => r.id === row.id)
-        if (index < 0) { setError('missing'); return }
+        if (index < 0) { setConfirmRemove(null); setError('missing'); return }
         const ok = await mutate(
           { action: 'remove', id: row.id },
           (items, hidden) => ({ items: items.filter(r => r.id !== row.id), sampleHidden: hidden }),
         )
-        if (ok) { setDeleted({ row, index }); setMore(null); primary.current?.focus() }
+        if (ok) { setConfirmRemove(null); setDeleted({ row, index }); setMore(null); primary.current?.focus() }
       }
 
       async function hideSample(hidden) {
@@ -449,6 +694,7 @@ window.__ModuleLoader__.load({
         if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || !active) return
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault(); e.stopPropagation()
+          setConfirmRemove(null)
           const next = (visible.indexOf(active) + (e.key === 'ArrowDown' ? 1 : -1) + visible.length) % visible.length
           rowRefs.current.get(visible[next].id)?.focus()
         } else if (e.key === 'Enter') {
@@ -484,22 +730,28 @@ window.__ModuleLoader__.load({
               renderBtn({
                 variant: 'ghost', size: 'sm', className: 'ps-more',
                 'aria-label': t('more', { title: row.title }), 'aria-expanded': more === row.id,
-                onClick: () => setMore(more === row.id ? null : row.id),
+                onClick: () => { setConfirmRemove(null); setMore(more === row.id ? null : row.id) },
               }, h(MoreIcon, { size: 14 })))),
-          !example && more === row.id && h('div', { className: 'ps-actions' },
-            renderBtn({
-              variant: 'ghost', size: 'sm', icon: h(PinIcon, { pinned: Boolean(row.pinnedAt), size: 13 }),
-              onClick: async () => {
-                const pinned = !row.pinnedAt
-                const ok = await mutate(
-                  { action: 'pin', id: row.id, pinned },
-                  (items, hidden) => ({ items: items.map(r => (r.id === row.id ? { ...r, pinnedAt: pinned ? Date.now() : 0 } : r)), sampleHidden: hidden }),
-                )
-                if (ok) { setMore(null); primary.current?.focus() }
-              },
-            }, t(row.pinnedAt ? 'unpin' : 'pin')),
-            renderBtn({ variant: 'ghost', size: 'sm', icon: h(EditIcon, { size: 13 }), onClick: () => begin(row) }, t('edit')),
-            renderBtn({ variant: 'ghost', size: 'sm', className: 'ps-danger', icon: h(TrashIcon, { size: 13 }), onClick: () => void remove(row) }, t('remove'))))
+          !example && more === row.id && (confirmRemove === row.id
+            ? h('div', { className: 'ps-actions ps-confirm', role: 'group', 'aria-label': t('removeConfirm', { title: row.title }) },
+              h('span', { className: 'ps-confirm-text' }, t('removeConfirm', { title: row.title })),
+              h('div', { className: 'ps-confirm-btns' },
+                renderBtn({ ref: cancelConfirmRef, variant: 'outline', size: 'sm', onClick: () => setConfirmRemove(null) }, t('cancel')),
+                renderBtn({ variant: 'primary', size: 'sm', className: 'ps-danger-fill', onClick: () => void remove(row) }, t('confirmRemove'))))
+            : h('div', { className: 'ps-actions' },
+              renderBtn({
+                variant: 'ghost', size: 'sm', icon: h(PinIcon, { pinned: Boolean(row.pinnedAt), size: 13 }),
+                onClick: async () => {
+                  const pinned = !row.pinnedAt
+                  const ok = await mutate(
+                    { action: 'pin', id: row.id, pinned },
+                    (items, hidden) => ({ items: items.map(r => (r.id === row.id ? { ...r, pinnedAt: pinned ? Date.now() : 0 } : r)), sampleHidden: hidden }),
+                  )
+                  if (ok) { setConfirmRemove(null); setMore(null); primary.current?.focus() }
+                },
+              }, t(row.pinnedAt ? 'unpin' : 'pin')),
+              renderBtn({ variant: 'ghost', size: 'sm', icon: h(EditIcon, { size: 13 }), onClick: () => begin(row) }, t('edit')),
+              renderBtn({ variant: 'ghost', size: 'sm', className: 'ps-danger', icon: h(TrashIcon, { size: 13 }), onClick: () => setConfirmRemove(row.id) }, t('remove')))))
       }
 
       const list = rows === null
@@ -515,7 +767,7 @@ window.__ModuleLoader__.load({
               value: query,
               placeholder: t('search'),
               'aria-label': t('search'),
-              onChange: e => { setQuery(e.target.value); setMore(null); setHighlight(null) },
+              onChange: e => { setQuery(e.target.value); setMore(null); setConfirmRemove(null); setHighlight(null) },
               onKeyDown: onListKey,
             }),
             renderBtn({ variant: 'primary', size: 'sm', icon: h(PlusIcon, { size: 14 }), onClick: () => begin(null) }, t('new'))),
@@ -689,7 +941,11 @@ window.__ModuleLoader__.load({
       .ps-more.ps-more{width:28px;height:28px;padding:0;flex:none;color:var(--dsw-alias-label-tertiary)}
       .ps-more svg{flex:none}
       .ps-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:2px 8px 6px 28px}
+      .ps-confirm{justify-content:space-between;gap:8px;padding:6px 8px;margin:2px 8px 6px 28px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base)}
+      .ps-confirm-text{flex:1 1 auto;min-width:0;font-size:12px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+      .ps-confirm-btns{display:flex;align-items:center;gap:6px;flex:none}
       .ps-danger.ps-danger{color:var(--dsw-alias-state-error-primary)}
+      .ps-danger-fill.ps-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color,#fff)}
       .ps-error{margin:4px 0 0;color:var(--dsw-alias-state-error-primary);font-size:12px;overflow-wrap:anywhere}
       .ps-empty{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 4px;color:var(--dsw-alias-label-secondary);font-size:13px}
       .ps-empty p{margin:0}
@@ -701,7 +957,7 @@ window.__ModuleLoader__.load({
       .ps-editor textarea{box-sizing:border-box;width:100%;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:1.5;resize:vertical}
       .ps-name-input{width:100%}
       .ps-editor small{color:var(--dsw-alias-label-tertiary);font-size:11px}
-      @media(hover:hover){.ps-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.ps-danger.ps-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}}
+      @media(hover:hover){.ps-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.ps-danger.ps-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}.ps-danger-fill.ps-danger-fill:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}
       @media(max-width:768px){.ps-trigger.ps-trigger{padding:0 6px}.ps-trigger-label{display:none}}
       @container (max-width:460px){.ps-trigger.ps-trigger{padding:0 6px}.ps-trigger-label{display:none}}
       @media(max-width:600px){.ps-keys{display:none}.ps-row{min-height:40px}}

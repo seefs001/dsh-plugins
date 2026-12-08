@@ -208,9 +208,10 @@ export const DOMAIN_SPEC = {
 }
 
 export class WorkbenchStore {
-  constructor(domain, onError) {
+  constructor(domain, onError, onProviderChange = null) {
     this.domain = domain
     this.onError = onError
+    this.onProviderChange = typeof onProviderChange === 'function' ? onProviderChange : null
     this.sessions = new Map([...domain.table('sessions').entries()].map(([key, value]) => [key, structuredClone(value)]))
     this.providers = new Map([...domain.table('providers').entries()].map(([key, value]) => [key, structuredClone(value)]))
     this.nativeBySession = new Map()
@@ -271,11 +272,13 @@ export class WorkbenchStore {
     const copy = structuredClone(provider)
     await this.enqueue(() => this.domain.table('providers').put(copy.id, copy))
     this.providers.set(copy.id, copy)
+    this.onProviderChange?.(copy.id, copy)
   }
 
   async removeProvider(id) {
     await this.enqueue(() => this.domain.table('providers').delete(id))
     this.providers.delete(id)
+    this.onProviderChange?.(id, null)
   }
 
   indexNativeSession(session) {

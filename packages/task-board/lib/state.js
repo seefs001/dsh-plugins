@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
 
 export const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
 export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
@@ -29,6 +29,7 @@ export const MAX_SESSION_LINKS = 400
 export const MAX_BULK_ITEMS = 50
 export const MAX_CONTEXT_REFS = 5
 export const MAX_CONTEXT_BYTES = 6 * 1024
+export const INLINE_CONTEXT_THRESHOLD_BYTES = 1024
 
 export const DEFAULT_PROJECT_ID = 'prj_general'
 
@@ -1510,12 +1511,29 @@ export function queryTasks(state, filters = {}, runtimeMap = {}) {
     })
 }
 
-export function formatTaskSnapshot(state, task, { heading } = {}) {
+function escapeXmlAttr(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+}
+
+function escapeXmlText(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+}
+
+export function formatTaskSnapshot(state, task, { heading, tasksDir } = {}) {
   const stage = state.stages.find(s => s.id === task.statusId)
   const project = state.projects.find(p => p.id === task.projectId)
   const labelNames = task.labelIds.map(id => state.labels.find(l => l.id === id)?.name).filter(Boolean)
   const subtasks = state.tasks.filter(t => t.parentTaskId === task.id)
   const stageById = new Map(state.stages.map(s => [s.id, s]))
+  const ident = taskIdentifier(state, task)
+  const taskPath = typeof tasksDir === 'string' && tasksDir ? join(tasksDir, `${ident}.md`) : null
   const lines = []
   const prefix = heading ? `${heading}: ` : ''
   const meta = [
@@ -1525,8 +1543,9 @@ export function formatTaskSnapshot(state, task, { heading } = {}) {
     labelNames.length > 0 ? `labels=${labelNames.join(',')}` : null,
     task.dueAt ? `due=${task.dueAt}` : null,
     `version=${task.version}`,
+    taskPath ? `path=${taskPath}` : null,
   ].filter(Boolean).join(' | ')
-  lines.push(`${prefix}[${taskIdentifier(state, task)}] ${task.title} (${meta})`)
+  lines.push(`${prefix}[${ident}] ${task.title} (${meta})`)
   if (task.description) {
     lines.push(`Description: ${clampBytes(task.description, 3000)}`)
   }
@@ -1554,32 +1573,77 @@ export function formatTaskSnapshot(state, task, { heading } = {}) {
   return lines.join('\n')
 }
 
-export function formatPreStepContext(state, { activeTask, mentionedTasks }) {
-  const sections = []
-  let bytes = 0
-  const header = 'Read-only DSH Task Board context for this session (use board_read / board_write to inspect or update):'
-  bytes += Buffer.byteLength(header, 'utf8')
+export function formatTaskPointers(state, { activeTask, mentionedTasks, tasksDir } = {}) {
+  const rows = []
   const seen = new Set()
+  const formatLine = (tag, task) => {
+    const ident = taskIdentifier(state, task)
+    const filePath = typeof tasksDir === 'string' && tasksDir ? join(tasksDir, `${ident}.md`) : `${ident}.md`
+    const attrs = [
+      `uid="${escapeXmlAttr(task.id)}"`,
+      `id="${escapeXmlAttr(ident)}"`,
+      `stage="${escapeXmlAttr(task.statusId)}"`,
+      `priority="${escapeXmlAttr(task.priority)}"`,
+      `rev="${escapeXmlAttr(task.version)}"`,
+      `path="${escapeXmlAttr(filePath)}"`,
+    ].join(' ')
+    return `  <${tag} ${attrs}>${escapeXmlText(task.title)}</${tag}>`
+  }
   if (activeTask) {
     seen.add(activeTask.id)
-    const block = formatTaskSnapshot(state, activeTask, { heading: 'Bound task' })
+    rows.push(formatLine('active-task', activeTask))
+  }
+  for (const task of (mentionedTasks ?? []).slice(0, MAX_CONTEXT_REFS)) {
+    if (!task || seen.has(task.id)) continue
+    seen.add(task.id)
+    rows.push(formatLine('mentioned-task', task))
+  }
+  if (rows.length === 0) return null
+  return `<dsh-task-pointers rev="${escapeXmlAttr(state.rev)}">\n${rows.join('\n')}\n</dsh-task-pointers>`
+}
+
+export function formatPreStepContext(state, { activeTask, mentionedTasks, tasksDir, compact = false } = {}) {
+  const dedupedMentions = []
+  const seen = new Set()
+  if (activeTask) seen.add(activeTask.id)
+  for (const task of (mentionedTasks ?? []).slice(0, MAX_CONTEXT_REFS)) {
+    if (!task || seen.has(task.id)) continue
+    seen.add(task.id)
+    dedupedMentions.push(task)
+  }
+  if (!activeTask && dedupedMentions.length === 0) return null
+  if (compact && tasksDir) {
+    return formatTaskPointers(state, { activeTask, mentionedTasks: dedupedMentions, tasksDir })
+  }
+  const sections = []
+  let bytes = 0
+  const header = tasksDir
+    ? `Read-only DSH Task Board context for this session (edit task files under ${tasksDir} or use board_read / board_write):`
+    : 'Read-only DSH Task Board context for this session (use board_read / board_write to inspect or update):'
+  bytes += Buffer.byteLength(header, 'utf8')
+  if (activeTask) {
+    const block = formatTaskSnapshot(state, activeTask, { heading: 'Bound task', tasksDir })
     const b = Buffer.byteLength(`\n\n${block}`, 'utf8')
     if (bytes + b <= MAX_CONTEXT_BYTES) {
       sections.push(block)
       bytes += b
     }
   }
-  for (const task of (mentionedTasks ?? []).slice(0, MAX_CONTEXT_REFS)) {
-    if (!task || seen.has(task.id)) continue
-    seen.add(task.id)
-    const block = formatTaskSnapshot(state, task, { heading: 'Referenced task' })
+  for (const task of dedupedMentions) {
+    const block = formatTaskSnapshot(state, task, { heading: 'Referenced task', tasksDir })
     const b = Buffer.byteLength(`\n\n${block}`, 'utf8')
     if (bytes + b > MAX_CONTEXT_BYTES && sections.length > 0) break
     sections.push(block)
     bytes += b
   }
-  if (sections.length === 0) return null
-  return `${header}\n\n${sections.join('\n\n')}`
+  if (sections.length === 0) {
+    return tasksDir ? formatTaskPointers(state, { activeTask, mentionedTasks: dedupedMentions, tasksDir }) : null
+  }
+  const inlineText = `${header}\n\n${sections.join('\n\n')}`
+  if (tasksDir && Buffer.byteLength(inlineText, 'utf8') > INLINE_CONTEXT_THRESHOLD_BYTES) {
+    return formatTaskPointers(state, { activeTask, mentionedTasks: dedupedMentions, tasksDir })
+  }
+  return inlineText
 }
 
 export function taskContextFingerprint(state, task) {

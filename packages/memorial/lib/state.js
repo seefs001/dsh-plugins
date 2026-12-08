@@ -37,6 +37,7 @@ export const MAX_NOTE_CHARS = 2000
 export const MAX_QUOTE_CHARS = 1200
 export const MAX_PATH_CHARS = 512
 export const MAX_FEEDBACK_BYTES = 24 * 1024
+export const INLINE_FEEDBACK_THRESHOLD_BYTES = 1024
 export const MAX_CUSTOM_PROMPT_CHARS = 12_000
 export const MAX_SHAPE_POINTS = 120
 
@@ -588,6 +589,7 @@ function normalizeMemorial(raw) {
   const currentVersion = Number.isInteger(raw.currentVersion) && raw.currentVersion >= latestRev.version
     ? raw.currentVersion
     : latestRev.version
+  const rev = Number.isInteger(raw.rev) && raw.rev > 0 ? raw.rev : Math.max(1, currentVersion)
   const reviewStatus = REVIEW_STATUSES.includes(raw.reviewStatus)
     ? raw.reviewStatus
     : (hasDecisionContent(latestRev) ? 'needs-decision' : 'unread')
@@ -618,6 +620,7 @@ function normalizeMemorial(raw) {
     : (board && workspacePath ? resolveBoardFilePath(workspacePath, id, title) : '')
   return {
     id,
+    rev,
     kind,
     sessionId,
     sessionTitle,
@@ -850,11 +853,21 @@ export function formatFeedbackBlock(memorial, items, options = {}) {
   const validItems = Array.isArray(items) ? items.filter(Boolean) : []
   if (validItems.length === 0 && pickedLines.length === 0 && !extraNote) return null
 
+  const memorialDir = typeof options.memorialDir === 'string' && options.memorialDir.trim()
+    ? options.memorialDir.trim().replace(/[\\/]+$/, '')
+    : ''
+  const briefPath = memorialDir ? `${memorialDir}/brief.md` : ''
+  const annotationsPath = memorialDir ? `${memorialDir}/annotations.jsonl` : ''
+  const decisionPath = memorialDir ? `${memorialDir}/decision.json` : ''
+  const editGuidance = briefPath
+    ? `Scope boundary: Address only the picked decisions and annotations below. Keep untouched requirements intact and update ${briefPath} in place (keeping rev intact and listing addressed IDs in addressedAnnotationIds) or submit via memorial_submit with memorialId="${memorial.id}" when finished.`
+    : `Scope boundary: Address only the picked decisions and annotations below. Keep untouched requirements intact and submit an updated Markdown memorial revision via memorial_submit (or via dsh_mcp server="memorial" tool="memorial_submit" in ACP sessions) with memorialId="${memorial.id}" when finished.`
+
   const lines = [
     `<memorial-feedback memorialId="${memorial.id}" title="${memorial.title.replace(/"/g, "'")}" observedVersion="v${observedVersion}" mode="${mode}">`,
     mode === 'ask-only'
       ? 'Scope boundary: Read-only follow-up. Explain rationale, evidence, or trade-offs directly. Do not edit workspace files or run Git write commands.'
-      : `Scope boundary: Address only the picked decisions and annotations below. Keep untouched requirements intact and submit an updated Markdown memorial revision via memorial_submit (or via dsh_mcp server="memorial" tool="memorial_submit" in ACP sessions) with memorialId="${memorial.id}" when finished.`,
+      : editGuidance,
   ]
 
   if (pickedLines.length > 0) {
@@ -897,7 +910,35 @@ export function formatFeedbackBlock(memorial, items, options = {}) {
 
   lines.push('</memorial-feedback>')
 
-  const text = clampBytes(lines.join('\n'), MAX_FEEDBACK_BYTES)
+  let text = clampBytes(lines.join('\n'), MAX_FEEDBACK_BYTES)
+  const threshold = Number.isInteger(options.inlineThresholdBytes) && options.inlineThresholdBytes > 0
+    ? options.inlineThresholdBytes
+    : 0
+  if (
+    threshold > 0
+    && memorialDir
+    && !extraNote
+    && snapshotShortIds.length === 0
+    && Buffer.byteLength(text, 'utf8') > threshold
+  ) {
+    const intentCounts = new Map()
+    for (const item of validItems) {
+      intentCounts.set(item.intent, (intentCounts.get(item.intent) ?? 0) + 1)
+    }
+    const intentsSummary = [...intentCounts.entries()].map(([k, v]) => `${k}:${v}`).join(',')
+    const idPairs = validItems.map(item => `${item.shortId}=${item.id}`).join(', ')
+    const compactLines = [
+      `<memorial-feedback memorialId="${memorial.id}" title="${memorial.title.replace(/"/g, "'")}" observedVersion="v${observedVersion}" mode="${mode}" briefPath="${briefPath}" annotationsPath="${annotationsPath}" decisionPath="${decisionPath}">`,
+      mode === 'ask-only'
+        ? 'Scope boundary: Read-only follow-up. Read the feedback files below and answer directly without editing files.'
+        : `Scope boundary: Read the feedback files below, address only those items, then edit ${briefPath} in place (keep rev intact and list resolved IDs in addressedAnnotationIds) or call memorial_submit with memorialId="${memorial.id}".`,
+      ...(validItems.length > 0 ? [`Annotations (${validItems.length}${intentsSummary ? `; ${intentsSummary}` : ''}): ${idPairs}`] : []),
+      ...(pickedLines.length > 0 ? [`Selected decisions: ${pickedLines.length} (see ${decisionPath})`] : []),
+      `Files: brief=${briefPath} | annotations=${annotationsPath} | decisions=${decisionPath}`,
+      '</memorial-feedback>',
+    ]
+    text = clampBytes(compactLines.join('\n'), MAX_FEEDBACK_BYTES)
+  }
   const annotationIds = validItems.map(i => i.id)
   const shortIds = validItems.map(i => i.shortId)
   const summaryParts = []
@@ -979,6 +1020,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
 
   const now = Date.now()
   const action = rawOp.action
+  const nextDocRev = m => (Number.isInteger(m?.rev) && m.rev > 0 ? m.rev : Math.max(1, m?.currentVersion ?? 1)) + 1
 
   if (action === 'update_settings') {
     const provider = typeof rawOp.provider === 'string' ? rawOp.provider.trim() : state.settings.provider
@@ -1023,6 +1065,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     }, 1)
     const memorial = normalizeMemorial({
       id,
+      rev: 1,
       kind: 'board',
       sessionId,
       sessionTitle,
@@ -1129,6 +1172,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     const memorial = existing
       ? {
           ...existing,
+          rev: nextDocRev(existing),
           sessionId: sessionId || existing.sessionId,
           sessionTitle: sessionTitle || existing.sessionTitle,
           workspacePath,
@@ -1142,6 +1186,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
         }
       : {
           id: makeId('mem'),
+          rev: 1,
           kind: 'doc',
           sessionId,
           sessionTitle,
@@ -1225,6 +1270,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
       updatedCount += 1
       return {
         ...m,
+        rev: nextDocRev(m),
         reviewStatus: rawOp.reviewStatus,
         ...(clearAwaiting ? { lastDispatch: null } : {}),
         updatedAt: now,
@@ -1275,6 +1321,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     if (!bodyChanged && titleChanged) {
       const updated = {
         ...target,
+        rev: nextDocRev(target),
         title: nextTitle,
         updatedAt: now,
       }
@@ -1294,6 +1341,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     }, version)
     const updated = {
       ...target,
+      rev: nextDocRev(target),
       title: nextTitle,
       currentVersion: version,
       revisions: [...target.revisions, revision].slice(-MAX_REVISIONS),
@@ -1356,6 +1404,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     const boardPath = target.boardPath || (board && target.workspacePath ? resolveBoardFilePath(target.workspacePath, target.id, target.title) : '')
     const updated = {
       ...target,
+      rev: nextDocRev(target),
       kind,
       ...(board ? { board } : {}),
       ...(boardPath ? { boardPath } : {}),
@@ -1369,6 +1418,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     if (!title) throw new OpError('Title cannot be empty')
     const updated = {
       ...target,
+      rev: nextDocRev(target),
       title,
       updatedAt: now,
     }
@@ -1382,6 +1432,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     const clearAwaiting = rawOp.reviewStatus !== 'done' && isAwaitingRevision(target)
     const updated = {
       ...target,
+      rev: nextDocRev(target),
       reviewStatus: rawOp.reviewStatus,
       ...(clearAwaiting ? { lastDispatch: null } : {}),
       updatedAt: now,
@@ -1518,7 +1569,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     if (existing) return { state, result: { memorial: target, attachment: existing } }
     if (last.attachments.length >= MAX_ATTACHMENTS) throw new OpError(`Attachment limit reached (${MAX_ATTACHMENTS})`, 'attachment_limit', 409)
     revisions[revisions.length - 1] = { ...last, attachments: [...last.attachments, att] }
-    const updated = { ...target, revisions, updatedAt: now }
+    const updated = { ...target, rev: nextDocRev(target), revisions, updatedAt: now }
     return { state: replaceMemorial(updated), result: { memorial: updated, attachment: att } }
   }
 
@@ -1530,7 +1581,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
       ...last,
       attachments: last.attachments.filter(a => a.id !== attId),
     }
-    const updated = { ...target, revisions, updatedAt: now }
+    const updated = { ...target, rev: nextDocRev(target), revisions, updatedAt: now }
     return { state: replaceMemorial(updated), result: { memorial: updated } }
   }
 

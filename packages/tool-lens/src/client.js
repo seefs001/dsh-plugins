@@ -15,7 +15,9 @@ window.__ModuleLoader__.load({
       IconEditOutlineRegular,
       IconGlobeOutlineRegular,
       IconGoalOutlineRegular,
+      IconHubOutlineRegular,
       InspectButton,
+      IconLayersOutlineRegular,
       IconSearchOutlineRegular,
       IconSkillOutlineRegular,
       IconSparkleRegular,
@@ -190,8 +192,310 @@ window.__ModuleLoader__.load({
       return { catalog, clear }
     }
 
+    function parseJsonObject(text) {
+      if (typeof text !== 'string' || !text.trim()) return null
+      try {
+        const parsed = JSON.parse(text)
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+      } catch {
+        return null
+      }
+    }
+
+    function normalizeGitHubRepo(raw) {
+      if (typeof raw !== 'string') return ''
+      const trimmed = raw.trim()
+      if (!trimmed) return ''
+      const urlMatch = /^https?:\/\/[^/]+\/([^/]+\/[^/?#]+)/i.exec(trimmed)
+      if (urlMatch) return urlMatch[1].replace(/\.git$/i, '')
+      const parts = trimmed.replace(/^\/+/, '').replace(/\/+$/, '').split('/').filter(Boolean)
+      if (parts.length === 3) return `${parts[1]}/${parts[2]}`
+      return trimmed
+    }
+
+    function githubFetchSummary(args, payload, t) {
+      const kind = typeof payload?.kind === 'string' ? payload.kind
+        : typeof args?.kind === 'string' ? args.kind : ''
+      const num = positiveInt(payload?.number ?? args?.number)
+      let head = ''
+      if (kind === 'pr') head = num ? `PR #${num}` : 'PR'
+      else if (kind === 'issue') head = num ? `Issue #${num}` : 'Issue'
+      else if (kind === 'checks') head = num ? `${t('githubFetch.checks')} #${num}` : t('githubFetch.checks')
+      else if (kind === 'overview') head = t('githubFetch.overview')
+      else head = kind
+      const hasExplicitRepo = typeof args?.repo === 'string' && args.repo.trim() !== ''
+      const repo = (hasExplicitRepo || kind === 'overview')
+        ? normalizeGitHubRepo(nonEmptyText(payload?.repo, args?.repo))
+        : ''
+      return [head, repo].filter(Boolean).join(' · ')
+    }
+
+    function shortPaseoPath(raw, cwd, home) {
+      if (typeof raw !== 'string' || !raw.trim()) return ''
+      const norm = firstLine(raw).trim().replace(/\\/g, '/')
+      for (const marker of ['/.dsh/fs/paseo/', '/.dsh/ro/paseo/']) {
+        const idx = norm.indexOf(marker)
+        if (idx >= 0) return norm.slice(idx + marker.length)
+      }
+      return displayPath(norm, cwd, home)
+    }
+
+    const PASEO_ACTION_KEYS = {
+      status: 'paseoSync.action.status',
+      check: 'paseoSync.action.check',
+      pull: 'paseoSync.action.pull',
+      validate: 'paseoSync.action.validate',
+      apply: 'paseoSync.action.apply',
+      dispatch: 'paseoSync.action.dispatch',
+      'rotate-webhook-secret': 'paseoSync.action.rotate',
+    }
+
+    function paseoSyncSummary(args, payload, cwd, home, t) {
+      const action = typeof payload?.action === 'string' ? payload.action
+        : typeof args?.action === 'string' ? args.action : ''
+      const actionLabel = action && Object.hasOwn(PASEO_ACTION_KEYS, action) ? t(PASEO_ACTION_KEYS[action]) : action
+      const trigger = typeof payload?.trigger === 'string' && payload.trigger.trim()
+        ? payload.trigger.trim()
+        : typeof payload?.trigger?.name === 'string' && payload.trigger.name.trim()
+          ? payload.trigger.name.trim()
+          : typeof args?.trigger === 'string' && args.trigger.trim() ? args.trigger.trim() : ''
+      const projectSlug = nonEmptyText(payload?.projectSlug, args?.projectSlug)?.trim() ?? ''
+      const runId = nonEmptyText(payload?.runId, args?.runId)?.trim() ?? ''
+      const explicitPath = nonEmptyText(args?.path, payload?.path)
+      let target = ''
+      if (action === 'validate' || action === 'apply') {
+        target = (explicitPath ? shortPaseoPath(explicitPath, cwd, home) : '') || trigger || projectSlug
+      } else if (action === 'dispatch') {
+        target = [projectSlug, trigger].filter(Boolean).join('/')
+      } else if (action === 'rotate-webhook-secret') {
+        target = trigger || nonEmptyText(payload?.triggerId, args?.triggerId)?.trim() || projectSlug
+      } else if (action === 'pull') {
+        if (trigger) target = trigger
+        else if (runId) target = runId
+        else if (projectSlug) target = projectSlug
+        else if (Array.isArray(payload?.pulled)) target = fill(t('paseoSync.pulledCount'), payload.pulled.length)
+        else target = nonEmptyText(payload?.target, args?.target)?.trim() ?? ''
+      } else if (action === 'status' || action === 'check') {
+        if (typeof args?.query === 'string' && args.query.trim()) target = args.query.trim()
+        else if (payload?.configured === false) target = t('paseoSync.unconfigured')
+        else if (typeof payload?.summary?.triggers?.total === 'number') target = fill(t('paseoSync.triggersTotal'), payload.summary.triggers.total)
+      }
+      return [actionLabel, target].filter(Boolean).join(' · ')
+    }
+
+    function paseoOpenablePath(payload) {
+      if (!payload || typeof payload !== 'object') return ''
+      const primary = typeof payload.path === 'string' ? payload.path.trim() : ''
+      const isDir = payload.kind === 'configuration'
+        || payload.code === 'unsupported_remote_bundle_pull'
+        || /(?:^|[\\/])\.paseo[\\/]?$/.test(primary)
+      if (primary && !isDir) return primary
+      if (typeof payload.statusPath === 'string' && payload.statusPath.trim()) return payload.statusPath.trim()
+      if (Array.isArray(payload.paths)) {
+        const first = payload.paths.find(item => typeof item === 'string' && item.trim() !== '')
+        if (first) return first.trim()
+      }
+      return ''
+    }
+
+    function formatInputText(args, raw) {
+      if (args !== null && Object.keys(args).length > 0) return JSON.stringify(args, null, 2)
+      const trimmed = raw.trim()
+      return trimmed && trimmed !== '{}' ? trimmed : null
+    }
+
+    function GithubFetchRow(props) {
+      const { phase, block, cwd, home, inspect, sessionId, openFile, openLocalPath, t, useDisclosure, useContextMenu } = props
+      const { expanded, toggle } = useDisclosure()
+      const { getTriggerProps } = useContextMenu()
+
+      if (phase === 'preparing') {
+        return h('div', { className: 'dtl-card', 'data-tool': 'github_fetch', 'data-state': 'preparing' },
+          h(DisclosureRow, {
+            rowClassName: 'dtl-row',
+            icon: h(IconBranchOutlineRegular, { size: 14 }),
+            title: t('githubFetch.title'),
+            running: true,
+            open: false,
+            expandable: false,
+          }))
+      }
+
+      const state = callState(block)
+      const { raw, args } = parseArgs(block)
+      const output = resultText(block)
+      const payload = parseJsonObject(output)
+      const summary = githubFetchSummary(args, payload, t)
+      const errorLine = state === 'error' && output !== null ? firstNonEmptyLine(output) : ''
+      const displaySummary = state === 'stopped' ? t('githubFetch.stopped') : (summary || errorLine)
+      const summaryIsError = state === 'error' && summary === '' && errorLine !== ''
+      const showErrorBadge = state === 'error' && summary !== '' && errorLine !== ''
+      const filePath = state !== 'error' && typeof payload?.path === 'string' ? payload.path.trim() : ''
+      const inputText = formatInputText(args, raw)
+      const outputBody = state === 'error'
+        ? output
+        : payload
+          ? [
+              typeof payload.summary === 'string' && payload.summary ? payload.summary : '',
+              payload.cached === true ? `[${t('githubFetch.cached')}]` : '',
+              filePath ? displayPath(filePath, cwd, home) : '',
+            ].filter(Boolean).join('\n') || output
+          : output
+      const expandable = inputText !== null || outputBody !== null
+      const open = expanded && expandable
+      const running = state === 'running'
+      const openReturned = event => {
+        event.stopPropagation()
+        if (!filePath) return
+        if (typeof openFile === 'function') openFile(filePath)
+        else openLocalPath?.(filePath, cwd)
+      }
+      const contextProps = filePath
+        ? getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: filePath } }))
+        : undefined
+      const summaryTitle = payload?.repo && summary && !summary.includes(payload.repo)
+        ? `${summary} · ${payload.repo}`
+        : displaySummary
+
+      const card = h('div', { className: 'dtl-card', 'data-inspect-scope': '', 'data-tool': 'github_fetch', 'data-state': state },
+        h(DisclosureRow, {
+          rowClassName: 'dtl-row',
+          icon: h(IconBranchOutlineRegular, { size: 14 }),
+          title: t('githubFetch.title'),
+          running,
+          open,
+          expandable,
+          expandOnRowClick: true,
+          keepContentWhenOpen: true,
+          onToggle: toggle,
+          collapsedContent: displaySummary ? h(React.Fragment, null,
+            h('span', { className: 'dtl-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
+            h('span', {
+              className: `dtl-summary${state === 'stopped' ? ' dtl-stopped' : summaryIsError ? ' dtl-error' : ''}`,
+              title: summaryTitle,
+            }, h(TextShimmer, null, displaySummary)),
+            showErrorBadge ? h(Tag, { tone: 'neutral', className: 'dtl-err-badge', title: errorLine },
+              h('span', { className: 'dtl-err-dot', 'aria-hidden': true }),
+              h('span', { className: 'dtl-err-text', title: errorLine }, errorLine)) : null) : null,
+        },
+        open ? h('div', { className: 'dtl-body' },
+          inputText !== null || outputBody !== null ? h('div', { className: 'dtl-io' },
+            inputText !== null ? h('div', { className: 'dtl-io-sec' },
+              h('span', { className: 'dtl-io-label' }, t('row.input')),
+              h('span', { className: 'dtl-io-text' }, inputText)) : null,
+            inputText !== null && outputBody !== null ? h('span', { className: 'dtl-io-div', 'aria-hidden': true }) : null,
+            outputBody !== null ? h('div', { className: 'dtl-io-sec' },
+              h('span', { className: 'dtl-io-label' }, t('row.output')),
+              h('span', { className: 'dtl-io-text', 'data-error': state === 'error' || undefined }, outputBody)) : null) : null,
+          inspect === undefined ? null : h(InspectButton, { label: t('row.inspect'), onClick: inspect })) : null))
+
+      if (!filePath) return card
+      return h('div', { className: 'dtl-wrap', 'data-tool-lens': 'github_fetch' },
+        card,
+        h('div', { className: 'dtl-float', role: 'toolbar', 'aria-label': t('lens.actions') },
+          h('button', {
+            type: 'button',
+            className: 'dtl-chip',
+            title: `${t('lens.openFile')}: ${filePath}`,
+            ...contextProps,
+            onClick: openReturned,
+          }, h(IconSidePanel), t('lens.openFile'))))
+    }
+
+    function PaseoSyncRow(props) {
+      const { phase, block, cwd, home, inspect, sessionId, openFile, openLocalPath, t, useDisclosure, useContextMenu } = props
+      const { expanded, toggle } = useDisclosure()
+      const { getTriggerProps } = useContextMenu()
+
+      if (phase === 'preparing') {
+        return h('div', { className: 'dtl-card', 'data-tool': 'paseo_sync', 'data-state': 'preparing' },
+          h(DisclosureRow, {
+            rowClassName: 'dtl-row',
+            icon: h(IconHubOutlineRegular, { size: 14 }),
+            title: t('paseoSync.title'),
+            running: true,
+            open: false,
+            expandable: false,
+          }))
+      }
+
+      const rawState = callState(block)
+      const { raw, args } = parseArgs(block)
+      const output = resultText(block)
+      const payload = parseJsonObject(output)
+      const state = rawState === 'ok' && payload?.ok === false ? 'error' : rawState
+      const summary = paseoSyncSummary(args, payload, cwd, home, t)
+      const errorLine = state === 'error'
+        ? (nonEmptyText(payload?.message, payload?.error, payload?.code) || (output !== null ? firstNonEmptyLine(output) : ''))
+        : ''
+      const displaySummary = state === 'stopped' ? t('paseoSync.stopped') : (summary || errorLine)
+      const summaryIsError = state === 'error' && summary === '' && errorLine !== ''
+      const showErrorBadge = state === 'error' && summary !== '' && errorLine !== ''
+      const filePath = state !== 'error' ? paseoOpenablePath(payload) : ''
+      const inputText = formatInputText(args, raw)
+      const outputBody = payload !== null ? JSON.stringify(payload, null, 2) : output
+      const expandable = inputText !== null || outputBody !== null
+      const open = expanded && expandable
+      const running = state === 'running'
+      const openReturned = event => {
+        event.stopPropagation()
+        if (!filePath) return
+        if (typeof openFile === 'function') openFile(filePath)
+        else openLocalPath?.(filePath, cwd)
+      }
+      const contextProps = filePath
+        ? getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: filePath } }))
+        : undefined
+
+      const card = h('div', { className: 'dtl-card', 'data-inspect-scope': '', 'data-tool': 'paseo_sync', 'data-state': state },
+        h(DisclosureRow, {
+          rowClassName: 'dtl-row',
+          icon: h(IconHubOutlineRegular, { size: 14 }),
+          title: t('paseoSync.title'),
+          running,
+          open,
+          expandable,
+          expandOnRowClick: true,
+          keepContentWhenOpen: true,
+          onToggle: toggle,
+          collapsedContent: displaySummary ? h(React.Fragment, null,
+            h('span', { className: 'dtl-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
+            h('span', {
+              className: `dtl-summary${state === 'stopped' ? ' dtl-stopped' : summaryIsError ? ' dtl-error' : ''}`,
+              title: displaySummary,
+            }, h(TextShimmer, null, displaySummary)),
+            showErrorBadge ? h(Tag, { tone: 'neutral', className: 'dtl-err-badge', title: errorLine },
+              h('span', { className: 'dtl-err-dot', 'aria-hidden': true }),
+              h('span', { className: 'dtl-err-text', title: errorLine }, errorLine)) : null) : null,
+        },
+        open ? h('div', { className: 'dtl-body' },
+          inputText !== null || outputBody !== null ? h('div', { className: 'dtl-io' },
+            inputText !== null ? h('div', { className: 'dtl-io-sec' },
+              h('span', { className: 'dtl-io-label' }, t('row.input')),
+              h('span', { className: 'dtl-io-text' }, inputText)) : null,
+            inputText !== null && outputBody !== null ? h('span', { className: 'dtl-io-div', 'aria-hidden': true }) : null,
+            outputBody !== null ? h('div', { className: 'dtl-io-sec' },
+              h('span', { className: 'dtl-io-label' }, t('row.output')),
+              h('span', { className: 'dtl-io-text', 'data-error': state === 'error' || undefined }, outputBody)) : null) : null,
+          inspect === undefined ? null : h(InspectButton, { label: t('row.inspect'), onClick: inspect })) : null))
+
+      if (!filePath) return card
+      return h('div', { className: 'dtl-wrap', 'data-tool-lens': 'paseo_sync' },
+        card,
+        h('div', { className: 'dtl-float', role: 'toolbar', 'aria-label': t('lens.actions') },
+          h('button', {
+            type: 'button',
+            className: 'dtl-chip',
+            title: `${t('lens.openFile')}: ${filePath}`,
+            ...contextProps,
+            onClick: openReturned,
+          }, h(IconSidePanel), t('lens.openFile'))))
+    }
+
     const LENSES = [
       { key: 'skill', component: SkillRow },
+      { key: 'github_fetch', component: GithubFetchRow },
+      { key: 'paseo_sync', component: PaseoSyncRow },
     ]
 
     const FILE_INJECT_TOOLS = new Set([
@@ -585,6 +889,29 @@ window.__ModuleLoader__.load({
       return []
     }
 
+    function fileToolTargetPath(toolName, block) {
+      if (toolName !== 'read' && toolName !== 'write' && toolName !== 'edit') return ''
+      const meta = metaOf(block)
+      const fromMeta = nonEmptyText(meta?.piFile?.path, meta?.path)
+      if (fromMeta) return firstLine(fromMeta).trim()
+      const { args } = parseArgs(block)
+      const obj = args && !Array.isArray(args) ? args : null
+      const fromArgs = nonEmptyText(
+        obj?.file_path, obj?.path, obj?.Path, obj?.AbsolutePath, obj?.filePath, obj?.target_file, obj?.TargetFile,
+        fallbackArgText(block, ['file_path', 'path', 'Path', 'AbsolutePath', 'filePath']),
+      )
+      return fromArgs ? firstLine(fromArgs).trim() : ''
+    }
+
+    function dshPanelTarget(rawPath) {
+      if (typeof rawPath !== 'string' || !rawPath) return null
+      const norm = rawPath.replace(/\\/g, '/')
+      if (/(?:^|\/)\.dsh\/fs\/board(?:\/|$)/.test(norm)) return { kind: 'board', panelId: 'task-board' }
+      if (/(?:^|\/)\.dsh\/fs\/memorials(?:\/|$)/.test(norm)) return { kind: 'memorial', panelId: 'memorial' }
+      if (/(?:^|\/)\.dsh\/canvases(?:\/|$)/.test(norm)) return { kind: 'canvas', tabId: 'dsh-canvas', path: rawPath }
+      return null
+    }
+
     function editedFiles(toolName, block) {
       if (!('kind' in block) || block.isError) return []
       if (toolName === 'edit' || toolName === 'write') {
@@ -852,6 +1179,7 @@ window.__ModuleLoader__.load({
           && block.isError === true
           && block.error?.code !== 'interrupted'
           && block.error?.code !== 'AUTO_REVIEW_DENIED'
+          && !(typeof block.meta?.piVersion === 'string' && block.meta.piVersion.length > 0)
           && Object.hasOwn(NATIVE_TITLE_KEYS, toolName)
         const isParsedFailure = isNativeFailure
           && (failedToolSummary(toolName, block, cwd, home) !== '' || hasNonEmptyInput(block))
@@ -887,12 +1215,45 @@ window.__ModuleLoader__.load({
         const hasForge = sessionId !== undefined && Boolean(ctx.get?.('forgeChanges'))
         const edits = hasForge && (toolName === 'edit' || toolName === 'write' || toolName === 'apply_patch')
           ? editedFiles(toolName, block) : []
+        const fileTarget = fileToolTargetPath(toolName, block)
+        const panelTarget = fileTarget ? dshPanelTarget(fileTarget) : null
+        const hasSlotKey = (slotName, key) => {
+          const entries = ctx.slots?.entries?.(slotName)
+          if (!Array.isArray(entries) || entries.length === 0) return true
+          return entries.some(entry => (entry?.options?.id ?? entry?.options?.key ?? entry?.id ?? entry?.key) === key)
+        }
         const triggerGitChange = rawPath => {
           openGitChange(sessionId, cwd, rawPath).then(ok => {
             if (!ok) setDiffOutside(true)
           })
         }
         const actions = []
+        if (panelTarget) {
+          if ((panelTarget.kind === 'board' || panelTarget.kind === 'memorial')
+            && typeof ctx.get?.('layout')?.selectPanel === 'function'
+            && hasSlotKey('sidebar.panellist', panelTarget.panelId)) {
+            const isBoard = panelTarget.kind === 'board'
+            actions.push(h(Action, {
+              key: 'panel',
+              icon: isBoard ? h(IconChecklistOutlineRegular, { size: 12 }) : h(IconBrowseOutlineRegular, { size: 12 }),
+              label: tt(isBoard ? 'lens.openBoard' : 'lens.openMemorial'),
+              title: tt(isBoard ? 'lens.openBoardTitle' : 'lens.openMemorialTitle'),
+              onClick: () => ctx.get?.('layout')?.selectPanel?.(panelTarget.panelId),
+            }))
+          } else if (panelTarget.kind === 'canvas'
+            && typeof ctx.sidebarRight?.openTab === 'function'
+            && hasSlotKey('sidebar.right.pane.tab', panelTarget.tabId)) {
+            const isMeta = panelTarget.path.replace(/\\/g, '/').includes('/.dsh/canvases/.meta/')
+            const resolved = isMeta ? '' : resolveFilePathFor(cwd, panelTarget.path)
+            actions.push(h(Action, {
+              key: 'panel',
+              icon: h(IconLayersOutlineRegular, { size: 12 }),
+              label: tt('lens.openCanvas'),
+              title: tt('lens.openCanvasTitle'),
+              onClick: () => ctx.sidebarRight.openTab(panelTarget.tabId, resolved ? { params: { path: resolved } } : undefined),
+            }))
+          }
+        }
         if (spill !== undefined) {
           actions.push(h(Action, {
             key: 'spill',
@@ -1066,6 +1427,33 @@ window.__ModuleLoader__.load({
         'lens.diffsTitle': 'List edited files; click one to expand it in the Git changes side panel',
         'lens.diffOutside': 'Outside Git repo',
         'lens.more': '{n} more not shown',
+        'lens.openFile': 'Open file',
+        'lens.openBoard': 'Board',
+        'lens.openBoardTitle': 'Switch to the Task Board panel',
+        'lens.openMemorial': 'Memorial',
+        'lens.openMemorialTitle': 'Switch to the Memorials panel',
+        'lens.openCanvas': 'Canvas',
+        'lens.openCanvasTitle': 'Open the Canvas side panel',
+        'row.input': 'IN',
+        'row.output': 'OUT',
+        'row.inspect': 'Inspect',
+        'githubFetch.title': 'GitHub fetch',
+        'githubFetch.overview': 'Overview',
+        'githubFetch.checks': 'Checks',
+        'githubFetch.stopped': 'GitHub fetch stopped',
+        'githubFetch.cached': 'cached',
+        'paseoSync.title': 'Paseo sync',
+        'paseoSync.stopped': 'Paseo sync stopped',
+        'paseoSync.action.status': 'Status',
+        'paseoSync.action.check': 'Check',
+        'paseoSync.action.pull': 'Pull',
+        'paseoSync.action.validate': 'Validate',
+        'paseoSync.action.apply': 'Apply',
+        'paseoSync.action.dispatch': 'Dispatch',
+        'paseoSync.action.rotate': 'Rotate secret',
+        'paseoSync.pulledCount': '{n} triggers',
+        'paseoSync.triggersTotal': '{n} triggers',
+        'paseoSync.unconfigured': 'Not configured',
       },
       zh: {
         'skill.title': '加载技能',
@@ -1094,6 +1482,33 @@ window.__ModuleLoader__.load({
         'lens.diffsTitle': '列出编辑的文件，点击在右侧 Git 变更面板展开',
         'lens.diffOutside': '不在 Git 仓库内',
         'lens.more': '还有 {n} 个未列出',
+        'lens.openFile': '打开文件',
+        'lens.openBoard': '打开看板',
+        'lens.openBoardTitle': '切换到任务看板面板',
+        'lens.openMemorial': '打开奏折',
+        'lens.openMemorialTitle': '切换到奏折面板',
+        'lens.openCanvas': '打开画布',
+        'lens.openCanvasTitle': '在右侧打开画布面板',
+        'row.input': '输入',
+        'row.output': '输出',
+        'row.inspect': '查看',
+        'githubFetch.title': 'GitHub 拉取',
+        'githubFetch.overview': '概览',
+        'githubFetch.checks': '检查',
+        'githubFetch.stopped': 'GitHub 拉取已中止',
+        'githubFetch.cached': '缓存',
+        'paseoSync.title': 'Paseo 同步',
+        'paseoSync.stopped': 'Paseo 同步已中止',
+        'paseoSync.action.status': '状态',
+        'paseoSync.action.check': '检查',
+        'paseoSync.action.pull': '拉取',
+        'paseoSync.action.validate': '校验',
+        'paseoSync.action.apply': '应用',
+        'paseoSync.action.dispatch': '派发',
+        'paseoSync.action.rotate': '轮换密钥',
+        'paseoSync.pulledCount': '{n} 个触发器',
+        'paseoSync.triggersTotal': '{n} 个触发器',
+        'paseoSync.unconfigured': '未配置',
       },
     }
 
@@ -1112,16 +1527,31 @@ window.__ModuleLoader__.load({
           checkoutResolver.clear()
         })
         ctx.effect(() => {
-          const offs = [
-            ctx.remote.$on?.('agent-preset/selected', resolver.clear),
-            ctx.remote.$on?.('plugin-manager/changed', resolver.clear),
-          ]
+          const onRemote = typeof ctx.remote.$on === 'function' ? (event, fn) => ctx.remote.$on(event, fn) : null
+          const offs = onRemote
+            ? [
+                onRemote('agent-preset/selected', resolver.clear),
+                onRemote('plugin-manager/changed', resolver.clear),
+              ]
+            : []
           return () => {
             for (const off of offs) { try { off?.() } catch {} }
             resolver.clear()
             checkoutResolver.clear()
           }
         }, 'tool-lens: skill catalog')
+
+        const openLocalInject = sessionId => ({
+          openLocalPath(path, cwd) {
+            if (!path) return
+            const dir = cwd || ctx.sessions.list?.getSnapshot?.().byId?.[sessionId]?.cwd
+            try {
+              ctx.sidebarRight.openResource(fileAddressFor(sessionId, dir, path))
+            } catch (error) {
+              console.error('[dsh-tool-lens] open file failed:', error)
+            }
+          },
+        })
 
         const sessionInject = {
           skill: sessionId => ({
@@ -1140,6 +1570,8 @@ window.__ModuleLoader__.load({
               }
             },
           }),
+          github_fetch: openLocalInject,
+          paseo_sync: openLocalInject,
         }
 
         for (const lens of LENSES) {
@@ -1180,9 +1612,14 @@ window.__ModuleLoader__.load({
       _internal: {
         AUGMENTED,
         baseDirectory,
+        dshPanelTarget,
         editedFiles,
         failedToolSummary,
         fileAddressFor,
+        fileToolTargetPath,
+        githubFetchSummary,
+        paseoOpenablePath,
+        paseoSyncSummary,
         repoRelativePath,
         spillPath,
         subagentChild,

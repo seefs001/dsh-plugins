@@ -1,12 +1,12 @@
 # dsh-task-board
 
-Local-first Orbit-inspired Kanban and list task board for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) with custom stages, labels, subtasks, bidirectional session linking, automatic pre-step context injection, and Agent read/write tools.
+Local-first Orbit-inspired Kanban and list task board for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) with custom stages, labels, subtasks, rich spec editor with image attachments, bidirectional session linking, DSH-FS Markdown sync (`~/.dsh/fs/board/`), and pre-step pointers.
 
 | Item | Details |
 | --- | --- |
 | Runs in | Host + Web |
 | Requires | `@deepseek-ai/dsh-storage-domain` |
-| Storage | Host `task_board` storage domain |
+| Storage | DSH-FS `~/.dsh/fs/board/` + `~/.dsh/ro/board/runtime.json` (retains Host `task_board` storage domain for rollback) |
 
 ## Install
 
@@ -29,8 +29,7 @@ dsh plugin --profile web add "link:$PWD/packages/task-board"
   - **Composer dock**: Displays a compact borderless pill for the bound task below the composer (hidden when unbound) with board jump and a `...` action menu.
   - **Assistant reply action**: Click **To Board** on any assistant message to create a task or append a note using your selected text or the message content read from the Host.
   - **Slash commands, `#` references & Settings**: Use `/board` to open the board, `/task` to search/link/create/unlink tasks, `#` in the composer to reference tasks standalone (or alongside other `#` menu plugins) for automatic context injection via `agent/pre-step`, and **Settings -> Task Board** for global behavior toggles.
-- **Agent Tools**:
-  - **`board_read`**: `schema`, `current`, `list`, `get`.
-  - **`board_write`**: `create`, `bulk_create`, `update`, `move`, `bulk_update`, `delete`, `add_subtask`, `add_note`, `update_note`, `delete_note`, `link_session`, `unlink_session`, stage/label/project management (including `delete_project` and `reset_project_stages`), with `expectedVersion` optimistic concurrency checks.
+- **DSH-FS v2 File Interface**: Projects `_SCHEMA.md`, `.migrated.json`, projects/stages/labels/settings (`schema/*.yaml`), read-only image asset metadata (`schema/assets.json`), task Markdown specs (`tasks/<KEY>-<N>.md` with immutable `uid` and `rev` optimistic locking), editable notes (`tasks/<KEY>-<N>.notes.jsonl`), create-only drafts (`tasks/new-<slug>.md` with rename ledger `tasks/_created.jsonl`), session bindings (`sessions/<sessionId>.json`), and read-only session runtime (`~/.dsh/ro/board/runtime.json`). Modifying a project's `cwd` in `schema/projects.yaml` only sets the target directory for manual session launch and never implicitly calls `sandboxPolicy.registerWritableRoot`. Supports sync write validation via `dsh-pi-tools`, `fs.watch` conflict/error sidecars for external editors/ACP CLIs, 1,024-byte `agent/pre-step` pointer threshold (`<dsh-task-pointers>` covering active and mentioned tasks), and live Web UI refresh via tool-card path hooks plus shared `/dsh-fs/events`.
+- **Legacy Agent Tools (opt-in fallback)**: `board_read` and `board_write` remain registered and are soft-retired into `optInTools` + `codemodeTools` in `dsh-pi-tools` (and hidden by default in `dsh-acp-workbench` unless `DSH_ACP_EXPOSE_RETIRED_TOOLS=1`) so agents prefer direct DSH-FS file reads and edits.
 
 See the [Chinese documentation](https://seefs001.github.io/dsh-plugins/docs/plugins/task-board) for full details.

@@ -575,15 +575,22 @@ export function formatBoardFeedback(memorial, options = {}) {
   }
 
   const pct = n => Math.round(Math.min(1, Math.max(0, Number(n) || 0)) * 100)
+  const boardFsPath = typeof options.boardFsPath === 'string' && options.boardFsPath.trim() ? options.boardFsPath.trim() : ''
+  const reviseGuidance = boardFsPath
+    ? `Scope boundary: Address the spatial board annotations below. Update ${boardFsPath} directly (preserving updatedAt and unrelated cards/user marks) or use memorial_board (action="patch", memorialId="${memorial.id}"). Do not submit a document revision unless requested.`
+    : `Scope boundary: Address the spatial board annotations below. For board changes, use memorial_board (action="patch", memorialId="${memorial.id}"). Preserve unrelated cards and user marks. Do not submit a document revision unless requested.`
   const lines = [
     `<memorial-feedback memorialId="${memorial.id}" title="${String(memorial.title || 'Board').replace(/"/g, "'")}" observedVersion="v${memorial.currentVersion || 1}" mode="${mode}" surface="board">`,
     mode === 'ask-only'
       ? 'Scope boundary: Read-only follow-up on the spatial canvas board below. Answer directly without changing the board or workspace files.'
-      : `Scope boundary: Address the spatial board annotations below. For board changes, use memorial_board (action="patch", memorialId="${memorial.id}"). Preserve unrelated cards and user marks. Do not submit a document revision unless requested.`,
+      : reviseGuidance,
   ]
 
+  if (boardFsPath) {
+    lines.push(`Board file: ${boardFsPath}`)
+  }
   if (memorial.boardPath) {
-    lines.push(`Board file: ${memorial.boardPath}`)
+    lines.push(`${boardFsPath ? 'Workspace board mirror' : 'Board file'}: ${memorial.boardPath}`)
   }
 
   if (frameNodes.length > 0) {

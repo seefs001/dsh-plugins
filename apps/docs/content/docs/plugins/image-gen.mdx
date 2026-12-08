@@ -1,11 +1,11 @@
 ---
 title: 画图
-description: 新增 openai_image 和 grok_image，复用已有 Responses provider 的托管画图并保存为文件。
+description: 新增 openai_image 和 grok_image，复用已有 Responses provider 的托管画图并保存图片与 .meta.json 元数据 sidecar。
 ---
 
 <PluginFacts slug="image-gen" />
 
-注册 `openai_image` 与 `grok_image` 工具，复用 `llm-pi-ai` 中已有的 `openai-responses` provider 调用托管 `image_generation`，把生成的图片写入工作目录并保存为会话附件。
+注册 `openai_image` 与 `grok_image` 工具，复用 `llm-pi-ai` 中已有的 `openai-responses` provider 调用托管 `image_generation`，把生成的图片及配套 `.meta.json` sidecar 写入工作目录并保存为会话附件。
 
 <Callout type="info" title="前置要求">
 profile 中 `llm-pi-ai` 需配置至少一个 `api: openai-responses` 的 provider 及可用密钥。
@@ -20,13 +20,15 @@ profile 中 `llm-pi-ai` 需配置至少一个 `api: openai-responses` 的 provid
 在 **设置 → 画图** 中配置：
 
 - 分别为 **OpenAI** 与 **Grok** 启用并选择对应的 `openai-responses` provider 和模型。
-- 设置 **输出目录**（`outputDir`，默认 `generated-images`，相对路径限制在会话工作目录以内）。
+- 设置 **输出目录**（`outputDir`，默认 `generated-images`，相对路径限制在当前会话工作目录 `<cwd>` 以内，沿用工作区与 worktree 的 `sandboxPolicy`）。
 
-## 工具参数
+## 工具参数与产物 Sidecar
 
 | 工具 | 参数 |
 | --- | --- |
 | `openai_image` | `prompt`、`size`（`auto` / `1024x1024` / `1536x1024` / `1024x1536`）、`quality`（`auto` / `low` / `medium` / `high`）、`background`（`auto` / `opaque` / `transparent`）、`output_format`（`png` / `jpeg` / `webp`；透明背景需 `png` 或 `webp`） |
 | `grok_image` | `prompt`、`aspect_ratio`（`1:1`、`16:9`、`9:16`、`4:3`、`3:4`、`3:2`、`2:3`、`2:1`、`1:2`、`21:9`） |
 
-仅接受 PNG、JPEG、WebP 或 GIF 输出。当当前对话模型声明支持 `image` 输入时，工具会把图片块回传给模型；否则只返回文件路径与改写提示词。
+- **文件与 `.meta.json` Sidecar**：仅接受 PNG、JPEG、WebP 或 GIF 输出，写入 `<cwd>/<outputDir>/*.{png,jpeg,webp,gif}` 并同步生成同名前缀的 `<stem>.meta.json` sidecar（记录提示词、改写提示词、模型与参数元数据），同时存入 DSH 附件。输出保持在当前 `<cwd>` 写边界内，不跨目录写入 `<mainRepoRoot>` 以避免 worktree 沙箱冲突。
+- 当当前对话模型声明支持 `image` 输入时，工具会把图片块回传给模型；否则只返回文件路径与改写提示词。
+- `openai_image` 与 `grok_image` 在 DSH-FS v2 中作为外部网关工具保留（在 `pi` 预设中归入 `optInTools`，按需勾选启用）。配置保存在 profile 的 `cordis.patch.yml`。

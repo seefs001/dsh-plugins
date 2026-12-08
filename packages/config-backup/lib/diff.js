@@ -71,6 +71,38 @@ export function expandHomePaths(value, homeDir) {
   return walk(value)
 }
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+export function normalizeHomePathsInText(text, homeDir) {
+  if (typeof text !== 'string' || !homeDir) return text
+  const cleanHome = homeDir.replace(/[\\/]+$/, '')
+  if (!cleanHome) return text
+  const variants = new Set([cleanHome])
+  if (cleanHome.includes('\\')) {
+    variants.add(cleanHome.replaceAll('\\', '\\\\'))
+    variants.add(cleanHome.replaceAll('\\', '/'))
+  }
+  const ordered = [...variants].toSorted((a, b) => b.length - a.length)
+  const pattern = ordered.map(escapeRegExp).join('|')
+  const re = new RegExp(`(^|[\\s"'=:(\\[,\`{])(${pattern})(?=$|[\\s"'\\)\\],}\`/\\\\])`, 'g')
+  return text.replace(re, (_, prefix) => `${prefix}${HOME_TOKEN}`)
+}
+
+export function expandHomePathsInText(text, homeDir) {
+  if (typeof text !== 'string' || !homeDir) return text
+  const cleanHome = homeDir.replace(/[\\/]+$/, '')
+  if (!cleanHome) return text
+  const escapedWinHome = cleanHome.includes('\\') ? cleanHome.replaceAll('\\', '\\\\') : cleanHome
+  const re = new RegExp(`(^|[\\s"'=:(\\[,\`{])${escapeRegExp(HOME_TOKEN)}(?=$|[\\s"'\\)\\],}\`/\\\\])`, 'g')
+  return text.replace(re, (match, prefix, offset, full) => {
+    const after = full.slice(offset + match.length)
+    const useEscaped = cleanHome.includes('\\') && (prefix === '"' || after.startsWith('\\\\'))
+    return `${prefix}${useEscaped ? escapedWinHome : cleanHome}`
+  })
+}
+
 export function collectSecretPaths(schema, value) {
   const paths = []
   const walk = (node, current, path) => {

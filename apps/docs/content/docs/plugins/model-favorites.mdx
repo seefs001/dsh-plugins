@@ -1,6 +1,6 @@
 ---
 title: 收藏模型
-description: 在模型列表中为常用模型加星收藏，顶部自动置顶收藏分组，并在模型菜单中一键切换与排序。
+description: 在模型列表中为常用模型加星收藏，主存落地至 ~/.dsh/fs/prefs/model-favorites.yaml，顶部自动置顶收藏分组并一键切换。
 ---
 
 <PluginFacts slug="model-favorites" />
@@ -39,8 +39,9 @@ description: 在模型列表中为常用模型加星收藏，顶部自动置顶�
 </Step>
 </Steps>
 
-## 存储与同步
+## DSH-FS v2 存储、同步与软退役工具
 
-- 收藏列表以 `{ provider, model }` 顺序保存在 DSH Host 的 `model_favorites` 存储域（`~/.dsh/storages`），跨浏览器会话共享。
-- 同一浏览器打开多个标签页时，通过 `BroadcastChannel` 实时同步，不占用常驻长连接。
-- 同时注册 `model_favorites` 工具，支持在对话中按需查询或整理收藏列表。
+- **单文件单属主存储**：收藏列表以 `{ favorites: [{ provider, model }] }` 顺序保存在可写文件 `~/.dsh/fs/prefs/model-favorites.yaml`（上限 200 条，写前可参阅只读受护的 `~/.dsh/fs/prefs/_SCHEMA.md`），跨浏览器会话共享。
+- **迁移与回滚保留**：首次启动自动将旧 `model_favorites` storage domain 数据无损导出至 YAML 文件，同时**完整保留 `~/.dsh/storages` 中的旧 `model_favorites` 域**作回滚备份。
+- **实时同步**：外部编辑通过同步写前校验（`pi-tools`）与 `fs.watch` 生效；同一浏览器打开多个标签页时，通过 `BroadcastChannel` 实时同步，不占用常驻长连接。
+- **Phase 4 软退役工具**：日常推荐直接读写 `~/.dsh/fs/prefs/model-favorites.yaml`；原 `model_favorites` 工具仍保留作回退，但在 `pi` 预设中已移入 `optInTools` 与 `codemodeTools`（默认关闭，可在会话 **Tools** 选择器按需勾选并在 `codemode` 内调用）。

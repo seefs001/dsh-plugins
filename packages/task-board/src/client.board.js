@@ -177,6 +177,9 @@ window.__ModuleLoader__.load({
       delete: 'Delete',
       done: 'Done',
       reload: 'Reload',
+      reloadDiscardTitle: 'Discard unsaved edits and reload?',
+      reloadDiscardDesc: 'Reloading will overwrite your unsaved title or Spec changes with the latest version from the board.',
+      reloadDiscardConfirm: 'Discard & reload',
       conflictBanner: 'This task was modified elsewhere (version conflict). Reload to see the latest version.',
       draftNotice: 'Updated elsewhere while you were editing. Save to overwrite or reload.',
       titlePlaceholder: 'Task title',
@@ -203,6 +206,11 @@ window.__ModuleLoader__.load({
       openParent: 'Open parent',
       projectChangeWarn: 'Moving to {project} will assign a new identifier and detach cross-project links or private labels.',
       confirmMoveProject: 'Move project',
+      moveProjectTitle: 'Move {id} to {project}?',
+      moveProjectDropWarn: 'Moving to {project} will renumber this task, strip project-scoped labels, and detach any parent or subtask links.',
+      clearLabelsTitle: 'Remove all labels from {id}?',
+      clearLabelsDesc: 'Dropping onto Unlabeled will remove all {n} label(s) from this task.',
+      clearLabelsConfirm: 'Remove labels',
       sectionChats: 'Conversations',
       startChatBrief: 'Start chat…',
       linkExistingChat: 'Link chat',
@@ -211,6 +219,10 @@ window.__ModuleLoader__.load({
       primarySession: 'Primary',
       open: 'Open',
       unlink: 'Unlink',
+      unlinkSessionTitle: 'Unlink conversation?',
+      unlinkSessionDesc: 'Remove the link to “{name}” from this task? The conversation itself will not be deleted.',
+      unlinkResourceTitle: 'Unlink resource?',
+      unlinkResourceDesc: 'Remove “{name}” from this task’s linked resources? The underlying file or memorial will not be deleted.',
       noChats: 'No linked conversations yet.',
       startChatModalTitle: 'Start conversation for {id}',
       startModeBrief: 'With task brief',
@@ -276,6 +288,7 @@ window.__ModuleLoader__.load({
       deleteLabel: 'Delete label',
       deleteLabelAria: 'Delete label “{name}”',
       deleteLabelConfirm: 'Delete label “{name}”?',
+      deleteLabelBoardConfirm: 'Permanently delete label “{name}” from the board? This removes the label definition itself, not just from this task.',
       deleteLabelUsedConfirm: 'Label “{name}” is used by {n} other task(s). Delete it?',
       noLabelsYet: 'No labels yet. Create one below.',
       autoMoveToReviewLabel: 'Auto-move In Progress task to Review on turn end',
@@ -512,6 +525,9 @@ window.__ModuleLoader__.load({
       delete: '删除',
       done: '完成',
       reload: '重新加载',
+      reloadDiscardTitle: '放弃未保存修改并重新加载？',
+      reloadDiscardDesc: '重新加载会丢弃当前未保存的标题或 Spec 修改，并替换为看板中的最新版本。',
+      reloadDiscardConfirm: '放弃并加载',
       conflictBanner: '该任务已在别处更新（版本冲突），请重新加载获取最新内容。',
       draftNotice: '编辑期间该任务在别处有更新，可保存覆盖或重新加载。',
       titlePlaceholder: '任务标题',
@@ -538,6 +554,11 @@ window.__ModuleLoader__.load({
       openParent: '查看父任务',
       projectChangeWarn: '移动到「{project}」会重新分配任务编号，并解除跨项目父子关联与旧项目私有标签。',
       confirmMoveProject: '确认移动',
+      moveProjectTitle: '将 {id} 移动到「{project}」？',
+      moveProjectDropWarn: '移动到「{project}」会重新分配任务编号、移除旧项目私有标签，并解除父任务与子任务关联。',
+      clearLabelsTitle: '清除 {id} 的全部标签？',
+      clearLabelsDesc: '拖入「无标签」列会清除该任务上的全部 {n} 个标签。',
+      clearLabelsConfirm: '清除标签',
       sectionChats: '关联对话',
       startChatBrief: '发起对话…',
       linkExistingChat: '关联已有对话',
@@ -546,6 +567,10 @@ window.__ModuleLoader__.load({
       primarySession: '主对话',
       open: '打开',
       unlink: '解绑',
+      unlinkSessionTitle: '取消关联此对话？',
+      unlinkSessionDesc: '将「{name}」从当前任务解绑？原对话内容不会被删除。',
+      unlinkResourceTitle: '取消关联此资源？',
+      unlinkResourceDesc: '将「{name}」从当前任务的关联列表中移除？原文件或奏折不会被删除。',
       noChats: '暂无关联对话。',
       startChatModalTitle: '为 {id} 发起对话',
       startModeBrief: '携带任务简报',
@@ -611,6 +636,7 @@ window.__ModuleLoader__.load({
       deleteLabel: '删除标签',
       deleteLabelAria: '删除标签“{name}”',
       deleteLabelConfirm: '删除标签“{name}”？',
+      deleteLabelBoardConfirm: '确认从看板永久删除标签“{name}”？这会删除该标签本身，而不仅是从当前任务移除。',
       deleteLabelUsedConfirm: '标签“{name}”还用于其他 {n} 个任务，确认删除？',
       noLabelsYet: '暂无标签，可在下方创建。',
       autoMoveToReviewLabel: 'Agent 回合结束时自动移入 Review',
@@ -3859,6 +3885,8 @@ window.__ModuleLoader__.load({
         const [editingSpec, setEditingSpec] = React.useState(isSpecLayout && Boolean(initialEditSpec))
         const [specDirty, setSpecDirty] = React.useState(false)
         const [confirmDiscardSpec, setConfirmDiscardSpec] = React.useState(false)
+        const [confirmReload, setConfirmReload] = React.useState(false)
+        const [confirmUnlinkTarget, setConfirmUnlinkTarget] = React.useState(null)
         const [editorNonce, setEditorNonce] = React.useState(0)
         const [conflict, setConflict] = React.useState(false)
         const [externalNotice, setExternalNotice] = React.useState(false)
@@ -3906,6 +3934,8 @@ window.__ModuleLoader__.load({
             setEditingSpec(isSpecLayout && Boolean(initialEditSpec))
             handleSpecDirtyChange(false)
             setConfirmDiscardSpec(false)
+            setConfirmReload(false)
+            setConfirmUnlinkTarget(null)
             setConflict(false)
             setExternalNotice(false)
             setCascadeDelete(false)
@@ -4021,6 +4051,15 @@ window.__ModuleLoader__.load({
           setEditingSpec(false)
         }
 
+        const requestReload = () => {
+          if (busy) return
+          if (specDirty || titleDirty) {
+            setConfirmReload(true)
+            return
+          }
+          void handleReload()
+        }
+
         const handleReload = async () => {
           setBusy(true)
           try { await store.refresh?.({ force: true }) } catch {}
@@ -4079,18 +4118,9 @@ window.__ModuleLoader__.load({
           if (ok) setConfirmDelLabelId(prev => (prev === labelId ? null : prev))
         }
 
-        const requestDeleteLabel = async lbl => {
+        const requestDeleteLabel = lbl => {
           if (busy) return
-          if (confirmDelLabelId === lbl.id) {
-            setConfirmDelLabelId(null)
-            return
-          }
-          if (countOtherTasksWithLabel(lbl.id) > 0) {
-            setConfirmDelLabelId(lbl.id)
-            return
-          }
-          setConfirmDelLabelId(null)
-          await deleteLabelNow(lbl.id)
+          setConfirmDelLabelId(prev => (prev === lbl.id ? null : lbl.id))
         }
 
         const confirmDelLabel = confirmDelLabelId ? availLabels.find(l => l.id === confirmDelLabelId) ?? null : null
@@ -4209,7 +4239,13 @@ window.__ModuleLoader__.load({
           (conflict || externalNotice) ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
             h(IconWarningTriangleOutlineRegular, { size: 15 }),
             h('span', { style: { flex: 1 } }, t(conflict ? 'conflictBanner' : 'draftNotice')),
-            h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => void handleReload() }, t('reload'))) : null,
+            h(Button, {
+              size: 'sm',
+              variant: 'outline',
+              disabled: busy,
+              onMouseDown: e => { if (titleDirty) e.preventDefault() },
+              onClick: requestReload,
+            }, t('reload'))) : null,
           pendingProject ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
             h('span', { style: { flex: 1 } }, tf('projectChangeWarn', { project: pendingProject.name })),
             h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => setPendingProjectId(null) }, t('cancel')),
@@ -4425,13 +4461,13 @@ window.__ModuleLoader__.load({
                           className: 'tbp-label-chip-del',
                           disabled: busy,
                           'aria-label': tf('deleteLabelAria', { name: lbl.name }),
-                          onClick: () => void requestDeleteLabel(lbl),
+                          onClick: () => requestDeleteLabel(lbl),
                         }, h(IconCloseOutlineRegular, { size: 10 })), 'top'))
                     })) : null,
-                  confirmDelLabel ? h('div', { className: 'tbp-confirm-bar' },
+                  confirmDelLabel ? h('div', { className: 'tbp-confirm-bar', role: 'alert' },
                     h('span', null, confirmDelLabelOtherCount > 0
                       ? tf('deleteLabelUsedConfirm', { name: confirmDelLabel.name, n: confirmDelLabelOtherCount })
-                      : tf('deleteLabelConfirm', { name: confirmDelLabel.name })),
+                      : tf('deleteLabelBoardConfirm', { name: confirmDelLabel.name })),
                     h('div', { style: { display: 'flex', gap: 6 } },
                       h(Button, { size: 'sm', variant: 'outline', onClick: () => setConfirmDelLabelId(null) }, t('cancel')),
                       h(Button, {
@@ -4521,7 +4557,7 @@ window.__ModuleLoader__.load({
                         : h(Button, { size: 'sm', variant: 'outline', onClick: () => onOpenSession(sid) }, t('open')),
                       wrapTip(t('unlink'), h('button', {
                         type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('unlink'),
-                        onClick: () => void mutate({ action: 'unlink_session', taskId: task.id, sessionId: sid }, t('sessionUnlinked')),
+                        onClick: () => setConfirmUnlinkTarget({ kind: 'session', sid, label: sTitle || sid }),
                       }, h(IconCloseOutlineRegular, { size: 13 })), 'top'))
                   })))
 
@@ -4562,7 +4598,7 @@ window.__ModuleLoader__.load({
                     }, h(IconCopyOutlineRegular, { size: 12 })), 'top'),
                     wrapTip(t('unlink'), h('button', {
                       type: 'button', className: 'tbp-btn', 'data-ghost': 'true', disabled: busy, 'aria-label': t('unlink'),
-                      onClick: () => void handleUnlinkResource(link),
+                      onClick: () => setConfirmUnlinkTarget({ kind: 'resource', link }),
                     }, h(IconCloseOutlineRegular, { size: 12 })), 'top'))
                 })) : null)
 
@@ -4701,6 +4737,55 @@ window.__ModuleLoader__.load({
                   setEditingSpec(false)
                 },
               }, t('specDiscard'))),
+          }) : null,
+          confirmReload ? h(Modal, {
+            open: true,
+            tone: 'warning',
+            title: t('reloadDiscardTitle'),
+            description: t('reloadDiscardDesc'),
+            closeLabel: t('cancel'),
+            className: 'tbp-modal tbp-modal-md',
+            contentClassName: 'tbp-modal-content',
+            onClose: () => { if (!busy) setConfirmReload(false) },
+            footer: h(React.Fragment, null,
+              h(Button, { variant: 'outline', disabled: busy, 'data-modal-autofocus': true, onClick: () => setConfirmReload(false) }, t('cancel')),
+              h(Button, {
+                variant: 'primary',
+                className: 'tbp-danger-fill',
+                disabled: busy,
+                onClick: async () => {
+                  setConfirmReload(false)
+                  await handleReload()
+                },
+              }, t('reloadDiscardConfirm'))),
+          }) : null,
+          confirmUnlinkTarget ? h(Modal, {
+            open: true,
+            tone: 'warning',
+            title: t(confirmUnlinkTarget.kind === 'session' ? 'unlinkSessionTitle' : 'unlinkResourceTitle'),
+            description: confirmUnlinkTarget.kind === 'session'
+              ? tf('unlinkSessionDesc', { name: confirmUnlinkTarget.label })
+              : tf('unlinkResourceDesc', { name: confirmUnlinkTarget.link.title || confirmUnlinkTarget.link.ref }),
+            closeLabel: t('cancel'),
+            className: 'tbp-modal tbp-modal-md',
+            contentClassName: 'tbp-modal-content',
+            onClose: () => { if (!busy) setConfirmUnlinkTarget(null) },
+            footer: h(React.Fragment, null,
+              h(Button, { variant: 'outline', disabled: busy, 'data-modal-autofocus': true, onClick: () => setConfirmUnlinkTarget(null) }, t('cancel')),
+              h(Button, {
+                variant: 'primary',
+                className: 'tbp-danger-fill',
+                disabled: busy,
+                onClick: async () => {
+                  const target = confirmUnlinkTarget
+                  setConfirmUnlinkTarget(null)
+                  if (target.kind === 'session') {
+                    await mutate({ action: 'unlink_session', taskId: task.id, sessionId: target.sid }, t('sessionUnlinked'))
+                  } else {
+                    await handleUnlinkResource(target.link)
+                  }
+                },
+              }, t('unlink'))),
           }) : null)
 
         if (isSpecLayout) {
@@ -5392,6 +5477,8 @@ window.__ModuleLoader__.load({
         const [stageFormState, setStageFormState] = React.useState(null)
         const [deleteStageState, setDeleteStageState] = React.useState(null)
         const [deleteTaskTarget, setDeleteTaskTarget] = React.useState(null)
+        const [pendingDrop, setPendingDrop] = React.useState(null)
+        const [dropBusy, setDropBusy] = React.useState(false)
         const [ctxMenu, setCtxMenu] = React.useState(null)
         const [palette, setPalette] = React.useState(null)
         const [toast, setToast] = React.useState(null)
@@ -6091,6 +6178,36 @@ window.__ModuleLoader__.load({
               op.addLabels = [col.id]
             }
           }
+          const isCrossProject = Boolean(op.projectId && op.projectId !== dragTask.projectId)
+          const isClearLabels = Boolean(groupBy === 'label' && col.id === '__unlabeled__' && dragTask.labelIds.length > 0)
+          if (isCrossProject || isClearLabels) {
+            const dragProj = projectById.get(dragTask.projectId)
+            const dragIdent = `${dragProj?.key ?? 'TASK'}-${dragTask.number}`
+            if (isCrossProject) {
+              const targetProj = projectById.get(op.projectId)
+              const targetName = targetProj?.name ?? op.projectId
+              const baseDesc = tf('moveProjectDropWarn', { project: targetName })
+              const description = isClearLabels
+                ? `${baseDesc} ${tf('clearLabelsDesc', { n: dragTask.labelIds.length })}`
+                : baseDesc
+              setPendingDrop({
+                op,
+                title: tf('moveProjectTitle', { id: dragIdent, project: targetName }),
+                description,
+                confirmLabel: t('confirmMoveProject'),
+                danger: false,
+              })
+            } else {
+              setPendingDrop({
+                op,
+                title: tf('clearLabelsTitle', { id: dragIdent }),
+                description: tf('clearLabelsDesc', { n: dragTask.labelIds.length }),
+                confirmLabel: t('clearLabelsConfirm'),
+                danger: true,
+              })
+            }
+            return
+          }
           await runMutate(op)
         }
 
@@ -6193,7 +6310,7 @@ window.__ModuleLoader__.load({
             const ctxMenuOpen = Boolean(ctxMenu && tasksById.has(ctxMenu.taskId))
             const hasOpenModal = Boolean(
               palette || newTaskInitial || startChatTask || newProjectOpen || manageOpen || stageFormState || deleteStageState
-              || deleteTaskTarget || ctxMenuOpen
+              || deleteTaskTarget || pendingDrop || ctxMenuOpen
               || document.querySelector('[role="dialog"][aria-modal="true"]'),
             )
 
@@ -6323,7 +6440,7 @@ window.__ModuleLoader__.load({
           return () => document.removeEventListener('keydown', onKeyDown)
         }, [
           palette, quickAddColKey, newTaskInitial, startChatTask, newProjectOpen, manageOpen, stageFormState, deleteStageState,
-          deleteTaskTarget, ctxMenu, selectedTaskId, focusedTaskId, tasksById, handleQuickChat, handleSelectTask, layout, columns,
+          deleteTaskTarget, pendingDrop, ctxMenu, selectedTaskId, focusedTaskId, tasksById, handleQuickChat, handleSelectTask, layout, columns,
           collapsedListGroups, expandedListDefaults, projectFilter, collapsedCols, expandedDefaults, triageTasks, focusDetailsOpen,
           specView, lightbox, openSpecView,
         ])
@@ -7049,6 +7166,34 @@ window.__ModuleLoader__.load({
             },
             showToast,
           }) : null,
+          pendingDrop ? h(Modal, {
+            open: true,
+            tone: 'warning',
+            title: pendingDrop.title,
+            description: pendingDrop.description,
+            closeLabel: t('cancel'),
+            className: 'tbp-modal tbp-modal-md',
+            contentClassName: 'tbp-modal-content',
+            onClose: () => { if (!dropBusy) setPendingDrop(null) },
+            footer: h(React.Fragment, null,
+              h(Button, { variant: 'outline', disabled: dropBusy, 'data-modal-autofocus': true, onClick: () => setPendingDrop(null) }, t('cancel')),
+              h(Button, {
+                variant: 'primary',
+                className: pendingDrop.danger ? 'tbp-danger-fill' : undefined,
+                disabled: dropBusy,
+                onClick: async () => {
+                  const target = pendingDrop
+                  if (!target || dropBusy) return
+                  setDropBusy(true)
+                  try {
+                    await runMutate(target.op)
+                  } finally {
+                    setDropBusy(false)
+                    setPendingDrop(null)
+                  }
+                },
+              }, pendingDrop.confirmLabel)),
+          }) : null,
           manageOpen && state ? h(ManageModal, {
             state,
             initialScopeProjectId: projectFilter,
@@ -7097,8 +7242,181 @@ window.__ModuleLoader__.load({
           }) : null)
       }
 
+      function TaskActionModal({ sessionId, messageId = '', initialTitle = '', initialBody = '', allowNote = true, onClose, t: stT }) {
+        const tr = stT ?? api.t
+        const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+        const state = snap.state
+        const { activeTask } = api.resolveSession(snap, sessionId)
+        const openTasks = api.openTasksOf(state)
+        const projects = state?.projects ?? []
+        const cwd = api.cwdOf(sessionId)
+        const matchedProject = cwd ? (projects.find(p => p.cwd === cwd) ?? projects.find(p => p.cwd && cwd.startsWith(`${p.cwd}/`)) ?? null) : null
+        const defaultPrjId = matchedProject ? matchedProject.id : (cwd ? '' : (projects[0]?.id ?? ''))
+        const choices = activeTask && !openTasks.some(tk => tk.id === activeTask.id) ? [activeTask, ...openTasks] : openTasks
+        const defaultMode = allowNote && activeTask ? 'note' : 'create'
+        const [mode, setMode] = React.useState(defaultMode)
+        const [form, setForm] = React.useState(() => ({
+          title: initialTitle, desc: initialBody, projectId: defaultPrjId, priority: 'none',
+          bind: Boolean(sessionId) && !activeTask, targetId: activeTask?.id ?? openTasks[0]?.id ?? '', note: initialBody,
+        }))
+        const [loadingMsg, setLoadingMsg] = React.useState(Boolean(!initialBody && sessionId && messageId))
+        const [busy, setBusy] = React.useState(false)
+        const [err, setErr] = React.useState('')
+        const patch = p => setForm(f => ({ ...f, ...p }))
+        const field = (lbl, child, id) => h('div', { className: 'tbc-c tbc-fl' },
+          id ? h('label', { className: 'tbc-fl-lbl', htmlFor: id }, lbl) : h('span', { className: 'tbc-fl-lbl' }, lbl),
+          child)
+
+        React.useEffect(() => { if (!snap.loaded) void store.refresh({ sessionId }) }, [snap.loaded, sessionId])
+        React.useEffect(() => {
+          if (!form.projectId && defaultPrjId) patch({ projectId: defaultPrjId })
+        }, [form.projectId, defaultPrjId])
+        React.useEffect(() => { if (!form.targetId && choices[0]?.id) patch({ targetId: choices[0].id }) }, [form.targetId, choices])
+        React.useEffect(() => {
+          if (initialBody || !sessionId || !messageId) return undefined
+          let cancelled = false
+          setLoadingMsg(true)
+          void store.fetchMessageText(sessionId, messageId).then(bodyText => {
+            if (cancelled) return
+            setLoadingMsg(false)
+            if (!bodyText) return
+            const trimmed = bodyText.slice(0, 1600)
+            const derivedTitle = trimmed.split('\n').map(s => s.replace(/^[#>*\-\d.\s]+/, '').trim()).find(Boolean)?.slice(0, 80) ?? ''
+            setForm(f => ({
+              ...f,
+              title: f.title || derivedTitle,
+              desc: f.desc || trimmed,
+              note: f.note || trimmed,
+            }))
+          })
+          return () => { cancelled = true }
+        }, [initialBody, sessionId, messageId])
+
+        const submit = async () => {
+          setErr('')
+          let op
+          if (mode === 'create') {
+            const title = form.title.trim()
+            if (!title) { setErr(tr('reqTitle')); return }
+            op = {
+              action: 'create_task', title, description: form.desc.trim(), priority: form.priority,
+              ...(form.projectId ? { projectId: form.projectId } : {}),
+              ...(form.bind && sessionId ? { sessionId, linkCurrentSession: true } : {}),
+              ...(cwd ? { cwd } : {}),
+            }
+          } else {
+            const body = form.note.trim()
+            if (!form.targetId) { setErr(tr('reqTask')); return }
+            if (!body) { setErr(tr('reqNote')); return }
+            op = { action: 'add_note', taskId: form.targetId, body, author: 'user', ...(sessionId ? { sessionId } : {}) }
+          }
+          setBusy(true)
+          try { await store.operate(op); onClose() } catch (e) { setErr(api.formatOpError(e, tr)); setBusy(false) }
+        }
+
+        const prioList = ['none', 'low', 'medium', 'high', 'urgent']
+        return h(Modal, {
+          open: true, onClose: () => { if (!busy) onClose() },
+          title: tr(allowNote ? 'modalTitle' : 'quickTitle'), closeLabel: tr('cancel'),
+          className: 'tbc-modal', contentClassName: 'tbc-modal-content',
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, tr('cancel')),
+            h(Button, { variant: 'primary', disabled: busy || loadingMsg || (mode === 'note' && !form.targetId), onClick: () => void submit() }, busy ? tr('saving') : tr(mode === 'create' ? 'create' : 'saveNote'))),
+        },
+        h('div', { className: 'tbc-c tbc-md', id: 'tbc-action-panel' },
+          allowNote && SegmentedTabs ? h(SegmentedTabs, {
+            size: 'sm',
+            label: tr('modalTitle'),
+            value: mode,
+            items: [
+              { id: 'tbc-mode-create', panelId: 'tbc-action-panel', value: 'create', label: tr('mCreate') },
+              { id: 'tbc-mode-note', panelId: 'tbc-action-panel', value: 'note', label: tr('mNote') },
+            ],
+            onChange: next => { setMode(next); setErr('') },
+          }) : null,
+          loadingMsg ? h('p', { className: 'tbc-mt' }, tr('loadingMsg')) : null,
+          mode === 'create' ? h(React.Fragment, null,
+            field(tr('fTitle'), h(Input, { id: 'tbc-ta-title', className: 'tbc-input', value: form.title, disabled: busy, placeholder: tr('newPh'), onChange: e => patch({ title: e.target.value }) }), 'tbc-ta-title'),
+            field(tr('fDesc'), h('textarea', { id: 'tbc-ta-desc', className: 'tbc-in', value: form.desc, disabled: busy, onChange: e => patch({ desc: e.target.value }) }), 'tbc-ta-desc'),
+            h('div', { className: 'tbc-g2' },
+              projects.length ? field(tr('fPrj'), h(SelectField, {
+                id: 'tbc-ta-prj',
+                value: form.projectId,
+                disabled: busy,
+                options: [
+                  ...(cwd && !matchedProject ? [{ value: '', label: tr('fPrjAuto'), icon: h('span', { className: 'tbc-dt is-auto' }) }] : []),
+                  ...projects.map(p => ({ value: p.id, label: `${p.key} · ${p.name}`, icon: h('span', { className: 'tbc-dt', style: { background: p.color } }) })),
+                ],
+                onChange: val => patch({ projectId: val }),
+              }), 'tbc-ta-prj') : null,
+              field(tr('priority'), h(SelectField, {
+                id: 'tbc-ta-prio',
+                value: form.priority,
+                disabled: busy,
+                options: prioList.map(p => ({ value: p, label: tr(`p_${p}`) })),
+                onChange: val => patch({ priority: val }),
+              }), 'tbc-ta-prio')),
+            sessionId ? h('div', { className: 'tbc-c', style: { gap: 4 } },
+              Checkbox
+                ? h(Checkbox, { checked: form.bind, disabled: busy, label: tr('bindThis'), onChange: v => patch({ bind: v }) })
+                : h('label', { className: 'tbc-r tbc-fl' }, h('input', { type: 'checkbox', checked: form.bind, disabled: busy, onChange: e => patch({ bind: e.target.checked }) }), tr('bindThis')),
+              activeTask && form.bind ? h('p', { className: 'tbc-mt' }, api.tf(tr, 'bindReplaceHint', { id: api.taskIdent(state, activeTask) })) : null) : null)
+            : h(React.Fragment, null,
+              choices.length === 0 ? h('p', { className: 'tbc-mt' }, tr('noTasks'))
+                : field(tr('fTask'), h(SelectField, {
+                  id: 'tbc-ta-task',
+                  value: form.targetId,
+                  disabled: busy,
+                  options: choices.map(tk => ({ value: tk.id, label: `${api.taskIdent(state, tk)} · ${tk.title}` })),
+                  onChange: val => patch({ targetId: val }),
+                }), 'tbc-ta-task'),
+              field(tr('fNote'), h('textarea', { id: 'tbc-ta-note', className: 'tbc-in', value: form.note, disabled: busy, onChange: e => patch({ note: e.target.value }) }), 'tbc-ta-note')),
+          err ? h('p', { className: 'tbc-er', role: 'alert' }, err) : null))
+      }
+
+      function SettingsSection({ close, t: stT }) {
+        const tr = stT ?? api.t
+        const autoReview = api.useSlice(store, snap => Boolean(snap.state?.settings?.autoMoveToReviewOnTurnEnd))
+        const loaded = api.useSlice(store, snap => snap.loaded)
+        const [busy, setBusy] = React.useState(false)
+        const [status, setStatus] = React.useState('')
+        const [err, setErr] = React.useState('')
+        React.useEffect(() => { if (!store.getSnapshot().loaded) void store.refresh() }, [])
+
+        const onToggle = async checked => {
+          setBusy(true); setErr(''); setStatus('')
+          try {
+            await store.operate({ action: 'update_settings', autoMoveToReviewOnTurnEnd: checked })
+            setStatus(tr('setSaved'))
+          } catch (e) {
+            setErr(api.formatOpError(e, tr))
+          } finally { setBusy(false) }
+        }
+
+        return h('div', { className: 'tbc-set' },
+          h('div', { className: 'tbc-set-head' },
+            h('h3', null, tr('setTitle')),
+            h('p', null, tr('setDesc'))),
+          h('div', { className: 'tbc-set-card' },
+            h('div', { className: 'tbc-set-copy' },
+              h('strong', null, tr('setAutoReview')),
+              h('span', null, tr('setAutoReviewHint'))),
+            h(Switch, {
+              checked: autoReview,
+              disabled: busy || !loaded,
+              label: tr('setAutoReview'),
+              onChange: v => void onToggle(v),
+            })),
+          err ? h('p', { className: 'tbc-er', role: 'alert' }, err) : null,
+          status ? h('p', { className: 'tbc-mt', role: 'status' }, status) : null,
+          h('div', { className: 'tbc-r' },
+            h(Button, { size: 'sm', variant: 'outline', icon: h(IconRightUpOutlineRegular, { size: 13 }), onClick: () => { close?.(); store.openBoard() } }, tr('setOpenBoard'))))
+      }
+
       return {
         BoardPage,
+        TaskActionModal,
+        SettingsSection,
         dispose() {
           specEditorViews?.dispose?.()
           specEditorViews = null

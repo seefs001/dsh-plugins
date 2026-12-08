@@ -1,4 +1,6 @@
+import { join } from 'node:path'
 import { z } from './harness.js'
+import { getDshHomeDir, writeFileAtomic } from './dsh-fs.js'
 
 export const DEFAULTS_DOMAIN = {
   name: 'pi_tools_defaults',
@@ -7,6 +9,18 @@ export const DEFAULTS_DOMAIN = {
 }
 
 let domain
+
+function exportDefaultsMirror() {
+  if (!domain) return
+  const presets = Object.fromEntries(
+    [...domain.table('presets').entries()].toSorted(([a], [b]) => a.localeCompare(b)),
+  )
+  const target = join(getDshHomeDir(), 'ro', 'config', 'pi-tools-defaults.json')
+  void writeFileAtomic(target, `${JSON.stringify({ version: 1, presets }, null, 2)}\n`, {
+    readOnly: true,
+    skipIfUnchanged: true,
+  }).catch(() => {})
+}
 
 export function savedDefaultsOf(agentPreset) {
   if (!domain || typeof agentPreset !== 'string') return undefined
@@ -18,6 +32,7 @@ export async function writeDefaults(agentPreset, changes) {
   const table = domain.table('presets')
   if (changes === null) await table.delete(agentPreset)
   else await table.put(agentPreset, changes)
+  exportDefaultsMirror()
 }
 
 async function openDefaultsDomain(storageDomain) {
@@ -35,6 +50,7 @@ export function openDefaults(ctx, onChange) {
   ctx.inject(['storageDomain'], scope => {
     const ready = openDefaultsDomain(scope.storageDomain).then(opened => {
       domain = opened
+      exportDefaultsMirror()
       onChange()
       return opened
     })

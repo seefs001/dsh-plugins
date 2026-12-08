@@ -1,8 +1,16 @@
 import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { registerMultiProjectFeature } from './projects.js'
+import {
+  enqueueRoWrite,
+  getDshHomeDir,
+  isValidSessionId,
+  isWithinDir,
+  registerMultiProjectFeature,
+  safeSegment,
+  writeRoAtomic,
+} from './projects.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -234,6 +242,33 @@ export function apply(ctx) {
           }
         }
         const idleJobs = sessionsKnown ? await collectIdleJobs(ctx, sessions, currentSessionId) : []
+        const headerSessionId = typeof req.headers?.['x-dsh-session-id'] === 'string'
+          ? req.headers['x-dsh-session-id']
+          : (typeof req.headers?.['x-session-id'] === 'string' ? req.headers['x-session-id'] : '')
+        const viewSessionId = (currentSessionId || url.searchParams.get('sessionId') || headerSessionId || '').trim()
+        const inventory = {
+          version: 1,
+          scannedAt: Date.now(),
+          ...(currentWorkspaceId ? { currentWorkspaceId } : {}),
+          ...(viewSessionId ? { sessionId: viewSessionId } : {}),
+          invalidWorkspaces,
+          idleJobs,
+          cleanWorktrees,
+        }
+        const inventoryText = `${JSON.stringify(inventory, null, 2)}\n`
+        const dshHome = getDshHomeDir()
+        const roRoot = join(dshHome, 'ro')
+        const hostInventoryPath = join(roRoot, 'workspaces', 'inventory.json')
+        if (isWithinDir(roRoot, hostInventoryPath)) {
+          void enqueueRoWrite(hostInventoryPath, () => writeRoAtomic(hostInventoryPath, inventoryText))
+        }
+        if (isValidSessionId(viewSessionId)) {
+          const runRoot = join(dshHome, 'run')
+          const sessionInventoryPath = join(runRoot, safeSegment(viewSessionId), 'view', 'workspaces', 'inventory.json')
+          if (isWithinDir(runRoot, sessionInventoryPath)) {
+            void enqueueRoWrite(sessionInventoryPath, () => writeRoAtomic(sessionInventoryPath, inventoryText))
+          }
+        }
         sendJson(res, 200, { invalidWorkspaces, idleJobs, cleanWorktrees })
       } catch (error) {
         sendJson(res, 503, { message: error.message ?? String(error) })

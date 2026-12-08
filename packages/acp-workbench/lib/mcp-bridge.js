@@ -95,8 +95,30 @@ const EXCLUDED_HOST_TOOLS = new Set([
   'read_mcp_resource',
 ])
 
+export const RETIRED_DSH_FS_TOOLS = new Set([
+  'board_read',
+  'board_write',
+  'memorial_submit',
+  'memorial_read',
+  'memorial_board',
+  'roles',
+  'canvas_write',
+  'canvas_state',
+  'session_groups',
+  'model_favorites',
+  'cheat_sheet',
+  'paseo_hub',
+  'paseo_hub_write',
+])
+
+function isRetiredToolHidden(toolName) {
+  if (process.env.DSH_ACP_EXPOSE_RETIRED_TOOLS === '1') return false
+  return RETIRED_DSH_FS_TOOLS.has(toolName)
+}
+
 function virtualServerForTool(toolName) {
   if (typeof toolName !== 'string' || !toolName) return null
+  if (isRetiredToolHidden(toolName)) return null
   for (const [virtualServer, toolSet] of HOST_VIRTUAL_MCP_SERVERS) {
     if (toolSet.has(toolName)) return virtualServer
   }

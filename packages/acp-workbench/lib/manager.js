@@ -28,6 +28,13 @@ import { formFields, formResponse, urlElicitation, urlResponse } from './forms.j
 import { activityOf, formatErrorMessage } from './activity.js'
 import { agySubagentIdOf, anchorCompaction, cliParentOf } from './trace.js'
 import { defaultProviders, resolveProviderTemplates } from './templates.js'
+import {
+  isDshFsDiskEnabled,
+  removeProviderProjection,
+  writeProviderProjection,
+  writeTemplatesProjection,
+  writeUsageProjection,
+} from './dsh-fs.js'
 
 export { advertisedModels }
 
@@ -341,6 +348,7 @@ export class Workbench {
     chunkRetentionDays,
     archivedChunkRetentionDays,
     maxChunkBytes,
+    projectDshFs,
   }) {
     this.subprocess = subprocess
     this.changed = changed
@@ -375,10 +383,55 @@ export class Workbench {
     this.pruningChunks = false
     this.lastChunkPruneAt = 0
     this.closed = false
+    this.projectDshFs = typeof projectDshFs === 'boolean' ? projectDshFs : undefined
+    this.dshFsTail = Promise.resolve()
     this.store = new WorkbenchStore(domain, error => {
       this.log?.(`ACP storage: ${error.message}`)
       this.changed()
+    }, (id, provider) => {
+      void this.scheduleProviderProjection(id, provider)
     })
+  }
+
+  shouldProjectDshFs() {
+    if (this.closed) return false
+    if (typeof this.projectDshFs === 'boolean') return this.projectDshFs
+    return isDshFsDiskEnabled()
+  }
+
+  enqueueDshFs(task) {
+    const next = this.dshFsTail.then(async () => {
+      if (!this.shouldProjectDshFs()) return
+      await task()
+    }).catch(() => {})
+    this.dshFsTail = next
+    return next
+  }
+
+  scheduleProviderProjection(providerId, provider) {
+    if (!this.shouldProjectDshFs()) return Promise.resolve()
+    const snapshot = provider ? structuredClone(provider) : null
+    return this.enqueueDshFs(() => (
+      snapshot ? writeProviderProjection(snapshot) : removeProviderProjection(providerId)
+    ))
+  }
+
+  projectStartupMirrors() {
+    if (!this.shouldProjectDshFs()) return Promise.resolve()
+    const templates = resolveProviderTemplates()
+    const providers = [...this.store.providers.values()].map(item => structuredClone(item))
+    return this.enqueueDshFs(async () => {
+      await writeTemplatesProjection(templates)
+      for (const provider of providers) {
+        await writeProviderProjection(provider)
+      }
+    })
+  }
+
+  projectUsageMirror(updatedAt = now()) {
+    if (!this.shouldProjectDshFs()) return Promise.resolve()
+    const providers = [...this.store.providers.values()].map(item => structuredClone(item))
+    return this.enqueueDshFs(() => writeUsageProjection(providers, updatedAt))
   }
 
   async initialize() {
@@ -407,6 +460,7 @@ export class Workbench {
       }
     }
     await this.store.flush()
+    await this.projectStartupMirrors()
     await this.pruneStorageChunks()
     if (!this.closed && !this.chunkPruneTimer) {
       this.chunkPruneTimer = setInterval(() => {
@@ -678,6 +732,7 @@ export class Workbench {
         const provider = this.provider(op.providerId)
         if ([...this.store.sessions.values()].some(s => s.providerId === provider.id && this.runtimes.has(s.id))) throw new Error('Disconnect this provider’s sessions first')
         await this.store.removeProvider(provider.id)
+        await this.dshFsTail
         this.probeByProvider.delete(provider.id)
         this.changed()
         return { removed: provider.id }
@@ -840,6 +895,7 @@ export class Workbench {
       this.probeByProvider.delete(id)
     }
     await this.store.saveProvider(provider)
+    await this.dshFsTail
     this.changed()
     return provider
   }
@@ -1275,6 +1331,12 @@ export class Workbench {
   }
 
   async refreshUsage(providerId, rawCwd) {
+    const subscription = await this.queryUsage(providerId, rawCwd)
+    await this.projectUsageMirror(subscription?.fetchedAt ?? now())
+    return subscription
+  }
+
+  async queryUsage(providerId, rawCwd) {
     const provider = this.provider(providerId)
     const cwd = await this.directory(typeof rawCwd === 'string' && rawCwd.trim() ? rawCwd : homedir())
     const adapter = resolveAdapter({ providerId: provider.id, command: provider.command })
@@ -2633,6 +2695,7 @@ export class Workbench {
       ...[...this.probes].map(connection => connection.stop()),
     ])
     await this.store.close()
+    await this.dshFsTail.catch(() => {})
     const failures = results.filter(r => r.status === 'rejected').map(r => r.reason)
     if (failures.length) throw new AggregateError(failures, 'Some ACP processes failed to stop')
   }

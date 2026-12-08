@@ -56,6 +56,7 @@ function isPassiveContext(message) {
     || form === 'catalog'
     || kind === 'agent-instructions'
     || kind === 'time-context'
+    || kind === 'dsh-fs'
 }
 
 function supportsActiveSteering(native, active) {
@@ -106,12 +107,26 @@ function filterContextDecision(native, agent, turn, step, provider, decision) {
     }
     kept.push(message)
   }
-  if (step === 1 && !kept.some(message => message?.source?.kind !== 'runtime-context')) {
+  if (step === 1 && !kept.some(message => message?.source?.kind !== 'runtime-context' && message?.source?.kind !== 'dsh-fs')) {
     return { ...decision, messages: [] }
   }
   if (!dropped.length) return decision
   native.noteSuppressedContext?.(agent.id, turn, dropped)
   return { ...decision, messages: kept }
+}
+
+async function maybeInjectDshFsSnapshot(native, agent, decision, signal) {
+  if (!decision || decision.kind !== 'enter') return decision
+  if (!Array.isArray(decision.messages) || decision.messages.length === 0) return decision
+  if (!decision.messages.some(message => !isPassiveContext(message))) return decision
+  if (decision.messages.some(message => message?.source?.kind === 'dsh-fs')) {
+    if (agent?.id) native.markDshFsInjected?.(agent.id)
+    return decision
+  }
+  if (typeof native.buildDshFsSnapshotMessage !== 'function') return decision
+  const snapshot = await native.buildDshFsSnapshotMessage(agent)
+  if (!snapshot || signal?.aborted) return decision
+  return { ...decision, messages: [snapshot, ...decision.messages] }
 }
 
 function messageChars(message) {
@@ -396,6 +411,7 @@ export function installContinuations(native, isRoute) {
     const childId = info?.childId
     const parentId = info?.parentId
     if (!childId || !parentId) return
+    native.scheduleAgentViewForSessionId?.(parentId)
     stopFollowing(childId)
     if (info?.stopReason !== 'completed') return
     const pending = pendingWorkOf(childId)
@@ -585,7 +601,8 @@ export function installContinuations(native, isRoute) {
       }
     }
 
-    return filterContextDecision(native, agent, turn, step, modelSelection.provider, decision)
+    const filtered = filterContextDecision(native, agent, turn, step, modelSelection.provider, decision)
+    return maybeInjectDshFsSnapshot(native, agent, filtered, signal)
   }, { prepend: true }))
 
   const receipts = new WeakMap()

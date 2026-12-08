@@ -19,6 +19,10 @@ window.__ModuleLoader__.load({
     const DISPATCH_URL = '/memorial/dispatch'
     const SETTINGS_URL = '/memorial/settings'
     const GENERATE_URL = '/memorial/generate'
+    const DSH_FS_EVENTS_URL = '/dsh-fs/events'
+    const DSH_FS_EVENTS_KEY = Symbol.for('dsh-plugins.dsh-fs.client-events.v1')
+    const MEMORIAL_FS_PATH_RE = /\/\.dsh\/fs\/memorials\//
+    const FS_WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'codemode'])
 
     const MEMORIAL_REF_RE = /\[\[memorial:([A-Za-z0-9_-]+)@v(\d+)(?:#([A-Za-z0-9_,.-]+))?\|([^\]\r\n]+?)\]\]/gu
 
@@ -34,6 +38,7 @@ window.__ModuleLoader__.load({
       badgeBoth: '{d} need decision · {u} unread',
       tvSubmit: 'Memorial submit',
       tvRead: 'Memorial read',
+      tvBoard: 'Memorial board',
       tvRunning: 'Running',
       tvError: 'Error',
       tvStopped: 'Stopped',
@@ -60,6 +65,7 @@ window.__ModuleLoader__.load({
       badgeBoth: '{d} 份待决策 · {u} 份未阅',
       tvSubmit: '呈报奏折',
       tvRead: '查阅奏折',
+      tvBoard: '奏折画布',
       tvRunning: '运行中',
       tvError: '出错',
       tvStopped: '已中止',
@@ -77,6 +83,125 @@ window.__ModuleLoader__.load({
     const errMsg = err => (err && typeof err === 'object' && 'message' in err ? String(err.message) : String(err || 'Error'))
     const tf = (tr, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), tr(key))
     const shallowEq = (a, b) => Object.is(a, b) || (Boolean(a && b) && typeof a === 'object' && typeof b === 'object' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.is(a[k], b[k])))
+
+    const isMemorialFsPath = raw => typeof raw === 'string' && MEMORIAL_FS_PATH_RE.test(raw.replace(/\\/g, '/'))
+
+    function extractToolTouchesMemorial(toolName, args, meta, file, text) {
+      if (toolName === 'memorial_submit' || toolName === 'mcp__memorial__memorial_submit') return true
+      if (toolName === 'memorial_board' || toolName === 'mcp__memorial__memorial_board') return args?.action !== 'read'
+      if (!FS_WRITE_TOOLS.has(toolName)) return false
+      if (isMemorialFsPath(args?.path) || isMemorialFsPath(args?.file_path) || isMemorialFsPath(args?.filePath)) return true
+      if (isMemorialFsPath(meta?.path) || isMemorialFsPath(file?.path)) return true
+      if (typeof text === 'string' && text.includes('DSH_FS_COMMIT ') && MEMORIAL_FS_PATH_RE.test(text.replace(/\\/g, '/'))) return true
+      return false
+    }
+
+    function getSharedDshFsEvents(getFetch) {
+      const host = typeof window !== 'undefined' ? window : null
+      if (!host) return { version: 1, subscribe: () => () => {} }
+      const existing = host[DSH_FS_EVENTS_KEY]
+      if (existing && existing.version === 1 && typeof existing.subscribe === 'function') return existing
+      const subs = new Set()
+      let activeCtrl = null
+      let retryTimer = null
+      let retryMs = 1500
+      let visibilityBound = false
+      const isVisible = () => typeof document !== 'undefined' && document.visibilityState === 'visible'
+      const stop = () => {
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
+        if (activeCtrl) {
+          const ctrl = activeCtrl
+          activeCtrl = null
+          try { ctrl.abort() } catch {}
+        }
+      }
+      const dispatch = payload => {
+        if (!payload || typeof payload !== 'object' || typeof payload.mount !== 'string') return
+        for (const sub of subs) {
+          if (!sub.mounts || sub.mounts.has(payload.mount)) {
+            try { sub.listener(payload) } catch {}
+          }
+        }
+      }
+      const connect = async () => {
+        if (activeCtrl || subs.size === 0 || !isVisible()) return
+        const fetchImpl = typeof fetch === 'function' ? fetch : getFetch?.()
+        if (typeof fetchImpl !== 'function' || typeof AbortController !== 'function' || typeof TextDecoder !== 'function') return
+        const ctrl = new AbortController()
+        activeCtrl = ctrl
+        let gotStream = false
+        try {
+          const res = await fetchImpl(DSH_FS_EVENTS_URL, {
+            method: 'GET',
+            headers: { accept: 'text/event-stream' },
+            cache: 'no-store',
+            signal: ctrl.signal,
+          })
+          if (!res?.ok || !res.body || typeof res.body.getReader !== 'function') return
+          gotStream = true
+          retryMs = 1500
+          const reader = res.body.getReader()
+          const decoder = new TextDecoder()
+          let buf = ''
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done || ctrl.signal.aborted) break
+            buf += decoder.decode(value, { stream: true })
+            if (buf.length > 65536) buf = buf.slice(-32768)
+            let nl
+            while ((nl = buf.indexOf('\n')) >= 0) {
+              const line = buf.slice(0, nl).trim()
+              buf = buf.slice(nl + 1)
+              if (!line.startsWith('data:')) continue
+              const raw = line.slice(5).trim()
+              if (!raw) continue
+              try { dispatch(JSON.parse(raw)) } catch {}
+            }
+          }
+        } catch {
+        } finally {
+          if (activeCtrl === ctrl) activeCtrl = null
+          if (!ctrl.signal.aborted && subs.size > 0 && isVisible()) {
+            const delay = gotStream ? 1500 : retryMs
+            retryMs = Math.min(15000, Math.round(retryMs * 2))
+            retryTimer = setTimeout(() => {
+              retryTimer = null
+              void connect()
+            }, delay)
+          }
+        }
+      }
+      const onVisibility = () => {
+        if (isVisible() && subs.size > 0) void connect()
+        else stop()
+      }
+      const hub = {
+        version: 1,
+        subscribe(mounts, listener) {
+          if (typeof listener !== 'function') return () => {}
+          const mountSet = Array.isArray(mounts) && mounts.length > 0 ? new Set(mounts) : null
+          const entry = { mounts: mountSet, listener }
+          subs.add(entry)
+          if (!visibilityBound && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', onVisibility)
+            visibilityBound = true
+          }
+          if (isVisible()) void connect()
+          return () => {
+            subs.delete(entry)
+            if (subs.size === 0) {
+              stop()
+              if (visibilityBound && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+                document.removeEventListener('visibilitychange', onVisibility)
+                visibilityBound = false
+              }
+            }
+          }
+        },
+      }
+      host[DSH_FS_EVENTS_KEY] = hub
+      return hub
+    }
 
     const memorialSentRule = {
       id: 'memorial',
@@ -163,6 +288,7 @@ window.__ModuleLoader__.load({
       const listeners = new Set()
       const genControllers = new Map()
       let channel = null
+      let unsubFsEvents = null
       let lastWakeAt = 0
       let reqSeq = 0
       let focusSeq = 0
@@ -575,7 +701,22 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn) } },
+        subscribe(fn) {
+          listeners.add(fn)
+          if (!disposed && !unsubFsEvents && listeners.size === 1) {
+            unsubFsEvents = getSharedDshFsEvents(getFetch).subscribe(['memorials'], ev => {
+              if (disposed) return
+              if (typeof ev?.rev !== 'number' || ev.rev > snap.rev) scheduleRefresh()
+            })
+          }
+          return () => {
+            listeners.delete(fn)
+            if (listeners.size === 0 && unsubFsEvents) {
+              unsubFsEvents()
+              unsubFsEvents = null
+            }
+          }
+        },
         getSnapshot: () => snap,
         refresh,
         scheduleRefresh,
@@ -604,6 +745,7 @@ window.__ModuleLoader__.load({
           for (const ctrl of genControllers.values()) ctrl.abort()
           genControllers.clear()
           if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null }
+          if (unsubFsEvents) { unsubFsEvents(); unsubFsEvents = null }
           if (channel) { try { channel.close() } catch {} channel = null }
           if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
             window.removeEventListener('focus', onWake)
@@ -627,6 +769,15 @@ window.__ModuleLoader__.load({
         const store = createMemorialStore(ctx)
         cleanups.push(() => store.dispose())
         const syncedCalls = new Set()
+        const markSyncedAndRefresh = (cid, sid = '') => {
+          if (!cid || syncedCalls.has(cid)) return
+          syncedCalls.add(cid)
+          if (syncedCalls.size > 120) {
+            const first = syncedCalls.values().next().value
+            if (first !== undefined) syncedCalls.delete(first)
+          }
+          store.scheduleRefresh(sid)
+        }
 
         ctx.effect(() => () => {
           syncedCalls.clear()
@@ -752,9 +903,61 @@ window.__ModuleLoader__.load({
           }, h(IconMemorial, { size: 12 }), label)
         }
 
+        const memorialFsEventDef = {
+          kind: 'memorial-fs-refresh',
+          match(event) {
+            if (event?.type === 'turn/start') return { id: String(event.data?.turn ?? 0), role: 'start' }
+            if (event?.type === 'tool/call') return { id: String(event.data?.turn ?? 0), role: 'update' }
+            if (event?.type === 'tool/result' && event.surfaceOp === 'append') {
+              return { id: String(event.data?.turn ?? 0), role: 'update' }
+            }
+            return null
+          },
+          start(_context, match) {
+            return { turn: match.event.data?.turn ?? 0, calls: new Map() }
+          },
+          update(context, match) {
+            const ev = match.event
+            if (ev.type === 'tool/call') {
+              const name = ev.data?.name ?? ev.data?.toolName ?? ''
+              if (!FS_WRITE_TOOLS.has(name) && name !== 'memorial_submit' && name !== 'memorial_board' && name !== 'mcp__memorial__memorial_submit' && name !== 'mcp__memorial__memorial_board') {
+                return context.state
+              }
+              let parsedArgs = {}
+              const rawArgs = ev.data?.arguments ?? ev.data?.args
+              if (rawArgs && typeof rawArgs === 'object') parsedArgs = rawArgs
+              else if (typeof rawArgs === 'string') {
+                try {
+                  const obj = JSON.parse(rawArgs)
+                  if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsedArgs = obj
+                } catch {}
+              }
+              const calls = new Map(context.state.calls)
+              calls.set(String(ev.data?.callId ?? ''), { name, args: parsedArgs })
+              return { ...context.state, calls }
+            }
+            if (ev.type !== 'tool/result') return context.state
+            const message = ev.data?.message
+            if (message?.isError === true) return context.state
+            const callId = String(message?.source?.callId ?? ev.data?.callId ?? '')
+            const call = context.state.calls.get(callId)
+            if (!call) return context.state
+            const content = Array.isArray(message?.content)
+              ? message.content.filter(b => b?.type === 'text').map(b => b.text).join('\n')
+              : ''
+            if (extractToolTouchesMemorial(call.name, call.args, ev.data?.meta, ev.data?.file, content)) {
+              markSyncedAndRefresh(callId || `seq:${ev.seq}`, context.sessionId ?? '')
+            }
+            return context.state
+          },
+        }
+
         ctx.inject?.(['uiConversation'], convCtx => {
           if (typeof convCtx.uiConversation?.userText?.register === 'function') {
             convCtx.effect(() => convCtx.uiConversation.userText.register(memorialSentRule), 'memorial: userText rule')
+          }
+          if (typeof convCtx.uiConversation?.events?.register === 'function') {
+            convCtx.effect(() => convCtx.uiConversation.events.register(memorialFsEventDef), 'memorial: fs tool refresh')
           }
         })
 
@@ -782,22 +985,18 @@ window.__ModuleLoader__.load({
           let payload = null
           if (text) { try { payload = JSON.parse(text) } catch {} }
           const isSubmit = toolName === 'memorial_submit' || toolName === 'mcp__memorial__memorial_submit'
+          const isBoard = toolName === 'memorial_board' || toolName === 'mcp__memorial__memorial_board'
+          const shouldRefresh = extractToolTouchesMemorial(toolName, args, block?.meta, block?.file, text)
           const st = phase === 'preparing' ? 'preparing'
             : !settled ? 'running'
               : block.error?.code === 'interrupted' ? 'stopped'
                 : (block.isError || payload?.ok === false) ? 'error' : 'ok'
 
           React.useEffect(() => {
-            if (!isSubmit || st !== 'ok') return
-            const cid = call?.id || `${payload?.memorialId ?? ''}:${payload?.version ?? ''}`
-            if (syncedCalls.has(cid)) return
-            syncedCalls.add(cid)
-            if (syncedCalls.size > 120) {
-              const first = syncedCalls.values().next().value
-              if (first !== undefined) syncedCalls.delete(first)
-            }
-            store.scheduleRefresh(sessionId ?? '')
-          }, [isSubmit, st, call?.id, payload?.memorialId, payload?.version, sessionId])
+            if (!shouldRefresh || st !== 'ok') return
+            const cid = call?.id || `${toolName}:${payload?.memorialId ?? ''}:${payload?.version ?? ''}`
+            markSyncedAndRefresh(cid, sessionId ?? '')
+          }, [shouldRefresh, st, call?.id, toolName, payload?.memorialId, payload?.version, sessionId])
 
           let summary = ''
           if (st === 'stopped') summary = tr('tvStopped')
@@ -807,6 +1006,12 @@ window.__ModuleLoader__.load({
             if (typeof args.title === 'string' && args.title) parts.push(args.title)
             if (typeof payload?.version === 'number') parts.push(tf(tr, 'tvVersion', { v: payload.version }))
             if (!parts.length && typeof args.summary?.conclusion === 'string') parts.push(args.summary.conclusion.slice(0, 80))
+            summary = parts.join(' · ')
+          } else if (isBoard) {
+            const parts = []
+            if (typeof args.action === 'string' && args.action) parts.push(args.action)
+            if (typeof args.title === 'string' && args.title) parts.push(args.title)
+            else if (typeof payload?.title === 'string' && payload.title) parts.push(payload.title)
             summary = parts.join(' · ')
           } else {
             const parts = []
@@ -826,8 +1031,8 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'mmc-c', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': st },
             srStatus ? h('span', { className: 'mmc-sr' }, srStatus) : null,
             h(DisclosureRow, {
-              icon: isSubmit ? h(IconEditOutlineRegular, { size: 16 }) : h(IconMemorial, { size: 16 }),
-              title: tr(isSubmit ? 'tvSubmit' : 'tvRead'),
+              icon: isSubmit || isBoard ? h(IconEditOutlineRegular, { size: 16 }) : h(IconMemorial, { size: 16 }),
+              title: tr(isSubmit ? 'tvSubmit' : (isBoard ? 'tvBoard' : 'tvRead')),
               running: st === 'preparing' || st === 'running',
               open,
               expandable,
@@ -925,7 +1130,7 @@ window.__ModuleLoader__.load({
           }
         })
 
-        for (const key of ['memorial_submit', 'memorial_read', 'mcp__memorial__memorial_submit', 'mcp__memorial__memorial_read']) {
+        for (const key of ['memorial_submit', 'memorial_read', 'memorial_board', 'mcp__memorial__memorial_submit', 'mcp__memorial__memorial_read', 'mcp__memorial__memorial_board']) {
           ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
             name: 'tool.call.toolview',
             key,
@@ -977,7 +1182,7 @@ window.__ModuleLoader__.load({
           id: PANEL_ID,
         }, ({ size = 16 }) => h(IconMemorial, { size })))
       },
-      _internal: { createMemorialStore, countPendingBreakdown, IconMemorial, memorialSentRule },
+      _internal: { createMemorialStore, countPendingBreakdown, IconMemorial, memorialSentRule, extractToolTouchesMemorial, getSharedDshFsEvents },
     }
   },
   meta: () => ({
