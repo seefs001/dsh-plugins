@@ -17,6 +17,7 @@ export const CLIENT_SIZE_BUDGETS = {
   'acp-workbench': 360 * 1024,
   'github-panel': 68 * 1024,
   'session-groups': 72 * 1024,
+  'tool-lens': 72 * 1024,
 }
 export const CUSTOM_CLIENT_BUILDS = new Map([
   ['memorial', join(PACKAGES, 'memorial', 'scripts', 'build-client.mjs')],

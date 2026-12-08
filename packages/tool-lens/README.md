@@ -20,6 +20,7 @@ dsh plugin --profile web add "github:seefs001/dsh-plugins#main&path:/packages/to
 | `web_search` / `web_fetch` | 行尾显示来源链接或列表，默认在右侧 Browser 面板打开（`Cmd`/`Ctrl` 点击在新标签页打开） |
 | `subagent` / `send_message` / `interrupt_agent` | 点击在右侧面板打开对应子代理对话（不含 `external` 外部子代理） |
 | `bash`、`job_output`、`terminal_read`、`workflow`、`lsp`、`cordis_inspect`、`session_*` | 输出被写入 spill 文件时，行尾显示 **完整输出** 按钮，点击在右侧预览完整文件 |
+| 同次请求批量调用（`>= 2` 次） | 在同一 `step` 并发的整批工具行首尾自动插入紧凑起止标线（**同次请求 · 批量 N 次**），点击可跳转轨迹查看该次请求；独立单次请求保持原样不增噪 |
 
 仅在浏览器端运行，无独立配置与存储；停用后恢复内置工具行视图。
 
