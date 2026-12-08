@@ -125,10 +125,15 @@ test('subagent-peek registers conversation.session.header.actions slot and rende
     get: () => null,
   }
   plugin.apply(ctx)
-  assert.equal(registered.length, 1)
+  assert.equal(registered.length, 2)
   assert.equal(registered[0].meta.name, 'conversation.session.header.actions')
   assert.equal(registered[0].meta.id, 'subagent-peek')
+  assert.equal(registered[1].meta.name, 'conversation.input.dock')
+  assert.equal(registered[1].meta.id, 'subagent-peek')
   const rendered = registered[0].component({ sessionId: 'root' })
   assert.ok(rendered)
   assert.equal(registered[0].component({ sessionId: 'empty' }), null)
+  assert.ok(registered[1].component({ sessionId: 'root', session: { running: false } }))
+  assert.equal(registered[1].component({ sessionId: 'root', session: { running: true } }), null)
+  assert.equal(registered[1].component({ sessionId: 'empty', session: { running: false } }), null)
 })
