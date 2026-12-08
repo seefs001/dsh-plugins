@@ -707,14 +707,22 @@ window.__ModuleLoader__.load({
         setGen(sessionId, null)
       }
 
-      async function generateFromSession({ sessionId, mode = 'create', targetTaskId = '', focus = '', lang = 'zh', cwd = '' } = {}) {
+      async function generateFromSession({ sessionId, mode = 'create', targetTaskId = '', focus = '', lang = 'zh', cwd = '', includeSubtasks } = {}) {
         if (!sessionId) return null
         const prev = genControllers.get(sessionId)
         if (prev) { genControllers.delete(sessionId); try { prev.abort() } catch {} }
         const ac = new AbortController()
         genControllers.set(sessionId, ac)
         const cleanFocus = typeof focus === 'string' ? focus.trim().slice(0, 600) : ''
-        setGen(sessionId, { status: 'running', mode, targetTaskId, focus: cleanFocus, startedAt: Date.now() })
+        const hasSubOverride = typeof includeSubtasks === 'boolean'
+        setGen(sessionId, {
+          status: 'running',
+          mode,
+          targetTaskId,
+          focus: cleanFocus,
+          ...(hasSubOverride ? { includeSubtasks } : {}),
+          startedAt: Date.now(),
+        })
         try {
           const json = await post('task-board/generate-from-session', {
             sessionId,
@@ -723,14 +731,19 @@ window.__ModuleLoader__.load({
             ...(cleanFocus ? { focus: cleanFocus } : {}),
             lang,
             ...(cwd ? { cwd } : {}),
+            ...(hasSubOverride ? { includeSubtasks } : {}),
           }, ac.signal)
           if (disposed || genControllers.get(sessionId) !== ac) return null
           genControllers.delete(sessionId)
+          const resolvedSubtasks = typeof json.includeSubtasks === 'boolean'
+            ? json.includeSubtasks
+            : (hasSubOverride ? includeSubtasks : undefined)
           setGen(sessionId, {
             status: 'ready',
             mode: json.mode || mode,
             targetTaskId: json.draft?.taskId || targetTaskId,
             focus: cleanFocus,
+            ...(typeof resolvedSubtasks === 'boolean' ? { includeSubtasks: resolvedSubtasks } : {}),
             result: json,
             generatedAt: json.generatedAt || Date.now(),
           })
@@ -739,7 +752,14 @@ window.__ModuleLoader__.load({
           if (ac.signal.aborted || err?.name === 'AbortError') return null
           if (disposed || genControllers.get(sessionId) !== ac) return null
           genControllers.delete(sessionId)
-          setGen(sessionId, { status: 'error', mode, targetTaskId, focus: cleanFocus, error: errMsg(err) })
+          setGen(sessionId, {
+            status: 'error',
+            mode,
+            targetTaskId,
+            focus: cleanFocus,
+            ...(hasSubOverride ? { includeSubtasks } : {}),
+            error: errMsg(err),
+          })
           return null
         }
       }
@@ -1098,8 +1118,16 @@ window.__ModuleLoader__.load({
             store.openBoard(taskId)
           }
 
-          const startGen = (mode, targetTaskId = '', focus = '') => {
-            void store.generateFromSession({ sessionId, mode, targetTaskId, focus, lang: getLang(), cwd: cwdOf(sessionId) })
+          const startGen = (mode, targetTaskId = '', focus = '', includeSubtasks) => {
+            void store.generateFromSession({
+              sessionId,
+              mode,
+              targetTaskId,
+              focus,
+              lang: getLang(),
+              cwd: cwdOf(sessionId),
+              ...(typeof includeSubtasks === 'boolean' ? { includeSubtasks } : {}),
+            })
           }
 
           const runOp = async (op, ok) => {
@@ -1250,7 +1278,7 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'tbc-er tbc-e', style: { flex: 1 } }, genState.error),
                   h('button', {
                     type: 'button', className: 'tbc-bb',
-                    onClick: () => startGen(genState.mode || 'create', genState.targetTaskId || '', genState.focus || ''),
+                    onClick: () => startGen(genState.mode || 'create', genState.targetTaskId || '', genState.focus || '', genState.includeSubtasks),
                   }, tr('genRetry')),
                   dismissBtn(false))
                   : null

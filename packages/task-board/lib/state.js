@@ -214,6 +214,7 @@ const DEFAULT_SETTINGS = {
   autoMoveToReviewOnTurnEnd: false,
   kickoffPromptTemplate: '',
   generateModel: null,
+  generateSubtasks: false,
 }
 
 const COLOR_RE = /^#[0-9a-f]{6}$/i
@@ -629,6 +630,7 @@ export function normalizeState(raw) {
     autoMoveToReviewOnTurnEnd: rawSettings.autoMoveToReviewOnTurnEnd === true,
     kickoffPromptTemplate: normalizeKickoffTemplate(rawSettings.kickoffPromptTemplate),
     generateModel: normalizeGenerateModel(rawSettings.generateModel),
+    generateSubtasks: rawSettings.generateSubtasks === true,
   }
 
   const projects = []
@@ -2297,6 +2299,7 @@ export function applyOp(state, op, ctx = {}) {
         ...(op.autoMoveToReviewOnTurnEnd !== undefined ? { autoMoveToReviewOnTurnEnd: op.autoMoveToReviewOnTurnEnd === true } : {}),
         ...(op.kickoffPromptTemplate !== undefined ? { kickoffPromptTemplate: normalizeKickoffTemplate(op.kickoffPromptTemplate, { strict: true }) } : {}),
         ...(op.generateModel !== undefined ? { generateModel: normalizeGenerateModel(op.generateModel, { strict: true }) } : {}),
+        ...(op.generateSubtasks !== undefined ? { generateSubtasks: op.generateSubtasks === true } : {}),
       }
       return finalize(state, { ...state, settings: nextSettings }, { settings: nextSettings })
     }

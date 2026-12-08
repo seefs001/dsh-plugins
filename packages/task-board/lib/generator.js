@@ -667,6 +667,7 @@ function buildPrompt({
   today,
   lang,
   focus,
+  includeSubtasks = false,
   sessionTitle,
   effectiveCwd,
   state,
@@ -743,7 +744,9 @@ function buildPrompt({
       '- Pick `statusId` from the chosen project\'s stages; pick realistic `priority` (`urgent|high|medium|low|none`; avoid overusing `urgent`).',
       '- Prefer existing `labelIds` from the project/global labels. Only put up to 2 concise names in `suggestedNewLabels` if genuinely needed.',
       '- Set `dueAt` to `YYYY-MM-DD` only if an explicit deadline is stated or already set; otherwise `null`.',
-      '- Propose `newSubtasks` (max 10) only for newly identified actionable subtasks, excluding duplicates of existing subtasks.',
+      includeSubtasks
+        ? '- Propose `newSubtasks` (max 10) only for newly identified actionable subtasks, excluding duplicates of existing subtasks.'
+        : '- Do NOT propose subtasks or output `newSubtasks`. Merge any newly identified steps or checklist items into `description` instead.',
       '- Propose `newLinks` only from `verifiedCandidateLinks` using exact `kind` and `ref`, excluding resources already linked on the target task.',
       '- Optionally include a concise `note` only if there is a meaningful progress or decision log entry worth adding; otherwise set `note` to `""`.',
       '',
@@ -759,7 +762,9 @@ function buildPrompt({
           dueAt: 'YYYY-MM-DD | null',
           labelIds: ['valid label id'],
           suggestedNewLabels: ['optional new label name'],
-          newSubtasks: [{ title: 'string', description: 'string', priority: 'none | low | medium | high | urgent' }],
+          ...(includeSubtasks
+            ? { newSubtasks: [{ title: 'string', description: 'string', priority: 'none | low | medium | high | urgent' }] }
+            : {}),
           newLinks: [{ kind: 'file | canvas | memorial', ref: 'exact ref from verifiedCandidateLinks' }],
           note: 'optional concise note or empty string',
         },
@@ -776,7 +781,12 @@ function buildPrompt({
     'Mode: CREATE task draft(s)',
     '',
     'Rules for CREATE mode:',
-    '- Smart cardinality: generate 1 focused main task (with 0-8 actionable subtasks) if the session centers on one cohesive topic/goal; generate 2-6 separate tasks ONLY when the session clearly produced distinct independent deliverables or follow-up tracks.',
+    includeSubtasks
+      ? '- Smart cardinality: generate 1 focused main task (with 0-8 actionable subtasks) if the session centers on one cohesive topic/goal; generate 2-6 separate tasks ONLY when the session clearly produced distinct independent deliverables or follow-up tracks.'
+      : '- Smart cardinality: generate 1 focused task if the session centers on one cohesive topic/goal; generate 2-6 separate tasks ONLY when the session clearly produced distinct independent deliverables or follow-up tracks.',
+    ...(includeSubtasks
+      ? []
+      : ['- Do NOT generate subtasks or output a `subtasks` field. Keep all actionable steps and acceptance criteria as a Markdown checklist inside `description`.']),
     '- Write a crisp imperative `title` and a structured Markdown Spec in `description` (goal/background, key decisions, scope, acceptance checklist). Never dump raw chat logs.',
     '- Pick a valid `projectId` from board metadata (prefer the `isCurrentWorkspace: true` project unless the conversation clearly targets another listed project).',
     '- Pick a valid `statusId` from that project\'s stages: planning/not started -> `unstarted`, active work -> `started`, ready for review -> `Review` stage. NEVER choose a `completed` or `cancelled` stage for newly created tasks.',
@@ -802,7 +812,9 @@ function buildPrompt({
           suggestedNewLabels: ['optional new label name'],
           parentTaskId: 'existing task id in same project | null',
           links: [{ kind: 'file | canvas | memorial', ref: 'exact ref from verifiedCandidateLinks' }],
-          subtasks: [{ title: 'string', description: 'string', priority: 'none | low | medium | high | urgent' }],
+          ...(includeSubtasks
+            ? { subtasks: [{ title: 'string', description: 'string', priority: 'none | low | medium | high | urgent' }] }
+            : {}),
         },
       ],
     }, null, 2),
@@ -979,7 +991,7 @@ function sameStringSet(a, b) {
   return true
 }
 
-function normalizeCreateDraft(parsed, { state, workspaceProject, activeTask, candidateMap }) {
+function normalizeCreateDraft(parsed, { state, workspaceProject, activeTask, candidateMap, includeSubtasks = false }) {
   const rawList = Array.isArray(parsed.tasks)
     ? parsed.tasks
     : (isRecord(parsed.task) ? [parsed.task] : (typeof parsed.title === 'string' ? [parsed] : []))
@@ -1018,7 +1030,7 @@ function normalizeCreateDraft(parsed, { state, workspaceProject, activeTask, can
     )
     const idx = tasks.length
     const links = normalizeDraftLinks(rawItem.links, candidateMap)
-    const subtasks = normalizeDraftSubtasks(rawItem.subtasks, `sub_${idx}`)
+    const subtasks = includeSubtasks ? normalizeDraftSubtasks(rawItem.subtasks, `sub_${idx}`) : []
 
     tasks.push({
       key: `task_${idx}`,
@@ -1048,7 +1060,7 @@ function normalizeCreateDraft(parsed, { state, workspaceProject, activeTask, can
   }
 }
 
-function normalizeUpdateDraft(parsed, { state, targetTask, candidateMap }) {
+function normalizeUpdateDraft(parsed, { state, targetTask, candidateMap, includeSubtasks = false }) {
   const rawProposed = isRecord(parsed.proposed)
     ? parsed.proposed
     : (isRecord(parsed.patch) ? parsed.patch : parsed)
@@ -1107,11 +1119,13 @@ function normalizeUpdateDraft(parsed, { state, targetTask, candidateMap }) {
       .filter(t => t.parentTaskId === targetTask.id)
       .map(t => asciiLower(t.title)),
   )
-  const newSubtasks = normalizeDraftSubtasks(
-    rawProposed.newSubtasks ?? rawProposed.subtasks,
-    'sub',
-    existingSubtaskTitles,
-  )
+  const newSubtasks = includeSubtasks
+    ? normalizeDraftSubtasks(
+      rawProposed.newSubtasks ?? rawProposed.subtasks,
+      'sub',
+      existingSubtaskTitles,
+    )
+    : []
 
   const existingLinkKeys = new Set(
     (Array.isArray(targetTask.links) ? targetTask.links : []).map(l => `${l.kind}:${l.ref}`),
@@ -1172,9 +1186,13 @@ export async function generateTasksFromSession(ctx, {
   targetTaskId = null,
   focus = '',
   lang = '',
+  includeSubtasks = undefined,
   signal,
 }) {
   const effectiveMode = mode === 'update' ? 'update' : 'create'
+  const effectiveIncludeSubtasks = typeof includeSubtasks === 'boolean'
+    ? includeSubtasks
+    : state?.settings?.generateSubtasks === true
   const activeTaskId = sessionId ? (state.sessionLinks?.[sessionId]?.activeTaskId ?? null) : null
   const activeTask = activeTaskId ? (state.tasks.find(t => t.id === activeTaskId) ?? null) : null
 
@@ -1222,6 +1240,7 @@ export async function generateTasksFromSession(ctx, {
     today: localDateString(),
     lang,
     focus: cleanFocus,
+    includeSubtasks: effectiveIncludeSubtasks,
     sessionTitle: extracted.sessionTitle,
     effectiveCwd,
     state,
@@ -1268,12 +1287,13 @@ export async function generateTasksFromSession(ctx, {
     : ''
 
   const draft = effectiveMode === 'update'
-    ? normalizeUpdateDraft(parsed, { state, targetTask, candidateMap })
-    : normalizeCreateDraft(parsed, { state, workspaceProject, activeTask, candidateMap })
+    ? normalizeUpdateDraft(parsed, { state, targetTask, candidateMap, includeSubtasks: effectiveIncludeSubtasks })
+    : normalizeCreateDraft(parsed, { state, workspaceProject, activeTask, candidateMap, includeSubtasks: effectiveIncludeSubtasks })
 
   return {
     route,
     routeLabel,
+    includeSubtasks: effectiveIncludeSubtasks,
     summary,
     draft,
   }

@@ -1962,6 +1962,10 @@ export function apply(ctx) {
       const focus = typeof body.focus === 'string' ? body.focus.trim().slice(0, 600) : ''
       const lang = body.lang === 'zh' ? 'zh' : (body.lang === 'en' ? 'en' : '')
       const bodyCwd = typeof body.cwd === 'string' ? normalizeCwd(body.cwd) : null
+      if (body.includeSubtasks !== undefined && body.includeSubtasks !== null && typeof body.includeSubtasks !== 'boolean') {
+        return sendJson(res, 400, { ok: false, code: 'invalid_include_subtasks', message: 'includeSubtasks must be a boolean' })
+      }
+      const includeSubtasks = typeof body.includeSubtasks === 'boolean' ? body.includeSubtasks : undefined
 
       const controller = new AbortController()
       const onClose = () => {
@@ -2001,6 +2005,7 @@ export function apply(ctx) {
           targetTaskId,
           focus,
           lang,
+          includeSubtasks,
           signal: controller.signal,
         })
         return sendJson(res, 200, {
@@ -2010,6 +2015,7 @@ export function apply(ctx) {
           generatedAt: Date.now(),
           route: generated.route,
           routeLabel: generated.routeLabel,
+          includeSubtasks: generated.includeSubtasks,
           summary: generated.summary,
           draft: generated.draft,
         })

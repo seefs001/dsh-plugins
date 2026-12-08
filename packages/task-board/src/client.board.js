@@ -693,11 +693,14 @@ window.__ModuleLoader__.load({
       genField_subtasks: 'Subtasks',
       genField_links: 'Links',
       genField_note: 'Note',
-      genModelTitle: 'Conversation-to-task model',
-      genModelHint: 'Model used when generating or updating tasks from a conversation. Defaults to following the current chat model.',
+      genSettingsTitle: 'AI task generation',
+      genSettingsHint: 'Defaults used when generating or updating task drafts from a conversation.',
+      genModelLabel: 'Model',
       genModelAuto: 'Follow current conversation (default)',
       genModelLoading: 'Follow current conversation (loading models…)',
       genModelUnavailable: 'Follow current conversation (choices unavailable)',
+      genSubtasksLabel: 'Generate subtasks',
+      genSubtasksHint: 'Off by default to create main tasks only. Turn on to let AI break tasks down into subtasks.',
       genRetry: 'Retry',
       genDismiss: 'Dismiss',
       genBindThis: 'Bind to this chat',
@@ -1381,11 +1384,14 @@ window.__ModuleLoader__.load({
       genField_subtasks: '子任务',
       genField_links: '关联',
       genField_note: '笔记',
-      genModelTitle: '对话生成任务模型',
-      genModelHint: '从对话自动生成或更新任务草稿时使用的模型，默认自动跟随当前会话。',
+      genSettingsTitle: '从对话生成任务',
+      genSettingsHint: '配置从对话自动生成或更新任务草稿的默认行为。',
+      genModelLabel: '生成模型',
       genModelAuto: '自动跟随当前会话（默认）',
       genModelLoading: '自动跟随当前会话（正在加载模型…）',
       genModelUnavailable: '自动跟随当前会话（可选模型暂不可用）',
+      genSubtasksLabel: '同时生成子任务',
+      genSubtasksHint: '默认关闭，仅生成主任务；开启后 AI 会自动拆分并建议子任务。',
       genRetry: '重试',
       genDismiss: '关闭',
       genBindThis: '绑定当前对话',
@@ -4908,7 +4914,7 @@ window.__ModuleLoader__.load({
               onChange: val => void toggleAutoReview(val),
               label: t('autoMoveToReviewLabel'),
             })),
-            h(GenerateModelSetting, {
+            h(GenerateTaskSettings, {
               state,
               disabled: busy,
               showToast,
@@ -12206,7 +12212,7 @@ window.__ModuleLoader__.load({
           }) : null)
       }
 
-      function GenerateModelSetting({ state, disabled = false, showToast, onSaved, onError }) {
+      function GenerateTaskSettings({ state, disabled = false, showToast, onSaved, onError }) {
         useLocale()
         const [choices, setChoices] = React.useState(null)
         const [saving, setSaving] = React.useState(false)
@@ -12236,6 +12242,7 @@ window.__ModuleLoader__.load({
         }, [])
 
         const saved = state?.settings?.generateModel ?? null
+        const generateSubtasks = Boolean(state?.settings?.generateSubtasks)
         const modelValue = saved?.provider && saved?.model
           ? JSON.stringify({ provider: saved.provider, model: saved.model })
           : ''
@@ -12262,10 +12269,10 @@ window.__ModuleLoader__.load({
           : t('startEffortDefault')
         const effortValue = saved?.reasoningEffort ?? ''
 
-        const saveModel = async next => {
+        const saveSetting = async patch => {
           setSaving(true)
           try {
-            await store.operate({ action: 'update_settings', generateModel: next })
+            await store.operate({ action: 'update_settings', ...patch })
             showToast?.(t('settingsSaved'))
             onSaved?.()
           } catch (err) {
@@ -12279,14 +12286,14 @@ window.__ModuleLoader__.load({
 
         const handleModelChange = value => {
           if (!value) {
-            void saveModel(null)
+            void saveSetting({ generateModel: null })
             return
           }
           const parsed = JSON.parse(value)
           const nextModel = choices?.modelMap?.get(value)
           const nextEfforts = Array.isArray(nextModel?.reasoning?.efforts) ? nextModel.reasoning.efforts : []
           const keepEffort = effortValue && nextEfforts.some(e => e.id === effortValue)
-          void saveModel(keepEffort ? { ...parsed, reasoningEffort: effortValue } : parsed)
+          void saveSetting({ generateModel: keepEffort ? { ...parsed, reasoningEffort: effortValue } : parsed })
         }
 
         const handleEffortChange = value => {
@@ -12294,19 +12301,20 @@ window.__ModuleLoader__.load({
           const next = value
             ? { provider: saved.provider, model: saved.model, reasoningEffort: value }
             : { provider: saved.provider, model: saved.model }
-          void saveModel(next)
+          void saveSetting({ generateModel: next })
         }
 
         const lock = disabled || saving
         return h('div', { className: 'tbp-tpl-card' },
           h('div', { className: 'tbp-tpl-head' },
             h('div', { className: 'tbp-tpl-head-row' },
-              h('strong', null, t('genModelTitle'))),
-            h('span', { className: 'tbp-tpl-sub' }, t('genModelHint'))),
+              h('strong', null, t('genSettingsTitle'))),
+            h('span', { className: 'tbp-tpl-sub' }, t('genSettingsHint'))),
           h('div', { className: 'tbp-field' },
+            h('label', { htmlFor: 'tbp-gen-model' }, t('genModelLabel')),
             h(SelectField, {
               id: 'tbp-gen-model',
-              ariaLabel: t('genModelTitle'),
+              ariaLabel: t('genModelLabel'),
               disabled: lock || (!choices?.options.length && !modelValue),
               options: modelOptions,
               value: modelValue,
@@ -12321,7 +12329,17 @@ window.__ModuleLoader__.load({
               options: [{ value: '', label: defaultEffortLabel }, ...efforts.map(e => ({ value: e.id, label: e.name || e.id }))],
               value: effortValue,
               onChange: handleEffortChange,
-            })) : null)
+            })) : null,
+          h('div', { className: 'tbp-tpl-switch' },
+            h('div', { className: 'tbp-tpl-head' },
+              h('strong', null, t('genSubtasksLabel')),
+              h('span', { className: 'tbp-tpl-sub' }, t('genSubtasksHint'))),
+            h(Switch, {
+              checked: generateSubtasks,
+              disabled: lock,
+              label: t('genSubtasksLabel'),
+              onChange: val => void saveSetting({ generateSubtasks: val }),
+            })))
       }
 
       function TaskGenerateModal({ sessionId, mode: initMode = 'create', targetTaskId: initTargetId = '', promptFirst = false, onClose, t: stT }) {
@@ -12432,11 +12450,15 @@ window.__ModuleLoader__.load({
         const draft = genReady ? genState.result.draft : null
         const genAt = genReady ? (genState.generatedAt || genState.result?.generatedAt || 0) : 0
         const initSyncKey = draft ? `${genAt}:${draft.kind}:${draft.taskId ?? ''}:${state ? 1 : 0}` : ''
+        const defaultIncludeSubtasks = Boolean(state?.settings?.generateSubtasks)
 
         const [preflight, setPreflight] = React.useState(Boolean(promptFirst))
         const [reqMode, setReqMode] = React.useState(initMode === 'update' && (initTargetId || activeTask) ? 'update' : 'create')
         const [focusInput, setFocusInput] = React.useState(genState?.focus ?? '')
         const [focusDraft, setFocusDraft] = React.useState(genState?.focus ?? '')
+        const [includeSubtasks, setIncludeSubtasks] = React.useState(() => (
+          typeof genState?.includeSubtasks === 'boolean' ? genState.includeSubtasks : defaultIncludeSubtasks
+        ))
         const [createTasks, setCreateTasks] = React.useState(() => (draft?.kind === 'create' ? buildCreateTasks(draft) : []))
         const [activeIdx, setActiveIdx] = React.useState(0)
         const [updateDraft, setUpdateDraft] = React.useState(() => (draft?.kind === 'update' ? buildUpdateDraft(draft) : null))
@@ -12444,9 +12466,16 @@ window.__ModuleLoader__.load({
         const [commitErr, setCommitErr] = React.useState('')
         const [isConflict, setIsConflict] = React.useState(false)
         const syncedRef = React.useRef({ key: initSyncKey, dirty: false })
+        const subtasksTouchedRef = React.useRef(false)
         const subSeqRef = React.useRef(1)
 
         React.useEffect(() => { if (!snap.loaded) void store.refresh({ sessionId }) }, [snap.loaded, sessionId])
+
+        React.useEffect(() => {
+          if (preflight && !subtasksTouchedRef.current && typeof genState?.includeSubtasks !== 'boolean') {
+            setIncludeSubtasks(defaultIncludeSubtasks)
+          }
+        }, [preflight, defaultIncludeSubtasks, genState?.includeSubtasks])
 
         React.useEffect(() => {
           if (genState?.status === 'running') {
@@ -12456,8 +12485,9 @@ window.__ModuleLoader__.load({
           } else if (genState?.status === 'error') {
             setPreflight(false)
             setFocusInput(genState.focus ?? '')
+            if (typeof genState.includeSubtasks === 'boolean') setIncludeSubtasks(genState.includeSubtasks)
           }
-        }, [genState?.status, genState?.focus])
+        }, [genState?.status, genState?.focus, genState?.includeSubtasks])
 
         React.useEffect(() => {
           if (!draft) return
@@ -12466,7 +12496,11 @@ window.__ModuleLoader__.load({
           if (syncedRef.current.key === hydratedKey) return
           if (syncedRef.current.key.startsWith(`${syncKey}:`) && syncedRef.current.dirty) return
           syncedRef.current = { key: hydratedKey, dirty: false }
+          subtasksTouchedRef.current = false
           setFocusDraft(genState?.focus ?? '')
+          setIncludeSubtasks(
+            typeof genState?.includeSubtasks === 'boolean' ? genState.includeSubtasks : defaultIncludeSubtasks,
+          )
           setCommitErr('')
           setIsConflict(false)
           if (draft.kind === 'create') {
@@ -12477,7 +12511,7 @@ window.__ModuleLoader__.load({
             setUpdateDraft(buildUpdateDraft(draft))
             setCreateTasks([])
           }
-        }, [draft, genAt, state, sessionId])
+        }, [draft, genAt, state, sessionId, genState?.focus, genState?.includeSubtasks, defaultIncludeSubtasks])
 
         const view = preflight && genState?.status !== 'running'
           ? 'preflight'
@@ -12489,7 +12523,7 @@ window.__ModuleLoader__.load({
                 ? 'ready'
                 : 'preflight'
 
-        const triggerGenerate = (mode, targetTaskId, focus) => {
+        const triggerGenerate = (mode, targetTaskId, focus, withSubtasks = includeSubtasks) => {
           setPreflight(false)
           setCommitErr('')
           setIsConflict(false)
@@ -12501,18 +12535,19 @@ window.__ModuleLoader__.load({
             focus,
             lang: activeLang(),
             cwd,
+            includeSubtasks: Boolean(withSubtasks),
           })
         }
 
         const startFromPreflight = () => {
           const targetId = reqMode === 'update' ? (initTargetId || activeTask?.id || '') : ''
-          triggerGenerate(targetId ? 'update' : 'create', targetId, focusInput)
+          triggerGenerate(targetId ? 'update' : 'create', targetId, focusInput, includeSubtasks)
         }
 
         const regenerate = () => {
           if (!draft || submitting) return
           const isUpd = draft.kind === 'update'
-          triggerGenerate(isUpd ? 'update' : 'create', isUpd ? (draft.taskId || activeTask?.id || '') : '', focusDraft)
+          triggerGenerate(isUpd ? 'update' : 'create', isUpd ? (draft.taskId || activeTask?.id || '') : '', focusDraft, includeSubtasks)
         }
 
         const markDirty = () => { syncedRef.current.dirty = true }
@@ -12700,7 +12735,7 @@ window.__ModuleLoader__.load({
           setSubmitting(true)
           try { await store.refresh({ force: true, sessionId }) } catch {}
           setSubmitting(false)
-          triggerGenerate('update', draft.taskId || activeTask?.id || '', focusDraft)
+          triggerGenerate('update', draft.taskId || activeTask?.id || '', focusDraft, includeSubtasks)
         }
 
         const onModalKeyDown = e => {
@@ -12866,6 +12901,23 @@ window.__ModuleLoader__.load({
           ]
         }
 
+        const renderSubtasksOption = disabled => (Checkbox
+          ? h(Checkbox, {
+            className: 'tbp-gen-subopt',
+            checked: includeSubtasks,
+            disabled,
+            label: t('genSubtasksLabel'),
+            onChange: v => { subtasksTouchedRef.current = true; setIncludeSubtasks(v) },
+          })
+          : h('label', { className: 'tbp-gen-chk-lbl tbp-gen-subopt' },
+            h('input', {
+              type: 'checkbox',
+              checked: includeSubtasks,
+              disabled,
+              onChange: e => { subtasksTouchedRef.current = true; setIncludeSubtasks(e.target.checked) },
+            }),
+            t('genSubtasksLabel')))
+
         const sp14 = IconSparkleRegular ? h(IconSparkleRegular, { size: 14 }) : null
         const modalTitle = view === 'ready' && draft?.kind === 'update'
           ? (draft.identifier ? tf('genUpdateTitleId', { id: draft.identifier }) : t('genUpdateTitle'))
@@ -12888,7 +12940,7 @@ window.__ModuleLoader__.load({
             h(Button, {
               variant: 'primary',
               icon: h(IconRefreshOutlineRegular, { size: 13 }),
-              onClick: () => triggerGenerate(genState?.mode || initMode, genState?.targetTaskId || initTargetId || '', focusInput),
+              onClick: () => triggerGenerate(genState?.mode || initMode, genState?.targetTaskId || initTargetId || '', focusInput, includeSubtasks),
             }, t('genRetry')))
         } else if (view === 'ready') {
           const primaryLabel = submitting
@@ -12950,7 +13002,8 @@ window.__ModuleLoader__.load({
                   }
                 },
               }),
-              h('span', { className: 'tbp-tpl-hint' }, t('genPreflightHint')))) : null,
+              h('span', { className: 'tbp-tpl-hint' }, t('genPreflightHint'))),
+            renderSubtasksOption(submitting)) : null,
 
           view === 'running' ? h('div', { className: 'tbp-gen-running' },
             h('div', { className: 'tbp-gen-run-head' },
@@ -12975,10 +13028,11 @@ window.__ModuleLoader__.load({
                 onKeyDown: e => {
                   if (e.key === 'Enter' && !isComposingEvent(e)) {
                     e.preventDefault()
-                    triggerGenerate(genState?.mode || initMode, genState?.targetTaskId || initTargetId || '', focusInput)
+                    triggerGenerate(genState?.mode || initMode, genState?.targetTaskId || initTargetId || '', focusInput, includeSubtasks)
                   }
                 },
-              }))) : null,
+              })),
+            renderSubtasksOption(submitting)) : null,
 
           view === 'ready' && draft ? h(React.Fragment, null,
             (resultMeta?.routeLabel || resultMeta?.summary) ? h('div', { className: 'tbp-gen-meta' },
@@ -13002,6 +13056,7 @@ window.__ModuleLoader__.load({
                   }
                 },
               }),
+              renderSubtasksOption(submitting),
               h(Button, {
                 size: 'sm',
                 variant: 'outline',
@@ -13402,7 +13457,7 @@ window.__ModuleLoader__.load({
               label: t('setAutoReview'),
               onChange: v => void onToggle(v),
             })),
-          h(GenerateModelSetting, {
+          h(GenerateTaskSettings, {
             state,
             disabled: busy || !loaded,
             onSaved: () => { setErr(''); setStatus(t('setSaved')) },
@@ -13810,8 +13865,9 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-gen-route{flex:none}
 .tbp-gen-route-in{display:inline-flex;align-items:center;gap:4px}
 .tbp-gen-summary{flex:1 1 200px;min-width:0;font-size:12px;color:var(--tbp-t2);line-height:1.45}
-.tbp-gen-refine{display:flex;align-items:center;gap:6px;min-width:0}
-.tbp-gen-refine-in{flex:1 1 0;min-width:0}
+.tbp-gen-refine{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.tbp-gen-refine-in{flex:1 1 200px;min-width:0}
+.tbp-gen-subopt{flex:none}
 .tbp-gen-empty{padding:24px 12px;text-align:center;color:var(--tbp-t3);font-size:12.5px}
 .tbp-gen-strip-wrap{display:flex;flex-direction:column;gap:6px;min-width:0}
 .tbp-gen-strip-meta{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
@@ -13953,6 +14009,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-tpl-dot{width:6px;height:6px;border-radius:50%;background:var(--tbp-ac);flex:none}
 .tbp-tpl-card{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--tbp-b1));border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-bg-layer-1));color:var(--tbp-t1);font-size:13px;line-height:19px}
 .tbp-tpl-card.is-compact{padding:10px 12px;border-radius:var(--dsw-radius-md,10px);background:var(--tbp-col-bg)}
+.tbp-tpl-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:10px;border-top:.5px solid var(--tbp-b1)}
 .tbp-tpl-head{display:flex;flex-direction:column;gap:3px;min-width:0}
 .tbp-tpl-head-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .tbp-tpl-head-row strong{font-size:13px;font-weight:500;color:var(--tbp-t1)}
