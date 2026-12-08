@@ -53,6 +53,15 @@ const DSH_FS_CANONICAL_FNS = [
   'resolveMountGrantDir',
 ]
 
+const SHARED_SYMBOL_PARITY = [
+  {
+    scope: 'packages/task-board',
+    files: ['packages/task-board/lib/state.js', 'packages/task-board/src/client.board.js'],
+    consts: ['DEFAULT_KICKOFF_TEMPLATES'],
+    functions: ['replaceKickoffVars', 'renderKickoffTemplate'],
+  },
+]
+
 const errors = []
 const fail = (scope, msg) => errors.push(`${scope}: ${msg}`)
 
@@ -67,16 +76,12 @@ function collectSourceFiles(dir, out = []) {
   return out
 }
 
-function extractNamedFunction(src, name) {
-  const re = new RegExp(`(?:^|\\n)(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\b`)
-  const match = re.exec(src)
-  if (!match) return null
-  const start = src.indexOf('function', match.index)
-  const openBrace = src.indexOf('{', start)
-  if (openBrace < 0) return null
+function extractBalancedBlock(src, start, openChar, closeChar) {
+  const openIdx = src.indexOf(openChar, start)
+  if (openIdx < 0) return null
   let depth = 0
   let quote = ''
-  for (let i = openBrace; i < src.length; i += 1) {
+  for (let i = openIdx; i < src.length; i += 1) {
     const ch = src[i]
     if (quote) {
       if (ch === '\\') { i += 1; continue }
@@ -84,13 +89,29 @@ function extractNamedFunction(src, name) {
       continue
     }
     if (ch === '\'' || ch === '"' || ch === '`') { quote = ch; continue }
-    if (ch === '{') depth += 1
-    else if (ch === '}') {
+    if (ch === openChar) depth += 1
+    else if (ch === closeChar) {
       depth -= 1
       if (depth === 0) return src.slice(start, i + 1).replace(/\s+/g, ' ').trim()
     }
   }
   return null
+}
+
+function extractNamedFunction(src, name) {
+  const re = new RegExp(`(?:^|\\n)[ \\t]*(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\b`)
+  const match = re.exec(src)
+  if (!match) return null
+  const start = src.indexOf('function', match.index)
+  return extractBalancedBlock(src, start, '{', '}')
+}
+
+function extractNamedConstObject(src, name) {
+  const re = new RegExp(`(?:^|\\n)[ \\t]*(?:export\\s+)?const\\s+${name}\\s*=\\s*\\{`)
+  const match = re.exec(src)
+  if (!match) return null
+  const start = src.indexOf('const', match.index)
+  return extractBalancedBlock(src, start, '{', '}')
 }
 
 const packageDirs = readdirSync(PACKAGES).toSorted().filter(dir => existsSync(join(PACKAGES, dir, 'package.json')))
@@ -276,6 +297,89 @@ for (const [k, owners] of slotIdOwners) {
   if (owners.size > 1) {
     const [slotName, slotId] = k.split('\0')
     fail('cross-plugin slots', `duplicate slot id "${slotId}" on "${slotName}" across ${[...owners].toSorted().join(' and ')}`)
+  }
+}
+
+const slotsByPkg = new Map()
+for (const entry of runtimeSlots) {
+  if (!slotsByPkg.has(entry.pkg)) slotsByPkg.set(entry.pkg, [])
+  slotsByPkg.get(entry.pkg).push(entry)
+}
+for (const [pkgName, entries] of slotsByPkg) {
+  const settingsSections = new Map()
+  const settingsIcons = new Set()
+  const sidebarPanels = new Set()
+  const sidebarTrailings = new Set()
+  for (const entry of entries) {
+    if (entry.name === 'settings.section') {
+      if (typeof entry.id !== 'string' || !entry.id) {
+        fail(pkgName, 'settings.section slot must declare a non-empty "id"')
+      } else {
+        settingsSections.set(entry.id, entry)
+        if (!entry.hasLabel) fail(pkgName, `settings.section "${entry.id}" must declare a "label"`)
+      }
+    } else if (entry.name === 'settings.section.icon') {
+      if (typeof entry.id !== 'string' || !entry.id) {
+        fail(pkgName, 'settings.section.icon slot must declare a non-empty "id"')
+      } else {
+        settingsIcons.add(entry.id)
+      }
+    } else if (entry.name === 'sidebar.panellist' && typeof entry.id === 'string' && entry.id) {
+      sidebarPanels.add(entry.id)
+    } else if (entry.name === 'sidebar.panellist.trailing' && typeof entry.id === 'string' && entry.id) {
+      sidebarTrailings.add(entry.id)
+    }
+  }
+  for (const sectionId of settingsSections.keys()) {
+    if (!settingsIcons.has(sectionId)) {
+      fail(pkgName, `settings.section "${sectionId}" is missing a paired settings.section.icon slot with the same id`)
+    }
+  }
+  for (const iconId of settingsIcons) {
+    if (!settingsSections.has(iconId)) {
+      fail(pkgName, `settings.section.icon "${iconId}" has no paired settings.section slot with the same id`)
+    }
+  }
+  for (const trailingId of sidebarTrailings) {
+    if (!sidebarPanels.has(trailingId)) {
+      fail(pkgName, `sidebar.panellist.trailing "${trailingId}" has no paired sidebar.panellist slot with the same id`)
+    }
+  }
+}
+
+for (const group of SHARED_SYMBOL_PARITY) {
+  const loaded = group.files.map(rel => ({ rel, src: readFileSync(join(ROOT, rel), 'utf8') }))
+  for (const constName of group.consts ?? []) {
+    const variants = new Map()
+    for (const { rel, src } of loaded) {
+      const body = extractNamedConstObject(src, constName)
+      if (!body) {
+        fail(group.scope, `missing shared constant "${constName}" in ${rel}`)
+        continue
+      }
+      if (!variants.has(body)) variants.set(body, [])
+      variants.get(body).push(rel)
+    }
+    if (variants.size > 1) {
+      const desc = [...variants.values()].map(list => `[${list.join(', ')}]`).join(' vs ')
+      fail(group.scope, `shared constant "${constName}" drifted across files: ${desc}; keep mirrored definitions identical`)
+    }
+  }
+  for (const fnName of group.functions ?? []) {
+    const variants = new Map()
+    for (const { rel, src } of loaded) {
+      const body = extractNamedFunction(src, fnName)
+      if (!body) {
+        fail(group.scope, `missing shared function "${fnName}" in ${rel}`)
+        continue
+      }
+      if (!variants.has(body)) variants.set(body, [])
+      variants.get(body).push(rel)
+    }
+    if (variants.size > 1) {
+      const desc = [...variants.values()].map(list => `[${list.join(', ')}]`).join(' vs ')
+      fail(group.scope, `shared function "${fnName}" drifted across files: ${desc}; keep mirrored definitions identical`)
+    }
   }
 }
 

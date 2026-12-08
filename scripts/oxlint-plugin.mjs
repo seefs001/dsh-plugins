@@ -2473,6 +2473,159 @@ const noImperativeStyleTag = {
   },
 }
 
+const SKILLS_QUERY_METHODS = new Set(['list', 'snapshot', 'get'])
+const SKILL_INVOCATION_FLAGS = new Set(['userInvocable', 'modelInvocable'])
+
+function isSkillsServiceExpr(node, skillVars) {
+  const expr = unwrapChain(node)
+  if (!expr) return false
+  if (expr.type === 'Identifier') return skillVars.has(expr.name)
+  if (expr.type === 'MemberExpression' && !expr.computed && propName(expr.property) === 'skills') return true
+  if (expr.type === 'LogicalExpression') {
+    return isSkillsServiceExpr(expr.left, skillVars) || isSkillsServiceExpr(expr.right, skillVars)
+  }
+  if (expr.type === 'ConditionalExpression') {
+    return isSkillsServiceExpr(expr.consequent, skillVars) || isSkillsServiceExpr(expr.alternate, skillVars)
+  }
+  if (expr.type === 'CallExpression') {
+    const callee = unwrapChain(expr.callee)
+    if (callee?.type === 'MemberExpression' && !callee.computed) {
+      const m = propName(callee.property)
+      if (m === 'get' && expr.arguments?.[0]?.type === 'Literal' && expr.arguments[0].value === 'skills') return true
+      if (m === 'serviceFor' && expr.arguments?.[1]?.type === 'Literal' && expr.arguments[1].value === 'skills') return true
+    }
+  }
+  return false
+}
+
+function objectExprHasScope(node, source, depth = 0) {
+  if (!node || depth > 4) return false
+  const expr = unwrapChain(node)
+  if (!expr) return false
+  if (expr.type === 'Identifier') {
+    const init = definedValue(source, expr)
+    return init ? objectExprHasScope(init, source, depth + 1) : false
+  }
+  if (expr.type === 'ConditionalExpression') {
+    return objectExprHasScope(expr.consequent, source, depth + 1)
+      || objectExprHasScope(expr.alternate, source, depth + 1)
+  }
+  if (expr.type === 'LogicalExpression') {
+    return objectExprHasScope(expr.left, source, depth + 1)
+      || objectExprHasScope(expr.right, source, depth + 1)
+  }
+  if (expr.type !== 'ObjectExpression') return false
+  for (const prop of expr.properties) {
+    if (prop.type === 'Property' && !prop.computed && propName(prop.key) === 'scope') return true
+    if (prop.type === 'SpreadElement' && objectExprHasScope(prop.argument, source, depth + 1)) return true
+  }
+  return false
+}
+
+function isInvocationContainer(node, source) {
+  const expr = unwrapChain(node)
+  if (!expr) return false
+  if (expr.type === 'MemberExpression' && !expr.computed && propName(expr.property) === 'invocation') return true
+  if (expr.type === 'Identifier') {
+    if (expr.name === 'invocation') return true
+    const init = definedValue(source, expr)
+    if (init) return isInvocationContainer(init, source)
+  }
+  return false
+}
+
+const validSkillsQuery = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Require scope on server skills registry queries, release acquireScope leases, and read invocation flags from skill.invocation.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isServerFile(rel)) return {}
+    const source = context.sourceCode
+    const skillVars = new Set()
+    const fnAcquireCalls = new Map()
+    const fnHasAsyncDispose = new Set()
+    const fnStack = []
+
+    const currentFn = () => fnStack[fnStack.length - 1] ?? null
+    const enterFn = node => { fnStack.push(node) }
+    const exitFn = node => {
+      fnStack.pop()
+      const calls = fnAcquireCalls.get(node)
+      if (calls && !fnHasAsyncDispose.has(node)) {
+        for (const call of calls) {
+          context.report({
+            node: call,
+            message: 'Release agentPresets.acquireScope() leases via await lease?.[Symbol.asyncDispose]?.() in a finally block so preset generations cannot leak.',
+          })
+        }
+      }
+      fnAcquireCalls.delete(node)
+      fnHasAsyncDispose.delete(node)
+    }
+
+    return {
+      FunctionDeclaration: enterFn,
+      'FunctionDeclaration:exit': exitFn,
+      FunctionExpression: enterFn,
+      'FunctionExpression:exit': exitFn,
+      ArrowFunctionExpression: enterFn,
+      'ArrowFunctionExpression:exit': exitFn,
+      VariableDeclarator(node) {
+        if (node.id?.type === 'Identifier' && node.init && isSkillsServiceExpr(node.init, skillVars)) {
+          skillVars.add(node.id.name)
+        }
+      },
+      AssignmentExpression(node) {
+        if (node.left?.type === 'Identifier' && isSkillsServiceExpr(node.right, skillVars)) {
+          skillVars.add(node.left.name)
+        }
+      },
+      MemberExpression(node) {
+        const fn = currentFn()
+        if (fn && !node.computed && propName(node.property) === 'asyncDispose') {
+          const obj = unwrapChain(node.object)
+          if (obj?.type === 'Identifier' && obj.name === 'Symbol') {
+            fnHasAsyncDispose.add(fn)
+          }
+        }
+        if (node.computed) return
+        const prop = propName(node.property)
+        if (!SKILL_INVOCATION_FLAGS.has(prop)) return
+        if (isInvocationContainer(node.object, source)) return
+        context.report({
+          node,
+          message: `Read skill.invocation.${prop} on @deepseek-ai/dsh-skill SkillSummary instead of top-level ".${prop}".`,
+        })
+      },
+      CallExpression(node) {
+        const callee = unwrapChain(node.callee)
+        if (callee?.type !== 'MemberExpression' || callee.computed) return
+        const method = propName(callee.property)
+        if (method === 'acquireScope') {
+          const fn = currentFn()
+          if (fn) {
+            const list = fnAcquireCalls.get(fn) ?? []
+            list.push(node)
+            fnAcquireCalls.set(fn, list)
+          }
+          return
+        }
+        if (!SKILLS_QUERY_METHODS.has(method)) return
+        if (!isSkillsServiceExpr(callee.object, skillVars)) return
+        const optsArg = method === 'get' ? node.arguments?.[1] : node.arguments?.[0]
+        if (!objectExprHasScope(optsArg, source)) {
+          context.report({
+            node,
+            message: `skills.${method}() on the host must pass a "scope" option (live agent or lease.key from await ctx.get('agentPresets')?.acquireScope()); dsh-web-app mounts skill-filesystem inside preset scopes rather than the host global layer.`,
+          })
+        }
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: 'dsh' },
   rules: {
@@ -2481,6 +2634,7 @@ export default {
     'no-legacy-compat': noLegacyCompat,
     'no-removed-host-apis': noRemovedHostApis,
     'valid-host-event-handlers': validHostEventHandlers,
+    'valid-skills-query': validSkillsQuery,
     'require-command-available': requireCommandAvailable,
     'no-direct-model-selection-fields': noDirectModelSelectionFields,
     'no-root-theme-computed-style': noRootThemeComputedStyle,

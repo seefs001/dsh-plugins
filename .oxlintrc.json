@@ -32,6 +32,7 @@
     "dsh/no-legacy-compat": "error",
     "dsh/no-removed-host-apis": "error",
     "dsh/valid-host-event-handlers": "error",
+    "dsh/valid-skills-query": "error",
     "dsh/require-command-available": "error",
     "dsh/no-direct-model-selection-fields": "error",
     "dsh/no-root-theme-computed-style": "error",

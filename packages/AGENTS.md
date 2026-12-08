@@ -9,10 +9,11 @@
 | 禁注释（保留 shebang、文件头许可证、单行 URL、`// external: <reason>`）、禁 lint/TS 抑制注释、禁旧兼容标识 | `dsh/no-comments`、`dsh/no-suppression-comments`、`dsh/no-legacy-compat` |
 | 禁用 DSH 0.2.3 已移除/误用宿主接口（`ctx.locale.t`、`session.events`、`requestRejection`、`ctx.connection.admit`、`storageDomain.register`、`tools.*` 旧接口、`browserPeer`、`window.prompt/confirm/alert`、客户端 `sessions.get()`、`[data-turn-tail].previousElementSibling`、服务端 `sessionController.selectModel()`） | `dsh/no-removed-host-apis` |
 | 宿主事件参数签名：`session/created` 与 `session/disposed` 接收 `(session)`、`session/event` 接收 `(session, event)`，禁止解构 `({ session })`；`agent/*` 事件接收单对象载荷 `({ agent, ... })` | `dsh/valid-host-event-handlers` |
+| 服务端查询 `ctx.skills`（`list`/`snapshot`/`get`）须传 `scope`（活跃 Agent 或 `agentPresets.acquireScope()` 租约并在 `finally` 释放），读取调用策略须经 `skill.invocation.userInvocable` / `modelInvocable` | `dsh/valid-skills-query` |
 | 插件直读的 Cordis 服务（含 `uiSession.sessionStatus`、`remote.*` 等嵌套服务）及无保护调用 `useSessionStatus` 须声明在 `inject` 中，可选服务用 `ctx.get()` | `dsh/require-declared-inject`、`scripts/dsh-contract.mjs`、`test-utils/load-client.js` |
 | `uiConversation.events.register()` 的 `buildViewNode` 禁对已物化节点返回 `null`（须返回 `visibility: 'hidden'`） | `dsh/no-withdraw-view-node` |
 | 禁覆盖声明子槽位的宿主槽位/条目；委托 `base.component` 须合并 `base.inject?.()` 并按语言版本刷新翻译；禁在 `slots.register({ inject })` 中静态 `ctx.locale.bind()` | `dsh/safe-slot-shadowing` |
-| 跨插件不得在同槽位同 `key` 使用相同 `priority`（如 `tool.call.toolview` 的 `write`/`edit`/`grep` 分层）或重复 `id` | `scripts/validate.mjs`（全仓 38 插件运行时烟雾校验） |
+| 跨插件不得在同槽位同 `key` 使用相同 `priority`（如 `tool.call.toolview` 的 `write`/`edit`/`grep` 分层）或重复 `id`；成对槽位（`settings.section` <-> `settings.section.icon`、`sidebar.panellist.trailing` -> `sidebar.panellist`）须同 `id` 配对且设置分区必填 `label` | `scripts/validate.mjs`（全仓 38 插件运行时烟雾校验） |
 | `commandUi.register()` 必填 `available` 回调且 `icon` 传 `ComponentType`（禁传 `h(...)`） | `dsh/require-command-available`、`scripts/dsh-contract.mjs` |
 | `useProjection('modelSelection')` 须先解包 `next ?? lastUsed`；读取 `--dsw-alias-*` 须经 `document.body` | `dsh/no-direct-model-selection-fields`、`dsh/no-root-theme-computed-style` |
 | `@deepseek-ai/dsh-client-ui-primitives` 仅限真实导出（含测试 stub），校验 `Menu`/`Tooltip`/`Toast`/`MarkdownText`/`Checkbox`/`Modal`（含禁内嵌 `autoFocus`）/`Input`（用 `icon`）/`Switch`/`Settings*Field`/`SegmentedTabs` 契约，禁裸 `<select>` / `<details>` | `dsh/valid-ui-primitives`、`dsh/require-switch-label`、`scripts/dsh-primitives-exports.mjs`、`scripts/dsh-contract.mjs` |
@@ -21,7 +22,7 @@
 | 主题令牌仅限宿主已定义 `--dsw-*`；`:hover` 须包在 `@media (hover: hover)`；禁裸 `100vh`；`:focus-visible` 去 `outline` 须提供可见替代环；`backdrop-filter` 须配移动端降级；`min-width:0` + `nowrap` 须配 `overflow:hidden` | `dsh/valid-dsw-tokens`、`dsh/require-hover-media-guard`、`dsh/no-100vh-mobile`、`dsh/no-focus-outline-none`、`dsh/require-mobile-backdrop-fallback`、`dsh/no-unconstrained-nowrap` |
 | 客户端内联 `en`/`zh` 词典键集合一致；文本输入 `Enter`/`Escape` 须守卫 IME 组合态；非 HTTPS 兼容 `writeClipboard` / `crypto.randomUUID` | `dsh/locale-dict-parity`、`dsh/require-ime-guard`、`dsh/safe-non-https-apis` |
 | 服务端 `storageDomain.open()` 须含 `already-open` 有界重试；`setInterval` 服务端须 `.unref?.()` 且写流前判关闭、客户端须判 `document.hidden`；`async` 服务端禁同步 `fs.*Sync`；禁整表订阅会话与白名单外常驻 `EventSource` / `document.body` 观察器 | `dsh/safe-storage-domain-open`、`dsh/safe-intervals`、`dsh/no-server-hot-sync-fs`、`dsh/no-broad-session-subscription`、`dsh/no-new-always-on-observers` |
-| 各包独立内嵌的 `packages/*/lib/dsh-fs.js` 共享函数（含 `isProtectedReadOnlyPath`、`resolveMainRepoRoot`、`resolveMountGrantDir`）须逐字节语义一致 | `scripts/validate.mjs` |
+| 各包独立内嵌的 `packages/*/lib/dsh-fs.js` 共享函数（含 `isProtectedReadOnlyPath`、`resolveMainRepoRoot`、`resolveMountGrantDir`）及包内跨端镜像模板逻辑（如 `task-board` 的 `DEFAULT_KICKOFF_TEMPLATES`、`replaceKickoffVars`、`renderKickoffTemplate`）须逐字节语义一致 | `scripts/validate.mjs` |
 | 客户端产物与源码一致、单包体积预算（`scripts/dsh-contract.mjs`）、全仓 `apply(ctx)`/槽位标签/懒分包烟雾检查、零跨包硬依赖、禁 `immediately: true`、白名单自动收紧、文档目录与插件计数同步 | `scripts/build-clients.mjs --check`、`scripts/validate.mjs`、`scripts/dsh-contract.mjs` |
 
 ## 宿主边界（人工判断要点）
@@ -29,7 +30,7 @@
 - 先用 `cordis_inspect` 核对契约；写客户端前查本机已安装的 `@deepseek-ai/dsh-client-*` 源码，不按测试 stub 猜接口。启动期 `sidebar.panellist` 标签会同步求值，异常可阻断整个 Web 启动。
 - 只读接口用 `sessionQuery.readSession()`；`sessionController.resolveAgent()` 会唤醒冷会话。按目录创建会话时，把 `workspaceController.create({ path })` 返回的 `workspaceId` 交给 `sessionController.create()`。工作树由实际使用它的会话创建；创建会切换该会话的 `cwd`，归档临时创建者可能回收工作树。
 - 处理会话流时核对 `facets`。日志只追加，`surfaceOp: 'replace'` 不会隐藏旧节点，也不会触发续写。主题从 `getTheme().active.colorScheme` 读取并监听 `theme/change`；切主面板用 `ctx.layout.selectPanel(id)`。
-- 跨插件共享总线要在只安装任一参与插件时仍可用。设置接入 `settings.section` 和 `settings.section.icon`。
+- 跨插件共享总线要在只安装任一参与插件时仍可用。
 - 插件注册到 `ctx.tools` 的工具在原生 `pi` 预设走 `globalExposure: codemode`，在 ACP 会话由 `acp-workbench` 自动挂进 `dsh_mcp`（`server: "dsh_tools"`）；两边都在运行时自动从各工具 `description` 首句生成发现目录。新增或修改工具时，把触发场景和核心能力写在 `description` 首句；仅高频全局工具才加入 `packages/pi-tools/cordis.patch.yml` 的 `globalTools`。
 
 ## 性能（人工判断要点）

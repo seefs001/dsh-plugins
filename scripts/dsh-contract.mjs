@@ -827,6 +827,7 @@ export function smokeCheckClientBundle(pkg, entryPath, lazyChunks = []) {
         id: options.id,
         priority: options.priority ?? 0,
         order: options.order,
+        hasLabel: typeof options.label === 'function' || (typeof options.label === 'string' && options.label.trim().length > 0),
       })),
       stylesheetKeys: [...stylesheetOwners.keys()],
     }
