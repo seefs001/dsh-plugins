@@ -537,6 +537,13 @@ window.__ModuleLoader__.load({
       return data
     }
 
+    const postOp = body => fetch('/canvas/op', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then(readJsonResponse)
+    const noopSetState = () => Promise.resolve({ stateVersion: 0 })
+
     const MAX_SESSION_STORES = 16
     const EMPTY_SNAPSHOT = Object.freeze({
       status: 'idle',
@@ -723,16 +730,11 @@ window.__ModuleLoader__.load({
         },
         async op(payload) {
           const owner = generation
-          const res = await fetch('/canvas/op', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              sessionId,
-              ...(cwd ? { cwd } : {}),
-              ...payload,
-            }),
+          const data = await postOp({
+            sessionId,
+            ...(cwd ? { cwd } : {}),
+            ...payload,
           })
-          const data = await readJsonResponse(res)
           if (owner === generation && (payload.cwd === undefined || payload.cwd === cwd)) {
             if (Array.isArray(data.canvases)) applySnapshot(data)
             else if (data.changes && (!es || es.readyState !== EventSource.OPEN)) applyPatch(data)
@@ -816,7 +818,7 @@ window.__ModuleLoader__.load({
         }
         const openSidebar = params => ctx.sidebarRight.openTab(KEY, params ? { params } : undefined)
 
-        function SandboxFrame({ canvas, scheme, dataTick, visible, queryData, onSetState, onAction, onRuntimeError, onLiveData, onEscape, t }) {
+        function SandboxFrame({ canvas, scheme, dataTick, visible = true, queryData, onSetState, onAction, onRuntimeError, onLiveData, onEscape, t }) {
           const hostRef = React.useRef(null)
           const portRef = React.useRef(null)
           const sentRef = React.useRef(null)
@@ -826,8 +828,9 @@ window.__ModuleLoader__.load({
           const [loading, setLoading] = React.useState(true)
           const callbacksRef = React.useRef(null)
           callbacksRef.current = { onSetState, onAction, onRuntimeError, queryData, onLiveData, onEscape }
+          const tr = t || translate
 
-          const { compiled, path, state, stateVersion, previewRevision } = canvas
+          const { compiled, path, state = {}, stateVersion = 0, previewRevision } = canvas
           const kind = canvas.kind || 'react'
           const revisionKey = `${path}:${previewRevision}`
           const latestRef = React.useRef(null)
@@ -871,7 +874,7 @@ window.__ModuleLoader__.load({
             let closeTimer = null
             let initialized = false
             let writes = Promise.resolve()
-            const persist = onSetState
+            const persist = onSetState || noopSetState
             setLoading(true)
             const closePort = () => {
               clearTimeout(closeTimer)
@@ -885,7 +888,7 @@ window.__ModuleLoader__.load({
               frame = document.createElement('iframe')
               frame.className = 'cv-frame'
               frame.sandbox = 'allow-scripts'
-              frame.title = canvas.title
+              frame.title = canvas.title || ''
               frame.srcdoc = buildSrcDoc(nonce)
               const channel = new MessageChannel()
               port1 = channel.port1
@@ -896,11 +899,11 @@ window.__ModuleLoader__.load({
                 if (data.type === 'state/closed') return closePort()
                 if (data.type === 'state/set') {
                   writes = writes.then(() => persist(data.changes)).then(result => {
-                    if (!canceled) port1.postMessage({ type: 'host/ack', id: data.id, version: result.stateVersion })
+                    if (!canceled) port1.postMessage({ type: 'host/ack', id: data.id, version: result?.stateVersion ?? 0 })
                   }).catch(err => {
                     if (canceled) return
                     port1.postMessage({ type: 'host/ack', id: data.id, version: 0 })
-                    callbacksRef.current.onRuntimeError(err.message)
+                    callbacksRef.current.onRuntimeError?.(err.message)
                   })
                   return
                 }
@@ -908,17 +911,17 @@ window.__ModuleLoader__.load({
                 if (data.type === 'runtime/ready') {
                   readyRef.current = true
                   setLoading(false)
-                  callbacksRef.current.onRuntimeError('')
+                  callbacksRef.current.onRuntimeError?.('')
                   syncFrame()
                 } else if (data.type === 'runtime/error') {
                   readyRef.current = true
                   setLoading(false)
-                  callbacksRef.current.onRuntimeError(data.message || 'Canvas runtime error')
+                  callbacksRef.current.onRuntimeError?.(data.message || 'Canvas runtime error')
                   syncFrame()
                 } else if (data.type === 'runtime/escape') {
                   callbacksRef.current.onEscape?.()
                 } else if (data.type === 'action') {
-                  callbacksRef.current.onAction(data.action)
+                  callbacksRef.current.onAction?.(data.action)
                 } else if (data.type === 'data/subscribe') {
                   subsRef.current = data.subscriptions
                   fetchAndPushData()
@@ -941,14 +944,14 @@ window.__ModuleLoader__.load({
                   initialized = true
                 } catch (err) {
                   setLoading(false)
-                  callbacksRef.current.onRuntimeError(err.message)
+                  callbacksRef.current.onRuntimeError?.(err.message)
                 }
               }, { once: true })
               hostRef.current.replaceChildren(frame)
             }).catch(err => {
               if (canceled) return
               setLoading(false)
-              callbacksRef.current.onRuntimeError(err.message)
+              callbacksRef.current.onRuntimeError?.(err.message)
             })
 
             return () => {
@@ -966,9 +969,9 @@ window.__ModuleLoader__.load({
           React.useEffect(syncFrame, [visible, revisionKey, scheme, stateVersion, syncFrame])
           React.useEffect(() => { void fetchAndPushData() }, [visible, dataTick, fetchAndPushData])
 
-          if (compiled == null) return h('div', { className: 'cv-empty' }, h('p', null, t('compileBlocked')))
-          return h('div', { className: 'cv-frame-wrap' },
-            loading && h('div', { className: 'cv-notice', role: 'status' }, t('loadingRuntime')),
+          if (compiled == null) return h('div', { className: 'cv cv-empty' }, h('p', null, tr('compileBlocked')))
+          return h('div', { className: 'cv cv-frame-wrap' },
+            loading && h('div', { className: 'cv-notice', role: 'status' }, tr('loadingRuntime')),
             h('div', { ref: hostRef, className: 'cv-frame-wrap' }))
         }
 
@@ -1935,6 +1938,18 @@ window.__ModuleLoader__.load({
             description: () => translate('subtitle'),
           }],
         }), 'canvas: sidebar tab')
+
+        ctx.effect(() => {
+          if (typeof window === 'undefined') return undefined
+          const bridge = {
+            version: 1,
+            Sandbox: SandboxFrame,
+            fetchDetail: ({ cwd, path, sessionId } = {}) => postOp({ action: 'detail', cwd, path, ...(sessionId ? { sessionId } : {}) }),
+            queryData: ({ cwd, path, subscriptions, sessionId } = {}) => postOp({ action: 'queryData', cwd, path, subscriptions, ...(sessionId ? { sessionId } : {}) }),
+          }
+          window.__DSH_CANVAS_PREVIEW__ = bridge
+          return () => { if (window.__DSH_CANVAS_PREVIEW__ === bridge) delete window.__DSH_CANVAS_PREVIEW__ }
+        }, 'canvas: preview bridge')
 
         ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: KEY }, CanvasPanel))
         ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: KEY }, TabTitle))

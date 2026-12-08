@@ -1157,14 +1157,26 @@ export function apply(ctx) {
     }
 
     const sessionId = op.sessionId
-    if (!isSessionId(sessionId)) throw new OpError('sessionId is required')
+    const hasSession = isSessionId(sessionId)
+    const explicitCwd = typeof op.cwd === 'string' && !op.cwd.includes('\0') ? op.cwd.trim() : ''
 
     if (op.action === 'detail') {
+      if (!hasSession && !explicitCwd) throw new OpError('sessionId or cwd is required')
       await ready
-      const cwd = resolveSessionCwd(sessionId, op.cwd)
+      const cwd = hasSession ? resolveSessionCwd(sessionId, op.cwd) : explicitCwd
       if (!cwd || !op.path) throw new OpError('Canvas path and workspace are required.')
       return asOpError(() => buildCanvasRecord(cwd, resolveCanvasPath(cwd, op.path), undefined, true))
     }
+
+    if (op.action === 'queryData') {
+      if (!hasSession && !explicitCwd) throw new OpError('sessionId or cwd is required')
+      await ready
+      const cwd = hasSession ? resolveSessionCwd(sessionId, op.cwd) : explicitCwd
+      if (!hasSession && !isAbsolute(cwd)) throw new OpError('Workspace directory (cwd) must be an absolute path.')
+      return queryDataSubscriptions(op.subscriptions, cwd)
+    }
+
+    if (!hasSession) throw new OpError('sessionId is required')
 
     if (op.action === 'compare') {
       await ready
@@ -1229,12 +1241,6 @@ export function apply(ctx) {
         toSource: toSide.source,
         stats: { added: summary.added, removed: summary.removed },
       }
-    }
-
-    if (op.action === 'queryData') {
-      await ready
-      const cwd = resolveSessionCwd(sessionId, op.cwd)
-      return queryDataSubscriptions(op.subscriptions, cwd)
     }
 
     const task = tail.then(async () => {
