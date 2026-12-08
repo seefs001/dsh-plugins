@@ -38,7 +38,8 @@ Additional package-specific builds:
 
 ```bash
 pnpm install
-pnpm run check      # build:clients:check + oxlint + validate.mjs + node:test
+pnpm run check:changed  # fast incremental check for changed files/packages (--staged | --base <ref>)
+pnpm run check          # full CI check: build:clients:check + oxlint + validate.mjs + node:test
 ```
 
 `pnpm run lint` runs Oxlint with `.oxlintrc.json` and `scripts/oxlint-plugin.mjs` (`--deny-warnings`):

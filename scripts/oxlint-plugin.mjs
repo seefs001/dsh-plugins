@@ -47,12 +47,16 @@ const ALLOWED_IMPERATIVE_STYLE_FILES = new Set([
   'packages/model-favorites/src/client.js',
   'packages/session-groups/src/client.js',
 ])
+const ALLOWED_NATIVE_DIALOG_FILES = new Set([
+  'packages/cheat-sheet/src/client.page.js',
+])
 
 export const LINT_ALLOWLISTS = {
   eventSource: ALLOWED_EVENTSOURCE_FILES,
   bodyObserver: ALLOWED_BODY_OBSERVER_FILES,
   fullSessionList: ALLOWED_FULL_SESSION_LIST_FILES,
   imperativeStyle: ALLOWED_IMPERATIVE_STYLE_FILES,
+  nativeDialog: ALLOWED_NATIVE_DIALOG_FILES,
 }
 
 function getRelPath(context) {
@@ -2668,6 +2672,161 @@ const validSkillsQuery = {
   },
 }
 
+const noNativeDialog = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Forbid raw <dialog> elements and .showModal() in plugin clients; use host Modal or RiskConfirmation.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientFile(rel) || ALLOWED_NATIVE_DIALOG_FILES.has(rel)) return {}
+
+    return {
+      CallExpression(node) {
+        const callee = unwrapChain(node.callee)
+        if (callee?.type === 'MemberExpression' && !callee.computed) {
+          const method = propName(callee.property)
+          if (method === 'showModal') {
+            context.report({
+              node,
+              message: 'Do not call native dialog.showModal() in plugin clients; top-layer dialogs occlude portaled Tooltip/Menu and bypass host useModalLayer. Use @deepseek-ai/dsh-client-ui-primitives Modal.',
+            })
+            return
+          }
+          if (method === 'createElement') {
+            const tag = node.arguments?.[0]
+            if (tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value.toLowerCase() === 'dialog') {
+              context.report({
+                node,
+                message: 'Do not create raw <dialog> elements in plugin clients; use host Modal from @deepseek-ai/dsh-client-ui-primitives.',
+              })
+            }
+          }
+          return
+        }
+        if (callee?.type === 'Identifier' && callee.name === 'h') {
+          const tag = node.arguments?.[0]
+          if (tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value.toLowerCase() === 'dialog') {
+            context.report({
+              node,
+              message: 'Do not render raw <dialog> elements in plugin clients; use host Modal from @deepseek-ai/dsh-client-ui-primitives.',
+            })
+          }
+        }
+      },
+    }
+  },
+}
+
+const noHoverOnlyHidden = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Forbid hiding hover-revealed action controls with opacity:0 outside @media (hover: hover) without a touch fallback.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientStyleFile(rel)) return {}
+
+    const HOVER_MEDIA_RE = /@media\b[^{]*\(\s*hover\s*:\s*hover\s*\)/i
+    const TOUCH_RESTORE_RE = /@media\b[^{]*(?:hover\s*:\s*none|pointer\s*:\s*coarse)[^{]*\{[\s\S]*?opacity\s*:\s*1/i
+    const OPACITY_ZERO_RE = /(?:^|[;{\s])opacity\s*:\s*0(?:\s*(?:;|!important|\}|$))/i
+    const ACTION_SEL_RE = /(?:action|btn|copy|edit|del|menu|reveal|icon|ctrl|tool)/i
+    const EXCLUDE_SEL_RE = /\[hidden\]|aria-hidden|disabled|data-actions-reveal|sr-only|skeleton|toast|tooltip/i
+
+    function check(node) {
+      const css = getStringContent(node)
+      if (!css || !css.includes('{') || !OPACITY_ZERO_RE.test(css)) return
+      if (TOUCH_RESTORE_RE.test(css)) return
+      const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '')
+      const stack = []
+      let buf = ''
+      let quote = ''
+      for (let i = 0; i < cleaned.length; i += 1) {
+        const ch = cleaned[i]
+        if (quote) {
+          if (ch === '\\') { i += 1; continue }
+          if (ch === quote) quote = ''
+          continue
+        }
+        if (ch === '"' || ch === "'") { quote = ch; continue }
+        if (ch === '{') {
+          const header = buf.trim()
+          const inHoverMedia = stack.some(entry => entry.hoverMedia)
+          const isHoverMedia = HOVER_MEDIA_RE.test(header)
+          stack.push({ header, hoverMedia: isHoverMedia, inHoverMedia, start: i + 1 })
+          buf = ''
+        } else if (ch === '}') {
+          const top = stack.pop()
+          if (top && top.header && !top.header.startsWith('@') && !top.inHoverMedia) {
+            const body = cleaned.slice(top.start, i)
+            if (OPACITY_ZERO_RE.test(body) && ACTION_SEL_RE.test(top.header) && !EXCLUDE_SEL_RE.test(top.header)) {
+              const cls = /\.([a-zA-Z_-][a-zA-Z0-9_-]*)$/.exec(top.header.trim())?.[1]
+              if (cls && new RegExp(`:hover[^{]*\\.${cls}\\b[^{]*\\{[^}]*opacity\\s*:\\s*1`).test(cleaned)) {
+                context.report({
+                  node,
+                  message: `Selector "${top.header.slice(0, 70)}" hides a hover-revealed control with opacity:0 outside @media (hover: hover) and has no @media (hover: none)/(pointer: coarse) fallback, making it invisible on touch devices.`,
+                })
+                return
+              }
+            }
+          }
+          buf = ''
+        } else if (ch === ';') {
+          buf = ''
+        } else {
+          buf += ch
+        }
+      }
+    }
+
+    return {
+      TemplateLiteral: check,
+      Literal(node) {
+        if (typeof node.value === 'string') check(node)
+      },
+    }
+  },
+}
+
+const safeSidebarRowIcon = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Protect host SessionPanel 16x16 [data-row-part="icon"] slot from multi-character text overflow.' },
+  },
+  create(context) {
+    const rel = getRelPath(context)
+    if (!isClientFile(rel)) return {}
+
+    return {
+      CallExpression(node) {
+        const callee = unwrapChain(node.callee)
+        if (callee?.type !== 'Identifier' || callee.name !== 'h') return
+        const props = node.arguments?.[1]
+        if (props?.type !== 'ObjectExpression') return
+        let isIconPart = false
+        for (const prop of props.properties) {
+          if (prop.type !== 'Property') continue
+          const key = propName(prop.key)
+          if (key === 'data-row-part' && prop.value?.type === 'Literal' && prop.value.value === 'icon') {
+            isIconPart = true
+            break
+          }
+        }
+        if (!isIconPart) return
+        for (let i = 2; i < node.arguments.length; i += 1) {
+          const arg = node.arguments[i]
+          if (arg?.type === 'Literal' && typeof arg.value === 'string' && arg.value.trim().length > 2) {
+            context.report({
+              node: arg,
+              message: `Do not place multi-character text "${arg.value.slice(0, 24)}" inside [data-row-part="icon"]; host SessionPanel fixes icon slots to 16x16px. Put text badges in [data-row-part="content"] or [data-row-part="trailing"].`,
+            })
+          }
+        }
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: 'dsh' },
   rules: {
@@ -2701,5 +2860,8 @@ export default {
     'valid-ui-primitives': validUiPrimitives,
     'safe-non-https-apis': safeNonHttpsApis,
     'require-ime-guard': requireImeGuard,
+    'no-native-dialog': noNativeDialog,
+    'no-hover-only-hidden': noHoverOnlyHidden,
+    'safe-sidebar-row-icon': safeSidebarRowIcon,
   },
 }

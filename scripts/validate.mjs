@@ -475,6 +475,7 @@ const ALLOWLIST_CHECKS = [
   ['ALLOWED_BODY_OBSERVER_FILES', LINT_ALLOWLISTS.bodyObserver, /\.observe\s*\(\s*document\.body\b/],
   ['ALLOWED_FULL_SESSION_LIST_FILES', LINT_ALLOWLISTS.fullSessionList, /\bsessions(?:\?\.|\.)list\b/],
   ['ALLOWED_IMPERATIVE_STYLE_FILES', LINT_ALLOWLISTS.imperativeStyle, /\.createElement\s*\(\s*['"]style['"]/i],
+  ['ALLOWED_NATIVE_DIALOG_FILES', LINT_ALLOWLISTS.nativeDialog, /\b(?:showModal\s*\(|createElement\s*\(\s*['"]dialog['"]|\bh\s*\(\s*['"]dialog['"])/i],
 ]
 for (const [listName, set, pattern] of ALLOWLIST_CHECKS) {
   for (const rel of set) {

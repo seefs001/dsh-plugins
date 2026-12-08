@@ -419,13 +419,13 @@ export class DelegationHub {
       'DSH Host Bridge:',
       '- This session runs inside DeepSeek Harness (DSH). Keep your own built-in tools for file/code operations (prefer dedicated file read/edit tools over shell cat/bat so DSH renders native tool rows).',
       '- DSH host state is also accessible as local files under DSH-FS roots (see the `<dsh-fs>` snapshot in this conversation; read `<dir>/_SCHEMA.md` before writing to a writable area and never edit read-only projections).',
-      '- Subagents (only when authorized by user/workspace rules): prefer the `dsh_agents` MCP tools (`list_providers`, `spawn_agent`, `list_agents`, `send_message`, `read_agent_result`, `interrupt_agent`) instead of built-in `invoke_subagent`, `Agent`, `Task`, `swarm`, or `run_workflow`, so children integrate into the DSH subagent tree and can target any DSH or ACP engine. By default, omit `provider`, `model`, and `modeId` in `spawn_agent` to inherit the current session engine, model, and mode/permissions unless the user explicitly asks for another.',
+      '- Subagents (only when authorized by user/workspace rules): prefer the `dsh_agents` MCP tools instead of built-in `invoke_subagent`, `Agent`, `Task`, `swarm`, or `run_workflow`, so children integrate into the DSH subagent tree and can target any DSH or ACP engine. Call them directly without reading local MCP schema JSON files: `list_providers({includeModels?})`, `spawn_agent({prompt, name?, label?, provider?, model?, reasoningEffort?, modeId?, isolation?: "inherit"|"worktree", branch?, baseRef?, notifyOnFinish?})`, `list_agents({})`, `send_message({agent, message, behavior?: "followup"|"steer"|"interrupt"})`, `read_agent_result({agent, tailTurns?})`, `interrupt_agent({agent})`. By default, omit `provider`, `model`, and `modeId` in `spawn_agent` to inherit the current session engine, model, and mode/permissions unless the user explicitly asks for another.',
     ]
     if (forwarded.length) {
       const list = forwarded.slice(0, 12).join(', ')
       const more = forwarded.length > 12 ? `, +${forwarded.length - 12} more` : ''
       if (resolvedAdapter?.compactMcpBridge) {
-        lines.push(`- Additional DSH MCP servers (${list}${more}) are available via the \`dsh_mcp\` MCP proxy (\`list_tools\` -> \`get_tool_schema\` -> \`call_tool\`). If this CLI already mounts a server natively, prefer the direct native MCP tool.`)
+        lines.push(`- Additional DSH MCP servers (${list}${more}) are available via the \`dsh_mcp\` MCP proxy. Call directly without reading local \`dsh_mcp/*.json\` files: \`list_tools({server?})\`, \`get_tool_schema({server, tool})\`, \`call_tool({server, tool, arguments})\`. If this CLI already mounts a server natively, prefer the direct native MCP tool.`)
       } else {
         lines.push(`- Additional DSH MCP servers mounted for this session: ${list}${more}.`)
       }

@@ -2982,7 +2982,7 @@ export function formatTaskPointers(state, { activeTask, mentionedTasks, tasksDir
       const subDirective = subtasks.length > 0
         ? ` and mark each completed subtask done${completedStageId ? ` (set stage to ${completedStageId})` : ''}`
         : ''
-      const policyText = `This session is bound to ${activeIdent}. Keep ${activeIdent} (stage, notes/evidences)${subDirective} in sync via task files or board_write as milestones complete and before ending your turn.`
+      const policyText = `This session is bound to ${activeIdent}. Keep ${activeIdent} (stage, notes/evidences)${subDirective} in sync via task files or board_write as milestones complete and before ending your turn. Piggyback board updates in the same tool turn as your last substantive edit or check; never spend an extra solo turn just to update the card or inspect *.error.json.`
       rows.push(`  <sync-policy ${policyAttrs}>${escapeXmlText(policyText)}</sync-policy>`)
     }
   }

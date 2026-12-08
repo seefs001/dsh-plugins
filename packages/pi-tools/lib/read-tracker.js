@@ -2,9 +2,40 @@ import { createHash } from 'node:crypto'
 
 const MAX_TRACKED_READS = 256
 const MAX_DISPLAY_REPEATS = 5
+const MIN_SUPPRESS_CHARS = 160
 
 const sha256 = text => createHash('sha256').update(text).digest('hex')
 const sha1 = text => createHash('sha1').update(text).digest('hex')
+
+function countLines(text) {
+  if (!text) return 0
+  let count = 1
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 10) count += 1
+  }
+  return count
+}
+
+function measureContentTextChars(content) {
+  if (!Array.isArray(content)) return 0
+  let total = 0
+  for (const block of content) {
+    if (block?.type === 'text' && typeof block.text === 'string') total += block.text.length
+  }
+  return total
+}
+
+function isCallStillInContext(session, callId, textChars) {
+  if (!callId) return false
+  if (!session || typeof session.deriveMessages !== 'function') return true
+  const minLiveChars = Math.max(64, Math.floor(textChars * 0.85))
+  for (const message of session.deriveMessages()) {
+    if (message?.role !== 'tool' || message?.source?.kind !== 'tool') continue
+    if (message.source.callId !== callId) continue
+    return measureContentTextChars(message.content) >= minLiveChars
+  }
+  return false
+}
 
 function instructionDigestsOf(session, state) {
   if (!session || typeof session.deriveMessages !== 'function') return new Map()
@@ -73,19 +104,29 @@ export class ReadTracker {
     }
   }
 
-  observeRead(session, { path, displayPath, offset, limit, text, truncated, rootCallId }) {
+  observeRead(session, { path, displayPath, offset, limit, text, truncated, rootCallId, callId }) {
     if (!session || !path || typeof text !== 'string' || text.length === 0) return null
     const state = this.stateOf(session)
     const label = displayPath || path
     const normalizedOffset = Number.isInteger(offset) && offset >= 1 ? offset : 1
     const normalizedLimit = Number.isInteger(limit) && limit >= 1 ? limit : undefined
+    const lines = countLines(text)
 
     if (normalizedOffset === 1 && !truncated) {
       const instructionDigests = instructionDigestsOf(session, state)
       if (instructionDigests.size > 0) {
         const instDigest = sha1(text.trim())
         if (instructionDigests.has(instDigest)) {
-          const hit = { label, offset: normalizedOffset, limit: normalizedLimit, reason: 'agent-instructions', count: 1 }
+          const hit = {
+            label,
+            offset: normalizedOffset,
+            limit: normalizedLimit,
+            reason: 'agent-instructions',
+            count: 1,
+            chars: text.length,
+            lines,
+            suppressBody: !rootCallId && text.length >= MIN_SUPPRESS_CHARS,
+          }
           if (rootCallId) this.batches.get(rootCallId)?.push(hit)
           return hit
         }
@@ -96,10 +137,28 @@ export class ReadTracker {
     const digest = sha256(text)
     const prev = state.reads.get(key)
     if (prev && prev.digest === digest) {
+      const stillInContext = !rootCallId && isCallStillInContext(session, prev.callId, prev.textChars)
+      if (!rootCallId && !stillInContext) {
+        prev.callId = callId ?? null
+        prev.textChars = text.length
+        prev.count = 1
+        state.reads.delete(key)
+        state.reads.set(key, prev)
+        return null
+      }
       prev.count += 1
       state.reads.delete(key)
       state.reads.set(key, prev)
-      const hit = { label, offset: normalizedOffset, limit: normalizedLimit, reason: 'session', count: prev.count }
+      const hit = {
+        label,
+        offset: normalizedOffset,
+        limit: normalizedLimit,
+        reason: 'session',
+        count: prev.count,
+        chars: text.length,
+        lines,
+        suppressBody: stillInContext && text.length >= MIN_SUPPRESS_CHARS,
+      }
       if (rootCallId) this.batches.get(rootCallId)?.push(hit)
       return hit
     }
@@ -109,7 +168,12 @@ export class ReadTracker {
       const oldest = state.reads.keys().next().value
       if (oldest !== undefined) state.reads.delete(oldest)
     }
-    state.reads.set(key, { digest, count: 1 })
+    state.reads.set(key, {
+      digest,
+      count: 1,
+      callId: rootCallId ? null : (callId ?? null),
+      textChars: text.length,
+    })
     return null
   }
 }
@@ -117,7 +181,14 @@ export class ReadTracker {
 export function formatDirectRepeatNote(hit) {
   if (!hit) return ''
   if (hit.reason === 'agent-instructions') {
+    if (hit.suppressBody) {
+      return `[Skipped duplicate read: ${hit.label} (${hit.lines} lines, ${hit.chars} chars) is identical to content already injected in agent instructions. Reuse existing context without re-reading.]`
+    }
     return '[Note: identical to content already injected in agent instructions; reuse without re-reading.]'
+  }
+  if (hit.suppressBody) {
+    const slice = formatSliceLabel(hit.label, hit.offset, hit.limit)
+    return `[Unchanged since earlier read in this session (${hit.count}x): ${slice} (${hit.lines} lines, ${hit.chars} chars) is already in context. Reuse prior output or read a different offset/limit.]`
   }
   return `[Note: unchanged since an earlier read in this session (${hit.count}x); reuse prior output or store()/load() in codemode.]`
 }

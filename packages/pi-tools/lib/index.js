@@ -333,11 +333,21 @@ export function createTools(ctx, config = normalizeConfig(), executor) {
                 text,
                 truncated: Boolean(result.details?.truncation?.truncated),
                 rootCallId: exec.parent ? (exec.rootCallId ?? exec.callId) : undefined,
+                callId: exec.callId,
               })
               if (!exec.parent && repeatHit) {
                 const note = formatDirectRepeatNote(repeatHit)
                 if (note) {
-                  if (result.content.length === 1 && result.content[0].type === 'text') {
+                  if (repeatHit.suppressBody) {
+                    result = { ...result, content: [{ type: 'text', text: note }] }
+                    meta = {
+                      path: target,
+                      offset,
+                      lines: [],
+                      totalLines: meta?.totalLines ?? repeatHit.lines,
+                      deduped: true,
+                    }
+                  } else if (result.content.length === 1 && result.content[0].type === 'text') {
                     result = { ...result, content: [{ type: 'text', text: `${result.content[0].text}\n\n${note}` }] }
                   } else {
                     result = { ...result, content: [...result.content, { type: 'text', text: note }] }

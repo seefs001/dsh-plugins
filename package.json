@@ -15,10 +15,12 @@
   },
   "scripts": {
     "check": "pnpm run build:clients:check && pnpm run lint && pnpm run validate && pnpm run test",
+    "check:changed": "node scripts/check-changed.mjs",
     "build:clients": "node scripts/build-clients.mjs",
     "build:clients:check": "node scripts/build-clients.mjs --check",
     "lint": "oxlint --deny-warnings packages scripts test-utils apps/docs/app apps/docs/components apps/docs/lib",
     "validate": "node scripts/validate.mjs",
+    "audit:ui-collab": "node scripts/audit-ui-collab.mjs --strict",
     "test": "node --test \"packages/*/test/*.test.js\"",
     "pack:dry": "pnpm --filter './packages/*' -r exec npm pack --dry-run",
     "docs:dev": "pnpm --filter @dsh-plugins/docs dev",
