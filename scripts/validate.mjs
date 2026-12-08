@@ -1,20 +1,23 @@
 #!/usr/bin/env node
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import {
+  CLIENT_SIZE_BUDGETS,
+  CLIENT_SRC_RE,
+  CUSTOM_CLIENT_BUILDS,
+  DEFAULT_CLIENT_MAX_BYTES,
+  PACKAGES,
+  ROOT,
+  smokeCheckClientBundle,
+} from './dsh-contract.mjs'
 import { LINT_ALLOWLISTS } from './oxlint-plugin.mjs'
 
-const ROOT = new URL('..', import.meta.url).pathname
-const PACKAGES = join(ROOT, 'packages')
 const DOCS_PLUGINS = join(ROOT, 'apps', 'docs', 'content', 'docs', 'plugins')
 const LOCALES = ['en', 'zh']
 const REQUIRED = ['name', 'version', 'description', 'keywords', 'license', 'repository', 'type', 'exports', 'files', 'engines', 'dsh']
 const EXPECTED_DSH_ENGINE = '>=0.2.3-alpha.4'
 const FORBIDDEN_PACKAGE_DOCS = ['DESIGN.md', 'ARCHITECTURE.md', 'PASEO-PARITY.md']
 const LEGACY_TEXT = /\b(?:dsh[-_]inbox|llm-pi-ai\/model-defaults|dsh-tool-office|dsh-tool-executor-(?:native|ptc)|dsh-tool-cordis\/host)\b/
-const DEFAULT_CLIENT_MAX_BYTES = 64 * 1024
-const CLIENT_SIZE_BUDGETS = {
-  'acp-workbench': 360 * 1024,
-}
 const LEGACY_MISSING_CLIENT_TEST = new Set([
   'ai-mascot',
   'auto-review-model',
@@ -32,6 +35,23 @@ const LEGACY_MISSING_CLIENT_TEST = new Set([
   'subagent-model',
   'title-model',
 ])
+const DSH_FS_CANONICAL_FNS = [
+  'getDshHomeDir',
+  'isWithinDir',
+  'safePathSegment',
+  'hasNulByte',
+  'canonicalizeNearest',
+  'assertRealpathWithin',
+  'sha256',
+  'writeFileAtomic',
+  'resolveMainRepoRoot',
+  'isProtectedReadOnlyPath',
+  'getDshFsBus',
+  'createEchoSuppressor',
+  'formatValidationError',
+  'formatCommitReceipt',
+  'resolveMountGrantDir',
+]
 
 const errors = []
 const fail = (scope, msg) => errors.push(`${scope}: ${msg}`)
@@ -47,9 +67,36 @@ function collectSourceFiles(dir, out = []) {
   return out
 }
 
+function extractNamedFunction(src, name) {
+  const re = new RegExp(`(?:^|\\n)(?:export\\s+)?(?:async\\s+)?function\\s+${name}\\b`)
+  const match = re.exec(src)
+  if (!match) return null
+  const start = src.indexOf('function', match.index)
+  const openBrace = src.indexOf('{', start)
+  if (openBrace < 0) return null
+  let depth = 0
+  let quote = ''
+  for (let i = openBrace; i < src.length; i += 1) {
+    const ch = src[i]
+    if (quote) {
+      if (ch === '\\') { i += 1; continue }
+      if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') { quote = ch; continue }
+    if (ch === '{') depth += 1
+    else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return src.slice(start, i + 1).replace(/\s+/g, ' ').trim()
+    }
+  }
+  return null
+}
+
 const packageDirs = readdirSync(PACKAGES).toSorted().filter(dir => existsSync(join(PACKAGES, dir, 'package.json')))
 const siblingNames = new Set(packageDirs.map(dir => `dsh-${dir}`))
 const slugs = []
+const runtimeSlots = []
 
 for (const dir of packageDirs) {
   const base = join(PACKAGES, dir)
@@ -128,17 +175,29 @@ for (const dir of packageDirs) {
       const bytes = statSync(clientPath).size
       const budget = CLIENT_SIZE_BUDGETS[dir] ?? DEFAULT_CLIENT_MAX_BYTES
       if (bytes > budget) {
-        fail(id, `${clientRel} is ${(bytes / 1024).toFixed(1)} KiB, exceeding ${(budget / 1024).toFixed(0)} KiB budget (lazy-load heavy chunks or consciously update CLIENT_SIZE_BUDGETS)`)
+        fail(id, `${clientRel} is ${(bytes / 1024).toFixed(1)} KiB, exceeding ${(budget / 1024).toFixed(0)} KiB budget (lazy-load heavy chunks or consciously update CLIENT_SIZE_BUDGETS in scripts/dsh-contract.mjs)`)
       }
       if (dir in CLIENT_SIZE_BUDGETS && bytes <= DEFAULT_CLIENT_MAX_BYTES) {
-        fail(id, `${clientRel} is now ${(bytes / 1024).toFixed(1)} KiB (<= 64 KiB); remove "${dir}" from CLIENT_SIZE_BUDGETS`)
+        fail(id, `${clientRel} is now ${(bytes / 1024).toFixed(1)} KiB (<= 64 KiB); remove "${dir}" from CLIENT_SIZE_BUDGETS in scripts/dsh-contract.mjs`)
       }
 
+      const outDir = dirname(clientPath)
       const srcDir = join(base, 'src')
-      if (dir !== 'message-actions' && existsSync(srcDir)) {
-        const outDir = join(clientPath, '..')
+      const lazyChunks = []
+      if (CUSTOM_CLIENT_BUILDS.has(dir)) {
+        for (const name of readdirSync(outDir).toSorted()) {
+          if (!CLIENT_SRC_RE.test(name) || name === 'client.js') continue
+          const builtChunkPath = join(outDir, name)
+          const chunkSrc = readFileSync(builtChunkPath, 'utf8')
+          const chunkId = /__ModuleLoader__\.load\(\{\s*id:\s*['"]([^'"]+)['"]/.exec(chunkSrc)?.[1]
+          const chunkName = /chunk:\s*['"]([^'"]+)['"]/.exec(chunkSrc)?.[1]
+          if (chunkId !== pkg.name) fail(id, `${name} bundle id "${chunkId}" should be "${pkg.name}"`)
+          if (chunkName !== name) fail(id, `${name} chunk "${chunkName}" should be "${name}"`)
+          lazyChunks.push({ fileName: name, outPath: builtChunkPath })
+        }
+      } else if (existsSync(srcDir)) {
         for (const name of readdirSync(srcDir).toSorted()) {
-          if (!/^client(?:\.[A-Za-z0-9][A-Za-z0-9._-]*)?\.js$/.test(name)) continue
+          if (!CLIENT_SRC_RE.test(name)) continue
           const builtChunkPath = join(outDir, name)
           if (!existsSync(builtChunkPath)) {
             fail(id, `src/${name} has no built output at ${builtChunkPath.slice(ROOT.length)} (run pnpm run build:clients)`)
@@ -150,8 +209,18 @@ for (const dir of packageDirs) {
             const chunkName = /chunk:\s*['"]([^'"]+)['"]/.exec(chunkSrc)?.[1]
             if (chunkId !== pkg.name) fail(id, `${name} bundle id "${chunkId}" should be "${pkg.name}"`)
             if (chunkName !== name) fail(id, `${name} chunk "${chunkName}" should be "${name}"`)
+            lazyChunks.push({ fileName: name, outPath: builtChunkPath })
           }
         }
+      }
+
+      try {
+        const stats = smokeCheckClientBundle(pkg, clientPath, lazyChunks)
+        for (const slot of stats.registeredSlots) {
+          runtimeSlots.push({ pkg: pkg.name, dir, ...slot })
+        }
+      } catch (error) {
+        fail(id, `client smoke check failed: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
 
@@ -182,10 +251,65 @@ for (const dir of packageDirs) {
   if (!existsSync(join(base, pkg.icon ?? 'icon.svg'))) fail(id, 'icon is missing')
 }
 
+const slotKeyOwners = new Map()
+const slotIdOwners = new Map()
+for (const entry of runtimeSlots) {
+  if (typeof entry.name !== 'string' || !entry.name) continue
+  if (entry.key !== undefined) {
+    const k = `${entry.name}\0${entry.key}\0${entry.priority}`
+    if (!slotKeyOwners.has(k)) slotKeyOwners.set(k, new Set())
+    slotKeyOwners.get(k).add(entry.pkg)
+  }
+  if (entry.id !== undefined) {
+    const k = `${entry.name}\0${entry.id}`
+    if (!slotIdOwners.has(k)) slotIdOwners.set(k, new Set())
+    slotIdOwners.get(k).add(entry.pkg)
+  }
+}
+for (const [k, owners] of slotKeyOwners) {
+  if (owners.size > 1) {
+    const [slotName, slotKey, priority] = k.split('\0')
+    fail('cross-plugin slots', `collision on slot "${slotName}" key "${slotKey}" at priority ${priority} between ${[...owners].toSorted().join(' and ')}; assign distinct layering priorities`)
+  }
+}
+for (const [k, owners] of slotIdOwners) {
+  if (owners.size > 1) {
+    const [slotName, slotId] = k.split('\0')
+    fail('cross-plugin slots', `duplicate slot id "${slotId}" on "${slotName}" across ${[...owners].toSorted().join(' and ')}`)
+  }
+}
+
+const dshFsSources = packageDirs
+  .map(dir => ({ dir, file: join(PACKAGES, dir, 'lib', 'dsh-fs.js') }))
+  .filter(entry => existsSync(entry.file))
+  .map(entry => ({ ...entry, src: readFileSync(entry.file, 'utf8') }))
+
+for (const fnName of DSH_FS_CANONICAL_FNS) {
+  const variants = new Map()
+  for (const { dir, src } of dshFsSources) {
+    const body = extractNamedFunction(src, fnName)
+    if (!body) continue
+    if (!variants.has(body)) variants.set(body, [])
+    variants.get(body).push(dir)
+  }
+  if (variants.size > 1) {
+    const groups = [...variants.values()].map(list => `[${list.join(', ')}]`).join(' vs ')
+    fail('packages/*/lib/dsh-fs.js', `shared helper "${fnName}" drifted across packages: ${groups}; keep vendored lib/dsh-fs.js helpers identical`)
+  }
+}
+for (const { dir, src } of dshFsSources) {
+  if (src.includes('export function attachDshFsHostRuntime') && src.includes('desired.add(entry.root)')) {
+    fail(`packages/${dir}/lib/dsh-fs.js`, 'attachDshFsHostRuntime must resolve mount dirs with resolveMountGrantDir(entry) instead of raw desired.add(entry.root)')
+  }
+}
+
 const slugSet = new Set(slugs)
 
 for (const budgeted of Object.keys(CLIENT_SIZE_BUDGETS)) {
-  if (!slugSet.has(budgeted)) fail('scripts/validate.mjs', `unknown package "${budgeted}" in CLIENT_SIZE_BUDGETS`)
+  if (!slugSet.has(budgeted)) fail('scripts/dsh-contract.mjs', `unknown package "${budgeted}" in CLIENT_SIZE_BUDGETS`)
+}
+for (const customDir of CUSTOM_CLIENT_BUILDS.keys()) {
+  if (!slugSet.has(customDir)) fail('scripts/dsh-contract.mjs', `unknown package "${customDir}" in CUSTOM_CLIENT_BUILDS`)
 }
 for (const legacyPkg of LEGACY_MISSING_CLIENT_TEST) {
   if (!slugSet.has(legacyPkg)) fail('scripts/validate.mjs', `unknown package "${legacyPkg}" in LEGACY_MISSING_CLIENT_TEST`)
@@ -195,6 +319,7 @@ const ALLOWLIST_CHECKS = [
   ['ALLOWED_EVENTSOURCE_FILES', LINT_ALLOWLISTS.eventSource, /\bnew\s+EventSource\b/],
   ['ALLOWED_BODY_OBSERVER_FILES', LINT_ALLOWLISTS.bodyObserver, /\.observe\s*\(\s*document\.body\b/],
   ['ALLOWED_FULL_SESSION_LIST_FILES', LINT_ALLOWLISTS.fullSessionList, /\bsessions(?:\?\.|\.)list\b/],
+  ['ALLOWED_IMPERATIVE_STYLE_FILES', LINT_ALLOWLISTS.imperativeStyle, /\.createElement\s*\(\s*['"]style['"]/i],
 ]
 for (const [listName, set, pattern] of ALLOWLIST_CHECKS) {
   for (const rel of set) {
@@ -235,6 +360,21 @@ for (const slug of slugs) {
   if (legacy) fail(`apps/docs/content/docs/plugins/${slug}.mdx`, `remove legacy reference "${legacy[0]}"`)
 }
 
+const DOC_COUNT_CHECKS = [
+  ['README.md', /\b(\d+)\s+standalone plugins\b/],
+  ['README.zh.md', /(?:^|[^\d])(\d+)\s*个独立的/],
+  ['apps/docs/content/docs/index.mdx', /包含\s*(\d+)\s*个独立的/],
+  ['apps/docs/content/docs/index.mdx', /全部\s*(\d+)\s*个插件/],
+]
+for (const [file, pattern] of DOC_COUNT_CHECKS) {
+  const content = readFileSync(join(ROOT, file), 'utf8')
+  const match = pattern.exec(content)
+  if (!match) fail(file, `missing plugin count matching ${pattern}`)
+  else if (Number(match[1]) !== slugs.length) {
+    fail(file, `states ${match[1]} plugins, expected ${slugs.length}`)
+  }
+}
+
 for (const file of ['README.md', 'README.zh.md', 'apps/docs/content/docs/configuration.mdx', 'apps/docs/content/docs/compatibility.mdx']) {
   const content = readFileSync(join(ROOT, file), 'utf8')
   const legacy = LEGACY_TEXT.exec(content)
@@ -250,4 +390,4 @@ if (errors.length > 0) {
   for (const e of errors) console.error(`✖ ${e}`)
   process.exit(1)
 }
-console.log(`✔ all ${slugs.length} packages and docs valid`)
+console.log(`✔ all ${slugs.length} packages, ${runtimeSlots.length} runtime slots, ${dshFsSources.length} dsh-fs adapters, and docs valid`)
