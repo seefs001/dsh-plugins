@@ -101,6 +101,8 @@ window.__ModuleLoader__.load({
       genWorking: 'Generating task draft…',
       genReady: 'Draft ready ({n})',
       genReadyUpd: 'Update ready for {id}',
+      genReadyShort: 'Draft ready',
+      genReadyHint: 'Click to review',
       genRetry: 'Retry',
       genUpdate: 'Update task from chat',
       genNew: 'Generate new task from chat',
@@ -183,6 +185,8 @@ window.__ModuleLoader__.load({
       genWorking: '正在生成任务草稿…',
       genReady: '草稿就绪（{n} 项）',
       genReadyUpd: '{id} 更新草稿就绪',
+      genReadyShort: '草稿就绪',
+      genReadyHint: '点击查看草稿',
       genRetry: '重试',
       genUpdate: '从对话更新此任务',
       genNew: '从对话生成新任务',
@@ -779,7 +783,7 @@ window.__ModuleLoader__.load({
           return () => { listeners.delete(fn); syncFsSub() }
         },
         refresh, scheduleRefresh, operate, startSession, ackRuntime, fetchMessageText, setActiveSession, selectTask, openBoard, openSession,
-        generateFromSession, cancelGenerate, clearGenerate: cancelGenerate, getActiveSession: () => activeSessionId,
+        generateFromSession, cancelGenerate, clearGenerate: cancelGenerate,
         dispose() {
           disposed = true
           if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null }
@@ -1023,17 +1027,20 @@ window.__ModuleLoader__.load({
 
         function SessionPanelActions({ sessionId, t: stT }) {
           const tr = stT ?? t
-          const txt = useSlice(store, snap => {
-            if (snap.genBySession?.[sessionId]?.status === 'running') return tr('genRunningShort')
+          const badge = useSlice(store, snap => {
+            const gs = snap.genBySession?.[sessionId]?.status
+            if (gs === 'running') return { txt: tr('genRunningShort'), ready: false }
+            if (gs === 'ready') return { txt: tr('genReadyShort'), ready: true }
             const { activeTask, mentionedTasks } = resolveSession(snap, sessionId)
             if (activeTask) {
               const id = taskIdent(snap.state, activeTask)
               const st = snap.state?.stages?.find(s => s.id === activeTask.statusId)?.name
-              return st ? `${id} · ${st}` : id
+              return { txt: st ? `${id} · ${st}` : id, ready: false }
             }
-            return mentionedTasks.length ? (mentionedTasks.length === 1 ? tr('cnt1') : tf(tr, 'cnt', { n: mentionedTasks.length })) : ''
-          })
-          return txt ? h('span', { className: 'tbc-pg tbc-e' }, txt) : null
+            const txt = mentionedTasks.length ? (mentionedTasks.length === 1 ? tr('cnt1') : tf(tr, 'cnt', { n: mentionedTasks.length })) : ''
+            return { txt, ready: false }
+          }, shallowEq)
+          return badge.txt ? h('span', { className: `tbc-pg tbc-e${badge.ready ? ' is-ready' : ''}` }, badge.txt) : null
         }
 
         function SessionPanelSection({ sessionId, dismissOverlay, renderFactorySlot, t: stT }) {
@@ -1049,9 +1056,6 @@ window.__ModuleLoader__.load({
               canGen: snap.capabilities?.generate !== false,
             }
           }, shallowEq)
-          const sidRef = React.useRef(sessionId)
-          sidRef.current = sessionId
-          React.useEffect(() => () => { sidRef.current = '' }, [])
 
           const [quickOpen, setQuickOpen] = React.useState(false)
           const [draft, setDraft] = React.useState('')
@@ -1095,12 +1099,7 @@ window.__ModuleLoader__.load({
           }
 
           const startGen = (mode, targetTaskId = '', focus = '') => {
-            const sid = sessionId
-            void store.generateFromSession({ sessionId: sid, mode, targetTaskId, focus, lang: getLang(), cwd: cwdOf(sid) }).then(res => {
-              if (res && !modalState && (sidRef.current === sid || store.getActiveSession() === sid)) {
-                setModal({ kind: 'generate', sessionId: sid })
-              }
-            })
+            void store.generateFromSession({ sessionId, mode, targetTaskId, focus, lang: getLang(), cwd: cwdOf(sessionId) })
           }
 
           const runOp = async (op, ok) => {
@@ -1243,6 +1242,7 @@ window.__ModuleLoader__.load({
                 title: genDraft?.kind === 'update'
                   ? tf(tr, 'genReadyUpd', { id: genDraft.identifier || activeIdent })
                   : tf(tr, 'genReady', { n: genDraft?.tasks?.length ?? 0 }),
+                detail: tr('genReadyHint'),
                 onClick: () => setModal({ kind: 'generate', sessionId }),
                 trail: dismissBtn(true),
               })
@@ -1313,7 +1313,7 @@ window.__ModuleLoader__.load({
                   }),
                   subsFoldable ? renderFold('subs-fold', tr('subtasks'), subsExpanded, subs.length - PANEL_FOLD_LIMIT, () => setSubsExpanded(v => !v)) : null)) : null)
               : h(React.Fragment, null,
-                canGen && genState?.status !== 'running' ? panelRow({
+                canGen && genState?.status !== 'running' && genState?.status !== 'ready' ? panelRow({
                   kind: 'gen-act',
                   cls: 'tbc-gen-act',
                   icon: sparkle,
@@ -1951,7 +1951,7 @@ window.__ModuleLoader__.load({
 [data-inspect-scope]:focus-within .tbc-ins,.tbc-ins:focus-visible{opacity:1}@media (pointer:coarse){.tbc-ins{opacity:1}}
 .tbc-bd{min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--hv);color:var(--c2);font-weight:600;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
 .tbc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}
-.tbc-sc{gap:0;color:var(--c1)}.tbc-pg{font:var(--dsw-font-xxs-12);color:var(--c3);font-variant-numeric:tabular-nums}
+.tbc-sc{gap:0;color:var(--c1)}.tbc-pg{font:var(--dsw-font-xxs-12);color:var(--c3);font-variant-numeric:tabular-nums}.tbc-pg.is-ready{color:var(--dsw-alias-state-business-primary)}
 .tbc-dt{width:7px;height:7px;flex:none;border-radius:50%}.tbc-dt-row{width:8px;height:8px}
 [data-task-board-section] .tbc-tr{color:var(--c2)}[data-task-board-section] .tbc-tr [data-row-part=icon]{color:var(--c3)}[data-task-board-section] .tbc-gen-act [data-row-part=icon],[data-task-board-section] .tbc-gen [data-row-part=icon]{color:var(--dsw-alias-state-business-primary)}[data-task-board-section] .tbc-gen.is-ready{background:var(--dsw-alias-state-business-tertiary);border-radius:var(--dsw-radius-sm)}.tbc-gen-err{display:flex;align-items:center;gap:6px;padding:4px 6px;margin-bottom:2px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-interactive-bg-hover-danger);min-width:0}[data-tbc-row] [data-row-part=detail]{font-variant-numeric:tabular-nums}[data-task-board-section] .tbc-dn{color:var(--c3);text-decoration:line-through}
 .tbc-pill-sel{gap:5px;height:22px;padding:0 7px;border:.5px solid var(--b2);border-radius:var(--dsw-radius-xs);background:var(--bg1);color:var(--c1);font:var(--dsw-font-xxs-12);line-height:1;cursor:pointer;min-width:0;max-width:100%;overflow:hidden;white-space:nowrap}
