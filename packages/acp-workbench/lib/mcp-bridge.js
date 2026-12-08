@@ -4,6 +4,10 @@ import { RpcError } from './transport.js'
 const MCP_TOOL_PREFIX = 'mcp__'
 export const MCP_PROXY_SERVER_NAME = 'dsh_mcp'
 export const HOST_TOOLS_SERVER_NAME = 'dsh_tools'
+export const CODEMODE_SERVER_NAME = 'dsh_codemode'
+export const CODEMODE_TOOL_NAME = 'codemode'
+const CODEMODE_BRIDGE_KEY = Symbol.for('dsh-plugins.codemode-bridge.v1')
+const CODEMODE_SERVER_INSTRUCTIONS = 'DSH MoeJS codemode sandbox. Call codemode({ code }) to run JavaScript that batches Pi file/shell tools (read, edit, write, grep, find, ls, bash) together with DSH host tools and DSH MCP tools in one turn. Use await searchTools(query) or await describeTool(name) inside the script to discover tool parameters, and store(key, value)/load(key) to reuse state across calls.'
 export const MCP_MODERN_PROTOCOL_VERSION = '2026-07-28'
 export const MCP_LEGACY_PROTOCOL_VERSION = '2025-03-26'
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
@@ -133,6 +137,18 @@ function isVirtualHostServer(serverName) {
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+export function getCodemodeBridge() {
+  const bridge = globalThis[CODEMODE_BRIDGE_KEY]
+  if (!bridge || bridge.version !== 1 || typeof bridge.execute !== 'function' || typeof bridge.describe !== 'function') {
+    return null
+  }
+  return bridge
+}
+
+export function hasCodemodeBridge() {
+  return getCodemodeBridge() !== null
 }
 
 function readHeader(headers, targetName) {
@@ -655,21 +671,78 @@ function parseProxyArguments(raw) {
   return { ok: false, error: 'arguments must be a JSON object.' }
 }
 
-function buildProxyMcpInstructions(servers) {
+function collectCodemodeExternalTools(ctx, caller, excludedNames = new Set()) {
+  const servers = discoverDshMcpServers(ctx, caller, excludedNames)
+  const collected = []
+  for (const server of servers) {
+    for (const item of listForwardedMcpTools(ctx, server, caller)) {
+      const name = server === HOST_TOOLS_SERVER_NAME
+        ? item.name
+        : `${MCP_TOOL_PREFIX}${server}__${item.name}`
+      collected.push({
+        name,
+        server,
+        toolName: item.name,
+        description: item.description,
+        parameters: item.inputSchema,
+      })
+    }
+  }
+  return collected
+}
+
+export function describeCodemodeMcpTool(ctx, caller, excludedNames = new Set()) {
+  const bridge = getCodemodeBridge()
+  if (!bridge) return null
+  const externalTools = collectCodemodeExternalTools(ctx, caller, excludedNames)
+  const described = bridge.describe({ externalTools })
+  if (!described || typeof described !== 'object') return null
+  const baseDescription = typeof described.description === 'string'
+    ? described.description
+    : 'Run JavaScript in a MoeJS sandbox to batch tool calls.'
+  const usageRule = 'Prefer built-in tools for single-file reads/edits; use codemode for 3+ file batch read/search/edit or combining file/shell work with dsh_tools and DSH MCP tools in one turn.'
+  return {
+    name: CODEMODE_TOOL_NAME,
+    description: `${usageRule}\n\n${baseDescription}`,
+    inputSchema: normalizeInputSchema(described.inputSchema ?? described.parameters),
+  }
+}
+
+export async function callCodemodeMcpTool(ctx, toolArgs, caller, signal, excludedNames = new Set()) {
+  const bridge = getCodemodeBridge()
+  if (!bridge) return errorToolResult('DSH codemode is unavailable (enable dsh-pi-tools).')
+  const args = isPlainObject(toolArgs) ? toolArgs : {}
+  const code = typeof args.code === 'string' ? args.code : ''
+  if (!code.trim()) return errorToolResult('Parameter "code" is required and must be a non-empty JavaScript string.')
+  const externalTools = collectCodemodeExternalTools(ctx, caller, excludedNames)
+  return bridge.execute({
+    code,
+    caller,
+    externalTools,
+    signal,
+    executeExternalTool: (external, extArgs, extSignal) =>
+      callForwardedMcpTool(ctx, external.server, external.toolName, extArgs, caller, extSignal),
+  })
+}
+
+function buildProxyMcpInstructions(servers, hasCodemode = false) {
   const listed = servers.slice(0, MAX_DESC_SERVERS).join(', ')
   const suffix = servers.length > MAX_DESC_SERVERS ? `, +${servers.length - MAX_DESC_SERVERS} more` : ''
   const scope = servers.length ? ` Available servers: ${listed}${suffix}.` : ''
-  return `DSH MCP proxy exposing external MCP servers configured in DeepSeek Harness.${scope} Call list_tools to discover tools, get_tool_schema to inspect parameters, then call_tool to execute. If your CLI already mounts a server natively, prefer the native tool instead of this proxy.`
+  const codemodeNote = hasCodemode
+    ? ' Call codemode({ code }) to run JavaScript in a MoeJS sandbox that batches Pi file/shell tools (read, edit, write, grep, find, ls, bash) with DSH tools and MCP tools in one turn.'
+    : ''
+  return `DSH MCP proxy exposing external MCP servers configured in DeepSeek Harness.${scope} Call list_tools to discover tools, get_tool_schema to inspect parameters, then call_tool to execute.${codemodeNote} If your CLI already mounts a server natively, prefer the native tool instead of this proxy.`
 }
 
-export function proxyMcpToolList(ctx, caller, excludedNames = new Set()) {
+export function proxyMcpToolList(ctx, caller, excludedNames = new Set(), { allowCodemode = true } = {}) {
   const servers = discoverDshMcpServers(ctx, caller, excludedNames)
   const listed = servers.slice(0, MAX_DESC_SERVERS).join(', ')
   const suffix = servers.length > MAX_DESC_SERVERS ? `, +${servers.length - MAX_DESC_SERVERS} more` : ''
   const listDescription = servers.length
     ? `List or search DSH MCP tools (servers: ${listed}${suffix}).`
     : 'List or search DSH MCP tools.'
-  return [
+  const tools = [
     {
       name: 'list_tools',
       description: listDescription,
@@ -711,9 +784,12 @@ export function proxyMcpToolList(ctx, caller, excludedNames = new Set()) {
       },
     },
   ]
+  const codemodeTool = allowCodemode ? describeCodemodeMcpTool(ctx, caller, excludedNames) : null
+  if (codemodeTool) tools.push(codemodeTool)
+  return tools
 }
 
-export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames = new Set()) {
+export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames = new Set(), { allowCodemode = true } = {}) {
   const args = isPlainObject(toolArgs) ? toolArgs : {}
   const availableServers = discoverDshMcpServers(ctx, caller, excludedNames)
   const availableSet = new Set(availableServers)
@@ -836,7 +912,14 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
     }
   }
 
-  throw new RpcError(`Unknown dsh_mcp tool "${String(toolName)}". Available: list_tools, get_tool_schema, call_tool.`, JSONRPC_INVALID_PARAMS_CODE)
+  if (toolName === CODEMODE_TOOL_NAME && allowCodemode && hasCodemodeBridge()) {
+    return callCodemodeMcpTool(ctx, args, caller, signal, excludedNames)
+  }
+
+  const availableTools = allowCodemode && hasCodemodeBridge()
+    ? 'list_tools, get_tool_schema, call_tool, codemode'
+    : 'list_tools, get_tool_schema, call_tool'
+  throw new RpcError(`Unknown dsh_mcp tool "${String(toolName)}". Available: ${availableTools}.`, JSONRPC_INVALID_PARAMS_CODE)
 }
 
 export async function handleMcpBridgeRequest(ctx, message, {
@@ -846,6 +929,7 @@ export async function handleMcpBridgeRequest(ctx, message, {
   headers,
   serverInfo,
   excludedNames = new Set(),
+  allowCodemode = true,
 } = {}) {
   if (!isPlainObject(message)) {
     return {
@@ -874,15 +958,18 @@ export async function handleMcpBridgeRequest(ctx, message, {
   }
 
   const isProxy = targetServer === MCP_PROXY_SERVER_NAME
+  const isCodemode = targetServer === CODEMODE_SERVER_NAME
   const resolvedServerInfo = isPlainObject(serverInfo)
     ? serverInfo
-    : { name: isProxy ? 'dsh-acp-mcp' : targetServer, version: '0.2.0' }
+    : { name: isProxy ? 'dsh-acp-mcp' : isCodemode ? 'dsh-acp-codemode' : targetServer, version: '0.2.0' }
   const method = context.method
 
   if (method === 'initialize') {
     const instructions = isProxy
-      ? buildProxyMcpInstructions(discoverDshMcpServers(ctx, caller, excludedNames))
-      : undefined
+      ? buildProxyMcpInstructions(discoverDshMcpServers(ctx, caller, excludedNames), allowCodemode && hasCodemodeBridge())
+      : isCodemode
+        ? CODEMODE_SERVER_INSTRUCTIONS
+        : undefined
     const result = buildMcpInitializeResult(message.params, resolvedServerInfo, { instructions })
     return {
       status: 200,
@@ -893,8 +980,10 @@ export async function handleMcpBridgeRequest(ctx, message, {
 
   if (method === 'server/discover') {
     const instructions = isProxy
-      ? buildProxyMcpInstructions(discoverDshMcpServers(ctx, caller, excludedNames))
-      : undefined
+      ? buildProxyMcpInstructions(discoverDshMcpServers(ctx, caller, excludedNames), allowCodemode && hasCodemodeBridge())
+      : isCodemode
+        ? CODEMODE_SERVER_INSTRUCTIONS
+        : undefined
     const result = buildMcpDiscoverResult(resolvedServerInfo, { instructions })
     return {
       status: 200,
@@ -914,8 +1003,10 @@ export async function handleMcpBridgeRequest(ctx, message, {
 
   if (method === 'tools/list') {
     const tools = isProxy
-      ? proxyMcpToolList(ctx, caller, excludedNames)
-      : listForwardedMcpTools(ctx, targetServer, caller)
+      ? proxyMcpToolList(ctx, caller, excludedNames, { allowCodemode })
+      : isCodemode
+        ? (allowCodemode ? [describeCodemodeMcpTool(ctx, caller, excludedNames)].filter(Boolean) : [])
+        : listForwardedMcpTools(ctx, targetServer, caller)
     const result = attachServerInfoMeta({ tools }, negotiatedVersion, resolvedServerInfo)
     return {
       status: 200,
@@ -936,8 +1027,12 @@ export async function handleMcpBridgeRequest(ctx, message, {
     const toolArgs = message.params?.arguments ?? {}
     try {
       const rawResult = isProxy
-        ? await callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames)
-        : await callForwardedMcpTool(ctx, targetServer, toolName, toolArgs, caller, signal)
+        ? await callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames, { allowCodemode })
+        : isCodemode
+          ? allowCodemode && toolName === CODEMODE_TOOL_NAME
+            ? await callCodemodeMcpTool(ctx, toolArgs, caller, signal, excludedNames)
+            : (() => { throw new RpcError(allowCodemode ? `Unknown dsh_codemode tool "${String(toolName)}". Available: ${CODEMODE_TOOL_NAME}.` : 'DSH codemode is disabled for this provider.', JSONRPC_INVALID_PARAMS_CODE) })()
+          : await callForwardedMcpTool(ctx, targetServer, toolName, toolArgs, caller, signal)
       const result = attachServerInfoMeta(rawResult, negotiatedVersion, resolvedServerInfo)
       return {
         status: 200,

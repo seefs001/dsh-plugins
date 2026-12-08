@@ -1,0 +1,507 @@
+import { randomBytes } from 'node:crypto'
+import { createCodemodeToolDefinition } from './codemode-budget.js'
+import { withCodemodeSyntaxGuidance } from './codemode-syntax.js'
+import { borrowRunnerPool } from './moe-runner.js'
+import { invoke, prepareArguments } from './pi.js'
+import { ReadTracker, formatBatchRepeatNote } from './read-tracker.js'
+
+export const CODEMODE_BRIDGE_KEY = Symbol.for('dsh-plugins.codemode-bridge.v1')
+const BRIDGE_VERSION = 1
+const MAX_PERSISTED_VALUE_BYTES = 16 * 1024
+const MAX_STORE_SESSIONS = 64
+const MAX_SESSION_STORE_BYTES = 256 * 1024
+const PARALLEL_PI_TOOLS = new Set(['read', 'ls', 'find', 'grep'])
+const DEFAULT_PI_TOOLS = ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls']
+
+function jsonByteLength(value) {
+  return Buffer.byteLength(JSON.stringify(value) ?? 'null', 'utf8')
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function appendTextNote(content, note) {
+  if (!note) return content
+  const last = content.at(-1)
+  if (last?.type === 'text') {
+    return [...content.slice(0, -1), { ...last, text: `${last.text}\n\n${note}` }]
+  }
+  return [...content, { type: 'text', text: note }]
+}
+
+function sanitizeMcpBlock(block) {
+  if (!isPlainObject(block)) {
+    return { type: 'text', text: typeof block === 'string' ? block : JSON.stringify(block) }
+  }
+  if (block.type === 'text') {
+    return { type: 'text', text: typeof block.text === 'string' ? block.text : String(block.text ?? '') }
+  }
+  if (block.type === 'image' && typeof block.data === 'string' && typeof block.mimeType === 'string') {
+    return { type: 'image', data: block.data, mimeType: block.mimeType }
+  }
+  return { type: 'text', text: JSON.stringify(block) }
+}
+
+async function resolvePreExecuteDecision(ctx, exec, gate) {
+  if (!gate || gate.kind === 'allow') return { kind: 'allow' }
+  if (gate.kind === 'deny' || gate.kind === 'cancel') return gate
+  if (gate.kind !== 'ask') return { kind: 'allow' }
+  const approval = ctx?.get?.('approval')
+  if (typeof approval?.request !== 'function') {
+    return { kind: 'deny', reason: gate.reason ?? `Tool "${exec.name}" requires approval (no approval channel available).` }
+  }
+  if (!exec.agent) {
+    return { kind: 'deny', reason: `Tool "${exec.name}" requires approval, but the call has no agent to route it through.` }
+  }
+  const outcome = await approval.request({
+    agent: exec.agent,
+    toolName: exec.name,
+    callId: exec.callId,
+    ...(gate.reason !== undefined ? { reason: gate.reason } : {}),
+    ...(gate.displayReason !== undefined ? { displayReason: gate.displayReason } : {}),
+    signal: exec.signal,
+  })
+  if (outcome === 'allowed-once') return { kind: 'allow' }
+  if (outcome === 'rejected') return { kind: 'deny', reason: `The user rejected tool "${exec.name}".` }
+  if (outcome === 'cancelled') return { kind: 'cancel', reason: `Approval for tool "${exec.name}" was cancelled.` }
+  return { kind: 'deny', reason: `Tool "${exec.name}" requires approval, but no approval channel is available.` }
+}
+
+class SessionStoreCache {
+  constructor() {
+    this.entries = new Map()
+  }
+
+  get(sessionId) {
+    if (!sessionId) return {}
+    const entry = this.entries.get(sessionId)
+    if (!entry) return {}
+    this.entries.delete(sessionId)
+    this.entries.set(sessionId, entry)
+    return { ...entry }
+  }
+
+  applyWrites(sessionId, writes) {
+    if (!sessionId || !writes) return
+    const next = this.get(sessionId)
+    const deleted = Array.isArray(writes.delete) ? writes.delete : []
+    for (const key of deleted) delete next[key]
+    const setEntries = isPlainObject(writes.set) ? Object.entries(writes.set) : []
+    for (const [key, value] of setEntries) {
+      if (jsonByteLength(value) <= MAX_PERSISTED_VALUE_BYTES) {
+        next[key] = value
+      } else {
+        delete next[key]
+      }
+    }
+    const keys = Object.keys(next)
+    while (keys.length > 0 && jsonByteLength(next) > MAX_SESSION_STORE_BYTES) {
+      const oldest = keys.shift()
+      delete next[oldest]
+    }
+    if (Object.keys(next).length === 0) {
+      this.entries.delete(sessionId)
+      return
+    }
+    this.entries.delete(sessionId)
+    this.entries.set(sessionId, next)
+    while (this.entries.size > MAX_STORE_SESSIONS) {
+      const oldestSession = this.entries.keys().next().value
+      if (oldestSession === undefined) break
+      this.entries.delete(oldestSession)
+    }
+  }
+
+  delete(sessionId) {
+    if (sessionId) this.entries.delete(sessionId)
+  }
+
+  clear() {
+    this.entries.clear()
+  }
+}
+
+class AcpNestedCalls {
+  constructor({ ctx, parentExec, piTools, externalTools, executeExternalTool, maxParallel, structuredErrors }) {
+    this.ctx = ctx
+    this.parentExec = parentExec
+    this.piTools = piTools
+    this.externalTools = externalTools
+    this.executeExternalTool = executeExternalTool
+    this.maxParallel = maxParallel
+    this.structuredErrors = structuredErrors
+    this.queue = []
+    this.running = new Set()
+    this.exclusive = false
+    this.nextId = 0
+  }
+
+  isParallel(name) {
+    if (this.piTools.has(name)) return PARALLEL_PI_TOOLS.has(name)
+    return true
+  }
+
+  call(name, args, options = {}) {
+    const callId = `${this.parentExec.callId}/${++this.nextId}`
+    const signal = options.signal
+      ? AbortSignal.any([this.parentExec.signal, options.signal])
+      : this.parentExec.signal
+    const pending = Promise.withResolvers()
+    this.queue.push({ callId, name, args, signal, ...pending })
+    this.pump()
+    return pending.promise
+  }
+
+  pump() {
+    while (this.queue.length && !this.exclusive && this.running.size < this.maxParallel) {
+      const next = this.queue[0]
+      const parallel = this.isParallel(next.name)
+      if (!parallel && this.running.size) break
+      this.queue.shift()
+      this.exclusive = !parallel
+      const task = this.execute(next)
+      this.running.add(task)
+      void task.then(next.resolve, next.reject).finally(() => {
+        this.running.delete(task)
+        this.exclusive = false
+        this.pump()
+      })
+      if (!parallel) break
+    }
+  }
+
+  async execute({ callId, name, args, signal }) {
+    const argsObj = isPlainObject(args) ? args : {}
+    const piTool = this.piTools.get(name)
+    if (piTool) {
+      const token = Symbol('acp-codemode-nested')
+      const exec = {
+        callId,
+        rootCallId: this.parentExec.rootCallId,
+        name,
+        arguments: argsObj,
+        parent: { token: this.parentExec.token },
+        ...(this.parentExec.agent ? { agent: this.parentExec.agent } : {}),
+        signal,
+        token,
+        deferContext() {},
+      }
+      if (typeof this.ctx?.waterfall === 'function') {
+        try {
+          const gate = await this.ctx.waterfall('tools/pre-execute', exec, () => Promise.resolve({ kind: 'allow' }))
+          const decision = await resolvePreExecuteDecision(this.ctx, exec, gate)
+          if (decision.kind === 'cancel' || decision.kind === 'deny') {
+            const reason = decision.reason ?? (decision.kind === 'cancel' ? 'Tool call cancelled.' : 'Tool call denied by DSH policy.')
+            return {
+              toolCall: { id: callId, name, arguments: argsObj },
+              isError: true,
+              result: { content: [{ type: 'text', text: reason }] },
+            }
+          }
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error)
+          return {
+            toolCall: { id: callId, name, arguments: argsObj },
+            isError: true,
+            result: { content: [{ type: 'text', text: reason }] },
+          }
+        }
+      }
+      try {
+        const value = await piTool.execute(argsObj, exec)
+        const content = Array.isArray(value?.content) ? value.content : [{ type: 'text', text: JSON.stringify(value ?? null) }]
+        return {
+          toolCall: { id: callId, name, arguments: argsObj },
+          isError: false,
+          result: {
+            content,
+            ...(value?.structuredContent !== undefined ? { structuredContent: value.structuredContent } : {}),
+          },
+        }
+      } catch (error) {
+        const authored = this.structuredErrors.get(token)
+        this.structuredErrors.delete(token)
+        const message = error instanceof Error ? error.message : String(error)
+        return {
+          toolCall: { id: callId, name, arguments: argsObj },
+          isError: true,
+          result: {
+            content: authored?.content ?? [{ type: 'text', text: message }],
+            ...(authored?.value !== undefined ? { structuredContent: authored.value } : {}),
+          },
+        }
+      }
+    }
+
+    const external = this.externalTools.get(name)
+    if (external && typeof this.executeExternalTool === 'function') {
+      try {
+        const prepared = prepareArguments(external.scriptTool, argsObj, { callId })
+        const rawResult = await this.executeExternalTool(external, prepared, signal)
+        const content = Array.isArray(rawResult?.content)
+          ? rawResult.content
+          : [{ type: 'text', text: typeof rawResult === 'string' ? rawResult : JSON.stringify(rawResult ?? null) }]
+        return {
+          toolCall: { id: callId, name, arguments: prepared },
+          isError: rawResult?.isError === true,
+          result: {
+            content,
+            ...(rawResult?.structuredContent !== undefined ? { structuredContent: rawResult.structuredContent } : {}),
+          },
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        return {
+          toolCall: { id: callId, name, arguments: argsObj },
+          isError: true,
+          result: { content: [{ type: 'text', text: message }] },
+        }
+      }
+    }
+
+    return {
+      toolCall: { id: callId, name, arguments: argsObj },
+      isError: true,
+      result: { content: [{ type: 'text', text: `Unknown codemode tool: ${name}` }] },
+    }
+  }
+
+  async drain() {
+    while (this.running.size || this.queue.length) {
+      await Promise.allSettled(this.running)
+    }
+  }
+}
+
+function toScriptTool(tool) {
+  return {
+    name: tool.name,
+    description: typeof tool.description === 'string' ? tool.description : '',
+    parameters: tool.parameters ?? { type: 'object', properties: {} },
+  }
+}
+
+function buildRuntime(ctx, config, createDirectTools) {
+  const readTracker = new ReadTracker()
+  const structuredErrors = new WeakMap()
+  const stores = new SessionStoreCache()
+  const active = new Set()
+  const toolConfig = {
+    ...config,
+    tools: Array.isArray(config.tools) && config.tools.length ? config.tools : DEFAULT_PI_TOOLS,
+    codemode: false,
+    toolSearch: false,
+  }
+  const directHelper = {
+    readTracker,
+    rememberStructuredError(exec, record) {
+      structuredErrors.set(exec.token, record)
+    },
+  }
+  const piToolList = createDirectTools(toolConfig, directHelper)
+  const piTools = new Map(piToolList.map(tool => [tool.name, tool]))
+  const piScriptTools = piToolList.map(toScriptTool)
+  let runnerPool = null
+  let disposed = false
+
+  const buildCallable = externalTools => {
+    const externalMap = new Map()
+    const callable = [...piScriptTools]
+    const namespaces = new Map()
+    for (const item of Array.isArray(externalTools) ? externalTools : []) {
+      if (!item || typeof item.name !== 'string' || !item.name || piTools.has(item.name) || externalMap.has(item.name)) {
+        continue
+      }
+      const scriptTool = toScriptTool(item)
+      externalMap.set(item.name, { ...item, scriptTool })
+      callable.push(scriptTool)
+      if (typeof item.server === 'string' && item.server) {
+        namespaces.set(item.name, { name: item.server })
+      }
+    }
+    return { callable, externalMap, namespaces }
+  }
+
+  const describe = ({ externalTools = [] } = {}) => {
+    const { callable, namespaces } = buildCallable(externalTools)
+    const base = createCodemodeToolDefinition({ models: false })
+    const prepared = base.prepareLoadout({
+      callable,
+      declared: piScriptTools,
+      getExposure: name => (piTools.has(name) ? 'direct' : 'codemode'),
+      getNamespace: name => namespaces.get(name),
+      getPromptGuidelines: () => [],
+    })
+    return {
+      name: 'codemode',
+      description: prepared.descriptions.codemode ?? base.description,
+      inputSchema: structuredClone(base.parameters),
+    }
+  }
+
+  const execute = async ({ code, caller, externalTools = [], executeExternalTool, signal } = {}) => {
+    if (disposed) {
+      return { isError: true, content: [{ type: 'text', text: 'DSH codemode bridge is no longer active.' }] }
+    }
+    if (typeof code !== 'string' || !code.trim()) {
+      return { isError: true, content: [{ type: 'text', text: 'Parameter "code" must be a non-empty JavaScript string.' }] }
+    }
+    const callId = `acp_cm_${randomBytes(8).toString('hex')}`
+    const controller = new AbortController()
+    const done = Promise.withResolvers()
+    const session = caller?.session
+    const sessionId = session?.id ?? ''
+    const callRecord = {
+      controller,
+      done: done.promise,
+      session,
+      mode: ctx.sandboxPolicy.resolve({ session }).mode,
+    }
+    active.add(callRecord)
+    const combinedSignal = signal
+      ? AbortSignal.any([signal, controller.signal])
+      : controller.signal
+    const parentExec = {
+      callId,
+      rootCallId: callId,
+      name: 'codemode',
+      arguments: { code },
+      ...(caller ? { agent: caller } : {}),
+      signal: combinedSignal,
+      token: Symbol('acp-codemode'),
+      deferContext() {},
+    }
+    const { callable, externalMap, namespaces } = buildCallable(externalTools)
+    const nested = new AcpNestedCalls({
+      ctx,
+      parentExec,
+      piTools,
+      externalTools: externalMap,
+      executeExternalTool,
+      maxParallel: config.maxParallel ?? 10,
+      structuredErrors,
+    })
+    readTracker.beginBatch(callId)
+    let writes
+    const store = stores.get(sessionId)
+    const definition = createCodemodeToolDefinition({
+      runnerPool: (runnerPool ??= borrowRunnerPool()),
+      getToolNamespace: name => namespaces.get(name),
+      getToolGuidelines: () => new Map(),
+      models: false,
+      appendEntry: (_type, value) => { writes = value },
+    })
+    const context = {
+      tools: callable,
+      executeTool: (name, input, options) => nested.call(name, input, options),
+      sessionManager: {
+        getBranch: () => [{ type: 'custom', customType: 'codemode-store', data: { set: store, delete: [] } }],
+      },
+    }
+    try {
+      const native = await invoke(definition, { code }, parentExec, context)
+      let result = withCodemodeSyntaxGuidance(native, nested.nextId, combinedSignal)
+      if (writes && !result.isError) {
+        stores.applyWrites(sessionId, writes)
+      }
+      const repeatedReads = readTracker.takeBatch(callId)
+      if (!result.isError && repeatedReads.length > 0) {
+        const activeKeys = Object.keys(stores.get(sessionId)).toSorted()
+        const note = formatBatchRepeatNote(repeatedReads, activeKeys)
+        result = { ...result, content: appendTextNote(result.content, note) }
+      }
+      const content = Array.isArray(result.content)
+        ? result.content.map(sanitizeMcpBlock)
+        : [{ type: 'text', text: '' }]
+      return {
+        content,
+        ...(result.isError ? { isError: true } : {}),
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return {
+        isError: true,
+        content: [{ type: 'text', text: message }],
+      }
+    } finally {
+      readTracker.takeBatch(callId)
+      controller.abort(new Error('Script completed'))
+      await nested.drain()
+      active.delete(callRecord)
+      done.resolve()
+    }
+  }
+
+  ctx.on('session/disposed', session => {
+    stores.delete(session?.id)
+  })
+  ctx.on('session/event', (session, event) => {
+    if (event.type !== 'sandbox/mode') return
+    for (const call of active) {
+      if (call.session === session && event.data.mode !== call.mode) {
+        call.controller.abort(new Error('sandbox mode changed'))
+      }
+    }
+  }, { global: true })
+
+  const dispose = async () => {
+    disposed = true
+    const calls = [...active]
+    for (const call of calls) call.controller.abort(new Error('DSH codemode bridge disposed'))
+    await Promise.allSettled(calls.map(call => call.done))
+    stores.clear()
+    await runnerPool?.close()
+    runnerPool = null
+  }
+
+  return {
+    version: BRIDGE_VERSION,
+    priority: config.presentationOnly ? 0 : 1,
+    describe,
+    execute,
+    dispose,
+  }
+}
+
+export function registerAcpCodemodeBridge(ctx, config, createDirectTools) {
+  if (config.codemode === false) return
+  const runtime = buildRuntime(ctx, config, createDirectTools)
+  const providers = globalThis[CODEMODE_BRIDGE_KEY]?.__providers ?? new Set()
+  providers.add(runtime)
+
+  const selectActive = () => {
+    let best = null
+    for (const candidate of providers) {
+      if (!best || candidate.priority >= best.priority) best = candidate
+    }
+    return best
+  }
+
+  const syncGlobal = () => {
+    const current = selectActive()
+    if (!current) {
+      delete globalThis[CODEMODE_BRIDGE_KEY]
+      return
+    }
+    globalThis[CODEMODE_BRIDGE_KEY] = {
+      version: BRIDGE_VERSION,
+      __providers: providers,
+      describe: params => selectActive()?.describe(params),
+      execute: params => {
+        const target = selectActive()
+        if (!target) {
+          return Promise.resolve({ isError: true, content: [{ type: 'text', text: 'DSH codemode bridge is unavailable.' }] })
+        }
+        return target.execute(params)
+      },
+    }
+  }
+
+  syncGlobal()
+  ctx.effect(() => async () => {
+    providers.delete(runtime)
+    syncGlobal()
+    await runtime.dispose()
+  }, 'pi-tools: acp codemode bridge')
+}

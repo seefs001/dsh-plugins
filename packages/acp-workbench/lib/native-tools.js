@@ -170,7 +170,7 @@ function effectiveToolInput(tool) {
 }
 
 const DSH_DELEGATION_TOOLS = new Set(['list_providers', 'spawn_agent', 'list_agents', 'send_message', 'read_agent_result', 'interrupt_agent'])
-const DSH_PROXY_MCP_TOOLS = new Set(['list_tools', 'get_tool_schema', 'call_tool'])
+const DSH_PROXY_MCP_TOOLS = new Set(['list_tools', 'get_tool_schema', 'call_tool', 'codemode'])
 
 function unwrapProxyMcpCall(toolName, raw) {
   if (toolName === 'call_tool' && firstText(raw?.server) && firstText(raw?.tool)) {
@@ -599,6 +599,9 @@ export function mapToolCall(tool, terminal, options) {
   const mcp = mcpIdentity(tool ?? {}, options)
   if (mcp) {
     const argsObj = safeObject(mcp.args)
+    if ((mcp.server === 'dsh_mcp' || mcp.server === 'dsh_codemode') && mcp.name === 'codemode') {
+      return { name: 'codemode', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'mcp' }
+    }
     if (mcp.server === 'dsh_agents' && DSH_DELEGATION_TOOLS.has(mcp.name)) {
       return { name: mcp.name, argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'mcp' }
     }

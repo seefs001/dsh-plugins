@@ -10,6 +10,7 @@ import { registerOptionsRoute, selectionDefinition } from './selection.js'
 import { addPiAiRequestTransform } from './pi-ai-hook.js'
 import { messagesPrefillTransform } from './messages-prefill.js'
 import { PiExecutor } from './executor.js'
+import { registerAcpCodemodeBridge } from './acp-codemode.js'
 import { aliasToolCall } from './claude-aliases.js'
 import { runGrep } from './search.js'
 import { apply as registerSkillContext } from './skill-context.js'
@@ -146,7 +147,7 @@ function readLinesMeta(path, text, offset = 1, details) {
   return { path, offset, lines, totalLines }
 }
 
-export function createTools(ctx, config = normalizeConfig(), executor) {
+export function createTools(ctx, config = normalizeConfig(), executor, toolOptions = {}) {
   const errors = new WeakMap()
   return piDefinitions(ctx.workingDirectory.defaultDirectory, config).map(definition => ({
     ...schemaOf(definition),
@@ -372,7 +373,7 @@ export function createTools(ctx, config = normalizeConfig(), executor) {
           await operations.drain()
         }
       }
-      const content = await convertContent(ctx, result.content)
+      const content = toolOptions.rawContent ? result.content : await convertContent(ctx, result.content)
       if (result.isError) {
         const message = content.filter(block => block.type === 'text').map(block => block.text).join('\n')
         errors.set(exec.token, { message, content })
@@ -430,6 +431,8 @@ async function installRequestTransforms(ctx) {
 
 export async function apply(ctx, rawConfig = {}) {
   const config = normalizeConfig(rawConfig)
+  const createDirectTools = (toolConfig, directHelper) => createTools(ctx, toolConfig, directHelper, { rawContent: true })
+  registerAcpCodemodeBridge(ctx, config, createDirectTools)
   if (config.presentationOnly) {
     attachDshFsHostRuntime(ctx)
     registerOptionsRoute(ctx)

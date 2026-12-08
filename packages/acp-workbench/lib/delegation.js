@@ -11,6 +11,7 @@ import { resolveAdapter } from './adapters.js'
 import { formatErrorMessage } from './activity.js'
 import { safePathSegment } from './dsh-fs.js'
 import {
+  CODEMODE_SERVER_NAME,
   HOST_TOOLS_SERVER_NAME,
   MCP_META_KEYS,
   MCP_MODERN_PROTOCOL_VERSION,
@@ -19,6 +20,7 @@ import {
   buildMcpInitializeResult,
   discoverDshMcpServers,
   handleMcpBridgeRequest,
+  hasCodemodeBridge,
   isModernMcpProtocolVersion,
   listForwardedMcpTools,
   negotiateMcpProtocolVersion,
@@ -29,7 +31,7 @@ import {
 const execFileAsync = promisify(execFile)
 const STDIO_BRIDGE_PATH = fileURLToPath(new URL('./mcp-stdio.js', import.meta.url))
 const MCP_SERVER_NAME = 'dsh_agents'
-const EXCLUDED_FORWARD_SERVERS = new Set([MCP_SERVER_NAME, MCP_PROXY_SERVER_NAME])
+const EXCLUDED_FORWARD_SERVERS = new Set([MCP_SERVER_NAME, MCP_PROXY_SERVER_NAME, CODEMODE_SERVER_NAME])
 const DSH_AGENTS_MCP_INSTRUCTIONS = [
   'This session runs inside DeepSeek Harness (DSH).',
   'When delegating subtasks (subject to user and workspace delegation rules), prefer dsh_agents (list_providers, spawn_agent, list_agents, send_message, read_agent_result, interrupt_agent) instead of CLI built-in subagent/task/swarm tools so child sessions appear in the DSH subagent tree and can run on any DSH or ACP engine.',
@@ -406,26 +408,49 @@ export class DelegationHub {
     return discoverDshMcpServers(this.ctx, caller, this.excludedForwardServersFor(providerOrId))
   }
 
+  isCodemodeAllowedFor(providerOrId) {
+    if (!hasCodemodeBridge()) return false
+    const provider = typeof providerOrId === 'string'
+      ? this.manager?.store?.providers?.get?.(providerOrId)
+      : providerOrId
+    const extra = Array.isArray(provider?.excludedMcpServers) ? provider.excludedMcpServers : []
+    return !extra.includes(CODEMODE_SERVER_NAME)
+  }
+
   buildHostBridgePrompt(session, adapter) {
     const dshSessionId = session?.native?.sessionId
     if (!dshSessionId) return ''
     const caller = this.ctx.agents?.get?.(dshSessionId)
     const forwarded = this.forwardedServerNames(caller, session?.providerId)
+    const codemodeEnabled = this.isCodemodeAllowedFor(session?.providerId)
     const resolvedAdapter = adapter ?? resolveAdapter({
       providerId: session?.providerId,
       capabilities: session?.capabilities,
     })
     const lines = [
       'DSH Host Bridge:',
-      '- This session runs inside DeepSeek Harness (DSH). Keep your own built-in tools for file/code operations (prefer dedicated file read/edit tools over shell cat/bat so DSH renders native tool rows).',
+      codemodeEnabled
+        ? '- This session runs inside DeepSeek Harness (DSH). Keep your own built-in tools for single-file read/edit operations (prefer dedicated file read/edit tools over shell cat/bat so DSH renders native tool rows); use `codemode` below for multi-file batches or cross-tool orchestration.'
+        : '- This session runs inside DeepSeek Harness (DSH). Keep your own built-in tools for file/code operations (prefer dedicated file read/edit tools over shell cat/bat so DSH renders native tool rows).',
       '- DSH host state is also accessible as local files under DSH-FS roots (see the `<dsh-fs>` snapshot in this conversation; read `<dir>/_SCHEMA.md` before writing to a writable area and never edit read-only projections).',
       '- Subagents (only when authorized by user/workspace rules): prefer the `dsh_agents` MCP tools instead of built-in `invoke_subagent`, `Agent`, `Task`, `swarm`, or `run_workflow`, so children integrate into the DSH subagent tree and can target any DSH or ACP engine. Call them directly without reading local MCP schema JSON files: `list_providers({includeModels?})`, `spawn_agent({prompt, name?, label?, provider?, model?, reasoningEffort?, modeId?, isolation?: "inherit"|"worktree", branch?, baseRef?, notifyOnFinish?})`, `list_agents({})`, `send_message({agent, message, behavior?: "followup"|"steer"|"interrupt"})`, `read_agent_result({agent, tailTurns?})`, `interrupt_agent({agent})`. By default, omit `provider`, `model`, and `modeId` in `spawn_agent` to inherit the current session engine, model, and mode/permissions unless the user explicitly asks for another.',
     ]
+    if (codemodeEnabled) {
+      const targetHint = resolvedAdapter?.compactMcpBridge
+        ? 'Call `dsh_mcp` `codemode({code})` directly without reading local `dsh_mcp/*.json` files'
+        : `Call \`${CODEMODE_SERVER_NAME}\` \`codemode({code})\``
+      lines.push(`- Batch execution (\`codemode\`): ${targetHint} whenever a step needs 3+ file reads/searches/edits, cross-file filtering/aggregation, or combining local files with \`dsh_tools\` / DSH MCP tools in one turn. Pass raw JS (no code fence; top-level \`await\`, \`return\`, and \`Promise.all\` work; default ~8 KB fair multi-item output budget, override line 1 with \`// @options: {"max_output_tokens": 4000}\`).`)
+      lines.push('  - Sandbox built-ins: `tools.read({path, offset?, limit?})`, `tools.edit({path, edits: [{oldText, newText}]})`, `tools.write({path, content})`, `tools.grep({pattern, path?, glob?, ignoreCase?, literal?, context?, limit?})`, `tools.find({pattern, path?, limit?})`, `tools.ls({path?, limit?})`, `tools.bash({command, timeout?})`.')
+      lines.push('  - Host & MCP tools in sandbox: call `dsh_tools` as `await tools.<name>(args)` and other DSH MCP tools as `await tools.mcp__<server>__<tool>(args)`. Use `await searchTools(query)` / `await describeTool(name)` to inspect schemas, and `store(key, value)` / `load(key)` to reuse state across turns.')
+    }
     if (forwarded.length) {
       const list = forwarded.slice(0, 12).join(', ')
       const more = forwarded.length > 12 ? `, +${forwarded.length - 12} more` : ''
       if (resolvedAdapter?.compactMcpBridge) {
-        lines.push(`- Additional DSH MCP servers (${list}${more}) are available via the \`dsh_mcp\` MCP proxy. Call directly without reading local \`dsh_mcp/*.json\` files: \`list_tools({server?})\`, \`get_tool_schema({server, tool})\`, \`call_tool({server, tool, arguments})\`. If this CLI already mounts a server natively, prefer the direct native MCP tool.`)
+        const proxyCalls = codemodeEnabled
+          ? '`list_tools({server?})`, `get_tool_schema({server, tool})`, `call_tool({server, tool, arguments})`, `codemode({code})`'
+          : '`list_tools({server?})`, `get_tool_schema({server, tool})`, `call_tool({server, tool, arguments})`'
+        lines.push(`- Additional DSH MCP servers (${list}${more}) are available via the \`dsh_mcp\` MCP proxy. Call directly without reading local \`dsh_mcp/*.json\` files: ${proxyCalls}. If this CLI already mounts a server natively, prefer the direct native MCP tool.`)
       } else {
         lines.push(`- Additional DSH MCP servers mounted for this session: ${list}${more}.`)
       }
@@ -509,18 +534,27 @@ export class DelegationHub {
       capabilities: session?.capabilities,
     })
     const resuming = Boolean(session?.remoteId)
+    const codemodeEnabled = this.isCodemodeAllowedFor(session?.providerId)
     if (resolvedAdapter?.compactMcpBridge) {
       const hadProxy = resuming && Array.isArray(session.injectedMcp)
         ? session.injectedMcp.some(item => item?.name === MCP_PROXY_SERVER_NAME)
         : null
       const needsProxy = hadProxy !== null
         ? hadProxy
-        : this.forwardedServerNames(caller, session?.providerId).length > 0
+        : (this.forwardedServerNames(caller, session?.providerId).length > 0 || codemodeEnabled)
       if (needsProxy) {
         const proxyUrl = this.endpointUrl(MCP_PROXY_SERVER_NAME)
         if (proxyUrl) entries.push(this.mcpEntry(MCP_PROXY_SERVER_NAME, proxyUrl, token, supportsHttp))
       }
       return entries
+    }
+    const hadCodemode = resuming && Array.isArray(session.injectedMcp)
+      ? session.injectedMcp.some(item => item?.name === CODEMODE_SERVER_NAME)
+      : null
+    const needsCodemode = hadCodemode !== null ? hadCodemode : codemodeEnabled
+    if (needsCodemode) {
+      const codemodeUrl = this.endpointUrl(CODEMODE_SERVER_NAME)
+      if (codemodeUrl) entries.push(this.mcpEntry(CODEMODE_SERVER_NAME, codemodeUrl, token, supportsHttp))
     }
     const forwarded = resuming && Array.isArray(session.frozenForwardedMcpServers)
       ? session.frozenForwardedMcpServers
@@ -1137,6 +1171,7 @@ export class DelegationHub {
           signal: controller.signal,
           headers: req.headers,
           excludedNames: this.excludedForwardServersFor(binding.providerId),
+          allowCodemode: this.isCodemodeAllowedFor(binding.providerId),
         })
         const headers = { ...sessionHeader, ...outcome.headers }
         if (outcome.body === null) {
