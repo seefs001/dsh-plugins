@@ -3,6 +3,8 @@ window.__ModuleLoader__.load({
   chunk: 'client.page.js',
   factory(require) {
     const React = require('react')
+    let ReactDOM = null
+    try { ReactDOM = require('react-dom') } catch {}
     const {
       Button, Checkbox, CodeBlock, Input, Menu, Modal, PathLabel, SegmentedTabs, StateDot, Tag, Tooltip,
       IconChevronRightOutlineRegular, IconCloseOutlineRegular,
@@ -88,42 +90,83 @@ window.__ModuleLoader__.load({
         function usePopover() {
           const [open, setOpen] = React.useState(false)
           const ref = React.useRef(null)
+          const popRef = React.useRef(null)
+          const triggerRef = React.useRef(null)
+          const [pos, setPos] = React.useState(null)
+          const closeAndFocus = React.useCallback(() => {
+            setOpen(false)
+            triggerRef.current?.focus?.()
+          }, [])
           React.useEffect(() => {
-            if (!open) return undefined
-            const down = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
+            if (!open) { setPos(null); return undefined }
+            const updatePos = () => {
+              const anchor = ref.current
+              if (!anchor || typeof window === 'undefined') return
+              const rect = anchor.getBoundingClientRect()
+              const maxW = Math.min(280, Math.max(180, window.innerWidth - 32))
+              const left = Math.max(12, Math.min(rect.left, window.innerWidth - maxW - 12))
+              const popH = popRef.current?.offsetHeight || 220
+              const below = rect.bottom + 6
+              const top = below + popH > window.innerHeight - 12 && rect.top - 6 - popH >= 12
+                ? rect.top - 6 - popH
+                : Math.min(below, Math.max(12, window.innerHeight - popH - 12))
+              setPos({ top: Math.round(top), left: Math.round(left) })
+            }
+            updatePos()
+            const down = e => {
+              if (ref.current?.contains(e.target) || popRef.current?.contains(e.target)) return
+              setOpen(false)
+            }
             const key = e => {
               if (!e.isComposing && e.keyCode !== 229 && e.key === 'Escape') {
+                if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+                e.preventDefault()
                 e.stopPropagation()
-                setOpen(false)
-                ref.current?.querySelector('button')?.focus()
+                closeAndFocus()
               }
             }
             document.addEventListener('pointerdown', down, true)
             document.addEventListener('keydown', key, true)
-            return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true) }
-          }, [open])
-          return { open, setOpen, ref }
+            window.addEventListener('resize', updatePos)
+            window.addEventListener('scroll', updatePos, true)
+            return () => {
+              document.removeEventListener('pointerdown', down, true)
+              document.removeEventListener('keydown', key, true)
+              window.removeEventListener('resize', updatePos)
+              window.removeEventListener('scroll', updatePos, true)
+            }
+          }, [open, closeAndFocus])
+          return { open, setOpen, closeAndFocus, ref, popRef, triggerRef, pos }
         }
 
         function EmojiPicker({ value, onChange }) {
           const pop = usePopover()
           const trigger = h('button', {
+            ref: pop.triggerRef,
             type: 'button', className: 'rlp-icon-btn', title: Tooltip ? undefined : t('pickIcon'), 'aria-label': t('pickIcon'),
             'aria-haspopup': 'dialog', 'aria-expanded': pop.open, onClick: () => pop.setOpen(!pop.open),
           }, value || '🎭')
+          const canPortal = typeof ReactDOM?.createPortal === 'function' && typeof document !== 'undefined' && Boolean(document.body)
+          const popEl = pop.open ? h('div', {
+            ref: pop.popRef,
+            className: canPortal ? 'rlp-pop rlp-pop-portal rlp-emoji' : 'rlp-pop left rlp-emoji',
+            style: canPortal && pop.pos ? { top: `${pop.pos.top}px`, left: `${pop.pos.left}px` } : undefined,
+            role: 'dialog',
+            'aria-label': t('pickIcon'),
+          },
+          h('div', { className: 'rlp-emoji-grid' }, EMOJIS.map(emoji => h('button', {
+            key: emoji, type: 'button', 'aria-pressed': emoji === value,
+            onClick: () => { onChange(emoji); pop.closeAndFocus() },
+          }, emoji))),
+          h(Input, {
+            className: 'rlp-emoji-custom',
+            value, placeholder: t('iconCustom'), 'aria-label': t('iconCustom'), maxLength: 8,
+            onChange: e => onChange(e.target.value),
+            onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) pop.closeAndFocus() },
+          })) : null
           return h('div', { className: 'rlp-pop-anchor', ref: pop.ref },
             Tooltip ? h(Tooltip, { label: t('pickIcon'), side: 'top', delayMs: 400, disabled: pop.open, portal: true }, trigger) : trigger,
-            pop.open ? h('div', { className: 'rlp-pop left rlp-emoji', role: 'dialog', 'aria-label': t('pickIcon') },
-              h('div', { className: 'rlp-emoji-grid' }, EMOJIS.map(emoji => h('button', {
-                key: emoji, type: 'button', 'aria-pressed': emoji === value,
-                onClick: () => { onChange(emoji); pop.setOpen(false) },
-              }, emoji))),
-              h(Input, {
-                className: 'rlp-emoji-custom',
-                value, placeholder: t('iconCustom'), 'aria-label': t('iconCustom'), maxLength: 8,
-                onChange: e => onChange(e.target.value),
-                onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) pop.setOpen(false) },
-              })) : null)
+            popEl ? (canPortal ? ReactDOM.createPortal(popEl, document.body) : popEl) : null)
         }
 
         function MoreMenu({ items }) {
@@ -186,8 +229,8 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'rlp-skill-fold', 'aria-expanded': open, onClick: onToggle },
                 h('span', { className: 'rl-chev', 'data-open': open ? 'true' : 'false' }, h(IconChevronRightOutlineRegular, { size: 12 })),
                 invalid ? h(StateDot, { state: 'error', size: 7 }) : null,
-                h('span', { className: `rlp-skill-name${skill.name ? '' : ' placeholder'}` }, skill.name || t('untitledSkill')),
-                h('span', { className: 'rlp-skill-desc' }, skill.description)),
+                h('span', { className: `rlp-skill-name${skill.name ? '' : ' placeholder'}`, title: skill.name || t('untitledSkill') }, skill.name || t('untitledSkill')),
+                skill.description ? h('span', { className: 'rlp-skill-desc', title: skill.description }, skill.description) : null),
               (() => {
                 const removeBtn = h(Button, {
                   size: 'sm', variant: 'ghost', className: 'rlp-danger-text',
@@ -290,7 +333,7 @@ window.__ModuleLoader__.load({
                 workspacePaths.length ? h('datalist', { id: 'rlp-workspace-paths' }, workspacePaths.map(p => h('option', { key: p, value: p }))) : null,
                 h(Button, {
                   size: 'sm', variant: 'outline',
-                  icon: catalog.status === 'loading' ? h(StateDot, { state: 'ongoing', size: 12 }) : h(IconRefreshOutlineRegular, { size: 13 }),
+                  icon: catalog.status === 'loading' ? h(StateDot, { state: 'ongoing' }) : h(IconRefreshOutlineRegular, { size: 13 }),
                   disabled: catalog.status === 'loading',
                   onClick: () => void load(),
                 }, t('localLoad'))),
@@ -468,7 +511,11 @@ window.__ModuleLoader__.load({
           saveRef.current = save
           React.useEffect(() => {
             const key = e => {
-              if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); saveRef.current() }
+              if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
+                if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+                e.preventDefault()
+                saveRef.current()
+              }
             }
             document.addEventListener('keydown', key)
             return () => document.removeEventListener('keydown', key)
@@ -758,10 +805,10 @@ window.__ModuleLoader__.load({
                             h('span', { className: 'rlp-item-icon', 'aria-hidden': true }, form.icon || '🎭'),
                             h('span', { className: 'rlp-item-body' },
                               h('span', { className: 'rlp-item-top' },
-                                h('span', { className: 'rlp-item-name' }, form.name || t('namePlaceholder')),
+                                h('span', { className: 'rlp-item-name', title: form.name || t('namePlaceholder') }, form.name || t('namePlaceholder')),
                                 usage[key] ? h(StateDot, { state: 'done', size: 6 }) : null,
                                 dirty ? h(StateDot, { state: 'warning', size: 6 }) : null),
-                              form.description ? h('span', { className: 'rlp-item-desc' }, form.description) : null,
+                              form.description ? h('span', { className: 'rlp-item-desc', title: form.description }, form.description) : null,
                               meta ? h('span', { className: 'rlp-item-meta' }, meta) : null)))
                         }))),
 
@@ -819,7 +866,7 @@ window.__ModuleLoader__.load({
 .rlp-item{display:flex;align-items:flex-start;gap:10px;width:100%;padding:9px 10px;border:.5px solid transparent;border-radius:var(--dsw-radius-md,12px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color .15s,border-color .15s}
 @media (hover:hover){.rlp-item:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .rlp-item[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l2)}
-.rlp-item-icon{flex:0 0 30px;height:30px;display:grid;place-items:center;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform);font-size:16px;line-height:1}
+.rlp-item-icon{flex:0 0 30px;height:30px;display:grid;place-items:center;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-tile-fill);font-size:16px;line-height:1}
 .rlp-item-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .rlp-item-top{display:flex;align-items:center;gap:6px;min-width:0}
 .rlp-item-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;font-size:13px;line-height:18px}
@@ -837,7 +884,7 @@ window.__ModuleLoader__.load({
 .rlp-dirty[data-tone=ok]{background:var(--dsw-alias-state-success-tertiary);border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 30%,transparent);color:var(--dsw-alias-state-success-primary)}
 .rlp-dirty-msg{flex:1 1 auto;min-width:0;font-weight:500}
 .rlp-kbd{color:var(--dsw-alias-label-tertiary);font-size:11px;white-space:nowrap}
-.rlp-banner{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.rlp-banner{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l1);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .rlp-banner[data-tone=warn]{border-color:var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary)}
 .rlp-banner[data-tone=warn]>svg{color:var(--dsw-alias-state-warn-primary)}
 .rlp-banner[data-tone=error]{color:var(--dsw-alias-state-error-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 28%,transparent);background:var(--dsw-alias-interactive-bg-hover-danger)}
@@ -858,7 +905,7 @@ window.__ModuleLoader__.load({
 .rlp-meter b{font-weight:400;font-variant-numeric:tabular-nums}
 .rlp-meter b.over{color:var(--dsw-alias-state-error-primary)}
 .rlp-ref-pills{display:flex;flex-wrap:wrap;gap:6px}
-.rlp-ref-pill{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 6px 0 9px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-module-platform);font:12px/18px var(--rlp-mono);color:var(--dsw-alias-label-primary)}
+.rlp-ref-pill{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 6px 0 9px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-card-tile-fill);font:12px/18px var(--rlp-mono);color:var(--dsw-alias-label-primary)}
 .rlp-ref-pill[data-missing=true]{border-color:var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary)}
 .rlp-ref-x{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;border:0;border-radius:999px;background:transparent;color:inherit;cursor:pointer;opacity:.7}
 @media (hover:hover){.rlp-ref-x:hover{opacity:1;background:var(--dsw-alias-interactive-bg-hover)}}
@@ -875,10 +922,11 @@ window.__ModuleLoader__.load({
 .rlp-skill-head{display:flex;align-items:center;gap:6px;padding:6px 8px 6px 6px}
 .rlp-skill-fold{flex:1;display:flex;align-items:center;gap:8px;min-width:0;height:30px;padding:0 6px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
 @media (hover:hover){.rlp-skill-fold:hover{background:var(--dsw-alias-interactive-bg-hover)}}
-.rlp-skill-name{flex:none;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px/18px var(--rlp-mono);font-weight:500}
+.rlp-skill-name{flex:0 1 auto;min-width:0;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px/18px var(--rlp-mono);font-weight:500}
+.rlp-skill-name:last-child{max-width:none}
 .rlp-skill-name.placeholder{color:var(--dsw-alias-label-tertiary);font-weight:400}
 .rlp-skill-desc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-size:12px}
-.rlp-skill-body{display:flex;flex-direction:column;gap:12px;padding:12px 14px 14px;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-module-platform)}
+.rlp-skill-body{display:flex;flex-direction:column;gap:12px;padding:12px 14px 14px;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
 .rlp-skill-body textarea{min-height:200px}
 .rlp-row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:12px}
 @container (max-width:600px){.rlp-row2{grid-template-columns:1fr}}
@@ -888,6 +936,9 @@ window.__ModuleLoader__.load({
 .rlp-cat-row code{font-family:var(--rlp-mono)}
 .rlp-pop-anchor{position:relative}
 .rlp-pop{position:absolute;z-index:20;top:calc(100% + 6px);min-width:180px;max-width:calc(100vw - 24px);padding:4px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
+body[data-ds-dark-theme] .rlp-pop{--dsw-elevation-stroke-color:var(--dsw-alias-border-l3)}
+.rlp-pop.rlp-pop-portal{position:fixed;z-index:60;box-sizing:border-box}
+.rlp-pop.rlp-pop-portal *,.rlp-pop.rlp-pop-portal *::before,.rlp-pop.rlp-pop-portal *::after{box-sizing:border-box}
 @media (max-width:768px),(pointer:coarse){.rlp-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
 .rlp-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 .rlp-pop.left{left:0}
@@ -904,7 +955,7 @@ window.__ModuleLoader__.load({
 .rlp-mono-input input{font-family:var(--rlp-mono);font-size:12.5px}
 @media (max-width:768px){.rlp-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}.rlp-head-copy{display:contents}.rlp-head-actions{grid-column:2;grid-row:1}.rlp-note{grid-column:1/-1;grid-row:2}.rlp-list{flex-direction:row;align-items:center;max-height:none;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px;border:0;background:transparent;gap:6px}.rlp-list::-webkit-scrollbar{display:none}.rlp-list>li{flex:none}.rlp-item{flex:none;width:auto;max-width:220px;align-items:center;gap:6px;min-height:36px;padding:5px 12px 5px 8px;border-color:var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-card-fill)}.rlp-item[aria-current=true]{border-color:var(--dsw-alias-state-business-primary)}.rlp-item-icon{flex:0 0 20px;height:20px;background:transparent;font-size:15px}.rlp-item-desc,.rlp-item-meta{display:none}.rlp-hero,.rlp-box{padding:14px}.rlp-hero-top{gap:10px}.rlp-icon-btn{width:44px;height:44px;font-size:22px}.rlp-page textarea.rlp-prompt{min-height:220px}}
 @media (hover:none),(pointer:coarse){.rlp-kbd{display:none}}
-@media (pointer:coarse){.rlp-page input,.rlp-page textarea,.rlp-mono-input input{font-size:16px}.rlp-page input{min-height:40px}.rlp-chip{min-height:36px;padding:0 12px}.rlp-item{min-height:38px}.rlp-skill-fold{min-height:38px}.rlp-ref-pill{min-height:32px}.rlp-ref-x{width:28px;height:28px}.rlp-emoji{width:min(280px,calc(100vw - 32px))}.rlp-emoji-grid{grid-template-columns:repeat(6,1fr);gap:4px}.rlp-emoji-grid button{height:38px}}
+@media (pointer:coarse){.rlp-page input,.rlp-page textarea,.rlp-mono-input input,.rlp-emoji input{font-size:16px}.rlp-chip{min-height:36px;padding:0 12px}.rlp-item{min-height:38px}.rlp-skill-fold{min-height:38px}.rlp-ref-pill{min-height:32px}.rlp-ref-x{width:28px;height:28px}.rlp-emoji{width:min(280px,calc(100vw - 32px))}.rlp-emoji-grid{grid-template-columns:repeat(6,1fr);gap:4px}.rlp-emoji-grid button{height:38px}}
 @media (prefers-reduced-motion:reduce){.rlp-chip,.rlp-item,.rlp-icon-btn,.rl-chev{transition:none}}
 ` },
     },

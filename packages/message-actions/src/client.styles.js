@@ -1,5 +1,5 @@
 export const CSS = `
-.dma-entry.dma-entry{height:28px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}
+.dma-entry.dma-entry{width:28px;height:28px;padding:0;color:var(--dsw-alias-label-secondary)}
 [role="presentation"]:has(>.dma-dialog){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 .dma-dialog.dma-dialog{width:min(780px,100%);max-height:min(800px,100%);overflow:hidden;font-size:14px;line-height:1.6}
 .dma-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
@@ -29,7 +29,7 @@ export const CSS = `
 .dma-error{margin:0;padding:10px 12px;border:.5px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 24%,transparent);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);font-size:12px;overflow-wrap:anywhere}
 .dma-status{display:inline-flex;align-items:center;gap:7px;min-height:20px;margin:0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .dma-status-dot{width:6px;height:6px;flex:none;border-radius:50%;corner-shape:round;background:var(--dsw-alias-label-tertiary)}
-.dma-status.is-busy .dma-status-dot{width:12px;height:12px;border:1.5px solid var(--dsw-alias-border-l3);border-top-color:var(--dsw-alias-label-secondary);background:transparent;animation:dma-spin .8s linear infinite}
+.dma-status.is-busy .dma-status-dot{box-sizing:border-box;width:14px;height:14px;border:1.5px solid var(--dsw-alias-border-l3);border-top-color:var(--dsw-alias-label-secondary);background:transparent;transform-origin:center;will-change:transform;animation:dma-spin .8s linear infinite}
 .dma-result{margin:0;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:14px;line-height:1.8;user-select:text}
 .dma-markdown{white-space:normal}
 .dma-markdown p,.dma-markdown ul,.dma-markdown ol,.dma-markdown blockquote,.dma-markdown pre,.dma-markdown .dma-table{margin:16px 0}
@@ -39,15 +39,15 @@ export const CSS = `
 .dma-markdown ul,.dma-markdown ol{padding-left:24px}.dma-markdown li+li{margin-top:5px}.dma-markdown li>p{margin:8px 0}.dma-markdown li>ul,.dma-markdown li>ol{margin:6px 0}
 .dma-markdown .contains-task-list{list-style:none;padding-left:4px}.dma-markdown .task-list-item input{margin-right:8px;accent-color:var(--dsw-alias-brand-primary)}
 .dma-markdown blockquote{padding:2px 0 2px 14px;border-left:3px solid var(--dsw-alias-border-l3);color:var(--dsw-alias-label-secondary)}.dma-markdown blockquote>:first-child{margin-top:0}.dma-markdown blockquote>:last-child{margin-bottom:0}
-.dma-markdown code{padding:2px 5px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-module-platform);font:12px/1.7 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
-.dma-markdown pre{max-width:100%;padding:14px 16px;overflow-x:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-module-platform);white-space:pre;overflow-wrap:normal}
+.dma-markdown code{padding:2px 5px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-markdown-inline-code);font:12px/1.7 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
+.dma-markdown pre{max-width:100%;padding:14px 16px;overflow-x:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);white-space:pre;overflow-wrap:normal}
 .dma-markdown pre code{padding:0;border-radius:0;background:transparent;font-size:12px}
 .dma-markdown a{color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary));text-decoration:underline;text-underline-offset:3px}
 .dma-markdown hr{margin:24px 0;border:0;border-top:.5px solid var(--dsw-alias-border-l2)}
 .dma-table{max-width:100%;overflow-x:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px)}
 .dma-markdown table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.7}
 .dma-markdown th,.dma-markdown td{padding:9px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);text-align:left;vertical-align:top}
-.dma-markdown th{background:var(--dsw-alias-bg-module-platform);font-weight:500}.dma-markdown tr:last-child td{border-bottom:0}
+.dma-markdown th{background:var(--dsw-alias-card-fill);font-weight:500}.dma-markdown tr:last-child td{border-bottom:0}
 .dma-markdown a:focus-visible,.dma-markdown pre:focus-visible,.dma-table:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
 .dma-skeleton{display:flex;flex-direction:column;gap:12px;min-height:120px;padding:12px 0}
 .dma-skeleton span{height:10px;width:100%;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-skeleton);animation:dma-pulse 1.6s ease-in-out infinite}
@@ -57,10 +57,8 @@ export const CSS = `
 .dma-source-code.dma-source-code,.dma-source-code.dma-source-code:not(:last-child){margin:0}
 .dma-source-code pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .dma-source-label{margin-top:4px}
-@media(hover:hover){.dma-entry{opacity:.45;transition:opacity 120ms ease}[data-turn-tail]:is(:hover,:focus-within) .dma-entry,.dma-entry:is(:hover,:focus-visible){opacity:1}}
-@media(hover:none){.dma-entry{opacity:1}}
 @keyframes dma-spin{to{transform:rotate(360deg)}}@keyframes dma-pulse{50%{opacity:.4}}
-@media(prefers-reduced-motion:reduce){.dma-status-dot,.dma-skeleton span{animation:none}.dma-entry{transition:none}}
+@media(prefers-reduced-motion:reduce){.dma-status-dot,.dma-skeleton span{animation:none}}
 @media(max-width:767px){.dma-dialog.dma-dialog{width:100%;max-height:100%;border-radius:var(--dsw-radius-xl,16px)}.dma-settings-header{flex-wrap:wrap}.dma-field{grid-template-columns:minmax(0,1fr);gap:6px}}
 @media(pointer:coarse){.dma-settings button{min-height:44px}.dma-select-btn.dma-select-btn{font-size:16px}}
 .dma-tv{display:flex;flex-direction:column}

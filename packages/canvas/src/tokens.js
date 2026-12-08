@@ -51,6 +51,7 @@ export const canvasPaletteDark = {
   textQuaternary: '#818b9e',
   textLink: '#6ea8fe',
   textOnAccent: '#ffffff',
+  textOnColor: '#ffffff',
   fillPrimary: 'rgba(255, 255, 255, 0.10)',
   fillSecondary: 'rgba(255, 255, 255, 0.06)',
   fillTertiary: 'rgba(255, 255, 255, 0.035)',
@@ -85,6 +86,7 @@ export const canvasPaletteLight = {
   textQuaternary: '#626976',
   textLink: '#2563eb',
   textOnAccent: '#ffffff',
+  textOnColor: '#ffffff',
   fillPrimary: 'rgba(17, 24, 39, 0.08)',
   fillSecondary: 'rgba(17, 24, 39, 0.05)',
   fillTertiary: 'rgba(17, 24, 39, 0.03)',
@@ -161,6 +163,7 @@ function buildTheme(kind, basePalette, overrides = {}) {
       quaternary: palette.textQuaternary,
       link: palette.textLink,
       onAccent: palette.textOnAccent,
+      onColor: palette.textOnColor,
     },
     fill: {
       primary: palette.fillPrimary,

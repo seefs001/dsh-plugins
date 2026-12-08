@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
       Tooltip,
       IconCheckOutlineRegular,
       IconCopyOutlineRegular,
+      writeClipboard,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'quoteJump'
@@ -167,7 +168,7 @@ window.__ModuleLoader__.load({
         timer: setTimeout(dismissReturn, RETURN_MS),
         onScroll: () => { if (Math.abs(scroller.scrollTop - origin.top) < RETURN_SLOP) dismissReturn() },
         onKey: event => {
-          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return
+          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]')) return
           event.preventDefault()
           back()
         },
@@ -216,25 +217,33 @@ window.__ModuleLoader__.load({
     const plainQuoteBody = text => String(text ?? '').replace(/^>[ \t]?/gmu, '').trim()
 
     async function copyText(text) {
+      if (typeof writeClipboard === 'function') {
+        try {
+          return Boolean(await writeClipboard(text))
+        } catch {}
+      }
       if (navigator.clipboard?.writeText) {
         try {
           await navigator.clipboard.writeText(text)
           return true
         } catch {}
       }
+      const prev = document.activeElement
+      let ta = null
       try {
-        const ta = document.createElement('textarea')
+        ta = document.createElement('textarea')
         ta.value = text
         ta.setAttribute('readonly', '')
         ta.style.position = 'fixed'
         ta.style.opacity = '0'
         document.body.appendChild(ta)
         ta.select()
-        const ok = document.execCommand('copy')
-        ta.remove()
-        return ok
+        return document.execCommand('copy')
       } catch {
         return false
+      } finally {
+        ta?.remove()
+        if (prev instanceof HTMLElement && prev.isConnected) prev.focus({ preventScroll: true })
       }
     }
 
@@ -364,9 +373,9 @@ window.__ModuleLoader__.load({
 [data-dqj-flash]{border-radius:var(--dsw-radius-xs,4px);animation:dqj-flash 1800ms cubic-bezier(.22,1,.36,1) forwards}
 @keyframes dqj-flash{0%,28%{background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}100%{background-color:transparent;box-shadow:0 0 0 6px transparent}}
 .dqj-return{position:fixed;z-index:40;display:inline-flex;align-items:center;height:28px;padding:0 12px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);cursor:pointer}
-@media (hover:hover){.dqj-return:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+@media (hover:hover){.dqj-return:hover{background:var(--dsw-alias-interactive-bg-hover-solid)}}
 .dqj-return:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-@media (max-width:768px){.dqj-trigger{max-width:calc(100vw - 64px)}.dqj-return{top:auto!important;bottom:calc(16px + env(safe-area-inset-bottom,0px));right:max(12px,env(safe-area-inset-right,0px))!important}}
+@media (max-width:768px){.dqj-trigger{max-width:calc(100vw - 64px)}.dqj-return{top:calc(52px + env(safe-area-inset-top,0px))!important;bottom:auto!important;right:max(12px,env(safe-area-inset-right,0px))!important}}
 @media (pointer:coarse){.dqj-copy{width:36px;height:36px}.dqj-return{min-height:36px;padding:0 14px}}
 @media (prefers-reduced-motion:reduce){.dqj-trigger,.dqj-copy{transition:none}[data-dqj-flash]{animation:none;background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}}
 ` },

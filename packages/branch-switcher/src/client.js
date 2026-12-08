@@ -6,11 +6,10 @@ window.__ModuleLoader__.load({
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const {
       DisclosureRow, TextShimmer,
-      Menu, Modal, Button, Input, Tooltip,
+      Menu, Modal, Button, Tooltip,
       IconBranchOutlineRegular,
       IconCheckOutlineRegular,
       IconPlusOutlineRegular,
-      IconSearchOutlineRegular,
       IconChevronDownOutlineRegular,
       IconInspectOutlineRegular,
     } = prim
@@ -52,10 +51,6 @@ window.__ModuleLoader__.load({
       if (Button) return h(Button, { variant, size, icon, ...rest }, ...children)
       return h('button', { type: 'button', ...rest }, icon, ...children)
     }
-    function renderInput({ icon, className, ...rest }) {
-      if (Input) return h(Input, { icon, className, ...rest })
-      return h('input', { className, ...rest })
-    }
     function BranchIcon() {
       if (IconBranchOutlineRegular) return h(IconBranchOutlineRegular, { size: 14 })
       return null
@@ -70,10 +65,6 @@ window.__ModuleLoader__.load({
     }
     function CheckIcon() {
       if (IconCheckOutlineRegular) return h(IconCheckOutlineRegular, { size: 12 })
-      return null
-    }
-    function SearchIcon() {
-      if (IconSearchOutlineRegular) return h(IconSearchOutlineRegular, { size: 14 })
       return null
     }
     return {
@@ -288,12 +279,7 @@ window.__ModuleLoader__.load({
                 onSelect: name => { requestSwitchBranch(name) },
                 onClose: close,
               }, menuExtra)
-              : (open ? h('div', { role: 'dialog', 'aria-label': t('switch'), className: 'dbs-menu' },
-                renderInput({
-                  type: 'search', icon: h(SearchIcon), placeholder: t('search'), 'aria-label': t('search'),
-                  value: query, disabled: pending, onChange: event => setQuery(event.target.value),
-                }),
-                menuExtra) : null))
+              : null)
         }
         function BranchToolRow({ phase, block, inspect, useDisclosure }) {
           const { expanded, toggle } = useDisclosure()
@@ -410,7 +396,7 @@ window.__ModuleLoader__.load({
 .dbs-confirm-branch{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .dbs-confirm-branch svg{flex:none}
 .dbs-confirm-branch.is-target{font-weight:600;color:var(--dsw-alias-label-primary)}
-.dbs-confirm-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dbs-confirm-text{min-width:0;white-space:normal;overflow-wrap:anywhere}
 .dbs-confirm-arrow{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px}
 .dbs-confirm-inline{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .dbs-confirm-inline-label{max-width:200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;color:var(--dsw-alias-label-primary)}

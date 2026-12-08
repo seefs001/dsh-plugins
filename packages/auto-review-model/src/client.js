@@ -10,8 +10,10 @@ window.__ModuleLoader__.load({
       IconRightUpOutlineRegular,
       IconShieldOutlineRegular,
       Menu,
+      MenuSurface,
       Modal,
       Tooltip,
+      isBehindModal,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const MAX_LOG = 200
@@ -432,10 +434,12 @@ window.__ModuleLoader__.load({
               onClose()
             }
             const onKey = e => {
-              if (e.key === 'Escape') {
-                onClose()
-                anchor.current?.focus?.()
-              }
+              if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
+              if (typeof isBehindModal === 'function' && isBehindModal(ref.current)) return
+              if (document.querySelector('[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]')) return
+              e.preventDefault()
+              onClose()
+              anchor.current?.focus?.()
             }
             document.addEventListener('pointerdown', onDown, true)
             document.addEventListener('keydown', onKey)
@@ -460,13 +464,18 @@ window.__ModuleLoader__.load({
             finally { setClearing(false) }
           }
           if (pos === null) return null
-          const panel = h('div', {
-            ref, className: 'arm-pop', role: 'dialog', 'aria-label': t('logTitle'),
+          const popProps = {
+            ref,
+            className: MenuSurface ? 'arm-pop' : 'arm-pop is-fallback',
+            role: 'dialog',
+            'aria-label': t('logTitle'),
             style: { left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.width, maxHeight: pos.maxHeight },
-          },
+          }
+          const panel = h(MenuSurface || 'div', popProps,
             h('div', { className: 'arm-pop-head' },
-              h('div', { className: 'arm-pop-title' }, t('logTitle'),
-                log.status === 'ready' ? h('span', { className: 'arm-log-dim' }, ` ${t('logSummary', { allow: counts.allow, deny: counts.deny, fail: counts.fail })}`) : null),
+              h('div', { className: 'arm-pop-heading' },
+                h('div', { className: 'arm-pop-title' }, t('logTitle')),
+                log.status === 'ready' ? h('div', { className: 'arm-pop-summary arm-log-dim' }, t('logSummary', { allow: counts.allow, deny: counts.deny, fail: counts.fail })) : null),
               h('div', { className: 'arm-pop-actions' },
                 nav === undefined ? null : h(Button, { variant: 'outline', size: 'sm', className: 'arm-pop-btn', onClick: () => { onClose(); nav.openBundle(PACKAGE) } }, t('logSettings')),
                 entries.length === 0 ? null : h(Button, { variant: 'outline', size: 'sm', className: 'arm-pop-btn', disabled: clearing, onClick: () => setConfirmClear(true) }, t('logClear')))),
@@ -482,6 +491,7 @@ window.__ModuleLoader__.load({
           return h(React.Fragment, null, Portal ? h(Portal, null, panel) : panel,
           confirmClear ? h(Modal, {
             open: true,
+            tone: 'warning',
             onClose: () => setConfirmClear(false),
             title: t('logClear'),
             closeLabel: t('cancel'),
@@ -793,7 +803,7 @@ window.__ModuleLoader__.load({
 .arm-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .arm-tip-wrap{display:inline-flex;flex-shrink:0}
 .arm-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
-@media (pointer:coarse){.arm textarea,.arm-select-btn.arm-select-btn{font-size:16px}.arm button{min-height:44px}}
+@media (pointer:coarse){.arm textarea,.arm-select-btn.arm-select-btn{font-size:16px}.arm button{min-height:44px}button.arm-chip{min-height:36px}.arm-pop .arm-pop-btn.arm-pop-btn{min-height:36px;height:auto}.arm-pop .arm-log-head{min-height:36px}.arm-pop .arm-log-jump.arm-log-jump{width:36px;height:36px}}
 @media (max-width:767px){.arm-header{flex-wrap:wrap}.arm-row{grid-template-columns:minmax(0,1fr);gap:6px}}
 
 .arm-chip{display:inline-flex;align-items:center;gap:5px;max-width:220px;height:28px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500;white-space:nowrap;cursor:default;user-select:none}
@@ -807,10 +817,13 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 .arm-chip.warn b{color:inherit}
 .arm-chip-count{min-width:16px;padding:0 5px;border-radius:var(--dsw-radius-xl);corner-shape:round;background:var(--dsw-alias-bg-module-platform);font-size:11px;line-height:16px;text-align:center}
 .arm-chip-count.err{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-label-on-color)}
-.arm-pop{position:fixed;z-index:95;display:flex;flex-direction:column;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow:hidden}
-@media (max-width:768px),(pointer:coarse){.arm-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
-.arm-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px 8px 12px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
-.arm-pop-title{font-size:13px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arm-pop{position:fixed;z-index:95;display:flex;flex-direction:column;border:0;border-radius:var(--dsw-radius-lg,16px);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow:hidden}
+.arm-pop.is-fallback{background:var(--dsw-alias-bg-layer-2)}
+@media (max-width:768px),(pointer:coarse){.arm-pop{--dsw-menu-surface-fill:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));--dsw-menu-backdrop-filter:none}.arm-pop.is-fallback{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base))}}
+.arm-pop-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:8px 10px 8px 12px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
+.arm-pop-heading{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}
+.arm-pop-title{font-size:13px;font-weight:500;line-height:18px;min-width:0;overflow-wrap:anywhere}
+.arm-pop-summary{font-size:11px;line-height:16px;min-width:0;overflow-wrap:anywhere}
 .arm-pop-actions{display:flex;gap:4px;flex:none}
 .arm-pop-btn.arm-pop-btn{height:24px;padding:0 10px;font-size:12px}
 .arm-pop-empty{padding:16px 12px;color:var(--dsw-alias-label-secondary)}
@@ -841,6 +854,7 @@ button.arm-chip:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(
 .arm-log-args.arm-log-args,.arm-log-args.arm-log-args:not(:last-child){margin:0;max-height:160px;overflow:auto;overscroll-behavior:contain;font-size:11px}
 .arm-log-args pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 @media (hover:hover){button.arm-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.arm-log-head:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+@media (max-width:600px){.arm-pop-head{flex-wrap:wrap}.arm-log-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}.arm-log-tool{flex:1 1 auto;min-width:0}.arm-log-verdict{flex:none}.arm-log-reason{padding:0 8px 4px;white-space:normal;overflow-wrap:anywhere}.arm-log-detail{padding:2px 8px 8px}}
 ` },
     },
   }),

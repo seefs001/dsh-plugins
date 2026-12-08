@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, JsonBlock, MarkdownText, Modal, StateDot, Tooltip, extractMarkdownPlainText, writeClipboard,
+      Button, JsonBlock, MarkdownText, Modal, StateDot, Tag, Tooltip, extractMarkdownPlainText, writeClipboard,
       IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCopyOutlineRegular, IconFullscreenOutlineRegular,
       IconPanelLeftOutlineRegular, IconRightUpOutlineRegular, IconUsersOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -486,6 +486,14 @@ window.__ModuleLoader__.load({
           ? nt('noClosing')
           : (preview || (parsed.images.length ? tt('replyImages', { n: parsed.images.length }) : ''))
         const modalDesc = [statusLabel, secondaryTitle, clockText].filter(Boolean).join(' · ')
+        const badgeTone = parsed.tone === 'ok' ? 'success'
+          : parsed.tone === 'warn' ? 'warning'
+            : parsed.tone === 'error' ? 'danger' : 'neutral'
+        const renderFootBtn = (onClick, label, Icon) => (Button
+          ? h(Button, { type: 'button', variant: 'ghost', size: 'sm', icon: Icon ? h(Icon, { size: 13 }) : undefined, onClick }, label)
+          : h('button', { type: 'button', className: 'aw-sn-btn', onClick },
+            Icon ? h(Icon, { size: 13 }) : null,
+            h('span', null, label)))
 
         return h('div', {
           className: 'aw-sn',
@@ -508,7 +516,9 @@ window.__ModuleLoader__.load({
               ? h(StateDot, { state: parsed.dotState })
               : (IconUsersOutlineRegular ? h(IconUsersOutlineRegular, { size: 14 }) : null)),
           h('span', { className: 'aw-sn-name' }, displayName),
-          h('span', { className: 'aw-sn-badge', 'data-tone': parsed.tone }, statusLabel),
+          Tag
+            ? h(Tag, { tone: badgeTone, className: 'aw-sn-tag' }, statusLabel)
+            : h('span', { className: 'aw-sn-badge', 'data-tone': parsed.tone }, statusLabel),
           !open && collapsedSummary
             ? h('span', { className: 'aw-sn-preview', 'data-empty': parsed.noClosingMessage || undefined }, collapsedSummary)
             : h('span', { className: 'aw-sn-spacer' }),
@@ -525,28 +535,18 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'aw-sn-more' },
                 h('span', null, nt('moreChars', { n: formatCompactCharCount(hiddenChars) })),
                 h('div', { className: 'aw-sn-actions' },
-                  h('button', { type: 'button', className: 'aw-sn-btn', onClick: () => setShowAllInline(true) }, nt('showAll')),
-                  Modal ? h('button', { type: 'button', className: 'aw-sn-btn', onClick: () => setModalOpen(true) }, nt('fullView')) : null))
+                  renderFootBtn(() => setShowAllInline(true), nt('showAll')),
+                  Modal ? renderFootBtn(() => setModalOpen(true), nt('fullView')) : null))
               : null,
             h('div', { className: 'aw-sn-foot' },
               h('div', { className: 'aw-sn-meta' },
                 bodyLen >= 200 ? h('span', null, nt('charCount', { n: formatCompactCharCount(bodyLen) })) : null,
                 secondaryTitle ? h('span', { className: 'aw-sn-meta-title', title: secondaryTitle }, secondaryTitle) : null),
               h('div', { className: 'aw-sn-actions' },
-                parsed.bodyText ? h('button', { type: 'button', className: 'aw-sn-btn', onClick: () => { void handleCopy() } },
-                  copied
-                    ? (IconCheckOutlineRegular ? h(IconCheckOutlineRegular, { size: 13 }) : null)
-                    : (IconCopyOutlineRegular ? h(IconCopyOutlineRegular, { size: 13 }) : null),
-                  h('span', null, nt(copied ? 'copied' : 'copy'))) : null,
-                Modal && parsed.bodyText ? h('button', { type: 'button', className: 'aw-sn-btn', onClick: () => setModalOpen(true) },
-                  IconFullscreenOutlineRegular ? h(IconFullscreenOutlineRegular, { size: 13 }) : null,
-                  h('span', null, nt('fullView'))) : null,
-                canOpenAside ? h('button', { type: 'button', className: 'aw-sn-btn', onClick: openAside },
-                  AsideGlyph ? h(AsideGlyph, { size: 13 }) : null,
-                  h('span', null, tt('openInSidebar'))) : null,
-                canNavigate ? h('button', { type: 'button', className: 'aw-sn-btn', onClick: openMain },
-                  IconRightUpOutlineRegular ? h(IconRightUpOutlineRegular, { size: 13 }) : null,
-                  h('span', null, tt('openConversation'))) : null)))
+                parsed.bodyText ? renderFootBtn(() => { void handleCopy() }, nt(copied ? 'copied' : 'copy'), copied ? IconCheckOutlineRegular : IconCopyOutlineRegular) : null,
+                Modal && parsed.bodyText ? renderFootBtn(() => setModalOpen(true), nt('fullView'), IconFullscreenOutlineRegular) : null,
+                canOpenAside ? renderFootBtn(openAside, tt('openInSidebar'), AsideGlyph) : null,
+                canNavigate ? renderFootBtn(openMain, tt('openConversation'), IconRightUpOutlineRegular) : null)))
           : null,
         Modal && modalOpen
           ? h(Modal, {
@@ -556,7 +556,8 @@ window.__ModuleLoader__.load({
             description: modalDesc || undefined,
             closeLabel: nt('close'),
             className: 'aw-sn-modal',
-            footer: h(React.Fragment, null,
+            contentClassName: 'aw-sn-modal-content',
+            footer: h('div', { className: 'aw-sn-modal-footer' },
               parsed.bodyText ? h(Button, { variant: 'outline', size: 'sm', onClick: () => { void handleCopy() } }, nt(copied ? 'copied' : 'copy')) : null,
               canOpenAside ? h(Button, { variant: 'outline', size: 'sm', onClick: () => { setModalOpen(false); openAside() } }, tt('openInSidebar')) : null,
               canNavigate ? h(Button, { variant: 'outline', size: 'sm', onClick: () => { setModalOpen(false); openMain() } }, tt('openConversation')) : null,
@@ -583,6 +584,8 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.aw-sn-toggle:not(:disabled):hover,.aw-sn-icon-btn:hover,.aw-sn-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .aw-sn-lead{display:inline-flex;flex:none;align-items:center;justify-content:center;width:14px;height:14px;color:var(--dsw-alias-label-tertiary)}
 .aw-sn-name{flex:0 1 auto;min-width:0;max-width:45%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:var(--dsh-content-font-size-secondary,13px);line-height:20px;font-weight:500;color:var(--dsw-alias-label-primary)}
+.aw-sn[data-open=true] .aw-sn-name{max-width:none}
+.aw-sn-tag{flex:none}
 .aw-sn-badge{flex:none;display:inline-flex;align-items:center;height:19px;padding:0 6px;border-radius:999px;font-size:11px;line-height:16px;font-weight:500;white-space:nowrap;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}
 .aw-sn-badge[data-tone=ok]{color:var(--dsw-alias-state-success-primary);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 11%,transparent)}
 .aw-sn-badge[data-tone=warn]{color:var(--dsw-alias-state-warn-primary);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 12%,transparent)}
@@ -610,8 +613,10 @@ window.__ModuleLoader__.load({
 .aw-sn-meta-title{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .aw-sn-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px;flex:none}
 .aw-sn-btn{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 8px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:16px;white-space:nowrap;cursor:pointer}
-[role="dialog"].aw-sn-modal{width:min(820px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:100%}
-.aw-sn-modal-body{max-height:min(68dvh,calc(100dvh - 200px));overflow-y:auto;overscroll-behavior:contain;padding:2px 2px 4px}
+[role="dialog"].aw-sn-modal{width:min(820px,100%);max-height:100%}
+.aw-sn-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.aw-sn-modal-body{padding:2px 2px 4px}
+.aw-sn-modal-footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;width:100%}
 @container (max-width:460px){.aw-sn-preview,.aw-sn-time{display:none}.aw-sn-name{max-width:65%}.aw-sn-foot{padding:6px 10px}}
 @media (pointer:coarse){.aw-sn-toggle{min-height:38px}.aw-sn-icon-btn{width:34px;height:34px}.aw-sn-btn{min-height:34px;padding:0 10px}}
 @media (prefers-reduced-motion:reduce){.aw-sn-chev{transition:none}}

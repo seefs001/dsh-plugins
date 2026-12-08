@@ -386,6 +386,7 @@ export function Input({ icon, type = 'text', value, onChange, placeholder, label
     <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 auto' }}>
       {label ? <span style={{ fontSize: 11, color: theme.text.tertiary, fontWeight: 500 }}>{label}</span> : null}
       <span
+        className="cv-f"
         style={mergeStyle(
           {
             display: 'inline-flex',
@@ -403,6 +404,7 @@ export function Input({ icon, type = 'text', value, onChange, placeholder, label
         {icon ? <Icon name={icon} size={13} color={theme.text.tertiary} /> : null}
         <input
           type={type}
+          className="cv-fi"
           value={value ?? ''}
           disabled={disabled}
           placeholder={placeholder}
@@ -411,7 +413,6 @@ export function Input({ icon, type = 'text', value, onChange, placeholder, label
             flex: 1,
             minWidth: 0,
             border: 0,
-            outline: 'none',
             background: 'transparent',
             color: theme.text.primary,
             fontSize: 12.5,
@@ -567,7 +568,7 @@ export function HoverCard({ anchor, content, openDelayMs = 350, disabled = false
         position: 'fixed',
         zIndex: 1200,
         width: pos.maxWidth,
-        maxHeight: '60vh',
+        maxHeight: '60dvh',
         overflowY: 'auto',
         padding: '10px 12px',
         borderRadius: theme.radius.md,
@@ -693,7 +694,6 @@ export function InlineEditor({
     color: theme.text.primary,
     fontSize: 12.5,
     fontFamily: theme.typography.sans,
-    outline: 'none',
     resize: multiline ? 'vertical' : 'none',
   }
 
@@ -732,14 +732,17 @@ export function RiskConfirmation({
     if (!open) return undefined
     const onKey = e => {
       if (isImeComposing(e)) return
-      if (e.key === 'Escape' && !busy) onCancel?.()
+      if (e.key === 'Escape' && !busy) {
+        e.preventDefault()
+        onCancel?.()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, busy, onCancel])
 
   if (!open) return null
-  return (
+  const dialogNode = (
     <div
       onClick={e => { if (e.target === e.currentTarget && !busy) onCancel?.() }}
       style={{
@@ -756,10 +759,11 @@ export function RiskConfirmation({
       <div
         role="alertdialog"
         aria-modal="true"
+        aria-label={typeof title === 'string' && title ? title : 'Confirm action'}
         style={{
           width: '100%',
           maxWidth: 440,
-          maxHeight: '85vh',
+          maxHeight: '85dvh',
           display: 'flex',
           flexDirection: 'column',
           borderRadius: theme.radius.lg,
@@ -787,7 +791,7 @@ export function RiskConfirmation({
             variant="primary"
             disabled={busy || !acked}
             onClick={onConfirm}
-            style={{ background: theme.palette.error, borderColor: theme.palette.error, color: '#ffffff' }}
+            style={{ background: theme.palette.error, borderColor: theme.palette.error, color: theme.text.onColor }}
           >
             {confirmLabel}
           </Button>
@@ -795,6 +799,7 @@ export function RiskConfirmation({
       </div>
     </div>
   )
+  return typeof document !== 'undefined' ? createPortal(dialogNode, document.body) : dialogNode
 }
 
 export function Toast({ open, message, tone = 'info', durationMs = 2800, action, onDone, style }) {
@@ -935,12 +940,12 @@ export function JsonTree({
           </span>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
             {inspectable ? (
-              <Button size="sm" variant="ghost" onClick={() => bridge.inspectJson(data, label || 'JSON')} style={{ height: 22, padding: '0 6px', fontSize: 11 }}>
-                <Icon name="Maximize2" size={11} /> Host
+              <Button size="sm" variant="ghost" className="cv-cb" onClick={() => bridge.inspectJson(data, label || 'JSON')} style={{ height: 22, padding: '0 6px', fontSize: 11 }}>
+                <Icon name="Maximize2" size={11} /> Inspect
               </Button>
             ) : null}
             {copyable ? (
-              <Button size="sm" variant="ghost" onClick={handleCopy} style={{ height: 22, padding: '0 6px', fontSize: 11 }}>
+              <Button size="sm" variant="ghost" className="cv-cb" onClick={handleCopy} style={{ height: 22, padding: '0 6px', fontSize: 11 }}>
                 <Icon name={copied ? 'Check' : 'Copy'} size={11} /> {copied ? 'Copied' : 'Copy'}
               </Button>
             ) : null}
@@ -1018,11 +1023,12 @@ export function ZoomControls({ zoom = 1, onZoom, min = 0.4, max = 3, step = 0.2,
         style,
       )}
     >
-      <IconButton label="Zoom out" disabled={zoom <= min} onClick={() => onZoom?.(clamp(zoom - step))} style={{ width: 24, height: 24, border: 0 }}>
+      <IconButton className="cv-cb" label="Zoom out" disabled={zoom <= min} onClick={() => onZoom?.(clamp(zoom - step))} style={{ width: 24, height: 24, border: 0 }}>
         <Icon name="Minus" size={12} />
       </IconButton>
       <button
         type="button"
+        className="cv-cb"
         onClick={() => (onReset ? onReset() : onZoom?.(1))}
         style={{
           minWidth: 44,
@@ -1040,7 +1046,7 @@ export function ZoomControls({ zoom = 1, onZoom, min = 0.4, max = 3, step = 0.2,
       >
         {Math.round(zoom * 100)}%
       </button>
-      <IconButton label="Zoom in" disabled={zoom >= max} onClick={() => onZoom?.(clamp(zoom + step))} style={{ width: 24, height: 24, border: 0 }}>
+      <IconButton className="cv-cb" label="Zoom in" disabled={zoom >= max} onClick={() => onZoom?.(clamp(zoom + step))} style={{ width: 24, height: 24, border: 0 }}>
         <Icon name="Plus" size={12} />
       </IconButton>
     </div>
@@ -1308,11 +1314,11 @@ export function DockTabs({ panes = [], initialActiveId, initialSecondaryId, init
           allowSplit && wide && panes.length > 1 ? (
             <>
               {isSplit ? (
-                <IconButton label="Swap panes" onClick={swapPanes} style={{ width: 22, height: 22, border: 0 }}>
+                <IconButton className="cv-cb" label="Swap panes" onClick={swapPanes} style={{ width: 22, height: 22, border: 0 }}>
                   <Icon name="ArrowRight" size={11} />
                 </IconButton>
               ) : null}
-              <IconButton label={isSplit ? 'Single pane' : 'Split pane'} onClick={() => setSplit(v => !v)} style={{ width: 22, height: 22, border: 0 }}>
+              <IconButton className="cv-cb" label={isSplit ? 'Single pane' : 'Split pane'} onClick={() => setSplit(v => !v)} style={{ width: 22, height: 22, border: 0 }}>
                 <Icon name={isSplit ? 'Minimize2' : 'Columns3'} size={12} />
               </IconButton>
             </>

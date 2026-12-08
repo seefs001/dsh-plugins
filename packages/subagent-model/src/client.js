@@ -2,6 +2,9 @@ window.__ModuleLoader__.load({
   id: 'dsh-subagent-model',
   factory(require) {
     const React = require('react')
+    let prim = {}
+    try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
+    const { Tooltip } = prim
     const h = React.createElement
     const NS = 'subagent-model'
     const DICTS = {
@@ -59,13 +62,19 @@ window.__ModuleLoader__.load({
           const route = selection ? `${selection.provider}/${selection.model}` : ''
           const title = [text, route, t('readOnly')].filter(Boolean).join('\n')
 
-          return h('span', {
-            className: 'dsh-subagent-model', title,
-            role: 'status', 'aria-label': `${t('label')}: ${text}. ${t('readOnly')}`,
+          const indicator = h('button', {
+            type: 'button',
+            className: 'dsh-subagent-model',
+            title: Tooltip ? undefined : title,
+            'aria-label': `${t('label')}: ${text}. ${t('readOnly')}`,
           }, h(ModelIcon),
           h('span', { className: 'dsh-subagent-model__name' }, modelName),
           effortLabel === undefined ? null
             : h('span', { className: 'dsh-subagent-model__effort' }, effortLabel))
+
+          return Tooltip
+            ? h(Tooltip, { label: title, side: 'top', align: 'end', portal: true, openOnClick: true }, indicator)
+            : indicator
         }
 
         function SubagentModel(props) {
@@ -85,10 +94,12 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.dsh-subagent-model{display:flex;align-items:center;gap:4px;min-width:0;max-width:360px;height:28px;padding:0 4px 0 8px;color:var(--dsw-alias-label-secondary);font-size:13px;font-weight:400;line-height:20px;cursor:default}
+.dsh-subagent-model{display:flex;align-items:center;gap:4px;min-width:0;max-width:360px;height:28px;padding:0 4px 0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;font-weight:400;line-height:20px;cursor:default}
+.dsh-subagent-model:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .dsh-subagent-model__name,.dsh-subagent-model__effort{display:var(--dsh-composer-model-text-display,block);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-subagent-model__effort{flex-shrink:1000;opacity:.78}
 .dsh-subagent-model__icon{display:var(--dsh-composer-model-icon-display,none);flex:none}
+@media (pointer:coarse){.dsh-subagent-model{min-width:36px;min-height:36px;justify-content:center}}
 ` },
     },
   }),

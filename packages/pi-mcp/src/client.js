@@ -115,14 +115,13 @@ window.__ModuleLoader__.load({
               h('div', null,
                 h('h2', { className: 'pm-title' }, t('title')),
                 h('div', { className: 'pm-hint' }, t('hint'))),
-              h(Tooltip, { label: t('reload'), side: 'bottom', portal: true },
-                h(Button, {
-                  size: 'sm',
-                  variant: 'outline',
-                  icon: h(IconRefreshOutlineRegular, { size: 14 }),
-                  disabled: busy,
-                  onClick: () => void load(true),
-                }, t('reload')))),
+              h(Button, {
+                size: 'sm',
+                variant: 'outline',
+                icon: h(IconRefreshOutlineRegular, { size: 14 }),
+                disabled: busy,
+                onClick: () => void load(true),
+              }, t('reload'))),
             state?.file && h('div', { className: 'pm-file' }, `${t('sourceFile')}: ${state.file}`),
             error && h('div', { className: 'pm-error', role: 'alert' }, error),
             state?.error && h('div', { className: 'pm-error', role: 'alert' }, state.error),
@@ -146,7 +145,7 @@ window.__ModuleLoader__.load({
                       server.skippedReason && h(Tag, { tone: 'danger' }, t('skipped'))),
                     server.disabledByEnv && h('div', { className: 'pm-lock' }, t('lockedEnv')),
                     !server.disabledByEnv && server.disabledInFile && h('div', { className: 'pm-lock' }, t('lockedFile')),
-                    server.skippedReason && h('div', { className: 'pm-reason' }, server.skippedReason)),
+                    server.skippedReason && h('div', { className: 'pm-reason is-error' }, server.skippedReason)),
                   h(Tooltip, {
                     label: server.disabledByEnv ? t('disabledEnv') : t('disabledFile'),
                     side: 'left',
@@ -203,7 +202,8 @@ window.__ModuleLoader__.load({
 .pm-name{font-size:14px;font-weight:500;overflow-wrap:anywhere}
 .pm-transport{font-size:11px;color:var(--dsw-alias-label-tertiary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
 .pm-lock{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.pm-reason{font-size:12px;color:var(--dsw-alias-state-warn-primary)}
+.pm-reason{font-size:12px;color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.pm-reason.is-error{color:var(--dsw-alias-state-error-primary)}
 .pm-error{font-size:12px;color:var(--dsw-alias-state-error-primary)}
 .pm-switch-wrap{display:inline-flex;flex:none;margin-inline-start:auto}
 @media (max-width:767px){.pm-head{flex-wrap:wrap}.pm-row{gap:8px}.pm-row-main{overflow-wrap:anywhere}}

@@ -1,4 +1,5 @@
 import React from 'react'
+import { createPortal } from 'react-dom'
 import { useCanvasAction, useHostTheme } from './context.js'
 import { Icon } from './icons.jsx'
 
@@ -326,13 +327,16 @@ export function Modal({ open, title, subtitle, onClose, width = 560, footer, chi
     if (!open) return undefined
     const onKey = e => {
       if (isImeEvent(e)) return
-      if (e.key === 'Escape') onClose?.()
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose?.()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
   if (!open) return null
-  return (
+  const modalNode = (
     <div
       onClick={e => { if (e.target === e.currentTarget) onClose?.() }}
       style={{
@@ -349,10 +353,11 @@ export function Modal({ open, title, subtitle, onClose, width = 560, footer, chi
       <div
         role="dialog"
         aria-modal="true"
+        aria-label={typeof title === 'string' && title ? title : 'Dialog'}
         style={{
           width: '100%',
           maxWidth: width,
-          maxHeight: '85vh',
+          maxHeight: '85dvh',
           display: 'flex',
           flexDirection: 'column',
           borderRadius: theme.radius.lg,
@@ -386,6 +391,7 @@ export function Modal({ open, title, subtitle, onClose, width = 560, footer, chi
       </div>
     </div>
   )
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode
 }
 
 export function Drawer({ open, title, subtitle, onClose, width = 420, side = 'right', footer, children }) {
@@ -394,13 +400,16 @@ export function Drawer({ open, title, subtitle, onClose, width = 420, side = 'ri
     if (!open) return undefined
     const onKey = e => {
       if (isImeEvent(e)) return
-      if (e.key === 'Escape') onClose?.()
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose?.()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
   if (!open) return null
-  return (
+  const drawerNode = (
     <div
       onClick={e => { if (e.target === e.currentTarget) onClose?.() }}
       style={{
@@ -415,6 +424,7 @@ export function Drawer({ open, title, subtitle, onClose, width = 420, side = 'ri
       <div
         role="dialog"
         aria-modal="true"
+        aria-label={typeof title === 'string' && title ? title : 'Drawer'}
         style={{
           width: '100%',
           maxWidth: width,
@@ -451,6 +461,7 @@ export function Drawer({ open, title, subtitle, onClose, width = 420, side = 'ri
       </div>
     </div>
   )
+  return typeof document !== 'undefined' ? createPortal(drawerNode, document.body) : drawerNode
 }
 
 export function SplitPane({
@@ -606,6 +617,7 @@ export function SearchInput({ value = '', onChange, placeholder = 'Search...', s
   const theme = useHostTheme()
   return (
     <div
+      className="cv-f"
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -621,6 +633,7 @@ export function SearchInput({ value = '', onChange, placeholder = 'Search...', s
       <Icon name="Search" size={14} color={theme.text.tertiary} />
       <input
         type="text"
+        className="cv-fi"
         value={value}
         placeholder={placeholder}
         onChange={e => onChange?.(e.target.value)}
@@ -628,7 +641,6 @@ export function SearchInput({ value = '', onChange, placeholder = 'Search...', s
           flex: 1,
           minWidth: 0,
           border: 'none',
-          outline: 'none',
           background: 'transparent',
           color: theme.text.primary,
           fontSize: 12.5,

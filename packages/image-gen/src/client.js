@@ -361,25 +361,29 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'ig-meta-list' },
                   parsed.images.map((image, index) => {
                     const dims = formatDimensions(image)
+                    const fileLabel = `${t('openFile')}: ${image.path}`
+                    const fileLink = h('button', {
+                      type: 'button',
+                      className: 'ig-file-link',
+                      title: Tooltip ? undefined : fileLabel,
+                      'aria-label': fileLabel,
+                      ...getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: image.path } })),
+                      onClick: event => { event.stopPropagation(); openFile(image.path) },
+                    },
+                    h(FileTypeIcon, { path: image.path, size: 14 }),
+                    h('span', { className: 'ig-file-path' }, shortPath(image.path, cwd, home)),
+                    dims ? h('span', { className: 'ig-file-size' }, dims) : null)
                     return h('div', { key: `${image.path}:${index}`, className: 'ig-meta-item' },
-                      h('div', { className: 'ig-meta-line' }, h('button', {
-                        type: 'button',
-                        className: 'ig-file-link',
-                        title: `${t('openFile')}: ${image.path}`,
-                        ...getTriggerProps(() => ({ kind: 'file', value: { sessionId, path: image.path } })),
-                        onClick: event => { event.stopPropagation(); openFile(image.path) },
-                      },
-                      h(FileTypeIcon, { path: image.path, size: 14 }),
-                      h('span', { className: 'ig-file-path' }, shortPath(image.path, cwd, home)),
-                      dims ? h('span', { className: 'ig-file-size' }, dims) : null),
-                      h(Tooltip, { label: image.path, side: 'top', portal: true },
-                        h(Button, {
-                          variant: 'outline',
-                          size: 'sm',
-                          className: 'ig-copy',
-                          icon: h(copied === index ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 12 }),
-                          onClick: event => { event.stopPropagation(); copyPath(image.path, index) },
-                        }, copied === index ? t('copiedPath') : t('copyPath')))),
+                      h('div', { className: 'ig-meta-line' },
+                        Tooltip ? h(Tooltip, { label: fileLabel, side: 'top', portal: true }, fileLink) : fileLink,
+                        h(Tooltip, { label: image.path, side: 'top', portal: true },
+                          h(Button, {
+                            variant: 'outline',
+                            size: 'sm',
+                            className: 'ig-copy',
+                            icon: h(copied === index ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 12 }),
+                            onClick: event => { event.stopPropagation(); copyPath(image.path, index) },
+                          }, copied === index ? t('copiedPath') : t('copyPath')))),
                       image.revisedPrompt ? h('div', { className: 'ig-revised' },
                         h('span', { className: 'ig-revised-label' }, t('revisedPrompt')),
                         image.revisedPrompt) : null)
@@ -571,7 +575,7 @@ window.__ModuleLoader__.load({
               h('div', null,
                 h('h2', { className: 'ig-title' }, t('title')),
                 h('p', { className: 'ig-hint' }, t('hint'))),
-              h(Button, { variant: dirty ? 'primary' : 'outline', size: 'sm', disabled: busy || !dirty, onClick: save },
+              h(Button, { variant: 'primary', size: 'sm', disabled: busy || !dirty, onClick: save },
                 status.kind === 'saving' ? t('saving') : t('save'))),
             catalog.status === 'loading' ? h('div', { className: 'ig-note' }, t('loading')) : null,
             catalog.status === 'error' ? h('div', { className: 'ig-note err', role: 'alert' }, t('loadFailed'), ' ',
@@ -646,7 +650,7 @@ label.ig-row:has(:disabled){cursor:default}
 .ig-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ig-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
 @media (max-width:767px){.ig-header{flex-wrap:wrap}.ig-row{grid-template-columns:minmax(0,1fr);gap:6px}}
-@media (pointer:coarse){.ig button:not([role=switch]),label.ig-row{min-height:44px}.ig-settings-card input,.ig-select-btn.ig-select-btn{font-size:16px}.ig-settings-card input{min-height:44px}}
+@media (pointer:coarse){.ig button:not([role=switch]),label.ig-row{min-height:44px}.ig-settings-card input,.ig-select-btn.ig-select-btn{font-size:16px}.ig-settings-card input{min-height:44px}.ig-copy.ig-copy,.ig-tail-chip,.ig-file-link{min-height:36px;height:auto}}
 .ig-card{display:flex;flex-direction:column}
 .ig-tool-row{min-width:0}
 .ig-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-label-caption)}

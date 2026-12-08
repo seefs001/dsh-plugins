@@ -90,6 +90,9 @@ window.__ModuleLoader__.load({
       retryConfirm: 'Clear {n} later turns & retry?',
       retryConfirmOne: 'Clear 1 later turn & retry?',
       retryConfirmUnknown: 'Clear any later turns and retry?',
+      retryConfirmDesc: 'Retrying from this message will clear {n} later conversation turns from this session and generate a new reply.',
+      retryConfirmDescOne: 'Retrying from this message will clear 1 later conversation turn from this session and generate a new reply.',
+      retryConfirmDescUnknown: 'Retrying from this message will clear any later conversation turns from this session and generate a new reply.',
       retryConfirmBtn: 'Confirm retry',
       editConfirmTitle: 'Clear later turns and resend?',
       editConfirmDesc: 'Saving this edit will clear {n} later conversation turns from this session and generate a new reply.',
@@ -141,6 +144,9 @@ window.__ModuleLoader__.load({
       retryConfirm: '清空后续 {n} 轮并重试？',
       retryConfirmOne: '清空后续 1 轮并重试？',
       retryConfirmUnknown: '清除后续对话并重新生成？',
+      retryConfirmDesc: '从这条消息重试会清空当前会话后续 {n} 轮对话，并立即重新生成回复。',
+      retryConfirmDescOne: '从这条消息重试会清空当前会话后续 1 轮对话，并立即重新生成回复。',
+      retryConfirmDescUnknown: '从这条消息重试会清空当前会话后续所有对话，并立即重新生成回复。',
       retryConfirmBtn: '确认重试',
       editConfirmTitle: '清空后续对话并重新发送？',
       editConfirmDesc: '保存此修改会清空当前会话后续 {n} 轮对话，并立即重新生成回复。',
@@ -707,7 +713,15 @@ window.__ModuleLoader__.load({
             const liveInput = getSessionInput(ctx, sessionId)
             if (liveInput && liveInput.state?.getSnapshot?.()?.draft === knownText && info.text !== knownText) {
               liveInput.setDraft(info.text)
-              focusComposer(liveInput)
+              const active = typeof document !== 'undefined' ? document.activeElement : null
+              const focusMoved = active instanceof Element
+                && active !== document.body
+                && !active.closest('[data-composer-card], [data-dme-edit-bar]')
+                && Boolean(
+                  active.closest('[role="dialog"], [role="menu"], [data-menu-popup], [role="listbox"]')
+                  || active.matches('input, textarea, select, [contenteditable="true"], [contenteditable=""]'),
+                )
+              if (!focusMoved) focusComposer(liveInput)
             }
             setEditValue(sessionId, {
               ...cur,
@@ -1028,7 +1042,7 @@ window.__ModuleLoader__.load({
             const closeConfirm = () => {
               if (editState.busy) return
               patchEdit(sessionId, { confirming: false })
-              focusComposer(getSessionInput(ctx, sessionId))
+              if (!Modal) focusComposer(getSessionInput(ctx, sessionId))
             }
             const confirmEditSubmit = () => {
               void submitEdit(sessionId, running, { confirmed: true })
@@ -1256,12 +1270,13 @@ window.__ModuleLoader__.load({
           }, [running, inContext, confirming])
 
           React.useEffect(() => {
-            if (!confirming) return
+            if (Modal || !confirming) return undefined
             const onPointerDown = e => {
               if (wrapRef.current && !wrapRef.current.contains(e.target)) setConfirming(false)
             }
             const onKeyDown = e => {
-              if (e.isComposing || e.keyCode === 229) return
+              if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+              if (document.querySelector('[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]')) return
               if (e.key === 'Escape') {
                 e.preventDefault()
                 e.stopPropagation()
@@ -1290,12 +1305,21 @@ window.__ModuleLoader__.load({
             }
           }
 
-          if (confirming) {
-            const promptText = !loaded || laterCount === 0
-              ? t('retryConfirmUnknown')
-              : laterCount === 1
-                ? t('retryConfirmOne')
-                : t('retryConfirm', { n: laterCount })
+          const promptText = !loaded || laterCount === 0
+            ? t('retryConfirmUnknown')
+            : laterCount === 1
+              ? t('retryConfirmOne')
+              : t('retryConfirm', { n: laterCount })
+          const confirmDesc = !loaded || laterCount === 0
+            ? t('retryConfirmDescUnknown')
+            : laterCount === 1
+              ? t('retryConfirmDescOne')
+              : t('retryConfirmDesc', { n: laterCount })
+          const closeRetryConfirm = () => {
+            if (!busy) setConfirming(false)
+          }
+
+          if (confirming && !Modal) {
             return h('span', { ref: wrapRef, className: 'dme-retry-confirm', role: 'group', 'aria-label': promptText },
               h('span', { className: 'dme-retry-confirm-text' }, promptText),
               renderBtn({
@@ -1310,7 +1334,7 @@ window.__ModuleLoader__.load({
                 size: 'sm',
                 className: 'dme-retry-cancel-btn',
                 disabled: busy,
-                onClick: () => setConfirming(false),
+                onClick: closeRetryConfirm,
               }, t('cancel')))
           }
 
@@ -1320,19 +1344,36 @@ window.__ModuleLoader__.load({
             : running
               ? t('retryBusyHint')
               : t('retryHint')
+          const retryModalBtn = (props, label) => (Button
+            ? h(Button, props, label)
+            : h('button', { type: 'button', className: props.className, disabled: props.disabled, onClick: props.onClick }, label))
 
-          return h(Tip, { label: tipLabel, side: 'top' },
-            renderBtn({
-              variant: 'ghost',
-              size: 'sm',
-              className: 'dme-action',
-              'aria-label': t('retryHint'),
-              disabled,
-              onClick: () => {
-                if (!loaded || laterCount > 0) setConfirming(true)
-                else void runRetry()
-              },
-            }, h(RefreshIcon)))
+          return h(React.Fragment, null,
+            h(Tip, { label: tipLabel, side: 'top' },
+              renderBtn({
+                variant: 'ghost',
+                size: 'sm',
+                className: 'dme-action',
+                'aria-label': t('retryHint'),
+                disabled,
+                onClick: () => {
+                  if (!loaded || laterCount > 0) setConfirming(true)
+                  else void runRetry()
+                },
+              }, h(RefreshIcon))),
+            confirming && Modal
+              ? h(Modal, {
+                open: true,
+                tone: 'warning',
+                onClose: closeRetryConfirm,
+                title: promptText,
+                closeLabel: t('cancel'),
+                description: confirmDesc,
+                footer: h(React.Fragment, null,
+                  retryModalBtn({ variant: 'outline', 'data-modal-autofocus': true, disabled: busy, onClick: closeRetryConfirm }, t('cancel')),
+                  retryModalBtn({ variant: 'primary', className: 'dme-danger', disabled: busy || running, 'aria-busy': busy, onClick: () => void runRetry() }, busy ? t('retrying') : t('retryConfirmBtn'))),
+              })
+              : null)
         }
 
         function UserMessage({ node, sessionId, loadImage, renderFactorySlot, renderSlotChain, renderSlot }) {
@@ -1463,7 +1504,7 @@ window.__ModuleLoader__.load({
 [data-composer-card][data-dme-editing]{--dsw-elevation-stroke-color:var(--dsw-alias-state-business-primary)}
 .dme-dock{box-sizing:border-box;flex:none;width:calc(100% - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-dock-inset,12px) - var(--dsh-composer-dock-inset,12px));max-width:calc(var(--dsh-composer-card-max-width,820px) - var(--dsh-composer-dock-inset,12px) - var(--dsh-composer-dock-inset,12px));margin:0 auto calc(0px - var(--dsh-composer-stack-gap,8px) - 3px);padding:0 var(--dsh-composer-dock-inset,12px)}
 .dme-panel{position:relative;isolation:isolate;overflow:hidden;box-sizing:border-box;width:100%;padding:8px 10px 9px;border-radius:var(--dsw-radius-lg,14px) var(--dsw-radius-lg,14px) 0 0;display:flex;flex-direction:column;gap:7px;color:var(--dsw-alias-label-primary)}
-.dme-panel::before{position:absolute;z-index:-1;inset:0;border-radius:inherit;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2,var(--dsw-alias-card-fill)));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);content:'';pointer-events:none}
+.dme-panel::before{position:absolute;z-index:-1;inset:0;border-radius:inherit;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-card-fill));content:'';pointer-events:none}
 .dme-panel::after{position:absolute;inset:0;border:.5px solid var(--dsw-alias-border-l2);border-bottom:none;border-radius:inherit;content:'';pointer-events:none}
 .dme-panel-edit::after{border-color:var(--dsw-alias-state-business-primary);opacity:.55}
 .dme-panel-failure::after{border-color:var(--dsw-alias-state-error-primary);opacity:.4}
@@ -1501,9 +1542,8 @@ window.__ModuleLoader__.load({
 .dme-seg-btn:hover:not(:disabled):not(.is-active){color:var(--dsw-alias-label-primary)}
 .dme-danger.dme-danger:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}
 @media(hover:none){.dme-kbd{display:none}}
-@media(max-width:768px),(pointer:coarse){.dme-panel::before{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-card-fill))}}
 @media(prefers-reduced-motion:reduce){.dme-row,.dme-actions,.dme-seg-btn{transition:none}.dme-row[data-dme-flash]{animation:none}}
-@media(pointer:coarse){.dme-action.dme-action{min-width:36px;min-height:36px}.dme-seg-btn{min-height:36px}}
+@media(pointer:coarse){.dme-action.dme-action{min-width:36px;min-height:36px}.dme-seg-btn{min-height:36px}.dme-submit-btn.dme-submit-btn,.dme-cancel-btn.dme-cancel-btn,.dme-retry-primary.dme-retry-primary,.dme-retry-edit.dme-retry-edit,.dme-retry-confirm-btn.dme-retry-confirm-btn,.dme-retry-cancel-btn.dme-retry-cancel-btn,.dme-head-jump{min-height:36px;height:auto}.dme-dismiss-btn.dme-dismiss-btn{width:36px;height:36px}}
 @media(max-width:600px){.dme-dock{width:calc(100% - var(--dsh-composer-side-clearance,12px) - var(--dsh-composer-side-clearance,12px));padding:0}
 .dme-bar-head{flex-wrap:wrap;gap:6px}
 .dme-bar-actions{margin-left:auto}

@@ -245,13 +245,15 @@ window.__ModuleLoader__.load({
         }
 
         React.useEffect(() => {
-          if (selectedIds.length === 0) return undefined
+          if (selectedIds.length === 0 || view.confirm || sortOpen) return undefined
           const onKey = e => {
-            if (e.key === 'Escape') setSelected(new Set())
+            if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+            if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"],[data-menu-popup],[role="menu"]')) return
+            setSelected(new Set())
           }
           window.addEventListener('keydown', onKey)
           return () => window.removeEventListener('keydown', onKey)
-        }, [selectedIds.length])
+        }, [selectedIds.length, view.confirm, sortOpen])
 
         const removeSelected = async () => {
           const targets = list.items.filter(item => selected.has(item.workspaceId))
@@ -311,7 +313,7 @@ window.__ModuleLoader__.load({
                 }, t('cleanupBtn')),
                 h(Button, {
                   size: 'sm', variant: 'outline',
-                  icon: view.scanning ? h(StateDot, { state: 'ongoing', size: 12 }) : h(IconRefreshOutlineRegular, { size: 14 }),
+                  icon: view.scanning ? h(StateDot, { state: 'ongoing' }) : h(IconRefreshOutlineRegular, { size: 14 }),
                   disabled: view.busy,
                   onClick: () => void run('scan'),
                 }, view.scanning ? t('scanning') : t('scan')),
@@ -455,7 +457,7 @@ window.__ModuleLoader__.load({
                         h('span', { className: 'wm-name' }, row.title),
                         status !== 'directory' ? h(Tag, { tone: STATUS_TAG[status] ?? 'outline' },
                           h('span', { className: 'wm-tag-inner' },
-                            h(StateDot, { state: view.scanning && status === 'unchecked' ? 'ongoing' : STATUS_DOT[status] ?? 'idle', size: 7 }),
+                            h(StateDot, { state: view.scanning && status === 'unchecked' ? 'ongoing' : STATUS_DOT[status] ?? 'idle', size: view.scanning && status === 'unchecked' ? undefined : 7 }),
                             t(status),
                             status === 'unavailable' && check?.code ? ` (${check.code})` : '')) : null,
                         h(Tag, { tone: 'quiet' }, sessionCount === 1 ? t('sessionOne') : tf('sessions', { n: sessionCount }))),
@@ -485,6 +487,7 @@ window.__ModuleLoader__.load({
             }) : null),
           view.confirm ? h(Modal, {
             open: true,
+            tone: 'warning',
             onClose: () => finishConfirm(false),
             title: view.confirm.title,
             closeLabel: t('cancel'),
@@ -534,7 +537,7 @@ window.__ModuleLoader__.load({
 .wm-stat-val{font-size:20px;line-height:28px;font-weight:600;font-variant-numeric:tabular-nums}
 .wm-stat[data-tone=danger] .wm-stat-val{color:var(--dsw-alias-state-error-primary)}
 .wm-stat[data-tone=warning] .wm-stat-val{color:var(--dsw-alias-state-warn-primary)}
-.wm-banner{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.wm-banner{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l1);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .wm-banner>svg{flex:none}
 .wm-banner-text{flex:1;min-width:0;overflow-wrap:anywhere}
 .wm-banner[data-tone=error]{color:var(--dsw-alias-state-error-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 28%,transparent);background:var(--dsw-alias-interactive-bg-hover-danger)}
@@ -565,7 +568,7 @@ window.__ModuleLoader__.load({
 .wm-empty p{margin:0}
 .wm-confirm{display:flex;flex-direction:column;gap:10px}
 .wm-confirm p{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
-.wm-confirm-paths{margin:0;padding:8px 10px;list-style:none;max-height:36vh;overflow:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.wm-confirm-paths{margin:0;padding:8px 10px;list-style:none;max-height:36dvh;overflow:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
 .wm-confirm-paths li+li{margin-top:4px;padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .wm-confirm-paths li{overflow-wrap:anywhere}
 .wm-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}

@@ -2,6 +2,15 @@ window.__ModuleLoader__.load({
   id: 'dsh-ai-mascot',
   factory(require) {
     const React = require('react')
+    let prim = {}
+    try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
+    const {
+      Button,
+      Switch,
+      isBehindModal,
+      IconSettingsOutlineRegular,
+      IconCloseOutlineRegular,
+    } = prim
     const h = React.createElement
     const NS = 'ai-mascot'
     const SOURCE = 'https://selinlee.github.io/ai-moe-atlas/zh/chibi/'
@@ -227,6 +236,7 @@ window.__ModuleLoader__.load({
             return () => query.removeEventListener('change', sync)
           }, [])
           const element = React.useRef(null)
+          const settingsTrigger = React.useRef(null)
           const drag = React.useRef(null)
           const suppressClick = React.useRef(false)
           const change = patch => setPreferences(previous => {
@@ -237,7 +247,7 @@ window.__ModuleLoader__.load({
           const hasPosition = position !== null
           const activeCharacter = facts?.character ?? null
           React.useLayoutEffect(() => {
-            if (!hasPosition || !activeCharacter || panel !== null) return undefined
+            if (narrow || !hasPosition || !activeCharacter || panel !== null) return undefined
             let frame = 0
             let lastWidth = typeof window !== 'undefined' ? window.innerWidth : 0
             const fit = () => {
@@ -263,7 +273,7 @@ window.__ModuleLoader__.load({
               window.removeEventListener('resize', onResize)
               if (frame) cancelAnimationFrame(frame)
             }
-          }, [hasPosition, preferences.size, preferences.compact, activeCharacter, panel])
+          }, [narrow, hasPosition, preferences.size, preferences.compact, activeCharacter, panel])
           React.useEffect(() => {
             if (facts?.character && panel === null) return
             const current = drag.current
@@ -272,8 +282,15 @@ window.__ModuleLoader__.load({
             if (current?.next) change({ position: current.next })
           }, [facts?.character, panel])
           React.useEffect(() => {
-            if (!settings) return
-            const onKey = event => { if (event.key === 'Escape') setSettings(false) }
+            if (!settings) return undefined
+            const onKey = event => {
+              if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+              if (typeof isBehindModal === 'function' && isBehindModal(element.current)) return
+              if (document.querySelector('[role="dialog"][aria-modal="true"], [data-menu-popup], [role="menu"]')) return
+              event.preventDefault()
+              setSettings(false)
+              settingsTrigger.current?.focus?.()
+            }
             const onDown = event => {
               if (element.current?.contains(event.target)) return
               setSettings(false)
@@ -286,7 +303,7 @@ window.__ModuleLoader__.load({
             }
           }, [settings])
           function startDrag(event) {
-            if (!event.isPrimary || event.button !== 0) return
+            if (narrow || !event.isPrimary || event.button !== 0) return
             const rect = element.current.getBoundingClientRect()
             drag.current = {
               id: event.pointerId, x: event.clientX, y: event.clientY,
@@ -316,6 +333,7 @@ window.__ModuleLoader__.load({
             if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
           }
           function moveWithKeys(event) {
+            if (narrow) return
             const direction = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key]
             if (!direction) return
             event.preventDefault()
@@ -325,16 +343,17 @@ window.__ModuleLoader__.load({
             setPosition(next)
             change({ position: next })
           }
-          const movable = { onPointerDown: startDrag, onPointerMove: moveDrag, onPointerUp: endDrag, onPointerCancel: endDrag, onLostPointerCapture: endDrag, onKeyDown: moveWithKeys }
+          const movable = narrow ? {} : { onPointerDown: startDrag, onPointerMove: moveDrag, onPointerUp: endDrag, onPointerCancel: endDrag, onLostPointerCapture: endDrag, onKeyDown: moveWithKeys }
           if (!facts?.character || panel !== null) return null
           const { character, activity } = facts
           const name = character === 'gpt' ? 'GPT' : 'Claude'
           const message = activity === 'idle' ? '' : t(`${character}_${activity}`)
+          const activePosition = narrow ? null : position
           const root = {
             ref: element, className: 'dsh-mascot', 'data-character': character, 'data-activity': activity,
             'data-size': preferences.size, 'data-motion': preferences.motion ? 'on' : 'off',
             'data-compact': preferences.compact || narrow, 'data-dragging': dragging,
-            style: position ? { right: position.right, bottom: position.bottom, '--mascot-right': `${position.right}px`, '--mascot-bottom': `${position.bottom}px` } : undefined,
+            style: activePosition ? { right: activePosition.right, bottom: activePosition.bottom, '--mascot-right': `${activePosition.right}px`, '--mascot-bottom': `${activePosition.bottom}px` } : undefined,
             onPointerDownCapture: () => { suppressClick.current = false },
             onClickCapture: event => {
               if (!suppressClick.current || event.detail === 0) return
@@ -343,9 +362,41 @@ window.__ModuleLoader__.load({
               event.stopPropagation()
             },
           }
+          const closeSettings = (restore = false) => {
+            setSettings(false)
+            if (restore) settingsTrigger.current?.focus?.()
+          }
           const button = (label, content, onClick, extra = {}) => h('button', { type: 'button', className: 'dsh-mascot-control', title: label, 'aria-label': label, onClick, ...extra }, content)
+          const settingsPanel = settings ? h('section', { className: 'dsh-mascot-panel', 'data-below': (!narrow && activePosition && window.innerHeight - activePosition.bottom < 260) || undefined, role: 'region', 'aria-label': t('settings') },
+            h('header', null,
+              h('span', null, t('settings')),
+              button(t('close'), IconCloseOutlineRegular ? h(IconCloseOutlineRegular, { size: 13 }) : '×', () => closeSettings(true))),
+            narrow && message ? h('div', { className: 'dsh-mascot-panel-status', role: 'status' }, `${name} · ${message}`) : null,
+            Switch
+              ? h('label', { className: 'dsh-mascot-switch-row' },
+                  h('span', null, t('motion')),
+                  h(Switch, { checked: preferences.motion, label: t('motion'), onChange: motion => change({ motion }) }))
+              : h('label', null, h('input', { type: 'checkbox', checked: preferences.motion, onChange: event => change({ motion: event.target.checked }) }), t('motion')),
+            !narrow ? h('div', { className: 'dsh-mascot-sizes' }, h('span', null, t('size')),
+              ...['small', 'normal'].map(size => (
+                Button
+                  ? h(Button, { key: size, variant: preferences.size === size ? 'primary' : 'outline', size: 'sm', className: 'dsh-mascot-size-btn', 'aria-pressed': preferences.size === size, onClick: () => change({ size }) }, t(size))
+                  : h('button', { key: size, type: 'button', 'aria-pressed': preferences.size === size, onClick: () => change({ size }) }, t(size))
+              ))) : null,
+            h('p', null, t('credit')),
+            h('a', { href: SOURCE, target: '_blank', rel: 'noreferrer' }, t('source'))) : null
           if (preferences.compact || narrow) return h('aside', root,
-            h('button', { ...movable, type: 'button', className: 'dsh-mascot-mini', title: message ? `${message} · ${t('move')}` : t('move'), 'aria-label': narrow ? `${name} · ${message || t('label')}` : t('expand'), onClick: narrow ? undefined : () => change({ compact: false }) }, SIGNS[activity]))
+            h('button', {
+              ...movable,
+              ref: narrow ? settingsTrigger : undefined,
+              type: 'button',
+              className: 'dsh-mascot-mini',
+              title: narrow ? (message ? `${name} · ${message}` : t('settings')) : (message ? `${message} · ${t('move')}` : t('move')),
+              'aria-label': narrow ? `${name} · ${message || t('settings')}` : t('expand'),
+              'aria-expanded': narrow ? settings : undefined,
+              onClick: narrow ? () => setSettings(v => !v) : () => change({ compact: false }),
+            }, SIGNS[activity]),
+            narrow ? settingsPanel : null)
           return h('aside', { ...root, 'aria-label': `${name} · ${t('label')}` },
             h('div', { className: message ? 'dsh-mascot-bubble' : undefined, role: 'status', 'aria-live': ['waiting', 'done', 'error'].includes(activity) ? 'polite' : 'off', 'aria-atomic': true }, message),
             h('div', { ...movable, className: 'dsh-mascot-stage', role: 'group', tabIndex: 0, 'aria-label': t('move'), title: t('move') },
@@ -369,15 +420,9 @@ window.__ModuleLoader__.load({
                 ['reading', 'writing', 'terminal', 'replying'].includes(activity)
                   ? h('div', { className: 'dsh-mascot-prop' }, activity === 'writing' ? '</> ' : activity === 'terminal' ? '$ ' : '') : null)),
             h('div', { className: 'dsh-mascot-controls' },
-              button(t('settings'), '⚙', () => setSettings(!settings), { 'aria-expanded': settings }),
+              button(t('settings'), IconSettingsOutlineRegular ? h(IconSettingsOutlineRegular, { size: 13 }) : '⚙', () => setSettings(!settings), { ref: settingsTrigger, 'aria-expanded': settings }),
               button(t('collapse'), '−', () => { change({ compact: true }); setSettings(false) })),
-            settings ? h('section', { className: 'dsh-mascot-panel', 'data-below': (position && window.innerHeight - position.bottom < 260) || undefined, role: 'region', 'aria-label': t('settings') },
-              h('header', null, t('settings'), button(t('close'), '×', () => setSettings(false))),
-              h('label', null, h('input', { type: 'checkbox', checked: preferences.motion, onChange: event => change({ motion: event.target.checked }) }), t('motion')),
-              h('div', { className: 'dsh-mascot-sizes' }, h('span', null, t('size')),
-                ...['small', 'normal'].map(size => h('button', { key: size, type: 'button', 'aria-pressed': preferences.size === size, onClick: () => change({ size }) }, t(size)))),
-              h('p', null, t('credit')),
-              h('a', { href: SOURCE, target: '_blank', rel: 'noreferrer' }, t('source'))) : null)
+            settingsPanel)
         }
 
         ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
@@ -426,15 +471,18 @@ window.__ModuleLoader__.load({
 .dsh-mascot-controls{display:flex;align-items:center;justify-content:center;gap:5px;margin-top:8px;pointer-events:auto}
 .dsh-mascot-control{display:grid;place-items:center;width:24px;height:24px;border:.5px solid var(--dsw-alias-border-l3);border-radius:50%;corner-shape:round;color:var(--dsw-alias-label-secondary);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);font-size:13px;opacity:.75;transition:opacity .15s,background-color .15s}
 @media(hover:hover){.dsh-mascot-control:hover{opacity:1;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}}
-.dsh-mascot-panel{pointer-events:auto;position:absolute;bottom:34px;right:min(0px,calc(100vw - var(--mascot-right) - min(280px,100vw - 16px) - 8px));box-sizing:border-box;width:min(280px,calc(100vw - 16px));max-height:calc(100dvh - var(--mascot-bottom,max(22px,env(safe-area-inset-bottom))) - 42px);overflow-y:auto;overscroll-behavior:contain;padding:14px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px}
+.dsh-mascot-panel{pointer-events:auto;position:absolute;bottom:34px;right:min(0px,calc(100vw - var(--mascot-right) - min(280px,100vw - 16px) - 8px));box-sizing:border-box;width:min(280px,calc(100vw - 16px));max-height:calc(100dvh - var(--mascot-bottom,max(22px,env(safe-area-inset-bottom))) - 42px);overflow-y:auto;overscroll-behavior:contain;padding:14px;border:0;border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-2);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px}
+.dsh-mascot[data-compact=true] .dsh-mascot-panel{bottom:48px}
 .dsh-mascot-panel header{display:flex;justify-content:space-between;align-items:center;font-weight:500;font-size:13px;margin-bottom:12px}
+.dsh-mascot-panel-status{margin:0 0 10px;padding:6px 8px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:17px;overflow-wrap:anywhere}
 .dsh-mascot-panel label{display:flex;align-items:center;gap:8px;margin:10px 0}
+.dsh-mascot-switch-row{justify-content:space-between;cursor:pointer}
 .dsh-mascot-panel input[type=checkbox]{accent-color:var(--dsw-alias-brand-primary,var(--dsw-alias-state-business-primary))}
 .dsh-mascot-panel[data-below=true]{bottom:auto;top:calc(100% + 8px);max-height:calc(var(--mascot-bottom,22px) - 16px)}
 .dsh-mascot-sizes{display:flex;align-items:center;gap:6px}
-.dsh-mascot-sizes button{border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);padding:4px 10px;background:transparent;color:var(--dsw-alias-label-secondary)}
-.dsh-mascot-sizes button[aria-pressed=true]{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:500}
-@media(hover:hover){.dsh-mascot-sizes button:hover:not([aria-pressed=true]){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+.dsh-mascot-sizes button:not(.dsh-mascot-size-btn){border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);padding:4px 10px;background:transparent;color:var(--dsw-alias-label-secondary)}
+.dsh-mascot-sizes button:not(.dsh-mascot-size-btn)[aria-pressed=true]{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:500}
+@media(hover:hover){.dsh-mascot-sizes button:not(.dsh-mascot-size-btn):hover:not([aria-pressed=true]){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .dsh-mascot-panel p{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.55;margin:12px 0 6px}
 .dsh-mascot-panel a{color:var(--dsw-alias-link,var(--dsw-alias-brand-primary));font-size:11px}
 .dsh-mascot-mini{pointer-events:auto;margin-left:auto;width:40px;height:40px;border:0;border-radius:50%;corner-shape:round;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);color:var(--mascot-accent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-panel);font:500 14px var(--ds-font-family-code,ui-monospace,monospace)}
@@ -472,9 +520,9 @@ window.__ModuleLoader__.load({
 @keyframes dsh-mascot-shake{25%{transform:translateX(-2px)}75%{transform:translateX(2px)}}
 @keyframes dsh-mascot-blink{50%{opacity:.4}}
 @media(prefers-reduced-motion:reduce){.dsh-mascot *,.dsh-mascot *::before,.dsh-mascot *::after{animation:none!important}}
-@media(max-width:768px),(pointer:coarse){.dsh-mascot-bubble,.dsh-mascot-control,.dsh-mascot-panel,.dsh-mascot-mini{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.dsh-mascot[data-activity=idle] .dsh-mascot-portrait{animation:none}}
+@media(max-width:768px),(pointer:coarse){.dsh-mascot-bubble,.dsh-mascot-control,.dsh-mascot-mini{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.dsh-mascot[data-activity=idle] .dsh-mascot-portrait{animation:none}}
 @media(pointer:coarse){.dsh-mascot-control{width:36px;height:36px}.dsh-mascot-sizes button{min-height:36px}}
-@media(max-width:600px){.dsh-mascot{--mascot-right:max(12px,env(safe-area-inset-right));bottom:calc(96px + env(safe-area-inset-bottom));--mascot-scale:.7;width:116px}.dsh-mascot[data-size=small]{--mascot-scale:.6;width:106px}.dsh-mascot-bubble{font-size:11px;max-width:120px;padding:6px 9px}}
+@media(max-width:600px){.dsh-mascot{--mascot-right:max(12px,env(safe-area-inset-right));--mascot-bottom:calc(96px + env(safe-area-inset-bottom));bottom:var(--mascot-bottom);--mascot-scale:.7;width:116px}.dsh-mascot[data-size=small]{--mascot-scale:.6;width:106px}.dsh-mascot .dsh-mascot-mini{touch-action:manipulation;cursor:pointer}.dsh-mascot-panel{right:0}.dsh-mascot-bubble{font-size:11px;max-width:120px;padding:6px 9px}}
 ` },
     },
   }),

@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const {
-      Button, CodeBlock, DiffBlock, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, JsonBlock, MarkdownText, MarqueeText, Menu, Modal, PathLabel, ReadBlock, SearchBlock, SegmentedTabs, StateDot, Switch, Tag, TerminalBlock, TextShimmer, Tooltip, WebBlock, diffTotals, extractMarkdownPlainText, useHoverMarquee,
+      Button, CodeBlock, DiffBlock, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, JsonBlock, MarkdownText, MarqueeText, Menu, Modal, PathLabel, ReadBlock, RiskConfirmation, SearchBlock, SegmentedTabs, StateDot, Switch, Tag, TerminalBlock, TextShimmer, Tooltip, WebBlock, diffTotals, extractMarkdownPlainText, useHoverMarquee,
       IconArchiveOutlineRegular, IconBranchOutlineRegular, IconBrowseOutlineRegular, IconCheckOutlineRegular, IconChecklistOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular, IconEditOutlineRegular, IconGlobeOutlineRegular, IconPlanOutlineRegular, IconPlayOutlineRegular, IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular, IconStopFillRegular, IconUnarchiveOutlineRegular, IconUsersOutlineRegular,
       IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconChevronUpOutlineRegular, IconInfoOutlineRegular,
       IconWarningTriangleOutlineRegular,
@@ -54,6 +54,7 @@ window.__ModuleLoader__.load({
       bypassModeConfirmDesc: 'External CLI commands and file edits will run without interactive tool-permission prompts.',
       bypassModeConfirmBody: 'Switching to “{mode}” disables interactive tool-permission approvals for this external CLI. This choice is saved as the provider’s default mode for new sessions and also propagates to spawned subagents.',
       bypassModeConfirmAction: 'Enable mode',
+      bypassModeConfirmAck: 'I understand external CLI tool calls will run without approval prompts',
       quietChildren: 'Other subagents ({n})', requestCount: '{n} waiting',
       scopeOnce: 'Full access auto-approves one-time requests; persistent choices still ask.',
       tabProviders: 'Providers', tabRecords: 'Activity', live: 'Live', offline: 'Reconnecting…',
@@ -122,7 +123,7 @@ window.__ModuleLoader__.load({
       save: 'Save', saved: 'Saved', remove: 'Remove', removeConfirm: 'Remove this provider configuration? Its records are kept.',
       argsInvalid: 'Enter one argument per line, or paste a JSON array of strings.',
       providerHint: 'Sign in with the CLI in a terminal first. Changes take effect on the next connection.',
-      check: 'Check this provider', checkHint: 'Runs ACP initialize in this directory to inspect capabilities.',
+      check: 'Check this provider', checkHint: 'Checks this provider in this directory to inspect its capabilities.',
       cwd: 'Working directory', cwdPlaceholder: '/absolute/path/to/project',
       diagnose: 'Check capabilities', discover: 'Find CLI sessions', capabilities: 'Capabilities', agent: 'Agent', protocol: 'Protocol',
       refreshModels: 'Refresh models', modelsHint: 'Reads candidate models via an empty ACP session without changing your current selection.',
@@ -147,10 +148,10 @@ window.__ModuleLoader__.load({
       supported: 'Advertised', unsupported: 'Not supported', unreported: 'Not reported', authMethods: 'Sign-in methods', rawResult: 'Raw result', none: 'None advertised',
       tierLabel: 'Plan tier', authLabel: 'Account', authSignedIn: 'Signed in', authSignedOut: 'Signed out', authUnknown: 'Not checked',
       authMethodLabel: 'Auth method', authSignIn: 'Authenticate', authSigningIn: 'Authenticating…', authSignOut: 'Sign out', authSigningOut: 'Signing out…',
-      authSignOutConfirm: 'Sign out of {label} via ACP auth/logout? Active sessions must be disconnected first.',
+      authSignOutConfirm: 'Sign out of {label}? Active sessions must be disconnected first.',
       authSignedInDone: 'Authenticated via {method}.', authSignedOutDone: 'Signed out of {label}.',
       fieldExtraDirs: 'Additional workspace directories (optional)',
-      fieldExtraDirsHint: 'One absolute path per line. Sent when the CLI advertises sessionCapabilities.additionalDirectories (e.g. Antigravity).',
+      fieldExtraDirsHint: 'One absolute path per line. Sent when the CLI supports additional workspace directories (e.g. Antigravity).',
       fieldExtraDirsPlaceholder: '/path/to/another-repo',
       extraDirsInvalid: 'Each additional directory must be an absolute path.',
       fieldExcludedMcp: 'Excluded DSH MCP servers (optional)',
@@ -158,7 +159,7 @@ window.__ModuleLoader__.load({
       fieldExcludedMcpPlaceholder: 'Other server name', excludedMcpAdd: 'Add', advancedOptions: 'Advanced',
       excludedMcpInvalid: 'Excluded MCP server names may only contain letters, digits, hyphens, and underscores.',
       fieldSystemAppend: 'Appended system instructions (optional)',
-      fieldSystemAppendHint: 'Sent via Antigravity/Pi _meta or Grok Build _meta.rules when supported by the CLI (new/resumed sessions).',
+      fieldSystemAppendHint: 'Sent via the CLI’s system-instruction extension when supported (applies to new and resumed sessions).',
       fieldSystemAppendPlaceholder: 'Extra project conventions or guardrails…',
       subHeading: 'Subscription & usage', refreshUsage: 'Refresh usage', refreshingUsage: 'Refreshing…', usageUpdated: 'Subscription and usage updated.', usageUpdatedAt: 'Updated {time}', usageOpenDashboard: 'Usage dashboard ↗',
       quotaLimit5h: '5-hour window', quotaLimit7d: '7-day window', quotaLimitMonthly: 'Monthly window', quotaLimitModel7d: 'Weekly · {model}', quotaLimitDuration: '{hours}h window', quotaLimitExtra: 'Extra usage',
@@ -232,7 +233,7 @@ window.__ModuleLoader__.load({
       ctxReceiptTitle: 'Context receipt', ctxSummarySent: '{n} sent', ctxSummaryCompacted: '{n} compacted', ctxSummarySkipped: '{n} skipped', ctxSummaryMcp: 'MCP {n}',
       ctxActionSent: 'Forwarded', ctxActionCompacted: 'Compacted', ctxActionDropped: 'Skipped', ctxActionIgnored: 'CLI-owned',
       ctxReasonHostOnly: 'DSH host only', ctxReasonCliOwned: 'Owned by external CLI', ctxReasonPolicyOff: 'Disabled in settings', ctxReasonEmpty: 'Empty snapshot',
-      ctxReasonMarkdownOnly: 'Folded JSON to Markdown', ctxReasonHandoff: 'Initial handoff', ctxReasonDelta: 'Incremental sync', ctxReasonSystemPromptAppend: 'Appended via ACP _meta', ctxReasonDedupWorkspace: 'Deduplicated CLI-owned root file', ctxReasonBudgetTrim: 'Trimmed to fit ACP handoff budget',
+      ctxReasonMarkdownOnly: 'Folded JSON to Markdown', ctxReasonHandoff: 'Initial handoff', ctxReasonDelta: 'Incremental sync', ctxReasonSystemPromptAppend: 'Appended via CLI extension', ctxReasonDedupWorkspace: 'Deduplicated CLI-owned root file', ctxReasonBudgetTrim: 'Trimmed to fit ACP handoff budget',
       ctxKindSystemPrompt: 'DSH system prompt', ctxKindHostBridge: 'DSH ACP bridge instructions', ctxKindRuntimeContext: 'Runtime context', ctxKindSkillCatalog: 'DSH skill catalog',
       ctxKindAgentInstructions: 'Workspace instructions', ctxKindTimeContext: 'Time & time zone', ctxKindNowledge: 'DSH Nowledge bundle',
       ctxKindDshHistory: 'DSH conversation history', ctxKindSkillInvocation: 'Invoked DSH skill', ctxKindSessionReference: 'Referenced session', ctxKindDeveloper: 'DSH developer notice',
@@ -244,7 +245,7 @@ window.__ModuleLoader__.load({
       ctxPolicyAgentInstructions: 'Forward workspace instructions (AGENTS.md)',
       ctxPolicyTimeContext: 'Forward time & time zone snapshots',
       ctxPolicyNowledge: 'Forward DSH Nowledge Mem bundle',
-      ctxPolicySystemPromptAppend: 'Append DSH system prompt via ACP _meta (Antigravity / Grok Build / Pi)',
+      ctxPolicySystemPromptAppend: 'Append DSH system prompt via CLI extension (Antigravity / Grok Build / Pi)',
       ctxExtraDirsLabel: 'Extra dirs',
       tabApproval: 'Approval',
       tabPlanReview: 'Plan review',
@@ -284,6 +285,7 @@ window.__ModuleLoader__.load({
       bypassModeConfirmDesc: '外部 CLI 执行命令与修改文件时将不再逐条弹窗请求权限审批。',
       bypassModeConfirmBody: '切换到「{mode}」将关闭此外部 CLI 的交互式工具权限审批。该选择会保存为当前提供方新建会话的默认模式，并自动传递给派生的子智能体。',
       bypassModeConfirmAction: '确认启用',
+      bypassModeConfirmAck: '我了解外部 CLI 工具调用将在无审批提示的情况下直接执行',
       quietChildren: '其他子任务（{n}）', requestCount: '{n} 项待回应',
       scopeOnce: '完全访问预设会自动放行单次权限请求，持久授权仍需手动确认。',
       tabProviders: '提供方', tabRecords: '活动', live: '实时', offline: '正在重连…',
@@ -352,7 +354,7 @@ window.__ModuleLoader__.load({
       save: '保存', saved: '已保存', remove: '删除', removeConfirm: '删除此提供方配置？其执行记录仍然保留。',
       argsInvalid: '请每行填写一个参数，或粘贴 JSON 字符串数组。',
       providerHint: '先在终端完成 CLI 登录。修改在下次连接时生效。',
-      check: '检查提供方', checkHint: '在该目录运行 ACP initialize 检查能力。',
+      check: '检查提供方', checkHint: '在该目录检测提供方连接并读取其能力列表。',
       cwd: '工作目录', cwdPlaceholder: '/项目/的/绝对路径',
       diagnose: '检查能力', discover: '查找 CLI 会话', capabilities: '能力', agent: 'Agent', protocol: '协议',
       refreshModels: '刷新模型', modelsHint: '新建空 ACP 会话读取候选模型，不改变当前选择。',
@@ -377,10 +379,10 @@ window.__ModuleLoader__.load({
       supported: '已公布', unsupported: '不支持', unreported: '未公布', authMethods: '登录方式', rawResult: '原始结果', none: '未公布',
       tierLabel: '订阅档位', authLabel: '登录状态', authSignedIn: '已登录', authSignedOut: '未登录', authUnknown: '未检测',
       authMethodLabel: '认证方式', authSignIn: '发起认证', authSigningIn: '认证中…', authSignOut: '退出登录', authSigningOut: '退出中…',
-      authSignOutConfirm: '确定通过 ACP auth/logout 退出 {label} 的登录态？需先断开该提供方的活跃会话。',
+      authSignOutConfirm: '确定退出 {label} 的登录态？需先断开该提供方的活跃会话。',
       authSignedInDone: '已通过 {method} 完成认证。', authSignedOutDone: '已退出 {label} 登录态。',
       fieldExtraDirs: '附加工作区目录（可选）',
-      fieldExtraDirsHint: '每行填写一个绝对路径；当 CLI 公布 sessionCapabilities.additionalDirectories（如 Antigravity）时自动传入。',
+      fieldExtraDirsHint: '每行填写一个绝对路径；当 CLI 支持附加工作区目录（如 Antigravity）时自动传入。',
       fieldExtraDirsPlaceholder: '/path/to/another-repo',
       extraDirsInvalid: '每条附加目录都必须是绝对路径。',
       fieldExcludedMcp: '排除转发的 DSH MCP 服务器（可选）',
@@ -388,7 +390,7 @@ window.__ModuleLoader__.load({
       fieldExcludedMcpPlaceholder: '其他服务器名称', excludedMcpAdd: '添加', advancedOptions: '高级选项',
       excludedMcpInvalid: '排除的 MCP 名称只能包含字母、数字、连字符和下划线。',
       fieldSystemAppend: '追加系统指令（可选）',
-      fieldSystemAppendHint: '当 CLI 支持 Antigravity/Pi _meta 或 Grok Build _meta.rules 时随会话创建/恢复传入（对新建或重连会话生效）。',
+      fieldSystemAppendHint: '当 CLI 支持附加系统指令扩展（如 Antigravity / Grok Build / Pi）时随会话创建或恢复传入。',
       fieldSystemAppendPlaceholder: '补充项目约定或约束说明…',
       subHeading: '订阅与用量', refreshUsage: '刷新用量', refreshingUsage: '刷新中…', usageUpdated: '订阅与用量已刷新。', usageUpdatedAt: '更新于 {time}', usageOpenDashboard: '查看网页用量 ↗',
       quotaLimit5h: '5 小时窗口', quotaLimit7d: '7 天总量', quotaLimitMonthly: '月度窗口', quotaLimitModel7d: '7 天 · {model}', quotaLimitDuration: '{hours} 小时窗口', quotaLimitExtra: '超额用量',
@@ -461,7 +463,7 @@ window.__ModuleLoader__.load({
       ctxReceiptTitle: '上下文回执', ctxSummarySent: '已转发 {n}', ctxSummaryCompacted: '已裁剪 {n}', ctxSummarySkipped: '未转发 {n}', ctxSummaryMcp: 'MCP {n}',
       ctxActionSent: '已转发', ctxActionCompacted: '已裁剪', ctxActionDropped: '未转发', ctxActionIgnored: 'CLI 接管',
       ctxReasonHostOnly: '仅 DSH 宿主有效', ctxReasonCliOwned: '由外部 CLI 接管', ctxReasonPolicyOff: '已在设置中关闭', ctxReasonEmpty: '空快照',
-      ctxReasonMarkdownOnly: '已折叠 JSON 为 Markdown', ctxReasonHandoff: '首次交接', ctxReasonDelta: '增量同步', ctxReasonSystemPromptAppend: '通过 ACP _meta 追加', ctxReasonDedupWorkspace: '已去重 CLI 原生加载的根目录规则', ctxReasonBudgetTrim: '已裁剪以适配 ACP 交接上限',
+      ctxReasonMarkdownOnly: '已折叠 JSON 为 Markdown', ctxReasonHandoff: '首次交接', ctxReasonDelta: '增量同步', ctxReasonSystemPromptAppend: '通过 CLI 扩展追加', ctxReasonDedupWorkspace: '已去重 CLI 原生加载的根目录规则', ctxReasonBudgetTrim: '已裁剪以适配 ACP 交接上限',
       ctxKindSystemPrompt: 'DSH 系统提示词', ctxKindHostBridge: 'DSH ACP 桥接指令', ctxKindRuntimeContext: '运行时上下文', ctxKindSkillCatalog: 'DSH 技能目录',
       ctxKindAgentInstructions: '工作区指令', ctxKindTimeContext: '时间与时区', ctxKindNowledge: 'DSH Nowledge 上下文',
       ctxKindDshHistory: '跨引擎历史交接', ctxKindSkillInvocation: '手动调用的技能', ctxKindSessionReference: '引用的会话', ctxKindDeveloper: 'DSH 开发者消息',
@@ -473,7 +475,7 @@ window.__ModuleLoader__.load({
       ctxPolicyAgentInstructions: '转发工作区指令（AGENTS.md）',
       ctxPolicyTimeContext: '转发时间与时区快照',
       ctxPolicyNowledge: '转发 DSH 侧 Nowledge 上下文',
-      ctxPolicySystemPromptAppend: '通过 ACP _meta 追加 DSH 系统提示词（Antigravity / Grok Build / Pi）',
+      ctxPolicySystemPromptAppend: '通过 CLI 扩展追加 DSH 系统提示词（Antigravity / Grok Build / Pi）',
       ctxExtraDirsLabel: '附加目录',
       tabApproval: '待审批',
       tabPlanReview: '计划待审',
@@ -1280,10 +1282,18 @@ window.__ModuleLoader__.load({
         const confirmStore = { current: null, resolve: null, listeners: new Set() }
         const notifyConfirm = () => { for (const fn of confirmStore.listeners) fn() }
         const askConfirm = (body, opts = {}) => new Promise(resolve => {
-          if (!Modal) { resolve(false); return }
+          if (!Modal && !(opts.requireAck && RiskConfirmation)) { resolve(false); return }
           confirmStore.resolve?.(false)
           confirmStore.resolve = resolve
-          confirmStore.current = { body, title: opts.title, description: opts.description, confirmLabel: opts.confirmLabel, danger: Boolean(opts.danger) }
+          confirmStore.current = {
+            body,
+            title: opts.title,
+            description: opts.description,
+            confirmLabel: opts.confirmLabel,
+            danger: Boolean(opts.danger),
+            requireAck: Boolean(opts.requireAck),
+            acknowledgeLabel: opts.acknowledgeLabel,
+          }
           notifyConfirm()
         })
         const finishConfirm = ok => {
@@ -1300,7 +1310,9 @@ window.__ModuleLoader__.load({
             title: tt('bypassModeConfirmTitle', { mode: label }),
             description: tt('bypassModeConfirmDesc'),
             confirmLabel: tt('bypassModeConfirmAction'),
+            acknowledgeLabel: tt('bypassModeConfirmAck'),
             danger: true,
+            requireAck: true,
           })
         }
         ctx.effect(() => () => finishConfirm(false), 'acp-workbench: confirm cleanup')
@@ -1310,8 +1322,27 @@ window.__ModuleLoader__.load({
             fn => { confirmStore.listeners.add(fn); return () => confirmStore.listeners.delete(fn) },
             () => confirmStore.current,
           )
+          const [acknowledged, setAcknowledged] = React.useState(false)
+          React.useEffect(() => { setAcknowledged(false) }, [item])
           React.useEffect(() => () => finishConfirm(false), [])
-          if (!item || !Modal) return null
+          if (!item) return null
+          if (item.requireAck && typeof RiskConfirmation === 'function') {
+            const riskDescription = [item.description, item.body].filter(Boolean).join('\n\n')
+            return h(RiskConfirmation, {
+              open: true,
+              title: item.title || tt('confirmTitle'),
+              description: riskDescription || undefined,
+              acknowledgeLabel: item.acknowledgeLabel || tt('bypassModeConfirmAck'),
+              cancelLabel: tt('cancelAction'),
+              closeLabel: tt('cancelAction'),
+              confirmLabel: item.confirmLabel || tt('confirmAction'),
+              acknowledged,
+              onAcknowledgedChange: setAcknowledged,
+              onCancel: () => finishConfirm(false),
+              onConfirm: () => finishConfirm(true),
+            })
+          }
+          if (!Modal) return null
           return h(Modal, {
             open: true,
             tone: item.danger ? 'warning' : undefined,
@@ -2030,7 +2061,8 @@ window.__ModuleLoader__.load({
           }, h('pre', { className: 'aw-log aw-tech-b' }, text))
         }
         function Status({ state, live = true }) {
-          return h('span', { className: 'aw-row', style: { gap: 6, flexWrap: 'nowrap' } }, h(StateDot, { state: settle(DOT[state] ?? 'idle', live), size: 8 }), h('span', { className: 'aw-ellipsis' }, stateText(state)))
+          const dotState = settle(DOT[state] ?? 'idle', live)
+          return h('span', { className: 'aw-row', style: { gap: 6, flexWrap: 'nowrap' } }, h(StateDot, { state: dotState, size: dotState === 'ongoing' ? undefined : 8 }), h('span', { className: 'aw-ellipsis' }, stateText(state)))
         }
 
         function useToolLabels() {
@@ -2403,8 +2435,9 @@ window.__ModuleLoader__.load({
           const [open, toggle] = React.useState(false)
           const known = ['in_progress', 'completed', 'failed', 'cancelled'].includes(row.status)
           const state = known ? t('compact.' + (row.status === 'in_progress' && !liveTurn ? 'unsettled' : row.status)) : row.status
+          const dotState = row.status === 'in_progress' && liveTurn ? 'ongoing' : row.status === 'completed' ? 'done' : row.status === 'failed' ? 'error' : 'idle'
           return h(DisclosureRow, { icon: h(IconInfoOutlineRegular, { size: 14 }), title: t(row.replay ? 'compact.replay' : 'compact.title'), open, expandable: true, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: () => toggle(!open),
-            collapsedContent: h('span', { className: 'aw-call-meta' }, h(StateDot, { size: 8, state: row.status === 'in_progress' && liveTurn ? 'ongoing' : row.status === 'completed' ? 'done' : row.status === 'failed' ? 'error' : 'idle' }), state) },
+            collapsedContent: h('span', { className: 'aw-call-meta' }, h(StateDot, { size: dotState === 'ongoing' ? undefined : 8, state: dotState }), state) },
             open ? h('div', { className: 'aw-detail aw-section' }, h('span', { className: 'aw-note aw-mono' }, row.id), row.late && h('small', { className: 'aw-note' }, t('compact.late')), h(CompactionFacts, { facts: row.facts }),
               row.error && h('p', { className: 'aw-error' }, row.error), row.parts.length ? h('div', { className: 'aw-compact-summary', 'aria-label': t('compact.summary') }, row.parts.map((b, i) => {
                 if (b.type === 'text') return h('div', { key: i, className: 'aw-text' }, b.text)
@@ -2432,11 +2465,14 @@ window.__ModuleLoader__.load({
           const entries = plan?.entries ?? row.entries ?? EMPTY, done = entries.filter(e => e.status === 'completed').length, name = t(plan ? 'planItems' : 'plan')
           return h('section', { className: 'aw-plan', 'aria-label': name },
             h('h3', { className: 'aw-row' }, h(IconChecklistOutlineRegular, { size: 14 }), name, plan && h('code', { className: 'aw-plan-id', title: plan.id }, plan.id), entries.length > 0 && h('span', { className: 'aw-count' }, t('planProgress', { done, total: entries.length }))),
-            entries.length ? h('ol', null, entries.slice(0, limit).map((entry, index) => h('li', { key: entry.id ?? index, 'data-status': entry.status },
-              h(StateDot, { state: settle(PLAN_DOT[entry.status] ?? 'idle', live), appearance: 'step', size: 12 }),
-              h('span', { className: 'aw-plan-text aw-grow' }, entry.content ?? entry.title ?? ''),
-              entry.priority === 'high' ? h(Tag, { tone: 'warning' }, t('highPriority')) : null,
-              h('small', { className: 'aw-note' }, entry.status === 'completed' ? t('planDone') : entry.status === 'in_progress' ? t('planDoing') : entry.status === 'pending' ? t('planPending') : typeof entry.status === 'string' ? entry.status : '')))) : h('p', { className: 'aw-note' }, t('planEmpty')),
+            entries.length ? h('ol', null, entries.slice(0, limit).map((entry, index) => {
+              const stepDot = settle(PLAN_DOT[entry.status] ?? 'idle', live)
+              return h('li', { key: entry.id ?? index, 'data-status': entry.status },
+                h(StateDot, { state: stepDot, appearance: 'step', size: stepDot === 'ongoing' ? undefined : 12 }),
+                h('span', { className: 'aw-plan-text aw-grow' }, entry.content ?? entry.title ?? ''),
+                entry.priority === 'high' ? h(Tag, { tone: 'warning' }, t('highPriority')) : null,
+                h('small', { className: 'aw-note' }, entry.status === 'completed' ? t('planDone') : entry.status === 'in_progress' ? t('planDoing') : entry.status === 'pending' ? t('planPending') : typeof entry.status === 'string' ? entry.status : ''))
+            })) : h('p', { className: 'aw-note' }, t('planEmpty')),
             entries.length > limit && h(Button, { size: 'sm', variant: 'ghost', onClick: () => show(n => n + 12) }, t('morePlanItems')))
         }
 
@@ -2461,10 +2497,12 @@ window.__ModuleLoader__.load({
         function EventRow({ row, live }) {
           const data = row.data ?? {}
           switch (row.type) {
-            case 'lifecycle':
+            case 'lifecycle': {
+              const evDot = settle(DOT[data.state] ?? 'idle', live)
               return h('div', { className: 'aw-event', 'data-tone': data.state === 'error' ? 'error' : undefined },
-                h(StateDot, { state: settle(DOT[data.state] ?? 'idle', live), size: 8 }), h('span', null, stateText(data.state)),
+                h(StateDot, { state: evDot, size: evDot === 'ongoing' ? undefined : 8 }), h('span', null, stateText(data.state)),
                 data.message || data.reason ? h('span', { className: 'aw-ellipsis', title: data.message ?? data.reason }, `· ${data.message ?? data.reason}`) : null)
+            }
             case 'turn-result': return h('div', { className: 'aw-event' }, t('stopReason', { reason: data.stopReason ?? '—' }))
             case 'turn-error': return h('div', { className: 'aw-event', 'data-tone': 'error' }, t('turnError', { message: data.message ?? '' }))
             case 'configuration-error': return h('div', { className: 'aw-event', 'data-tone': 'error' }, t('configError', { message: data.message ?? '' }))
@@ -2511,8 +2549,8 @@ window.__ModuleLoader__.load({
           return h(DisclosureRow, { icon: h(IconBranchOutlineRegular, { size: 14 }), title: t('cliTasks'), open, expandable: true, expandOnRowClick: true, keepContentWhenOpen: true, onToggle: () => setOpen(!open),
             collapsedContent: h('span', { className: 'aw-call-meta' }, t('cliTaskCount', { n: tasks.size }), ordered.some(waiting) ? h(Tag, { tone: 'warning' }, t('permitLive')) : null) },
             open ? h('div', { className: 'aw-call-run-body' }, ordered.map(task => {
-              const launcher = task.row.tool, state = callState(launcher, toolFace(launcher), live), parent = origin.get(task.row.seq)
-              return h('div', { key: task.row.seq, className: 'aw-task-nav' }, h(StateDot, { size: 8, state: TOOL_DOT[state] ?? 'idle' }),
+              const launcher = task.row.tool, state = callState(launcher, toolFace(launcher), live), parent = origin.get(task.row.seq), taskDot = TOOL_DOT[state] ?? 'idle'
+              return h('div', { key: task.row.seq, className: 'aw-task-nav' }, h(StateDot, { size: taskDot === 'ongoing' ? undefined : 8, state: taskDot }),
                 h(Button, { size: 'sm', variant: 'ghost', onClick: () => onSelect(task.row.seq) }, task.title),
                 h('span', { className: 'aw-note' }, [t('cliLaunchStatus', { status: t('call.' + state) }), t('cliCalls', { n: task.calls }), parent && t('cliOrigin', { task: parent.title })].filter(Boolean).join(' · ')), waiting(task) ? h(Tag, { tone: 'warning' }, t('permitLive')) : null)
             })) : null)
@@ -2549,7 +2587,7 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             if (previousTask.current === taskSeq) return
             const selector = taskSeq === null ? `[data-cli-open="${previousTask.current}"]` : '.aw-task-scope'
-            traceNode.current?.querySelector(selector)?.focus()
+            traceNode.current?.querySelector(selector)?.focus({ preventScroll: true })
             previousTask.current = taskSeq
           }, [taskSeq])
           const visible = React.useMemo(() => scope ? rows.filter(row => row.seq === scope.row.seq || origin.get(row.seq) === scope || receiptFor.get(row.seq) === scope.row.seq) : rows, [rows, scope, origin, receiptFor])
@@ -2699,11 +2737,11 @@ window.__ModuleLoader__.load({
           return Boolean(event.nativeEvent?.isComposing || event.keyCode === 229)
         }
 
-        function AnswerField({ variant, value, placeholder, disabled, autoFocus, ariaLabel, onChange, onKeyDown }) {
+        function AnswerField({ variant, value, placeholder, disabled, autoFocus = false, ariaLabel, onChange, onKeyDown }) {
           return h('div', { className: `aw-q-field ${variant === 'inline' ? 'aw-q-inline' : 'aw-q-block'}` },
             h('div', { 'aria-hidden': true, className: 'aw-q-field-mirror' }, `${value}\n`),
             h('textarea', {
-              autoFocus,
+              autoFocus: Boolean(autoFocus),
               className: 'aw-q-field-input',
               value,
               disabled,
@@ -2837,7 +2875,7 @@ window.__ModuleLoader__.load({
           return (typeof v === 'string' && v !== '') || otherText !== ''
         }
 
-        function QuestionCard({ item, send, disabled, inline, headerMeta }) {
+        function QuestionCard({ item, send, disabled, inline, headerMeta, allowAutoFocus = false }) {
           const tt = useT()
           const headingId = React.useId()
           const bodyRef = React.useRef(null)
@@ -3127,7 +3165,7 @@ window.__ModuleLoader__.load({
                       }))
                     : h(AnswerField, {
                       variant: 'block',
-                      autoFocus: !disabled && pages.length === 1,
+                      autoFocus: Boolean(allowAutoFocus) && !disabled && pages.length === 1,
                       value: typeof values.get(page.id) === 'string' ? values.get(page.id) : '',
                       disabled,
                       placeholder: tt('qCustomPlaceholder'),
@@ -3365,12 +3403,12 @@ window.__ModuleLoader__.load({
               h(Button, { variant: 'primary', disabled, onClick: () => send({ formAction: 'accept' }) }, tt('urlAccept')))) : null)
         }
 
-        function InteractionCard({ item, sessionId, cwd, run, disabled, inline, headerMeta }) {
+        function InteractionCard({ item, sessionId, cwd, run, disabled, inline, headerMeta, allowAutoFocus = false }) {
           const send = response => run({ action: 'respond', sessionId, interactionId: item.id, ...response })
           if (item.kind === 'permission') return h(PermissionCard, { item, sessionId, cwd, send, disabled, inline, headerMeta })
           if (item.kind === 'plan') return h(PlanCard, { item, send, disabled, inline, headerMeta })
           if (item.kind === 'url') return h(UrlCard, { item, send, disabled, inline, headerMeta })
-          return h(QuestionCard, { item, send, disabled, inline, headerMeta })
+          return h(QuestionCard, { item, send, disabled, inline, headerMeta, allowAutoFocus })
         }
 
         function ConfigControl({ entry, disabled, onChange, compact }) {
@@ -3914,6 +3952,7 @@ window.__ModuleLoader__.load({
             run: view.run,
             disabled: view.busy || !canWrite,
             headerMeta,
+            allowAutoFocus: false,
           })
         }
 
@@ -3957,6 +3996,7 @@ window.__ModuleLoader__.load({
               run: view.run,
               disabled: view.busy || !canWrite,
               headerMeta,
+              allowAutoFocus: true,
             }),
             view.error ? h('p', { className: 'aw-error', role: 'alert' }, view.error) : null)
         }
@@ -4052,6 +4092,8 @@ window.__ModuleLoader__.load({
         function CliOptions({ sessionId, provider, binding, view, canWrite }) {
           const tt = useT()
           const popup = React.useRef(null)
+          const returnFocusTo = React.useRef(null)
+          const fallbackTrigger = React.useRef(null)
           const anchorName = '--aw-cli-' + React.useId().replace(/[^\w-]/g, '')
           const [detail, setDetail] = React.useState(null)
           const [error, setError] = React.useState('')
@@ -4059,9 +4101,27 @@ window.__ModuleLoader__.load({
           const close = () => popup.current?.hidePopover()
           React.useLayoutEffect(() => {
             const panel = popup.current
+            const prev = typeof document !== 'undefined' ? document.activeElement : null
+            returnFocusTo.current = prev && prev !== document.body && prev !== panel && !panel?.contains?.(prev) && typeof prev.focus === 'function' ? prev : null
+            fallbackTrigger.current = typeof document !== 'undefined'
+              ? (panel?.closest?.('[data-composer-dock]')?.querySelector?.('[data-slot="conversation.input.model"] button')
+                ?? document.querySelector('[data-slot="conversation.input.model"] button'))
+              : null
             panel.showPopover()
             panel.focus({ preventScroll: true })
-            return () => panel.hidePopover()
+            return () => {
+              try { panel.hidePopover() } catch {}
+              const active = typeof document !== 'undefined' ? document.activeElement : null
+              const shouldRestore = !active || active === document.body || active === panel || Boolean(panel?.contains?.(active))
+              const saved = returnFocusTo.current
+              const fallback = fallbackTrigger.current
+              returnFocusTo.current = null
+              fallbackTrigger.current = null
+              const target = saved && saved.isConnected && !panel?.contains?.(saved) ? saved : fallback
+              if (shouldRestore && target && target.isConnected && typeof target.focus === 'function') {
+                try { target.focus({ preventScroll: true }) } catch {}
+              }
+            }
           }, [])
           const revision = binding?.state === 'idle' ? binding.eventSeq : null
           React.useEffect(() => {
@@ -4913,21 +4973,22 @@ window.__ModuleLoader__.load({
           const labelEl = MarqueeText
             ? h(MarqueeText, { ref: labelRef, className: 'aw-bg-label', 'data-acp-bg-label': '' }, task.label)
             : h('span', { ref: labelRef, className: 'aw-bg-label', 'data-acp-bg-label': '' }, task.label)
-          const rowLine = h('div', { className: 'aw-bg-row-line', 'data-acp-bg-row': task.id, ...marquee },
+          const rowLine = h('div', { 'data-session-panel-row': '', 'data-acp-bg-row': task.id, ...marquee },
             h('button', {
               type: 'button',
-              className: 'aw-bg-row',
+              'data-row-part': 'body',
               'aria-expanded': expanded,
               'aria-label': tt(expanded ? 'bgTasksCollapseAria' : 'bgTasksExpandAria', { label: task.label }),
               'aria-describedby': summaryId,
               onClick: onToggle,
             },
-            h('span', { className: 'aw-bg-glyph', 'aria-hidden': true }, h(StateDot, { state: dot })),
-            labelEl,
-            h('span', { id: summaryId, className: 'aw-sr-only' }, `${kindLabel} · ${statusText}`),
-            h(LiveDuration, { ...timing, className: 'aw-sp-duration' })),
-            h('span', { className: 'aw-bg-chev', 'data-open': expanded || undefined, 'aria-hidden': true },
-              h(IconChevronDownOutlineRegular, { size: 14 })))
+            h('span', { 'data-row-part': 'icon', 'aria-hidden': true }, h(StateDot, { state: dot })),
+            h('span', { 'data-row-part': 'content' }, labelEl),
+            h('span', { id: summaryId, className: 'aw-sr-only' }, `${kindLabel} · ${statusText}`)),
+            h('span', { 'data-row-part': 'trailing' },
+              h(LiveDuration, { ...timing, className: 'aw-sp-duration' }),
+              h('span', { className: 'aw-bg-chev', 'data-open': expanded || undefined, 'aria-hidden': true },
+                h(IconChevronDownOutlineRegular, { size: 14 }))))
           const hoverLines = [
             kindLabel,
             task.taskId ? task.taskId : '',
@@ -5568,7 +5629,7 @@ window.__ModuleLoader__.load({
                 title: tt('turnTraceHint'),
                 onClick: () => setTraceOpen(v => !v),
               },
-              dotState ? h(StateDot, { state: settle(dotState, active), size: 7 }) : null,
+              dotState ? (() => { const traceDot = settle(dotState, active); return h(StateDot, { state: traceDot, size: traceDot === 'ongoing' ? undefined : 7 }) })() : null,
               h('span', null, tt(traceOpen ? 'turnTraceHide' : 'turnTrace')),
               toolCount ? h('span', { className: 'aw-muted' }, `· ${toolCount}`) : null,
               hasAlert && !traceOpen && stopText && errorLine ? h('span', { className: 'aw-muted' }, `· ${stopText}`) : null,
@@ -6589,11 +6650,11 @@ window.__ModuleLoader__.load({
 .aw-field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .aw-field>span:first-child{font-size:12px;color:var(--dsw-alias-label-secondary)}
 .aw-field .aw-input{width:100%}
-.aw-textarea{width:100%;min-height:60px;resize:vertical;padding:8px 12px;border-radius:var(--dsw-radius-lg,12px);border:.5px solid var(--dsw-alias-border-l4);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;transition:border-color 120ms ease}
+.aw-textarea{width:100%;min-height:60px;resize:vertical;padding:8px 12px;border-radius:var(--dsw-radius-lg,12px);border:.5px solid var(--dsw-alias-border-l4);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;transition:border-color 120ms ease}
 .aw-textarea:focus{border-color:var(--dsw-alias-state-business-primary)}
 .aw-danger-text.aw-danger-text{color:var(--dsw-alias-state-error-primary)}
 .aw-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
-.aw-confirm-body{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);max-height:50vh;overflow:auto;overscroll-behavior:contain}
+.aw-confirm-body{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);max-height:50dvh;overflow:auto;overscroll-behavior:contain}
 
 .aw-dock{container-type:inline-size;display:flex;flex-direction:column;gap:var(--dsh-composer-stack-gap,6px);flex:none;margin:0 auto;
   width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));
@@ -6607,7 +6668,7 @@ window.__ModuleLoader__.load({
 .aw-quiet .aw-bar{min-height:32px;padding-left:4px}
 .aw-quiet .aw-label{font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .aw-info{display:flex;flex-direction:column;gap:6px;padding:0 4px 6px}
-.aw-panel{display:flex;flex-direction:column;gap:14px;padding:12px;border-top:.5px solid var(--dsw-alias-border-l1);max-height:min(46vh,440px);overflow-y:auto;overscroll-behavior:contain}
+.aw-panel{display:flex;flex-direction:column;gap:14px;padding:12px;border-top:.5px solid var(--dsw-alias-border-l1);max-height:min(46dvh,440px);overflow-y:auto;overscroll-behavior:contain}
 .aw-section{display:flex;flex-direction:column;gap:8px;min-width:0}
 .aw-section>h3{font-size:12px;font-weight:500;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .aw-config{display:flex;flex-wrap:wrap;gap:10px 16px}
@@ -6666,7 +6727,7 @@ window.__ModuleLoader__.load({
 .aw-q-field-input{resize:none;overflow-y:auto;border:0;outline:none;background:transparent;color:var(--dsw-alias-label-primary);caret-color:var(--dsw-alias-state-business-primary)}
 .aw-q-field-input::placeholder{color:var(--dsw-alias-label-caption)}
 .aw-q-inline{flex:1}
-.aw-q-block{min-height:64px;flex-shrink:0;margin:0 12px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-module-platform);--dsh-answer-field-padding:8px 12px;transition:border-color 120ms ease}
+.aw-q-block{min-height:64px;flex-shrink:0;margin:0 12px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-layer-1);--dsh-answer-field-padding:8px 12px;transition:border-color 120ms ease}
 .aw-q-block:focus-within{border-color:var(--dsw-alias-state-business-primary)}
 .aw-q-num-wrap{margin:0 12px}
 .aw-q-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0;margin-top:12px;padding:0 24px 0 19px}
@@ -6705,7 +6766,7 @@ window.__ModuleLoader__.load({
 .aw-permit-toggle[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary)}
 .aw-permit-chevron{flex:none;transition:transform 120ms ease;transform:rotate(-90deg)}
 .aw-permit-toggle[aria-expanded=true] .aw-permit-chevron{transform:none}
-.aw-permit-context{margin:2px 0 4px 8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-inline-start:2px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-module-platform)}
+.aw-permit-context{margin:2px 0 4px 8px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l1);border-inline-start:2px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-card-fill)}
 .aw-permit-context-head{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
 
 .aw-plan-card{display:flex;flex:none;flex-direction:column;overflow:hidden;width:100%;max-height:min(68dvh,520px);border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-panel);--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
@@ -6713,7 +6774,7 @@ window.__ModuleLoader__.load({
 .aw-plan-card[data-collapsed=true]{max-height:none}
 .aw-plan-strip{display:flex;flex:none;align-items:center;gap:8px;min-width:0;padding:12px 16px;background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-primary);font-size:14px;line-height:20px}
 .aw-plan-strip .aw-icon-btn{color:var(--dsw-alias-state-warn-primary)}
-.aw-plan-body{display:flex;flex:1 1 auto;flex-direction:column;gap:8px;min-width:0;min-height:0;max-height:min(45vh,380px);overflow-y:auto;overscroll-behavior:contain;padding:14px 16px 8px}
+.aw-plan-body{display:flex;flex:1 1 auto;flex-direction:column;gap:8px;min-width:0;min-height:0;max-height:min(45dvh,380px);overflow-y:auto;overscroll-behavior:contain;padding:14px 16px 8px}
 .aw-plan-title{font-size:15px;font-weight:500;line-height:22px;color:var(--dsw-alias-label-primary)}
 .aw-plan-overview{font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
 .aw-plan-footer{display:flex;flex:none;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:8px 16px 12px}
@@ -6727,13 +6788,11 @@ window.__ModuleLoader__.load({
 .aw-bg-toggle-chev{transform:rotate(-90deg);transition:transform 120ms ease}
 .aw-bg-toggle-chev[data-open=true]{transform:none}
 .aw-bg-item{display:flex;flex-direction:column}
-.aw-bg-row-line{position:relative;display:flex;align-items:center;gap:8px;min-height:28px;box-sizing:border-box;padding:4px 6px;border-radius:var(--dsw-radius-sm)}
-.aw-bg-row{display:flex;flex:1;align-items:center;gap:8px;min-width:0;padding:0;border:0;background:0 0;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer}
-.aw-bg-row::after{position:absolute;inset:0;border-radius:inherit;content:''}
-.aw-bg-row:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
-.aw-bg-glyph{display:grid;flex:none;place-items:center;width:16px;height:20px}
-.aw-bg-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:20px}
-.aw-bg-chev{display:grid;pointer-events:none;flex:none;align-self:center;place-items:center;width:16px;height:20px;color:var(--dsw-alias-label-tertiary);transition:transform 120ms ease}
+[data-acp-bg-row]{position:relative}
+[data-acp-bg-row]>[data-row-part=body]::after{position:absolute;inset:0;border-radius:inherit;content:''}
+[data-acp-bg-row]>[data-row-part=trailing]{pointer-events:none}
+.aw-bg-label{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-bg-chev{display:grid;pointer-events:none;flex:none;align-self:center;place-items:center;width:16px;height:16px;color:var(--dsw-alias-label-tertiary);transition:transform 120ms ease}
 .aw-bg-chev[data-open=true]{transform:rotate(180deg)}
 .aw-bg-panel{margin:2px 6px 6px;--dsl-terminal-command-whitespace:pre-wrap;--dsl-terminal-line-whitespace:pre-wrap;--dsl-terminal-output-max-height:288px}
 .aw-bg-panel [data-terminal]{--dsl-terminal-gutter:12px;--dsl-terminal-font:var(--dsw-font-markdown-code-block-small,12px/18px ui-monospace,SFMono-Regular,Menlo,monospace);--dsl-terminal-line-height:18px;margin:0;border:.5px solid var(--dsw-alias-border-l1)}
@@ -6751,9 +6810,6 @@ window.__ModuleLoader__.load({
 .aw-sp-badge-warn{flex:none;color:var(--dsw-alias-state-warn-primary);font-size:11px;font-weight:500;line-height:18px;white-space:nowrap}
 .aw-sp-btn{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;margin:-2px -4px -2px 0;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:color 120ms ease,background-color 120ms ease,opacity 120ms ease}
 .aw-sp-btn:disabled{opacity:.4;cursor:default}
-.aw-sp-archive-btn{opacity:0}
-@media (hover:none){.aw-sp-archive-btn{opacity:1}}
-[data-session-panel-row]:focus-within .aw-sp-archive-btn{opacity:1}
 .aw-sp-row-archived{opacity:.68}
 .aw-sp-row-archived [data-row-part=body]{cursor:default}
 .aw-sp-tree-toggle{position:relative;z-index:1;display:inline-flex;flex:none;align-items:center;justify-content:center;width:18px;height:20px;margin:0 -4px 0 -2px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:0 0;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:color 120ms ease,transform 120ms ease}
@@ -6780,7 +6836,7 @@ window.__ModuleLoader__.load({
 .aw-trace-meta .aw-path{max-width:min(100%,360px)}
 .aw-ctx-receipt{display:flex;flex-direction:column;gap:4px;min-width:0}
 .aw-ctx-toggle{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;min-height:24px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-sm);background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;text-align:left;cursor:pointer}
-@media (hover:hover){.aw-bg-toggle:hover,.aw-bg-clear:hover{color:var(--dsw-alias-label-secondary)}.aw-bg-row-line:hover{background:var(--dsw-alias-interactive-bg-hover)}.aw-sp-btn:hover:not(:disabled),.aw-sp-tree-toggle:hover{color:var(--dsw-alias-label-primary)}.aw-sp-stop:hover:not(:disabled){color:var(--dsw-alias-state-error-primary)}[data-session-panel-row]:hover .aw-sp-archive-btn{opacity:1}.aw-hdr-action-btn:hover:not(:disabled),.aw-trace-toggle:hover,.aw-reply-toggle:hover,.aw-ctx-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media (hover:hover){.aw-bg-toggle:hover,.aw-bg-clear:hover{color:var(--dsw-alias-label-secondary)}.aw-sp-btn:hover:not(:disabled),.aw-sp-tree-toggle:hover{color:var(--dsw-alias-label-primary)}.aw-sp-stop:hover:not(:disabled){color:var(--dsw-alias-state-error-primary)}.aw-sp-archive-btn{opacity:0}[data-session-panel-row]:hover .aw-sp-archive-btn,[data-session-panel-row]:focus-within .aw-sp-archive-btn{opacity:1}.aw-hdr-action-btn:hover:not(:disabled),.aw-trace-toggle:hover,.aw-reply-toggle:hover,.aw-ctx-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .aw-ctx-list{display:flex;flex-direction:column;gap:4px;margin-inline-start:6px;padding:4px 0 4px 10px;border-inline-start:1.5px solid var(--dsw-alias-border-l1);min-width:0}
 .aw-ctx-row{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:12px;line-height:18px;min-width:0}
 .aw-ctx-name{color:var(--dsw-alias-label-primary);font-weight:500}
@@ -6837,13 +6893,13 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.aw-menu-option:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .aw-options{position:fixed;position-area:top span-left;align-self:end;justify-self:end;inset:auto;margin:0 0 8px;
   width:min(420px,anchor-size(width));max-height:min(24rem,calc(100% - 8px - max(12px,var(--dsh-frame-overlay-top,12px))));
-  padding:14px;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-overlay));
-  backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);
+  padding:14px;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-bg-layer-2);
+  --dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);
   --dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2);
   overflow:auto;overscroll-behavior:contain;pointer-events:auto}
 .aw-options:not(:popover-open){display:none}
 @supports not (position-area:top span-left){.aw-options{left:50%;right:auto;top:auto;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(420px,calc(100vw - 24px));max-height:min(24rem,calc(100dvh - 32px));margin:0}}
-@media (pointer:coarse){.acpw :is(input,textarea,select),.aw-patch-select,.aw-patch-select .aw-sel-b,.aw-textarea,.aw-q-field>*{font-size:16px}.aw-page button,.aw-sel-b.aw-sel-b{min-height:36px}.aw-page .aw-primary{min-height:40px}.aw-icon-btn,.aw-sp-btn,.aw-child-action{width:32px;height:32px}}
+@media (pointer:coarse){.acpw :is(input,textarea,select),.aw-patch-select,.aw-patch-select .aw-sel-b,.aw-textarea,.aw-q-field>*{font-size:16px}.aw-page button,.aw-sel-b.aw-sel-b{min-height:36px}.aw-page .aw-primary{min-height:40px}.aw-icon-btn,.aw-sp-btn,.aw-child-action{width:32px;height:32px}.aw-permit-toggle,.aw-v2-trace-btn{min-height:34px;height:auto;padding:0 10px}.aw-sp-tree-toggle{width:34px;height:34px}.aw-hdr-action-btn{min-height:36px;height:auto;padding:0 10px}}
 .aw-found li{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:var(--dsw-radius-sm,8px);min-width:0}
 @media (hover:hover){.aw-found li:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 .aw-empty{padding:24px 12px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:12px}
@@ -6879,7 +6935,6 @@ window.__ModuleLoader__.load({
 .aw-ctx-track{fill:none;stroke:var(--dsw-alias-border-l3);stroke-width:2}
 .aw-ctx-fill{fill:none;stroke:var(--aw-ctx-tint);stroke-width:2;stroke-linecap:round;transition:stroke 120ms ease,stroke-dasharray 180ms ease}
 .aw-ctx-pop{box-sizing:border-box;width:min(280px,calc(100vw - 24px));position-try-fallbacks:flip-inline,flip-block;padding:12px;border-radius:var(--dsw-radius-lg);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;--aw-ctx-tint:var(--dsw-alias-label-secondary)}
-@media (max-width:768px),(pointer:coarse){.aw-options{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-overlay,var(--dsw-alias-bg-base)));backdrop-filter:none;-webkit-backdrop-filter:none}}
 .aw-ctx-pop[data-tone=warn]{--aw-ctx-tint:var(--dsw-alias-state-warn-primary)}
 .aw-ctx-pop[data-tone=danger]{--aw-ctx-tint:var(--dsw-alias-state-error-primary)}
 .aw-ctx-head{display:flex;align-items:center;justify-content:space-between;gap:8px}

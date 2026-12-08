@@ -750,19 +750,21 @@ window.__ModuleLoader__.load({
     }
 
     // external: DSH Checkbox primitive lacks indeterminate state, so this uses a native checkbox
-    function SectionCheckbox({ rows, selected, labels, disabled, onChange }) {
+    function SectionCheckbox({ rows, selected, labels, disabled, onChange, standalone = false }) {
       const ref = React.useRef(null)
       const count = rows.filter(tool => selected.has(tool.name)).length
       const all = rows.length > 0 && count === rows.length
       React.useEffect(() => {
         if (ref.current) ref.current.indeterminate = count > 0 && !all
       })
-      return h('input', {
+      const input = h('input', {
         ref, type: 'checkbox', className: 'pi-tools-check', checked: all,
         disabled: disabled || rows.length === 0, 'aria-label': all ? labels.clear : labels.select,
         title: all ? labels.clear : labels.select,
         onChange: () => onChange(rows.map(tool => tool.name), !all),
       })
+      if (!standalone) return input
+      return h('label', { className: 'pi-tools-check-wrap' }, input)
     }
 
     const VIEW_KEY = 'dsh-pi-tools:picker-view'
@@ -899,6 +901,7 @@ window.__ModuleLoader__.load({
         return h('section', { key: section.id, className: 'pi-tools-section', 'aria-labelledby': headId },
           h('div', { className: 'pi-tools-section-head' },
             h(SectionCheckbox, {
+              standalone: true,
               rows: section.rows, selected: selectedSet, disabled: locked, onChange: setMany,
               labels: partial
                 ? { select: t('selectMatches', { count: section.rows.length, section: section.label }),
@@ -909,12 +912,12 @@ window.__ModuleLoader__.load({
               type: 'button', id: headId, className: 'pi-tools-section-toggle',
               'aria-expanded': !isFolded, 'aria-controls': bodyId, disabled: filtering,
               'aria-label': t('sectionToggle', { section: section.label, selected: count, total: section.tools.length }),
-              title: filtering ? t('filterExpanded') : undefined,
+              title: filtering ? t('filterExpanded') : section.label,
               onClick: () => setCollapsed(state => ({ ...state, [section.id]: !isFolded })),
             },
             h(IconChevronRightOutlineRegular, { size: 14, className: 'pi-tools-section-chevron', 'aria-hidden': true }),
             h('span', { className: 'pi-tools-section-family', 'aria-hidden': true }, t(section.family)),
-            h('span', { className: 'pi-tools-section-label', 'aria-hidden': true }, section.label),
+            h('span', { className: 'pi-tools-section-label', 'aria-hidden': true, title: filtering ? undefined : section.label }, section.label),
             h('span', { className: 'pi-tools-section-count', 'aria-hidden': true },
               t('sectionCount', { selected: count, total: section.tools.length })))),
           h('ul', { id: bodyId, className: 'pi-tools-section-list', hidden: isFolded },
@@ -1153,6 +1156,8 @@ window.__ModuleLoader__.load({
 .pi-tools-options-empty{margin:0;padding:16px 12px;font-size:13px;color:var(--dsw-alias-label-secondary)}
 .pi-tools-section+.pi-tools-section{border-top:0.5px solid var(--dsw-alias-border-l3)}
 .pi-tools-section-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--dsw-alias-bg-layer-2)}
+.pi-tools-check-wrap{display:inline-flex;align-items:center;justify-content:center;flex:none;cursor:pointer}
+.pi-tools-check-wrap:has(:disabled){cursor:default}
 .pi-tools-check{flex:none;width:16px;height:16px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}
 .pi-tools-check:disabled{cursor:default;opacity:.5}
 .pi-tools-check:focus-visible,.pi-tools-section-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:4px}
@@ -1178,7 +1183,7 @@ window.__ModuleLoader__.load({
 @media(hover:hover){.pi-tools-simple-row:hover,.pi-tools-option-label:hover{background:var(--dsw-alias-interactive-bg-hover)}}
 @media(prefers-reduced-motion:reduce){.pi-tools-section-chevron{transition:none}}
 @media(max-width:560px){.pi-tools-options-count{margin-left:0;flex-basis:100%}.pi-tools-option-label.pi-tools-option-label{padding-left:12px}.pi-tools-section-family{display:none}.pi-tools-options-list{max-height:min(46dvh,520px)}}
-@media(pointer:coarse){.pi-tools-check{width:20px;height:20px}.pi-tools-section-toggle,.pi-tools-simple-row{min-height:44px}.pi-tools-option-label.pi-tools-option-label{min-height:44px;padding-top:8px;padding-bottom:8px}.pi-tools-file{display:inline-flex;align-items:center;min-height:36px}.pi-tools-options-filter input{font-size:16px}}
+@media(pointer:coarse){.pi-tools-check-wrap{min-width:44px;min-height:44px;margin:-4px 0 -4px -10px}.pi-tools-check{width:20px;height:20px}.pi-tools-section-toggle,.pi-tools-simple-row{min-height:44px}.pi-tools-option-label.pi-tools-option-label{min-height:44px;padding-top:8px;padding-bottom:8px}.pi-tools-options-filter input{font-size:16px}}
 ` },
     },
   }),

@@ -573,7 +573,11 @@ window.__ModuleLoader__.load({
           && !isSide(id)
           && ctx.sessions.list.getSnapshot()?.byId?.[id]?.origin !== 'side'
           && !ctx.sessions.subagentAddress(id)
-        const open = params => ctx.sidebarRight.openTab(KIND, { params })
+        let deskFocusPending = false
+        const open = params => {
+          if (params && (params.quote || params.draft)) deskFocusPending = true
+          return ctx.sidebarRight.openTab(KIND, { params })
+        }
         const formatAgo = (timestamp, t) => {
           if (!timestamp) return ''
           const seconds = Math.round((timestamp - Date.now()) / 1000)
@@ -746,6 +750,8 @@ window.__ModuleLoader__.load({
           const state = useBtw(sessionId)
           const inputRef = React.useRef(null)
           const bodyRef = React.useRef(null)
+          const lastSessionRef = React.useRef(sessionId)
+          const lastFocusedTokenRef = React.useRef(state.focusToken)
           const [copiedId, setCopiedId] = React.useState('')
           const [confirmAction, setConfirmAction] = React.useState(null)
 
@@ -774,10 +780,16 @@ window.__ModuleLoader__.load({
           }, [confirmAction])
 
           React.useEffect(() => {
-            if (!state.open || !state.focusToken) return undefined
+            if (lastSessionRef.current !== sessionId) {
+              lastSessionRef.current = sessionId
+              lastFocusedTokenRef.current = state.focusToken
+              return undefined
+            }
+            if (!state.open || state.focusToken <= lastFocusedTokenRef.current) return undefined
+            lastFocusedTokenRef.current = state.focusToken
             const frame = requestAnimationFrame(() => inputRef.current?.focus())
             return () => cancelAnimationFrame(frame)
-          }, [state.open, state.focusToken])
+          }, [sessionId, state.open, state.focusToken])
 
           React.useEffect(() => {
             if (!state.open) return
@@ -1101,17 +1113,23 @@ window.__ModuleLoader__.load({
           const inputRef = React.useRef(null)
 
           React.useEffect(() => {
+            let shouldFocus = false
             if (revision !== lastRevision.current) {
               lastRevision.current = revision
-              if (!navQuote && !navDraft) return
+              deskFocusPending = false
+              if (!navQuote && !navDraft) return undefined
               if (navQuote) setQuote(navQuote)
               if (navDraft) setQuestion(navDraft)
               setId(null)
               setNotice(null)
-            } else if (!navQuote && !navDraft) {
-              return
+              shouldFocus = true
+            } else if (deskFocusPending && (navQuote || navDraft)) {
+              deskFocusPending = false
+              shouldFocus = true
             }
-            requestAnimationFrame(() => inputRef.current?.focus())
+            if (!shouldFocus) return undefined
+            const frame = requestAnimationFrame(() => inputRef.current?.focus())
+            return () => cancelAnimationFrame(frame)
           }, [revision, navQuote, navDraft])
 
           React.useEffect(() => {
@@ -1440,9 +1458,9 @@ window.__ModuleLoader__.load({
 }
 
 .sc-notice{flex:none;display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);
-  background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
-.sc-notice[data-tone=info]{color:var(--dsw-alias-state-success-primary)}
-.sc-notice[data-tone=error]{color:var(--dsw-alias-state-error-primary)}
+  background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.sc-notice[data-tone=info]{background:var(--dsw-alias-state-success-tertiary);color:var(--dsw-alias-label-primary)}
+.sc-notice[data-tone=error]{background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}
 .sc-notice>span{flex:1;min-width:0;overflow-wrap:anywhere}
 
 .sc-body{min-height:0;flex:1;display:flex;flex-direction:column;overflow:hidden}
@@ -1471,7 +1489,7 @@ window.__ModuleLoader__.load({
 .sc-compose-left{display:flex;align-items:center;gap:6px;min-width:0}
 .sc-hint{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 @media (hover:none),(pointer:coarse){.sc-hint{display:none}}
-@media (pointer:coarse){.sc-compose textarea{font-size:16px}.sc-icon-btn.sc-icon-btn{width:36px;height:36px}.sc-row{min-height:42px}.sc-btn{min-height:36px}.sc-btw-mini.sc-btw-mini{min-height:32px}.sc-trigger{min-height:30px}}
+@media (pointer:coarse){.sc-compose textarea{font-size:16px}.sc-icon-btn.sc-icon-btn{width:36px;height:36px}.sc-row{min-height:42px}.sc-btn{min-height:36px}.sc-trigger{min-height:36px}}
 
 .sc-rows{display:flex;flex-direction:column;gap:2px}
 .sc-row{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);
@@ -1492,6 +1510,7 @@ window.__ModuleLoader__.load({
   background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-panel);
   color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;
   --dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}
+body[data-ds-dark-theme] .sc-btw{--dsw-elevation-stroke-color:var(--dsw-alias-border-l3)}
 @media (max-width:600px),(hover:none),(pointer:coarse){
   .sc-btw{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));width:calc(100% - 16px)}
 }
@@ -1502,7 +1521,7 @@ window.__ModuleLoader__.load({
 .sc-btw-pill{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
   padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-primary) 6%,transparent);
   color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}
-.sc-btw-pill[data-tone=cached]{color:var(--dsw-alias-state-success-primary);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 12%,transparent)}
+.sc-btw-pill[data-tone=cached]{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-state-success-tertiary);box-shadow:inset 0 0 0 .5px var(--dsw-alias-state-success-secondary)}
 .sc-btw-pill[data-tone=warn]{color:var(--dsw-alias-state-warn-primary,var(--dsw-alias-label-secondary))}
 .sc-btw-actions{flex:none;display:flex;align-items:center;gap:2px}
 
@@ -1537,7 +1556,7 @@ window.__ModuleLoader__.load({
 .sc-btw-input:focus{border-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .sc-btw-input:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media (max-width:600px){.sc-btw-input{min-height:40px;padding:9px 10px;line-height:20px}}
-@media (pointer:coarse){.sc-btw-input{min-height:44px;padding:10px 12px;font-size:16px;line-height:22px}}
+@media (pointer:coarse){.sc-btw-input{min-height:44px;padding:10px 12px;font-size:16px;line-height:22px}.sc-btw-mini.sc-btw-mini{height:auto;min-height:36px}}
 .sc-btw-input::placeholder{color:var(--dsw-alias-label-tertiary)}
 .sc-btw-err{padding:5px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary);border-top:.5px solid var(--dsw-alias-border-l1)}
 .sc-btw-confirm{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 12px;border-top:.5px solid var(--dsw-alias-state-warn-secondary);background:var(--dsw-alias-state-warn-tertiary)}

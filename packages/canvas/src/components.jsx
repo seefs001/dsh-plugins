@@ -291,13 +291,14 @@ export function Swatch({ color = 'blue', size = 10, label, style }) {
   )
 }
 
-export function Button({ 'aria-pressed': pressed, variant = 'secondary', size = 'md', disabled = false, onClick, style, children }) {
+export function Button({ 'aria-pressed': pressed, variant = 'secondary', size = 'md', disabled = false, onClick, className, style, children }) {
   const theme = useHostTheme()
   const isPrimary = variant === 'primary'
   const isGhost = variant === 'ghost'
   return (
     <button
       type="button"
+      className={className}
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
@@ -328,11 +329,12 @@ export function Button({ 'aria-pressed': pressed, variant = 'secondary', size = 
   )
 }
 
-export function IconButton({ 'aria-pressed': pressed, label, disabled = false, onClick, style, children }) {
+export function IconButton({ 'aria-pressed': pressed, label, disabled = false, onClick, className, style, children }) {
   const theme = useHostTheme()
   return (
     <button
       type="button"
+      className={className}
       aria-label={label}
       aria-pressed={pressed}
       title={label}
@@ -413,7 +415,6 @@ export function TextArea({ value, onChange, placeholder, label, rows = 3, disabl
             fontSize: 12.5,
             fontFamily: theme.typography.sans,
             resize: 'vertical',
-            outline: 'none',
           },
           style,
         )}

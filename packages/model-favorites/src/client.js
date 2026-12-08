@@ -91,7 +91,7 @@ window.__ModuleLoader__.load({
 [role="menuitemradio"][data-highlighted] .mf-star[data-favorited="true"]{opacity:1}
 @media (hover:hover){[role="menuitemradio"]:hover .mf-star{opacity:.85}[role="menuitemradio"]:hover .mf-star[data-favorited="true"],.mf-star:hover{opacity:1}.mf-star:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-warn-primary)}}
 @media (hover:none){.mf-star{opacity:.5}}
-@media (pointer:coarse){.mf-star{width:34px;height:34px;margin:-6px 0 -6px -7px}.mf-icon-btn{width:32px;height:32px}}
+@media (pointer:coarse){.mf-star{width:36px;height:36px;margin:-7px 0 -7px -8px}}
 .mf-group{padding-bottom:4px;margin-bottom:4px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .mf-group-title{display:flex;align-items:center;justify-content:space-between;padding:5px 7px 3px;font-size:11px;line-height:15px;font-weight:500;color:var(--dsw-alias-label-tertiary);user-select:none}
 .mf-opt{flex:none;box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:5px 7px;border:0;border-radius:var(--dsw-radius-md,8px);outline:none;background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;line-height:18px;text-align:left;cursor:pointer}
@@ -128,7 +128,7 @@ window.__ModuleLoader__.load({
 .mf-icon-btn:disabled{opacity:.3;cursor:default}
 .mf-icon-btn:focus-visible{box-shadow:0 0 0 1.5px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 @media (hover:hover){.mf-icon-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}}
-@media (pointer:coarse){.mf-pane-actions{gap:4px}.mf-icon-btn{width:30px;height:30px}}
+@media (pointer:coarse){.mf-pane-actions{gap:4px}.mf-icon-btn{width:36px;height:36px}}
 .mf-icon-btn[data-star="true"]{color:var(--dsw-alias-state-warn-primary)}
 .mf-empty{padding:10px 8px;display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-tertiary)}
 .mf-empty-title{color:var(--dsw-alias-label-secondary);font-weight:500}
@@ -694,11 +694,25 @@ window.__ModuleLoader__.load({
             const onKeyDown = event => {
               if (!event || event.isComposing || event.keyCode === 229) return
               const key = event.key
+              const target = event.target
+              const isSearch = target?.getAttribute?.('role') === 'searchbox'
+              const isStarShortcut = (!isSearch && !event.ctrlKey && !event.metaKey && !event.altKey && (key === 's' || key === 'S' || key === '*'))
+                || ((event.metaKey || event.ctrlKey) && !event.altKey && (key === 'd' || key === 'D'))
+              if (isStarShortcut) {
+                const activeRow = !isSearch
+                  ? target?.closest?.('button[role="menuitemradio"]')
+                  : groupsEl.querySelector?.('button[role="menuitemradio"][data-highlighted]')
+                const star = activeRow?.querySelector?.('.mf-star')
+                if (star) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  star.click()
+                }
+                return
+              }
               if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End' && key !== 'Enter') return
               const items = Array.from(groupsEl.querySelectorAll?.('button[role="menuitemradio"]:not([disabled])') ?? [])
               if (items.length === 0) return
-              const target = event.target
-              const isSearch = target?.getAttribute?.('role') === 'searchbox'
               const currentIndex = items.indexOf(target)
               if (!isSearch && currentIndex < 0) return
               if (key === 'Enter') {
@@ -774,6 +788,7 @@ window.__ModuleLoader__.load({
                 className: 'mf-star',
                 'data-favorited': 'true',
                 'aria-label': t('starRemove', { model: entry.model.name }),
+                'aria-keyshortcuts': 's Control+d Meta+d',
                 title: t('starRemove', { model: entry.model.name }),
                 onMouseDown: event => { event.preventDefault(); event.stopPropagation() },
                 onClick: event => {
@@ -824,6 +839,7 @@ window.__ModuleLoader__.load({
                 className: 'mf-star',
                 'data-favorited': favorited ? 'true' : 'false',
                 'aria-label': label,
+                'aria-keyshortcuts': 's Control+d Meta+d',
                 title: label,
                 onMouseDown: event => { event.preventDefault(); event.stopPropagation() },
                 onClick: event => {

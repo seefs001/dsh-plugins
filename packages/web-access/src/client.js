@@ -373,13 +373,11 @@ window.__ModuleLoader__.load({
             }
             const typeValue = value.tools.length === 2 ? 'both' : value.tools[0] === 'x_search' ? 'x' : 'web'
             const onType = next => patch(kind, { tools: { web: ['web_search'], x: ['x_search'], both: ['web_search', 'x_search'] }[next] })
-            const typeOptions = kind === 'grok'
-              ? [
-                { value: 'web', label: t('typeWeb') },
-                { value: 'x', label: t('typeX') },
-                { value: 'both', label: t('typeBoth') },
-              ]
-              : [{ value: 'web', label: t('typeWebOnly') }]
+            const typeOptions = [
+              { value: 'web', label: t('typeWeb') },
+              { value: 'x', label: t('typeX') },
+              { value: 'both', label: t('typeBoth') },
+            ]
             const st = saved?.status?.[kind]
             const unchanged = saved !== null && same(saved[kind], value)
             return h('section', { className: 'wa-group', key: kind },
@@ -391,15 +389,15 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'wa-row' },
                   h('span', null, t('model')),
                   h(NativeSelect, { value: key, options, onChange: onModel, disabled: busy || !value.enabled, ariaLabel: t('model') })),
-                h('div', { className: 'wa-row' },
+                kind === 'grok' ? h('div', { className: 'wa-row' },
                   h('span', null, t('searchType')),
                   h(NativeSelect, {
-                    value: kind === 'grok' ? typeValue : 'web',
+                    value: typeValue,
                     options: typeOptions,
-                    onChange: kind === 'grok' ? onType : undefined,
-                    disabled: kind === 'grok' ? (busy || !value.enabled) : true,
+                    onChange: onType,
+                    disabled: busy || !value.enabled,
                     ariaLabel: t('searchType'),
-                  })),
+                  })) : null,
                 unchanged && st && st !== 'disabled'
                   ? h('div', { className: `wa-note ${st === 'ready' ? 'ok' : 'warn'}` }, st === 'ready' ? t('ready') : t(notReadyKey(st)))
                   : null))
@@ -410,7 +408,7 @@ window.__ModuleLoader__.load({
               h('div', null,
                 h('h2', { className: 'wa-title' }, t('title')),
                 h('p', { className: 'wa-hint' }, t('hint'))),
-              h(Button, { variant: dirty ? 'primary' : 'outline', size: 'sm', disabled: busy || !dirty, onClick: save },
+              h(Button, { variant: 'primary', size: 'sm', disabled: busy || !dirty, onClick: save },
                 status.kind === 'saving' ? t('saving') : t('save'))),
             catalog.status === 'loading' ? h('div', { className: 'wa-note' }, t('loading')) : null,
             catalog.status === 'error' ? h('div', { className: 'wa-note err', role: 'alert' }, t('loadFailed'), ' ',

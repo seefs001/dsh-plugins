@@ -3,8 +3,8 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      DisclosureRow, TextShimmer, Tooltip,
-      IconInspectOutlineRegular, IconSkillOutlineRegular,
+      DisclosureRow, InspectButton, TextShimmer, Tooltip,
+      IconSkillOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'cheat-sheet'
@@ -349,9 +349,7 @@ window.__ModuleLoader__.load({
                 outputText ? h('div', { className: 'dcs-tv-io-sec' },
                   h('span', { className: 'dcs-tv-io-label' }, t('tvOutput')),
                   h('span', { className: 'dcs-tv-io-text', 'data-error': state === 'error' || undefined }, outputText)) : null),
-              inspect ? h('button', { type: 'button', className: 'dcs-tv-inspect', onClick: inspect },
-                IconInspectOutlineRegular ? h(IconInspectOutlineRegular, { size: 12 }) : null,
-                t('tvInspect')) : null) : null))
+              inspect ? h(InspectButton, { label: t('tvInspect'), onClick: inspect }) : null) : null))
         }
 
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
@@ -436,6 +434,7 @@ window.__ModuleLoader__.load({
 @media(hover:hover){.dcs-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 @media(max-width:768px){.dcs-trigger{padding:0 6px}.dcs-trigger span{display:none}}
 @container (max-width:460px){.dcs-trigger{padding:0 6px}.dcs-trigger span{display:none}}
+@media(pointer:coarse){.dcs-trigger{height:auto;min-height:36px;min-width:36px}}
 
 
 .dcs-tv{display:flex;flex-direction:column}
@@ -453,11 +452,7 @@ window.__ModuleLoader__.load({
 .dcs-tv-io-label{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .dcs-tv-io-text{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
 .dcs-tv-io-text[data-error]{color:var(--dsw-alias-state-error-primary)}
-.dcs-tv-inspect{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;margin:2px 0 0 4px;padding:2px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11px;line-height:16px;cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.dcs-tv:focus-within .dcs-tv-inspect{opacity:1}
-@media (hover:none){.dcs-tv-inspect{opacity:1}}
-@media (hover:hover){.dcs-tv:hover .dcs-tv-inspect{opacity:1}.dcs-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-@media (prefers-reduced-motion:reduce){.dcs-trigger,.dcs-tv-inspect{transition:none}}
+@media (prefers-reduced-motion:reduce){.dcs-trigger{transition:none}}
 ` },
     },
   }),

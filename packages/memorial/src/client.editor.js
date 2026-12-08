@@ -1871,10 +1871,12 @@ export function createEditorViews({ ctx, copyToClipboard, resolveMemorialAssetUr
         tone: 'warning',
         title: t('discardTitle'),
         closeLabel: t('keepEditing'),
+        className: 'mmp-modal mmp-modal-sm',
+        contentClassName: 'mmp-modal-body',
         onClose: () => setConfirmDiscard(false),
         footer: h(React.Fragment, null,
-          h(Button, { size: 'sm', variant: 'ghost', 'data-modal-autofocus': true, onClick: () => setConfirmDiscard(false) }, t('keepEditing')),
-          h(Button, { size: 'sm', variant: 'primary', onClick: () => { setConfirmDiscard(false); onCancel?.() } }, t('discardDraft'))),
+          h(Button, { size: 'sm', variant: 'outline', 'data-modal-autofocus': true, onClick: () => setConfirmDiscard(false) }, t('keepEditing')),
+          h(Button, { size: 'sm', variant: 'primary', className: 'mmp-danger-fill', onClick: () => { setConfirmDiscard(false); onCancel?.() } }, t('discardDraft'))),
       }) : null)
   }
 

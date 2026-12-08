@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
     const {
       Button, Input, MarkdownText, Modal, Tooltip,
       IconCloseOutlineRegular, IconCodeOutlineRegular,
+      IconEditOutlineRegular, IconEyeOutlineRegular,
       IconPaperPlaneOutlineRegular, IconQuestionOutlineRegular,
       IconRightUpOutlineRegular, IconTrashOutlineRegular,
     } = primitives
@@ -125,7 +126,7 @@ window.__ModuleLoader__.load({
       curved: 'Curved',
       openCanvas: 'Open file', openConversation: 'Open conversation', frameTitle: 'Frame title', boardTools: 'Board tools',
       vermilion: 'Vermilion', amber: 'Amber', blue: 'Blue', emerald: 'Emerald', violet: 'Violet', slate: 'Slate',
-      thin: 'Thin stroke', medium: 'Medium stroke', thick: 'Thick stroke', fontSize: 'Font size: {n}', closeImage: 'Close image',
+      thin: 'Thin stroke', medium: 'Medium stroke', thick: 'Thick stroke', fontSize: 'Font size: {n}', closeImage: 'Close image', lightboxDialog: 'Image preview', editNode: 'Edit', previewImage: 'Preview',
       dropImagesHint: 'Drop images onto canvas',
       uploading: 'Uploading…',
       fileTooLarge: '“{name}” exceeds the 10 MiB upload limit.',
@@ -209,7 +210,7 @@ window.__ModuleLoader__.load({
       curved: '曲线',
       openCanvas: '打开文件', openConversation: '打开会话', frameTitle: '画板标题', boardTools: '画板工具',
       vermilion: '朱红色', amber: '琥珀色', blue: '蓝色', emerald: '翠绿色', violet: '紫色', slate: '灰蓝色',
-      thin: '细线', medium: '中等线宽', thick: '粗线', fontSize: '字号：{n}', closeImage: '关闭图片',
+      thin: '细线', medium: '中等线宽', thick: '粗线', fontSize: '字号：{n}', closeImage: '关闭图片', lightboxDialog: '图片预览', editNode: '编辑', previewImage: '预览',
       dropImagesHint: '松开即可将图片放到此处',
       uploading: '上传中…',
       fileTooLarge: '“{name}”超过 10 MiB 上传限制。',
@@ -2413,6 +2414,8 @@ window.__ModuleLoader__.load({
         }
 
         const singleSel = selectedNodes.length === 1 ? selectedNodes[0] : null
+        const singleCanEdit = Boolean(singleSel && !singleSel.locked && ['text', 'sticky', 'markdown', 'frame'].includes(singleSel.type))
+        const singleImageUrl = singleSel?.type === 'image' ? resolveAssetUrl(memorial?.id, singleSel.path, memorial?.workspacePath) : ''
         const showStrokeOpts = selectedNodes.some(n => ['rect', 'ellipse', 'line', 'arrow', 'freehand'].includes(n.type))
         const showConnOpts = selectedNodes.some(n => n.type === 'line' || n.type === 'arrow')
         const showFontOpts = selectedNodes.some(n => n.type === 'text')
@@ -2515,6 +2518,19 @@ window.__ModuleLoader__.load({
           onClick: e => e.stopPropagation(),
         },
         wrapTip(t('focusSelTip'), h(Button, { size: 'sm', variant: 'ghost', 'aria-keyshortcuts': 'Shift+2', onClick: () => fitNodes(selectedNodes) }, t('focusSel')), 'bottom'),
+        singleCanEdit || singleImageUrl ? h('div', { className: 'mmb-insp-group' },
+          singleCanEdit ? h(Button, {
+            size: 'sm',
+            variant: 'ghost',
+            icon: IconEditOutlineRegular ? h(IconEditOutlineRegular, { size: 13 }) : undefined,
+            onClick: () => beginEditing(singleSel),
+          }, t('editNode')) : null,
+          singleImageUrl ? h(Button, {
+            size: 'sm',
+            variant: 'ghost',
+            icon: IconEyeOutlineRegular ? h(IconEyeOutlineRegular, { size: 13 }) : undefined,
+            onClick: () => setLightbox({ src: singleImageUrl, alt: singleSel.caption || singleSel.alt || '' }),
+          }, t('previewImage')) : null) : null,
         connectPair || stepSource ? h('div', { className: 'mmb-insp-group' },
           connectPair ? wrapTip(t('connectTip'), h(Button, { size: 'sm', variant: 'ghost', icon: h(IconBoard, { kind: 'connect', size: 13 }), onClick: connectSelected }, t('connect')), 'bottom') : null,
           stepSource ? wrapTip(t('nextStepTip'), h(Button, { size: 'sm', variant: 'ghost', icon: h(IconBoard, { kind: 'next-step', size: 13 }), onClick: addNextStep }, t('nextStep')), 'bottom') : null) : null,
@@ -2722,9 +2738,9 @@ window.__ModuleLoader__.load({
           }, h('span', { className: 'mmb-send-label' }, t('sendRevise')))) : null,
 
         lightbox && ImageLightbox ? h(ImageLightbox, {
-          open: true,
           src: lightbox.src,
           alt: lightbox.alt || '',
+          labels: { dialog: t('lightboxDialog'), close: t('closeImage') },
           onClose: () => setLightbox(null),
         }) : null,
         lightbox && !ImageLightbox ? h('div', { className: 'mmb-lb', onClick: () => setLightbox(null) },
@@ -2732,7 +2748,7 @@ window.__ModuleLoader__.load({
           h('img', { src: lightbox.src, alt: lightbox.alt || '', className: 'mmb-lb-img' })) : null)
 
         return h('div', { className: 'mmb-workspace' }, viewBar, stage,
-          guideOpen && h(Modal, { open: true, title: t('guide'), description: t('guideIntro'), closeLabel: t('closeGuide'), onClose: () => setGuideOpen(false) },
+          guideOpen && h(Modal, { open: true, className: 'mmp-modal', title: t('guide'), description: t('guideIntro'), closeLabel: t('closeGuide'), onClose: () => setGuideOpen(false) },
             h('div', { className: 'mmb-guide' },
               h('h3', null, t('navigation')),
               guideList([t('fitAllTip'), t('focusSelTip'), t('resetHint'), t('panZoom')]),
@@ -2743,6 +2759,8 @@ window.__ModuleLoader__.load({
           confirmSendFrame ? h(Modal, {
             open: true,
             tone: 'warning',
+            className: 'mmp-modal mmp-modal-sm',
+            contentClassName: 'mmp-modal-body',
             title: tf(t, 'frameSendConfirmTitle', { title: confirmSendFrame.title }),
             description: t('frameSendConfirmDesc'),
             closeLabel: t('cancel'),
@@ -2811,7 +2829,7 @@ window.__ModuleLoader__.load({
 .mmb-sticky.is-sel{box-shadow:0 0 0 2px var(--dsw-alias-state-business-primary),0 10px 24px color-mix(in srgb,var(--dsw-alias-bg-mask-1) 50%,transparent)}
 .mmb-sticky-body{flex:1 1 auto;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;overflow:auto}
 .mmb-sticky-ta{flex:1 1 auto;width:100%;height:100%;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-size:13px;line-height:1.5;user-select:text;-webkit-user-select:text}
-.mmb-badge{position:absolute;top:-10px;left:10px;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:18px;padding:0 6px;border-radius:999px;color:var(--dsw-alias-label-primary-foreground);font:700 10.5px/1 var(--ds-font-family-code,ui-monospace,monospace);box-shadow:0 2px 6px color-mix(in srgb,var(--dsw-alias-bg-mask-1) 75%,transparent)}
+.mmb-badge{position:absolute;top:-10px;left:10px;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:18px;padding:0 6px;border-radius:999px;color:var(--dsw-alias-label-on-color);font:700 10.5px/1 var(--ds-font-family-code,ui-monospace,monospace);box-shadow:0 2px 6px color-mix(in srgb,var(--dsw-alias-bg-mask-1) 75%,transparent)}
 
 .mmb-text{padding:4px 6px;border-radius:var(--dsw-radius-sm);cursor:grab;font-weight:600;line-height:1.35}
 .mmb-text.is-sel{outline:1.5px solid var(--dsw-alias-state-business-primary)}
@@ -2868,7 +2886,7 @@ window.__ModuleLoader__.load({
 .mmb-ai-input{flex:1 1 150px;min-width:110px}
 .mmb-ai-input>*{width:100%;min-width:0}
 
-.mmb-empty{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:35;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:440px;padding:22px 26px;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-1);text-align:center;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-panel)}
+.mmb-empty{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:35;display:flex;flex-direction:column;align-items:center;gap:10px;width:min(440px,calc(100% - 24px));max-width:440px;box-sizing:border-box;padding:22px 26px;border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-1);text-align:center;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-panel)}
 .mmb-empty-title{font-size:15.5px;font-weight:650;color:var(--dsw-alias-label-primary)}
 .mmb-empty-desc{font-size:13px;line-height:1.55;color:var(--dsw-alias-label-secondary)}
 .mmb-empty-acts{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:4px}

@@ -209,7 +209,8 @@ window.__ModuleLoader__.load({
           codec: { clipboardText: ref => { const r = parseRef(ref); return `#${r.provider}/${r.model}` }, serialize: ref => Promise.resolve(serialize(ref)) },
         }), 'model-reference: codec source')
 
-        const { ReferenceChip } = require('@deepseek-ai/dsh-client-ui-primitives')
+        const { ReferenceChip, MenuSurface, useAnchoredMaxHeight } = require('@deepseek-ai/dsh-client-ui-primitives')
+        const useMenuMaxHeight = typeof useAnchoredMaxHeight === 'function' ? useAnchoredMaxHeight : () => undefined
         ctx.uiConversation.userText.register(sentRule)
         function SentModelReference({ node, raw, directory }) {
           const groups = React.useSyncExternalStore(
@@ -290,6 +291,7 @@ window.__ModuleLoader__.load({
           const phase = useInput(s => s.phase)
           const anchorRef = React.useRef(null)
           const cardRef = React.useRef(null)
+          const menuRef = React.useRef(null)
           const frameRef = React.useRef(0)
           const [hit, setHit] = React.useState(null)
           const openRef = React.useRef(false)
@@ -371,6 +373,7 @@ window.__ModuleLoader__.load({
           React.useEffect(() => { setIndex(0); navigated.current = false }, [hit?.query])
           const visible = open && flat.length > 0
           const activeIndex = visible ? Math.min(index, flat.length - 1) : 0
+          const maxHeight = useMenuMaxHeight(menuRef, 320, visible ? `${flat.length}:${draftRev}` : null, 56)
 
           const pick = React.useCallback(entry => {
             if (!hit || !entry) return
@@ -417,27 +420,35 @@ window.__ModuleLoader__.load({
             if (visible) document.getElementById(`${listId}-opt-${activeIndex}`)?.scrollIntoView({ block: 'nearest' })
           }, [visible, activeIndex, listId])
 
+          const menuBody = h('div', {
+            className: 'mh-viewport', role: 'listbox', 'aria-label': t('aria'), 'aria-activedescendant': `${listId}-opt-${activeIndex}`,
+          },
+          sections.map(sec => h(React.Fragment, { key: sec.id },
+            h('div', { className: 'mh-title', role: 'presentation' }, sec.title),
+            sec.items.map(entry => {
+              const it = entry.item
+              const i = entry.flatIndex
+              return h('button', {
+                key: it.key, id: `${listId}-opt-${i}`, type: 'button', role: 'option',
+                className: 'mh-item', 'aria-selected': i === activeIndex,
+                onMouseDown: ev => { ev.preventDefault(); pick(entry) },
+                onMouseMove: i === activeIndex ? undefined : () => setIndex(i),
+              },
+              h('span', { className: 'mh-hash', 'aria-hidden': true }, it.prefix ?? '#'),
+              h('span', { className: 'mh-name', title: it.name }, it.name),
+              it.meta || it.fast ? h('span', { className: 'mh-meta' },
+                it.meta ? h('span', null, it.meta) : null,
+                it.fast ? h('span', { className: 'mh-bolt', role: 'img', 'aria-label': t('fast') }, h(Bolt)) : null) : null,
+              it.desc ? h('span', { className: 'mh-desc', title: it.desc }, it.desc) : null)
+            }))))
+          const menuStyle = maxHeight > 0 ? { maxHeight } : undefined
           return h(React.Fragment, null,
             h('span', { ref: anchorRef, className: 'mh-anchor' }),
-            visible ? h('div', { className: 'mh-menu', role: 'listbox', 'aria-label': t('aria'), 'aria-activedescendant': `${listId}-opt-${activeIndex}` },
-              sections.map(sec => h(React.Fragment, { key: sec.id },
-                h('div', { className: 'mh-title', role: 'presentation' }, sec.title),
-                sec.items.map(entry => {
-                  const it = entry.item
-                  const i = entry.flatIndex
-                  return h('button', {
-                    key: it.key, id: `${listId}-opt-${i}`, type: 'button', role: 'option',
-                    className: 'mh-item', 'aria-selected': i === activeIndex,
-                    onMouseDown: ev => { ev.preventDefault(); pick(entry) },
-                    onMouseMove: i === activeIndex ? undefined : () => setIndex(i),
-                  },
-                  h('span', { className: 'mh-hash', 'aria-hidden': true }, it.prefix ?? '#'),
-                  h('span', { className: 'mh-name' }, it.name),
-                  it.meta || it.fast ? h('span', { className: 'mh-meta' },
-                    it.meta ? h('span', null, it.meta) : null,
-                    it.fast ? h('span', { className: 'mh-bolt', role: 'img', 'aria-label': t('fast') }, h(Bolt)) : null) : null,
-                  it.desc ? h('span', { className: 'mh-desc' }, it.desc) : null)
-                })))) : null)
+            visible
+              ? (MenuSurface
+                ? h(MenuSurface, { ref: menuRef, className: 'mh-menu', style: menuStyle }, menuBody)
+                : h('div', { ref: menuRef, className: 'mh-menu is-fallback', style: menuStyle }, menuBody))
+              : null)
         }
 
         function HashMenu(props) {
@@ -462,18 +473,21 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.css': { text: () => `
 .mh-anchor{display:none}
-.mh-menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:60;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;padding:4px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-specific-menu);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1)}
-@media (max-width:768px),(pointer:coarse){.mh-menu{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
+.mh-menu{position:absolute;left:0;right:0;bottom:calc(100% + 4px);z-index:60;box-sizing:border-box;display:flex;flex-direction:column;max-height:min(320px,45dvh);overflow:hidden;padding:4px;border-radius:var(--dsw-radius-lg,12px);box-shadow:var(--dsw-elevation-prominent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1)}
+.mh-menu.is-fallback{background:var(--dsw-specific-menu);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);backdrop-filter:var(--dsw-menu-backdrop-filter)}
+.mh-viewport{display:flex;flex-direction:column;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+@media (max-width:768px),(pointer:coarse){.mh-menu.is-fallback{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
 @media (pointer:coarse){.mh-item{min-height:36px}}
 .mh-title{padding:5px 8px 2px;font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary)}
 .mh-title:not(:first-child){margin-top:4px;padding-top:7px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .mh-item{display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;text-align:left;cursor:pointer}
+.mh-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .mh-item[aria-selected=true]{background:var(--dsw-alias-interactive-bg-hover)}
 .mh-hash{flex:none;width:18px;text-align:center;color:var(--dsw-alias-menu-icon)}
-.mh-name{flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mh-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mh-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
 .mh-bolt{display:inline-flex;color:var(--dsw-alias-state-warn-primary)}
-.mh-desc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+.mh-desc{flex:0 1 auto;min-width:0;max-width:45%;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;color:var(--dsw-alias-label-tertiary)}
 [data-composer-card] span[title^="#"]>span[aria-hidden="true"]{display:none}
 ` },
     },

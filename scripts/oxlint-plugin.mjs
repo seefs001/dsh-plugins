@@ -1962,6 +1962,20 @@ const validUiPrimitives = {
               message: 'DSH SegmentedTabs requires an accessible "label" prop.',
             })
           }
+        } else if (canonical === 'ImageLightbox' && !hasSpread) {
+          if (!findObjectProperty(propsArg, 'labels')) {
+            context.report({
+              node: propsArg,
+              message: 'DSH ImageLightbox requires a "labels" prop ({ dialog, close }); omitting it throws at runtime.',
+            })
+          }
+          const openProp = findObjectProperty(propsArg, 'open')
+          if (openProp) {
+            context.report({
+              node: openProp,
+              message: 'DSH ImageLightbox has no "open" prop; mount it conditionally instead.',
+            })
+          }
         }
       },
     }
@@ -2148,6 +2162,10 @@ const validDswTokens = {
     if (!isClientStyleFile(rel)) return {}
 
     const TOKEN_RE = /var\(\s*(--dsw-[a-z0-9-]+)\b/g
+    const CSS_BLOCK_RE = /\{([^{}]+)\}/g
+    const ERROR_FILL_RE = /(?:background(?:-color)?|--dsw-alias-button-primary-fill)\s*:\s*[^;{}]*--dsw-alias-state-error-primary\b/
+    const PRIMARY_FG_COLOR_RE = /(?:^|[;\s])color\s*:\s*var\(\s*--dsw-alias-label-primary-foreground\b/
+    const PRIMARY_FG_OVERRIDE_RE = /--dsw-alias-label-primary-foreground\s*:\s*var\(\s*--dsw-alias-label-on-color\b/
 
     function check(node) {
       const text = getStringContent(node)
@@ -2162,6 +2180,22 @@ const validDswTokens = {
             message: `Unknown host theme token "${token}". Use a token defined in @deepseek-ai/dsh-client-ui-theme (scripts/dsh-theme-tokens.mjs).`,
           })
           return
+        }
+      }
+      if (text.includes('--dsw-alias-state-error-primary') && text.includes('{')) {
+        CSS_BLOCK_RE.lastIndex = 0
+        let block
+        while ((block = CSS_BLOCK_RE.exec(text)) !== null) {
+          const body = block[1]
+          if (!ERROR_FILL_RE.test(body)) continue
+          const setsPrimaryFill = /--dsw-alias-button-primary-fill\s*:/.test(body)
+          if (PRIMARY_FG_COLOR_RE.test(body) || (setsPrimaryFill && !PRIMARY_FG_OVERRIDE_RE.test(body))) {
+            context.report({
+              node,
+              message: 'Danger/error filled controls must pair with --dsw-alias-label-on-color (and override --dsw-alias-label-primary-foreground: var(--dsw-alias-label-on-color) on Button primary overrides); --dsw-alias-label-primary-foreground turns near-black in dark mode.',
+            })
+            return
+          }
         }
       }
     }
@@ -2309,6 +2343,7 @@ const safeModalCss = {
     const MAX_WIDTH_MEDIA_RE = /@media\b[^{]*max-width\s*:/i
     const BARE_SAFE_AREA_PAD_BOTTOM_RE = /(?:^|[;\s])padding-bottom\s*:\s*env\(\s*safe-area-inset-bottom(?:\s*,[^)]*)?\)\s*(?:!important)?\s*(?:;|$)/i
     const VIEWPORT_CALC_MAX_HEIGHT_RE = /(?:^|[;\s])max-height\s*:\s*calc\([^;{}]*100d?vh[^;{}]*\)/i
+    const VIEWPORT_CALC_WIDTH_RE = /(?:^|[;\s])(?:max-)?width\s*:\s*[^;{}]*calc\([^;{}]*100vw[^;{}]*\)/i
 
     function recordClassTokens(node) {
       if (!node) return
@@ -2350,7 +2385,7 @@ const safeModalCss = {
     function checkStylesheet(node) {
       const css = getStringContent(node)
       if (!css || !css.includes('{')) return
-      if (!css.includes('padding-bottom') && !css.includes('max-height')) return
+      if (!css.includes('padding-bottom') && !css.includes('max-height') && !css.includes('100vw')) return
       const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '')
       const stack = []
       let buf = ''
@@ -2394,6 +2429,13 @@ const safeModalCss = {
               context.report({
                 node,
                 message: `Modal CSS rule "${top.header.slice(0, 60)}" caps max-height with calc(100dvh - ...) instead of max-height: 100%. DSH Modal already pads its viewport backdrop; use max-height: 100%.`,
+              })
+              return
+            }
+            if (VIEWPORT_CALC_WIDTH_RE.test(body)) {
+              context.report({
+                node,
+                message: `Modal CSS rule "${top.header.slice(0, 60)}" sizes width with calc(100vw - ...) instead of min(Xpx, 100%). DSH Modal already pads its backdrop by 24px on each side.`,
               })
               return
             }

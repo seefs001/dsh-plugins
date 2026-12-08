@@ -3,6 +3,8 @@ window.__ModuleLoader__.load({
   chunk: 'client.page.js',
   factory(require) {
     const React = require('react')
+    let ReactDOM = null
+    try { ReactDOM = require('react-dom') } catch {}
     const {
       Button, Checkbox, CodeBlock, DisclosureRow, ImageLightbox, Input, MarkdownText,
       Menu, Modal, SegmentedTabs, StateDot, Switch, Tag, Toast, Tooltip,
@@ -251,7 +253,7 @@ window.__ModuleLoader__.load({
       createdAgentToast: 'Requested new Memorial via session model ({model})',
       chartSource: 'Source',
       chartPreview: 'Chart',
-      chartParseErr: 'Could not render chart JSON',
+      chartParseErr: 'Could not render chart data',
       mermaidAlignLabel: 'Mermaid alignment',
       mermaidAlignLeft: 'Align left',
       mermaidAlignCenter: 'Align center',
@@ -306,7 +308,7 @@ window.__ModuleLoader__.load({
       effortDefault: 'Model default',
       modelMissing: '(unavailable)',
       settingsTitle: 'Memorial Settings',
-      settingsDesc: 'Configure review behavior and Memorial Generator defaults. Custom prompts also apply to the memorial skill.',
+      settingsDesc: 'Configure review behavior and Memorial Generator defaults. Custom prompts also apply when generating from chat.',
       settingsAutoAdvanceLabel: 'Auto-advance after Mark Reviewed',
       settingsAutoAdvanceHint: 'Off by default so marking a memorial reviewed keeps it open. Turn on to open the next unread memorial automatically in Inbox and Conversation view.',
       settingsModelLabel: 'Default Generator Model',
@@ -314,7 +316,7 @@ window.__ModuleLoader__.load({
       settingsEffortLabel: 'Reasoning Effort',
       settingsPromptLabel: 'Custom Memorial Prompt',
       settingsPromptPh: 'Leave empty to use the built-in Markdown + charts prompt…',
-      settingsPromptNote: 'Applies to both background generation and the memorial skill.',
+      settingsPromptNote: 'Applies to both background generation and chat-triggered generation.',
       settingsLoadDefault: 'Load Default',
       settingsClearPrompt: 'Reset to Built-In',
       settingsSaved: 'Saved.',
@@ -615,7 +617,7 @@ window.__ModuleLoader__.load({
       createdAgentToast: '已交由当前会话模型（{model}）新建奏折',
       chartSource: '源码',
       chartPreview: '图表',
-      chartParseErr: '无法解析图表 JSON',
+      chartParseErr: '无法解析图表数据',
       mermaidAlignLabel: 'Mermaid 对齐',
       mermaidAlignLeft: '左对齐',
       mermaidAlignCenter: '居中',
@@ -670,7 +672,7 @@ window.__ModuleLoader__.load({
       effortDefault: '模型默认',
       modelMissing: '（不可用）',
       settingsTitle: '奏折设置',
-      settingsDesc: '配置阅毕后的跳转行为，以及默认奏折生成模型与自定义提示词。自定义提示词会同时生效于主会话的 memorial 技能。',
+      settingsDesc: '配置阅毕后的跳转行为，以及默认奏折生成模型与自定义提示词。自定义提示词同样适用于在对话中生成的奏折。',
       settingsAutoAdvanceLabel: '阅毕后自动跳至下一份',
       settingsAutoAdvanceHint: '默认关闭，标为阅毕后留在当前奏折。开启后，在奏折箱和会话视图中阅毕后自动打开下一份未阅奏折。',
       settingsModelLabel: '默认生成模型',
@@ -678,7 +680,7 @@ window.__ModuleLoader__.load({
       settingsEffortLabel: '推理强度',
       settingsPromptLabel: '自定义奏折提示词',
       settingsPromptPh: '留空则使用内置的 Markdown + 图表提示词…',
-      settingsPromptNote: '留空时使用内置默认模板，保存后同时作用于后台生成与 memorial 技能。',
+      settingsPromptNote: '留空时使用内置默认模板，保存后同时作用于后台生成与对话生成。',
       settingsLoadDefault: '填入默认',
       settingsClearPrompt: '恢复内置默认',
       settingsSaved: '已保存。',
@@ -3055,7 +3057,7 @@ window.__ModuleLoader__.load({
         loading ? h('div', { className: 'mmp-caption', role: 'status' }, t('artifactLoading')) : null,
         !loading && error ? h('div', { className: 'mmp-err', role: 'alert' }, error) : null,
         !loading && !error && runtimeErr ? h('div', { className: 'mmp-err', role: 'alert' }, runtimeErr) : null,
-        !loading && !error && detail ? h('div', { style: { width: '100%', minHeight: 420, height: '62dvh', display: 'flex', flexDirection: 'column' } },
+        !loading && !error && detail ? h('div', { style: { width: '100%', minHeight: 'min(420px, 52dvh)', height: '62dvh', display: 'flex', flexDirection: 'column' } },
           h(bridge.Sandbox, {
             canvas: detail,
             scheme,
@@ -3425,8 +3427,8 @@ window.__ModuleLoader__.load({
           className: 'mmp-modal',
           contentClassName: 'mmp-modal-body',
           footer: h(React.Fragment, null,
-            h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: onClose }, t('cancel')),
-            h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => void handleConfirm() },
+            h(Button, { size: 'sm', variant: 'outline', disabled: busy, 'data-modal-autofocus': true, onClick: onClose }, t('cancel')),
+            h(Button, { size: 'sm', variant: 'primary', className: 'mmp-danger-fill', disabled: busy, onClick: () => void handleConfirm() },
               selected.length > 0 ? tf(t, 'deleteBtnWithFiles', { n: selected.length }) : t('deleteBtn'))),
         },
         h('div', { className: 'mmp-col mmp-gap-md' },
@@ -3577,12 +3579,15 @@ window.__ModuleLoader__.load({
           tone: 'warning',
           title: t('discardChanges'),
           closeLabel: t('keepEditing'),
+          className: 'mmp-modal mmp-modal-sm',
+          contentClassName: 'mmp-modal-body',
           onClose: () => setPendingAction(null),
           footer: h(React.Fragment, null,
-            h(Button, { size: 'sm', variant: 'ghost', 'data-modal-autofocus': true, onClick: () => setPendingAction(null) }, t('keepEditing')),
+            h(Button, { size: 'sm', variant: 'outline', 'data-modal-autofocus': true, onClick: () => setPendingAction(null) }, t('keepEditing')),
             h(Button, {
               size: 'sm',
               variant: 'primary',
+              className: 'mmp-danger-fill',
               onClick: () => {
                 const run = pendingAction
                 setPendingAction(null)
@@ -3882,6 +3887,9 @@ window.__ModuleLoader__.load({
         const [exportIncludeAnn, setExportIncludeAnn] = React.useState(true)
         const [exportIncludeDec, setExportIncludeDec] = React.useState(true)
         const exportWrapRef = React.useRef(null)
+        const exportBtnRef = React.useRef(null)
+        const exportPopRef = React.useRef(null)
+        const [exportPos, setExportPos] = React.useState(null)
         const [confirmClear, setConfirmClear] = React.useState(false)
         const [clearingDrafts, setClearingDrafts] = React.useState(false)
         const [sessionJumpMenuOpen, setSessionJumpMenuOpen] = React.useState(false)
@@ -5139,7 +5147,7 @@ window.__ModuleLoader__.load({
         const editingAnn = visibleAnns.find(a => a.id === editingAnnId) ?? null
         const selectedAnn = canvasAnns.find(a => a.id === selectedAnnId) ?? null
         const isRunning = rt?.state === 'running' || rt?.state === 'needs_attention'
-        const rtDot = rt?.state === 'running' ? 'running' : rt?.state === 'needs_attention' ? 'needs_attention' : 'idle'
+        const rtDot = rt?.state === 'running' ? 'ongoing' : rt?.state === 'needs_attention' ? 'warning' : 'idle'
 
         const isBoard = memorial.kind === 'board'
         const hasDocBody = Boolean(String(memorial.revisions?.at(-1)?.body ?? '').trim())
@@ -5264,22 +5272,65 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const closeExport = React.useCallback((restoreFocus = false) => {
+          setExportOpen(false)
+          if (restoreFocus) {
+            const btn = exportBtnRef.current || exportWrapRef.current?.querySelector?.('button')
+            btn?.focus?.({ preventScroll: true })
+          }
+        }, [])
+
+        const updateExportPos = React.useCallback(() => {
+          if (typeof window === 'undefined') return
+          const anchor = exportBtnRef.current || exportWrapRef.current?.querySelector?.('button') || exportWrapRef.current
+          if (!anchor?.getBoundingClientRect) return
+          const rect = anchor.getBoundingClientRect()
+          const vw = window.innerWidth || 0
+          const vh = window.innerHeight || 0
+          const pad = 12
+          const width = Math.min(296, Math.max(200, vw - pad * 2))
+          const popHeight = exportPopRef.current?.offsetHeight || 290
+          let left = rect.right - width
+          left = Math.max(pad, Math.min(left, vw - width - pad))
+          let top = rect.bottom + 6
+          if (vh > 0 && top + popHeight > vh - pad) {
+            const above = rect.top - popHeight - 6
+            top = above >= pad ? above : Math.max(pad, vh - popHeight - pad)
+          }
+          setExportPos({ left: Math.round(left), top: Math.round(top), width: Math.round(width) })
+        }, [])
+
+        React.useLayoutEffect(() => {
+          if (!exportOpen || typeof window === 'undefined') return undefined
+          updateExportPos()
+          window.addEventListener('resize', updateExportPos)
+          window.addEventListener('scroll', updateExportPos, true)
+          return () => {
+            window.removeEventListener('resize', updateExportPos)
+            window.removeEventListener('scroll', updateExportPos, true)
+          }
+        }, [exportOpen, updateExportPos])
+
         React.useEffect(() => {
           if (!exportOpen || typeof window === 'undefined') return undefined
           const onPointerDown = e => {
-            if (exportWrapRef.current?.contains?.(e.target)) return
-            setExportOpen(false)
+            if (exportWrapRef.current?.contains?.(e.target) || exportPopRef.current?.contains?.(e.target)) return
+            closeExport(false)
           }
           const onKey = e => {
-            if (e.key === 'Escape') setExportOpen(false)
+            if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+              e.preventDefault()
+              e.stopPropagation()
+              closeExport(true)
+            }
           }
           window.addEventListener('pointerdown', onPointerDown, true)
-          window.addEventListener('keydown', onKey)
+          window.addEventListener('keydown', onKey, true)
           return () => {
             window.removeEventListener('pointerdown', onPointerDown, true)
-            window.removeEventListener('keydown', onKey)
+            window.removeEventListener('keydown', onKey, true)
           }
-        }, [exportOpen])
+        }, [exportOpen, closeExport])
 
         const runExportAction = async kind => {
           if (exportBusy) return
@@ -5704,7 +5755,7 @@ window.__ModuleLoader__.load({
                   className: awaitingRevision ? 'is-awaiting' : undefined,
                 }, memorial.reviewStatus === 'done' ? t('statusDone') : (awaitingRevision ? t('statusAwaiting') : (memorial.reviewStatus === 'needs-decision' ? t('statusNeedsDecision') : t('statusUnread')))) : null,
                 isRunning ? h('span', { className: 'mmp-rt-pill' },
-                  h(StateDot, { state: rtDot, size: rtDot === 'running' ? 9 : 6 }),
+                  h(StateDot, { state: rtDot, size: rtDot === 'ongoing' ? undefined : 6 }),
                   h('span', { className: 'mmp-hide-sm' }, rt?.state === 'running' ? t('rtRunning') : t('rtAttention'))) : null,
                 linkedTasks.length > 0 ? h('span', { className: 'mmp-task-group' },
                   wrapTip(
@@ -5734,8 +5785,7 @@ window.__ModuleLoader__.load({
                     }, `+${linkedTasks.length - 1}`),
                     items: linkedTasks.map(tk => ({
                       id: tk.id,
-                      label: `${tk.ident} · ${tk.title}`,
-                      detail: tk.stageName || undefined,
+                      label: tk.stageName ? `${tk.ident} · ${tk.title} (${tk.stageName})` : `${tk.ident} · ${tk.title}`,
                     })),
                     onSelect: id => {
                       setTaskMenuOpen(false)
@@ -5781,6 +5831,7 @@ window.__ModuleLoader__.load({
                   }, memorial.reviewStatus === 'done' ? t('reopenReview') : t('markReviewed')) : null,
                   h('div', { ref: exportWrapRef, className: 'mmp-export-wrap' },
                   wrapTip(t('shareExport'), h(Button, {
+                    ref: exportBtnRef,
                     size: 'sm',
                     variant: exportOpen ? 'outline' : 'ghost',
                     'aria-label': t('shareExport'),
@@ -5789,78 +5840,86 @@ window.__ModuleLoader__.load({
                     icon: h(IconTool, { kind: 'share', size: 14 }),
                     onClick: () => setExportOpen(v => !v),
                   }, h('span', { className: 'mmp-hide-sm' }, t('shareExportShort'))), 'bottom'),
-                  exportOpen ? h('div', {
-                    className: 'mmp-export-pop',
-                    role: 'dialog',
-                    'aria-label': t('shareExport'),
-                  },
-                  h('div', { className: 'mmp-export-head' },
-                    h('span', { className: 'mmp-export-title' }, t('shareExport')),
-                    exportBusy ? h('span', { className: 'mmp-caption' }, t('exportingStatus')) : null),
-                  !isBoard && (visibleAnns.length > 0 || decisionSections.length > 0) ? h('div', { className: 'mmp-export-opts' },
-                    visibleAnns.length > 0 ? h(Checkbox, {
-                      checked: exportIncludeAnn,
-                      disabled: exportBusy,
-                      label: `${t('exportIncludeAnn')} (${visibleAnns.length})`,
-                      onChange: checked => setExportIncludeAnn(Boolean(checked)),
-                    }) : null,
-                    decisionSections.length > 0 ? h(Checkbox, {
-                      checked: exportIncludeDec,
-                      disabled: exportBusy,
-                      label: `${t('exportIncludeDec')} (${decisionSections.length})`,
-                      onChange: checked => setExportIncludeDec(Boolean(checked)),
-                    }) : null) : null,
-                  h('div', { className: 'mmp-export-list' },
-                    h('button', {
-                      type: 'button',
-                      className: 'mmp-export-item',
-                      disabled: exportBusy,
-                      onClick: () => void runExportAction('copy-md'),
+                  exportOpen ? (() => {
+                    const canPortal = Boolean(ReactDOM && typeof ReactDOM.createPortal === 'function' && typeof document !== 'undefined' && document.body)
+                    const popNode = h('div', {
+                      ref: exportPopRef,
+                      className: `mmp-export-pop${canPortal ? ' is-portaled' : ''}`,
+                      role: 'dialog',
+                      'aria-label': t('shareExport'),
+                      style: canPortal
+                        ? (exportPos ? { top: `${exportPos.top}px`, left: `${exportPos.left}px`, width: `${exportPos.width}px` } : { visibility: 'hidden', top: 0, left: 0 })
+                        : undefined,
                     },
-                    h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'copy', size: 14 })),
-                    h('span', { className: 'mmp-export-meta' },
-                      h('span', { className: 'mmp-export-lbl' }, t('exportCopyMd')),
-                      h('span', { className: 'mmp-export-desc' }, t('exportCopyMdDesc')))),
-                    h('button', {
-                      type: 'button',
-                      className: 'mmp-export-item',
-                      disabled: exportBusy,
-                      onClick: () => void runExportAction('dl-md'),
-                    },
-                    h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'download', size: 14 })),
-                    h('span', { className: 'mmp-export-meta' },
-                      h('span', { className: 'mmp-export-lbl' }, t('exportDownloadMd')),
-                      h('span', { className: 'mmp-export-desc' }, t('exportDownloadMdDesc')))),
-                    h('button', {
-                      type: 'button',
-                      className: 'mmp-export-item',
-                      disabled: exportBusy,
-                      onClick: () => void runExportAction('dl-html'),
-                    },
-                    h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'html', size: 14 })),
-                    h('span', { className: 'mmp-export-meta' },
-                      h('span', { className: 'mmp-export-lbl' }, t('exportDownloadHtml')),
-                      h('span', { className: 'mmp-export-desc' }, t('exportDownloadHtmlDesc')))),
-                    h('button', {
-                      type: 'button',
-                      className: 'mmp-export-item',
-                      disabled: exportBusy,
-                      onClick: () => void runExportAction('pdf'),
-                    },
-                    h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'printer', size: 14 })),
-                    h('span', { className: 'mmp-export-meta' },
-                      h('span', { className: 'mmp-export-lbl' }, t('exportPdf')),
-                      h('span', { className: 'mmp-export-desc' }, t('exportPdfDesc')))),
-                    h('button', {
-                      type: 'button',
-                      className: 'mmp-export-item',
-                      disabled: exportBusy,
-                      onClick: () => void runExportAction('png'),
-                    },
-                    h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'image', size: 14 })),
-                    h('span', { className: 'mmp-export-meta' },
-                      h('span', { className: 'mmp-export-lbl' }, t('exportPng')),
-                      h('span', { className: 'mmp-export-desc' }, t('exportPngDesc')))))) : null),
+                    h('div', { className: 'mmp-export-head' },
+                      h('span', { className: 'mmp-export-title' }, t('shareExport')),
+                      exportBusy ? h('span', { className: 'mmp-caption' }, t('exportingStatus')) : null),
+                    !isBoard && (visibleAnns.length > 0 || decisionSections.length > 0) ? h('div', { className: 'mmp-export-opts' },
+                      visibleAnns.length > 0 ? h(Checkbox, {
+                        checked: exportIncludeAnn,
+                        disabled: exportBusy,
+                        label: `${t('exportIncludeAnn')} (${visibleAnns.length})`,
+                        onChange: checked => setExportIncludeAnn(Boolean(checked)),
+                      }) : null,
+                      decisionSections.length > 0 ? h(Checkbox, {
+                        checked: exportIncludeDec,
+                        disabled: exportBusy,
+                        label: `${t('exportIncludeDec')} (${decisionSections.length})`,
+                        onChange: checked => setExportIncludeDec(Boolean(checked)),
+                      }) : null) : null,
+                    h('div', { className: 'mmp-export-list' },
+                      h('button', {
+                        type: 'button',
+                        className: 'mmp-export-item',
+                        disabled: exportBusy,
+                        onClick: () => void runExportAction('copy-md'),
+                      },
+                      h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'copy', size: 14 })),
+                      h('span', { className: 'mmp-export-meta' },
+                        h('span', { className: 'mmp-export-lbl' }, t('exportCopyMd')),
+                        h('span', { className: 'mmp-export-desc' }, t('exportCopyMdDesc')))),
+                      h('button', {
+                        type: 'button',
+                        className: 'mmp-export-item',
+                        disabled: exportBusy,
+                        onClick: () => void runExportAction('dl-md'),
+                      },
+                      h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'download', size: 14 })),
+                      h('span', { className: 'mmp-export-meta' },
+                        h('span', { className: 'mmp-export-lbl' }, t('exportDownloadMd')),
+                        h('span', { className: 'mmp-export-desc' }, t('exportDownloadMdDesc')))),
+                      h('button', {
+                        type: 'button',
+                        className: 'mmp-export-item',
+                        disabled: exportBusy,
+                        onClick: () => void runExportAction('dl-html'),
+                      },
+                      h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'html', size: 14 })),
+                      h('span', { className: 'mmp-export-meta' },
+                        h('span', { className: 'mmp-export-lbl' }, t('exportDownloadHtml')),
+                        h('span', { className: 'mmp-export-desc' }, t('exportDownloadHtmlDesc')))),
+                      h('button', {
+                        type: 'button',
+                        className: 'mmp-export-item',
+                        disabled: exportBusy,
+                        onClick: () => void runExportAction('pdf'),
+                      },
+                      h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'printer', size: 14 })),
+                      h('span', { className: 'mmp-export-meta' },
+                        h('span', { className: 'mmp-export-lbl' }, t('exportPdf')),
+                        h('span', { className: 'mmp-export-desc' }, t('exportPdfDesc')))),
+                      h('button', {
+                        type: 'button',
+                        className: 'mmp-export-item',
+                        disabled: exportBusy,
+                        onClick: () => void runExportAction('png'),
+                      },
+                      h('span', { className: 'mmp-export-ico', 'aria-hidden': true }, h(IconTool, { kind: 'image', size: 14 })),
+                      h('span', { className: 'mmp-export-meta' },
+                        h('span', { className: 'mmp-export-lbl' }, t('exportPng')),
+                        h('span', { className: 'mmp-export-desc' }, t('exportPngDesc'))))))
+                    return canPortal ? ReactDOM.createPortal(popNode, document.body) : popNode
+                  })() : null),
                 h(Menu, {
                   open: moreMenuOpen,
                   onClose: () => setMoreMenuOpen(false),
@@ -6553,10 +6612,12 @@ window.__ModuleLoader__.load({
             title: t('trayClear'),
             tone: 'warning',
             closeLabel: t('cancel'),
+            className: 'mmp-modal mmp-modal-sm',
+            contentClassName: 'mmp-modal-body',
             onClose: () => { if (!clearingDrafts) setConfirmClear(false) },
             footer: h(React.Fragment, null,
-              h(Button, { size: 'sm', variant: 'ghost', disabled: clearingDrafts, onClick: () => setConfirmClear(false) }, t('cancel')),
-              h(Button, { size: 'sm', variant: 'primary', disabled: clearingDrafts, onClick: async () => {
+              h(Button, { size: 'sm', variant: 'outline', disabled: clearingDrafts, 'data-modal-autofocus': true, onClick: () => setConfirmClear(false) }, t('cancel')),
+              h(Button, { size: 'sm', variant: 'primary', className: 'mmp-danger-fill', disabled: clearingDrafts, onClick: async () => {
                 setClearingDrafts(true)
                 await tryEdit({ action: 'clear_draft_annotations' })
                 setClearingDrafts(false)
@@ -7215,7 +7276,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'mmp-ver-chip' }, `v${item.currentVersion}`),
               draftCount > 0 ? h('span', { className: 'mmp-dot-lbl is-ink' }, tf(t, 'trayToggle', { n: draftCount })) : null,
               activeRt ? h('span', { className: 'mmp-rt-mini' },
-                h(StateDot, { state: rtInfo.state, size: 7 }),
+                h(StateDot, { state: rtInfo.state === 'running' ? 'ongoing' : 'warning', size: rtInfo.state === 'running' ? undefined : 7 }),
                 rtInfo.state === 'running' ? t('rtRunning') : t('rtAttention')) : null),
             h('span', { className: 'mmp-list-time' }, formatRelTime(item.updatedAt, t)))),
           h(Button, {
@@ -7332,7 +7393,7 @@ window.__ModuleLoader__.load({
                       onClick: e => openInboxMenu(e, { kind: 'group', sessionId: grp.sessionId }),
                       onContextMenu: e => openInboxMenu(e, { kind: 'group', sessionId: grp.sessionId }),
                     },
-                      grpActiveRt ? h(StateDot, { state: grpRt.state, size: 7 }) : null,
+                      grpActiveRt ? h(StateDot, { state: grpRt.state === 'running' ? 'ongoing' : 'warning', size: grpRt.state === 'running' ? undefined : 7 }) : null,
                       h('span', { className: 'mmp-group-title mmp-ellip', title: grp.title }, grp.title),
                       h('span', { className: 'mmp-group-count' }, String(grp.items.length)),
                       h(IconEllipsisOutlineRegular, { size: 14, 'aria-hidden': true })),
@@ -7600,7 +7661,7 @@ window.__ModuleLoader__.load({
             isGen
               ? h('div', { className: 'mmp-create-progress', role: 'status' },
                 h('div', { className: 'mmp-row mmp-min0' },
-                  h(StateDot, { state: 'running', size: 9 }),
+                  h(StateDot, { state: 'ongoing' }),
                   h('span', { className: 'mmp-create-status' }, t('creatingSilentStatus'))),
                 h(Button, {
                   size: 'sm', variant: 'outline',
@@ -8116,8 +8177,7 @@ window.__ModuleLoader__.load({
 .mmp-margin-id{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:17px;padding:0 5px;border-radius:999px;background:var(--ink);color:var(--dsw-alias-label-on-color,var(--dsw-alias-label-primary-foreground));font:600 10px/1 var(--ds-font-family-code,ui-monospace,monospace)}
 .mmp-margin-intent{font-size:11px;font-weight:500;color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .mmp-margin-sent{font-size:10.5px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
-.mmp-margin-acts{display:inline-flex;align-items:center;gap:2px;opacity:0;transition:opacity 110ms}
-.mmp-margin-card.is-active .mmp-margin-acts,.mmp-margin-card:focus-within .mmp-margin-acts{opacity:1}
+.mmp-margin-acts{display:inline-flex;align-items:center;gap:2px;transition:opacity 110ms}
 .mmp-margin-img-loc{font-size:11px;line-height:1.35;color:var(--dsw-alias-label-secondary)}
 .mmp-margin-quote{padding:2px 6px;border-left:2px solid var(--dsw-alias-border-l2);font-size:11px;line-height:1.35;color:var(--dsw-alias-label-tertiary)}
 .mmp-margin-text{margin:0;font-size:12.5px;line-height:1.5;color:var(--dsw-alias-label-primary);white-space:pre-wrap;word-break:break-word}
@@ -8164,12 +8224,14 @@ window.__ModuleLoader__.load({
 [role="presentation"]:has(>.mmp-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
 [role="dialog"].mmp-modal{box-sizing:border-box;width:min(500px,100%);max-height:100%}
 [role="dialog"].mmp-modal.mmp-modal-sm{width:min(420px,100%)}
-[role="dialog"].mmp-modal.mmp-modal-lg{width:min(960px,calc(100vw - 32px))}
-.mmp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));color:var(--dsw-alias-label-primary-foreground)}
+[role="dialog"].mmp-modal.mmp-modal-lg{width:min(960px,100%)}
+.mmp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
 .mmp-editor-host{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column}
 .mmp-editor-loading{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:12px;padding:32px;font-size:13px;color:var(--dsw-alias-label-secondary)}
 .mmp-export-wrap{position:relative;display:inline-flex}
-.mmp-export-pop{position:absolute;top:calc(100% + 6px);right:0;z-index:60;width:min(296px,calc(100vw - 24px));border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);overflow:hidden}
+.mmp-export-pop{box-sizing:border-box;position:absolute;top:calc(100% + 6px);right:0;z-index:60;width:min(296px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
+.mmp-export-pop.is-portaled{position:fixed;right:auto;z-index:260}
+.mmp-export-pop *{box-sizing:border-box}
 .mmp-export-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .mmp-export-title{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
 .mmp-export-opts{display:flex;flex-direction:column;gap:6px;padding:8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
@@ -8208,7 +8270,8 @@ window.__ModuleLoader__.load({
 @media (hover:hover){
   .mmp-group-head:hover,.mmp-list-item:hover,.mmp-tray-jump:hover,.mmp-tool-grip:hover,.mmp-toc-btn:hover,.mmp-toc-mini:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover,.mmp-export-item:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)}
   .mmp-margin-card:not(.is-editing):hover{border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
-  .mmp-margin-card:hover .mmp-margin-acts{opacity:1}
+  .mmp-margin-acts{opacity:0}
+  .mmp-margin-card:hover .mmp-margin-acts,.mmp-margin-card.is-active .mmp-margin-acts,.mmp-margin-card:focus-within .mmp-margin-acts{opacity:1}
   .mmp-toc-btn:hover,.mmp-search-clr:hover,.mmp-sess-filter-clr:hover,.mmp-sess-tab:not(.is-active):hover,.mmp-sel-act:hover,.mmp-asset-btn:hover,.mmp-asset-doc:hover{color:var(--dsw-alias-label-primary)}
   .mmp-align-btn:not(.is-active):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
   .mmp-pin-badge:hover{transform:scale(1.12)}

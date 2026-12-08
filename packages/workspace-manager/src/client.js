@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Input, Modal, Toast, Tooltip,
+      Button, Input, Modal, Tag, Toast, Tooltip,
       IconCheckOutlineRegular, IconCloseOutlineRegular, IconFolderOpenOutlineRegular,
       IconPlusOutlineRegular, IconProjectAddOutlineRegular, IconSearchOutlineRegular,
       IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
@@ -639,38 +639,47 @@ window.__ModuleLoader__.load({
                     h('span', null, openInvalid ? '▾' : '▸'),
                     h('span', null, t('cleanupGroupInvalid')),
                     h('span', { className: 'wm-cu-count' }, invalidWorkspaces.length))),
-                openInvalid ? h('ul', { className: 'wm-cu-list' }, invalidWorkspaces.map(item => h('li', { key: item.workspaceId, className: 'wm-cu-item' },
-                  h('div', { className: 'wm-cu-meta' },
-                    h('span', { className: 'wm-cu-name' }, item.title),
-                    h('span', { className: 'wm-cu-sub' }, `${t(item.status)} · ${item.path}`)),
-                  h('button', {
-                    type: 'button', className: 'wm-cu-act', disabled: cu.acting,
-                    onClick: () => requestItemConfirm('invalid', item),
-                  }, t('cleanupActionRemove'))))) : null) : null,
+                openInvalid ? h('ul', { className: 'wm-cu-list' }, invalidWorkspaces.map(item => {
+                  const subText = `${t(item.status)} · ${item.path}`
+                  return h('li', { key: item.workspaceId, className: 'wm-cu-item' },
+                    h('div', { className: 'wm-cu-meta' },
+                      h('span', { className: 'wm-cu-name', title: item.title }, item.title),
+                      h('span', { className: 'wm-cu-sub', title: subText }, subText)),
+                    h('button', {
+                      type: 'button', className: 'wm-cu-act', disabled: cu.acting,
+                      onClick: () => requestItemConfirm('invalid', item),
+                    }, t('cleanupActionRemove')))
+                })) : null) : null,
               cleanWorktrees.length > 0 ? h('div', { className: 'wm-cu-block' },
                 h('div', { className: 'wm-cu-head' },
                   h('button', { type: 'button', className: 'wm-cu-head-btn', 'aria-expanded': openWorktrees, onClick: () => setOpenWorktrees(v => !v) },
                     h('span', null, openWorktrees ? '▾' : '▸'),
                     h('span', null, t('cleanupGroupWorktrees')),
                     h('span', { className: 'wm-cu-count' }, cleanWorktrees.length))),
-                openWorktrees ? h('ul', { className: 'wm-cu-list' }, cleanWorktrees.map(item => h('li', { key: item.workspaceId, className: 'wm-cu-item' },
-                  h('div', { className: 'wm-cu-meta' },
-                    h('span', { className: 'wm-cu-name' }, item.title),
-                    h('span', { className: 'wm-cu-sub' }, [item.branch ? tf('cleanupWorktreeBranch', { branch: item.branch }) : '', item.path].filter(Boolean).join(' · '))),
-                  h('button', {
-                    type: 'button', className: 'wm-cu-act', disabled: cu.acting,
-                    onClick: () => requestItemConfirm('worktree', item),
-                  }, t('cleanupActionDeleteWorktree'))))) : null) : null,
+                openWorktrees ? h('ul', { className: 'wm-cu-list' }, cleanWorktrees.map(item => {
+                  const subText = [item.branch ? tf('cleanupWorktreeBranch', { branch: item.branch }) : '', item.path].filter(Boolean).join(' · ')
+                  return h('li', { key: item.workspaceId, className: 'wm-cu-item' },
+                    h('div', { className: 'wm-cu-meta' },
+                      h('span', { className: 'wm-cu-name', title: item.title }, item.title),
+                      h('span', { className: 'wm-cu-sub', title: subText }, subText)),
+                    h('button', {
+                      type: 'button', className: 'wm-cu-act', disabled: cu.acting,
+                      onClick: () => requestItemConfirm('worktree', item),
+                    }, t('cleanupActionDeleteWorktree')))
+                })) : null) : null,
               idleJobs.length > 0 ? h('div', { className: 'wm-cu-cards' },
                 h('div', { className: 'wm-cu-sub' }, `${t('cleanupGroupJobs')} (${idleJobs.length})`),
-                idleJobs.map(item => h('div', { key: item.jobId, className: 'wm-cu-card' },
-                  h('div', { className: 'wm-cu-meta' },
-                    h('span', { className: 'wm-cu-name' }, item.label),
-                    h('span', { className: 'wm-cu-sub' }, item.sessionTitle ? tf('cleanupJobOwner', { title: item.sessionTitle }) : item.jobId)),
-                  h('button', {
-                    type: 'button', className: 'wm-cu-act', disabled: cu.acting,
-                    onClick: () => requestItemConfirm('job', item),
-                  }, t('cleanupActionStop'))))) : null,
+                idleJobs.map(item => {
+                  const subText = item.sessionTitle ? tf('cleanupJobOwner', { title: item.sessionTitle }) : item.jobId
+                  return h('div', { key: item.jobId, className: 'wm-cu-card' },
+                    h('div', { className: 'wm-cu-meta' },
+                      h('span', { className: 'wm-cu-name', title: item.label }, item.label),
+                      h('span', { className: 'wm-cu-sub', title: subText }, subText)),
+                    h('button', {
+                      type: 'button', className: 'wm-cu-act', disabled: cu.acting,
+                      onClick: () => requestItemConfirm('job', item),
+                    }, t('cleanupActionStop')))
+                })) : null,
               h('p', { className: 'wm-cu-note' }, t('cleanupScopeNote')))) : null)
         }
 
@@ -912,8 +921,9 @@ window.__ModuleLoader__.load({
               onClose(false)
             }
             const onKey = event => {
-              if (isImeComposing(event)) return
+              if (isImeComposing(event) || event.defaultPrevented) return
               if (event.key === 'Escape') {
+                if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
                 event.preventDefault()
                 onClose(true)
               }
@@ -991,7 +1001,9 @@ window.__ModuleLoader__.load({
             h('div', { className: 'wm-mp-title-wrap' },
               h('span', { className: 'wm-mp-title' }, t('mpTitle')),
               attached.length > 0
-                ? h('span', { className: 'wm-mp-limit' }, tf('mpLimit', { n: attached.length, max: state.maxProjects || 16 }))
+                ? (Tag
+                  ? h(Tag, { tone: 'quiet' }, tf('mpLimit', { n: attached.length, max: state.maxProjects || 16 }))
+                  : h('span', { className: 'wm-mp-limit' }, tf('mpLimit', { n: attached.length, max: state.maxProjects || 16 })))
                 : null),
             attached.length > 0
               ? h('button', {
@@ -1006,23 +1018,24 @@ window.__ModuleLoader__.load({
             primaryCwd ? h('div', { className: 'wm-mp-primary' },
               h('span', { className: 'wm-mp-ico' }, h(FolderGlyph, { size: 14 })),
               h('div', { className: 'wm-mp-meta' },
-                h('span', { className: 'wm-mp-name' }, primaryTitle),
+                h('span', { className: 'wm-mp-name', title: primaryTitle }, primaryTitle),
                 h('span', { className: 'wm-mp-path', title: primaryCwd }, primaryCwd)),
-              h('span', { className: 'wm-mp-tag' }, t('mpPrimary'))) : null,
+              Tag ? h(Tag, { tone: 'quiet' }, t('mpPrimary')) : h('span', { className: 'wm-mp-tag' }, t('mpPrimary'))) : null,
             attached.length > 0
               ? h('ul', { className: 'wm-mp-mounted' }, attached.map(item => {
                 const missing = item.status && item.status !== 'directory'
+                const itemName = item.label || dirNameOf(item.path)
                 return h('li', { key: item.path, className: missing ? 'wm-mp-pill is-warn' : 'wm-mp-pill' },
                   h('span', { className: 'wm-mp-ico' }, h(FolderGlyph, { size: 14 })),
                   h('div', { className: 'wm-mp-meta' },
-                    h('span', { className: 'wm-mp-name' }, item.label || dirNameOf(item.path)),
+                    h('span', { className: 'wm-mp-name', title: itemName }, itemName),
                     h('span', { className: 'wm-mp-path', title: item.path }, missing ? `${t('mpMissing')} · ${item.path}` : item.path)),
                   h('button', {
                     type: 'button',
                     className: 'wm-mp-rm',
                     disabled: busy,
-                    'aria-label': tf('mpRemove', { name: item.label || dirNameOf(item.path) }),
-                    title: tf('mpRemove', { name: item.label || dirNameOf(item.path) }),
+                    'aria-label': tf('mpRemove', { name: itemName }),
+                    title: tf('mpRemove', { name: itemName }),
                     onClick: () => void mutateSessionProjects(sessionId, { action: 'remove', path: item.path }),
                   }, IconCloseOutlineRegular ? h(IconCloseOutlineRegular, { size: 12 }) : '×'))
               }))
@@ -1061,7 +1074,7 @@ window.__ModuleLoader__.load({
                       onClick: () => void handleToggleWorkspace(ws),
                     },
                     h('div', { className: 'wm-mp-meta' },
-                      h('span', { className: 'wm-mp-name' }, ws.title || dirNameOf(ws.path)),
+                      h('span', { className: 'wm-mp-name', title: ws.title || dirNameOf(ws.path) }, ws.title || dirNameOf(ws.path)),
                       h('span', { className: 'wm-mp-path', title: ws.path }, ws.path)),
                     h('span', { className: 'wm-mp-check', 'aria-hidden': true },
                       active
@@ -1339,7 +1352,7 @@ window.__ModuleLoader__.load({
 .wm-cu{display:flex;flex-direction:column;gap:12px;min-width:0}
 .wm-cu :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .wm-cu-block{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);overflow:hidden;background:var(--dsw-alias-card-fill)}
-.wm-cu-head{display:flex;align-items:center;gap:8px;padding:9px 12px;background:var(--dsw-alias-bg-module-platform);user-select:none}
+.wm-cu-head{display:flex;align-items:center;gap:8px;padding:9px 12px;background:var(--dsw-alias-bg-layer-1);user-select:none}
 .wm-cu-head-btn{flex:1;min-width:0;display:flex;align-items:center;gap:8px;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;font-weight:500;text-align:left;padding:0;cursor:pointer}
 .wm-cu-count{font-size:12px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .wm-cu-list{list-style:none;margin:0;padding:0;border-top:.5px solid var(--dsw-alias-border-l1)}
@@ -1354,12 +1367,12 @@ window.__ModuleLoader__.load({
 .wm-cu-cards{display:flex;flex-direction:column;gap:8px}
 .wm-cu-card{display:flex;align-items:center;gap:10px;padding:10px 12px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-card-fill)}
 .wm-cu-note{margin:0;font-size:11.5px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
-.wm-cu-confirm{display:flex;flex-direction:column;gap:12px;max-height:56vh;overflow:auto;overscroll-behavior:contain}
+.wm-cu-confirm{display:flex;flex-direction:column;gap:12px;max-height:56dvh;overflow:auto;overscroll-behavior:contain}
 .wm-cu-confirm p{margin:0;font-size:12.5px;line-height:19px;color:var(--dsw-alias-label-secondary)}
 .wm-cu-confirm-sec{display:flex;flex-direction:column;gap:6px}
 .wm-cu-confirm-head{font-size:13px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-primary)}
 .wm-cu-confirm-warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
-.wm-cu-confirm-paths{margin:0;padding:8px 10px;list-style:none;max-height:24vh;overflow:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.wm-cu-confirm-paths{margin:0;padding:8px 10px;list-style:none;max-height:24dvh;overflow:auto;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-markdown-code-block);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary)}
 .wm-cu-confirm-paths li{overflow-wrap:anywhere}
 .wm-cu-confirm-paths li+li{margin-top:6px;padding-top:6px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .wm-cu-confirm-primary{font-weight:500;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
@@ -1381,6 +1394,7 @@ window.__ModuleLoader__.load({
 @media (max-width:600px){.wm-mp-chip-name{display:none}.wm-mp-chip-short{display:inline}}
 @container (max-width:460px){.wm-mp-chip-name{display:none}.wm-mp-chip-short{display:inline}}
 .wm-mp-pop{position:fixed;z-index:50;display:flex;flex-direction:column;border:0;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px;overflow:hidden;margin-bottom:env(safe-area-inset-bottom,0px)}
+body[data-ds-dark-theme] .wm-mp-pop{--dsw-elevation-stroke-color:var(--dsw-alias-border-l3)}
 @media (max-width:768px),(pointer:coarse){.wm-mp-pop{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}}
 .wm-mp-pop :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .wm-mp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);flex:none}
@@ -1392,7 +1406,7 @@ window.__ModuleLoader__.load({
 @media (hover:hover){.wm-mp-clear:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-error-primary)}}
 .wm-mp-err{padding:7px 12px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:17px;border-bottom:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);flex:none;overflow-wrap:anywhere}
 .wm-mp-body{display:flex;flex-direction:column;gap:8px;padding:10px 12px;overflow-y:auto;overscroll-behavior:contain;min-height:0;flex:1}
-.wm-mp-primary,.wm-mp-pill{display:flex;align-items:center;gap:8px;padding:7px 9px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-module-platform);min-width:0}
+.wm-mp-primary,.wm-mp-pill{display:flex;align-items:center;gap:8px;padding:7px 9px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1);min-width:0}
 .wm-mp-pill{background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-base));border-color:var(--dsw-alias-border-l2)}
 .wm-mp-pill.is-warn{border-color:var(--dsw-alias-state-warn-primary)}
 .wm-mp-ico{display:inline-flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-secondary);flex:none}
@@ -1408,13 +1422,13 @@ window.__ModuleLoader__.load({
 .wm-mp-empty{margin:0;padding:2px 2px 4px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary)}
 .wm-mp-section{display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
 .wm-mp-section-label{font-size:11px;font-weight:500;color:var(--dsw-alias-label-tertiary)}
-.wm-mp-search{display:flex;align-items:center;gap:6px;height:30px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-tertiary)}
-.wm-mp-search-input{flex:1;min-width:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;outline:none}
+.wm-mp-search{display:flex;align-items:center;gap:6px;min-height:32px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-tertiary)}
+.wm-mp-search-input{flex:1;min-width:0;min-height:32px;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;outline:none}
 .wm-mp-none{margin:0;padding:8px 4px;font-size:12px;color:var(--dsw-alias-label-tertiary);text-align:center}
 .wm-mp-ws-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;max-height:168px;overflow-y:auto;overscroll-behavior:contain}
 .wm-mp-ws-row{width:100%;display:flex;align-items:center;gap:8px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer;min-width:0}
 .wm-mp-ws-row:disabled{opacity:.45;cursor:default}
-.wm-mp-ws-row.is-active{background:var(--dsw-alias-bg-module-platform)}
+.wm-mp-ws-row.is-active{background:var(--dsw-alias-interactive-bg-hover-solid)}
 @media (hover:hover){.wm-mp-ws-row:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
 .wm-mp-check{flex:none;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary)}
 .wm-mp-ws-row.is-active .wm-mp-check{color:var(--dsw-alias-state-business-primary)}
@@ -1422,9 +1436,10 @@ window.__ModuleLoader__.load({
 .wm-mp-foot-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .wm-mp-foot-btn.wm-mp-foot-btn{height:28px;font-size:12px}
 .wm-mp-custom{display:flex;align-items:center;gap:6px;min-width:0}
-.wm-mp-custom-in{flex:1;min-width:0;height:30px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}
-.wm-mp-add-btn.wm-mp-add-btn{flex:none;height:30px;padding:0 10px;font-size:12px}
-@media (pointer:coarse){.wm-mp-search-input,.wm-mp-custom-in{font-size:16px}.wm-mp-ws-row{min-height:40px}.wm-mp-rm{width:32px;height:32px}.wm-cu-act{min-height:36px}}
+.wm-mp-custom-in{flex:1;min-width:0;min-height:32px;font-size:12px}
+input.wm-mp-custom-in{padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}
+.wm-mp-add-btn.wm-mp-add-btn{flex:none;min-height:32px;padding:0 10px;font-size:12px}
+@media (pointer:coarse){.wm-mp-trigger{height:auto;min-height:36px;min-width:36px}.wm-mp-search,.wm-mp-search-input,.wm-mp-custom-in{min-height:40px}.wm-mp-search-input,.wm-mp-custom-in,.wm-mp-custom-in input{font-size:16px}.wm-mp-ws-row{min-height:40px}.wm-mp-rm{width:36px;height:36px}.wm-cu-act,.wm-mp-clear{min-height:36px}}
 @media (prefers-reduced-motion:reduce){.wm-foot-btn,.wm-mp-trigger{transition:none}}
 ` },
     },

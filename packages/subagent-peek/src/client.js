@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Menu, Modal, StateDot, TextShimmer, Tooltip,
+      Button, Input, Menu, Modal, StateDot, Tag, TextShimmer, Tooltip,
       IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
       IconCloseOutlineRegular, IconPanelLeftOutlineRegular, IconSearchOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -81,19 +81,19 @@ window.__ModuleLoader__.load({
         clearSearch: '清除筛选',
         noMatches: '没有匹配的子代理。',
         resetFilters: '重置筛选',
-        waitRegion: '后台子会话状态',
-        waitSingle: '等待子会话回报',
-        waitMany: '等待 {n} 个子会话回报',
-        waitAttentionSingle: '子会话等待你回应',
-        waitAttentionMany: '{n} 个子会话等待你回应',
+        waitRegion: '后台子代理状态',
+        waitSingle: '等待子代理回报',
+        waitMany: '等待 {n} 个子代理回报',
+        waitAttentionSingle: '子代理等待你回应',
+        waitAttentionMany: '{n} 个子代理等待你回应',
         waitMixed: '{a} 个待回应 · {r} 个运行中',
         waitAutoResume: '完成后主会话自动继续',
         waitDoneSummary: '已完成 {n}',
         waitFailedSummary: '{n} 失败',
         waitMoreChips: '+{n}',
-        waitExpand: '展开子会话列表',
-        waitCollapse: '收起子会话列表',
-        waitOpenAria: '打开子会话 {name}',
+        waitExpand: '展开子代理列表',
+        waitCollapse: '收起子代理列表',
+        waitOpenAria: '打开子代理 {name}',
       },
     }
 
@@ -619,11 +619,18 @@ window.__ModuleLoader__.load({
 
           const renderEmpty = () => h('div', { className: 'sp-empty' },
             h('span', null, hasActiveFilter ? t('noMatches') : t('noEntries')),
-            hasActiveFilter ? h('button', {
-              type: 'button',
-              className: 'sp-empty-reset',
-              onClick: () => { setFilter('all'); setQuery('') },
-            }, t('resetFilters')) : null)
+            hasActiveFilter ? (Button
+              ? h(Button, {
+                type: 'button',
+                variant: 'outline',
+                size: 'sm',
+                onClick: () => { setFilter('all'); setQuery('') },
+              }, t('resetFilters'))
+              : h('button', {
+                type: 'button',
+                className: 'sp-empty-reset',
+                onClick: () => { setFilter('all'); setQuery('') },
+              }, t('resetFilters'))) : null)
 
           const pillBtn = h('button', {
             ref: btnRef,
@@ -640,6 +647,25 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 'sp-dot-run', 'aria-hidden': true })
             : h(IconTree, { size: 12 }),
           h('span', null, rows.length))
+
+          const onSearchKeyDown = e => {
+            if (e.nativeEvent?.isComposing || e.isComposing || e.keyCode === 229) return
+            if (e.key === 'Escape') {
+              if (query) {
+                e.preventDefault()
+                e.stopPropagation()
+                setQuery('')
+              }
+              return
+            }
+            if (e.key === 'Enter') {
+              const first = visibleRows.find(r => !r.external)
+              if (first) {
+                e.preventDefault()
+                openRow(first, false)
+              }
+            }
+          }
 
           const sheetEl = useSheet ? h(Modal, {
             open: menuOpen,
@@ -662,33 +688,28 @@ window.__ModuleLoader__.load({
             }, IconCloseOutlineRegular ? h(IconCloseOutlineRegular, { size: 16 }) : '×')),
           rows.length >= 2 && filterTabs.length > 1 ? renderFilters(false) : null,
           showSearch ? h('div', { className: 'sp-search-wrap' },
-            IconSearchOutlineRegular ? h(IconSearchOutlineRegular, { size: 14, className: 'sp-search-ico', 'aria-hidden': true }) : null,
-            h('input', {
-              type: 'search',
-              className: 'sp-search-input',
-              value: query,
-              placeholder: t('searchPlaceholder'),
-              'aria-label': t('searchPlaceholder'),
-              onChange: e => setQuery(e.target.value),
-              onKeyDown: e => {
-                if (e.nativeEvent?.isComposing || e.isComposing || e.keyCode === 229) return
-                if (e.key === 'Escape') {
-                  if (query) {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    setQuery('')
-                  }
-                  return
-                }
-                if (e.key === 'Enter') {
-                  const first = visibleRows.find(r => !r.external)
-                  if (first) {
-                    e.preventDefault()
-                    openRow(first, false)
-                  }
-                }
-              },
-            }),
+            Input
+              ? h(Input, {
+                type: 'search',
+                className: 'sp-search-field',
+                icon: IconSearchOutlineRegular ? h(IconSearchOutlineRegular, { size: 14 }) : undefined,
+                value: query,
+                placeholder: t('searchPlaceholder'),
+                'aria-label': t('searchPlaceholder'),
+                onChange: e => setQuery(e.target.value),
+                onKeyDown: onSearchKeyDown,
+              })
+              : h(React.Fragment, null,
+                IconSearchOutlineRegular ? h(IconSearchOutlineRegular, { size: 14, className: 'sp-search-ico', 'aria-hidden': true }) : null,
+                h('input', {
+                  type: 'search',
+                  className: 'sp-search-input',
+                  value: query,
+                  placeholder: t('searchPlaceholder'),
+                  'aria-label': t('searchPlaceholder'),
+                  onChange: e => setQuery(e.target.value),
+                  onKeyDown: onSearchKeyDown,
+                })),
             query ? h('button', {
               type: 'button',
               className: 'sp-search-clear',
@@ -698,6 +719,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sp-sheet-list' },
             visibleRows.length === 0 ? renderEmpty() : visibleRows.map(row => {
               const { dotClass, metaText, metaTone } = rowPresentation(row)
+              const tagTone = metaTone === 'warn' ? 'warning' : metaTone === 'error' ? 'danger' : 'info'
               return h('button', {
                 key: row.id,
                 type: 'button',
@@ -708,7 +730,11 @@ window.__ModuleLoader__.load({
               },
               h('span', { className: `${dotClass} sp-srow-dot`, 'aria-hidden': true }),
               h('span', { className: 'sp-srow-name' }, row.name),
-              metaText ? h('span', { className: 'sp-srow-meta', 'data-tone': metaTone }, metaText) : null)
+              metaText
+                ? (metaTone && Tag
+                  ? h(Tag, { tone: tagTone, className: 'sp-srow-tag' }, metaText)
+                  : h('span', { className: 'sp-srow-meta', 'data-tone': metaTone }, metaText))
+                : null)
             }))) : null
 
           const menuEl = !useSheet && Menu ? h(Menu, {
@@ -861,7 +887,7 @@ window.__ModuleLoader__.load({
                 'aria-label': tf('waitOpenAria', { name: label }),
                 onClick: () => openSubagent(row, false),
               },
-              h('span', { className: 'sp-wait-row-glyph', 'aria-hidden': true }, renderGlyph(row, 12)),
+              h('span', { className: 'sp-wait-row-glyph', 'aria-hidden': true }, renderGlyph(row, 14)),
               h('span', { className: 'sp-wait-row-name', title: label }, label),
               row.model ? h('span', { className: 'sp-wait-model' }, row.model) : null,
               metaText ? h('span', { className: 'sp-wait-row-meta', 'data-tone': metaTone }, metaText) : null),
@@ -908,7 +934,9 @@ window.__ModuleLoader__.load({
                   row.model ? h('span', { className: 'sp-wait-model' }, row.model) : null),
                 h('span', { className: 'sp-wait-line2' },
                   row.attention
-                    ? h('span', { className: 'sp-wait-tag', 'data-tone': 'warn' }, t(row.attention))
+                    ? (Tag
+                      ? h(Tag, { tone: 'warning', className: 'sp-wait-ptag' }, t(row.attention))
+                      : h('span', { className: 'sp-wait-tag', 'data-tone': 'warn' }, t(row.attention)))
                     : h('span', { className: 'sp-wait-hint' }, t('waitAutoResume')),
                   waitState.doneCount > 0 ? h('span', { className: 'sp-wait-stat' }, tf('waitDoneSummary', { n: waitState.doneCount })) : null,
                   hasFailed ? h('span', { className: 'sp-wait-stat', 'data-tone': 'error' }, tf('waitFailedSummary', { n: waitState.failed.length })) : null)),
@@ -1055,12 +1083,10 @@ window.__ModuleLoader__.load({
 .sp-row-meta[data-tone=warn]{color:var(--dsw-alias-state-warn-primary);font-weight:500}
 .sp-row-meta[data-tone=error]{color:var(--dsw-alias-state-error-primary);font-weight:500}
 .sp-row-meta[data-tone=run]{color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));font-weight:500}
-.sp-row-aside{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;opacity:0;transition:opacity 100ms ease}
-.sp-row:focus-within .sp-row-aside{opacity:1}
-@media (hover:hover){.sp-row:hover .sp-row-aside{opacity:1}.sp-row-aside:hover{background:var(--dsw-alias-interactive-bg-hover-solid,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-label-primary)}}
-@media (hover:none){.sp-row-aside{opacity:1}}
-[role="presentation"]:has(> .sp-sheet){padding:0;align-items:flex-end;justify-content:center}
-.sp-sheet.sp-sheet{width:100%;max-width:100%;max-height:min(80dvh,calc(100dvh - 48px));margin-top:auto;padding:0;gap:0;border-radius:var(--dsw-radius-xl,16px) var(--dsw-radius-xl,16px) 0 0;border-top:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1));color:var(--dsw-alias-label-primary);animation:sp-sheet-in 180ms cubic-bezier(.2,.8,.2,1)}
+.sp-row-aside{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:opacity 100ms ease}
+@media (hover:hover){.sp-row-aside{opacity:0}.sp-row:hover .sp-row-aside,.sp-row:focus-within .sp-row-aside{opacity:1}.sp-row-aside:hover{background:var(--dsw-alias-interactive-bg-hover-solid,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-label-primary)}}
+[role="presentation"]:has(> .sp-sheet){padding:max(24px,var(--dsh-frame-overlay-top,24px)) 0 0;align-items:flex-end;justify-content:center}
+.sp-sheet.sp-sheet{width:100%;max-width:100%;max-height:100%;margin-top:auto;padding:0;gap:0;border-radius:var(--dsw-radius-xl,16px) var(--dsw-radius-xl,16px) 0 0;border-top:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1));color:var(--dsw-alias-label-primary);animation:sp-sheet-in 180ms cubic-bezier(.2,.8,.2,1)}
 @keyframes sp-sheet-in{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}
 .sp-sheet-handle{width:36px;height:4px;border-radius:999px;background:var(--dsw-alias-border-l3);margin:8px auto 2px;flex:none}
 .sp-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 12px 10px 16px;flex:none}
@@ -1070,6 +1096,9 @@ window.__ModuleLoader__.load({
 .sp-sheet-close{flex:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:0;border-radius:var(--dsw-radius-md,8px);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .sp-sheet-close:active{background:var(--dsw-alias-interactive-bg-hover)}
 .sp-search-wrap{position:relative;display:flex;align-items:center;margin:0 14px 10px;flex:none}
+.sp-search-field{width:100%}
+.sp-search-field input{padding-right:32px}
+.sp-search-field input::-webkit-search-cancel-button{display:none}
 .sp-search-ico{position:absolute;left:11px;color:var(--dsw-alias-label-tertiary);pointer-events:none}
 .sp-search-input{box-sizing:border-box;width:100%;height:38px;padding:0 36px 0 32px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:14px;line-height:20px;appearance:none;-webkit-appearance:none}
 .sp-search-input::-webkit-search-cancel-button{display:none}
@@ -1082,6 +1111,7 @@ window.__ModuleLoader__.load({
 .sp-srow:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
 .sp-srow-dot{width:8px;height:8px;margin-top:6px}
 .sp-srow-name{flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.sp-srow-tag{flex:none;margin-top:1px}
 .sp-srow-meta{flex:none;margin-top:1px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}
 .sp-srow-meta[data-tone]{padding:1px 7px;border-radius:999px;font-size:11px;font-weight:500}
 .sp-srow-meta[data-tone=warn]{color:var(--dsw-alias-state-warn-primary);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 12%,transparent)}
@@ -1113,6 +1143,7 @@ window.__ModuleLoader__.load({
 .sp-wait-model{flex:0 1 auto;min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:18px}
 .sp-wait-line2{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .sp-wait-hint{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp-wait-ptag{flex:none}
 .sp-wait-tag{flex:none;padding:0 6px;border-radius:999px;font-size:11px;font-weight:500;line-height:18px;white-space:nowrap}
 .sp-wait-tag[data-tone=warn]{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 14%,transparent);color:var(--dsw-alias-state-warn-primary)}
 .sp-wait-stat{flex:none;font-size:11px;line-height:18px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -1151,11 +1182,11 @@ window.__ModuleLoader__.load({
 .sp-wait-row-meta[data-tone=error]{color:var(--dsw-alias-state-error-primary);font-weight:500}
 .sp-wait-foot{padding:4px 12px 7px;border-top:.5px solid var(--dsw-alias-border-l1);font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .sp-wait-single-main:focus-visible,.sp-wait-head:focus-visible,.sp-wait-chip:focus-visible,.sp-wait-row-main:focus-visible,.sp-wait-aside:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px}
-@container (max-width:460px){.sp-wait-model{display:none}.sp-wait-head{padding:6px 10px;gap:6px}.sp-wait-chips{padding:0 10px 8px}}
+@container (max-width:460px){.sp-wait-line1{flex-wrap:wrap;row-gap:2px}.sp-wait-sep,.sp-wait-model{display:none}.sp-wait-name{flex:1 0 100%}.sp-wait-head{padding:6px 10px;gap:6px}.sp-wait-chips{padding:0 10px 8px}}
 @container (max-width:380px){.sp-wait-head-stat:not([data-tone=error]){display:none}.sp-wait-hint{display:none}}
 @media (max-width:768px),(pointer:coarse){.sp-wait-card::before{background:color-mix(in srgb,var(--dsw-alias-state-business-tertiary) 32%,var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base)));backdrop-filter:none;-webkit-backdrop-filter:none}.sp-wait-card[data-tone=warn]::before{background:color-mix(in srgb,var(--dsw-alias-state-warn-tertiary) 45%,var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base)))}}
 @media (max-width:768px){.sp-menu-list.sp-menu-list{width:min(336px,calc(100vw - 16px))}.sp-sheet-head{padding:6px 10px 8px 14px}.sp-search-wrap{margin:0 12px 8px}.sp-filters{padding:0 12px 8px}}
-@media (pointer:coarse){.sp-pill{min-height:36px;padding:0 10px;gap:5px;font-size:12px}.sp-chip{min-height:36px}.sp-row-aside,.sp-search-clear{width:36px;height:36px}.sp-empty-reset{min-height:36px}.sp-search-input{font-size:16px}.sp-wait-chip{height:30px;padding:0 10px}.sp-wait-aside{width:32px;height:32px}.sp-wait-row-main{min-height:38px}}
+@media (pointer:coarse){.sp-pill{min-height:36px;padding:0 10px;gap:5px;font-size:12px}.sp-chip{min-height:36px}.sp-row-aside,.sp-search-clear{width:36px;height:36px}.sp-empty-reset{min-height:36px}.sp-search-input,.sp-search-wrap input{font-size:16px}.sp-wait-chip{height:30px;padding:0 10px}.sp-wait-aside{width:32px;height:32px}.sp-wait-row-main{min-height:38px}}
 @media (prefers-reduced-motion:reduce){.sp-dot-run,.sp-sheet.sp-sheet{animation:none}.sp-wait-card::after{animation:none;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 45%,transparent)}.sp-row-aside,.sp-wait-single-main,.sp-wait-aside,.sp-wait-head,.sp-wait-chip{transition:none}}
 ` },
     },

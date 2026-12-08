@@ -219,6 +219,8 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         const onKey = event => {
           if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+          const target = event.target
+          if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
           if (event.key === '+' || event.key === '=') {
             event.preventDefault()
             applyZoom((mode === 'fit' ? 1 : scale) + ZOOM_STEP)
@@ -301,7 +303,7 @@ window.__ModuleLoader__.load({
           ? { width: `${Math.round(natural.width * scale)}px` }
           : { width: `min(calc(${Math.round(scale * 100)}cqw - 56px), calc((${Math.round(scale * 100)}cqh - 96px) * ${ratio}))` }
 
-      const actionBtn = (label, iconComp, fallback, onClick) => h(WithTip, { label, side: 'bottom' },
+      const actionBtn = (label, iconComp, fallback, onClick, shortLabel) => h(WithTip, { label, side: 'bottom' },
         ButtonComp
           ? h(ButtonComp, {
             variant: 'ghost',
@@ -309,9 +311,12 @@ window.__ModuleLoader__.load({
             icon: h(Glyph, { Comp: iconComp, fallback, size: 14 }),
             'aria-label': label,
             onClick,
-          }, h('span', { className: 'dsh-diagram-lightbox-btn-text' }, label))
+          },
+          h('span', { className: 'dsh-diagram-lightbox-btn-text' }, label),
+          shortLabel ? h('span', { className: 'dsh-diagram-lightbox-btn-short', 'aria-hidden': 'true' }, shortLabel) : null)
           : h('button', { type: 'button', className: 'dsh-diagram-icon-btn', title: label, 'aria-label': label, onClick },
-            h(Glyph, { Comp: iconComp, fallback, size: 14 })))
+            h(Glyph, { Comp: iconComp, fallback, size: 14 }),
+            shortLabel ? h('span', { className: 'dsh-diagram-lightbox-btn-short', 'aria-hidden': 'true' }, shortLabel) : null))
 
       const zoomLabels = React.useMemo(() => ({
         controls: t('zoom'),
@@ -334,8 +339,8 @@ window.__ModuleLoader__.load({
           h('h2', { className: 'dsh-diagram-lightbox-title' }, title),
           h('div', { className: 'dsh-diagram-lightbox-tools' },
             actionBtn(t('copyImage'), primitives?.IconCopyOutlineRegular, 'PNG', copyPng),
-            actionBtn(t('downloadPng'), primitives?.IconDownloadOutlineRegular, 'PNG', downloadPng),
-            svgText && actionBtn(t('downloadSvg'), primitives?.IconDownloadOutlineRegular, 'SVG', downloadSvg),
+            actionBtn(t('downloadPng'), primitives?.IconDownloadOutlineRegular, 'PNG', downloadPng, 'PNG'),
+            svgText && actionBtn(t('downloadSvg'), primitives?.IconDownloadOutlineRegular, 'SVG', downloadSvg, 'SVG'),
             iconButton({
               label: t('close'),
               icon: h(Glyph, { Comp: primitives?.IconCloseOutlineRegular, fallback: '×', size: 16 }),
@@ -381,7 +386,6 @@ window.__ModuleLoader__.load({
             open: true,
             headless: true,
             title: `${title} · ${t('enlarge')}`,
-            closeLabel: t('close'),
             className: 'dsh-diagram-lightbox',
             onClose: dismiss,
           }, content),
@@ -1121,8 +1125,10 @@ window.__ModuleLoader__.load({
                     onClick: openLightbox,
                   }, h('img', { ref: image, src: picture, alt: title, onLoad: () => setLoaded(true), onError: () => setError(t('invalid')) })))
                 : h('div', { className: 'dsh-diagram-loading', role: 'status', style: reserve ? { minHeight: reserve, boxSizing: 'border-box' } : undefined },
-                  h('span', { className: 'dsh-diagram-spin' },
-                    h(Glyph, { Comp: primitives?.IconLoadingOutlineRegular, fallback: '◌', size: 14 })),
+                  primitives?.StateDot
+                    ? h(primitives.StateDot, { state: 'ongoing' })
+                    : h('span', { className: 'dsh-diagram-spin' },
+                      h(Glyph, { Comp: primitives?.IconLoadingOutlineRegular, fallback: '◌', size: 14 })),
                   h('span', null, t('loading'))),
             openNatural !== null && h(LargePreview, {
               title,
@@ -1355,6 +1361,13 @@ window.__ModuleLoader__.load({
 }
 .dsh-diagram-spin {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  transform-origin: center;
+  will-change: transform;
   animation: dsh-diagram-spin 1s linear infinite;
 }
 @keyframes dsh-diagram-spin {
@@ -1513,6 +1526,9 @@ window.__ModuleLoader__.load({
   gap: 6px;
   flex: none;
 }
+.dsh-diagram-lightbox-btn-short {
+  display: none;
+}
 .dsh-diagram-lightbox-stage {
   position: relative;
   flex: 1;
@@ -1618,11 +1634,12 @@ window.__ModuleLoader__.load({
     padding-top: max(10px, env(safe-area-inset-top));
   }
   .dsh-diagram-lightbox-btn-text { display: none; }
+  .dsh-diagram-lightbox-btn-short { display: inline; font-size: 11px; font-weight: 500; }
   .dsh-diagram-body { padding: 14px 10px; }
 }
 @media (pointer: coarse) {
-  .dsh-diagram-icon-btn.dsh-diagram-icon-btn { width: 30px; height: 30px; }
-  .dsh-diagram-seg-btn { height: 26px; }
+  .dsh-diagram-icon-btn.dsh-diagram-icon-btn { width: 36px; height: 36px; }
+  .dsh-diagram-seg-btn { height: auto; min-height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dsh-diagram-seg-btn { transition: none; }

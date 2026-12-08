@@ -55,6 +55,7 @@ window.__ModuleLoader__.load({
     ]
     const DEST_MAP = Object.fromEntries(DESTINATIONS.map(d => [d.id, d]))
     const timeOf = v => typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) || 0 : 0
+    const isCoarsePointer = () => Boolean(G.window?.matchMedia?.('(pointer: coarse)')?.matches)
 
     function readDefault(s = G.localStorage) {
       try {
@@ -236,7 +237,7 @@ window.__ModuleLoader__.load({
 
         const activate = (sid, label, anchor, force, t) => {
           if (!sid || !sessionExists(sid, ctx.sessions)) { notify(ctx, t('notFound')); return false }
-          const pref = !force && readDefault()
+          const pref = !force && !isCoarsePointer() && readDefault()
           if (pref) return openDestination(pref, sid, ctx, t)
           openMenu(sid, label, anchor, null, ctx, t)
           return true
@@ -257,12 +258,12 @@ window.__ModuleLoader__.load({
           return h('span', {
             ref: anchorRef,
             className: 'dsj-chip',
-            onPointerDown: e => { chipMod = Boolean(e?.altKey || e?.shiftKey); chipAt = Date.now() },
+            onPointerDown: e => { chipMod = Boolean(e?.altKey || e?.shiftKey || e?.pointerType === 'touch'); chipAt = Date.now() },
             onContextMenu: e => { e.preventDefault(); e.stopPropagation(); trigger(true) },
           }, h(ReferenceChip, {
             appearance: 'session',
             label: node.data.label,
-            title: tr('hint'),
+            title: isCoarsePointer() ? tr('menu') : tr('hint'),
             onActivate: e => {
               const force = Boolean(e?.altKey || e?.shiftKey || (chipMod && Date.now() - chipAt < 1500))
               chipMod = false
@@ -309,8 +310,9 @@ window.__ModuleLoader__.load({
                 label: menu.saved === d.id ? `${menu.t(d.id)} · ${menu.t('badge')}` : menu.t(d.id),
               })),
             ] : []
+            const coarse = isCoarsePointer()
             const footer = menu ? [
-              { id: 'toggle:remember', label: menu.t('remember') },
+              ...(!coarse ? [{ id: 'toggle:remember', label: menu.t('remember') }] : []),
               ...(menu.saved ? [{ id: 'action:ask', label: menu.t('ask') }] : []),
             ] : []
             const selectedIds = menu ? [
@@ -356,7 +358,7 @@ window.__ModuleLoader__.load({
           const chip = e.target?.closest?.('[data-composer-chip="reference"]')
           if (!chip) return
           lastChip = chip
-          lastMod = Boolean(e.altKey || e.shiftKey)
+          lastMod = Boolean(e.altKey || e.shiftKey || e.pointerType === 'touch')
           lastAt = Date.now()
         }
 

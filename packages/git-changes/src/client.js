@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
     const {
       Button,
       Modal,
+      StateDot,
       Tooltip,
       IconBranchOutlineRegular,
       IconUploadOutlineRegular,
@@ -32,7 +33,7 @@ window.__ModuleLoader__.load({
 .dgc-commit{flex:none;gap:4px;padding:1px 7px;color:var(--dsw-alias-label-secondary)}
 .dgc-commit:disabled{opacity:.6;cursor:default}
 .dgc-pill svg,.dgc-commit svg{flex:none;width:14px;height:14px}
-.dgc-spin{animation:dgc-spin 1s linear infinite}
+.dgc-spin{display:block;transform-origin:center;will-change:transform;animation:dgc-spin 1s linear infinite}
 @keyframes dgc-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 @media (hover:hover){.dgc-pill:hover,.dgc-commit:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .dgc-pill:focus-visible,.dgc-commit:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
@@ -41,19 +42,20 @@ window.__ModuleLoader__.load({
 .dgc-add{color:var(--dsw-alias-state-success-primary)}
 .dgc-del{color:var(--dsw-alias-state-error-primary)}
 .dgc-summary{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-module-platform));font-size:13px;line-height:20px}
-.dgc-summary-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.dgc-summary-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0}
 .dgc-summary-key{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px}
-.dgc-summary-val{min-width:0;display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
+.dgc-summary-val{min-width:0;display:inline-flex;align-items:flex-start;justify-content:flex-end;gap:5px;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;text-align:right}
 .dgc-summary-val-wrap{flex-wrap:wrap;row-gap:2px}
-.dgc-summary-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dgc-summary-val svg{flex:none;width:14px;height:14px;color:var(--dsw-alias-label-tertiary)}
+.dgc-summary-text{min-width:0;white-space:normal;overflow-wrap:anywhere}
+.dgc-summary-val svg{flex:none;width:14px;height:14px;margin-top:3px;color:var(--dsw-alias-label-tertiary)}
 .dgc-summary-omitted{color:var(--dsw-alias-label-secondary);font-size:12px}
 .dgc-diff-link{flex:none;margin:0;padding:0;border:0;background:0 0;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;cursor:pointer}
 .dgc-diff-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:3px}
 .dgc-confirm-inline{display:inline-flex;align-items:center;gap:4px;flex:none}
+.dgc-omitted-only{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (hover:hover){.dgc-diff-link:hover{text-decoration:underline}}
-@media (max-width:600px){.dgc-anchor{flex:0 1 auto;max-width:136px}.dgc-pill{gap:3px;padding:1px 4px;font-size:11px}.dgc-commit{padding:2px 5px}.dgc-commit-label,.dgc-branch,.dgc-sep,.dgc-files,.dgc-omitted{display:none}}
-@media (pointer:coarse){.dgc-pill,.dgc-commit{min-height:36px}.dgc-diff-link{min-height:28px;display:inline-flex;align-items:center}}
+@media (max-width:600px){.dgc-anchor{flex:0 1 auto;max-width:100%}.dgc-pill{flex:0 1 auto;gap:3px;padding:1px 4px;font-size:11px}.dgc-commit{padding:2px 5px}.dgc-commit-label,.dgc-branch,.dgc-sep,.dgc-files,.dgc-omitted{display:none}}
+@media (pointer:coarse){.dgc-pill,.dgc-commit{min-height:36px}.dgc-commit{min-width:36px;justify-content:center}.dgc-diff-link{min-height:28px;display:inline-flex;align-items:center}}
 @media (prefers-reduced-motion:reduce){.dgc-spin{animation:none}}
 `
 
@@ -70,10 +72,12 @@ window.__ModuleLoader__.load({
       : h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
         h('path', { d: 'M8 11V3.5M5 6.2 8 3.2l3 3M3 12.8h10' }))
 
-    const IconSpinner = () => IconLoadingOutlineRegular
-      ? h(IconLoadingOutlineRegular, { size: 14, className: 'dgc-spin', 'aria-hidden': true })
-      : h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', className: 'dgc-spin', 'aria-hidden': true },
-        h('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.6-3.9' }))
+    const IconSpinner = () => (StateDot
+      ? h(StateDot, { state: 'ongoing' })
+      : IconLoadingOutlineRegular
+        ? h(IconLoadingOutlineRegular, { size: 14, className: 'dgc-spin', 'aria-hidden': true })
+        : h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', className: 'dgc-spin', 'aria-hidden': true },
+          h('path', { d: 'M13.5 8a5.5 5.5 0 1 1-1.6-3.9' })))
 
     const wrapTip = (label, child) => (Tooltip ? h(Tooltip, { label, side: 'top', portal: true }, child) : child)
     const renderBtn = ({ variant = 'ghost', size = 'md', ...rest }, ...children) => (Button
@@ -112,6 +116,7 @@ window.__ModuleLoader__.load({
         confirmViewDiff: 'View diff',
         confirmAction: 'Commit & Push',
         cancel: 'Cancel',
+        close: 'Close',
       },
       zh: {
         files: '{n} 个文件',
@@ -138,6 +143,7 @@ window.__ModuleLoader__.load({
         confirmViewDiff: '查看差异',
         confirmAction: '确认提交并推送',
         cancel: '取消',
+        close: '关闭',
       },
     }
 
@@ -303,7 +309,7 @@ window.__ModuleLoader__.load({
             parts.push(h('span', { key: 'state' }, t(sum === undefined ? 'loading' : 'unavailable')))
           } else if (sum.files === 0 && sum.omitted === 0) {
             parts.push(h('span', { key: 'clean' }, t('clean')))
-          } else {
+          } else if (sum.files > 0) {
             parts.push(
               h('span', { key: 'a', className: 'dgc-add' }, `+${sum.additions}`),
               h('span', { key: 'd', className: 'dgc-del' }, `−${sum.deletions}`),
@@ -311,7 +317,10 @@ window.__ModuleLoader__.load({
               h('span', { key: 'f', className: 'dgc-files' }, sum.files === 1 ? t('file') : t('files').replace('{n}', String(sum.files))),
             )
           }
-          if (sum?.omitted > 0) parts.push(h('span', { key: 'omitted', className: 'dgc-omitted' }, t('omitted').replace('{n}', String(sum.omitted))))
+          if (sum?.omitted > 0) {
+            if (sum.files > 0) parts.push(h('span', { key: 'os', className: 'dgc-sep dgc-omitted', 'aria-hidden': true }, '·'))
+            parts.push(h('span', { key: 'omitted', className: sum.files > 0 ? 'dgc-omitted' : 'dgc-omitted-only' }, t('omitted').replace('{n}', String(sum.omitted))))
+          }
 
           const canCommitPush = Boolean(checkout.branch) && (hasChanges || busy)
           const commitPush = async () => {
@@ -393,7 +402,7 @@ window.__ModuleLoader__.load({
               onClose: closeConfirm,
               title: t('confirmTitle'),
               tone: 'warning',
-              closeLabel: t('cancel'),
+              closeLabel: t('close'),
               description: t('confirmDesc'),
               footer: h(React.Fragment, null,
                 renderBtn({ variant: 'outline', 'data-modal-autofocus': true, onClick: closeConfirm }, t('cancel')),

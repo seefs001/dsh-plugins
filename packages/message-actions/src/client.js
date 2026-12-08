@@ -13,6 +13,7 @@ import {
   InspectButton,
   Menu,
   Modal,
+  StateDot,
   TextShimmer,
   Tooltip,
   writeClipboard,
@@ -398,7 +399,7 @@ export default {
       },
       h('div', { className: 'dma-toolbar' },
         status ? h('span', { className: `dma-status${waiting || saving ? ' is-busy' : ''}`, role: 'status', 'aria-live': 'polite' },
-          waiting || saving ? h('span', { className: 'dma-status-dot', 'aria-hidden': true }) : null, status) : null,
+          waiting || saving ? (StateDot ? h(StateDot, { state: 'ongoing' }) : h('span', { className: 'dma-status-dot', 'aria-hidden': true })) : null, status) : null,
         h('div', { className: 'dma-toolbar-actions' },
           result ? h(Tooltip, { label: t(copied ? 'copied' : 'copy'), side: 'bottom', portal: true },
             h(Button, {
@@ -445,16 +446,17 @@ export default {
     function Action(props) {
       useLocale()
       const [open, setOpen] = React.useState(false)
+      const label = `${t('action')} · ${t('actionHint')}`
       return h(React.Fragment, null,
-        h(Tooltip, { label: t('actionHint'), side: 'top', portal: true },
+        h(Tooltip, { label, side: 'top', portal: true },
           h(Button, {
             variant: 'ghost',
             size: 'sm',
             className: 'dma-entry',
-            icon: h(IconSparkleRegular, { size: 14 }),
-            'aria-label': `${t('action')} · ${t('actionHint')}`,
+            icon: h(IconSparkleRegular, { size: 16 }),
+            'aria-label': label,
             onClick: () => setOpen(true),
-          }, t('action'))),
+          })),
         open ? h(Dialog, { key: `${props.sessionId}/${props.messageId}`, sessionId: props.sessionId, messageId: props.messageId, onClose: () => setOpen(false) }) : null)
     }
     function MessageActionsToolRow({ phase, block, inspect, useDisclosure }) {

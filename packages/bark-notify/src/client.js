@@ -11,6 +11,7 @@ window.__ModuleLoader__.load({
       IconSlidersTwoOutlineRegular,
       Input,
       Menu,
+      Modal,
       SettingsSecretField,
       SettingsValueField,
       Switch,
@@ -38,6 +39,8 @@ window.__ModuleLoader__.load({
       keyStatusEnv: 'Using DSH_BARK_KEY ({masked})',
       keyStatusNone: 'No device key configured yet',
       clearKey: 'Clear saved key',
+      clearKeyTitle: 'Clear saved device key?',
+      clearKeyDesc: 'This removes the encrypted Bark device key from the local credential store. Notifications will stop until you save a new key.',
       clearKeyConfirm: 'Confirm clear',
       cancel: 'Cancel',
       loading: 'Loading settings…',
@@ -93,6 +96,8 @@ window.__ModuleLoader__.load({
       keyStatusEnv: '当前读取环境变量 DSH_BARK_KEY（{masked}）',
       keyStatusNone: '尚未配置 Device Key',
       clearKey: '清除已存 Key',
+      clearKeyTitle: '清除已存 Device Key？',
+      clearKeyDesc: '此操作会从本机凭据库删除已加密保存的 Bark Device Key，重新保存前将停止推送通知。',
       clearKeyConfirm: '确认清除',
       cancel: '取消',
       loading: '正在读取配置…',
@@ -408,11 +413,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'bn-hint' }, t('keyPrivacy')),
               saved?.keySource === 'credentials'
                 ? h('div', { className: 'bn-actions' },
-                  confirmingClear
-                    ? h(React.Fragment, null,
-                      h(Button, { variant: 'primary', size: 'sm', disabled: busy, onClick: () => void clearKey() }, t('clearKeyConfirm')),
-                      h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: () => setConfirmingClear(false) }, t('cancel')))
-                    : h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: () => setConfirmingClear(true) }, t('clearKey')))
+                  h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: () => setConfirmingClear(true) }, t('clearKey')))
                 : null),
 
             h('div', { className: 'bn-group-label' }, t('triggersTitle')),
@@ -516,11 +517,22 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'bn-tip-wrap' },
                   h(Button, { variant: 'outline', size: 'sm', disabled: busy || !canTest, onClick: testPush },
                     status.kind === 'testing' ? t('testing') : t('test')))),
-              status.kind === 'ok' ? h('span', { className: 'bn-note ok' }, status.message) : null,
-              status.kind === 'info' ? h('span', { className: 'bn-note' }, status.message) : null,
+              status.kind === 'ok' ? h('span', { className: 'bn-note ok', role: 'status' }, status.message) : null,
+              status.kind === 'info' ? h('span', { className: 'bn-note', role: 'status' }, status.message) : null,
               status.kind === 'loadError' ? h('span', { className: 'bn-note err', role: 'alert' }, t('loadFailed') + status.message, ' ',
                 h(Button, { variant: 'outline', size: 'sm', icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: load }, t('retry'))) : null,
-              status.kind === 'err' ? h('span', { className: 'bn-note err', role: 'alert' }, status.message) : null))
+              status.kind === 'err' ? h('span', { className: 'bn-note err', role: 'alert' }, status.message) : null),
+            h(Modal, {
+              open: confirmingClear,
+              tone: 'warning',
+              onClose: () => { if (!busy) setConfirmingClear(false) },
+              title: t('clearKeyTitle'),
+              description: t('clearKeyDesc'),
+              closeLabel: t('cancel'),
+              footer: h(React.Fragment, null,
+                h(Button, { variant: 'outline', disabled: busy, 'data-modal-autofocus': true, onClick: () => setConfirmingClear(false) }, t('cancel')),
+                h(Button, { variant: 'primary', className: 'bn-danger-fill', disabled: busy, 'aria-busy': busy, onClick: () => void clearKey() }, t('clearKeyConfirm'))),
+            }))
         }
 
         function SettingsIcon({ size = 16 }) {
@@ -556,7 +568,7 @@ window.__ModuleLoader__.load({
 .bn-save{flex-shrink:0;white-space:nowrap}
 .bn-title{margin:0;font-size:18px;line-height:24px;font-weight:600}
 .bn-group-label{font-size:13px;font-weight:500;color:var(--dsw-alias-label-secondary);margin:4px 0 6px}
-.bn-hint,.bn-note{color:var(--dsw-alias-label-secondary);line-height:20px}
+.bn-hint,.bn-note{color:var(--dsw-alias-label-secondary);line-height:20px;overflow-wrap:anywhere}
 .bn-note.ok{color:var(--dsw-alias-state-success-primary)}
 .bn-note.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 .bn-note.err{color:var(--dsw-alias-state-error-primary)}
@@ -579,8 +591,9 @@ window.__ModuleLoader__.load({
 .bn-section{display:flex;flex-direction:column;gap:10px;padding:14px 16px;margin-bottom:12px;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill));border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2))}
 .bn-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .bn-tip-wrap{display:inline-flex}
+.bn-danger-fill.bn-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
 @media (max-width:767px){.bn-header{flex-wrap:wrap}.bn-row{grid-template-columns:minmax(0,1fr);gap:6px}.bn-delay{justify-content:flex-start}.bn-import{flex-direction:column;align-items:stretch}}
-@media (pointer:coarse){.bn button:not([role=switch]),.bn-switch-row{min-height:44px}.bn input,.bn textarea,.bn-select-btn.bn-select-btn{font-size:16px}}
+@media (pointer:coarse){.bn button:not([role=switch]),.bn-switch-row{min-height:44px}.bn [data-disclosure-row]{min-height:44px;height:auto}.bn input,.bn textarea,.bn-select-btn.bn-select-btn{font-size:16px}}
 ` },
     },
   }),

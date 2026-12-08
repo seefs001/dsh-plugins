@@ -9,6 +9,7 @@ window.__ModuleLoader__.load({
       Button,
       Input,
       Tooltip,
+      focusWithoutRing,
       IconSearchOutlineRegular,
       IconPlusOutlineRegular,
       IconEditOutlineRegular,
@@ -33,7 +34,7 @@ window.__ModuleLoader__.load({
       zh: {
         title: '常用片段', new: '新建', edit: '编辑片段', close: '关闭', search: '搜索名称或正文', clear: '清除搜索',
         pinned: '置顶', recent: '最近使用', yours: '我的片段', more: '更多：{title}', pin: '置顶', unpin: '取消置顶',
-        remove: '删除', removeConfirm: '确认删除「{title}」？', confirmRemove: '确认删除', removed: '已删除「{title}」。', undo: '撤销', save: '保存片段', cancel: '取消',
+        remove: '删除', removeConfirm: '确认删除「{title}」？', removeConfirmDesc: '删除后可在当前面板底部点击「撤销」恢复。', confirmRemove: '确认删除', removed: '已删除「{title}」。', undo: '撤销', save: '保存片段', cancel: '取消',
         name: '名称', nameHint: '默认使用正文首句', body: '片段正文', bodyHint: '写下你经常会说的话…',
         first: '写下我的第一条', fromDraft: '把这段话存下来', fromDraftShort: '从当前草稿保存', empty: '有些话不用每次重写。',
         removeSample: '移除示例', sampleRemoved: '已移除示例。', sample: '示例 · 点一下试试', sampleTitle: '先说结论', sampleBody: '先告诉我该不该改，再解释最重要的原因。',
@@ -50,7 +51,7 @@ window.__ModuleLoader__.load({
       en: {
         title: 'Prompt shortcuts', new: 'New', edit: 'Edit snippet', close: 'Close', search: 'Search names or text', clear: 'Clear search',
         pinned: 'Pinned', recent: 'Recently used', yours: 'My snippets', more: 'More: {title}', pin: 'Pin', unpin: 'Unpin',
-        remove: 'Delete', removeConfirm: 'Delete “{title}”?', confirmRemove: 'Confirm delete', removed: 'Deleted “{title}”.', undo: 'Undo', save: 'Save snippet', cancel: 'Cancel',
+        remove: 'Delete', removeConfirm: 'Delete “{title}”?', removeConfirmDesc: 'You can restore it using Undo at the bottom of this panel.', confirmRemove: 'Confirm delete', removed: 'Deleted “{title}”.', undo: 'Undo', save: 'Save snippet', cancel: 'Cancel',
         name: 'Name', nameHint: 'Defaults to the first sentence', body: 'Snippet text', bodyHint: 'Something you often say…',
         first: 'Write my first snippet', fromDraft: 'Save this draft as a snippet', fromDraftShort: 'Save from draft', empty: 'Keep a phrase for next time.',
         removeSample: 'Remove example', sampleRemoved: 'Example removed.', sample: 'Example · try it', sampleTitle: 'Start with the conclusion', sampleBody: 'Tell me whether to make the change, then explain the most important reason.',
@@ -353,6 +354,8 @@ window.__ModuleLoader__.load({
       const fileInput = useRef(null)
       const cancelConfirmRef = useRef(null)
       const rowRefs = useRef(new Map())
+      const moreRefs = useRef(new Map())
+      const didInitialFocusRef = useRef(false)
       const channelRef = useRef(null)
       const aliveRef = useRef(true)
       const insertFrameRef = useRef(0)
@@ -519,8 +522,43 @@ window.__ModuleLoader__.load({
         })
       }, [focusSnippetId, focusSeq, ready, rows])
 
+      const focusQuiet = el => {
+        if (!el) return
+        if (typeof focusWithoutRing === 'function') focusWithoutRing(el, { preventScroll: true })
+        else el.focus?.({ preventScroll: true })
+      }
+      const closeConfirmRemove = (rowId = confirmRemove) => {
+        setConfirmRemove(null)
+        if (!rowId) return
+        const restore = () => {
+          const btn = moreRefs.current.get(rowId)
+          if (btn?.isConnected) focusQuiet(btn)
+        }
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore)
+        else restore()
+      }
+      const prevEditingRef = useRef(editing)
       useLayoutEffect(() => {
-        if (ready && modalOpen && !focusSnippetId) (editing ? bodyField.current : primary.current)?.focus()
+        const switchedToEditor = editing && !prevEditingRef.current
+        const switchedFromEditor = !editing && prevEditingRef.current
+        prevEditingRef.current = editing
+        if (!ready || !modalOpen || focusSnippetId) return
+        if (switchedToEditor) {
+          focusQuiet(bodyField.current)
+          return
+        }
+        if (switchedFromEditor) {
+          focusQuiet(primary.current)
+          return
+        }
+        if (didInitialFocusRef.current) return
+        const target = editing ? bodyField.current : primary.current
+        if (!target) return
+        didInitialFocusRef.current = true
+        const dialog = target.closest?.('[role="dialog"]')
+        const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+        const alreadyInside = Boolean(dialog && activeEl instanceof HTMLElement && activeEl !== dialog && dialog.contains(activeEl))
+        if (!alreadyInside) focusQuiet(target)
       }, [editing, hasItems, modalOpen, ready, focusSnippetId])
 
       useEffect(() => {
@@ -536,7 +574,7 @@ window.__ModuleLoader__.load({
       }, [statusMsg])
 
       useEffect(() => {
-        if (confirmRemove) cancelConfirmRef.current?.focus()
+        if (!Modal && confirmRemove) cancelConfirmRef.current?.focus()
       }, [confirmRemove])
 
       useEffect(() => {
@@ -546,14 +584,14 @@ window.__ModuleLoader__.load({
       }, [confirmRemove, more, rows])
 
       useEffect(() => {
-        if (!confirmRemove) return undefined
+        if (Modal || !confirmRemove) return undefined
         const onKey = e => {
           if (e.isComposing || e.keyCode === 229) return
           if (e.key === 'Escape') {
             e.preventDefault()
             e.stopPropagation()
             e.stopImmediatePropagation()
-            setConfirmRemove(null)
+            closeConfirmRemove(confirmRemove)
           }
         }
         window.addEventListener('keydown', onKey, true)
@@ -749,15 +787,16 @@ window.__ModuleLoader__.load({
             ? renderBtn({ variant: 'ghost', size: 'sm', icon: h(CloseIcon, { size: 13 }), onClick: () => void hideSample(true) }, t('removeSample'))
             : h(Tip, { label: t('more', { title: row.title }), side: 'top' },
               renderBtn({
+                ref: el => { if (el) moreRefs.current.set(row.id, el); else moreRefs.current.delete(row.id) },
                 variant: 'ghost', size: 'sm', className: 'ps-more',
                 'aria-label': t('more', { title: row.title }), 'aria-expanded': more === row.id,
                 onClick: () => { setConfirmRemove(null); setMore(more === row.id ? null : row.id) },
               }, h(MoreIcon, { size: 14 })))),
-          !example && more === row.id && (confirmRemove === row.id
+          !example && more === row.id && (!Modal && confirmRemove === row.id
             ? h('div', { className: 'ps-actions ps-confirm', role: 'group', 'aria-label': t('removeConfirm', { title: row.title }) },
               h('span', { className: 'ps-confirm-text' }, t('removeConfirm', { title: row.title })),
               h('div', { className: 'ps-confirm-btns' },
-                renderBtn({ ref: cancelConfirmRef, variant: 'outline', size: 'sm', onClick: () => setConfirmRemove(null) }, t('cancel')),
+                renderBtn({ ref: cancelConfirmRef, variant: 'outline', size: 'sm', onClick: () => closeConfirmRemove(row.id) }, t('cancel')),
                 renderBtn({ variant: 'primary', size: 'sm', className: 'ps-danger-fill', onClick: () => void remove(row) }, t('confirmRemove'))))
             : h('div', { className: 'ps-actions' },
               renderBtn({
@@ -841,7 +880,7 @@ window.__ModuleLoader__.load({
           h(Tip, { label: '⌘↵ / Ctrl+↵', side: 'top' },
             renderBtn({ type: 'submit', form: formId, variant: 'primary', size: 'sm', disabled: !form.body.trim() }, t('save'))))
         : (ready
-          ? h(React.Fragment, null,
+          ? h('div', { className: 'ps-footer' },
             h('span', { className: 'ps-foot-note' }, `${insertLabel} · ${t('noSend')}`),
             h('div', { className: 'ps-foot-tools' },
               hasItems && draft.trim() && renderBtn({ variant: 'outline', size: 'sm', onClick: () => begin(null, draft) }, t('fromDraftShort')),
@@ -851,7 +890,12 @@ window.__ModuleLoader__.load({
               hasItems && !draft.trim() && h('span', { className: 'ps-keys ps-foot-note' }, t(replace ? 'replaceHint' : 'shortcutHint'))))
           : undefined)
 
+      const confirmRow = confirmRemove ? (rows ?? []).find(r => r.id === confirmRemove) ?? null : null
       const handleClose = () => {
+        if (confirmRow) {
+          closeConfirmRemove(confirmRow.id)
+          return
+        }
         if (editing) {
           setForm(null)
           setError('')
@@ -864,20 +908,33 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'ps-modal', role: 'dialog', 'aria-label': modalTitle }, editing ? editor : list, modalFooter)
       }
 
-      return h(Modal, {
-        open: modalOpen,
-        onClose: handleClose,
-        title: modalTitle,
-        closeLabel: t('close'),
-        className: 'ps-modal',
-        contentClassName: 'ps-modal-content',
-        onKeyDownCapture: e => {
-          if (e.key === 'Escape' && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) {
-            e.stopPropagation()
-          }
-        },
-        footer: modalFooter,
-      }, editing ? editor : list)
+      return h(React.Fragment, null,
+        h(Modal, {
+          open: modalOpen,
+          onClose: handleClose,
+          title: modalTitle,
+          closeLabel: t('close'),
+          className: 'ps-modal',
+          contentClassName: 'ps-modal-content',
+          onKeyDownCapture: e => {
+            if (e.key === 'Escape' && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) {
+              e.stopPropagation()
+            }
+          },
+          footer: modalFooter,
+        }, editing ? editor : list),
+        confirmRow ? h(Modal, {
+          open: true,
+          tone: 'warning',
+          backdropBlur: false,
+          onClose: () => closeConfirmRemove(confirmRow.id),
+          title: t('removeConfirm', { title: confirmRow.title }),
+          description: t('removeConfirmDesc'),
+          closeLabel: t('cancel'),
+          footer: h(React.Fragment, null,
+            renderBtn({ variant: 'outline', size: 'md', 'data-modal-autofocus': true, onClick: () => closeConfirmRemove(confirmRow.id) }, t('cancel')),
+            renderBtn({ variant: 'primary', size: 'md', className: 'ps-danger-fill', onClick: () => void remove(confirmRow) }, t('confirmRemove'))),
+        }) : null)
     }
 
     function Launcher(props) {
@@ -985,8 +1042,9 @@ window.__ModuleLoader__.load({
       .ps-empty{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 4px;color:var(--dsw-alias-label-secondary);font-size:13px}
       .ps-empty p{margin:0}
       .ps-feedback{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:12px;overflow-wrap:anywhere}
-      .ps-foot-note{margin-right:auto;min-width:0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.4}
-      .ps-foot-tools{display:flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap}
+      .ps-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;width:100%;min-width:0}
+      .ps-foot-note{margin-right:auto;min-width:0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.4;overflow-wrap:anywhere}
+      .ps-foot-tools{display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;flex-wrap:wrap}
       .ps-editor{display:flex;flex-direction:column;gap:10px}
       .ps-editor label{display:flex;flex-direction:column;gap:4px;color:var(--dsw-alias-label-secondary);font-size:12px}
       .ps-editor textarea{box-sizing:border-box;width:100%;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:1.5;resize:vertical}
@@ -995,9 +1053,9 @@ window.__ModuleLoader__.load({
       @media(hover:hover){.ps-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.ps-danger.ps-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}.ps-danger-fill.ps-danger-fill:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}
       @media(max-width:768px){.ps-trigger.ps-trigger{padding:0 6px}.ps-trigger-label{display:none}}
       @container (max-width:460px){.ps-trigger.ps-trigger{padding:0 6px}.ps-trigger-label{display:none}}
-      @media(max-width:600px){.ps-keys{display:none}.ps-row{min-height:40px}}
+      @media(max-width:600px){.ps-keys{display:none}.ps-row{min-height:40px}.ps-footer{align-items:flex-start}.ps-foot-tools{margin-left:auto;justify-content:flex-end}}
       @media(hover:none),(pointer:coarse){.ps-keys{display:none}}
-      @media(pointer:coarse){.ps-row{min-height:42px}.ps-more.ps-more{width:36px;height:36px}.ps-trigger.ps-trigger{min-height:36px}.ps-editor textarea,.ps-search-input,.ps-search-input input,.ps-name-input,.ps-name-input input{font-size:16px}}
+      @media(pointer:coarse){.ps-row{min-height:42px}.ps-more.ps-more{width:36px;height:36px}.ps-trigger.ps-trigger{min-height:36px}.ps-actions button,.ps-confirm-btns button{min-height:36px;height:auto}.ps-editor textarea,.ps-search-input,.ps-search-input input,.ps-name-input,.ps-name-input input{font-size:16px}}
       @media(prefers-reduced-motion:reduce){.ps-row,.ps-trigger.ps-trigger,.ps-danger.ps-danger{transition:none}}
     ` },
     },

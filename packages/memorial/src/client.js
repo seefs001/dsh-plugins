@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, DisclosureRow, ReferenceChip, TextShimmer, Tooltip,
+      Button, DisclosureRow, InspectButton, ReferenceChip, TextShimmer, Tooltip,
       IconEditOutlineRegular, IconInspectOutlineRegular, IconRightUpOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -1137,8 +1137,10 @@ window.__ModuleLoader__.load({
                 inText ? h('div', { className: 'mmc-is' }, h('span', { className: 'mmc-il' }, tr('tvIn')), h('span', { className: 'mmc-t' }, inText)) : null,
                 inText && outText ? h('span', { className: 'mmc-idv', 'aria-hidden': true }) : null,
                 outText ? h('div', { className: 'mmc-is' }, h('span', { className: 'mmc-il' }, tr('tvOut')), h('span', { className: 'mmc-t', 'data-error': st === 'error' || undefined }, outText)) : null),
-              inspect ? h('button', { type: 'button', className: 'mmc-ins', onClick: inspect },
-                h(IconInspectOutlineRegular, { size: 14 }), tr('tvInspect')) : null) : null))
+              inspect ? (InspectButton
+                ? h(InspectButton, { label: tr('tvInspect'), onClick: inspect })
+                : h('button', { type: 'button', className: 'mmc-ins', onClick: inspect },
+                  h(IconInspectOutlineRegular, { size: 14 }), tr('tvInspect'))) : null) : null))
         }
 
         ctx.inject?.(['commandUi'], scope => {
@@ -1283,13 +1285,11 @@ window.__ModuleLoader__.load({
 .mmc-idv{grid-column:1/-1;height:.5px;background:var(--dsw-alias-border-l2)}
 .mmc-il{position:sticky;top:0;align-self:start;color:var(--dsw-alias-label-caption)}
 .mmc-t{min-width:0;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-secondary)}
-.mmc-ins{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;opacity:0;transition:opacity 120ms,background-color 120ms,color 120ms}
-[data-inspect-scope]:focus-within .mmc-ins,.mmc-ins:focus-visible{opacity:1}
-@media (pointer:coarse){.mmc-ins{opacity:1}}
+.mmc-ins{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;height:24px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;transition:opacity 120ms,background-color 120ms,color 120ms}
 @media (prefers-reduced-motion:reduce){.mmc-ins{transition:none}}
-@media (hover:hover){[data-inspect-scope]:hover .mmc-ins{opacity:1}.mmc-ins:hover,.mmc-ref-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media (hover:hover){.mmc-ins{opacity:0}[data-inspect-scope]:hover .mmc-ins,[data-inspect-scope]:focus-within .mmc-ins,.mmc-ins:focus-visible{opacity:1}.mmc-ins:hover,.mmc-ref-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .mmc-ins:focus-visible,.mmc-ref-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
-.mmc-bd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-weight:500;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
+.mmc-bd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-weight:500;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
 .mmc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}
 ` },
     },

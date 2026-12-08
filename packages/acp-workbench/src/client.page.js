@@ -242,13 +242,13 @@ window.__ModuleLoader__.load({
               h(StateDot, { state: dotState, size: 7 }),
               h('span', { className: 'aw-strong' }, stateLabel),
               identity ? h('span', { className: 'aw-note' }, identity) : null,
-              account.plan ? h('span', { className: 'aw-pill', 'data-tone': 'accent' }, account.plan) : null,
+              account.plan ? h(Tag, { tone: 'info' }, account.plan) : null,
               account.authDetail && account.authDetail !== identity && account.authDetail !== account.plan
-                ? h('span', { className: 'aw-pill' }, account.authDetail) : null,
+                ? h(Tag, { tone: 'quiet' }, account.authDetail) : null,
               sub?.liveRateLimit?.status === 'rejected'
-                ? h('span', { className: 'aw-pill', 'data-tone': 'error' }, tt('quotaStatusRejected'))
+                ? h(Tag, { tone: 'danger' }, tt('quotaStatusRejected'))
                 : sub?.liveRateLimit?.status === 'allowed_warning'
-                  ? h('span', { className: 'aw-pill', 'data-tone': 'fast' }, tt('quotaStatusWarn')) : null),
+                  ? h(Tag, { tone: 'warning' }, tt('quotaStatusWarn')) : null),
             (methods.length > 0 || canLogout) ? h('div', { className: 'aw-row aw-auth-bar' },
               methods.length > 0 && onAuthenticate ? h(React.Fragment, null,
                 h(NativeSelect, {
@@ -286,13 +286,13 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'aw-quota-fill', 'data-tone': tone, style: { width: `${pct}%` } })) : null,
                   (resetLabel || statusBadge) ? h('div', { className: 'aw-quota-meta' },
                     h('span', null, resetLabel),
-                    statusBadge ? h('span', { className: 'aw-pill', 'data-tone': tone === 'error' ? 'error' : 'fast' }, statusBadge) : null) : null)
+                    statusBadge ? h(Tag, { tone: tone === 'error' ? 'danger' : 'warning' }, statusBadge) : null) : null)
               })) : null,
             (extraUsage?.enabled || credits?.unlimited || credits?.hasCredits || credits?.resetCreditsAvailable) ? h('div', { className: 'aw-pills' },
-              extraUsage?.enabled ? h('span', { className: 'aw-pill', 'data-tone': extraUsage.active ? 'fast' : undefined }, extraUsage.active ? tt('quotaExtraActive') : tt('quotaExtraEnabled')) : null,
-              credits?.unlimited ? h('span', { className: 'aw-pill', 'data-tone': 'accent' }, tt('quotaCreditsUnlimited')) : null,
-              credits?.hasCredits && credits.balance ? h('span', { className: 'aw-pill' }, tt('quotaCreditsBalance', { balance: credits.balance })) : null,
-              credits?.resetCreditsAvailable ? h('span', { className: 'aw-pill' }, tt('quotaResetCredits', { n: credits.resetCreditsAvailable })) : null) : null,
+              extraUsage?.enabled ? h(Tag, { tone: extraUsage.active ? 'warning' : 'quiet' }, extraUsage.active ? tt('quotaExtraActive') : tt('quotaExtraEnabled')) : null,
+              credits?.unlimited ? h(Tag, { tone: 'info' }, tt('quotaCreditsUnlimited')) : null,
+              credits?.hasCredits && credits.balance ? h(Tag, { tone: 'quiet' }, tt('quotaCreditsBalance', { balance: credits.balance })) : null,
+              credits?.resetCreditsAvailable ? h(Tag, { tone: 'quiet' }, tt('quotaResetCredits', { n: credits.resetCreditsAvailable })) : null) : null,
             noteText ? h('p', { className: 'aw-note' }, noteText) : null,
             (hasLocal || activity?.day || activity?.week) ? h('div', { className: 'aw-sub-stats' },
               hasLocal ? h(React.Fragment, null,
@@ -386,7 +386,7 @@ window.__ModuleLoader__.load({
           const readiness = engineReadiness(provider, active, probe, tt)
           const latencyText = probe?.status === 'ready' && Number.isFinite(probe.latencyMs) ? formatLatencyMs(probe.latencyMs) : ''
           return h('span', { className: detail ? 'aw-engine-meta' : 'aw-engine-row', 'data-engine': family, 'data-engine-status': readiness.tone },
-            h('span', { className: 'aw-engine-rail' }, h(StateDot, { state: readiness.dotState, size: 7 })),
+            h('span', { className: 'aw-engine-rail' }, h(StateDot, { state: readiness.dotState, size: readiness.dotState === 'ongoing' ? undefined : 7 })),
             detail ? null : h('span', { className: 'aw-engine-badge', 'data-engine': family, title: provider.id }, h(EngineGlyph, { family, size: 13 })),
             h('span', { className: 'aw-engine-main' },
               detail ? null : h('span', { className: 'aw-strong aw-ellipsis' }, provider.label),
@@ -542,13 +542,13 @@ window.__ModuleLoader__.load({
                 model.name && model.name !== model.id ? h('span', { className: 'aw-model-id aw-mono' }, model.id) : null),
               model.description ? h('span', { className: 'aw-model-desc' }, model.description) : null,
               efforts.length || contextLabel || fastOpt || ultracodeOpt || extraOpts.length || hasImage || outputLabel ? h('div', { className: 'aw-pills' },
-                efforts.length ? h('span', { className: 'aw-pill', 'data-tone': 'thought' }, tt('modelEfforts', { levels: efforts.map(e => e.name ?? e.id).join(' · ') })) : null,
-                contextLabel ? h('span', { className: 'aw-pill' }, `${tt('context')}: ${contextLabel}`) : null,
-                fastOpt ? h('span', { className: 'aw-pill', 'data-tone': 'fast', title: fastOpt.description || undefined }, `⚡ ${tt('modelFast')}`) : null,
-                ultracodeOpt ? h('span', { className: 'aw-pill', 'data-tone': 'accent', title: ultracodeOpt.description || undefined }, tt('modelUltracode')) : null,
-                extraOpts.map(opt => h('span', { key: opt.id, className: 'aw-pill', title: opt.description || undefined }, opt.name ?? opt.id)),
-                hasImage ? h('span', { className: 'aw-pill' }, tt('modalityImage')) : null,
-                outputLabel ? h('span', { className: 'aw-pill' }, `${tt('ctxOutput')}: ${outputLabel}`) : null) : null),
+                efforts.length ? h(Tag, { tone: 'neutral' }, tt('modelEfforts', { levels: efforts.map(e => e.name ?? e.id).join(' · ') })) : null,
+                contextLabel ? h(Tag, { tone: 'quiet' }, `${tt('context')}: ${contextLabel}`) : null,
+                fastOpt ? h(Tag, { tone: 'warning', title: fastOpt.description || undefined }, `⚡ ${tt('modelFast')}`) : null,
+                ultracodeOpt ? h(Tag, { tone: 'info', title: ultracodeOpt.description || undefined }, tt('modelUltracode')) : null,
+                extraOpts.map(opt => h(Tag, { key: opt.id, tone: 'quiet', title: opt.description || undefined }, opt.name ?? opt.id)),
+                hasImage ? h(Tag, { tone: 'quiet' }, tt('modalityImage')) : null,
+                outputLabel ? h(Tag, { tone: 'quiet' }, `${tt('ctxOutput')}: ${outputLabel}`) : null) : null),
             h(Switch, { checked: !hidden, disabled: busy, label: model.name ?? model.id, onChange: checked => onToggle(model.id, checked) }))
         }
 
@@ -814,12 +814,12 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'aw-engine-error', title: probeByProvider?.[saved.id]?.error }, heroProbeError),
                       h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: retryProbe }, tt('probeRetry'))) : null,
                     (tierName || authText || saved.advertised?.meta?.steering) ? h('div', { className: 'aw-pills' },
-                      tierName ? h('span', { className: 'aw-pill', 'data-tone': 'accent' }, tierName) : null,
-                      authText ? h('span', { className: 'aw-pill' }, `${tt('authLabel')}: ${authText}`) : null,
-                      saved.advertised?.meta?.steering ? h('span', { className: 'aw-pill' }, tt('cap.steering')) : null) : null,
+                      tierName ? h(Tag, { tone: 'info' }, tierName) : null,
+                      authText ? h(Tag, { tone: 'quiet' }, `${tt('authLabel')}: ${authText}`) : null,
+                      saved.advertised?.meta?.steering ? h(Tag, { tone: 'quiet' }, tt('cap.steering')) : null) : null,
                     modes.length ? h('div', { className: 'aw-pills' },
                       h('span', { className: 'aw-note' }, `${tt('modesLabel')}:`),
-                      modes.map(mode => h('span', { key: mode.value, className: 'aw-pill' }, mode.name ?? mode.value))) : null,
+                      modes.map(mode => h(Tag, { key: mode.value, tone: 'quiet' }, mode.name ?? mode.value))) : null,
                     statusBanner ? h('p', { className: 'aw-note', role: 'status' }, statusBanner) : null),
                   h(SubscriptionCard, {
                     provider: saved,
@@ -845,7 +845,7 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'aw-catalog-head' },
                       h('div', { className: 'aw-row' },
                         h('strong', { className: 'aw-grow' }, tt('visibleModels')),
-                        allModels.length ? h('div', { className: 'aw-row', style: { flexWrap: 'nowrap', gap: 6 } },
+                        allModels.length ? h('div', { className: 'aw-row', style: { gap: 6 } },
                           h('span', { className: 'aw-note', style: { whiteSpace: 'nowrap' } }, tt('modelCountShown', { shown: visibleCount, total: allModels.length })),
                           h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !hiddenCount, onClick: () => setHiddenModels([]) }, tt('showAllModels')),
                           h(Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy || !visibleCount, onClick: () => setHiddenModels(allModels.map(m => m.id)) }, tt('hideAllModels'))) : null),
@@ -928,7 +928,7 @@ window.__ModuleLoader__.load({
 .aw-head-actions{display:flex;align-items:center;gap:10px;flex:none}
 .aw-page button:not(.aw-prov,.aw-template){white-space:nowrap;flex-shrink:0}
 .aw-live{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
-.aw-banner{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-module-platform);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.aw-banner{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-layer-1);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .aw-banner[data-tone=error]{background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}
 .aw-banner>svg{flex:none;margin-top:1px}
 .aw-banner-text{display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -948,7 +948,7 @@ window.__ModuleLoader__.load({
 .aw-prov-top{display:flex;align-items:center;gap:6px;min-width:0}
 .aw-prov-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .aw-engine-row{display:flex;align-items:center;gap:8px;min-width:0;width:100%;flex-wrap:nowrap}
-.aw-engine-rail{display:inline-flex;align-items:center;justify-content:center;width:12px;height:14px;flex:none}
+.aw-engine-rail{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none}
 .aw-engine-badge{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);flex:none}
 .aw-engine-badge[data-engine=grok-build]{color:var(--dsw-alias-label-primary)}
 .aw-engine-badge[data-engine=antigravity]{color:var(--dsw-alias-state-business-primary)}
@@ -991,7 +991,7 @@ window.__ModuleLoader__.load({
 .aw-dirty{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-state-warn-tertiary);border:.5px solid var(--dsw-alias-state-warn-secondary);color:var(--dsw-alias-label-primary);font-size:12px}
 .aw-catalog{display:flex;flex-direction:column;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill);overflow:hidden;min-width:0}
 .aw-box .aw-catalog{border:0;border-top:.5px solid var(--dsw-alias-border-l1);border-radius:0 0 var(--dsw-radius-xl,16px) var(--dsw-radius-xl,16px);margin:0 -16px -16px;background:transparent}
-.aw-box .aw-empty-card{border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-module-platform)}
+.aw-box .aw-empty-card{border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-base)}
 .aw-model-row{display:flex;align-items:center;gap:12px;padding:12px 16px;min-width:0;border-top:.5px solid var(--dsw-alias-border-l1);transition:background-color 120ms ease,opacity 120ms ease}
 .aw-model-row:first-child{border-top:0}
 @media (hover:hover){.aw-model-row:hover{background:var(--dsw-alias-interactive-bg-hover)}}
@@ -1002,17 +1002,12 @@ window.__ModuleLoader__.load({
 .aw-model-id{font-size:11px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
 .aw-model-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 .aw-pills{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:2px;min-width:0}
-.aw-pill{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;font-size:11px;line-height:17px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);white-space:nowrap}
-.aw-pill[data-tone=fast]{color:var(--dsw-alias-state-warn-primary);background:var(--dsw-alias-state-warn-tertiary);border-color:transparent}
-.aw-pill[data-tone=accent]{color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-tertiary);border-color:transparent}
-.aw-pill[data-tone=error]{color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-interactive-bg-hover-danger);border-color:transparent}
-.aw-pill[data-tone=thought]{color:var(--dsw-alias-label-primary)}
 .aw-sub-card{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border-radius:var(--dsw-radius-xl,16px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);min-width:0}
 .aw-sub-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .aw-sub-head h3{font-size:13px;font-weight:500;line-height:20px}
 .aw-sub-account{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:12px;line-height:18px}
 .aw-quota-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
-.aw-quota-item{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:var(--dsw-radius-lg,12px);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-module-platform);min-width:0}
+.aw-quota-item{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:var(--dsw-radius-lg,12px);border:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);min-width:0}
 .aw-quota-top{display:flex;flex-direction:column;gap:4px;min-width:0}
 .aw-quota-label{font-size:12px;color:var(--dsw-alias-label-secondary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .aw-quota-pct{font-size:20px;line-height:28px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -1034,7 +1029,7 @@ window.__ModuleLoader__.load({
 .aw-templates-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .aw-templates-title{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 .aw-template-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
-.aw-template{display:flex;flex-direction:column;gap:3px;min-width:0;padding:8px 10px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}
+.aw-template{display:flex;flex-direction:column;gap:3px;min-width:0;padding:8px 10px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}
 @media (hover:hover){.aw-template:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}}
 .aw-template:disabled{opacity:.55;cursor:default}
 .aw-template[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-tertiary)}

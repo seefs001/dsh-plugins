@@ -3035,7 +3035,7 @@ window.__ModuleLoader__.load({
         const reasonLabel = t(reasonKey)
         const tip = [reasonLabel, rt.detail].filter(Boolean).join(' · ')
         const pill = h('span', { className: 'tbp-rt-pill', 'data-rt': rt.state },
-          h(StateDot, { state: dotState, size: rt.state === 'running' ? 12 : 8 }),
+          h(StateDot, { state: dotState, size: dotState === 'ongoing' ? undefined : 8 }),
           h('span', null, reasonLabel))
         return wrapTip(tip, pill, 'top')
       }
@@ -3375,7 +3375,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'tbp-hover-title' }, task.title),
               descPreview ? h('p', { className: 'tbp-hover-desc' }, descPreview) : null,
               rt?.detail ? h('div', { className: 'tbp-hover-rt' },
-                h(StateDot, { state: dotStateOf(rt.state), size: 7 }),
+                h(StateDot, { state: dotStateOf(rt.state), size: rt.state === 'running' ? undefined : 7 }),
                 h('span', null, rt.detail)) : null,
               hoverLinks.length > 0 ? h('div', { className: 'tbp-hover-links' },
                 hoverLinks.map(lk => h('span', { key: lk.id, className: 'tbp-hover-link' }, lk.title || lk.target))) : null),
@@ -5219,7 +5219,7 @@ window.__ModuleLoader__.load({
           className: 'tbp-modal tbp-modal-md',
           contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
-            h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
+            h(Button, { variant: 'outline', disabled: busy, 'data-modal-autofocus': true, onClick: onClose }, t('cancel')),
             peers.length > 0 ? h(Button, {
               variant: 'primary',
               className: 'tbp-danger-fill',
@@ -5299,7 +5299,7 @@ window.__ModuleLoader__.load({
           className: 'tbp-modal tbp-modal-md',
           contentClassName: 'tbp-modal-content',
           footer: h(React.Fragment, null,
-            h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
+            h(Button, { variant: 'outline', disabled: busy, 'data-modal-autofocus': true, onClick: onClose }, t('cancel')),
             h(Button, {
               variant: 'primary',
               className: 'tbp-danger-fill',
@@ -5885,11 +5885,6 @@ window.__ModuleLoader__.load({
       function QuickPalette({ mode, task, state, tasksById, onClose, onMutate, showToast }) {
         const [query, setQuery] = React.useState('')
         const [activeIdx, setActiveIdx] = React.useState(0)
-        const inputRef = React.useRef(null)
-
-        React.useEffect(() => {
-          inputRef.current?.focus()
-        }, [])
 
         const q = query.trim().toLowerCase()
         const projectStages = React.useMemo(() => stagesForProject(state, task.projectId), [state, task.projectId])
@@ -6026,7 +6021,6 @@ window.__ModuleLoader__.load({
           h('span', null, `${t(`palette_${mode}`)} · ${task.title.slice(0, 32)}`),
           h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('close'), icon: h(IconCloseOutlineRegular, { size: 13 }), onClick: onClose })),
         h(Input, {
-          ref: inputRef,
           className: 'tbp-input',
           value: query,
           placeholder: t('paletteFilter'),
@@ -6058,7 +6052,8 @@ window.__ModuleLoader__.load({
             open: true,
             headless: true,
             title: t(`palette_${mode}`),
-            className: 'tbp-palette-modal',
+            className: 'tbp-modal tbp-palette-modal',
+            contentClassName: 'tbp-palette-content',
             onClose,
           }, paletteBody)
         }
@@ -6225,12 +6220,12 @@ window.__ModuleLoader__.load({
                   title: sTitle || sid,
                   onClick: () => onSelectSessionId?.(sid),
                 },
-                h(StateDot, { state: dotStateOf(rt.state), size: rt.state === 'running' ? 10 : 7 }),
+                h(StateDot, { state: dotStateOf(rt.state), size: rt.state === 'running' ? undefined : 7 }),
                 h('span', { className: 'tbp-embed-tab-txt' }, label),
                 isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null)
               })
               : h('div', { className: 'tbp-embed-single', title: sessionTitleOf(activeSessionId) || activeSessionId || '' },
-                h(StateDot, { state: dotStateOf(activeRtState), size: activeRtState === 'running' ? 11 : 7 }),
+                h(StateDot, { state: dotStateOf(activeRtState), size: activeRtState === 'running' ? undefined : 7 }),
                 h('span', { className: 'tbp-embed-tab-txt' }, singleTitle),
                 activeRt?.binding?.taskId === task?.id && activeRt?.binding?.stale === true && activeRt?.binding?.staleGate !== 'off'
                   ? h(Tag, { tone: 'warning' }, t('specStaleBadge'))
@@ -6929,16 +6924,19 @@ window.__ModuleLoader__.load({
           const el = triggerRef.current
           if (!el || typeof window === 'undefined') return
           const rect = el.getBoundingClientRect()
-          const popW = 248
-          const popH = 296
           const vw = window.innerWidth || 1024
           const vh = window.innerHeight || 768
+          const popW = Math.min(248, Math.max(180, vw - 24))
+          const maxH = Math.min(360, Math.max(160, vh - 32))
+          const popH = Math.min(popRef.current?.offsetHeight || 296, maxH)
           let left = rect.left
           if (left + popW > vw - 12) left = Math.max(12, rect.right - popW)
           if (left < 12) left = 12
           const spaceBelow = vh - rect.bottom - 12
-          const openUp = spaceBelow < 210 && rect.top > spaceBelow
-          const top = openUp ? Math.max(12, rect.top - Math.min(popH, rect.top - 12) - 6) : Math.min(vh - 120, rect.bottom + 6)
+          const openUp = spaceBelow < Math.min(210, popH) && rect.top > spaceBelow
+          const top = openUp
+            ? Math.max(12, rect.top - Math.min(popH, rect.top - 12) - 6)
+            : Math.max(12, Math.min(vh - popH - 12, rect.bottom + 6))
           setPos({ left, top, width: popW })
         }, [])
 
@@ -6953,13 +6951,23 @@ window.__ModuleLoader__.load({
             if (popRef.current?.contains(target) || triggerRef.current?.contains(target)) return
             closePopover(false)
           }
+          const onKeyDown = e => {
+            if (isComposingEvent(e)) return
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              e.stopPropagation()
+              closePopover(true)
+            }
+          }
           const onReposition = () => updatePos()
           document.addEventListener('pointerdown', onPointerDown, true)
+          window.addEventListener('keydown', onKeyDown, true)
           window.addEventListener('resize', onReposition)
           window.addEventListener('scroll', onReposition, true)
           return () => {
             if (raf) window.cancelAnimationFrame(raf)
             document.removeEventListener('pointerdown', onPointerDown, true)
+            window.removeEventListener('keydown', onKeyDown, true)
             window.removeEventListener('resize', onReposition)
             window.removeEventListener('scroll', onReposition, true)
           }
@@ -7109,9 +7117,6 @@ window.__ModuleLoader__.load({
         onOpenSession,
         onTaskContextMenu,
         onDeleteTask,
-        confirmDelete = false,
-        onCancelDelete,
-        onDeleted,
         showToast,
         className = 'tbp-drawer-body',
       }) {
@@ -7153,7 +7158,6 @@ window.__ModuleLoader__.load({
         const [editorNonce, setEditorNonce] = React.useState(0)
         const [conflict, setConflict] = React.useState(false)
         const [externalNotice, setExternalNotice] = React.useState(false)
-        const [cascadeDelete, setCascadeDelete] = React.useState(false)
         const [pendingProjectId, setPendingProjectId] = React.useState(null)
         const [subtaskComposerOpen, setSubtaskComposerOpen] = React.useState(false)
         const [newSubtaskText, setNewSubtaskText] = React.useState('')
@@ -7633,16 +7637,6 @@ window.__ModuleLoader__.load({
             return
           }
           void handleReload()
-        }
-
-        const handleDelete = async () => {
-          setHardBusy(true)
-          const ok = await mutate({ action: 'delete_task', taskId: task.id, expectedVersion: latestVersionRef.current, cascade: cascadeDelete })
-          setHardBusy(false)
-          if (ok) {
-            showToast(t('taskDeleted'))
-            onDeleted?.()
-          }
         }
 
         const advanceToStage = React.useCallback(async targetStage => {
@@ -8259,17 +8253,6 @@ window.__ModuleLoader__.load({
         const currentPipelineIdx = pipelineStages.findIndex(s => s.id === currentStage?.id)
 
         const bannersNode = h(React.Fragment, null,
-          confirmDelete ? h('div', { className: 'tbp-confirm-bar', role: 'alert' },
-            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: 1 } },
-              h('strong', null, tf('deleteTaskConfirm', { id: identifier })),
-              subtasks.length > 0 ? h(React.Fragment, null,
-                h('span', { style: { fontSize: 11 } }, t('deleteTaskSubtasksHint')),
-                Checkbox
-                  ? h(Checkbox, { checked: cascadeDelete, onChange: setCascadeDelete, label: tf('deleteTaskCascade', { n: subtasks.length }) })
-                  : null) : null),
-            h('div', { style: { display: 'flex', gap: 6 } },
-              h(Button, { size: 'sm', variant: 'outline', onClick: () => onCancelDelete?.() }, t('cancel')),
-              h(Button, { size: 'sm', variant: 'primary', className: 'tbp-danger-fill', disabled: hardBusy, onClick: () => void handleDelete() }, t('delete')))) : null,
           (conflict || externalNotice) ? h('div', { className: 'tbp-banner', 'data-tone': 'warn', role: 'alert' },
             h(IconWarningTriangleOutlineRegular, { size: 15 }),
             h('span', { style: { flex: 1 } }, t(conflict ? 'specSaveConflict' : 'specUpdatedElsewhere')),
@@ -8403,7 +8386,7 @@ window.__ModuleLoader__.load({
               else scrollToRef(chatsSecRef)
             },
           },
-          taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? 10 : 7 }) : null,
+          taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? undefined : 7 }) : null,
           task.sessionIds.length === 1 ? t('specPulseChatsOne') : tf('specPulseChats', { n: task.sessionIds.length })),
           h('button', {
             type: 'button',
@@ -8843,7 +8826,7 @@ window.__ModuleLoader__.load({
                 const isStale = isSessionStaleForTask(state, runtime, task, sid)
                 return h('div', { key: sid, className: `tbp-sess-row${isActive ? ' is-active' : ''}${isSpecLayout ? ' is-stacked' : ''}` },
                   h('div', { className: 'tbp-sess-top' },
-                    h(StateDot, { state: dotState, size: rt.state === 'running' ? 11 : 7 }),
+                    h(StateDot, { state: dotState, size: rt.state === 'running' ? undefined : 7 }),
                     canEmbedChat && onFocusEmbeddedSession
                       ? h('button', {
                         type: 'button',
@@ -9706,12 +9689,7 @@ window.__ModuleLoader__.load({
         const project = state.projects.find(p => p.id === task.projectId) ?? state.projects[0]
         const identifier = `${project?.key ?? 'TASK'}-${task.number}`
         const parentTask = task.parentTaskId ? tasksById.get(task.parentTaskId) ?? null : null
-        const [confirmDelete, setConfirmDelete] = React.useState(false)
         const isWide = useMediaQuery('(min-width: 1240px)', false)
-
-        React.useEffect(() => {
-          setConfirmDelete(false)
-        }, [task.id])
 
         const effectiveMode = !canEmbedChat
           ? 'details'
@@ -9720,7 +9698,7 @@ window.__ModuleLoader__.load({
         const taskRt = getTaskRuntime(task, runtime)
         const chatTabLabel = task.sessionIds.length > 0
           ? h('span', { className: 'tbp-tab-lbl' },
-            taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? 10 : 7 }) : null,
+            taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? undefined : 7 }) : null,
             t('tabChat'),
             h('span', { className: 'tbp-tab-cnt' }, task.sessionIds.length))
           : t('tabChat')
@@ -9785,10 +9763,7 @@ window.__ModuleLoader__.load({
             label: t('deleteTask'),
             icon: h(IconTrashOutlineRegular, { size: 13 }),
             danger: true,
-            onSelect: () => {
-              if (effectiveMode === 'chat') onChangeDrawerMode?.('details')
-              setConfirmDelete(v => !v)
-            },
+            onSelect: () => onDeleteTask?.(task),
           },
         ]
 
@@ -9869,9 +9844,6 @@ window.__ModuleLoader__.load({
                 onOpenSession,
                 onTaskContextMenu,
                 onDeleteTask,
-                confirmDelete,
-                onCancelDelete: () => setConfirmDelete(false),
-                onDeleted: onClose,
                 showToast,
                 className: cls,
               })
@@ -9932,9 +9904,6 @@ window.__ModuleLoader__.load({
                 onOpenSession,
                 onTaskContextMenu,
                 onDeleteTask,
-                confirmDelete,
-                onCancelDelete: () => setConfirmDelete(false),
-                onDeleted: onClose,
                 showToast,
                 className: 'tbp-drawer-body',
               }))
@@ -9990,7 +9959,6 @@ window.__ModuleLoader__.load({
           if (!isWideRail) setSpecRailOpen(false)
         }, [isWideRail])
         const [viewMode, setViewMode] = React.useState('spec')
-        const [confirmDelete, setConfirmDelete] = React.useState(false)
         const [pendingLeave, setPendingLeave] = React.useState(null)
         const [activeSpecMd, setActiveSpecMd] = React.useState(task.description)
         const [syncSpecBusy, setSyncSpecBusy] = React.useState(false)
@@ -10001,7 +9969,6 @@ window.__ModuleLoader__.load({
         const lastChatTriggerRef = React.useRef(chatTriggerNonce)
 
         React.useEffect(() => {
-          setConfirmDelete(false)
           setViewMode('spec')
           setActiveSpecMd(task.description)
         }, [task.id])
@@ -10065,7 +10032,7 @@ window.__ModuleLoader__.load({
         const taskRt = getTaskRuntime(task, runtime)
         const chatTabLabel = task.sessionIds.length > 0
           ? h('span', { className: 'tbp-tab-lbl' },
-            taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? 10 : 7 }) : null,
+            taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? undefined : 7 }) : null,
             t('tabChat'),
             h('span', { className: 'tbp-tab-cnt' }, task.sessionIds.length))
           : t('tabChat')
@@ -10209,7 +10176,7 @@ window.__ModuleLoader__.load({
               'data-rt': taskRt.state,
               onClick: () => focusSessionInSpec(taskRt.sessionId || task.primarySessionId || task.sessionIds[0]),
             },
-            h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? 10 : 7 }),
+            h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? undefined : 7 }),
             h('span', null, liveActionLabel))
             : nextStage
               ? h(Button, {
@@ -10275,10 +10242,7 @@ window.__ModuleLoader__.load({
             label: t('deleteTask'),
             icon: h(IconTrashOutlineRegular, { size: 13 }),
             danger: true,
-            onSelect: () => {
-              if (effectiveMode === 'chat') setViewMode('spec')
-              setConfirmDelete(v => !v)
-            },
+            onSelect: () => onDeleteTask?.(task),
           },
         ]
 
@@ -10400,9 +10364,6 @@ window.__ModuleLoader__.load({
                   onOpenSession,
                   onTaskContextMenu,
                   onDeleteTask,
-                  confirmDelete,
-                  onCancelDelete: () => setConfirmDelete(false),
-                  onDeleted: onCloseTask,
                   showToast,
                 })
                 const chatPane = h(EmbeddedSessionPane, {
@@ -10458,9 +10419,7 @@ window.__ModuleLoader__.load({
                     onOpenParentPalette,
                     onOpenSession,
                     onTaskContextMenu,
-                    confirmDelete,
-                    onCancelDelete: () => setConfirmDelete(false),
-                    onDeleted: onCloseTask,
+                    onDeleteTask,
                     showToast,
                   }))),
           pendingLeave ? h(Modal, {
@@ -11933,7 +11892,7 @@ window.__ModuleLoader__.load({
           }, h('span', { className: 'tbp-label-dot' }), lbl.name)),
           labels.length > 3 ? h('span', { className: 'tbp-rc-pill' }, `+${labels.length - 3}`) : null,
           routine.useWorktree ? h('span', { className: 'tbp-rc-pill' },
-            h(IconBranchOutlineRegular, { size: 11 }), 'Worktree') : null,
+            h(IconBranchOutlineRegular, { size: 11 }), t('routineFieldWorktree')) : null,
           routine.modelSelection?.model ? h('span', { className: 'tbp-rc-pill is-mono' }, routine.modelSelection.model) : null) : null,
         h('div', { className: 'tbp-rc-foot' },
           h('div', { className: 'tbp-rc-foot-l' },
@@ -13946,17 +13905,17 @@ window.__ModuleLoader__.load({
                 h(BoardIcon, { size: 18 }),
                 h('h1', { className: 'tbp-brand-title' }, t('boardTitle'))),
               state ? h('div', { className: 'tbp-projects', role: 'group', 'aria-label': t('propProject') },
-                h('button', {
+                state.projects.length > 1 ? h('button', {
                   type: 'button',
                   className: 'tbp-proj-pill',
                   'aria-pressed': projectFilter === 'all',
                   onClick: () => setProjectFilter('all'),
-                }, t('allProjects')),
+                }, t('allProjects')) : null,
                 state.projects.map(p => wrapTip(p.cwd ? `${p.name} · ${p.cwd}` : p.name, h('button', {
                   key: p.id,
                   type: 'button',
                   className: 'tbp-proj-pill',
-                  'aria-pressed': projectFilter === p.id,
+                  'aria-pressed': projectFilter === p.id || (state.projects.length === 1 && projectFilter === 'all'),
                   onClick: () => setProjectFilter(p.id),
                 },
                 h('span', { className: 'tbp-dot', style: { background: p.color } }),
@@ -14833,6 +14792,7 @@ window.__ModuleLoader__.load({
             onClose: () => setDeleteTaskTarget(null),
             onDeleted: deletedId => {
               if (selectedTaskId === deletedId || (selectedTaskId && !store.getSnapshot().state?.tasks?.some(tk => tk.id === selectedTaskId))) {
+                setSpecView(null)
                 store.selectTask(null)
               }
               if (focusedTaskId === deletedId) setFocusedTaskId(null)
@@ -16235,7 +16195,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.board.css': { text: () => `
-.tbp-root,.tbp-modal,.tbp-tpl-card,.tbc-set{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.tbp-root,.tbp-modal,.tbp-tpl-card,.tbp-lbl-pop,.tbc-set{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
 .tbc-set{--c1:var(--tbp-t1);--c2:var(--tbp-t2);--c3:var(--tbp-t3);--b1:var(--tbp-b1);--b2:var(--tbp-b2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--tbp-hv);--er:var(--tbp-er);display:flex;flex-direction:column;min-width:0;gap:14px;max-width:560px}
 .tbc-set-head,.tbc-set-copy{display:flex;flex-direction:column;min-width:0}
 .tbc-set-head{gap:4px}.tbc-set-head h3{margin:0;font-size:18px;font-weight:700;color:var(--c1)}.tbc-set-head p{margin:0;font-size:13px;color:var(--c2)}
@@ -16255,8 +16215,8 @@ textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;lin
 [role="dialog"].tbp-modal.tbp-modal-xl{width:min(600px,100%)}
 [role="dialog"].tbp-modal.tbp-modal-gen{width:min(680px,100%)}
 .tbp-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
-.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-tpl-card,.tbp-tpl-card *,.tbp-tpl-card *::before,.tbp-tpl-card *::after{box-sizing:border-box}
-.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-more-btn:focus-visible,.tbp-focus-closed-toggle:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-sub-toggle:focus-visible,.tbp-card-sub-title:focus-visible,.tbp-sub-del-btn:focus-visible,.tbp-sub-del-yes:focus-visible,.tbp-sub-del-no:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-focus-item-title-btn:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible),.tbp-gen-tab-btn:focus-visible,.tbp-gen-revert:focus-visible,.tbp-gen-add-btn:focus-visible,.tbp-gen-del-btn:focus-visible,.tbp-rc-body-btn:focus-visible,.tbp-rc-active-chip:focus-visible,.tbp-starter-body-btn:focus-visible,.tbp-rd-run-row:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
+.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-tpl-card,.tbp-tpl-card *,.tbp-tpl-card *::before,.tbp-tpl-card *::after,.tbp-lbl-pop,.tbp-lbl-pop *,.tbp-lbl-pop *::before,.tbp-lbl-pop *::after{box-sizing:border-box}
+.tbp-proj-pill:focus-visible,.tbp-attn-pill:focus-visible,.tbp-btn:focus-visible,.tbp-select-trigger:focus-visible,.tbp-chip:focus-visible,.tbp-col.is-collapsed:focus-visible,.tbp-col-quick-btn:focus-visible,.tbp-add-stage-col:focus-visible,.tbp-more-btn:focus-visible,.tbp-focus-closed-toggle:focus-visible,.tbp-lane-head:focus-visible,.tbp-inline-trigger:focus-visible,.tbp-parent-crumb:focus-visible,.tbp-card-title-btn:focus-visible,.tbp-meta-btn:focus-visible,.tbp-sub-toggle:focus-visible,.tbp-card-sub-title:focus-visible,.tbp-sub-del-btn:focus-visible,.tbp-sub-del-yes:focus-visible,.tbp-sub-del-no:focus-visible,.tbp-list-gtoggle:focus-visible,.tbp-list-title-btn:focus-visible,.tbp-embed-tab:focus-visible,.tbp-focus-item:focus-visible,.tbp-focus-item-title-btn:focus-visible,.tbp-crumb-btn:focus-visible,.tbp-sess-focus-btn:focus-visible,.tbp-label-toggle:focus-visible,.tbp-sub-btn:focus-visible,.tbp-swatch:focus-visible,.tbp-pop-item:focus-visible,.tbp-switch-card:focus-visible,.tbp-link-main:focus-visible,.tbp-res-item:focus-visible,.tbp-tpl-trigger:focus-visible,.tbp-tpl-var-chip:focus-visible,.tbp-tpl-preview-btn:focus-visible,.tbp-composer-slash-btn:focus-visible,.tbp-composer-ai-btn:focus-visible,.tbp-id-pill:focus-visible,.tbp-spec-live-btn:focus-visible,.tbp-pipe-step:focus-visible,.tbp-pipe-cur-btn:focus-visible,.tbp-pipe-next:focus-visible,.tbp-pulse-pill:focus-visible,.tbp-kv-btn:focus-visible,.tbp-kv-clear:focus-visible,.tbp-kv-label-x:focus-visible,.tbp-kv-add-lbl:focus-visible,.tbp-prop-pill:focus-visible,.tbp-lbl-pop-toggle:focus-visible,.tbp-lbl-pop-del:focus-visible,.tbp-lbl-pop-create:focus-visible,.tbp-spec-preview-empty:focus-visible,.tbp-empty-action-row:focus-visible,.tbp-ghost-add-btn:focus-visible,.tbp-chain-pill:focus-visible,.tbp-spec-thumb-btn:focus-visible,.tbp-tl-sess-chip:focus-visible,.tbp-ev-missing-btn:focus-visible,.tbp-ev-uri:focus-visible,.tbp-ev-kind-btn:focus-visible,.tbp-kv-due-wrap:has(:focus-visible),.tbp-prop-pill.is-due:has(:focus-visible),.tbp-gen-tab-btn:focus-visible,.tbp-gen-revert:focus-visible,.tbp-gen-add-btn:focus-visible,.tbp-gen-del-btn:focus-visible,.tbp-rc-body-btn:focus-visible,.tbp-rc-active-chip:focus-visible,.tbp-starter-body-btn:focus-visible,.tbp-rd-run-row:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--tbp-ring);outline-offset:-1px}
 .tbp-root input[type=search]{-webkit-appearance:none;appearance:none}
 .tbp-root input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .tbp-input.tbp-input{display:flex;width:100%;min-width:0}
@@ -16363,9 +16323,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-card-id{font-family:var(--tbp-mono);font-size:11px;color:var(--tbp-t3);flex:none}
 .tbp-card-top-right{display:flex;align-items:center;gap:2px;margin-left:auto;flex:none}
 .tbp-inline-trigger{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:inherit;cursor:pointer;flex:none;transition:background-color .12s}
-.tbp-quick-chat{opacity:0;transition:opacity .12s,background-color .12s}
-.tbp-card:focus-within .tbp-quick-chat,.tbp-list-row:focus-within .tbp-quick-chat{opacity:1}
-@media (pointer:coarse){.tbp-quick-chat{opacity:1}}
+.tbp-quick-chat{transition:opacity .12s,background-color .12s}
 .tbp-rt-pill{display:inline-flex;align-items:center;gap:4px;padding:0 6px;height:18px;border-radius:999px;font-size:10.5px;font-weight:500;line-height:16px;white-space:nowrap;flex:none}
 .tbp-rt-pill[data-rt=running]{background:var(--tbp-ac-bg);color:var(--tbp-ac)}
 .tbp-rt-pill[data-rt=needs_attention]{background:var(--tbp-wn-bg);color:var(--tbp-wn)}
@@ -16392,10 +16350,9 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-card-sub-id{font-family:var(--tbp-mono);font-size:10px;color:var(--tbp-t3);flex:none}
 .tbp-card-sub-title{flex:1 1 auto;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;font-size:11.5px;line-height:16px;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-card-sub-title.is-done,.tbp-list-title-btn.is-done{color:var(--tbp-t3);text-decoration:line-through}
-.tbp-sub-del-btn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;padding:0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--tbp-t3);cursor:pointer;opacity:0;transition:opacity .12s,background-color .12s,color .12s}
-.tbp-card-sub-row:focus-within .tbp-sub-del-btn,.tbp-list-row.is-subtask:focus-within .tbp-sub-del-btn{opacity:1}
+.tbp-sub-del-btn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;padding:0;border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--tbp-t3);cursor:pointer;transition:opacity .12s,background-color .12s,color .12s}
 .tbp-sub-del-confirm{display:inline-flex;align-items:center;gap:3px;flex:none}
-.tbp-sub-del-yes{height:20px;padding:0 7px;border:0;border-radius:var(--dsw-radius-xs,4px);background:var(--tbp-er);color:var(--dsw-alias-label-primary-foreground);font:inherit;font-size:10.5px;font-weight:500;line-height:1;white-space:nowrap;cursor:pointer}
+.tbp-sub-del-yes{height:20px;padding:0 7px;border:0;border-radius:var(--dsw-radius-xs,4px);background:var(--tbp-er);color:var(--dsw-alias-label-on-color);font:inherit;font-size:10.5px;font-weight:500;line-height:1;white-space:nowrap;cursor:pointer}
 .tbp-sub-del-no{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-xs,4px);background:var(--tbp-card);color:var(--tbp-t2);cursor:pointer}
 .tbp-list-subs{display:flex;flex-direction:column;position:relative;background:color-mix(in srgb,var(--tbp-col-bg) 55%,var(--tbp-card))}
 .tbp-list-subs::before{content:'';position:absolute;left:18px;top:0;bottom:8px;width:1px;background:var(--tbp-b1);pointer-events:none}
@@ -16574,8 +16531,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-kv-due-wrap[data-tone=danger]{color:var(--tbp-er);font-weight:500}
 .tbp-kv-due-wrap[data-tone=warn]{color:var(--tbp-wn);font-weight:500}
 .tbp-kv-date-native{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;margin:0;padding:0;border:0}
-.tbp-kv-clear{display:inline-flex;align-items:center;justify-content:center;flex:none;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-xs,5px);background:transparent;color:var(--tbp-t3);cursor:pointer;opacity:0;transition:opacity .12s,background-color .12s,color .12s}
-.tbp-kv-row:focus-within .tbp-kv-clear{opacity:1}
+.tbp-kv-clear{display:inline-flex;align-items:center;justify-content:center;flex:none;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-xs,5px);background:transparent;color:var(--tbp-t3);cursor:pointer;transition:opacity .12s,background-color .12s,color .12s}
 .tbp-kv-labels{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-height:28px;padding:2px 0}
 .tbp-kv-label-pill{display:inline-flex;align-items:center;gap:4px;height:22px;max-width:100%;min-width:0;padding:0 5px 0 7px;border-radius:999px;border:.5px solid color-mix(in srgb,var(--lbl-c) 38%,transparent);background:color-mix(in srgb,var(--lbl-c) 12%,transparent);color:var(--tbp-t1);font-size:11.5px;line-height:16px}
 .tbp-kv-label-name{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -16592,15 +16548,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-prop-pill.is-due{position:relative}
 .tbp-prop-pill.is-due[data-tone=danger]{color:var(--tbp-er);border-color:color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg)}
 .tbp-prop-pill.is-due[data-tone=warn]{color:var(--tbp-wn);border-color:color-mix(in srgb,var(--tbp-wn) 38%,transparent);background:var(--tbp-wn-bg)}
-.tbp-lbl-pop{position:fixed;z-index:1020;display:flex;flex-direction:column;gap:6px;padding:8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--tbp-t1);box-shadow:var(--dsw-elevation-prominent);font-size:12.5px}
+.tbp-lbl-pop{position:fixed;z-index:1020;display:flex;flex-direction:column;gap:6px;width:min(248px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:min(360px,calc(100dvh - 32px));overflow:hidden;padding:8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--tbp-t1);box-shadow:var(--dsw-elevation-prominent);font-size:12.5px}
 .tbp-lbl-pop-search{display:flex;min-width:0}
-.tbp-lbl-pop-list{display:flex;flex-direction:column;gap:1px;max-height:200px;overflow-y:auto;overscroll-behavior:contain}
+.tbp-lbl-pop-list{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:1px;max-height:200px;overflow-y:auto;overscroll-behavior:contain}
 .tbp-lbl-pop-row{display:flex;align-items:center;gap:3px;border-radius:var(--dsw-radius-sm,6px);min-width:0}
 .tbp-lbl-pop-toggle{display:flex;align-items:center;gap:7px;flex:1 1 auto;min-width:0;height:28px;padding:0 7px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-t1);font:inherit;font-size:12px;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap}
 .tbp-lbl-pop-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-lbl-pop-chk{flex:none;color:var(--tbp-ac);display:inline-flex}
-.tbp-lbl-pop-del{display:inline-flex;align-items:center;justify-content:center;flex:none;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-xs,5px);background:transparent;color:var(--tbp-t3);cursor:pointer;opacity:0;transition:opacity .12s,background-color .12s,color .12s}
-.tbp-lbl-pop-row:focus-within .tbp-lbl-pop-del{opacity:1}
+.tbp-lbl-pop-del{display:inline-flex;align-items:center;justify-content:center;flex:none;width:22px;height:22px;padding:0;border:0;border-radius:var(--dsw-radius-xs,5px);background:transparent;color:var(--tbp-t3);cursor:pointer;transition:opacity .12s,background-color .12s,color .12s}
 .tbp-lbl-pop-create{display:flex;align-items:center;gap:6px;width:100%;height:28px;padding:0 8px;border:0;border-top:.5px solid var(--tbp-b1);border-radius:0 0 var(--dsw-radius-sm,6px) var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-ac);font:inherit;font-size:12px;font-weight:500;text-align:left;cursor:pointer}
 .tbp-lbl-pop-empty{padding:10px 6px;text-align:center;font-size:11.5px;color:var(--tbp-t3)}
 .tbp-lbl-pop-confirm{display:flex;flex-direction:column;gap:6px;padding:7px 8px;border-radius:var(--dsw-radius-sm,6px);border:.5px solid color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg);color:var(--tbp-er);font-size:11.5px;line-height:1.4}
@@ -16702,8 +16657,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-sec-title{margin:0;font-size:12px;font-weight:600;color:var(--tbp-t2);display:inline-flex;align-items:center;gap:6px}
 .tbp-sec-cnt{font-size:11px;font-weight:500;color:var(--tbp-t3);font-variant-numeric:tabular-nums}
 .tbp-sec-acts{display:inline-flex;align-items:center;gap:2px;flex:none}
-.tbp-row-hover-acts{display:inline-flex;align-items:center;gap:1px;flex:none;opacity:0;transition:opacity .12s}
-.tbp-sub-row:focus-within .tbp-row-hover-acts,.tbp-sess-row:focus-within .tbp-row-hover-acts,.tbp-link-row:focus-within .tbp-row-hover-acts,.tbp-tl-item:focus-within .tbp-row-hover-acts,.tbp-ev-row:focus-within .tbp-row-hover-acts{opacity:1}
+.tbp-row-hover-acts{display:inline-flex;align-items:center;gap:1px;flex:none;transition:opacity .12s}
 .tbp-empty-action-row{display:inline-flex;align-items:center;gap:6px;width:100%;padding:7px 9px;border:.5px dashed var(--tbp-b2);border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12px;text-align:left;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-ghost-add-btn{display:inline-flex;align-items:center;gap:5px;align-self:flex-start;height:26px;padding:0 7px;margin-left:-7px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--tbp-t3);font:inherit;font-size:12px;cursor:pointer;transition:background-color .12s,color .12s}
 .tbp-chain-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border:.5px solid color-mix(in srgb,var(--tbp-ac) 38%,transparent);border-radius:999px;background:var(--tbp-ac-bg);color:var(--tbp-ac);font:inherit;font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s}
@@ -16828,8 +16782,9 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 @media (hover:hover){.tbp-tpl-trigger:hover:not(:disabled),.tbp-tpl-var-chip:hover:not(:disabled),.tbp-gen-add-btn:hover:not(:disabled),.tbp-gen-tab:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-tpl-preview-btn:hover:not(:disabled),.tbp-gen-revert:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-gen-del-btn:hover:not(:disabled){background:var(--tbp-er-bg);color:var(--tbp-er)}}
 .tbp-palette-backdrop{position:fixed;inset:0;z-index:68;background:var(--dsw-alias-bg-mask-1);display:flex;align-items:flex-start;justify-content:center;padding-top:min(18dvh,120px)}
 [role="presentation"]:has(>.tbp-palette-modal){padding-bottom:max(24px,var(--dsh-frame-overlay-top,24px),env(safe-area-inset-bottom,0px))}
-[role="dialog"].tbp-palette-modal{width:min(400px,100%);max-height:100%;overscroll-behavior:contain;color:var(--tbp-t1);font-size:13px;line-height:19px}
-.tbp-palette-inner{display:flex;flex-direction:column;gap:8px;padding:10px;min-width:0}
+[role="dialog"].tbp-modal.tbp-palette-modal{width:min(400px,100%);max-height:100%;padding:0;gap:0;overscroll-behavior:contain;color:var(--tbp-t1);font-size:13px;line-height:19px}
+.tbp-palette-content{padding:0;min-height:0;overflow:hidden}
+.tbp-palette-inner{display:flex;flex-direction:column;gap:8px;padding:12px;min-width:0}
 .tbp-palette-foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:6px 4px 0;border-top:.5px solid var(--tbp-b1);font-size:11px;color:var(--tbp-t3)}
 .tbp-palette-hint{display:inline-flex;align-items:center;gap:4px}
 .tbp-sk{display:inline-flex;align-items:center;gap:2px}
@@ -16865,7 +16820,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-pop-item[data-active=true]{background:var(--tbp-act);font-weight:500}
 .tbp-empty-state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:56px 20px;text-align:center;color:var(--tbp-t3)}
 .tbp-empty-state p{margin:0}
-.tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));color:var(--dsw-alias-label-primary-foreground)}
+.tbp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 86%,var(--dsw-alias-label-primary));--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color);color:var(--dsw-alias-label-on-color)}
 .tbp-policy-box{display:flex;flex-direction:column;gap:12px;padding:10px 12px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md);background:var(--tbp-col-bg)}
 .tbp-policy-chips{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .tbp-ev-chip{font-family:var(--tbp-mono);font-size:11px}
@@ -16931,9 +16886,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-rc-cadence{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;font-size:11px;font-weight:500;line-height:16px;white-space:nowrap;flex:none}
 .tbp-rc-cadence[data-state=due]{background:var(--tbp-wn-bg);border:.5px solid color-mix(in srgb,var(--tbp-wn) 38%,transparent);color:var(--tbp-wn)}
 .tbp-rc-cadence[data-state=fresh]{background:var(--tbp-col-bg);border:.5px solid var(--tbp-b1);color:var(--tbp-t3)}
-.tbp-rc-pin{opacity:0;transition:opacity .12s,background-color .12s,color .12s}
-.tbp-rc-pin.is-pinned{opacity:1;color:var(--tbp-ac)}
-.tbp-routine-card:focus-within .tbp-rc-pin{opacity:1}
+.tbp-rc-pin{transition:opacity .12s,background-color .12s,color .12s}
+.tbp-rc-pin.is-pinned{color:var(--tbp-ac)}
 .tbp-btn.is-pinned{color:var(--tbp-ac)}
 .tbp-rc-body-btn{display:flex;flex-direction:column;gap:4px;width:100%;padding:0;border:0;background:none;color:var(--tbp-t1);font:inherit;text-align:left;cursor:pointer;flex:1 1 auto}
 .tbp-rc-title{font-size:14px;line-height:20px;font-weight:600;color:var(--tbp-t1);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -16961,7 +16915,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-rd-run-row{display:flex;align-items:center;gap:7px;width:100%;min-height:34px;padding:5px 8px;border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-sm,8px);background:var(--tbp-col-bg);color:var(--tbp-t1);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;white-space:nowrap;transition:background-color .12s,border-color .12s}
 .tbp-rd-run-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tbp-rd-run-time{flex:none;font-size:11px;color:var(--tbp-t3);font-variant-numeric:tabular-nums;white-space:nowrap}
-@media (hover:hover){.tbp-routine-card:hover,.tbp-starter-card:hover{border-color:var(--tbp-b3)}.tbp-routine-card:hover .tbp-rc-pin{opacity:1}.tbp-rc-active-chip:hover,.tbp-rd-run-row:hover{border-color:var(--tbp-b3);background:var(--tbp-hv)}}
+@media (hover:hover){.tbp-routine-card:hover,.tbp-starter-card:hover{border-color:var(--tbp-b3)}.tbp-rc-pin{opacity:0}.tbp-rc-pin.is-pinned,.tbp-routine-card:hover .tbp-rc-pin,.tbp-routine-card:focus-within .tbp-rc-pin{opacity:1}.tbp-rc-active-chip:hover,.tbp-rd-run-row:hover{border-color:var(--tbp-b3);background:var(--tbp-hv)}}
 @container (max-width:720px){.tbp-routine-grid,.tbp-starter-grid,.tbp-links-list.is-grid{grid-template-columns:minmax(0,1fr)}}
 @media (hover:hover){.tbp-ev-row:hover{border-color:var(--tbp-b3)}.tbp-ev-row:hover .tbp-row-hover-acts{opacity:1}.tbp-ev-missing-btn:hover:not(:disabled){border-color:var(--tbp-wn)}.tbp-ev-uri:hover{text-decoration:underline}.tbp-ws-nav-btn:hover,.tbp-ev-att-chip:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-ev-thumb-btn:hover{border-color:var(--tbp-b3)}.tbp-ev-stage-del:hover{background:var(--tbp-er-bg);color:var(--tbp-er)}:is(.tbp-spec-preview-md,.tbp-note-md,.tbp-spec-md) a[href^="dsh-resource://"]:hover{background:var(--tbp-hv);border-color:var(--tbp-b3);color:var(--tbp-ac)}}
 .tbp-root[data-density=compact] .tbp-col-body{gap:4px;padding:6px}
@@ -16979,7 +16933,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-root[data-density=compact] .tbp-focus-item{padding:6px 8px;gap:2px}
 .tbp-root[data-density=compact] .tbp-focus-item-title-btn{font-size:12px;line-height:16px;-webkit-line-clamp:1}
 @media (hover:hover){.tbp-more-btn:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-more-btn.is-muted:hover{border-color:transparent;background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-focus-closed-toggle:hover{background:var(--tbp-hv);color:var(--tbp-t1)}}
-@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-sub-toggle:hover,.tbp-card-sub-row:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover,.tbp-res-item:hover:not(:disabled),.tbp-kv-btn:hover:not(:disabled),.tbp-kv-due-wrap:hover,.tbp-lbl-pop-row:hover,.tbp-lbl-pop-create:hover:not(:disabled),.tbp-spec-preview-empty:hover:not(:disabled),.tbp-ghost-add-btn:hover:not(:disabled),.tbp-sub-row:hover,.tbp-sess-row:hover,.tbp-link-row:hover,.tbp-pipe-cur-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled),.tbp-id-pill:hover,.tbp-pipe-next:hover:not(:disabled),.tbp-pulse-pill:hover,.tbp-prop-pill:hover:not(:disabled),.tbp-kv-add-lbl:hover:not(:disabled),.tbp-empty-action-row:hover:not(:disabled),.tbp-tl-sess-chip:hover,.tbp-sub-del-no:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-spec-live-btn:hover,.tbp-chain-pill:hover:not(:disabled){filter:brightness(1.06)}.tbp-pipe-step:hover:not(:disabled){opacity:.85;height:6px}.tbp-card:hover,.tbp-focus-item:hover,.tbp-res-item:hover:not(:disabled),.tbp-spec-thumb-btn:hover{border-color:var(--tbp-b3)}.tbp-link-main:hover .tbp-link-title{text-decoration:underline}.tbp-card:hover .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat,.tbp-card-sub-row:hover .tbp-sub-del-btn,.tbp-list-row.is-subtask:hover .tbp-sub-del-btn,.tbp-sub-row:hover .tbp-row-hover-acts,.tbp-sess-row:hover .tbp-row-hover-acts,.tbp-link-row:hover .tbp-row-hover-acts,.tbp-tl-item:hover .tbp-row-hover-acts,.tbp-kv-row:hover .tbp-kv-clear,.tbp-lbl-pop-row:hover .tbp-lbl-pop-del{opacity:1}.tbp-kv-clear:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-kv-label-x:hover:not(:disabled),.tbp-lbl-pop-del:hover:not(:disabled),.tbp-sub-del-btn:hover,.tbp-sub-del-ghost:hover:not(:disabled){opacity:1;background:var(--tbp-er-bg);color:var(--tbp-er)}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover:not(:focus):not(:disabled){background:var(--tbp-hv)}}
+@media (hover:hover){.tbp-proj-pill:hover,.tbp-btn:hover:not(:disabled),.tbp-chip:hover,.tbp-col.is-collapsed:hover,.tbp-col-quick-btn:hover,.tbp-add-stage-col:hover,.tbp-inline-trigger:hover,.tbp-meta-btn:hover,.tbp-sub-toggle:hover,.tbp-card-sub-row:hover,.tbp-list-row:hover,.tbp-pop-item:hover:not(:disabled),.tbp-embed-tab:hover,.tbp-res-item:hover:not(:disabled),.tbp-kv-btn:hover:not(:disabled),.tbp-kv-due-wrap:hover,.tbp-lbl-pop-row:hover,.tbp-lbl-pop-create:hover:not(:disabled),.tbp-spec-preview-empty:hover:not(:disabled),.tbp-ghost-add-btn:hover:not(:disabled),.tbp-sub-row:hover,.tbp-sess-row:hover,.tbp-link-row:hover,.tbp-pipe-cur-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-select-trigger:hover:not(:disabled),.tbp-id-pill:hover,.tbp-pipe-next:hover:not(:disabled),.tbp-pulse-pill:hover,.tbp-prop-pill:hover:not(:disabled),.tbp-kv-add-lbl:hover:not(:disabled),.tbp-empty-action-row:hover:not(:disabled),.tbp-tl-sess-chip:hover,.tbp-sub-del-no:hover{border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-spec-live-btn:hover,.tbp-chain-pill:hover:not(:disabled){filter:brightness(1.06)}.tbp-pipe-step:hover:not(:disabled){opacity:.85;height:6px}.tbp-card:hover,.tbp-focus-item:hover,.tbp-res-item:hover:not(:disabled),.tbp-spec-thumb-btn:hover{border-color:var(--tbp-b3)}.tbp-link-main:hover .tbp-link-title{text-decoration:underline}.tbp-quick-chat,.tbp-sub-del-btn,.tbp-kv-clear,.tbp-lbl-pop-del,.tbp-row-hover-acts{opacity:0}.tbp-card:hover .tbp-quick-chat,.tbp-card:focus-within .tbp-quick-chat,.tbp-list-row:hover .tbp-quick-chat,.tbp-list-row:focus-within .tbp-quick-chat,.tbp-card-sub-row:hover .tbp-sub-del-btn,.tbp-card-sub-row:focus-within .tbp-sub-del-btn,.tbp-list-row.is-subtask:hover .tbp-sub-del-btn,.tbp-list-row.is-subtask:focus-within .tbp-sub-del-btn,.tbp-sub-row:hover .tbp-row-hover-acts,.tbp-sub-row:focus-within .tbp-row-hover-acts,.tbp-sess-row:hover .tbp-row-hover-acts,.tbp-sess-row:focus-within .tbp-row-hover-acts,.tbp-link-row:hover .tbp-row-hover-acts,.tbp-link-row:focus-within .tbp-row-hover-acts,.tbp-tl-item:hover .tbp-row-hover-acts,.tbp-tl-item:focus-within .tbp-row-hover-acts,.tbp-ev-row:hover .tbp-row-hover-acts,.tbp-ev-row:focus-within .tbp-row-hover-acts,.tbp-kv-row:hover .tbp-kv-clear,.tbp-kv-row:focus-within .tbp-kv-clear,.tbp-lbl-pop-row:hover .tbp-lbl-pop-del,.tbp-lbl-pop-row:focus-within .tbp-lbl-pop-del{opacity:1}.tbp-kv-clear:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-kv-label-x:hover:not(:disabled),.tbp-lbl-pop-del:hover:not(:disabled),.tbp-sub-del-btn:hover,.tbp-sub-del-ghost:hover:not(:disabled){opacity:1;background:var(--tbp-er-bg);color:var(--tbp-er)}.tbp-parent-crumb:hover,.tbp-crumb-btn:hover,.tbp-sess-focus-btn:hover{color:var(--tbp-t1);text-decoration:underline}.tbp-title-input:hover:not(:focus):not(:disabled){background:var(--tbp-hv)}}
 @media (max-width:1120px){.tbp-spec-top{display:flex;flex-wrap:wrap;justify-content:space-between}.tbp-spec-split-chat{min-width:0}}
 @media (max-width:900px){.tbp-spec-body{flex-direction:column}.tbp-spec-main{padding:16px 14px 36px}.tbp-spec-rail{width:100%;flex:none;border-left:0;border-top:.5px solid var(--tbp-b1);max-height:46dvh}}
 @media (max-width:768px){.tbp-focus-rail{width:100%;flex:1 1 auto;border-right:0}.tbp-focus.is-mobile-work .tbp-focus-rail{display:none}.tbp-focus.is-mobile-queue .tbp-focus-work{display:none}.tbp-focus-back{display:inline-flex}.tbp-focus-bar{flex-wrap:wrap;gap:6px}.tbp-col,.tbp-swim-col-h,.tbp-lane-cell{width:min(280px,calc(100vw - 32px))}}
@@ -16992,6 +16946,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-top,[data-platform=darwin] .tbp-top{padding:8px 10px;gap:6px;max-height:60dvh;overflow-y:auto;overscroll-behavior:contain}
 .tbp-top[data-focus-work=true]{display:none}
 .tbp-focus-bar{display:grid;grid-template-columns:auto minmax(0,1fr)}
+.tbp-focus-title{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.35}
 .tbp-focus-acts{grid-column:1/-1;flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
 .tbp-focus-acts>*{flex:none}
 .tbp-row-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
@@ -17004,10 +16959,13 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-controls{margin:0;flex:0 0 100%;padding:8px;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--tbp-b1);border-radius:var(--dsw-radius-md)}
 .tbp-controls[hidden]{display:none}
 .tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:fixed;inset:0;width:100%;height:100dvh;z-index:65;padding-bottom:env(safe-area-inset-bottom);border-left:0;overscroll-behavior:contain}
-.tbp-drawer-head{flex-wrap:wrap;padding:max(10px,env(safe-area-inset-top)) 12px 10px max(12px,var(--dsh-frame-leading-clearance,0px))}
+.tbp-drawer-head{flex-wrap:wrap;padding:max(10px,env(safe-area-inset-top)) 12px 10px 12px}
+html[data-platform="darwin"] .tbp-drawer-head{padding-left:max(12px,var(--dsh-frame-leading-clearance,0px))}
 .tbp-drawer-head-end{margin-left:auto;flex-wrap:wrap;min-width:0;max-width:100%}
 .tbp-spec-view{position:fixed;inset:0;width:100%;height:100dvh;z-index:66;padding-bottom:env(safe-area-inset-bottom);overscroll-behavior:contain}
-.tbp-spec-top,[data-platform=darwin] .tbp-spec-top{display:flex;flex-wrap:wrap;padding:max(10px,env(safe-area-inset-top)) 12px 10px max(12px,var(--dsh-frame-leading-clearance,0px))}
+.tbp-spec-top{display:flex;flex-wrap:wrap;padding:max(10px,env(safe-area-inset-top)) 12px 10px 12px}
+html[data-platform="darwin"] .tbp-spec-top{padding-top:max(10px,env(safe-area-inset-top));padding-left:max(12px,var(--dsh-frame-leading-clearance,0px))}
+.tbp-spec-top-right{flex-wrap:wrap;max-width:100%;justify-content:flex-end;margin-left:auto}
 .tbp-spec-top-center{order:3;width:100%;display:flex;justify-content:center}
 .tbp-routine-grid,.tbp-starter-grid,.tbp-links-list.is-grid{grid-template-columns:minmax(0,1fr)}
 .tbp-routines{padding:12px 10px 28px}
@@ -17016,12 +16974,14 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 @media (max-width:460px){.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project,.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project-sep,.tbp-spec-top .tbp-crumb-project,.tbp-spec-top .tbp-crumb-project-sep,.tbp-drawer-full-lbl{display:none}}
 @media (pointer:coarse){
 .tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}
-.tbp-row-hover-acts,.tbp-kv-clear,.tbp-lbl-pop-del,.tbp-rc-pin,.tbp-sub-del-btn{opacity:1}
+.tbp-quick-chat,.tbp-row-hover-acts,.tbp-kv-clear,.tbp-lbl-pop-del,.tbp-rc-pin,.tbp-sub-del-btn{opacity:1}
 .tbp-switch-card.is-compact{min-height:36px;height:auto}
-.tbp-top button,.tbp-mobile-cols button,.tbp-drawer-head button,.tbp-spec-top button,.tbp-focus-bar button,.tbp-modal button:not(.tbp-swatch):not(.tbp-composer-thumb-del),.tbp-embed-tab,.tbp-kv-btn,.tbp-prop-pill:not(.is-icon),.tbp-rc-active-chip,.tbp-rd-run-row,.tbp-routines-strip button,.tbp-rc-foot button,.tbp-starter-foot button{min-height:36px}
-.tbp-root :is(input,textarea),.tbp-modal :is(input,textarea),.tbp-tpl-card :is(input,textarea){font-size:16px}
+.tbp-pop-item{min-height:36px;height:auto}
+.tbp-lbl-pop-del{min-width:36px}
+.tbp-top button,.tbp-mobile-cols button,.tbp-drawer-head button,.tbp-spec-top button,.tbp-focus-bar button,.tbp-modal button:not(.tbp-swatch):not(.tbp-composer-thumb-del),.tbp-lbl-pop button,.tbp-embed-tab,.tbp-kv-btn,.tbp-prop-pill:not(.is-icon),.tbp-rc-active-chip,.tbp-rd-run-row,.tbp-routines-strip button,.tbp-rc-foot button,.tbp-starter-foot button{min-height:36px}
+.tbp-root :is(input,textarea),.tbp-modal :is(input,textarea),.tbp-tpl-card :is(input,textarea),.tbp-lbl-pop :is(input,textarea){font-size:16px}
 }
-@media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}
+@media (prefers-reduced-motion:reduce){.tbp-root *,.tbp-root *::before,.tbp-root *::after,.tbp-modal *,.tbp-modal *::before,.tbp-modal *::after,.tbp-lbl-pop *,.tbp-lbl-pop *::before,.tbp-lbl-pop *::after{transition-duration:0.01ms !important;animation-duration:0.01ms !important}}
 ` },
     },
   }),
