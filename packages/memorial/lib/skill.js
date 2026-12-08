@@ -17,6 +17,7 @@ Memorials live in the Host-global inbox at \`~/.dsh/fs/memorials/\` (supports se
 - **Create a new brief**: write \`~/.dsh/fs/memorials/new-<slug>/brief.md\` with YAML frontmatter (omit \`rev\`, \`id\`, \`version\`) and Markdown body. The host allocates a canonical \`<memId>\`, sets \`rev: 1\` and \`version: 1\`, returns \`DSH_FS_COMMIT\` synchronously (or appends \`_created.jsonl\` for external CLIs), and never requires guessing IDs. Alternatively call \`memorial_submit\` without \`memorialId\` (or with \`createNew: true\`).
 - **Update an existing brief**: edit \`~/.dsh/fs/memorials/<memId>/brief.md\` in place and keep \`rev\` unchanged. On accept, the host increments \`rev\` and \`version\`, archives \`revisions/v<N>.md\`, and resolves any IDs listed in \`addressedAnnotationIds\`. Alternatively call \`memorial_submit\` with \`memorialId\` (or via \`dsh_mcp\` \`server: "memorial"\`, \`tool: "memorial_submit"\` in ACP sessions).
 - **Read-only files**: never edit \`_SCHEMA.md\`, \`annotations.jsonl\`, \`decision.json\`, \`revisions/*\`, \`_created.jsonl\`, \`*.error.json\`, \`*.conflict.md\`, or \`~/.dsh/ro/config/memorial.yaml\`.
+- **Frozen memorials (read-only)**: when \`brief.md\` frontmatter or \`decision.json\` has \`frozen: true\`, that version is approved and locked by the human. Never edit a frozen \`brief.md\` or \`board.json\` (or set \`frozen\` in frontmatter); create a new derived \`new-<slug>/brief.md\` instead, or wait for the human to unfreeze it in the Web UI.
 
 ## Whole-Session Global Scope (CRITICAL)
 
@@ -51,8 +52,8 @@ When pstack skills are installed in the workspace, apply them in this exact sequ
    - \`\`\`mermaid\`\`\` (\`flowchart LR\` / \`flowchart TD\`, <= 5 concise nodes, short labels <= 12 chars) for high-level flow.
    - \`\`\`chart\`\`\` with JSON \`{ "type": "hbar"|"bar"|"line"|"donut", "title": "...", "unit": "ms", "items": [{"label": "...", "value": 18}] }\` only for real measured numbers meaningful to the user.
    - \`\`\`svg\`\`\` only when a custom schematic is genuinely clearer.
-6. **\`## 现状与未确认项\` (Status & Gaps)**: separate what is ready and verified from what still needs confirmation, restart, or follow-up.
-7. **\`## 需要你拍板\` (Decision Needed, only when genuinely unresolved)**: list concrete options with trade-offs and one clear recommendation (and mirror them in frontmatter \`decisions\` or \`decision\` when interactive option selection helps).
+6. **\`## 现状与未确认项\` (Status & Gaps)**: for implementation or delivery briefs, separate verified evidence from unverified items, and include an \`## As-built · Deviations from Plan\` section whenever the actual implementation diverged from the original plan.
+7. **\`## 需要你拍板\` (Decision Needed, only when genuinely unresolved)**: for design or RFC proposals requiring human choices, compress open trade-offs into at most 3 single-select \`decisions\` blocks (\`multiSelect: false\`) with concrete pros/cons per option and one \`recommended: true\` per question.
 
 ## Writing Discipline (\`unslop\`)
 
@@ -64,7 +65,7 @@ When pstack skills are installed in the workspace, apply them in this exact sequ
 ## Multiple Memorials per Session
 
 - One session can hold multiple distinct memorials (for separate deliverables, specs, investigations, or milestones).
-- Create a new \`new-<slug>/brief.md\` (or omit \`memorialId\` / pass \`createNew: true\` in \`memorial_submit\`) when presenting a new topic so existing memorials in this session stay intact.
+- Create a new \`new-<slug>/brief.md\` (or omit \`memorialId\` / pass \`createNew: true\` in \`memorial_submit\`) when presenting a new topic or deriving from a \`frozen: true\` memorial so existing memorials stay intact.
 - Edit the exact \`<memId>/brief.md\` (or pass \`memorialId\` to \`memorial_submit\`) when publishing a new revision (\`v2\`, \`v3\`...) of an existing memorial or responding to \`<memorial-feedback memorialId="...">\`.
 - Inspect \`~/.dsh/fs/memorials/_index.yaml\` and matching \`<memId>/brief.md\` files (or call \`memorial_read\` with \`action: "current"\`) before deciding whether to create or update.
 

@@ -37,6 +37,7 @@ import {
   MAX_SUMMARY_CHARS,
   MAX_TITLE_CHARS,
   MEMORIAL_KINDS,
+  OpError,
   REVIEW_STATUSES,
   SECTION_TYPES,
   findMemorial,
@@ -65,7 +66,7 @@ export const MEMORIAL_SCHEMA_MD = [
   '- `<memId>/brief.md` [rw] - current revision Markdown + YAML frontmatter (authoritative doc)',
   '- `<memId>/board.json` [rw] - spatial board (`dsh-board/v1`, max 240 nodes, max 384 KiB; mirrored to `<workspacePath>/.dsh/boards/` when `workspacePath` is set)',
   '- `<memId>/annotations.jsonl` [ro] - user doc annotations (max 80; `shortId`, `observedVersion`, `targetId`, `quote`, `imageAnchor`, `intent`, `shape`, `state`, `enabled`)',
-  '- `<memId>/decision.json` [ro] - user selections `{ "pickedOptions": { "<sectionId>": ["opt_..."] }, "updatedAt": ... }`',
+  '- `<memId>/decision.json` [ro] - user selections and freeze status `{ "pickedOptions": { "<sectionId>": ["opt_..."] }, "frozen": false, "frozenAt": null, "frozenVersion": null, "updatedAt": ... }`',
   '- `<memId>/revisions/v<N>.md` [ro] - immutable snapshots (max 6 retained; preserves `author`, `baseVersion`, `capturedAt`, `addressedAnnotations`)',
   '- `new-<slug>/brief.md` [create-only] - omit `rev`, `id`, `version`; host assigns `<memId>`',
   '- Read-only global settings mirror lives at `~/.dsh/ro/config/memorial.yaml`',
@@ -124,6 +125,7 @@ export const MEMORIAL_SCHEMA_MD = [
   '- When handling `<memorial-feedback mode="ask-only">`, reply in chat only and do NOT edit files.',
   '- When addressing `<memorial-feedback mode="revise">`, edit `brief.md` in place (preserving `rev`) and list resolved annotation IDs in `addressedAnnotationIds`.',
   '- For spatial boards (`surface="board"`), edit nodes by stable `id` in `board.json` (preserve `expectedBoardUpdatedAt` / `rev` and user marks/positions).',
+  '- Frozen memorials (`frozen: true`, mirrored with `frozenVersion` and `frozenAt` in `brief.md` frontmatter when active): read-only for agents; `frozen` is human-only via the Web UI. Do not modify a frozen `brief.md` or `board.json` (writes reject with `memorial_frozen` and external disk edits are restored). Create a new derived `new-<slug>/brief.md` instead, or wait for the human to unfreeze it.',
   '',
 ].join('\n')
 
@@ -852,6 +854,18 @@ export function serializeBriefMd(memorial) {
   const attachments = (latestRev?.attachments ?? []).map(serializeAttachmentForYaml)
   const addressedAnnotationIds = (latestRev?.addressedAnnotations ?? []).map(a => a.id)
   const summaryObj = compactSummaryObject(latestRev?.summary)
+  const frozen = Boolean(memorial.frozen)
+  const frozenMeta = frozen
+    ? {
+        frozen: true,
+        frozenVersion: Number.isInteger(memorial.frozenVersion) && memorial.frozenVersion > 0
+          ? memorial.frozenVersion
+          : (memorial.currentVersion || 1),
+        frozenAt: typeof memorial.frozenAt === 'number' && Number.isFinite(memorial.frozenAt)
+          ? memorial.frozenAt
+          : (memorial.updatedAt ?? Date.now()),
+      }
+    : {}
 
   const frontmatter = {
     rev: Number.isInteger(memorial.rev) && memorial.rev > 0 ? memorial.rev : Math.max(1, memorial.currentVersion || 1),
@@ -867,6 +881,7 @@ export function serializeBriefMd(memorial) {
     conclusion: latestRev?.summary?.conclusion ?? '',
     ...(summaryObj ? { summary: summaryObj } : {}),
     reviewStatus: memorial.reviewStatus ?? 'unread',
+    ...frozenMeta,
     addressedAnnotationIds,
     attachments,
     decisions,
@@ -924,8 +939,12 @@ export function serializeAnnotationsJsonl(annotations) {
 }
 
 export function serializeDecisionJson(memorial) {
+  const frozen = Boolean(memorial?.frozen)
   return `${JSON.stringify({
     pickedOptions: memorial?.pickedOptions ?? {},
+    frozen,
+    frozenAt: frozen && typeof memorial?.frozenAt === 'number' && Number.isFinite(memorial.frozenAt) ? memorial.frozenAt : null,
+    frozenVersion: frozen && Number.isInteger(memorial?.frozenVersion) && memorial.frozenVersion > 0 ? memorial.frozenVersion : null,
     updatedAt: memorial?.updatedAt ?? Date.now(),
   }, null, 2)}\n`
 }
@@ -945,6 +964,30 @@ export function serializeSettingsYaml(settings) {
 
 function validateBriefFrontmatter(data, body, targetPath, existing, mode) {
   const fail = (code, extra) => ({ ok: false, error: { code, path: targetPath, ...extra } })
+
+  if (mode !== 'hydrate') {
+    if (data.frozen) {
+      return fail('read_only_field', {
+        field: 'frozen',
+        got: data.frozen,
+        hint: 'frozen is a human-only field managed via the Web UI (Approve & Freeze / Unfreeze).',
+      })
+    }
+    if (data.frozenAt !== undefined && data.frozenAt !== null) {
+      return fail('read_only_field', {
+        field: 'frozenAt',
+        got: data.frozenAt,
+        hint: 'frozenAt is a human-only read-only field managed via the Web UI.',
+      })
+    }
+    if (data.frozenVersion !== undefined && data.frozenVersion !== null) {
+      return fail('read_only_field', {
+        field: 'frozenVersion',
+        got: data.frozenVersion,
+        hint: 'frozenVersion is a human-only read-only field managed via the Web UI.',
+      })
+    }
+  }
 
   if (mode === 'update' && data.id !== undefined && String(data.id) !== existing.id) {
     return fail('invalid_field', {
@@ -1802,7 +1845,7 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
     }
     const fm = parseFrontmatterDoc(briefRaw)
     if (!fm.ok) return null
-    const check = validateBriefFrontmatter(fm.data, fm.body, join(memDir, 'brief.md'), fallback, 'create')
+    const check = validateBriefFrontmatter(fm.data, fm.body, join(memDir, 'brief.md'), fallback, 'hydrate')
     if (!check.ok) return null
     const p = check.parsed
     const version = Number.isInteger(fm.data.version) && fm.data.version > 0 ? fm.data.version : (fallback?.currentVersion ?? 1)
@@ -1818,10 +1861,20 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
       if (parsedAnns.length > 0 || !fallback) annotations = parsedAnns
     } catch {}
     let pickedOptions = fallback?.pickedOptions ?? {}
+    let frozen = Boolean(fallback?.frozen)
+    let frozenAt = frozen && typeof fallback?.frozenAt === 'number' && Number.isFinite(fallback.frozenAt) ? fallback.frozenAt : null
+    let frozenVersion = frozen && Number.isInteger(fallback?.frozenVersion) && fallback.frozenVersion > 0 ? fallback.frozenVersion : null
     try {
       const decRaw = await readFile(join(memDir, 'decision.json'), 'utf8')
       const dec = JSON.parse(decRaw)
       if (isRecord(dec?.pickedOptions)) pickedOptions = dec.pickedOptions
+      if (typeof dec?.frozen === 'boolean') {
+        frozen = dec.frozen
+        frozenAt = frozen && typeof dec.frozenAt === 'number' && Number.isFinite(dec.frozenAt) ? dec.frozenAt : null
+        frozenVersion = frozen && Number.isInteger(dec.frozenVersion) && dec.frozenVersion > 0
+          ? dec.frozenVersion
+          : (frozen ? version : null)
+      }
     } catch {}
     let board = fallback?.board
     try {
@@ -1860,6 +1913,9 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
       workspacePath,
       title,
       reviewStatus: p.reviewStatus ?? fallback?.reviewStatus ?? 'unread',
+      frozen,
+      frozenAt,
+      frozenVersion,
       pinned: fallback?.pinned ?? false,
       sortOrder: fallback?.sortOrder ?? null,
       currentVersion: version,
@@ -2043,6 +2099,18 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
           },
         }
       }
+      if (existing.frozen) {
+        return {
+          ok: false,
+          error: {
+            code: 'memorial_frozen',
+            path: info.canonicalTarget,
+            frozenVersion: existing.frozenVersion,
+            frozenAt: existing.frozenAt,
+            hint: 'This memorial is approved and frozen. Do not modify it; create a new derived memorial under new-<slug>/brief.md or ask the human to unfreeze it in Web UI.',
+          },
+        }
+      }
       const fm = parseFrontmatterDoc(afterText)
       if (!fm.ok) return { ok: false, error: { ...fm.error, path: info.canonicalTarget } }
       const currentRev = Number.isInteger(existing.rev) && existing.rev > 0 ? existing.rev : existing.currentVersion
@@ -2123,6 +2191,18 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
           },
         }
       }
+      if (existing.frozen) {
+        return {
+          ok: false,
+          error: {
+            code: 'memorial_frozen',
+            path: info.canonicalTarget,
+            frozenVersion: existing.frozenVersion,
+            frozenAt: existing.frozenAt,
+            hint: 'This memorial is approved and frozen. Do not modify it; create a new derived memorial under new-<slug>/brief.md or ask the human to unfreeze it in Web UI.',
+          },
+        }
+      }
       const check = validateBoardText(afterText, beforeText, info.canonicalTarget, existing)
       if (!check.ok) return check
       const normalizedText = serializeBoardJson(check.board)
@@ -2190,6 +2270,14 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
         const others = current.memorials.filter(m => m.id !== staged.memorial.id)
         const nextMemorials = current.memorials.map(m => {
           if (m.id !== staged.memorial.id) return m
+          if (m.frozen) {
+            throw new OpError(
+              'Memorial is approved and frozen; unfreeze it in the Web UI or create a derived memorial',
+              'memorial_frozen',
+              409,
+              { frozenVersion: m.frozenVersion, frozenAt: m.frozenAt },
+            )
+          }
           const annotations = addressedSet.size > 0
             ? m.annotations.map(a => (addressedSet.has(a.id) && a.state !== 'resolved' ? { ...a, state: 'resolved', updatedAt: now } : a))
             : m.annotations
@@ -2201,6 +2289,9 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
             pinned: m.pinned,
             sortOrder: nextSortOrder,
             pickedOptions: m.pickedOptions,
+            frozen: Boolean(m.frozen),
+            frozenAt: m.frozenAt ?? null,
+            frozenVersion: m.frozenVersion ?? null,
             annotations,
             ...(m.board && !staged.memorial.board ? { board: m.board } : {}),
             ...(m.boardPath && !staged.memorial.boardPath ? { boardPath: m.boardPath } : {}),
@@ -2220,9 +2311,20 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
       await mutate(current => {
         const target = findMemorial(current, staged.memorialId)
         if (!target) return { state: current, result: null }
+        if (target.frozen) {
+          throw new OpError(
+            'Memorial is approved and frozen; unfreeze it in the Web UI or create a derived memorial',
+            'memorial_frozen',
+            409,
+            { frozenVersion: target.frozenVersion, frozenAt: target.frozenAt },
+          )
+        }
         const boardPath = target.boardPath || (target.workspacePath ? resolveBoardFilePath(target.workspacePath, target.id, target.title) : '')
         const updated = {
           ...target,
+          frozen: Boolean(target.frozen),
+          frozenAt: target.frozenAt ?? null,
+          frozenVersion: target.frozenVersion ?? null,
           board: staged.board,
           ...(boardPath ? { boardPath } : {}),
           updatedAt: Date.now(),
@@ -2275,8 +2377,10 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
 
     if (!validation || validation.ok === false) {
       const err = validation?.error ?? { code: 'validation_error', path: info.canonicalTarget }
-      if (err.code === 'rev_conflict') {
-        await writeConflictSidecar(info.canonicalTarget, diskText)
+      if (err.code === 'rev_conflict' || err.code === 'memorial_frozen') {
+        if (err.code === 'rev_conflict') {
+          await writeConflictSidecar(info.canonicalTarget, diskText)
+        }
         await writeErrorSidecar(info.canonicalTarget, err)
         const latestState = await readState().catch(() => null)
         if (latestState && info.memId) {

@@ -255,7 +255,20 @@ window.__ModuleLoader__.load({
       mermaidAlignRight: 'Align right',
       decisionTitle: 'Decision',
       decisionLocalHint: 'Select preference, then send back when ready',
+      decisionFreezeHint: 'Pick options above, then Approve & Freeze to lock this version.',
+      decisionFrozenHint: 'Locked at v{v}. Unfreeze to change options.',
       decisionRecommended: 'Recommended',
+      approveFreeze: 'Approve & Freeze',
+      approveFreezeShort: 'Freeze',
+      unfreeze: 'Unfreeze',
+      freezing: 'Freezing…',
+      unfreezing: 'Unfreezing…',
+      frozenBadge: 'Frozen v{v}',
+      frozenBanner: 'v{v} is approved and frozen. Agents cannot modify this document; ask questions below or unfreeze to continue revising.',
+      frozenBannerBoard: 'v{v} is approved and frozen. Agents cannot modify this board; unfreeze to continue editing.',
+      frozenToast: 'Approved and frozen v{v}',
+      unfrozenToast: 'Memorial unfrozen',
+      replyPhFrozen: 'Ask a read-only question about this frozen memorial…',
       addFileTitle: 'Attach Workspace File',
       addFilePathLabel: 'File path (workspace-relative or absolute)',
       addFilePathPh: 'e.g. docs/spec.md or .dsh/canvases/demo.canvas.tsx',
@@ -601,7 +614,20 @@ window.__ModuleLoader__.load({
       mermaidAlignRight: '右对齐',
       decisionTitle: '待决策',
       decisionLocalHint: '选择方案后，点「发回修改」。',
+      decisionFreezeHint: '选定方案后可一键拍板并冻结，锁定当前版本。',
+      decisionFrozenHint: '已随 v{v} 冻结锁定，解冻后可修改选项。',
       decisionRecommended: '推荐',
+      approveFreeze: '拍板并冻结',
+      approveFreezeShort: '冻结',
+      unfreeze: '解冻',
+      freezing: '冻结中…',
+      unfreezing: '解冻中…',
+      frozenBadge: '已冻结 v{v}',
+      frozenBanner: '当前已拍板并冻结 v{v}，AI 不可修改正文或画布。可继续仅提问，或点击解冻恢复修订。',
+      frozenBannerBoard: '当前已拍板并冻结 v{v}，AI 不可修改此画布。点击解冻可恢复修订。',
+      frozenToast: '已拍板并冻结 v{v}',
+      unfrozenToast: '已解冻，可继续修订',
+      replyPhFrozen: '针对已冻结奏折提问（仅解答，不改动文件）…',
       addFileTitle: '关联工作区文件',
       addFilePathLabel: '文件路径（相对工作区或绝对路径）',
       addFilePathPh: '例如 docs/spec.md 或 .dsh/canvases/demo.canvas.tsx',
@@ -2677,6 +2703,8 @@ window.__ModuleLoader__.load({
       if (kind === 'align-left') return h('svg', common, h('path', { d: 'M2.5 4h11M2.5 8h7.5M2.5 12h9.5' }))
       if (kind === 'align-center') return h('svg', common, h('path', { d: 'M2.5 4h11M4.25 8h7.5M3.25 12h9.5' }))
       if (kind === 'align-right') return h('svg', common, h('path', { d: 'M2.5 4h11M6 8h7.5M4 12h9.5' }))
+      if (kind === 'lock') return h('svg', common, h('rect', { x: 3.2, y: 7.2, width: 9.6, height: 6.4, rx: 1.5 }), h('path', { d: 'M5.2 7.2V5.3a2.8 2.8 0 0 1 5.6 0v1.9' }))
+      if (kind === 'unlock') return h('svg', common, h('rect', { x: 3.2, y: 7.2, width: 9.6, height: 6.4, rx: 1.5 }), h('path', { d: 'M5.2 7.2V5.3a2.8 2.8 0 0 1 5.2-1.4' }))
       return h(IconPinOutlineRegular, { size })
     }
 
@@ -3700,6 +3728,8 @@ window.__ModuleLoader__.load({
         const [trayOpen, setTrayOpen] = React.useState(false)
         const [replyText, setReplyText] = React.useState('')
         const [sending, setSending] = React.useState(false)
+        const [freezeBusy, setFreezeBusy] = React.useState(false)
+        const [pickedDraft, setPickedDraft] = React.useState(() => memorial.pickedOptions ?? {})
         const [toast, setToast] = React.useState(null)
         const [paperWidth, setPaperWidth] = React.useState(760)
         const [paperMaxWidth, setPaperMaxWidth] = React.useState(readStoredPaperWidth)
@@ -4063,6 +4093,10 @@ window.__ModuleLoader__.load({
           return () => clearTimeout(timer)
         }, [flashAnnId, viewedVersion, markerPrefix, focusTarget?.seq])
 
+        React.useEffect(() => {
+          setPickedDraft(memorial.pickedOptions ?? {})
+        }, [memorial.id, memorial.pickedOptions])
+
         const allAnns = memorial.annotations ?? []
         const visibleAnns = allAnns.filter(a => a.observedVersion === viewedVersion)
         const canvasAnns = visibleAnns.filter(a => Boolean(a.shape))
@@ -4070,10 +4104,51 @@ window.__ModuleLoader__.load({
         const enabledDrafts = draftAnns.filter(a => a.enabled)
         const sentAnns = allAnns.filter(a => a.state !== 'draft')
         const decisionSections = (revision?.sections ?? []).filter(s => s.type === 'decision' && s.options?.length > 0)
-        const pickedCount = Object.values(memorial.pickedOptions ?? {}).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0)
+        const isFrozen = Boolean(memorial.frozen)
+        const frozenVer = Number.isInteger(memorial.frozenVersion) && memorial.frozenVersion > 0
+          ? memorial.frozenVersion
+          : memorial.currentVersion
+        const pickedCount = Object.values(pickedDraft ?? {}).reduce((sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0), 0)
         const canAsk = enabledDrafts.length > 0 || Boolean(replyText.trim())
         const hasPendingFeedback = canAsk || pickedCount > 0
         const awaitingRevision = isAwaitingRevision(memorial)
+
+        const handleFreeze = React.useCallback(async () => {
+          if (freezeBusy) return
+          setFreezeBusy(true)
+          try {
+            const op = {
+              action: 'freeze',
+              memorialId: memorial.id,
+              ...(decisionSections.length > 0 ? { pickedOptions: pickedDraft } : {}),
+            }
+            const res = await store.operate(op)
+            const ver = res?.result?.memorial?.frozenVersion ?? memorial.currentVersion
+            setTool('read')
+            setToolbarCollapsed(true)
+            setEditingAnnId(null)
+            setSelectedAnnId(null)
+            setSelectionPill(null)
+            showToast(tf(t, 'frozenToast', { v: ver }), 'success')
+          } catch (err) {
+            showToast(err?.message || String(err))
+          } finally {
+            setFreezeBusy(false)
+          }
+        }, [freezeBusy, memorial.id, memorial.currentVersion, decisionSections.length, pickedDraft, t])
+
+        const handleUnfreeze = React.useCallback(async () => {
+          if (freezeBusy) return
+          setFreezeBusy(true)
+          try {
+            await store.operate({ action: 'unfreeze', memorialId: memorial.id })
+            showToast(t('unfrozenToast'), 'success')
+          } catch (err) {
+            showToast(err?.message || String(err))
+          } finally {
+            setFreezeBusy(false)
+          }
+        }, [freezeBusy, memorial.id, t])
 
         const runGenerateBg = React.useCallback(payload => {
           void store.generate(payload).then(json => {
@@ -4136,28 +4211,28 @@ window.__ModuleLoader__.load({
               return
             }
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
-              if (draftAnns.length > 0) { e.preventDefault(); undoLastDraft() }
+              if (!isFrozen && draftAnns.length > 0) { e.preventDefault(); undoLastDraft() }
               return
             }
             if (e.metaKey || e.ctrlKey || e.altKey) return
             const k = e.key.toLowerCase()
             if (k === 'v') { setTool('read'); setEditingAnnId(null) }
-            else if (k === 'p') { expandToolbar(); setTool('freehand'); setShowLayer(true); setEditingAnnId(null) }
-            else if (k === 'r') { expandToolbar(); setTool('rect'); setShowLayer(true); setEditingAnnId(null) }
-            else if (k === 'o') { expandToolbar(); setTool('ellipse'); setShowLayer(true); setEditingAnnId(null) }
-            else if (k === 'a') { expandToolbar(); setTool('arrow'); setShowLayer(true); setEditingAnnId(null) }
-            else if (k === 't') { expandToolbar(); setTool('pin'); setShowLayer(true); setEditingAnnId(null) }
-            else if (k === 'e') {
+            else if (!isFrozen && k === 'p') { expandToolbar(); setTool('freehand'); setShowLayer(true); setEditingAnnId(null) }
+            else if (!isFrozen && k === 'r') { expandToolbar(); setTool('rect'); setShowLayer(true); setEditingAnnId(null) }
+            else if (!isFrozen && k === 'o') { expandToolbar(); setTool('ellipse'); setShowLayer(true); setEditingAnnId(null) }
+            else if (!isFrozen && k === 'a') { expandToolbar(); setTool('arrow'); setShowLayer(true); setEditingAnnId(null) }
+            else if (!isFrozen && k === 't') { expandToolbar(); setTool('pin'); setShowLayer(true); setEditingAnnId(null) }
+            else if (!isFrozen && k === 'e') {
               e.preventDefault()
               expandToolbar()
               setTool('eraser')
               setShowLayer(true)
               setEditingAnnId(null)
               setSelectedAnnId(null)
-            } else if ((k === 'delete' || k === 'backspace') && selectedAnnId && !editingAnnId) {
+            } else if (!isFrozen && (k === 'delete' || k === 'backspace') && selectedAnnId && !editingAnnId) {
               e.preventDefault()
               removeAnn(selectedAnnId)
-            } else if (k === 'enter' && selectedAnnId && !editingAnnId) {
+            } else if (!isFrozen && k === 'enter' && selectedAnnId && !editingAnnId) {
               e.preventDefault()
               setEditingAnnId(selectedAnnId)
             } else if (k === 'escape') {
@@ -4169,7 +4244,7 @@ window.__ModuleLoader__.load({
           }
           window.addEventListener('keydown', onKeyDown)
           return () => window.removeEventListener('keydown', onKeyDown)
-        }, [draftAnns.length, undoLastDraft, selectedAnnId, editingAnnId, removeAnn, tocPopoverOpen, expandToolbar, memorial.kind, isDiffOpen, activeDiff?.toVersion, exitVersionDiff])
+        }, [draftAnns.length, undoLastDraft, selectedAnnId, editingAnnId, removeAnn, tocPopoverOpen, expandToolbar, memorial.kind, isDiffOpen, isFrozen, activeDiff?.toVersion, exitVersionDiff])
 
         const getPaperPoint = e => {
           const el = paperRef.current
@@ -4291,7 +4366,7 @@ window.__ModuleLoader__.load({
         }, [dragOp, paperWidth, tryEdit])
 
         const onCanvasPointerDown = e => {
-          if (tool === 'read' || e.button !== 0) return
+          if (isFrozen || tool === 'read' || e.button !== 0) return
           if (tool === 'eraser') {
             erasingDragRef.current = true
             return
@@ -4591,7 +4666,7 @@ window.__ModuleLoader__.load({
           if (isImeComposing(e)) return
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault()
-            if (!sending) void handleQuickDispatch('revise')
+            if (!sending) void handleQuickDispatch(isFrozen ? 'ask-only' : 'revise')
           }
         }
 
@@ -4842,12 +4917,15 @@ window.__ModuleLoader__.load({
               ...BOARD_TEMPLATES.map(tpl => ({ id: `new-board:${tpl.id}`, label: t(tpl.key) })),
             ] : []),
           ] }] : []),
-          ...(compact ? [{ id: 'review', label: memorial.reviewStatus === 'done' ? t('reopenReview') : t('markReviewed') }] : []),
-          ...(!isBoard && memorial.sessionId ? [{ id: 'update', label: isGenerating ? t('cancelGen') : t('updateBtn') }] : []),
-          ...(!isBoard && memorial.sessionId && !isGenerating ? [{ id: 'update-custom', label: t('updateCustomItem') }] : []),
+          ...(compact ? [
+            { id: isFrozen ? 'unfreeze' : 'freeze', label: isFrozen ? t('unfreeze') : t('approveFreeze') },
+            { id: 'review', label: memorial.reviewStatus === 'done' ? t('reopenReview') : t('markReviewed') },
+          ] : []),
+          ...(!isBoard && !isFrozen && memorial.sessionId ? [{ id: 'update', label: isGenerating ? t('cancelGen') : t('updateBtn') }] : []),
+          ...(!isBoard && !isFrozen && memorial.sessionId && !isGenerating ? [{ id: 'update-custom', label: t('updateCustomItem') }] : []),
           ...(viewItems.length ? [{ id: 'view', label: t('readerView'), submenu: viewItems }] : []),
           ...(!isBoard || attachments.length ? [{ id: 'files', label: t('readerFiles'), submenu: [
-            ...(!isBoard ? [
+            ...(!isBoard && !isFrozen ? [
               { id: 'upload', label: t('uploadAssetBtn') },
               { id: 'attach', label: t('addFileBtn') },
               ...(memorial.sessionId ? [{ id: 'recollect', label: t('recollectItem') }] : []),
@@ -4864,7 +4942,11 @@ window.__ModuleLoader__.load({
 
         const onMoreSelect = id => {
           setMoreMenuOpen(false)
-          if (id === 'review') {
+          if (id === 'freeze') {
+            void handleFreeze()
+          } else if (id === 'unfreeze') {
+            void handleUnfreeze()
+          } else if (id === 'review') {
             const next = memorial.reviewStatus === 'done' ? 'unread' : 'done'
             void store.operate({ action: 'set_review_status', memorialId: memorial.id, reviewStatus: next })
               .then(() => {
@@ -5019,9 +5101,23 @@ window.__ModuleLoader__.load({
               })
             }
             items.push({ type: 'separator', id: 'sep-tab-1' })
+            items.push({
+              id: target.frozen ? 'unfreeze' : 'freeze',
+              label: target.frozen ? t('unfreeze') : t('approveFreeze'),
+              icon: target.frozen ? h(IconTool, { kind: 'unlock', size: 13 }) : h(IconCheckCircleOutlineRegular, { size: 13 }),
+            })
+            handlers.set(target.frozen ? 'unfreeze' : 'freeze', () => {
+              if (target.frozen) {
+                void store.operate({ action: 'unfreeze', memorialId: target.id })
+                  .then(() => showToast(t('unfrozenToast'), 'success'), err => showToast(err?.message || String(err)))
+              } else {
+                void store.operate({ action: 'freeze', memorialId: target.id })
+                  .then(res => showToast(tf(t, 'frozenToast', { v: res?.result?.memorial?.frozenVersion ?? target.currentVersion }), 'success'), err => showToast(err?.message || String(err)))
+              }
+            })
             items.push({ id: 'rename', label: t('renameItem'), icon: h(IconEditOutlineRegular, { size: 13 }) })
             handlers.set('rename', () => setRenameTarget(target))
-            if (target.sessionId) {
+            if (target.sessionId && !target.frozen) {
               const targetGen = Boolean(store.getSnapshot()?.generating?.[target.id]?.startedAt > 0)
               items.push({ id: 'update', label: targetGen ? t('cancelGen') : t('updateBtn'), icon: h(IconSparkleRegular, { size: 13 }) })
               handlers.set('update', () => {
@@ -5259,6 +5355,7 @@ window.__ModuleLoader__.load({
                     },
                   },
                   stTone === 'decision' || stTone === 'unread' ? h('span', { className: `mmp-status-dot is-${stTone}`, 'aria-hidden': true }) : null,
+                  m.frozen ? h(IconTool, { kind: 'lock', size: 11, className: 'mmp-frozen-tab-ico' }) : null,
                   m.pinned ? h(IconPinOutlineRegular, { size: 11, className: 'mmp-pin-ico', 'aria-hidden': true }) : null,
                   h('span', { className: 'mmp-sess-tab-title' }, m.title),
                   h('span', { className: 'mmp-ver-chip' }, `v${m.currentVersion}`),
@@ -5337,10 +5434,13 @@ window.__ModuleLoader__.load({
                     else openVersionDiff()
                   },
                 }, h('span', { className: 'mmp-hide-sm' }, t('compareBtn'))), 'bottom') : null,
-                h(Tag, {
+                isFrozen ? h('span', { className: 'mmp-frozen-pill' },
+                  h(IconTool, { kind: 'lock', size: 11 }),
+                  tf(t, 'frozenBadge', { v: frozenVer })) : null,
+                !(isFrozen && memorial.reviewStatus === 'done') ? h(Tag, {
                   tone: memorial.reviewStatus === 'done' ? 'success' : (awaitingRevision ? 'neutral' : (memorial.reviewStatus === 'needs-decision' ? 'warning' : 'neutral')),
                   className: awaitingRevision ? 'is-awaiting' : undefined,
-                }, memorial.reviewStatus === 'done' ? t('statusDone') : (awaitingRevision ? t('statusAwaiting') : (memorial.reviewStatus === 'needs-decision' ? t('statusNeedsDecision') : t('statusUnread')))),
+                }, memorial.reviewStatus === 'done' ? t('statusDone') : (awaitingRevision ? t('statusAwaiting') : (memorial.reviewStatus === 'needs-decision' ? t('statusNeedsDecision') : t('statusUnread')))) : null,
                 isRunning ? h('span', { className: 'mmp-rt-pill' },
                   h(StateDot, { state: rtDot, size: rtDot === 'running' ? 9 : 6 }),
                   h('span', { className: 'mmp-hide-sm' }, rt?.state === 'running' ? t('rtRunning') : t('rtAttention'))) : null,
@@ -5348,26 +5448,33 @@ window.__ModuleLoader__.load({
 
               h('div', { className: 'mmp-doc-acts' },
                 h('div', { className: 'mmp-doc-act-primary' },
-                  !isBoard && !isDiffOpen && revision?.version === memorial.currentVersion ? h(Button, {
+                  !isBoard && !isDiffOpen && !isFrozen && revision?.version === memorial.currentVersion ? h(Button, {
                     size: 'sm', variant: 'primary',
                     onClick: () => openDocumentEditor({
                       memorialId: memorial.id, expectedVersion: revision.version, title: memorial.title,
                       workspacePath: memorial.workspacePath, body: revision.body ?? revision.summary?.conclusion ?? '',
                     }),
                   }, t('editDocument')) : null,
-                  isBoard || isDiffOpen ? null : h(Button, {
+                  isBoard || isDiffOpen || isFrozen ? null : h(Button, {
                     size: 'sm',
                     variant: toolbarCollapsed ? 'ghost' : 'outline',
                     'aria-pressed': !toolbarCollapsed,
                     icon: h(IconEditOutlineRegular, { size: 13 }),
                     onClick: toggleToolbarCollapse,
                   }, t('toolAnnotate')),
-                  !compact && !isBoard && memorial.sessionId && isGenerating ? h(Button, {
+                  !compact && !isBoard && !isFrozen && memorial.sessionId && isGenerating ? h(Button, {
                     size: 'sm', variant: 'outline',
                     icon: h(IconCloseOutlineRegular, { size: 13 }),
                     onClick: () => onMoreSelect('update'),
                   }, `${t('generating')} (${t('cancelGen')})`) : null),
                 h('div', { className: 'mmp-doc-act-cluster' },
+                  !compact && !isFrozen && !isDiffOpen ? wrapTip(t('approveFreeze'), h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    disabled: freezeBusy,
+                    icon: h(IconTool, { kind: 'lock', size: 13 }),
+                    onClick: () => void handleFreeze(),
+                  }, freezeBusy ? t('freezing') : t('approveFreezeShort')), 'bottom') : null,
                   !compact ? h(Button, {
                     size: 'sm', variant: 'ghost',
                     icon: h(IconCheckCircleOutlineRegular, { size: 14 }),
@@ -5471,7 +5578,7 @@ window.__ModuleLoader__.load({
                   onSelect: onMoreSelect,
                 })))),
 
-            !isBoard && !isDiffOpen && isConvView && (hasPendingFeedback || allAnns.length > 0 || trayOpen) ? h('div', { className: 'mmp-conv-dispatch' },
+            !isBoard && !isDiffOpen && isConvView && (isFrozen ? (canAsk || allAnns.length > 0 || trayOpen) : (hasPendingFeedback || allAnns.length > 0 || trayOpen)) ? h('div', { className: 'mmp-conv-dispatch' },
               h('div', { className: 'mmp-conv-dispatch-inner', style: alignedContainerStyle },
                 h('div', { className: 'mmp-row mmp-min0 mmp-wrap' },
                   (draftAnns.length > 0 || sentAnns.length > 0 || trayOpen) ? h(Button, {
@@ -5480,8 +5587,8 @@ window.__ModuleLoader__.load({
                     'aria-expanded': trayOpen,
                     onClick: () => setTrayOpen(v => !v),
                   }, tf(t, 'trayToggle', { n: enabledDrafts.length })) : null,
-                  pickedCount > 0 ? h(Tag, { tone: 'neutral', className: 'mmp-picked-tag' }, tf(t, 'pickedCountTag', { n: pickedCount })) : null,
-                  h('span', { className: 'mmp-caption mmp-hide-sm mmp-ellip' }, t('convComposerHint'))),
+                  !isFrozen && pickedCount > 0 ? h(Tag, { tone: 'neutral', className: 'mmp-picked-tag' }, tf(t, 'pickedCountTag', { n: pickedCount })) : null,
+                  !isFrozen ? h('span', { className: 'mmp-caption mmp-hide-sm mmp-ellip' }, t('convComposerHint')) : null),
                 h('div', { className: 'mmp-row' },
                   hasSideChatTab() ? wrapTip(t('sendSideChat'), h(Button, {
                     size: 'sm', variant: 'ghost', 'aria-label': t('sendSideChat'),
@@ -5489,16 +5596,16 @@ window.__ModuleLoader__.load({
                     onClick: () => ctx.sidebarRight?.openTab?.('side-chat'),
                   }), 'bottom') : null,
                   h(Button, {
-                    size: 'sm', variant: 'outline', disabled: sending || !memorial.sessionId || !canAsk,
+                    size: 'sm', variant: isFrozen ? 'primary' : 'outline', disabled: sending || !memorial.sessionId || !canAsk,
                     title: t('askOnlyHint'),
                     icon: h(IconQuestionOutlineRegular, { size: 13 }),
                     onClick: () => void handleQuickDispatch('ask-only'),
                   }, t('sendAsk')),
-                  h(Button, {
+                  !isFrozen ? h(Button, {
                     size: 'sm', variant: 'primary', disabled: sending || !memorial.sessionId || !hasPendingFeedback,
                     icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
                     onClick: () => void handleQuickDispatch('revise'),
-                  }, sending ? t('sending') : t('sendRevise'))))) : null,
+                  }, sending ? t('sending') : t('sendRevise')) : null))) : null,
 
             !isDiffOpen && isConvView && trayOpen ? renderTraySheet() : null,
 
@@ -5523,7 +5630,20 @@ window.__ModuleLoader__.load({
               h('span', null, newGeneratingInfo.error),
               h(Button, { size: 'sm', variant: 'ghost', 'aria-label': t('close'), icon: h(IconCloseOutlineRegular, { size: 12 }), onClick: () => store.cancelGenerate(`new:${memorial.sessionId}`) })) : null,
 
-            !isBoard && !isDiffOpen && !toolbarCollapsed ? h('div', {
+            isFrozen && !isDiffOpen ? h('div', { className: 'mmp-frozen-strip', role: 'status' },
+              h('div', { className: 'mmp-row mmp-min0' },
+                h('span', { className: 'mmp-frozen-ico', 'aria-hidden': true }, h(IconTool, { kind: 'lock', size: 13 })),
+                h('span', { className: 'mmp-frozen-msg' }, tf(t, isBoard ? 'frozenBannerBoard' : 'frozenBanner', { v: frozenVer }))),
+              h('div', { className: 'mmp-update-acts' },
+                h(Button, {
+                  size: 'sm',
+                  variant: 'outline',
+                  disabled: freezeBusy,
+                  icon: h(IconTool, { kind: 'unlock', size: 13 }),
+                  onClick: () => void handleUnfreeze(),
+                }, freezeBusy ? t('unfreezing') : t('unfreeze')))) : null,
+
+            !isBoard && !isDiffOpen && !isFrozen && !toolbarCollapsed ? h('div', {
               ref: dockRef,
               className: 'mmp-tool-dock',
             },
@@ -5762,7 +5882,7 @@ window.__ModuleLoader__.load({
 
               decisionSections.length > 0 ? h('div', { className: 'mmp-decisions' },
                 decisionSections.map(sec => {
-                  const picked = Array.isArray(memorial.pickedOptions?.[sec.id]) ? memorial.pickedOptions[sec.id] : []
+                  const picked = Array.isArray(pickedDraft?.[sec.id]) ? pickedDraft[sec.id] : []
                   return h('div', { key: sec.id, className: 'mmp-dec-block' },
                     h('div', { className: 'mmp-row mmp-wrap' },
                       h('strong', null, sec.title || t('decisionTitle')),
@@ -5774,17 +5894,45 @@ window.__ModuleLoader__.load({
                           key: opt.id,
                           size: 'sm',
                           variant: selected ? 'primary' : 'outline',
+                          disabled: isFrozen || freezeBusy,
                           'aria-pressed': selected,
                           icon: selected ? h(IconCheckOutlineRegular, { size: 13 }) : undefined,
                           onClick: () => {
+                            if (isFrozen) return
                             const next = sec.multiSelect
                               ? (selected ? picked.filter(id => id !== opt.id) : [...picked, opt.id])
                               : (selected ? [] : [opt.id])
+                            setPickedDraft(prev => {
+                              const updated = { ...prev }
+                              if (next.length === 0) delete updated[sec.id]
+                              else updated[sec.id] = next
+                              return updated
+                            })
                             void tryEdit({ action: 'set_picked_options', sectionId: sec.id, optionIds: next })
                           },
                         }, opt.title, opt.recommended ? ` · ${t('decisionRecommended')}` : '')
                       })))
-                })) : null),
+                }),
+                h('div', { className: 'mmp-dec-foot' },
+                  h('span', { className: 'mmp-caption' },
+                    isFrozen
+                      ? tf(t, 'decisionFrozenHint', { v: frozenVer })
+                      : t('decisionFreezeHint')),
+                  isFrozen
+                    ? h(Button, {
+                      size: 'sm',
+                      variant: 'outline',
+                      disabled: freezeBusy,
+                      icon: h(IconTool, { kind: 'unlock', size: 13 }),
+                      onClick: () => void handleUnfreeze(),
+                    }, freezeBusy ? t('unfreezing') : t('unfreeze'))
+                    : h(Button, {
+                      size: 'sm',
+                      variant: 'primary',
+                      disabled: freezeBusy,
+                      icon: h(IconCheckCircleOutlineRegular, { size: 13 }),
+                      onClick: () => void handleFreeze(),
+                    }, freezeBusy ? t('freezing') : t('approveFreeze')))) : null),
 
             selectionPill && tool === 'read' ? h('div', {
               className: `mmp-sel-pop${selectionPill.flipBelow ? ' is-below' : ''}`,
@@ -5799,7 +5947,7 @@ window.__ModuleLoader__.load({
               onPointerDown: e => e.stopPropagation(),
               onMouseUp: e => e.stopPropagation(),
             },
-            h('button', {
+            !isFrozen ? h('button', {
               type: 'button',
               className: 'mmp-sel-act is-ink',
               onMouseDown: e => e.preventDefault(),
@@ -5807,16 +5955,16 @@ window.__ModuleLoader__.load({
             },
             h('span', { className: 'mmp-sel-dot', 'aria-hidden': true }),
             h(IconEditOutlineRegular, { size: 13 }),
-            h('span', null, t('selAnnotate'))),
-            h('button', {
+            h('span', null, t('selAnnotate'))) : null,
+            !isFrozen ? h('button', {
               type: 'button',
               className: 'mmp-sel-act',
               onMouseDown: e => e.preventDefault(),
               onClick: () => addSelectionAnnotation('question'),
             },
             h(IconQuestionOutlineRegular, { size: 13 }),
-            h('span', null, t('selAsk'))),
-            h('span', { className: 'mmp-sel-sep', 'aria-hidden': true }),
+            h('span', null, t('selAsk'))) : null,
+            !isFrozen ? h('span', { className: 'mmp-sel-sep', 'aria-hidden': true }) : null,
             wrapTip(t('selCopy'), h('button', {
               type: 'button',
               className: 'mmp-sel-act is-icon',
@@ -6043,7 +6191,7 @@ window.__ModuleLoader__.load({
                 h(Input, {
                   value: replyText,
                   disabled: sending || !memorial.sessionId,
-                  placeholder: isRunning ? t('queueHint') : t('replyPh'),
+                  placeholder: isFrozen ? t('replyPhFrozen') : (isRunning ? t('queueHint') : t('replyPh')),
                   onChange: e => setReplyText(e.target.value),
                   onKeyDown: onReplyKeyDown,
                 })),
@@ -6054,16 +6202,16 @@ window.__ModuleLoader__.load({
                   onClick: () => ctx.sidebarRight?.openTab?.('side-chat'),
                 })) : null,
                 h(Button, {
-                  size: 'sm', variant: 'outline', disabled: sending || !memorial.sessionId || !canAsk,
+                  size: 'sm', variant: isFrozen ? 'primary' : 'outline', disabled: sending || !memorial.sessionId || !canAsk,
                   title: t('askOnlyHint'),
                   icon: h(IconQuestionOutlineRegular, { size: 13 }),
                   onClick: () => void handleQuickDispatch('ask-only'),
                 }, t('sendAsk')),
-                h(Button, {
+                !isFrozen ? h(Button, {
                   size: 'sm', variant: 'primary', disabled: sending || !memorial.sessionId || !hasPendingFeedback,
                   icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
                   onClick: () => void handleQuickDispatch('revise'),
-                }, sending ? t('sending') : t('sendRevise'))))) : null,
+                }, sending ? t('sending') : t('sendRevise')) : null))) : null,
 
           toast?.action ? h('div', { className: 'mmp-toast-jump' },
             h(Button, { size: 'sm', variant: 'outline', icon: h(IconRightUpOutlineRegular, { size: 12 }), onClick: () => { toast.action.onClick(); setToast(null) } }, toast.action.label)) : null,
@@ -6561,9 +6709,23 @@ window.__ModuleLoader__.load({
               })
             }
             items.push({ type: 'separator', id: 'sep-in-1' })
+            items.push({
+              id: m.frozen ? 'unfreeze' : 'freeze',
+              label: m.frozen ? t('unfreeze') : t('approveFreeze'),
+              icon: m.frozen ? h(IconTool, { kind: 'unlock', size: 13 }) : h(IconCheckCircleOutlineRegular, { size: 13 }),
+            })
+            handlers.set(m.frozen ? 'unfreeze' : 'freeze', () => {
+              if (m.frozen) {
+                void store.operate({ action: 'unfreeze', memorialId: m.id })
+                  .then(() => showInboxToast(t('unfrozenToast'), 'success'), err => showInboxToast(err?.message || String(err)))
+              } else {
+                void store.operate({ action: 'freeze', memorialId: m.id })
+                  .then(res => showInboxToast(tf(t, 'frozenToast', { v: res?.result?.memorial?.frozenVersion ?? m.currentVersion }), 'success'), err => showInboxToast(err?.message || String(err)))
+              }
+            })
             items.push({ id: 'rename', label: t('renameItem'), icon: h(IconEditOutlineRegular, { size: 13 }) })
             handlers.set('rename', () => setRenameTarget(m))
-            if (m.sessionId) {
+            if (m.sessionId && !m.frozen) {
               const mGen = Boolean(snap.generating?.[m.id]?.startedAt > 0)
               items.push({ id: 'update', label: mGen ? t('cancelGen') : t('updateBtn'), icon: h(IconSparkleRegular, { size: 13 }) })
               handlers.set('update', () => {
@@ -6709,10 +6871,13 @@ window.__ModuleLoader__.load({
           latest?.summary?.conclusion ? h('p', { className: 'mmp-list-excerpt' }, latest.summary.conclusion) : null,
           h('div', { className: 'mmp-list-foot' },
             h('div', { className: 'mmp-list-meta' },
-              h('span', { className: `mmp-status-chip is-${statusTone}` },
+              item.frozen ? h('span', { className: 'mmp-status-chip is-frozen' },
+                h(IconTool, { kind: 'lock', size: 10 }),
+                tf(t, 'frozenBadge', { v: item.frozenVersion ?? item.currentVersion })) : null,
+              !(item.frozen && statusTone === 'done') ? h('span', { className: `mmp-status-chip is-${statusTone}` },
                 statusTone === 'decision'
                   ? t('statusNeedsDecision')
-                  : (statusTone === 'unread' ? t('statusUnread') : (statusTone === 'awaiting' ? t('statusAwaiting') : t('statusDone')))),
+                  : (statusTone === 'unread' ? t('statusUnread') : (statusTone === 'awaiting' ? t('statusAwaiting') : t('statusDone')))) : null,
               h('span', { className: 'mmp-ver-chip' }, `v${item.currentVersion}`),
               draftCount > 0 ? h('span', { className: 'mmp-dot-lbl is-ink' }, tf(t, 'trayToggle', { n: draftCount })) : null,
               activeRt ? h('span', { className: 'mmp-rt-mini' },
@@ -7368,6 +7533,7 @@ window.__ModuleLoader__.load({
 .mmp-status-chip.is-unread{color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-interactive-bg-hover)}
 .mmp-status-chip.is-decision{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));background:var(--dsw-alias-state-warn-tertiary)}
 .mmp-status-chip.is-awaiting{color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);border:.5px solid var(--dsw-alias-border-l2)}
+.mmp-status-chip.is-frozen{display:inline-flex;align-items:center;gap:4px;color:var(--dsw-alias-state-success-primary);background:var(--dsw-alias-state-success-tertiary,var(--dsw-alias-bg-layer-2));border:.5px solid color-mix(in srgb,var(--dsw-alias-state-success-primary) 26%,transparent)}
 .mmp-ver-chip{font-size:11px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
 .mmp-rt-mini{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .mmp-list-time{flex:none;font-size:11px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
@@ -7396,6 +7562,11 @@ window.__ModuleLoader__.load({
 .mmp-sess-tab .mmp-status-dot,.mmp-sess-tab .mmp-pin-ico{margin-top:0}
 .mmp-sess-tab-title{max-width:220px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .mmp-ver-pill{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary);padding:2px 6px}
+.mmp-frozen-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border:.5px solid color-mix(in srgb,var(--dsw-alias-state-success-primary) 30%,transparent);border-radius:999px;background:var(--dsw-alias-state-success-tertiary,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-state-success-primary);font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap}
+.mmp-frozen-tab-ico{flex:none;color:var(--dsw-alias-state-success-primary)}
+.mmp-frozen-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 18px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);font-size:12.5px;color:var(--dsw-alias-label-secondary)}
+.mmp-frozen-ico{flex:none;display:inline-flex;align-items:center;color:var(--dsw-alias-state-success-primary)}
+.mmp-frozen-msg{min-width:0;line-height:1.45}
 .mmp-rt-pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .mmp-mobile-back{display:none}
 .mmp-conv-dispatch{border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
@@ -7519,6 +7690,7 @@ window.__ModuleLoader__.load({
 .mmp-decisions{display:flex;flex-direction:column;gap:12px;margin-top:12px;padding-top:16px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .mmp-dec-block{display:flex;flex-direction:column;gap:8px}
 .mmp-dec-opts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mmp-dec-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:10px;border-top:.5px solid var(--dsw-alias-border-l1)}
 .mmp-att-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .mmp-att-diff{display:flex;flex-direction:column;gap:10px;padding:16px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1)}
 
@@ -7690,7 +7862,8 @@ window.__ModuleLoader__.load({
   .mmp-doc-topbar>.mmp-row{flex-wrap:wrap;gap:2px}
   .mmp-doc-topbar .mmp-caption,.mmp-doc-topbar .mmp-hide-sm,.mmp-rt-pill .mmp-hide-sm,.mmp-conv-dispatch .mmp-hide-sm{display:none}
   .mmp-tool-pill{gap:0;max-width:calc(100% - 8px);padding:3px;box-sizing:border-box}
-  .mmp-update-strip{align-items:flex-start;flex-wrap:wrap}
+  .mmp-update-strip,.mmp-frozen-strip{align-items:flex-start;flex-wrap:wrap}
+  .mmp-frozen-strip{padding:7px 10px}
   .mmp-assets-grid{grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),1fr))}
   .mmp-reply-input-wrap{flex:1 1 140px}
 }

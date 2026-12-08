@@ -613,6 +613,11 @@ function normalizeMemorial(raw) {
   const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : latestRev.capturedAt
   const pinned = Boolean(raw.pinned)
   const sortOrder = typeof raw.sortOrder === 'number' && Number.isFinite(raw.sortOrder) ? Math.round(raw.sortOrder) : null
+  const frozen = Boolean(raw.frozen)
+  const frozenAt = frozen && typeof raw.frozenAt === 'number' && Number.isFinite(raw.frozenAt) ? raw.frozenAt : null
+  const frozenVersion = frozen
+    ? (Number.isInteger(raw.frozenVersion) && raw.frozenVersion > 0 ? raw.frozenVersion : currentVersion)
+    : null
   const kind = raw.kind === 'board' ? 'board' : 'doc'
   const board = normalizeBoard(raw.board, title)
   const boardPath = typeof raw.boardPath === 'string' && raw.boardPath.trim()
@@ -627,6 +632,9 @@ function normalizeMemorial(raw) {
     workspacePath,
     title,
     reviewStatus,
+    frozen,
+    frozenAt,
+    frozenVersion,
     pinned,
     sortOrder,
     currentVersion,
@@ -638,6 +646,17 @@ function normalizeMemorial(raw) {
     lastDispatch,
     createdAt,
     updatedAt,
+  }
+}
+
+export function assertNotFrozen(memorial) {
+  if (memorial?.frozen) {
+    throw new OpError(
+      'Memorial is approved and frozen; unfreeze it in the Web UI or create a derived memorial',
+      'memorial_frozen',
+      409,
+      { frozenVersion: memorial.frozenVersion, frozenAt: memorial.frozenAt },
+    )
   }
 }
 
@@ -800,6 +819,7 @@ export function latestRevisionOf(memorial) {
 
 export function pendingDraftGroups(state, sessionId) {
   return findMemorialsBySession(state, sessionId)
+    .filter(memorial => !memorial.frozen)
     .map(memorial => ({
       memorial,
       items: memorial.annotations.filter(a => a.state === 'draft' && a.enabled),
@@ -1107,6 +1127,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     const createNew = rawOp.createNew === true
     const explicitId = typeof rawOp.memorialId === 'string' ? rawOp.memorialId.trim() : ''
     const existing = !createNew && explicitId ? findMemorial(state, explicitId) : null
+    if (existing) assertNotFrozen(existing)
 
     const bodyInput = manualBody ?? clampBytes(rawOp.body ?? rawOp.markdown ?? '', MAX_BODY_BYTES).trim()
     const summary = normalizeSummary(rawOp.summary ?? {
@@ -1180,6 +1201,9 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
           workspacePath,
           title,
           reviewStatus: nextReviewStatus,
+          frozen: false,
+          frozenAt: null,
+          frozenVersion: null,
           pinned: false,
           sortOrder: topSortOrderFor(state.memorials, false),
           currentVersion: nextVersion,
@@ -1195,6 +1219,9 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
           workspacePath,
           title,
           reviewStatus: nextReviewStatus,
+          frozen: false,
+          frozenAt: null,
+          frozenVersion: null,
           pinned: false,
           sortOrder: topSortOrderFor(state.memorials, false),
           currentVersion: nextVersion,
@@ -1305,7 +1332,69 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
     return pruneState({ version: 1, rev: state.rev + 1, settings: state.settings, memorials: nextMemorials })
   }
 
+  if (action === 'freeze') {
+    if (opCtx.author === 'agent') {
+      throw new OpError('Only a human can freeze a memorial', 'forbidden', 403)
+    }
+    let nextPicked = target.pickedOptions
+    let pickedChanged = false
+    if (isRecord(rawOp.pickedOptions)) {
+      const merged = { ...target.pickedOptions }
+      for (const [key, value] of Object.entries(rawOp.pickedOptions)) {
+        const cleanKey = clampText(key, 120)
+        if (!cleanKey) continue
+        let ids = []
+        if (Array.isArray(value)) {
+          ids = [...new Set(value.map(v => clampText(v, 120)).filter(Boolean))].slice(0, 10)
+        } else if (typeof value === 'string' && value.trim()) {
+          ids = [clampText(value, 120)]
+        }
+        if (ids.length === 0) delete merged[cleanKey]
+        else merged[cleanKey] = ids
+      }
+      if (JSON.stringify(merged) !== JSON.stringify(target.pickedOptions)) {
+        nextPicked = merged
+        pickedChanged = true
+      }
+    }
+    const alreadySameVersion = Boolean(target.frozen && target.frozenVersion === target.currentVersion)
+    if (alreadySameVersion && target.reviewStatus === 'done' && !target.lastDispatch && !pickedChanged) {
+      return { state, result: { memorial: target } }
+    }
+    const updated = {
+      ...target,
+      rev: nextDocRev(target),
+      frozen: true,
+      frozenAt: alreadySameVersion && typeof target.frozenAt === 'number' && Number.isFinite(target.frozenAt) ? target.frozenAt : now,
+      frozenVersion: target.currentVersion,
+      reviewStatus: 'done',
+      lastDispatch: null,
+      pickedOptions: nextPicked,
+      updatedAt: now,
+    }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
+  }
+
+  if (action === 'unfreeze') {
+    if (opCtx.author === 'agent') {
+      throw new OpError('Only a human can unfreeze a memorial', 'forbidden', 403)
+    }
+    if (!target.frozen) {
+      return { state, result: { memorial: target } }
+    }
+    const updated = {
+      ...target,
+      rev: nextDocRev(target),
+      frozen: false,
+      frozenAt: null,
+      frozenVersion: null,
+      updatedAt: now,
+    }
+    return { state: replaceMemorial(updated), result: { memorial: updated } }
+  }
+
   if (action === 'edit_document') {
+    assertNotFrozen(target)
     if (target.kind !== 'doc') throw new OpError('Only a document can be edited')
     if (!Number.isInteger(rawOp.expectedVersion) || rawOp.expectedVersion < 1) {
       throw new OpError('A positive expectedVersion is required')
@@ -1365,6 +1454,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
   }
 
   if (action === 'update_board') {
+    assertNotFrozen(target)
     if (rawOp.expectedBoardUpdatedAt !== undefined && rawOp.expectedBoardUpdatedAt !== (target.board?.updatedAt ?? 0)) {
       throw new OpError('Board changed since this edit', 'board_conflict', 409, { board: target.board })
     }
@@ -1382,6 +1472,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
   }
 
   if (action === 'patch_board') {
+    assertNotFrozen(target)
     const baseBoard = target.board ?? seedBoardFromMemorial(target)
     const patch = isRecord(rawOp.patch) ? rawOp.patch : rawOp
     const nextBoard = applyBoardPatch(baseBoard, patch, Math.max(now, (target.board?.updatedAt ?? 0) + 1))
@@ -1456,6 +1547,7 @@ export function applyNormalizedOp(state, rawOp, opCtx = {}) {
   }
 
   if (action === 'add_annotation') {
+    assertNotFrozen(target)
     const shape = normalizeShape(rawOp.shape)
     const note = clampText(rawOp.note, MAX_NOTE_CHARS)
     if (!note && !shape) throw new OpError('note or shape is required')

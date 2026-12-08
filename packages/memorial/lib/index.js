@@ -31,6 +31,7 @@ import {
   SECTION_TYPES,
   applyNormalizedOp,
   applyOp,
+  assertNotFrozen,
   buildDispatchPrompt,
   extractMarkdownImagePaths,
   findMemorial,
@@ -559,6 +560,7 @@ export function apply(ctx) {
         const existing = body.createNew === true
           ? null
           : (body.memorialId ? findMemorial(currentState, body.memorialId) : null)
+        if (existing) assertNotFrozen(existing)
         const latestRev = existing ? latestRevisionOf(existing) : null
         const conclusion = latestRev?.summary?.conclusion
           || collected.fallbackConclusion
@@ -853,6 +855,7 @@ export function apply(ctx) {
         const existing = body.createNew === true
           ? null
           : (body.memorialId ? findMemorial(currentState, body.memorialId) : null)
+        if (existing) assertNotFrozen(existing)
         const siblingTitles = findMemorialsBySession(currentState, sessionId)
           .filter(m => m.id !== existing?.id)
           .map(m => m.title)
@@ -939,6 +942,7 @@ export function apply(ctx) {
         const state = await readState()
         const memorial = findMemorial(state, body.memorialId)
         if (!memorial) throw new OpError('Memorial not found', 'not_found', 404)
+        if (mode === 'revise') assertNotFrozen(memorial)
         if (!validSessionId(memorial.sessionId)) {
           throw new OpError('Memorial is not linked to a session', 'missing_session', 400)
         }
@@ -1212,6 +1216,9 @@ export function apply(ctx) {
           title: m.title,
           sessionId: m.sessionId,
           reviewStatus: m.reviewStatus,
+          frozen: Boolean(m.frozen),
+          frozenVersion: m.frozenVersion ?? null,
+          frozenAt: m.frozenAt ?? null,
           currentVersion: m.currentVersion,
           conclusion: latestRevisionOf(m)?.summary?.conclusion ?? '',
           draftAnnotationCount: m.annotations.filter(a => a.state === 'draft').length,
@@ -1320,6 +1327,8 @@ export function apply(ctx) {
             memorialId: target.id,
             title: target.title,
             kind: target.kind,
+            frozen: Boolean(target.frozen),
+            frozenVersion: target.frozenVersion ?? null,
             boardPath: target.boardPath || '',
             board: target.board ?? null,
           }
@@ -1376,6 +1385,7 @@ export {
   REVIEW_STATUSES,
   SECTION_TYPES,
   applyOp,
+  assertNotFrozen,
   buildDispatchPrompt,
   extractMarkdownImagePaths,
   findMemorialsBySession,
