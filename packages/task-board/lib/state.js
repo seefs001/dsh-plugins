@@ -1243,6 +1243,8 @@ export function getSessionStaleStatus(state, sessionId) {
   const task = state.tasks.find(t => t.id === link.activeTaskId)
   if (!task) return null
   const project = state.projects.find(p => p.id === task.projectId) ?? null
+  const stage = state.stages.find(s => s.id === task.statusId) ?? null
+  const closed = isClosedCategory(stage?.category)
   const specRev = Number.isInteger(task.specRev) && task.specRev >= 1 ? task.specRev : 1
   const publishedSpecRev = Number.isInteger(task.publishedSpecRev) && task.publishedSpecRev >= 1
     ? Math.min(specRev, task.publishedSpecRev)
@@ -1257,7 +1259,7 @@ export function getSessionStaleStatus(state, sessionId) {
     boundSpecRev,
     publishedSpecRev,
     specRev,
-    stale: boundSpecRev < publishedSpecRev,
+    stale: !closed && boundSpecRev < publishedSpecRev,
     staleGate,
     warnEmitted: link.warnEmitted === true,
     projectId: task.projectId,
@@ -1277,15 +1279,7 @@ export function missingRequiredEvidences(state, task) {
   return required.filter(kind => !present.has(kind))
 }
 
-export function upsertAsBuiltSection(description, sectionBody) {
-  const desc = String(description ?? '').replace(/\r\n?/g, '\n')
-  const rawBody = String(sectionBody ?? '')
-    .replace(/\r\n?/g, '\n')
-    .trim()
-    .replace(/^#{1,3}\s+As-built\s*[·\-:]\s*Deviations from Plan[ \t]*(?:\n+|$)/i, '')
-    .trim()
-  const block = rawBody ? `${AS_BUILT_HEADING}\n\n${rawBody}` : AS_BUILT_HEADING
-  const lines = desc.split('\n')
+function findAsBuiltBounds(lines) {
   const headingRe = /^##\s+As-built\s*·\s*Deviations from Plan[ \t]*$/i
   let inFence = false
   let fenceChar = ''
@@ -1316,6 +1310,114 @@ export function upsertAsBuiltSection(description, sectionBody) {
       break
     }
   }
+  return { startIdx, endIdx }
+}
+
+function normalizeSpecBodyForDrift(description) {
+  const raw = String(description ?? '').replace(/\r\n?/g, '\n')
+  const lines = raw.split('\n')
+  const { startIdx, endIdx } = findAsBuiltBounds(lines)
+  const kept = startIdx >= 0
+    ? [...lines.slice(0, startIdx), ...lines.slice(endIdx)]
+    : lines
+  let inFence = false
+  let fenceChar = ''
+  let fenceLen = 0
+  const normalized = kept.map(line => {
+    const trimmedRight = line.replace(/[ \t]+$/, '')
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(trimmedRight)
+    if (fenceMatch) {
+      const token = fenceMatch[1]
+      if (!inFence) {
+        inFence = true
+        fenceChar = token[0]
+        fenceLen = token.length
+      } else if (token[0] === fenceChar && token.length >= fenceLen) {
+        inFence = false
+      }
+      return trimmedRight
+    }
+    if (inFence) return trimmedRight
+    return trimmedRight.replace(/^([ \t]*[-*+][ \t]+\[)[xX](\](?:[ \t]+|$))/, '$1 $2')
+  })
+  return normalized.join('\n').replace(/^\n+|\n+$/g, '').replace(/\n{3,}/g, '\n\n')
+}
+
+export function hasSpecContentChanged(prevTitle, prevDescription, nextTitle, nextDescription) {
+  if (String(prevTitle ?? '').trim() !== String(nextTitle ?? '').trim()) return true
+  return normalizeSpecBodyForDrift(prevDescription) !== normalizeSpecBodyForDrift(nextDescription)
+}
+
+export function activeBoundSessionIds(state, taskId) {
+  if (!state || !isId(taskId)) return []
+  const out = []
+  for (const [sid, link] of Object.entries(state.sessionLinks ?? {})) {
+    if (link?.activeTaskId === taskId) out.push(sid)
+  }
+  return out
+}
+
+export function resolveNextSpecRevisions(state, existing, { title, description, actorSessionId = null } = {}) {
+  const prevSpecRev = Number.isInteger(existing.specRev) && existing.specRev >= 1 ? existing.specRev : 1
+  const prevPublishedSpecRev = Number.isInteger(existing.publishedSpecRev) && existing.publishedSpecRev >= 1
+    ? Math.min(prevSpecRev, existing.publishedSpecRev)
+    : 1
+  const specChanged = hasSpecContentChanged(existing.title, existing.description, title, description)
+  if (!specChanged) {
+    return {
+      specChanged: false,
+      specRev: prevSpecRev,
+      publishedSpecRev: prevPublishedSpecRev,
+      syncBoundSessionId: null,
+    }
+  }
+  const specRev = prevSpecRev + 1
+  const boundSids = activeBoundSessionIds(state, existing.id)
+  if (boundSids.length === 0) {
+    return {
+      specChanged: true,
+      specRev,
+      publishedSpecRev: specRev,
+      syncBoundSessionId: null,
+    }
+  }
+  if (
+    isId(actorSessionId)
+    && prevSpecRev === prevPublishedSpecRev
+    && boundSids.length === 1
+    && boundSids[0] === actorSessionId
+  ) {
+    const link = state.sessionLinks?.[actorSessionId]
+    const bound = Number.isInteger(link?.boundSpecRev) && link.boundSpecRev >= 1
+      ? link.boundSpecRev
+      : prevPublishedSpecRev
+    if (bound >= prevPublishedSpecRev) {
+      return {
+        specChanged: true,
+        specRev,
+        publishedSpecRev: specRev,
+        syncBoundSessionId: actorSessionId,
+      }
+    }
+  }
+  return {
+    specChanged: true,
+    specRev,
+    publishedSpecRev: prevPublishedSpecRev,
+    syncBoundSessionId: null,
+  }
+}
+
+export function upsertAsBuiltSection(description, sectionBody) {
+  const desc = String(description ?? '').replace(/\r\n?/g, '\n')
+  const rawBody = String(sectionBody ?? '')
+    .replace(/\r\n?/g, '\n')
+    .trim()
+    .replace(/^#{1,3}\s+As-built\s*[·\-:]\s*Deviations from Plan[ \t]*(?:\n+|$)/i, '')
+    .trim()
+  const block = rawBody ? `${AS_BUILT_HEADING}\n\n${rawBody}` : AS_BUILT_HEADING
+  const lines = desc.split('\n')
+  const { startIdx, endIdx } = findAsBuiltBounds(lines)
   let merged
   if (startIdx >= 0) {
     const before = lines.slice(0, startIdx).join('\n').trimEnd()
@@ -1559,12 +1661,14 @@ function updateSingleTask(state, op, ctx = {}) {
   }
 
   const completedAt = nowClosed ? (wasClosed ? existing.completedAt ?? now : now) : null
-  const prevSpecRev = Number.isInteger(existing.specRev) && existing.specRev >= 1 ? existing.specRev : 1
-  const prevPublishedSpecRev = Number.isInteger(existing.publishedSpecRev) && existing.publishedSpecRev >= 1
-    ? Math.min(prevSpecRev, existing.publishedSpecRev)
-    : 1
-  const specChanged = title !== existing.title || description !== existing.description
-  const specRev = specChanged ? prevSpecRev + 1 : prevSpecRev
+  const actorSessionId = ctx.author === 'agent' && isId(ctx.sessionId)
+    ? ctx.sessionId
+    : (op.syncOriginSession === true && isId(op.sessionId ?? ctx.sessionId) ? (op.sessionId ?? ctx.sessionId) : null)
+  const { specRev, publishedSpecRev, syncBoundSessionId } = resolveNextSpecRevisions(working, existing, {
+    title,
+    description,
+    actorSessionId,
+  })
 
   const updated = {
     ...existing,
@@ -1579,7 +1683,7 @@ function updateSingleTask(state, op, ctx = {}) {
     dueAt,
     evidences,
     specRev,
-    publishedSpecRev: prevPublishedSpecRev,
+    publishedSpecRev,
     version: existing.version + 1,
     updatedAt: now,
     completedAt,
@@ -1598,8 +1702,21 @@ function updateSingleTask(state, op, ctx = {}) {
     tasks = reindexStageTasks(tasks, statusId, existing.id, tasks.filter(t => t.statusId === statusId).length)
   }
 
+  let sessionLinks = working.sessionLinks
+  if (syncBoundSessionId && sessionLinks?.[syncBoundSessionId]?.activeTaskId === existing.id) {
+    sessionLinks = {
+      ...sessionLinks,
+      [syncBoundSessionId]: {
+        ...sessionLinks[syncBoundSessionId],
+        boundSpecRev: publishedSpecRev,
+        warnEmitted: false,
+        updatedAt: now,
+      },
+    }
+  }
+
   const finalTask = tasks.find(t => t.id === existing.id)
-  const next = { ...working, projects, tasks }
+  const next = { ...working, projects, tasks, sessionLinks }
   return { state: next, task: finalTask, identifier: taskIdentifier(next, finalTask) }
 }
 
@@ -2197,7 +2314,33 @@ export function applyOp(state, op, ctx = {}) {
       const sessionIds = [sessionId, ...existing.sessionIds.filter(id => id !== sessionId)].slice(0, MAX_SESSIONS_PER_TASK)
       let primarySessionId = op.makePrimary === false && existing.primarySessionId ? existing.primarySessionId : sessionId
       if (!sessionIds.includes(primarySessionId)) primarySessionId = sessionIds[0] ?? null
-      const updated = { ...existing, sessionIds, primarySessionId, version: existing.version + 1, updatedAt: now }
+      const existingSpecRev = Number.isInteger(existing.specRev) && existing.specRev >= 1 ? existing.specRev : 1
+      const existingPubRev = Number.isInteger(existing.publishedSpecRev) && existing.publishedSpecRev >= 1
+        ? Math.min(existingSpecRev, existing.publishedSpecRev)
+        : 1
+      const prevLink = state.sessionLinks?.[sessionId]
+      const alreadyBoundToTask = prevLink?.activeTaskId === existing.id
+      const hasOtherActive = activeBoundSessionIds(state, existing.id).some(sid => sid !== sessionId)
+      const syncToLatest = op.setActive !== false && (op.syncSpec === true || (!alreadyBoundToTask && !hasOtherActive))
+      const nextPublishedSpecRev = syncToLatest && !hasOtherActive ? existingSpecRev : existingPubRev
+      const prevBound = Number.isInteger(prevLink?.boundSpecRev) && prevLink.boundSpecRev >= 1
+        ? prevLink.boundSpecRev
+        : existingPubRev
+      const nextBoundSpecRev = alreadyBoundToTask && op.syncSpec !== true
+        ? prevBound
+        : (syncToLatest ? existingSpecRev : nextPublishedSpecRev)
+      const nextWarnEmitted = alreadyBoundToTask && op.syncSpec !== true
+        ? prevLink?.warnEmitted === true
+        : false
+      const updated = {
+        ...existing,
+        sessionIds,
+        primarySessionId,
+        specRev: existingSpecRev,
+        publishedSpecRev: nextPublishedSpecRev,
+        version: existing.version + 1,
+        updatedAt: now,
+      }
       const tasks = state.tasks.map(t => (t.id === existing.id ? updated : t))
       const sessionLinks = op.setActive === false
         ? state.sessionLinks
@@ -2205,8 +2348,8 @@ export function applyOp(state, op, ctx = {}) {
             ...state.sessionLinks,
             [sessionId]: {
               activeTaskId: existing.id,
-              boundSpecRev: Number.isInteger(existing.publishedSpecRev) && existing.publishedSpecRev >= 1 ? existing.publishedSpecRev : 1,
-              warnEmitted: false,
+              boundSpecRev: nextBoundSpecRev,
+              warnEmitted: nextWarnEmitted,
               updatedAt: now,
             },
           }
@@ -2554,6 +2697,7 @@ export function applyOp(state, op, ctx = {}) {
         const updateRes = updateSingleTask(state, {
           taskId: op.taskId,
           expectedVersion: op.expectedVersion,
+          ...(sessionId ? { sessionId, syncOriginSession: true } : {}),
           ...(patch.title !== undefined ? { title: patch.title } : {}),
           ...(patch.description !== undefined ? { description: patch.description } : {}),
           ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),

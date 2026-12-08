@@ -1769,17 +1769,33 @@ window.__ModuleLoader__.load({
       return best ?? { state: 'idle', sessionId: task.primarySessionId ?? null }
     }
 
-    function hasUnpublishedSpec(task) {
-      if (!task || !Array.isArray(task.sessionIds) || task.sessionIds.length === 0) return false
+    function hasUnpublishedSpec(state, task) {
+      if (!state || !task) return false
+      const stage = state.stages?.find(s => s.id === task.statusId) ?? null
+      if (stage && (stage.category === 'completed' || stage.category === 'cancelled')) return false
+      const project = state.projects?.find(p => p.id === task.projectId) ?? null
+      if (project?.staleGate === 'off') return false
       const specRev = Number.isInteger(task.specRev) && task.specRev >= 1 ? task.specRev : 1
       const published = Number.isInteger(task.publishedSpecRev) && task.publishedSpecRev >= 1 ? task.publishedSpecRev : 1
-      return specRev > published
+      if (specRev <= published) return false
+      const links = state.sessionLinks
+      if (!links || typeof links !== 'object') return false
+      for (const link of Object.values(links)) {
+        if (link?.activeTaskId !== task.id) continue
+        const bound = Number.isInteger(link.boundSpecRev) && link.boundSpecRev >= 1 ? link.boundSpecRev : published
+        if (bound < specRev) return true
+      }
+      return false
     }
 
     function isSessionStaleForTask(state, runtime, task, sid) {
       if (!task || !sid) return false
+      const stage = state?.stages?.find(s => s.id === task.statusId) ?? null
+      if (stage && (stage.category === 'completed' || stage.category === 'cancelled')) return false
+      const project = state?.projects?.find(p => p.id === task.projectId) ?? null
+      if (project?.staleGate === 'off') return false
       const binding = runtime?.[sid]?.binding
-      if (binding && binding.taskId === task.id) return binding.stale === true
+      if (binding && binding.taskId === task.id) return binding.stale === true && binding.staleGate !== 'off'
       const link = state?.sessionLinks?.[sid]
       if (!link || link.activeTaskId !== task.id) return false
       const published = Number.isInteger(task.publishedSpecRev) && task.publishedSpecRev >= 1 ? task.publishedSpecRev : 1
@@ -6199,7 +6215,7 @@ window.__ModuleLoader__.load({
                 const sTitle = sessionTitleOf(sid)
                 const label = sTitle || sid.slice(0, 8)
                 const selected = sid === activeSessionId
-                const isStale = rt.binding?.taskId === task?.id && rt.binding?.stale === true
+                const isStale = rt.binding?.taskId === task?.id && rt.binding?.stale === true && rt.binding?.staleGate !== 'off'
                 return h('button', {
                   key: sid,
                   type: 'button',
@@ -6216,7 +6232,7 @@ window.__ModuleLoader__.load({
               : h('div', { className: 'tbp-embed-single', title: sessionTitleOf(activeSessionId) || activeSessionId || '' },
                 h(StateDot, { state: dotStateOf(activeRtState), size: activeRtState === 'running' ? 11 : 7 }),
                 h('span', { className: 'tbp-embed-tab-txt' }, singleTitle),
-                activeRt?.binding?.taskId === task?.id && activeRt?.binding?.stale === true
+                activeRt?.binding?.taskId === task?.id && activeRt?.binding?.stale === true && activeRt?.binding?.staleGate !== 'off'
                   ? h(Tag, { tone: 'warning' }, t('specStaleBadge'))
                   : null),
             wrapTip(t('newLinkedChat'), h('button', {
@@ -7826,7 +7842,7 @@ window.__ModuleLoader__.load({
         )
         const requiredEvidenceSet = React.useMemo(() => new Set(requiredEvidences), [requiredEvidences])
         const verifiedRequiredCount = requiredEvidences.length - missingEvidences.length
-        const taskHasUnpublishedSpec = hasUnpublishedSpec(task)
+        const taskHasUnpublishedSpec = hasUnpublishedSpec(state, task)
         const taskHasAsBuilt = hasAsBuiltSection(activeSpecMd || task.description)
         const canShowAsBuilt = isReviewOrDoneStage(currentStage) || task.sessionIds.length > 0 || Boolean(project?.cwd)
 
@@ -10162,7 +10178,7 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const taskHasUnpublishedSpec = hasUnpublishedSpec(task)
+        const taskHasUnpublishedSpec = hasUnpublishedSpec(state, task)
         const taskHasAsBuilt = hasAsBuiltSection(activeSpecMd || task.description)
         const canShowAsBuilt = isReviewOrDoneStage(currentStage) || task.sessionIds.length > 0 || Boolean(project?.cwd)
 

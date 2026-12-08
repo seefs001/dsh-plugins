@@ -2045,7 +2045,7 @@ export function apply(ctx) {
         const { state: nextState, result } = await mutate(current => {
           const currentTask = resolveTask(current, task.id)
           if (!currentTask) throw new OpError(`Task "${task.id}" not found`, 'not_found', 404)
-          let step = applyOp(current, { action: 'link_session', taskId: currentTask.id, sessionId, setActive: true })
+          let step = applyOp(current, { action: 'link_session', taskId: currentTask.id, sessionId, setActive: true, syncSpec: true })
           if (mode !== 'blank') {
             const currentStage = step.state.stages.find(s => s.id === step.result.task.statusId)
             if (currentStage?.category === 'unstarted') {

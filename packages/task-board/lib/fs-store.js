@@ -53,6 +53,7 @@ import {
   normalizeCwd,
   normalizeGenerateModel,
   normalizeKickoffTemplate,
+  resolveNextSpecRevisions,
   normalizeRoutineModel,
   normalizeState,
   pruneState,
@@ -2547,6 +2548,7 @@ export function createBoardFsStore({
 
     let nextSpecRev = 1
     let nextPublishedSpecRev = 1
+    let syncBoundSessionId = null
     if (!existing) {
       if (data.publishedSpecRev !== undefined && data.publishedSpecRev !== null && data.publishedSpecRev !== 1) {
         return makeErr(path, 'invalid_field', {
@@ -2571,9 +2573,14 @@ export function createBoardFsStore({
           hint: 'publishedSpecRev is human-published and cannot be modified directly.',
         })
       }
-      const specChanged = title !== existing.title || body !== existing.description
-      nextSpecRev = specChanged ? curSpecRev + 1 : curSpecRev
-      nextPublishedSpecRev = curPublishedSpecRev
+      const nextSpec = resolveNextSpecRevisions(state, existing, {
+        title,
+        description: body,
+        actorSessionId: sessionId ?? null,
+      })
+      nextSpecRev = nextSpec.specRev
+      nextPublishedSpecRev = nextSpec.publishedSpecRev
+      syncBoundSessionId = nextSpec.syncBoundSessionId
     }
 
     const prevStageCategory = existing ? state.stages.find(s => s.id === existing.statusId)?.category : null
@@ -2686,6 +2693,7 @@ export function createBoardFsStore({
         explicitPosition,
         draftName: info.draftName ?? null,
         sessionId: sessionId ?? null,
+        syncBoundSessionId,
       },
       receipt: {
         id: identifier,
@@ -3560,8 +3568,19 @@ export function createBoardFsStore({
           }
           return t
         })
+        const sessionLinks = meta.syncBoundSessionId && current.sessionLinks?.[meta.syncBoundSessionId]?.activeTaskId === meta.task.id
+          ? {
+              ...current.sessionLinks,
+              [meta.syncBoundSessionId]: {
+                ...current.sessionLinks[meta.syncBoundSessionId],
+                boundSpecRev: meta.task.publishedSpecRev,
+                warnEmitted: false,
+                updatedAt: now,
+              },
+            }
+          : current.sessionLinks
         return {
-          state: pruneState({ ...current, rev: current.rev + 1, projects, tasks }),
+          state: pruneState({ ...current, rev: current.rev + 1, projects, tasks, sessionLinks }),
           result: { task: meta.task, identifier: meta.identifier },
         }
       }, { changePath: targetPath })

@@ -988,6 +988,7 @@ export function createSpecEditorViews(ctx) {
     const lastEmittedRef = React.useRef(initialSeed)
     const richEditedRef = React.useRef(false)
     const didInitSyncRef = React.useRef(false)
+    const prevLocRevRef = React.useRef(locRev)
     const modeRef = React.useRef('rich')
     const slashStateRef = React.useRef(null)
     const slashIdxRef = React.useRef(0)
@@ -1590,9 +1591,14 @@ export function createSpecEditorViews(ctx) {
         },
         onUpdate({ editor: cur }) {
           if (modeRef.current === 'rich') {
-            richEditedRef.current = true
             const md = proseMirrorDocToMarkdown(cur.getJSON())
-            commitLocalMarkdown(md)
+            if (md === committedRef.current || md === committedNormRef.current) {
+              richEditedRef.current = false
+              commitLocalMarkdown(committedRef.current)
+            } else {
+              richEditedRef.current = true
+              commitLocalMarkdown(md)
+            }
             publishTelemetry(extractTelemetryFromDoc(cur.state.doc))
           }
           setTick(n => n + 1)
@@ -1616,6 +1622,7 @@ export function createSpecEditorViews(ctx) {
       })
 
       editorRef.current = ed
+      if (!richEditedRef.current) committedNormRef.current = proseMirrorDocToMarkdown(ed.getJSON())
       setEditor(ed)
       publishTelemetry(extractTelemetryFromDoc(ed.state.doc))
       if (autoFocusRef.current) requestAnimationFrame(() => { if (!ed.isDestroyed) ed.commands.focus('end') })
@@ -1631,8 +1638,12 @@ export function createSpecEditorViews(ctx) {
     }, [resolveImageUrl, executeSlashCommand, triggerSave, openLinkEditor, uploadFiles, commitLocalMarkdown, publishTelemetry, syncFloatingUi])
 
     React.useEffect(() => {
+      if (prevLocRevRef.current === locRev) return
+      prevLocRevRef.current = locRev
       const ed = editorRef.current
-      if (ed && !ed.isDestroyed) ed.view.dispatch(ed.state.tr.setMeta('localeChange', locRev))
+      if (ed && !ed.isDestroyed) {
+        ed.view.dispatch(ed.state.tr.setMeta('localeChange', locRev).setMeta('skipTrailingNode', true))
+      }
     }, [locRev])
 
     React.useEffect(() => {
@@ -1671,6 +1682,7 @@ export function createSpecEditorViews(ctx) {
       if (ed && !ed.isDestroyed) {
         const parsed = markdownToProseMirrorDoc(effectiveExternal, { resolveImageUrl })
         ed.commands.setContent(parsed, { emitUpdate: false })
+        committedNormRef.current = proseMirrorDocToMarkdown(ed.getJSON())
         setTick(n => n + 1)
         setCtxBlock(findContextBlock(ed, canvasRef.current))
         publishTelemetry(extractTelemetryFromDoc(ed.state.doc))
