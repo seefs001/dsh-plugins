@@ -5222,7 +5222,7 @@ window.__ModuleLoader__.load({
         const editingAnn = visibleAnns.find(a => a.id === editingAnnId) ?? null
         const selectedAnn = canvasAnns.find(a => a.id === selectedAnnId) ?? null
         const isRunning = rt?.state === 'running' || rt?.state === 'needs_attention'
-        const rtDot = rt?.state === 'running' ? 'ongoing' : rt?.state === 'needs_attention' ? 'warning' : 'idle'
+        const rtDot = rt?.state === 'running' ? 'ongoing' : rt?.state === 'needs_attention' ? ((rt.reason === 'error' || rt.reason === 'interrupted') ? 'error' : 'warning') : 'idle'
 
         const isBoard = memorial.kind === 'board'
         const hasDocBody = Boolean(String(memorial.revisions?.at(-1)?.body ?? '').trim())
@@ -7362,7 +7362,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'mmp-ver-chip' }, `v${item.currentVersion}`),
               draftCount > 0 ? h('span', { className: 'mmp-dot-lbl is-ink' }, tf(t, 'trayToggle', { n: draftCount })) : null,
               activeRt ? h('span', { className: 'mmp-rt-mini' },
-                h(StateDot, { state: rtInfo.state === 'running' ? 'ongoing' : 'warning', size: rtInfo.state === 'running' ? undefined : 7 }),
+                h(StateDot, { state: rtInfo.state === 'running' ? 'ongoing' : (rtInfo.reason === 'error' || rtInfo.reason === 'interrupted') ? 'error' : 'warning', size: rtInfo.state === 'running' ? undefined : 7 }),
                 rtInfo.state === 'running' ? t('rtRunning') : t('rtAttention')) : null),
             h('span', { className: 'mmp-list-time' }, formatRelTime(item.updatedAt, t)))),
           h(Button, {
@@ -7479,7 +7479,7 @@ window.__ModuleLoader__.load({
                       onClick: e => openInboxMenu(e, { kind: 'group', sessionId: grp.sessionId }),
                       onContextMenu: e => openInboxMenu(e, { kind: 'group', sessionId: grp.sessionId }),
                     },
-                      grpActiveRt ? h(StateDot, { state: grpRt.state === 'running' ? 'ongoing' : 'warning', size: grpRt.state === 'running' ? undefined : 7 }) : null,
+                      grpActiveRt ? h(StateDot, { state: grpRt.state === 'running' ? 'ongoing' : (grpRt.reason === 'error' || grpRt.reason === 'interrupted') ? 'error' : 'warning', size: grpRt.state === 'running' ? undefined : 7 }) : null,
                       h('span', { className: 'mmp-group-title mmp-ellip', title: grp.title }, grp.title),
                       h('span', { className: 'mmp-group-count' }, String(grp.items.length)),
                       h(IconEllipsisOutlineRegular, { size: 14, 'aria-hidden': true })),

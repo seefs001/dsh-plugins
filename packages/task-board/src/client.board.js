@@ -127,6 +127,9 @@ window.__ModuleLoader__.load({
     const LABEL_COLORS = ['#7c3aed', '#4f46e5', '#0284c7', '#059669', '#ca8a04', '#ea580c', '#dc2626', '#db2777', '#475569']
     const RUNTIME_RANK = { needs_attention: 3, running: 2, ready: 1, idle: 0 }
     const TRIAGE_RANK = { needs_attention: 3, ready: 2, running: 1, idle: 0 }
+    const isErrorRuntime = rt => Boolean(rt && rt.state === 'needs_attention' && (rt.reason === 'error' || rt.reason === 'interrupted'))
+    const runtimeRankOf = rt => (isErrorRuntime(rt) ? 4 : (RUNTIME_RANK[rt?.state] ?? 0))
+    const triageRankOf = rt => (isErrorRuntime(rt) ? 4 : (TRIAGE_RANK[rt?.state] ?? 0))
 
     let mdLabelsCache = { key: '', value: null }
     const markdownLabels = t => {
@@ -229,6 +232,7 @@ window.__ModuleLoader__.load({
       reason_approval: 'Approval',
       reason_question: 'Question',
       reason_error: 'Error',
+      reason_interrupted: 'Interrupted',
       reason_blocked: 'Blocked',
       reason_max_tokens: 'Max tokens',
       openChat: 'Open chat',
@@ -381,7 +385,7 @@ window.__ModuleLoader__.load({
       deleteLabelUsedConfirm: 'Label “{name}” is used by {n} other task(s). Delete it?',
       noLabelsYet: 'No labels yet. Create one below.',
       turnEndMoveLabel: 'Auto-move In Progress task on turn end',
-      turnEndMoveHint: 'When a linked chat ends a turn while the task is still in the first In Progress stage, move it automatically. Errors and blockers move to Needs Me; replying pulls Todo or Needs Me back to In Progress.',
+      turnEndMoveHint: 'When a linked chat finishes normally while the task is in the first In Progress stage, move it automatically. Abnormal interruptions always move it to Needs Me; replying pulls Todo or Needs Me back to In Progress.',
       turnEndMove_off: 'Off',
       turnEndMove_waiting: 'Move to Needs Me',
       turnEndMove_review: 'Move to Review',
@@ -721,7 +725,7 @@ window.__ModuleLoader__.load({
       setTitle: 'Task Board',
       setDesc: 'Configure automatic board behavior across DSH conversations.',
       setTurnEndMove: 'Auto-move In Progress task on turn end',
-      setTurnEndMoveHint: 'When a linked chat ends a turn while the task is still in the first In Progress stage, move it automatically. Errors and blockers move to Needs Me; replying pulls Todo or Needs Me back to In Progress.',
+      setTurnEndMoveHint: 'When a linked chat finishes normally while the task is in the first In Progress stage, move it automatically. Abnormal interruptions always move it to Needs Me; replying pulls Todo or Needs Me back to In Progress.',
       setOpenBoard: 'Open Task Board',
       setSaved: 'Saved',
       genTitle: 'Generate tasks from chat',
@@ -1064,6 +1068,7 @@ window.__ModuleLoader__.load({
       reason_approval: '待审批',
       reason_question: '待回答',
       reason_error: '报错',
+      reason_interrupted: '异常中断',
       reason_blocked: '阻塞',
       reason_max_tokens: '达上限',
       openChat: '打开对话',
@@ -1216,7 +1221,7 @@ window.__ModuleLoader__.load({
       deleteLabelUsedConfirm: '标签“{name}”还用于其他 {n} 个任务，确认删除？',
       noLabelsYet: '暂无标签，可在下方创建。',
       turnEndMoveLabel: 'Agent 回合结束时自动流转',
-      turnEndMoveHint: '关联对话结束回合且任务仍处于首个进行中阶段时自动移出；异常中断会移入 Needs Me；回复继续对话时会将待办或 Needs Me 拉回进行中。',
+      turnEndMoveHint: '关联对话正常结束且任务处于首个进行中阶段时自动移出；异常中断始终会移入 Needs Me；回复继续对话时会将待办或 Needs Me 拉回进行中。',
       turnEndMove_off: '关闭',
       turnEndMove_waiting: '移入 Needs Me',
       turnEndMove_review: '移入 Review',
@@ -1556,7 +1561,7 @@ window.__ModuleLoader__.load({
       setTitle: '任务看板',
       setDesc: '配置任务看板与对话的联动行为。',
       setTurnEndMove: 'Agent 回合结束时自动流转',
-      setTurnEndMoveHint: '关联对话结束回合且任务仍处于首个进行中阶段时自动移出；异常中断会移入 Needs Me；回复继续对话时会将待办或 Needs Me 拉回进行中。',
+      setTurnEndMoveHint: '关联对话正常结束且任务处于首个进行中阶段时自动移出；异常中断始终会移入 Needs Me；回复继续对话时会将待办或 Needs Me 拉回进行中。',
       setOpenBoard: '打开任务看板',
       setSaved: '已保存',
       genTitle: '从对话生成任务',
@@ -1875,7 +1880,7 @@ window.__ModuleLoader__.load({
       for (const sid of task.sessionIds ?? []) {
         const entry = runtime?.[sid]
         if (!entry) continue
-        if (!best || (RUNTIME_RANK[entry.state] ?? 0) > (RUNTIME_RANK[best.state] ?? 0)) {
+        if (!best || runtimeRankOf(entry) > runtimeRankOf(best)) {
           best = { ...entry, sessionId: sid }
         }
       }
@@ -3257,11 +3262,18 @@ window.__ModuleLoader__.load({
         return React.useSyncExternalStore(sub, getSnap)
       }
 
-      const dotStateOf = st => (st === 'needs_attention' ? 'warning' : st === 'running' ? 'ongoing' : st === 'ready' ? 'done' : 'idle')
+      const dotStateOf = rt => {
+        if (!rt) return 'idle'
+        if (typeof rt === 'string') return rt === 'needs_attention' ? 'warning' : rt === 'running' ? 'ongoing' : rt === 'ready' ? 'done' : 'idle'
+        if (isErrorRuntime(rt)) return 'error'
+        return rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'ongoing' : rt.state === 'ready' ? 'done' : 'idle'
+      }
 
       function RuntimeBadge({ rt, onClick }) {
         if (!rt || rt.state === 'idle') return null
-        const dotState = rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'ongoing' : 'done'
+        const isErr = isErrorRuntime(rt)
+        const dotState = dotStateOf(rt)
+        const rtAttr = isErr ? 'error' : rt.state
         const reasonKey = rt.state === 'needs_attention' && rt.reason ? `reason_${rt.reason}` : `rt_${rt.state}`
         const reasonLabel = t(reasonKey)
         const tip = [reasonLabel, rt.detail].filter(Boolean).join(' · ')
@@ -3270,7 +3282,7 @@ window.__ModuleLoader__.load({
           ? h('button', {
             type: 'button',
             className: 'tbp-rt-pill is-clickable',
-            'data-rt': rt.state,
+            'data-rt': rtAttr,
             'aria-label': `${reasonLabel} · ${t('openChat')}`,
             onClick: e => {
               e.stopPropagation()
@@ -3279,7 +3291,7 @@ window.__ModuleLoader__.load({
           },
           h(StateDot, { state: dotState, size: dotState === 'ongoing' ? undefined : 8 }),
           h('span', null, reasonLabel))
-          : h('span', { className: 'tbp-rt-pill', 'data-rt': rt.state },
+          : h('span', { className: 'tbp-rt-pill', 'data-rt': rtAttr },
             h(StateDot, { state: dotState, size: dotState === 'ongoing' ? undefined : 8 }),
             h('span', null, reasonLabel))
         return wrapTip(tip, pill, 'top')
@@ -3620,9 +3632,9 @@ window.__ModuleLoader__.load({
                 task.priority && task.priority !== 'none' ? h('span', { className: 'tbp-hover-prio' }, t(`prio_${task.priority}`)) : null),
               h('div', { className: 'tbp-hover-title' }, task.title),
               descPreview ? h('p', { className: 'tbp-hover-desc' }, descPreview) : null,
-              rt?.detail ? h('div', { className: 'tbp-hover-rt' },
-                h(StateDot, { state: dotStateOf(rt.state), size: rt.state === 'running' ? undefined : 7 }),
-                h('span', null, rt.detail)) : null,
+              (rt?.detail || isErrorRuntime(rt)) ? h('div', { className: 'tbp-hover-rt' },
+                h(StateDot, { state: dotStateOf(rt), size: rt.state === 'running' ? undefined : 7 }),
+                h('span', null, rt.detail || t(`reason_${rt.reason}`))) : null,
               hoverLinks.length > 0 ? h('div', { className: 'tbp-hover-links' },
                 hoverLinks.map(lk => h('span', { key: lk.id, className: 'tbp-hover-link' }, lk.title || lk.target))) : null),
           })
@@ -6528,7 +6540,7 @@ window.__ModuleLoader__.load({
         React.useEffect(() => {
           if (retention.status !== 'ready' || !activeSessionId || retention.sessionId !== activeSessionId) return
           if (typeof document !== 'undefined' && document.hidden) return
-          if (activeRtState === 'ready' || (activeRtState === 'needs_attention' && activeRtReason === 'error')) {
+          if (activeRtState === 'ready') {
             void store.ackRuntime?.(activeSessionId)
           }
         }, [retention.status, retention.sessionId, activeSessionId, activeRtState, activeRtReason])
@@ -6599,12 +6611,12 @@ window.__ModuleLoader__.load({
                   title: sTitle || sid,
                   onClick: () => onSelectSessionId?.(sid),
                 },
-                h(StateDot, { state: dotStateOf(rt.state), size: rt.state === 'running' ? undefined : 7 }),
+                h(StateDot, { state: dotStateOf(rt), size: rt.state === 'running' ? undefined : 7 }),
                 h('span', { className: 'tbp-embed-tab-txt' }, label),
                 isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null)
               })
               : h('div', { className: 'tbp-embed-single', title: sessionTitleOf(activeSessionId) || activeSessionId || '' },
-                h(StateDot, { state: dotStateOf(activeRtState), size: activeRtState === 'running' ? undefined : 7 }),
+                h(StateDot, { state: dotStateOf(activeRt), size: activeRtState === 'running' ? undefined : 7 }),
                 h('span', { className: 'tbp-embed-tab-txt' }, singleTitle),
                 activeRt?.binding?.taskId === task?.id && activeRt?.binding?.stale === true && activeRt?.binding?.staleGate !== 'off'
                   ? h(Tag, { tone: 'warning' }, t('specStaleBadge'))
@@ -8805,7 +8817,7 @@ window.__ModuleLoader__.load({
           h('button', {
             type: 'button',
             className: 'tbp-pulse-pill',
-            'data-tone': taskRt.state === 'needs_attention' ? 'warn' : taskRt.state === 'running' ? 'info' : taskRt.state === 'ready' ? 'ok' : undefined,
+            'data-tone': isErrorRuntime(taskRt) ? 'danger' : taskRt.state === 'needs_attention' ? 'warn' : taskRt.state === 'running' ? 'info' : taskRt.state === 'ready' ? 'ok' : undefined,
             onClick: () => {
               const sid = resolveTaskSessionId(task, runtime, activeSessionId)
               if (sid) {
@@ -8816,7 +8828,7 @@ window.__ModuleLoader__.load({
               }
             },
           },
-          taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? undefined : 7 }) : null,
+          taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt), size: taskRt.state === 'running' ? undefined : 7 }) : null,
           task.sessionIds.length === 1 ? t('specPulseChatsOne') : tf('specPulseChats', { n: task.sessionIds.length })),
           h('button', {
             type: 'button',
@@ -9248,7 +9260,8 @@ window.__ModuleLoader__.load({
             : h('div', { className: 'tbp-sess-list' },
               task.sessionIds.map(sid => {
                 const rt = runtime?.[sid] ?? { state: 'idle' }
-                const dotState = dotStateOf(rt.state)
+                const dotState = dotStateOf(rt)
+                const rtTagTone = isErrorRuntime(rt) ? 'danger' : rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'info' : 'success'
                 const rtLabel = rt.state === 'needs_attention' && rt.reason ? t(`reason_${rt.reason}`) : t(`rt_${rt.state}`)
                 const sTitle = sessionTitleOf(sid)
                 const isPrimary = sid === task.primarySessionId
@@ -9267,7 +9280,7 @@ window.__ModuleLoader__.load({
                     }, sTitle ?? sid),
                     !isSpecLayout && isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null,
                     !isSpecLayout && rt.state !== 'idle' ? h(Tag, {
-                      tone: rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'info' : 'success',
+                      tone: rtTagTone,
                     }, rtLabel) : null,
                     !isSpecLayout && isPrimary ? h(Tag, { tone: 'outline' }, t('primarySession')) : null,
                     h('div', { className: 'tbp-row-hover-acts' },
@@ -9286,7 +9299,7 @@ window.__ModuleLoader__.load({
                   isSpecLayout && (isStale || rt.state !== 'idle' || isPrimary) ? h('div', { className: 'tbp-sess-badges' },
                     isStale ? h(Tag, { tone: 'warning' }, t('specStaleBadge')) : null,
                     rt.state !== 'idle' ? h(Tag, {
-                      tone: rt.state === 'needs_attention' ? 'warning' : rt.state === 'running' ? 'info' : 'success',
+                      tone: rtTagTone,
                     }, rtLabel) : null,
                     isPrimary ? h(Tag, { tone: 'outline' }, t('primarySession')) : null) : null)
               })))
@@ -10185,7 +10198,7 @@ window.__ModuleLoader__.load({
         const taskRt = getTaskRuntime(task, runtime)
         const chatTabLabel = task.sessionIds.length > 0
           ? h('span', { className: 'tbp-tab-lbl' },
-            taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? undefined : 7 }) : null,
+            taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt), size: taskRt.state === 'running' ? undefined : 7 }) : null,
             t('tabChat'),
             h('span', { className: 'tbp-tab-cnt' }, task.sessionIds.length))
           : t('tabChat')
@@ -10536,7 +10549,7 @@ window.__ModuleLoader__.load({
         const taskRt = getTaskRuntime(task, runtime)
         const chatTabLabel = task.sessionIds.length > 0
           ? h('span', { className: 'tbp-tab-lbl' },
-            taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? undefined : 7 }) : null,
+            taskRt.state !== 'idle' ? h(StateDot, { state: dotStateOf(taskRt), size: taskRt.state === 'running' ? undefined : 7 }) : null,
             t('tabChat'),
             h('span', { className: 'tbp-tab-cnt' }, task.sessionIds.length))
           : t('tabChat')
@@ -10711,7 +10724,7 @@ window.__ModuleLoader__.load({
             ? h('button', {
               type: 'button',
               className: 'tbp-spec-live-btn',
-              'data-rt': taskRt.state,
+              'data-rt': isErrorRuntime(taskRt) ? 'error' : taskRt.state,
               onClick: () => {
                 const sid = resolveTaskSessionId(task, runtime, activeSessionId)
                 if (!sid) return
@@ -10719,7 +10732,7 @@ window.__ModuleLoader__.load({
                 else onOpenSession?.(sid)
               },
             },
-            h(StateDot, { state: dotStateOf(taskRt.state), size: taskRt.state === 'running' ? undefined : 7 }),
+            h(StateDot, { state: dotStateOf(taskRt), size: taskRt.state === 'running' ? undefined : 7 }),
             h('span', null, liveActionLabel))
             : nextStage
               ? h(Button, {
@@ -12889,7 +12902,7 @@ window.__ModuleLoader__.load({
           for (const entry of map.values()) {
             entry.all.sort((a, b) => (b.createdAt - a.createdAt) || (b.number - a.number))
             entry.active.sort((a, b) => {
-              const rankDiff = (RUNTIME_RANK[getTaskRuntime(b, runtime).state] ?? 0) - (RUNTIME_RANK[getTaskRuntime(a, runtime).state] ?? 0)
+              const rankDiff = runtimeRankOf(getTaskRuntime(b, runtime)) - runtimeRankOf(getTaskRuntime(a, runtime))
               if (rankDiff !== 0) return rankDiff
               return (b.createdAt - a.createdAt) || (b.number - a.number)
             })
@@ -13466,7 +13479,7 @@ window.__ModuleLoader__.load({
         const triageUrgencyOf = React.useCallback(tk => {
           let rtRank = 0
           for (const sid of tk.sessionIds ?? []) {
-            const rank = TRIAGE_RANK[runtime?.[sid]?.state] ?? 0
+            const rank = triageRankOf(runtime?.[sid])
             if (rank > rtRank) rtRank = rank
           }
           if (rtRank >= 3) return 5
@@ -17354,6 +17367,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-rt-pill{display:inline-flex;align-items:center;gap:4px;padding:0 6px;height:18px;border-radius:999px;font-size:10.5px;font-weight:500;line-height:16px;white-space:nowrap;flex:none}
 .tbp-rt-pill[data-rt=running]{background:var(--tbp-ac-bg);color:var(--tbp-ac)}
 .tbp-rt-pill[data-rt=needs_attention]{background:var(--tbp-wn-bg);color:var(--tbp-wn)}
+.tbp-rt-pill[data-rt=error]{background:var(--tbp-er-bg);color:var(--tbp-er)}
 .tbp-rt-pill[data-rt=ready]{background:var(--tbp-ok-bg);color:var(--tbp-ok)}
 .tbp-rt-pill.is-clickable{border:0;font-family:inherit;cursor:pointer;transition:filter .12s}
 .tbp-parent-crumb{display:inline-flex;align-items:center;gap:3px;max-width:100%;min-width:0;padding:0;border:0;background:none;color:var(--tbp-t3);font:inherit;font-size:11px;line-height:15px;text-align:left;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -17490,6 +17504,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-spec-live-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:999px;border:.5px solid transparent;font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s}
 .tbp-spec-live-btn[data-rt=running]{background:var(--tbp-ac-bg);border-color:color-mix(in srgb,var(--tbp-ac) 32%,transparent);color:var(--tbp-ac)}
 .tbp-spec-live-btn[data-rt=needs_attention]{background:var(--tbp-wn-bg);border-color:color-mix(in srgb,var(--tbp-wn) 38%,transparent);color:var(--tbp-wn)}
+.tbp-spec-live-btn[data-rt=error]{background:var(--tbp-er-bg);border-color:color-mix(in srgb,var(--tbp-er) 38%,transparent);color:var(--tbp-er)}
 .tbp-spec-preview{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-top:.5px solid var(--tbp-b1);border-bottom:.5px solid var(--tbp-b1)}
 .tbp-spec-preview-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .tbp-spec-preview-head-l,.tbp-spec-preview-head-r{display:inline-flex;align-items:center;gap:5px;min-width:0}
@@ -17550,6 +17565,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-pulse-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border:.5px solid var(--tbp-b1);border-radius:999px;background:var(--tbp-col-bg);color:var(--tbp-t2);font:inherit;font-size:11px;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-pulse-pill[data-tone=ok]{color:var(--tbp-ok);background:var(--tbp-ok-bg);border-color:color-mix(in srgb,var(--tbp-ok) 30%,transparent)}
 .tbp-pulse-pill[data-tone=warn]{color:var(--tbp-wn);background:var(--tbp-wn-bg);border-color:color-mix(in srgb,var(--tbp-wn) 34%,transparent)}
+.tbp-pulse-pill[data-tone=danger]{color:var(--tbp-er);background:var(--tbp-er-bg);border-color:color-mix(in srgb,var(--tbp-er) 34%,transparent)}
 .tbp-pulse-pill[data-tone=info]{color:var(--tbp-ac);background:var(--tbp-ac-bg);border-color:color-mix(in srgb,var(--tbp-ac) 30%,transparent)}
 .tbp-kv-list{display:flex;flex-direction:column;gap:2px;padding-top:8px;border-top:.5px solid var(--tbp-b1)}
 .tbp-kv-row{display:grid;grid-template-columns:68px minmax(0,1fr);align-items:center;gap:6px;min-height:30px}

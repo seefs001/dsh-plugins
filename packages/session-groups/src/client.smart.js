@@ -368,7 +368,7 @@ window.__ModuleLoader__.load({
     function createSmartModule(env) {
       const {
         ctx, op, postSmartOp, refreshSmart, applyGroups, notifyUndo, removeWithUndo,
-        dirName, relativeTime, countLabel, pendingKindOf, pendingLabelOf, openLinkedTask, store,
+        dirName, relativeTime, countLabel, pendingKindOf, pendingLabelOf, isFailedSession, failedLabel, openLinkedTask, store,
       } = env
 
       ctx.effect(() => ctx.locale.register(NS, 'en', EN), 'session-groups-smart: en')
@@ -1144,6 +1144,7 @@ window.__ModuleLoader__.load({
                   const pendingKind = pendingKindOf(st)
                   const running = Boolean(st?.running ?? s?.running)
                   const task = taskBySession?.get(id) ?? null
+                  const failed = typeof isFailedSession === 'function' ? isFailedSession(st, task) : Boolean(st?.completionFailed || task?.runtimeError)
                   const facets = smart?.facetsBySession?.[id] ?? null
                   return h('div', {
                     key: id, className: 'sg-row', role: 'button', tabIndex: 0, title,
@@ -1151,7 +1152,7 @@ window.__ModuleLoader__.load({
                     onKeyDown: e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); ctx.uiWorkspace.openSession(id) } },
                   },
                   h('span', { className: 'sg-lead' },
-                    pendingKind ? h(StateDot, { state: 'warning', size: 11 }) : running ? h(StateDot, { state: 'ongoing' }) : null),
+                    failed ? h(StateDot, { state: 'error', size: 11 }) : pendingKind ? h(StateDot, { state: 'warning', size: 11 }) : running ? h(StateDot, { state: 'ongoing' }) : null),
                   h('div', { className: 'sg-row-body' },
                     h('div', { className: 'sg-row-top' },
                       h('span', { className: 'sg-rtitle' }, title),
@@ -1161,7 +1162,7 @@ window.__ModuleLoader__.load({
                         'aria-label': `${task.ident} · ${task.title}`,
                         onClick: e => { e.stopPropagation(); openLinkedTask(task.id) },
                       }, h('span', { className: 'sg-task-dot', style: { background: task.stageColor }, 'aria-hidden': true }), task.ident) : null,
-                      pendingKind ? h(Tag, { tone: 'warning' }, pendingLabelOf(pendingKind)) : null,
+                      failed ? h(Tag, { tone: 'danger' }, typeof failedLabel === 'function' ? failedLabel() : 'Interrupted') : pendingKind ? h(Tag, { tone: 'warning' }, pendingLabelOf(pendingKind)) : null,
                       h(FacetBadges, { facets }),
                       dir ? h(Tag, { tone: 'quiet' }, dir) : null),
                     s?.updatedAt ? h('div', { className: 'sg-row-sub' }, relativeTime(s.updatedAt, locale)) : null))

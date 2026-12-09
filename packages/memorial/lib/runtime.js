@@ -177,12 +177,16 @@ export function createRuntimeTracker(ctx) {
       if (attention.has(sid)) return
       const epoch = nextEpoch(sid)
       waitingSubagents.delete(sid)
-      const kind = event?.data?.reason?.kind
+      const reason = event?.data?.reason
+      const kind = reason?.kind
       if (kind === 'error') {
-        setEntry(sid, { state: 'needs_attention', reason: 'error', detail: String(event?.data?.reason?.message ?? 'Turn error').slice(0, 140) })
+        const rawMsg = reason?.error?.message ?? reason?.message ?? 'Turn error'
+        setEntry(sid, { state: 'needs_attention', reason: 'error', detail: String(rawMsg).slice(0, 140) })
+      } else if (kind === 'interrupted' || (kind === 'aborted' && (reason?.reason?.kind === 'disposed' || (reason?.reason?.kind === 'hook' && reason?.reason?.reason === 'deepseek-account/signed-out')))) {
+        setEntry(sid, { state: 'needs_attention', reason: 'interrupted' })
       } else if (kind === 'blocked') {
         setEntry(sid, { state: 'needs_attention', reason: 'blocked' })
-      } else if (kind === 'aborted' || kind === 'interrupted' || kind === 'forked') {
+      } else if (kind === 'aborted' || kind === 'forked') {
         setEntry(sid, { state: 'idle' })
       } else {
         const live = ctx.get?.('agents')?.get?.(sid)

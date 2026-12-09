@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir } from './dsh-fs.js'
 import { createBoardFsStore } from './fs-store.js'
 import { generateTaskTitle, generateTasksFromSession } from './generator.js'
-import { createRuntimeTracker, hasPendingInbox } from './runtime.js'
+import { ABNORMAL_ATTENTION_REASONS, createRuntimeTracker, hasPendingInbox } from './runtime.js'
 import {
   ASSET_MEDIA_TYPES,
   CANVAS_EXTENSIONS,
@@ -387,6 +387,22 @@ function sanitizeBranchName(raw, fallback) {
     .replace(/^[-./]+|[-./]+$/g, '')
     .slice(0, 80)
   return cleaned || fallback
+}
+
+function collectOpenRuntimeSessionIds(state, extraSessionIds = []) {
+  const ids = new Set()
+  const stageById = new Map((state?.stages ?? []).map(s => [s.id, s]))
+  for (const task of state?.tasks ?? []) {
+    const stage = stageById.get(task.statusId)
+    if (stage && isClosedCategory(stage.category)) continue
+    for (const sid of task.sessionIds ?? []) {
+      if (sid) ids.add(sid)
+    }
+  }
+  for (const sid of extraSessionIds) {
+    if (sid) ids.add(sid)
+  }
+  return [...ids]
 }
 
 function collectRuntimeSessionIds(state, extraSessionIds = []) {
@@ -1112,6 +1128,7 @@ export function apply(ctx) {
   }
 
   const readState = async () => {
+    await tail
     const domain = await ready
     const cur = domain.global.get()
     latestState = cur
@@ -1186,6 +1203,11 @@ export function apply(ctx) {
           unregisterMount = registerBoardMount(registeredRoot)
         }
         void fsStore.writeRuntimeSnapshot(buildRuntimeSnapshot(initInfo.state))
+        void runtime.hydrateSessions(collectOpenRuntimeSessionIds(initInfo.state)).then(changed => {
+          if (changed && !closed && latestState) {
+            void fsStore.writeRuntimeSnapshot(buildRuntimeSnapshot(latestState))
+          }
+        })
       }
     } catch (error) {
       ctx.logger?.warn?.(`task-board: DSH-FS init failed: ${error?.message ?? error}`)
@@ -1431,10 +1453,11 @@ export function apply(ctx) {
     }
   }
 
-  const handleTurnAttention = async sessionId => {
+  const handleTurnAttention = async (sessionId, reason) => {
     try {
+      const abnormal = ABNORMAL_ATTENTION_REASONS.has(reason)
       await mutate(current => {
-        if (resolveTurnEndMove(current.settings) === 'off') {
+        if (!abnormal && resolveTurnEndMove(current.settings) === 'off') {
           return { state: current, result: { moved: 0 } }
         }
         const updates = []
@@ -1457,16 +1480,42 @@ export function apply(ctx) {
     }
   }
 
+  let runtimeNotifyTimer = null
+  const isLinkedSession = (state, sid) => {
+    if (!state || !sid) return false
+    if (state.sessionLinks?.[sid]?.activeTaskId) return true
+    for (const task of state.tasks ?? []) {
+      if (task.sessionIds?.includes(sid)) return true
+    }
+    return false
+  }
+  const scheduleRuntimeNotify = sid => {
+    if (closed || !isLinkedSession(latestState, sid)) return
+    if (runtimeNotifyTimer) clearTimeout(runtimeNotifyTimer)
+    runtimeNotifyTimer = setTimeout(() => {
+      runtimeNotifyTimer = null
+      if (!closed) fsStore.emitChange(latestState?.rev ?? 0, 'runtime')
+    }, 80)
+    runtimeNotifyTimer.unref?.()
+  }
+
   const runtime = createRuntimeTracker(ctx, {
     beforeTurnReady,
     onTurnStart: handleTurnStart,
     onTurnReady: handleTurnReady,
     onTurnAttention: handleTurnAttention,
-    onChange: () => {
+    onChange: sid => {
       fsStore.scheduleRuntimeExport(() => buildRuntimeSnapshot(latestState))
+      scheduleRuntimeNotify(sid)
     },
   })
-  ctx.effect(() => () => runtime.dispose(), 'task-board: runtime tracker')
+  ctx.effect(() => () => {
+    if (runtimeNotifyTimer) {
+      clearTimeout(runtimeNotifyTimer)
+      runtimeNotifyTimer = null
+    }
+    runtime.dispose()
+  }, 'task-board: runtime tracker')
   ctx.on?.('agent/disposed', ({ agent }) => {
     const sid = agent?.session?.id ?? agent?.id ?? ''
     if (sid) pendingMidTurnSync.delete(sid)
@@ -1591,6 +1640,11 @@ export function apply(ctx) {
         ? Number.parseInt(rawSinceRev.trim(), 10)
         : null
       const sessionId = (params.get('sessionId') ?? '').trim()
+      if (await runtime.hydrateSessions(collectOpenRuntimeSessionIds(state, sessionId ? [sessionId] : []))) {
+        try {
+          state = await readState()
+        } catch {}
+      }
       const runtimeSnap = buildRuntimeSnapshot(state, collectRuntimeSessionIds(state, sessionId ? [sessionId] : []))
       const llmSvc = ctx.get?.('llm')
       const hasLlm = Boolean(
