@@ -1453,7 +1453,7 @@ window.__ModuleLoader__.load({
           const warningCount = active?.diagnostics.filter(d => d.severity === 'warning').length ?? 0
 
           const activeDialog = dialog ?? (actionQueue.length > 0 ? { type: 'action', action: actionQueue[0] } : null)
-          const needsDockMod = Boolean(dockMode || fullscreen || view === 'inspect' || lightbox || jsonInspect || activeDialog)
+          const needsDockMod = Boolean(dockMode || fullscreen || view === 'inspect' || view === 'source' || lightbox || jsonInspect || activeDialog)
           const loadedDock = useDockModule(needsDockMod)
 
           const frameProps = {
@@ -1732,37 +1732,23 @@ window.__ModuleLoader__.load({
               }),
               textBtn(t('iterateSend'), undefined, { type: 'submit', primary: true, className: 'cv-iter-btn', disabled: !iterateText.trim() })))
 
-          const renderSourcePane = () => h('div', { className: 'cv-scroll' },
-            diskChanged && h('div', { className: 'cv-notice cv-inline', role: 'status' },
-              h('span', null, t('diskChanged')),
-              h('div', { className: 'cv-row-wrap' },
-                textBtn(t('compareDisk'), () => openDiff(active.revision, 'draft'), { variant: 'ghost', icon: ic('FilesDiff', '') }),
-                textBtn(t('reload'), () => guard(discardEdits), { icon: ic('Refresh', '') }))),
-            h('div', { className: 'cv-editor-bar' },
-              h('span', { className: 'cv-row' },
-                FileTypeIconComp && active.relativePath ? h(FileTypeIconComp, { path: active.relativePath, size: 15, className: 'cv-ft-icon' }) : null,
-                PathLabelComp && active.relativePath
-                  ? h(PathLabelComp, { path: active.relativePath, className: 'cv-editor-path' })
-                  : h('span', { className: 'cv-editor-path cv-ellipsis' }, active.relativePath)),
-              h('div', { className: 'cv-row-wrap' },
-                dirty && (TagComp ? h(TagComp, { tone: 'warning' }, t('unsaved')) : h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, t('unsaved'))),
-                dirty && textBtn(t('diff'), () => openDiff(active.revision, 'draft'), { variant: 'ghost', icon: ic('FilesDiff', '') }),
-                dirty && textBtn(t('discard'), () => guard(discardEdits), { variant: 'ghost' }),
-                textBtn(t('copy'), () => handleAction({ type: 'copyText', text: draft }), { icon: ic('Copy', '') }),
-                textBtn(saving ? t('saving') : t('save'), handleSave, { primary: true, icon: ic('Save', ''), disabled: saving || !dirty }))),
-            h('textarea', {
-              className: 'cv-textarea',
-              'aria-label': t('source'),
-              value: draft,
-              spellCheck: false,
-              onChange: e => { setDraft(e.target.value); setDirty(true) },
-              onKeyDown: e => {
-                if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-                  e.preventDefault()
-                  if (dirty && !saving) handleSave()
-                }
-              },
-            }))
+          const renderSourcePane = () => (loadedDock?.CanvasSourceView
+            ? h(loadedDock.CanvasSourceView, {
+              active,
+              draft,
+              dirty,
+              saving,
+              diskChanged,
+              onChange: v => { setDraft(v); setDirty(true) },
+              onSave: handleSave,
+              onCopy: () => handleAction({ type: 'copyText', text: draft }),
+              onDiff: () => openDiff(active.revision, 'draft'),
+              onCompareDisk: () => openDiff(active.revision, 'draft'),
+              onReload: () => guard(discardEdits),
+              onDiscard: () => guard(discardEdits),
+              t,
+            })
+            : h('div', { className: 'cv-empty', role: 'status' }, t('loadingRuntime')))
 
           const renderHistoryPane = () => h(HistoryDiffHost, {
             active,
@@ -1937,22 +1923,59 @@ window.__ModuleLoader__.load({
           }],
         }), 'canvas: sidebar tab')
 
+        const previewBridge = {
+          version: 1,
+          Sandbox: SandboxFrame,
+          fetchDetail: ({ cwd, path, sessionId } = {}) => postOp({ action: 'detail', cwd, path, ...(sessionId ? { sessionId } : {}) }),
+          queryData: ({ cwd, path, subscriptions, sessionId } = {}) => postOp({ action: 'queryData', cwd, path, subscriptions, ...(sessionId ? { sessionId } : {}) }),
+        }
+
         ctx.effect(() => {
           if (typeof window === 'undefined') return undefined
-          const bridge = {
-            version: 1,
-            Sandbox: SandboxFrame,
-            fetchDetail: ({ cwd, path, sessionId } = {}) => postOp({ action: 'detail', cwd, path, ...(sessionId ? { sessionId } : {}) }),
-            queryData: ({ cwd, path, subscriptions, sessionId } = {}) => postOp({ action: 'queryData', cwd, path, subscriptions, ...(sessionId ? { sessionId } : {}) }),
-          }
-          window.__DSH_CANVAS_PREVIEW__ = bridge
-          return () => { if (window.__DSH_CANVAS_PREVIEW__ === bridge) delete window.__DSH_CANVAS_PREVIEW__ }
+          window.__DSH_CANVAS_PREVIEW__ = previewBridge
+          return () => { if (window.__DSH_CANVAS_PREVIEW__ === previewBridge) delete window.__DSH_CANVAS_PREVIEW__ }
         }, 'canvas: preview bridge')
+
+        const themeSource = {
+          getSnapshot: () => ctx.theme.getTheme(),
+          subscribe: fn => ctx.on('theme/change', fn),
+        }
+
+        function CanvasFenceCard({ code, meta, streaming, children, sessionId, useSessions, useTheme }) {
+          const t = useLocale()
+          const dock = useDockModule(!streaming)
+          const cwd = useSessions ? (useSessions(s => s.byId?.[sessionId]?.cwd ?? '') ?? '') : ''
+          const scheme = useTheme ? useTheme(s => s.active) : ctx.theme.getTheme()?.active
+          if (streaming || !dock?.CanvasInlineCard) return children
+          return h(dock.CanvasInlineCard, {
+            code,
+            meta,
+            children,
+            sessionId,
+            cwd,
+            scheme,
+            bridge: previewBridge,
+            openSidebar: path => openSidebar({ path }),
+            openResource: (path, opts) => {
+              const resolved = resolveTargetPath(cwd, path)
+              if (resolved) ctx.sidebarRight.openResource(fileAddress(sessionId, resolved), opts)
+            },
+            resolvePath: path => resolveTargetPath(cwd, path),
+            t,
+          })
+        }
 
         ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: KEY }, CanvasPanel))
         ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: KEY }, TabTitle))
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({ name: 'conversation.composer.dock', id: 'canvas', order: 15 }, ComposerTrigger))
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'canvas_write', locale: NS, priority: -10 }, CanvasToolCard))
+        ctx.slots.inject('conversation.chat.markdown.fence', () => ['canvas-card', 'dsh-canvas'].map(key => ctx.slots.register({
+          name: 'conversation.chat.markdown.fence',
+          key,
+          id: KEY,
+          locale: NS,
+          inject: () => ({ hooks: { theme: themeSource } }),
+        }, CanvasFenceCard)))
       },
       _internal: { buildSrcDoc, resolveTargetPath, fileAddress, readHostTheme, readJsonResponse },
     }

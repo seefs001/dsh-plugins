@@ -68,6 +68,14 @@ window.__ModuleLoader__.load({
         modeUpsert: 'Upsert',
         modeRemove: 'Remove',
         newFileTag: 'New file',
+        cardShowPreview: 'Preview',
+        cardHidePreview: 'Hide preview',
+        cardOpenSidebar: 'Open in sidebar',
+        cardFullscreen: 'Fullscreen',
+        cardSource: 'Code',
+        cardView: 'Card',
+        cardLoadFailed: 'Could not load canvas preview.',
+        cardRetry: 'Retry',
       },
       zh: {
         emptyPane: '选择视图或画布',
@@ -127,6 +135,14 @@ window.__ModuleLoader__.load({
         modeUpsert: '更新/插入',
         modeRemove: '移除',
         newFileTag: '新建文件',
+        cardShowPreview: '展开预览',
+        cardHidePreview: '收起预览',
+        cardOpenSidebar: '侧栏打开',
+        cardFullscreen: '全屏',
+        cardSource: '源码',
+        cardView: '卡片',
+        cardLoadFailed: '无法加载画布预览。',
+        cardRetry: '重试',
       },
     }
 
@@ -179,6 +195,65 @@ window.__ModuleLoader__.load({
     const ic = (name, fallback, size = 14) => {
       const C = primitives?.[`Icon${name}OutlineRegular`]
       return C ? h(C, { size, 'aria-hidden': 'true' }) : h('span', { 'aria-hidden': 'true' }, fallback)
+    }
+
+    function CanvasSourceView({
+      active,
+      draft,
+      dirty,
+      saving,
+      diskChanged,
+      onChange,
+      onSave,
+      onCopy,
+      onDiff,
+      onCompareDisk,
+      onReload,
+      onDiscard,
+      t,
+    }) {
+      const Button = primitives?.Button
+      const Tag = primitives?.Tag
+      const PathLabel = primitives?.PathLabel
+      const FileTypeIcon = primitives?.FileTypeIcon
+      const btn = (label, onClick, opts = {}) => {
+        const { primary, variant, icon, disabled } = opts
+        const resolved = variant ?? (primary ? 'primary' : 'outline')
+        return Button
+          ? h(Button, { variant: resolved, size: 'sm', icon, className: 'cv-text-btn', disabled, onClick }, label)
+          : h('button', { type: 'button', className: 'cv-fallback-btn cv-text-btn', disabled, onClick }, icon, label)
+      }
+      return h('div', { className: 'cv-scroll' },
+        diskChanged && h('div', { className: 'cv-notice cv-inline', role: 'status' },
+          h('span', null, t('diskChanged')),
+          h('div', { className: 'cv-row-wrap' },
+            btn(t('compareDisk'), onCompareDisk, { variant: 'ghost', icon: ic('FilesDiff', '') }),
+            btn(t('reload'), onReload, { icon: ic('Refresh', '') }))),
+        h('div', { className: 'cv-editor-bar' },
+          h('span', { className: 'cv-row' },
+            FileTypeIcon && active.relativePath ? h(FileTypeIcon, { path: active.relativePath, size: 15, className: 'cv-ft-icon' }) : null,
+            PathLabel && active.relativePath
+              ? h(PathLabel, { path: active.relativePath, className: 'cv-editor-path' })
+              : h('span', { className: 'cv-editor-path cv-ellipsis' }, active.relativePath)),
+          h('div', { className: 'cv-row-wrap' },
+            dirty && (Tag ? h(Tag, { tone: 'warning' }, t('unsaved')) : h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, t('unsaved'))),
+            dirty && btn(t('diff'), onDiff, { variant: 'ghost', icon: ic('FilesDiff', '') }),
+            dirty && btn(t('discard'), onDiscard, { variant: 'ghost' }),
+            btn(t('copy'), onCopy, { icon: ic('Copy', '') }),
+            btn(saving ? t('saving') : t('save'), onSave, { primary: true, icon: ic('Save', ''), disabled: saving || !dirty }))),
+        h('textarea', {
+          className: 'cv-textarea',
+          'aria-label': t('source'),
+          value: draft,
+          spellCheck: false,
+          onChange: e => onChange(e.target.value),
+          onKeyDown: e => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+              e.preventDefault()
+              if (dirty && !saving) onSave()
+            }
+          },
+        }))
     }
 
     function CanvasInspectView({ active, runtimeErr, busy, onResetState, t }) {
@@ -942,20 +1017,314 @@ window.__ModuleLoader__.load({
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     }
 
+    function parseCanvasCardSpec(raw, meta) {
+      const text = String(raw ?? '').trim()
+      if (!text && !meta) return null
+      let obj = null
+      if (text.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(text)
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) obj = parsed
+        } catch {}
+      }
+      if (!obj && text) {
+        const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+        if (lines.length === 1 && !lines[0].includes(':')) {
+          obj = { path: lines[0].replace(/^['"]|['"]$/g, '') }
+        } else if (lines.length > 0) {
+          const map = {}
+          for (const line of lines) {
+            const idx = line.indexOf(':')
+            if (idx <= 0) continue
+            const key = line.slice(0, idx).trim().toLowerCase()
+            const val = line.slice(idx + 1).trim().replace(/^['"]|['"]$/g, '')
+            if (key) map[key] = val
+          }
+          if (Object.keys(map).length > 0) obj = map
+        }
+      }
+      if (!obj && typeof meta === 'string' && meta.trim()) {
+        obj = { path: meta.trim().replace(/^['"]|['"]$/g, '') }
+      }
+      const rawPath = String(obj?.path ?? obj?.file ?? obj?.canvas ?? '').trim()
+      if (!rawPath || !EXT_RE.test(rawPath)) return null
+      const rawHeight = Number(obj?.height)
+      const height = Number.isFinite(rawHeight) ? Math.min(640, Math.max(180, Math.round(rawHeight))) : 340
+      const expRaw = obj?.expanded ?? obj?.open ?? obj?.preview
+      const expanded = expRaw === true || String(expRaw).toLowerCase() === 'true'
+      return {
+        path: rawPath,
+        title: typeof obj?.title === 'string' ? obj.title.trim() : '',
+        summary: typeof obj?.summary === 'string' ? obj.summary.trim() : (typeof obj?.description === 'string' ? obj.description.trim() : ''),
+        height,
+        expanded,
+      }
+    }
+
+    function inferCanvasKind(filePath) {
+      const lower = String(filePath ?? '').toLowerCase()
+      if (lower.endsWith('.canvas.html')) return 'html'
+      if (lower.endsWith('.canvas.svg')) return 'svg'
+      return 'react'
+    }
+
+    function CanvasInlineCard({
+      code,
+      meta,
+      children,
+      sessionId,
+      cwd,
+      scheme,
+      bridge,
+      openSidebar,
+      openResource,
+      resolvePath,
+      t,
+    }) {
+      const td = useTd(t)
+      const spec = React.useMemo(() => parseCanvasCardSpec(code, meta), [code, meta])
+      const [expanded, setExpanded] = React.useState(() => Boolean(spec?.expanded))
+      const [showCode, setShowCode] = React.useState(false)
+      const [fullscreen, setFullscreen] = React.useState(false)
+      const [loading, setLoading] = React.useState(false)
+      const [error, setError] = React.useState('')
+      const [detail, setDetail] = React.useState(null)
+      const [runtimeErr, setRuntimeErr] = React.useState('')
+      const [attempt, retry] = React.useReducer(n => n + 1, 0)
+      const [lightbox, setLightbox] = React.useState(null)
+      const [jsonInspect, setJsonInspect] = React.useState(null)
+      const [toast, setToast] = React.useState(null)
+      const toastSeqRef = React.useRef(0)
+
+      const resolvedPath = React.useMemo(() => {
+        if (!spec?.path) return ''
+        return typeof resolvePath === 'function' ? (resolvePath(spec.path) || spec.path) : spec.path
+      }, [spec?.path, resolvePath])
+
+      const effectiveCwd = React.useMemo(() => {
+        if (cwd) return cwd
+        if (resolvedPath.startsWith('/')) {
+          const idx = resolvedPath.indexOf('/.dsh/canvases/')
+          if (idx > 0) return resolvedPath.slice(0, idx)
+        }
+        return ''
+      }, [cwd, resolvedPath])
+
+      const needsDetail = Boolean(spec && !showCode && (expanded || fullscreen))
+
+      React.useEffect(() => {
+        if (!needsDetail || !bridge?.fetchDetail || !resolvedPath) return undefined
+        if (detail && (detail.path === resolvedPath || detail.relativePath === spec.path) && attempt === 0) return undefined
+        let alive = true
+        setLoading(true)
+        setError('')
+        setRuntimeErr('')
+        void bridge.fetchDetail({
+          ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+          ...(sessionId ? { sessionId } : {}),
+          path: resolvedPath,
+        }).then(
+          rec => { if (alive) { setDetail(rec); setLoading(false) } },
+          err => {
+            if (alive) {
+              setDetail(null)
+              setError(String(err?.message || td('cardLoadFailed')))
+              setLoading(false)
+              setFullscreen(false)
+              setExpanded(true)
+            }
+          },
+        )
+        return () => { alive = false }
+      }, [needsDetail, bridge, resolvedPath, spec?.path, effectiveCwd, sessionId, attempt, td])
+
+      const flash = React.useCallback((text, tone) => {
+        setToast({ id: ++toastSeqRef.current, text, tone })
+      }, [])
+
+      if (!spec) return children
+
+      const Button = primitives?.Button
+      const Tag = primitives?.Tag
+      const StateDot = primitives?.StateDot
+      const FileTypeIcon = primitives?.FileTypeIcon
+      const PathLabel = primitives?.PathLabel
+      const Tooltip = primitives?.Tooltip
+      const ToastComp = primitives?.Toast
+      const baseName = spec.path.split('/').pop() || spec.path
+      const displayTitle = spec.title || detail?.title || stripExt(baseName) || baseName
+      const kindKey = detail?.kind || inferCanvasKind(spec.path)
+      const kindBadge = KIND[kindKey] ?? KIND.react
+      const hasErr = Boolean(error || runtimeErr || detail?.errorCount > 0)
+
+      const handleAction = async action => {
+        if (!action || typeof action !== 'object') return
+        if ((action.type === 'openFile' || action.type === 'previewDocument') && typeof action.path === 'string' && typeof openResource === 'function') {
+          const openOpts = {}
+          if (action.destination === 'sidebar' || action.destination === 'float') openOpts.destination = action.destination
+          if (Number.isInteger(action.line)) {
+            openOpts.params = { line: action.line, ...(Number.isInteger(action.column) ? { column: action.column } : {}) }
+          }
+          openResource(action.path, Object.keys(openOpts).length ? openOpts : undefined)
+        } else if (action.type === 'previewImage' && typeof action.src === 'string') {
+          const src = action.src.trim()
+          if (/^(?:data:image\/|https?:\/\/)/i.test(src)) setLightbox({ src, alt: String(action.alt ?? '') })
+        } else if (action.type === 'inspectJson') {
+          setJsonInspect({ title: String(action.title ?? ''), data: action.data })
+        } else if (action.type === 'showToast' && typeof action.text === 'string') {
+          flash(action.text.slice(0, 240), action.tone === 'warning' ? 'warning' : 'success')
+        } else if (action.type === 'copyText' && typeof action.text === 'string') {
+          try {
+            await primitives?.writeClipboard?.(action.text)
+            flash(t('actionNotice'), 'success')
+          } catch {}
+        } else if (action.type === 'askInChat' && typeof action.prompt === 'string') {
+          try {
+            await primitives?.writeClipboard?.(action.prompt)
+            flash(t('actionNotice'), 'success')
+          } catch {}
+        } else if (action.type === 'openCanvas' && typeof action.path === 'string') {
+          openSidebar?.(action.path)
+        }
+      }
+
+      const queryCanvasData = subs => bridge.queryData({
+        ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+        ...(sessionId ? { sessionId } : {}),
+        path: detail?.path || resolvedPath,
+        subscriptions: subs,
+      })
+
+      const tipWrap = (label, node) => (Tooltip && React.isValidElement(node)
+        ? h(Tooltip, { label, side: 'top', portal: true }, node)
+        : node)
+
+      const iconBtn = (label, iconName, fallback, onClick, active = false) => tipWrap(label,
+        Button
+          ? h(Button, {
+            variant: 'ghost',
+            size: 'sm',
+            className: active ? 'cv-icon is-active' : 'cv-icon',
+            icon: ic(iconName, fallback, 14),
+            'aria-label': label,
+            'aria-pressed': active || undefined,
+            title: Tooltip ? undefined : label,
+            onClick,
+          })
+          : h('button', {
+            type: 'button',
+            className: active ? 'cv-icon is-active' : 'cv-icon',
+            'aria-label': label,
+            'aria-pressed': active || undefined,
+            title: label,
+            onClick,
+          }, ic(iconName, fallback, 14)))
+
+      const actBtn = (label, iconName, fallback, variant, onClick) => (Button
+        ? h(Button, { variant, size: 'sm', icon: ic(iconName, fallback, 13), onClick }, label)
+        : h('button', { type: 'button', className: 'cv-fallback-btn', onClick }, ic(iconName, fallback, 13), label))
+
+      return h('section', { className: 'cv cvk-card', 'aria-label': displayTitle },
+        h('header', { className: 'cvk-card-head', 'data-text-interaction-exclude': '' },
+          h('div', { className: 'cvk-card-info' },
+            FileTypeIcon
+              ? h(FileTypeIcon, { path: spec.path, size: 15, className: 'cv-ft-icon' })
+              : h('span', { className: 'cv-ft-icon' }, ic('Layers', '◫', 15)),
+            h('span', { className: 'cvk-card-title cv-ellipsis' }, displayTitle),
+            Tag
+              ? h(Tag, { tone: 'neutral' }, kindBadge)
+              : h('span', { className: 'cv-pill', 'data-tone': 'neutral' }, kindBadge),
+            hasErr && (StateDot ? h(StateDot, { state: 'error', size: 7 }) : h('span', { className: 'cv-err-dot', 'aria-hidden': 'true' }))),
+          h('div', { className: 'cvk-card-actions' },
+            !showCode && actBtn(
+              td(expanded ? 'cardHidePreview' : 'cardShowPreview'),
+              expanded ? 'EyeOff' : 'Eye',
+              expanded ? '−' : '◉',
+              expanded ? 'outline' : 'primary',
+              () => setExpanded(v => !v),
+            ),
+            actBtn(
+              td('cardOpenSidebar'),
+              'RightUp',
+              '↗',
+              'outline',
+              () => openSidebar?.(detail?.path || resolvedPath),
+            ),
+            !showCode && iconBtn(td('cardFullscreen'), 'Fullscreen', '⤢', () => setFullscreen(true)),
+            iconBtn(td(showCode ? 'cardView' : 'cardSource'), 'Code', '</>', () => setShowCode(v => !v), showCode))),
+        !showCode && h('div', { className: 'cvk-card-sub', 'data-text-interaction-exclude': '' },
+          PathLabel
+            ? h(PathLabel, { path: spec.path, className: 'cvk-card-path' })
+            : h('span', { className: 'cvk-card-path cv-ellipsis' }, spec.path),
+          spec.summary && h('span', { className: 'cvk-card-summary' }, spec.summary)),
+        showCode
+          ? h('div', { className: 'cvk-card-code' }, children)
+          : expanded && h('div', { className: 'cvk-card-body', 'data-text-interaction-exclude': '' },
+            loading && h('div', { className: 'cvk-card-status', role: 'status' },
+              StateDot && h(StateDot, { state: 'ongoing', size: 8 }),
+              h('span', null, t('loadingRuntime'))),
+            !loading && error && h('div', { className: 'cvk-card-err', role: 'alert' },
+              h('span', { className: 'cvk-card-err-text' }, error),
+              actBtn(td('cardRetry'), 'Refresh', '↻', 'ghost', () => retry())),
+            !loading && !error && runtimeErr && h('div', { className: 'cvk-card-err', role: 'alert' },
+              h('span', { className: 'cvk-card-err-text' }, `${t('runtimeError')}: ${runtimeErr}`)),
+            !loading && !error && detail && bridge?.Sandbox && h('div', { className: 'cvk-card-frame', style: { height: spec.height } },
+              h(bridge.Sandbox, {
+                canvas: detail,
+                scheme,
+                visible: true,
+                queryData: queryCanvasData,
+                onAction: handleAction,
+                onRuntimeError: setRuntimeErr,
+                t,
+              }))),
+        fullscreen && detail && bridge?.Sandbox && h(CanvasFullscreenModal, {
+          canvas: detail,
+          renderFrame: onClose => h(bridge.Sandbox, {
+            canvas: detail,
+            scheme,
+            visible: true,
+            queryData: queryCanvasData,
+            onAction: handleAction,
+            onRuntimeError: setRuntimeErr,
+            onEscape: onClose,
+            t,
+          }),
+          onClose: () => setFullscreen(false),
+          t,
+        }),
+        (lightbox || jsonInspect) && h(CanvasBridgeModals, {
+          lightbox,
+          jsonInspect,
+          onCloseLightbox: () => setLightbox(null),
+          onCloseJson: () => setJsonInspect(null),
+          t,
+        }),
+        toast && ToastComp && h(ToastComp, {
+          key: `cvk-card-toast-${toast.id}`,
+          text: toast.text,
+          tone: toast.tone === 'warning' ? undefined : 'success',
+          icon: toast.tone === 'warning' ? ic('WarningTriangle', '!', 16) : undefined,
+          onDone: () => setToast(null),
+        }))
+    }
+
     return {
+      CanvasSourceView,
       CanvasInspectView,
       CanvasFullscreenModal,
       CanvasRiskModal,
       CanvasBridgeModals,
       CanvasDockWorkspace,
       CanvasDialogs,
+      CanvasInlineCard,
       buildJsonLabels,
       exportCanvas,
     }
   },
   meta: () => ({
     stylesheets: {
-      'client.dock.css': { text: () => `.cvk-dock-root{display:flex;flex:1 1 0;min-height:0;min-width:0;position:relative;--dsh-dockkit-strip-inline-start:10px}.cvk-dock-root [data-dockkit-host=dock][data-dockkit-column='0']{--dsh-dockkit-strip-inline-start:10px;border-left:0}.cvk-dock-root :is([data-dockkit-strip],[data-dockkit-tab]){box-sizing:content-box}.cvk-pane-fill{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%;overflow:hidden}.cvk-fallback-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;gap:1px;background:var(--dsw-alias-border-l1)}.cvk-fallback-split>.cvk-pane-fill{background:var(--dsw-alias-bg-base)}.cvk-tab-ic{display:inline-flex;margin-right:5px}.cvk-json-box{border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);overflow:hidden;max-height:420px;display:flex;flex-direction:column}.cvk-json-box>*{min-height:0}.cvk-json-modal-body,.cvk-risk-body{min-height:0;overflow-y:auto}.cv.cvk-fs-modal{width:min(1440px,100%);height:100%;max-height:100%;padding:0;gap:0;background:var(--dsw-alias-bg-base)}.cv.cvk-json-modal{width:min(680px,100%);max-height:100%}.cv.cvk-risk-modal{width:min(640px,100%);max-height:100%}.cvk-risk-ack{margin-top:10px}.cvk-risk-ack-fallback{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px;cursor:pointer}.cvk-restore-box{gap:8px}.cvk-diff-box{display:flex;flex-direction:column;gap:8px;min-width:0}.cvk-diff-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.cvk-diff-meta{display:inline-flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}.cvk-diff-uri{word-break:break-all}.cvk-rev-pair{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary)}.cvk-diff-stats{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}.cvk-diff-toggle{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer}.cvk-diff-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cvk-diff-block{max-width:100%}.cvk-fs-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%}.cvk-fs-viewport{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}.cvk-fs-body{position:relative;flex:1 1 0;min-height:0;overflow:auto}.cvk-fs-stage{display:flex;flex-direction:column;flex:1 1 0;min-height:100%;height:100%}.cvk-fs-path{max-width:260px;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-fs-fallback{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base)}@media (hover:hover){.cvk-diff-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}@media (max-width:600px){[role="presentation"]:has(> .cvk-fs-modal){padding:max(calc(8px + env(safe-area-inset-top)),var(--dsh-frame-overlay-top,8px)) 8px calc(8px + env(safe-area-inset-bottom))}.cvk-fs-path{display:none}}` },
+      'client.dock.css': { text: () => `.cvk-dock-root{display:flex;flex:1 1 0;min-height:0;min-width:0;position:relative;--dsh-dockkit-strip-inline-start:10px}.cvk-dock-root [data-dockkit-host=dock][data-dockkit-column='0']{--dsh-dockkit-strip-inline-start:10px;border-left:0}.cvk-dock-root :is([data-dockkit-strip],[data-dockkit-tab]){box-sizing:content-box}.cvk-pane-fill{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%;overflow:hidden}.cvk-fallback-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;gap:1px;background:var(--dsw-alias-border-l1)}.cvk-fallback-split>.cvk-pane-fill{background:var(--dsw-alias-bg-base)}.cvk-tab-ic{display:inline-flex;margin-right:5px}.cvk-json-box{border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);overflow:hidden;max-height:420px;display:flex;flex-direction:column}.cvk-json-box>*{min-height:0}.cvk-json-modal-body,.cvk-risk-body{min-height:0;overflow-y:auto}.cv.cvk-fs-modal{width:min(1440px,100%);height:100%;max-height:100%;padding:0;gap:0;background:var(--dsw-alias-bg-base)}.cv.cvk-json-modal{width:min(680px,100%);max-height:100%}.cv.cvk-risk-modal{width:min(640px,100%);max-height:100%}.cvk-risk-ack{margin-top:10px}.cvk-risk-ack-fallback{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px;cursor:pointer}.cvk-restore-box{gap:8px}.cvk-diff-box{display:flex;flex-direction:column;gap:8px;min-width:0}.cvk-diff-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.cvk-diff-meta{display:inline-flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}.cvk-diff-uri{word-break:break-all}.cvk-rev-pair{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary)}.cvk-diff-stats{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}.cvk-diff-toggle{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer}.cvk-diff-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cvk-diff-block{max-width:100%}.cvk-fs-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%}.cvk-fs-viewport{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}.cvk-fs-body{position:relative;flex:1 1 0;min-height:0;overflow:auto}.cvk-fs-stage{display:flex;flex-direction:column;flex:1 1 0;min-height:100%;height:100%}.cvk-fs-path{max-width:260px;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-fs-fallback{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base)}.cvk-card{margin:12px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-card-fill);overflow:hidden;container-type:inline-size}.cvk-card-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px 8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-markdown-code-block-banner)}.cvk-card-info{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 160px;overflow:hidden}.cvk-card-title{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}.cvk-card-actions{display:inline-flex;align-items:center;gap:4px;flex:none;flex-wrap:wrap}.cvk-card-sub{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:6px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}.cvk-card-path{max-width:100%;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-card-summary{min-width:0;color:var(--dsw-alias-label-secondary)}.cvk-card-body{display:flex;flex-direction:column;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}.cvk-card-frame{display:flex;flex-direction:column;width:100%;min-height:180px;overflow:hidden}.cvk-card-status{display:flex;align-items:center;justify-content:center;gap:8px;padding:24px 16px;font-size:12px;color:var(--dsw-alias-label-tertiary)}.cvk-card-err{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:12px;color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-interactive-bg-hover-danger)}.cvk-card-err-text{min-width:0;overflow-wrap:anywhere}.cvk-card-code .md-code-block{margin:0!important;border-radius:0!important}@media (hover:hover){.cvk-diff-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}@media (max-width:600px){[role="presentation"]:has(> .cvk-fs-modal){padding:max(calc(8px + env(safe-area-inset-top)),var(--dsh-frame-overlay-top,8px)) 8px calc(8px + env(safe-area-inset-bottom))}.cvk-fs-path{display:none}}` },
     },
   }),
 })

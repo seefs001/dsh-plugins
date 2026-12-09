@@ -2,10 +2,15 @@ window.__ModuleLoader__.load({
   id: 'dsh-memorial',
   factory(require) {
     const React = require('react')
+    const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
     const {
       Button, DisclosureRow, InspectButton, ReferenceChip, TextShimmer, Tooltip,
       IconEditOutlineRegular, IconFilesDiffOutlineRegular, IconInspectOutlineRegular, IconRightUpOutlineRegular,
-    } = require('@deepseek-ai/dsh-client-ui-primitives')
+    } = primitives
+    const Tag = primitives.Tag ?? null
+    const IconCodeOutlineRegular = primitives.IconCodeOutlineRegular ?? null
+    const IconEyeOutlineRegular = primitives.IconEyeOutlineRegular ?? null
+    const IconEyeOffOutlineRegular = primitives.IconEyeOffOutlineRegular ?? null
     const h = React.createElement
     const NS = 'memorial'
     const PANEL_ID = 'memorial'
@@ -50,6 +55,18 @@ window.__ModuleLoader__.load({
       chipPrefix: 'Memorial',
       chipTip: 'Open this memorial and its annotations',
       chipAnnotations: 'Annotations: {n}',
+      cardBoardTag: 'Free Canvas',
+      cardDocTag: 'Memorial',
+      cardNodes: '{n} nodes',
+      cardOpenBoard: 'Open Free Canvas',
+      cardOpenMemorial: 'Open Memorial',
+      cardShowPreview: 'Preview',
+      cardHidePreview: 'Hide preview',
+      cardCode: 'Code',
+      cardView: 'Card',
+      cardFrozen: 'Frozen',
+      cardDecision: 'Needs decision',
+      cardNotFound: 'Board not loaded yet. Click to open.',
     }
 
     const ZH = {
@@ -78,11 +95,242 @@ window.__ModuleLoader__.load({
       chipPrefix: '奏折',
       chipTip: '打开对应奏折与朱批位置',
       chipAnnotations: '{n} 条朱批',
+      cardBoardTag: '自由画布',
+      cardDocTag: '奏折',
+      cardNodes: '{n} 个节点',
+      cardOpenBoard: '打开自由画布',
+      cardOpenMemorial: '打开奏折',
+      cardShowPreview: '展开预览',
+      cardHidePreview: '收起预览',
+      cardCode: '源码',
+      cardView: '卡片',
+      cardFrozen: '已定稿',
+      cardDecision: '待决策',
+      cardNotFound: '画布尚未同步，点击打开查看。',
     }
 
     const errMsg = err => (err && typeof err === 'object' && 'message' in err ? String(err.message) : String(err || 'Error'))
     const tf = (tr, key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), tr(key))
     const shallowEq = (a, b) => Object.is(a, b) || (Boolean(a && b) && typeof a === 'object' && typeof b === 'object' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.is(a[k], b[k])))
+
+    const BOARD_ID_RE = /^[A-Za-z0-9_-]{2,80}$/
+    const BOARD_CARD_COLORS = {
+      vermilion: { stroke: '#e03e3e', fill: 'rgba(224,62,62,.11)' },
+      amber: { stroke: '#d97706', fill: 'rgba(217,119,6,.12)' },
+      blue: { stroke: '#2563eb', fill: 'rgba(37,99,235,.10)' },
+      emerald: { stroke: '#059669', fill: 'rgba(5,150,105,.10)' },
+      violet: { stroke: '#7c3aed', fill: 'rgba(124,58,237,.10)' },
+      slate: { stroke: '#64748b', fill: 'rgba(100,116,139,.10)' },
+    }
+
+    function parseBoardCardSpec(raw, meta) {
+      const text = String(raw ?? '').trim()
+      if (!text && !meta) return null
+      let obj = null
+      if (text.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(text)
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) obj = parsed
+        } catch {}
+      }
+      if (!obj && text) {
+        const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+        if (lines.length === 1 && !lines[0].includes(':')) {
+          obj = { id: lines[0].replace(/^['"]|['"]$/g, '') }
+        } else if (lines.length > 0) {
+          const map = {}
+          for (const line of lines) {
+            const idx = line.indexOf(':')
+            if (idx <= 0) continue
+            const key = line.slice(0, idx).trim().toLowerCase()
+            const val = line.slice(idx + 1).trim().replace(/^['"]|['"]$/g, '')
+            if (key) map[key] = val
+          }
+          if (Object.keys(map).length > 0) obj = map
+        }
+      }
+      if (!obj && typeof meta === 'string' && meta.trim()) {
+        obj = { id: meta.trim().replace(/^['"]|['"]$/g, '') }
+      }
+      const id = String(obj?.id ?? obj?.memorialid ?? obj?.boardid ?? obj?.memorial ?? '').trim()
+      if (!id || !BOARD_ID_RE.test(id)) return null
+      const expRaw = obj?.expanded ?? obj?.open ?? obj?.preview
+      const expanded = expRaw === undefined ? true : !(expRaw === false || String(expRaw).toLowerCase() === 'false')
+      return {
+        id,
+        title: typeof obj?.title === 'string' ? obj.title.trim() : '',
+        summary: typeof obj?.summary === 'string' ? obj.summary.trim() : (typeof obj?.description === 'string' ? obj.description.trim() : ''),
+        expanded,
+      }
+    }
+
+    function nodeLabelOf(n) {
+      if (typeof n.title === 'string' && n.title.trim()) return n.title.trim()
+      if (typeof n.label === 'string' && n.label.trim()) return n.label.trim()
+      if (typeof n.caption === 'string' && n.caption.trim()) return n.caption.trim()
+      if (typeof n.alt === 'string' && n.alt.trim()) return n.alt.trim()
+      if (typeof n.text === 'string' && n.text.trim()) {
+        return n.text.trim().split(/\r?\n/)[0].replace(/^#+\s*/, '').trim()
+      }
+      if (typeof n.path === 'string' && n.path.trim()) return n.path.split('/').pop() || n.path
+      return ''
+    }
+
+    function BoardMiniMap({ nodes, label, onOpen }) {
+      const markerId = React.useId()
+      const layout = React.useMemo(() => {
+        if (!Array.isArray(nodes) || nodes.length === 0) return null
+        let minX = Infinity
+        let minY = Infinity
+        let maxX = -Infinity
+        let maxY = -Infinity
+        const items = []
+        for (const n of nodes) {
+          if (!n || typeof n !== 'object') continue
+          const x = Number.isFinite(n.x) ? n.x : 0
+          const y = Number.isFinite(n.y) ? n.y : 0
+          const w = Number.isFinite(n.w) && n.w > 0 ? n.w : 160
+          const hPx = Number.isFinite(n.h) && n.h > 0 ? n.h : 80
+          if (Array.isArray(n.points) && n.points.length >= 2) {
+            for (const pt of n.points) {
+              if (!Array.isArray(pt) || pt.length < 2) continue
+              if (pt[0] < minX) minX = pt[0]
+              if (pt[1] < minY) minY = pt[1]
+              if (pt[0] > maxX) maxX = pt[0]
+              if (pt[1] > maxY) maxY = pt[1]
+            }
+          } else {
+            if (x < minX) minX = x
+            if (y < minY) minY = y
+            if (x + w > maxX) maxX = x + w
+            if (y + hPx > maxY) maxY = y + hPx
+          }
+          items.push({ n, x, y, w, h: hPx })
+        }
+        if (!Number.isFinite(minX) || items.length === 0) return null
+        const spanW = Math.max(120, maxX - minX)
+        const spanH = Math.max(80, maxY - minY)
+        const pad = Math.max(24, Math.min(80, Math.round(Math.max(spanW, spanH) * 0.06)))
+        const vx = minX - pad
+        const vy = minY - pad
+        const vw = spanW + pad * 2
+        const vh = spanH + pad * 2
+        const order = type => (type === 'frame' ? 0 : (type === 'line' || type === 'arrow' || type === 'freehand' ? 2 : 1))
+        items.sort((a, b) => order(a.n.type) - order(b.n.type) || (Number(a.n.zIndex) || 0) - (Number(b.n.zIndex) || 0))
+        const unit = Math.max(vw / 560, vh / 220, 1)
+        return { vx, vy, vw, vh, items, unit }
+      }, [nodes])
+
+      if (!layout) return null
+      const { vx, vy, vw, vh, items, unit } = layout
+      const strokeW = Math.max(1.2, 1.5 * unit)
+      const radius = Math.max(6, 8 * unit)
+      const fontSize = Math.max(11, 11.5 * unit)
+
+      return h('button', {
+        type: 'button',
+        className: 'mmc-card-stage',
+        'aria-label': label,
+        onClick: onOpen,
+      },
+      h('svg', {
+        className: 'mmc-card-svg',
+        viewBox: `${vx} ${vy} ${vw} ${vh}`,
+        preserveAspectRatio: 'xMidYMid meet',
+        role: 'img',
+        'aria-hidden': 'true',
+      },
+      h('defs', null,
+        h('marker', {
+          id: markerId,
+          viewBox: '0 0 10 10',
+          refX: 8,
+          refY: 5,
+          markerWidth: 6,
+          markerHeight: 6,
+          orient: 'auto-start-reverse',
+        }, h('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: 'context-stroke' }))),
+      items.map(({ n, x, y, w, h: nh }, idx) => {
+        const pal = BOARD_CARD_COLORS[n.color] ?? BOARD_CARD_COLORS.slate
+        const key = n.id || `n-${idx}`
+        const lbl = nodeLabelOf(n)
+        const maxChars = Math.max(8, Math.floor((w - 16 * unit) / (fontSize * 0.62)))
+        const short = lbl.length > maxChars ? `${lbl.slice(0, Math.max(1, maxChars - 1))}…` : lbl
+        if (n.type === 'frame') {
+          return h('g', { key },
+            h('rect', {
+              x, y, width: w, height: nh, rx: radius * 1.2,
+              fill: pal.fill, stroke: pal.stroke, strokeWidth: strokeW,
+              strokeDasharray: `${6 * unit} ${4 * unit}`,
+              opacity: 0.9,
+            }),
+            short && h('text', {
+              x: x + 10 * unit, y: y + 18 * unit,
+              fontSize, fontWeight: 600, fill: pal.stroke,
+            }, short))
+        }
+        if (n.type === 'ellipse') {
+          return h('g', { key },
+            h('ellipse', {
+              cx: x + w / 2, cy: y + nh / 2, rx: w / 2, ry: nh / 2,
+              fill: pal.fill, stroke: pal.stroke, strokeWidth: strokeW,
+            }),
+            short && h('text', {
+              x: x + w / 2, y: y + nh / 2 + fontSize * 0.35,
+              textAnchor: 'middle', fontSize, fill: 'currentColor',
+            }, short))
+        }
+        if (n.type === 'line' || n.type === 'arrow') {
+          const pts = Array.isArray(n.points) && n.points.length >= 2 ? n.points : [[x, y], [x + w, y + nh]]
+          const [p0, p1] = pts
+          return h('line', {
+            key,
+            x1: p0[0], y1: p0[1], x2: p1[0], y2: p1[1],
+            stroke: pal.stroke,
+            strokeWidth: strokeW * 1.25,
+            strokeLinecap: 'round',
+            strokeDasharray: n.dashed ? `${6 * unit} ${4 * unit}` : undefined,
+            markerEnd: n.type === 'arrow' ? `url(#${markerId})` : undefined,
+          })
+        }
+        if (n.type === 'freehand' && Array.isArray(n.points) && n.points.length >= 2) {
+          return h('polyline', {
+            key,
+            points: n.points.map(p => `${p[0]},${p[1]}`).join(' '),
+            fill: 'none',
+            stroke: pal.stroke,
+            strokeWidth: strokeW * 1.3,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+          })
+        }
+        if (n.type === 'text') {
+          return short
+            ? h('text', { key, x, y: y + fontSize * 1.1, fontSize: fontSize * 1.1, fontWeight: 500, fill: 'currentColor' }, short)
+            : null
+        }
+        const isCard = n.type === 'markdown' || n.type === 'canvas' || n.type === 'image'
+        return h('g', { key },
+          h('rect', {
+            x, y, width: w, height: nh, rx: radius,
+            fill: isCard ? 'var(--dsw-alias-bg-base)' : pal.fill,
+            stroke: pal.stroke,
+            strokeWidth: strokeW,
+          }),
+          isCard && h('rect', {
+            x, y, width: w, height: Math.min(nh, Math.max(18 * unit, fontSize * 1.7)),
+            rx: radius,
+            fill: pal.fill,
+          }),
+          short && h('text', {
+            x: x + 10 * unit,
+            y: y + Math.min(nh - 6 * unit, fontSize * 1.35),
+            fontSize,
+            fontWeight: isCard ? 600 : 500,
+            fill: 'currentColor',
+          }, short))
+      })))
+    }
 
     const isMemorialFsPath = raw => typeof raw === 'string' && MEMORIAL_FS_PATH_RE.test(raw.replace(/\\/g, '/'))
 
@@ -1298,6 +1546,97 @@ window.__ModuleLoader__.load({
           label: () => t('panel'),
         }, LazySettingsSection))
 
+        function BoardCardView({ spec, sessionId, children, t: tr }) {
+          const [expanded, setExpanded] = React.useState(() => spec.expanded)
+          const [showCode, setShowCode] = React.useState(false)
+          const selector = React.useMemo(() => {
+            let last = null
+            return () => {
+              const s = store.getSnapshot()
+              const mem = (s.state?.memorials ?? []).find(m => m.id === spec.id) ?? null
+              const loaded = Boolean(s.loaded)
+              if (last && last.memorial === mem && last.loaded === loaded) return last
+              last = { memorial: mem, loaded }
+              return last
+            }
+          }, [spec.id])
+          const { memorial, loaded } = React.useSyncExternalStore(store.subscribe, selector)
+
+          React.useEffect(() => {
+            if (!loaded) void store.refresh()
+          }, [loaded])
+
+          const isBoard = memorial ? memorial.kind === 'board' || Array.isArray(memorial.board?.nodes) : true
+          const nodes = Array.isArray(memorial?.board?.nodes) ? memorial.board.nodes : []
+          const displayTitle = spec.title || memorial?.title || spec.id
+          const latestRev = Array.isArray(memorial?.revisions) && memorial.revisions.length > 0
+            ? memorial.revisions[memorial.revisions.length - 1]
+            : null
+          const summary = spec.summary || latestRev?.summary?.conclusion || ''
+          const openLabel = isBoard ? tr('cardOpenBoard') : tr('cardOpenMemorial')
+          const openBoard = () => store.jumpToMemorial({
+            memorialId: spec.id,
+            sessionId: memorial?.sessionId || sessionId || '',
+            viewLabel: tr('view'),
+          })
+
+          const tagBadge = (label, tone = 'neutral') => (Tag
+            ? h(Tag, { tone }, label)
+            : h('span', { className: 'mmc-card-pill', 'data-tone': tone }, label))
+
+          return h('section', { className: 'mmc-card', 'aria-label': displayTitle },
+            h('header', { className: 'mmc-card-head', 'data-text-interaction-exclude': '' },
+              h('div', { className: 'mmc-card-info' },
+                h(IconMemorial, { size: 15 }),
+                h('span', { className: 'mmc-card-title mmc-e' }, displayTitle),
+                tagBadge(tr(isBoard ? 'cardBoardTag' : 'cardDocTag'), 'neutral'),
+                nodes.length > 0 && tagBadge(tf(tr, 'cardNodes', { n: nodes.length }), 'neutral'),
+                memorial?.frozen && tagBadge(tr('cardFrozen'), 'success'),
+                !memorial?.frozen && memorial?.reviewStatus === 'needs-decision' && tagBadge(tr('cardDecision'), 'warning')),
+              h('div', { className: 'mmc-card-actions' },
+                !showCode && nodes.length > 0 && h(Button, {
+                  size: 'sm',
+                  variant: 'ghost',
+                  icon: (expanded ? IconEyeOffOutlineRegular : IconEyeOutlineRegular)
+                    ? h(expanded ? IconEyeOffOutlineRegular : IconEyeOutlineRegular, { size: 13 })
+                    : undefined,
+                  onClick: () => setExpanded(v => !v),
+                }, tr(expanded ? 'cardHidePreview' : 'cardShowPreview')),
+                h(Button, {
+                  size: 'sm',
+                  variant: 'primary',
+                  icon: h(IconRightUpOutlineRegular, { size: 13 }),
+                  onClick: openBoard,
+                }, openLabel),
+                h(Button, {
+                  size: 'sm',
+                  variant: 'ghost',
+                  icon: IconCodeOutlineRegular ? h(IconCodeOutlineRegular, { size: 13 }) : undefined,
+                  'aria-label': tr(showCode ? 'cardView' : 'cardCode'),
+                  'aria-pressed': showCode || undefined,
+                  onClick: () => setShowCode(v => !v),
+                }, IconCodeOutlineRegular ? null : tr(showCode ? 'cardView' : 'cardCode')))),
+            !showCode && summary && h('div', { className: 'mmc-card-sub', 'data-text-interaction-exclude': '' }, summary),
+            !showCode && loaded && !memorial && !summary && h('div', { className: 'mmc-card-sub', 'data-text-interaction-exclude': '' }, tr('cardNotFound')),
+            showCode
+              ? h('div', { className: 'mmc-card-code' }, children)
+              : expanded && nodes.length > 0 && h('div', { className: 'mmc-card-body', 'data-text-interaction-exclude': '' },
+                h(BoardMiniMap, { nodes, label: openLabel, onOpen: openBoard })))
+        }
+
+        function BoardFenceCard({ code, meta, streaming, children, sessionId, t: tr }) {
+          const spec = React.useMemo(() => (streaming ? null : parseBoardCardSpec(code, meta)), [code, meta, streaming])
+          if (!spec) return children
+          return h(BoardCardView, { spec, sessionId, children, t: tr, key: `${spec.id}:${code}` })
+        }
+
+        ctx.slots.inject('conversation.chat.markdown.fence', () => ['board-card', 'dsh-board'].map(key => ctx.slots.register({
+          name: 'conversation.chat.markdown.fence',
+          key,
+          id: PANEL_ID,
+          locale: NS,
+        }, BoardFenceCard)))
+
         ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
           name: 'settings.section.icon',
           id: PANEL_ID,
@@ -1336,6 +1675,22 @@ window.__ModuleLoader__.load({
 .mmc-ins:focus-visible,.mmc-ref-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .mmc-bd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-weight:500;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
 .mmc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}
+.mmc-card{margin:12px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-card-fill);overflow:hidden;container-type:inline-size}
+.mmc-card-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px 8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-markdown-code-block-banner)}
+.mmc-card-info{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 160px;overflow:hidden;color:var(--dsw-alias-label-primary)}
+.mmc-card-info>svg{flex:none;color:var(--dsw-alias-label-secondary)}
+.mmc-card-title{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
+.mmc-card-pill{flex:none;display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:500;white-space:nowrap}
+.mmc-card-actions{display:inline-flex;align-items:center;gap:4px;flex:none;flex-wrap:wrap}
+.mmc-card-sub{padding:7px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.mmc-card-sub:last-child{border-bottom:0}
+.mmc-card-body{background:var(--dsw-alias-bg-base)}
+.mmc-card-stage{display:block;width:100%;padding:12px;margin:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left}
+.mmc-card-stage:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
+.mmc-card-svg{display:block;width:100%;height:auto;max-height:240px}
+.mmc-card-code .md-code-block{margin:0!important;border-radius:0!important}
+@media (hover:hover){.mmc-card-stage:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+@media (pointer:coarse){.mmc-card-actions button{min-height:34px}}
 ` },
     },
   }),
