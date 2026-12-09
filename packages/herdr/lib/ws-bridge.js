@@ -115,12 +115,6 @@ export class HerdrWsBridge {
     }
     this.#clients.add(client)
 
-    ws.sendJson({
-      type: 'snapshot',
-      state: this.#core.getSnapshot(),
-      seenAttention: Object.fromEntries(this.#seenAttention),
-    })
-
     ws.on('pong', () => {
       client.alive = true
     })
@@ -135,6 +129,23 @@ export class HerdrWsBridge {
     ws.on('close', () => {
       this.#cleanupClient(client)
     })
+    ws.on('error', () => {
+      this.#cleanupClient(client)
+    })
+
+    try {
+      const sent = ws.sendJson({
+        type: 'snapshot',
+        state: this.#core.getSnapshot(),
+        seenAttention: Object.fromEntries(this.#seenAttention),
+      })
+      if (!sent) {
+        this.#cleanupClient(client)
+      }
+    } catch {
+      this.#cleanupClient(client)
+      ws.terminate()
+    }
   }
 
   dispose() {

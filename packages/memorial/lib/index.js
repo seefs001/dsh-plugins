@@ -265,7 +265,8 @@ export function apply(ctx) {
       if (closed) throw new OpError('memorial plugin is unloading', 'unloading', 503)
       const domain = await ready
       const current = normalizeState(domain.global.get())
-      const next = fn(current)
+      const next = await fn(current)
+      if (!next) return { state: current, result: null }
       if (next.state !== current) {
         await domain.global.set(next.state)
         if (!options.skipDiskSync) {

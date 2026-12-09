@@ -249,7 +249,7 @@ export class RunStore {
     this.table = domain.table('runs')
     this.secrets = secrets
     this.index = new Map()
-    this.sessionLocks = new Map()
+    this.keyLocks = new Map()
     this.evictChain = Promise.resolve()
     for (const [, run] of this.table.entries()) this.index.set(run.sessionId, run)
   }
@@ -259,19 +259,23 @@ export class RunStore {
   sessions() { return [...this.index.keys()] }
   list() { return [...this.index.values()].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)) }
 
-  withSessionLock(sessionId, task) {
-    const prev = this.sessionLocks.get(sessionId) ?? Promise.resolve()
+  withKeyLock(key, task) {
+    const prev = this.keyLocks.get(key) ?? Promise.resolve()
     const next = prev.catch(() => {}).then(task)
-    this.sessionLocks.set(sessionId, next)
+    this.keyLocks.set(key, next)
     void next.finally(() => {
-      if (this.sessionLocks.get(sessionId) === next) this.sessionLocks.delete(sessionId)
+      if (this.keyLocks.get(key) === next) this.keyLocks.delete(key)
     })
     return next
   }
 
   async writeLocked(run) {
     const clean = stripRunSecrets(run)
+    const previous = this.table.get(clean.key)
     await this.table.put(clean.key, clean)
+    if (previous !== undefined && previous.sessionId !== clean.sessionId && this.index.get(previous.sessionId)?.key === clean.key) {
+      this.index.delete(previous.sessionId)
+    }
     this.index.set(clean.sessionId, clean)
     if (clean.archivedAt != null && this.secrets) {
       await this.secrets.delete(clean.sessionId).catch(() => {})
@@ -314,16 +318,18 @@ export class RunStore {
   }
 
   async put(run) {
-    return this.withSessionLock(run.sessionId, () => this.writeLocked(run))
+    return this.withKeyLock(run.key, () => this.writeLocked(run))
   }
 
   async update(sessionId, fn) {
-    return this.withSessionLock(sessionId, async () => {
+    const initial = this.index.get(sessionId)
+    if (initial === undefined) return undefined
+    return this.withKeyLock(initial.key, async () => {
       const current = this.index.get(sessionId)
-      if (current === undefined) return undefined
+      if (current === undefined || current.key !== initial.key) return undefined
       const patch = await fn(current)
       if (patch === undefined || patch === null) return current
-      const next = { ...current, ...patch }
+      const next = { ...current, ...patch, key: current.key, sessionId: current.sessionId }
       return this.writeLocked(next)
     })
   }
@@ -332,21 +338,20 @@ export class RunStore {
     return this.update(sessionId, fn)
   }
 
-  async remove(key) {
-    const existing = this.table.get(key)
-    const sessionId = existing?.sessionId
-    const removeCore = async () => {
+  async remove(key, { expectedSessionId } = {}) {
+    return this.withKeyLock(key, async () => {
       const run = this.table.get(key)
-      if (run !== undefined) this.index.delete(run.sessionId)
+      if (run === undefined) return false
+      if (expectedSessionId !== undefined && run.sessionId !== expectedSessionId) return false
       await this.table.delete(key)
-      if (run?.sessionId && this.secrets) {
+      if (this.index.get(run.sessionId)?.key === key) {
+        this.index.delete(run.sessionId)
+      }
+      if (this.secrets) {
         await this.secrets.delete(run.sessionId).catch(() => {})
       }
-    }
-    if (typeof sessionId === 'string' && sessionId) {
-      return this.withSessionLock(sessionId, removeCore)
-    }
-    return removeCore()
+      return true
+    })
   }
 
   async scrubLegacySecrets(archivedSessionIds = []) {
@@ -363,9 +368,9 @@ export class RunStore {
       if (!isArchived && hasSecrets && this.secrets && !this.secrets.getSync(run.sessionId)) {
         await this.secrets.set(run.sessionId, { hubHeaders: legacyHeaders, env: legacyEnv })
       }
-      await this.withSessionLock(run.sessionId, async () => {
+      await this.withKeyLock(run.key, async () => {
         const latest = this.index.get(run.sessionId)
-        if (!latest) return
+        if (!latest || latest.key !== run.key) return
         const clean = stripRunSecrets(latest)
         await this.table.put(clean.key, clean)
         this.index.set(clean.sessionId, clean)

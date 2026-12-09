@@ -134,7 +134,7 @@ export function registerHttpRoutes(ctx, {
         break
       case 'forget':
         if (!archived && !run.archivedAt) throw new Error('Archive the run before removing it from the list')
-        await store.remove(run.key)
+        await store.remove(run.key, { expectedSessionId: sessionId })
         await secrets?.delete(sessionId).catch(() => {})
         onSessionArchived?.(sessionId)
         connector?.clearSessionState(sessionId)

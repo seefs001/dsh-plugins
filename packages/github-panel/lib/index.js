@@ -222,6 +222,15 @@ class TtlCache {
     this.maxEntries = maxEntries
     this.entries = new Map()
     this.inflight = new Map()
+    this.generation = 0
+    this.nextEpoch = 0
+    this.keyEpoch = new Map()
+  }
+
+  bumpKeyEpoch(key) {
+    const next = ++this.nextEpoch
+    this.keyEpoch.set(key, next)
+    return next
   }
 
   get(key) {
@@ -241,19 +250,57 @@ class TtlCache {
   }
 
   set(key, value, ttlMs) {
+    this.bumpKeyEpoch(key)
     this.entries.delete(key)
     this.entries.set(key, { value, expiresAt: Date.now() + ttlMs })
     while (this.entries.size > this.maxEntries) {
       const oldest = this.entries.keys().next().value
       if (oldest === undefined) break
       this.entries.delete(oldest)
+      if (!this.inflight.has(oldest)) this.keyEpoch.delete(oldest)
     }
+  }
+
+  delete(key) {
+    this.entries.delete(key)
+    this.inflight.delete(key)
+    this.keyEpoch.delete(key)
   }
 
   deletePrefix(prefix) {
     for (const key of this.entries.keys()) {
       if (key.startsWith(prefix)) this.entries.delete(key)
     }
+    for (const key of this.inflight.keys()) {
+      if (key.startsWith(prefix)) this.inflight.delete(key)
+    }
+    for (const key of this.keyEpoch.keys()) {
+      if (key.startsWith(prefix)) this.keyEpoch.delete(key)
+    }
+  }
+
+  startFetch(key, ttlMs, loader) {
+    const gen = this.generation
+    const epoch = this.bumpKeyEpoch(key)
+    const promise = Promise.resolve().then(loader).then(value => {
+      if (
+        gen === this.generation
+        && epoch === this.keyEpoch.get(key)
+        && this.inflight.get(key) === promise
+      ) {
+        this.set(key, value, ttlMs)
+      }
+      return value
+    })
+    const cleanup = () => {
+      if (this.inflight.get(key) === promise) {
+        this.inflight.delete(key)
+        if (!this.entries.has(key)) this.keyEpoch.delete(key)
+      }
+    }
+    promise.then(cleanup, cleanup)
+    this.inflight.set(key, promise)
+    return promise
   }
 
   async load(key, ttlMs, force, loader, callerSignal, { staleWhileRevalidate = false } = {}) {
@@ -264,33 +311,26 @@ class TtlCache {
         const stale = this.peek(key)
         if (stale !== undefined) {
           if (!this.inflight.has(key)) {
-            const bg = Promise.resolve().then(loader).then(value => {
-              this.set(key, value, ttlMs)
-              return value
-            }).catch(() => stale).finally(() => {
-              if (this.inflight.get(key) === bg) this.inflight.delete(key)
-            })
-            this.inflight.set(key, bg)
+            this.startFetch(key, ttlMs, loader).catch(() => {})
           }
           return stale
         }
       }
     }
+    if (callerSignal?.aborted) {
+      throw (callerSignal.reason ?? new Error('Aborted'))
+    }
     const existing = this.inflight.get(key)
     if (existing && !force) return raceWithSignal(existing, callerSignal)
-    const promise = Promise.resolve().then(loader).then(value => {
-      this.set(key, value, ttlMs)
-      return value
-    }).finally(() => {
-      if (this.inflight.get(key) === promise) this.inflight.delete(key)
-    })
-    this.inflight.set(key, promise)
+    const promise = this.startFetch(key, ttlMs, loader)
     return raceWithSignal(promise, callerSignal)
   }
 
   clear() {
+    this.generation += 1
     this.entries.clear()
     this.inflight.clear()
+    this.keyEpoch.clear()
   }
 }
 

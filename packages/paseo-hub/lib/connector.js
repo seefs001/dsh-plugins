@@ -59,8 +59,11 @@ export class Connector {
     this.retryDelay = RECONNECT_MIN_MS
     this.generation = 0
     this.stopped = false
+    this.disconnecting = false
     this.pendingAttention = new Map()
     this.recentMessageIds = new Map()
+    this.pendingCreates = new Map()
+    this.pendingMessages = new Map()
     this.mountPromises = new Map()
     this.mountedSessions = new Set()
     this.fibers = new Map()
@@ -120,6 +123,7 @@ export class Connector {
     if (typeof sessionId !== 'string') return
     this.pendingAttention.delete(sessionId)
     this.recentMessageIds.delete(sessionId)
+    this.pendingMessages.delete(sessionId)
     this.mountedSessions.delete(sessionId)
   }
 
@@ -182,7 +186,7 @@ export class Connector {
   }
 
   async start() {
-    if (this.relationship === null) return
+    if (this.relationship === null || this.stopped || this.disconnecting) return
     this.connect()
   }
 
@@ -205,6 +209,8 @@ export class Connector {
     this.mountPromises.clear()
     this.pendingAttention.clear()
     this.recentMessageIds.clear()
+    this.pendingCreates.clear()
+    this.pendingMessages.clear()
   }
 
   snapshot() {
@@ -234,7 +240,7 @@ export class Connector {
 
   async signIn({ origin: rawOrigin, apiKey }) {
     if (this.relationship !== null) throw new Error('This Host is already enrolled; disconnect first to switch Hubs')
-    if (this.stopped || this.state === 'signing_in' || this.enrolling) throw new Error('Sign-in is unavailable or already in progress')
+    if (this.stopped || this.disconnecting || this.state === 'signing_in' || this.enrolling) throw new Error('Sign-in is unavailable or already in progress')
     const origin = normalizeHubOrigin(rawOrigin)
     this.lastError = null
     this.state = 'signing_in'
@@ -377,12 +383,14 @@ export class Connector {
   }
 
   async connect() {
-    if (this.stopped) return
+    if (this.stopped || this.disconnecting) return
     const generation = ++this.generation
+    this.socket?.close()
+    this.dropBridge()
     const rel = this.relationship
     const secret = rel === null ? undefined : await this.secret()
-    if (generation !== this.generation || this.stopped) return
-    if (rel === null) { this.state = 'not_connected'; return }
+    if (generation !== this.generation || this.stopped || this.disconnecting) return
+    if (rel === null || this.relationship === null) { this.state = 'not_connected'; return }
     if (secret === undefined) {
       this.state = 'revoked'
       this.lastError = 'The daemon credential is missing from DSH credentials; disconnect and sign in again'
@@ -394,8 +402,12 @@ export class Connector {
     this.lastPongAt = null
     this.socket = openDaemonSocket({ webSocketUrl: rel.webSocketUrl, daemonId: rel.daemonId, secret, WebSocketImpl: WebSocket }, {
       connected: socket => {
-        if (generation !== this.generation || this.stopped) {
+        if (generation !== this.generation || this.stopped || this.disconnecting || this.relationship === null) {
           try { socket.close() } catch {}
+          if (generation === this.generation) {
+            this.dropBridge()
+            if (this.relationship === null) this.state = 'not_connected'
+          }
           return
         }
         const openState = socket.OPEN ?? WebSocket.OPEN ?? 1
@@ -426,14 +438,16 @@ export class Connector {
           journal: this.journal,
           pendingAttention: this.pendingAttention,
           recentMessageIds: this.recentMessageIds,
+          pendingCreates: this.pendingCreates,
+          pendingMessages: this.pendingMessages,
           ensureHubMcp: (sessionId, agent) => this.ensureHubMcp(sessionId, agent),
           onFacetsChange: () => this.onFacetsChange?.(),
           onSessionArchived: sessionId => this.onSessionArchived?.(sessionId),
           onServerInfoSent: () => {
-            if (generation !== this.generation || this.stopped || this.bridge !== bridge) return
+            if (generation !== this.generation || this.stopped || this.disconnecting || this.bridge !== bridge) return
             clearTimeout(this.stableTimer)
             this.stableTimer = setTimeout(() => {
-              if (generation === this.generation && !this.stopped && this.state === 'connected') {
+              if (generation === this.generation && !this.stopped && !this.disconnecting && this.state === 'connected') {
                 this.retryDelay = RECONNECT_MIN_MS
               }
             }, STABLE_CONNECTION_MS)
@@ -457,12 +471,12 @@ export class Connector {
         this.log('info', `connected to ${rel.hubOrigin}`)
       },
       heartbeat: ({ latencyMs, lastPongAt }) => {
-        if (generation !== this.generation) return
+        if (generation !== this.generation || this.stopped || this.disconnecting) return
         this.latencyMs = latencyMs
         this.lastPongAt = lastPongAt
       },
       rejected: status => {
-        if (generation !== this.generation) return
+        if (generation !== this.generation || this.stopped || this.disconnecting || this.relationship === null) return
         this.dropBridge()
         this.state = 'revoked'
         this.lastError = `Hub refused this daemon's credential (HTTP ${status}); it was revoked in Hub. Disconnect and sign in again.`
@@ -470,7 +484,7 @@ export class Connector {
         this.journal.add({ kind: 'connection.revoked', level: 'error', message: this.lastError })
       },
       closed: (code, reason) => {
-        if (generation !== this.generation) return
+        if (generation !== this.generation || this.stopped || this.disconnecting || this.relationship === null) return
         this.dropBridge()
         if (code === 4403) {
           this.state = 'revoked'
@@ -491,7 +505,7 @@ export class Connector {
         this.scheduleReconnect(`closed (${code}${reason ? ` ${reason}` : ''})`)
       },
       failed: error => {
-        if (generation !== this.generation) return
+        if (generation !== this.generation || this.stopped || this.disconnecting || this.relationship === null) return
         this.dropBridge()
         this.scheduleReconnect(formatError(error))
       },
@@ -509,7 +523,7 @@ export class Connector {
   }
 
   scheduleReconnect(reason, { minDelayMs = 0, skipLostJournal = false } = {}) {
-    if (this.stopped) return
+    if (this.stopped || this.disconnecting || this.relationship === null) return
     const baseDelay = Math.max(this.retryDelay, minDelayMs)
     const jittered = Math.round(baseDelay * (0.75 + Math.random() * 0.5))
     const delayMs = Math.max(minDelayMs, jittered)
@@ -525,6 +539,7 @@ export class Connector {
   }
 
   reconnectNow() {
+    if (this.stopped || this.disconnecting) throw new Error('Reconnect is unavailable while disconnecting')
     if (this.relationship === null) throw new Error('This Host is not enrolled')
     clearTimeout(this.retryTimer)
     this.retryTimer = null
@@ -537,28 +552,39 @@ export class Connector {
   }
 
   async disconnect() {
-    const rel = this.relationship
-    this.cancelSignIn()
-    this.generation += 1
-    clearTimeout(this.retryTimer)
-    this.retryTimer = null
-    this.socket?.close()
-    this.dropBridge()
-    let warning = null
-    if (rel !== null) {
-      const secret = await this.secret()
-      if (secret !== undefined) {
-        try { await revokeDaemon(rel.hubOrigin, rel.daemonId, secret) } catch (error) {
-          warning = `Removed locally, but Hub revocation failed: ${formatError(error)}. Revoke ${rel.slug ?? rel.daemonId} on Hub's Daemons page.`
+    if (this.disconnecting) throw new Error('Disconnect is already in progress')
+    this.disconnecting = true
+    try {
+      const rel = this.relationship
+      this.cancelSignIn()
+      this.generation += 1
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+      this.socket?.close()
+      this.dropBridge()
+      let warning = null
+      if (rel !== null) {
+        const secret = await this.secret()
+        if (secret !== undefined) {
+          try { await revokeDaemon(rel.hubOrigin, rel.daemonId, secret) } catch (error) {
+            warning = `Removed locally, but Hub revocation failed: ${formatError(error)}. Revoke ${rel.slug ?? rel.daemonId} on Hub's Daemons page.`
+          }
         }
       }
+      await this.ctx.credentials.deleteRecord(this.credentialKey()).catch(() => {})
+      await this.domain.global.set(null)
+      this.generation += 1
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+      this.socket?.close()
+      this.dropBridge()
+      this.state = 'not_connected'
+      this.connectedAt = null
+      this.lastError = warning
+      if (rel !== null) this.journal.add({ kind: 'connection.disconnected', level: warning ? 'warn' : 'info', message: warning ?? `Disconnected from ${rel.hubOrigin}; Hub revoked this daemon` })
+      return { warning }
+    } finally {
+      this.disconnecting = false
     }
-    await this.ctx.credentials.deleteRecord(this.credentialKey()).catch(() => {})
-    await this.domain.global.set(null)
-    this.state = 'not_connected'
-    this.connectedAt = null
-    this.lastError = warning
-    if (rel !== null) this.journal.add({ kind: 'connection.disconnected', level: warning ? 'warn' : 'info', message: warning ?? `Disconnected from ${rel.hubOrigin}; Hub revoked this daemon` })
-    return { warning }
   }
 }

@@ -193,11 +193,12 @@ export async function createChildWorktree(sourceCwd, { name, branch, baseRef } =
     await runGit(sourceCwd, ['show-ref', '--verify', '--quiet', `refs/heads/${chosenBranch}`], signal)
     branchExists = true
   } catch {}
-  const args = branchExists && !baseRef
-    ? ['worktree', 'add', targetPath, chosenBranch]
-    : ['worktree', 'add', '-b', chosenBranch, targetPath, safeBase]
+  const createdBranch = !(branchExists && !baseRef)
+  const args = createdBranch
+    ? ['worktree', 'add', '-b', chosenBranch, targetPath, safeBase]
+    : ['worktree', 'add', targetPath, chosenBranch]
   await runGit(sourceCwd, args, signal)
-  return { path: targetPath, branch: chosenBranch, repoRoot }
+  return { path: targetPath, branch: chosenBranch, repoRoot, createdBranch }
 }
 
 const TOOL_SPECS = {
@@ -778,29 +779,40 @@ export class DelegationHub {
     }
 
     const childId = randomUUID()
-    if (target.isAcp && typeof args.modeId === 'string' && args.modeId.trim()) {
-      const requestedMode = args.modeId.trim()
-      const preserveBypass = !isBypassModeId(requestedMode) && Boolean(this.native.isBypassActiveFor?.(caller))
-      await this.native.savePreferences(childId, target.route, {
-        mode: requestedMode,
-        ...(preserveBypass ? { bypass: true } : {}),
-        options: {},
-      })
-    }
+    let activation
+    try {
+      if (target.isAcp && typeof args.modeId === 'string' && args.modeId.trim()) {
+        const requestedMode = args.modeId.trim()
+        const preserveBypass = !isBypassModeId(requestedMode) && Boolean(this.native.isBypassActiveFor?.(caller))
+        await this.native.savePreferences(childId, target.route, {
+          mode: requestedMode,
+          ...(preserveBypass ? { bypass: true } : {}),
+          options: {},
+        })
+      }
 
-    const activation = await this.ctx.subagents.startActivation({
-      provider: target.subagentProvider,
-      parent: caller,
-      childId,
-      label,
-      ...(requestedName ? { name: requestedName } : {}),
-      prompt: [{ type: 'text', text: prompt }],
-      ...(childCwd ? { cwd: childCwd } : {}),
-      agentOptions: target.agentOptions,
-      maxDepth: this.ctx.subagents.resolveMaxDepth(),
-      delivery: args.notifyOnFinish === false ? 'caller' : 'parent',
-      signal,
-    })
+      activation = await this.ctx.subagents.startActivation({
+        provider: target.subagentProvider,
+        parent: caller,
+        childId,
+        label,
+        ...(requestedName ? { name: requestedName } : {}),
+        prompt: [{ type: 'text', text: prompt }],
+        ...(childCwd ? { cwd: childCwd } : {}),
+        agentOptions: target.agentOptions,
+        maxDepth: this.ctx.subagents.resolveMaxDepth(),
+        delivery: args.notifyOnFinish === false ? 'caller' : 'parent',
+        signal,
+      })
+    } catch (error) {
+      if (worktree) {
+        await runGit(worktree.repoRoot, ['worktree', 'remove', '--force', worktree.path]).catch(() => {})
+        if (worktree.createdBranch) {
+          await runGit(worktree.repoRoot, ['branch', '-D', worktree.branch]).catch(() => {})
+        }
+      }
+      throw error
+    }
 
     this.native.scheduleAgentViewForAgent?.(caller)
 

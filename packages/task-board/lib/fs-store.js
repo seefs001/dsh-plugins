@@ -2716,6 +2716,7 @@ export function createBoardFsStore({
       meta: {
         kind: existing ? 'update_task' : 'create_task',
         task: nextTask,
+        baseRev: existing ? existing.version : null,
         identifier,
         projectId: project.id,
         number,
@@ -3018,6 +3019,7 @@ export function createBoardFsStore({
       meta: {
         kind: 'routine',
         isNew: !existing,
+        baseRev: existing ? existing.version : null,
         routine: nextRoutine,
         explicitPosition,
       },
@@ -3190,26 +3192,32 @@ export function createBoardFsStore({
     }
   }
 
-  const validateWrite = async input => {
-    if (disposed) {
-      return makeErr(String(input?.canonicalPath || input?.path || ''), 'unavailable', {
-        hint: 'task-board is unloading.',
-      })
+  const serializeHostText = (state, info) => {
+    if (!state || !info) return null
+    if (info.kind === 'schema_projects') return serializeProjectsYaml(state.projects)
+    if (info.kind === 'schema_stages') return serializeStagesYaml(state.stages)
+    if (info.kind === 'schema_labels') return serializeLabelsYaml(state.labels)
+    if (info.kind === 'schema_settings') return serializeSettingsYaml(state.settings)
+    if (info.kind === 'update_task') {
+      const existing = resolveTask(state, info.identifier)
+      return existing ? serializeTaskMd(state, existing) : null
     }
-    const info = await classifyPath(input?.canonicalPath || input?.path)
-    if (info.kind === 'outside') return { ok: true }
-    if (info.kind === 'read_only') {
-      return makeErr(info.canonicalTarget, 'read_only_path', {
-        hint: 'This path is host-authoritative read-only and cannot be modified by an agent.',
-      })
+    if (info.kind === 'update_notes') {
+      const existing = resolveTask(state, info.identifier)
+      return existing ? serializeNotesJsonl(existing.notes) : null
     }
-    if (info.kind === 'invalid_path') {
-      return makeErr(info.canonicalTarget, 'invalid_id', {
-        hint: 'Unsupported path inside board mount. Read _SCHEMA.md for allowed paths (schema/*.yaml, tasks/<KEY>-<N>.md, tasks/new-<slug>.md, tasks/<KEY>-<N>.notes.jsonl, routines/<id>.md, sessions/<sessionId>.json).',
-      })
+    if (info.kind === 'routine') {
+      const existing = resolveRoutine(state, info.routineId)
+      return existing ? serializeRoutineMd(state, existing) : null
     }
+    if (info.kind === 'session') {
+      const matchedSid = Object.keys(state.sessionLinks ?? {}).find(sid => safePathSegment(sid) === info.safeSessionId)
+      return matchedSid ? serializeSessionJson(matchedSid, state.sessionLinks[matchedSid]) : null
+    }
+    return null
+  }
 
-    const state = await readState()
+  const validateClassifiedWithState = (info, state, input) => {
     const afterText = typeof input?.afterText === 'string' ? input.afterText : ''
 
     const finish = res => {
@@ -3304,6 +3312,29 @@ export function createBoardFsStore({
     }
 
     return makeErr(info.canonicalTarget, 'invalid_id', { hint: 'Unsupported path.' })
+  }
+
+  const validateWrite = async input => {
+    if (disposed) {
+      return makeErr(String(input?.canonicalPath || input?.path || ''), 'unavailable', {
+        hint: 'task-board is unloading.',
+      })
+    }
+    const info = await classifyPath(input?.canonicalPath || input?.path)
+    if (info.kind === 'outside') return { ok: true }
+    if (info.kind === 'read_only') {
+      return makeErr(info.canonicalTarget, 'read_only_path', {
+        hint: 'This path is host-authoritative read-only and cannot be modified by an agent.',
+      })
+    }
+    if (info.kind === 'invalid_path') {
+      return makeErr(info.canonicalTarget, 'invalid_id', {
+        hint: 'Unsupported path inside board mount. Read _SCHEMA.md for allowed paths (schema/*.yaml, tasks/<KEY>-<N>.md, tasks/new-<slug>.md, tasks/<KEY>-<N>.notes.jsonl, routines/<id>.md, sessions/<sessionId>.json).',
+      })
+    }
+
+    const state = await readState()
+    return validateClassifiedWithState(info, state, input)
   }
 
   const syncDiffToDisk = async (prev, next) => {
@@ -3469,11 +3500,14 @@ export function createBoardFsStore({
     const meta = validation.meta
     if (!meta) return undefined
     const targetPath = validation.canonicalPath || input?.canonicalPath || input?.path
-    if (typeof input?.afterText === 'string' && targetPath) {
-      echoSuppressor.record(targetPath, input.afterText)
+    const recordAcceptedEcho = () => {
+      if (typeof input?.afterText === 'string' && targetPath) {
+        echoSuppressor.record(targetPath, input.afterText)
+      }
     }
 
     if (meta.kind === 'schema_projects') {
+      recordAcceptedEcho()
       await mutateState(current => {
         const now = Date.now()
         const projectIds = new Set(meta.projects.map(p => p.id))
@@ -3497,6 +3531,7 @@ export function createBoardFsStore({
     }
 
     if (meta.kind === 'schema_stages') {
+      recordAcceptedEcho()
       await mutateState(current => {
         const now = Date.now()
         const prevMap = new Map(current.stages.map(s => [s.id, s]))
@@ -3525,6 +3560,7 @@ export function createBoardFsStore({
     }
 
     if (meta.kind === 'schema_labels') {
+      recordAcceptedEcho()
       await mutateState(current => {
         const now = Date.now()
         const keep = new Set(meta.labels.map(l => l.id))
@@ -3544,6 +3580,7 @@ export function createBoardFsStore({
     }
 
     if (meta.kind === 'schema_settings') {
+      recordAcceptedEcho()
       await mutateState(current => ({
         state: pruneState({ ...current, rev: current.rev + 1, settings: meta.settings }),
         result: { settings: meta.settings },
@@ -3553,6 +3590,7 @@ export function createBoardFsStore({
     }
 
     if (meta.kind === 'create_task') {
+      recordAcceptedEcho()
       await mutateState(current => {
         const projects = current.projects.map(p => (p.id === meta.projectId
           ? { ...p, nextNumber: Math.max(p.nextNumber, meta.number + 1) }
@@ -3587,7 +3625,40 @@ export function createBoardFsStore({
     }
 
     if (meta.kind === 'update_task') {
-      await mutateState(current => {
+      let conflictErr = null
+      await mutateState(async current => {
+        const live = current.tasks.find(t => t.id === meta.task.id)
+        if (!live) {
+          conflictErr = makeErr(targetPath, 'invalid_id', {
+            field: 'id',
+            got: meta.identifier,
+            hint: `Task "${meta.identifier}" was deleted concurrently.`,
+          })
+          return { state: current, result: {} }
+        }
+        if (Number.isInteger(meta.baseRev) && live.version !== meta.baseRev) {
+          conflictErr = makeErr(targetPath, 'rev_conflict', {
+            field: 'rev',
+            got: meta.baseRev,
+            currentRev: live.version,
+            allowed: [live.version],
+            hint: `Task changed concurrently (rev ${meta.baseRev} vs current ${live.version}). Re-read the task file before editing.`,
+          })
+          const tDir = canonicalSubdir('tasks')
+          const livePath = join(tDir, `${taskIdentifier(current, live)}.md`)
+          const liveText = serializeTaskMd(current, live)
+          echoSuppressor.record(livePath, liveText)
+          await writeFileAtomic(livePath, liveText, {
+            readOnly: false,
+            skipIfUnchanged: true,
+            echoSuppressor,
+          }).catch(() => {})
+          if (targetPath && targetPath !== livePath) {
+            const ownedByOther = current.tasks.some(t => join(tDir, `${taskIdentifier(current, t)}.md`) === targetPath)
+            if (!ownedByOther) await unlink(targetPath).catch(() => {})
+          }
+          return { state: current, result: {} }
+        }
         const now = Date.now()
         const projects = meta.projectChanged
           ? current.projects.map(p => (p.id === meta.projectId ? { ...p, nextNumber: Math.max(p.nextNumber, meta.number + 1) } : p))
@@ -3615,6 +3686,8 @@ export function createBoardFsStore({
           result: { task: meta.task, identifier: meta.identifier },
         }
       }, { changePath: targetPath })
+      if (conflictErr) return conflictErr
+      recordAcceptedEcho()
       await clearErrorSidecar(targetPath)
       if (input?.path && input.path !== targetPath) {
         await clearErrorSidecar(input.path)
@@ -3623,6 +3696,7 @@ export function createBoardFsStore({
     }
 
     if (meta.kind === 'update_notes') {
+      recordAcceptedEcho()
       await mutateState(current => {
         const now = Date.now()
         const tasks = current.tasks.map(t => (t.id === meta.taskId
@@ -3638,9 +3712,56 @@ export function createBoardFsStore({
     }
 
     if (meta.kind === 'routine') {
-      await mutateState(current => {
+      let conflictErr = null
+      await mutateState(async current => {
         const existingList = Array.isArray(current.routines) ? current.routines : []
-        const alreadyExists = existingList.some(r => r.id === meta.routine.id)
+        const live = existingList.find(r => r.id === meta.routine.id)
+        if (!meta.isNew) {
+          if (!live) {
+            conflictErr = makeErr(targetPath, 'invalid_id', {
+              field: 'id',
+              got: meta.routine.id,
+              hint: `Routine "${meta.routine.id}" was deleted concurrently.`,
+            })
+            return { state: current, result: {} }
+          }
+          if (Number.isInteger(meta.baseRev) && live.version !== meta.baseRev) {
+            conflictErr = makeErr(targetPath, 'rev_conflict', {
+              field: 'rev',
+              got: meta.baseRev,
+              currentRev: live.version,
+              allowed: [live.version],
+              hint: `Routine changed concurrently (rev ${meta.baseRev} vs current ${live.version}). Re-read the routine file before editing.`,
+            })
+            const livePath = join(canonicalSubdir('routines'), `${live.id}.md`)
+            const liveText = serializeRoutineMd(current, live)
+            echoSuppressor.record(livePath, liveText)
+            await writeFileAtomic(livePath, liveText, {
+              readOnly: false,
+              skipIfUnchanged: true,
+              echoSuppressor,
+            }).catch(() => {})
+            return { state: current, result: {} }
+          }
+        } else if (live) {
+          conflictErr = makeErr(targetPath, 'rev_conflict', {
+            field: 'rev',
+            got: 1,
+            currentRev: live.version,
+            allowed: [live.version],
+            hint: `Routine "${meta.routine.id}" was created concurrently (current rev ${live.version}). Re-read the routine file before editing.`,
+          })
+          const livePath = join(canonicalSubdir('routines'), `${live.id}.md`)
+          const liveText = serializeRoutineMd(current, live)
+          echoSuppressor.record(livePath, liveText)
+          await writeFileAtomic(livePath, liveText, {
+            readOnly: false,
+            skipIfUnchanged: true,
+            echoSuppressor,
+          }).catch(() => {})
+          return { state: current, result: {} }
+        }
+        const alreadyExists = Boolean(live)
         let routines
         if (alreadyExists) {
           routines = existingList.map(r => (r.id === meta.routine.id ? meta.routine : r))
@@ -3656,12 +3777,15 @@ export function createBoardFsStore({
           result: { routine: meta.routine },
         }
       }, { changePath: targetPath })
+      if (conflictErr) return conflictErr
+      recordAcceptedEcho()
       await clearErrorSidecar(targetPath)
       await unlink(conflictSidecarPathOf(targetPath)).catch(() => {})
       return { ok: true, receipt: validation.receipt }
     }
 
     if (meta.kind === 'session') {
+      recordAcceptedEcho()
       await mutateState(current => {
         const sessionLinks = { ...current.sessionLinks }
         if (meta.activeTaskId) {
@@ -3766,7 +3890,46 @@ export function createBoardFsStore({
       return
     }
 
-    const validation = await validateWrite({
+    const restoreAuthoritativeOnConflict = async err => {
+      await writeConflictSidecar(info.canonicalTarget, diskText)
+      await writeErrorSidecar(info.canonicalTarget, err)
+      await mutateState(async latest => {
+        if (info.kind === 'update_task') {
+          const existing = resolveTask(latest, info.identifier)
+          if (existing) {
+            const text = serializeTaskMd(latest, existing)
+            echoSuppressor.record(info.canonicalTarget, text)
+            await writeFileAtomic(info.canonicalTarget, text, {
+              readOnly: false,
+              skipIfUnchanged: true,
+              echoSuppressor,
+            }).catch(() => {})
+          }
+        } else if (info.kind === 'routine') {
+          const existing = resolveRoutine(latest, info.routineId)
+          if (existing) {
+            const text = serializeRoutineMd(latest, existing)
+            echoSuppressor.record(info.canonicalTarget, text)
+            await writeFileAtomic(info.canonicalTarget, text, {
+              readOnly: false,
+              skipIfUnchanged: true,
+              echoSuppressor,
+            }).catch(() => {})
+          }
+        }
+        return { state: latest, result: {} }
+      }).catch(() => {})
+    }
+
+    const currentState = await readState()
+    const hostText = serializeHostText(currentState, info)
+    if (hostText !== null && diskText.replaceAll('\r\n', '\n') === hostText) {
+      echoSuppressor.record(info.canonicalTarget, diskText)
+      await clearErrorSidecar(info.canonicalTarget)
+      return
+    }
+
+    const validation = validateClassifiedWithState(info, currentState, {
       path: info.canonicalTarget,
       canonicalPath: info.canonicalTarget,
       beforeText: null,
@@ -3775,28 +3938,8 @@ export function createBoardFsStore({
 
     if (!validation || validation.ok === false) {
       const err = validation?.error ?? { code: 'validation_error', path: info.canonicalTarget }
-      if (err.code === 'rev_conflict' && info.kind === 'update_task') {
-        await writeConflictSidecar(info.canonicalTarget, diskText)
-        await writeErrorSidecar(info.canonicalTarget, err)
-        const latest = await readState().catch(() => null)
-        const existing = latest ? resolveTask(latest, info.identifier) : null
-        if (latest && existing) {
-          await writeFileAtomic(info.canonicalTarget, serializeTaskMd(latest, existing), {
-            readOnly: false,
-            echoSuppressor,
-          }).catch(() => {})
-        }
-      } else if (err.code === 'rev_conflict' && info.kind === 'routine') {
-        await writeConflictSidecar(info.canonicalTarget, diskText)
-        await writeErrorSidecar(info.canonicalTarget, err)
-        const latest = await readState().catch(() => null)
-        const existing = latest ? resolveRoutine(latest, info.routineId) : null
-        if (latest && existing) {
-          await writeFileAtomic(info.canonicalTarget, serializeRoutineMd(latest, existing), {
-            readOnly: false,
-            echoSuppressor,
-          }).catch(() => {})
-        }
+      if (err.code === 'rev_conflict' && (info.kind === 'update_task' || info.kind === 'routine')) {
+        await restoreAuthoritativeOnConflict(err)
       } else {
         await writeErrorSidecar(info.canonicalTarget, err)
       }
@@ -3805,21 +3948,32 @@ export function createBoardFsStore({
 
     const finalPath = validation.canonicalPath || info.canonicalTarget
     const finalText = typeof validation.normalizedText === 'string' ? validation.normalizedText : diskText
-    await writeFileAtomic(finalPath, finalText, {
-      readOnly: false,
-      skipIfUnchanged: true,
-      echoSuppressor,
-    })
-    if (info.kind === 'create_task' && finalPath !== info.canonicalTarget) {
-      await unlink(info.canonicalTarget).catch(() => {})
-    }
-    await commitWrite({
+    const committed = await commitWrite({
       path: info.canonicalTarget,
       canonicalPath: finalPath,
       beforeText: null,
       afterText: finalText,
       validation,
     })
+    if (committed && committed.ok === false) {
+      const err = committed.error ?? { code: 'validation_error', path: info.canonicalTarget }
+      if (err.code === 'rev_conflict' && (info.kind === 'update_task' || info.kind === 'routine')) {
+        await restoreAuthoritativeOnConflict(err)
+      } else {
+        await writeErrorSidecar(info.canonicalTarget, err)
+      }
+      return
+    }
+    if (info.kind === 'create_task' && finalPath !== info.canonicalTarget) {
+      await unlink(info.canonicalTarget).catch(() => {})
+    }
+    if (info.kind === 'update_notes') {
+      await writeFileAtomic(finalPath, finalText, {
+        readOnly: false,
+        skipIfUnchanged: true,
+        echoSuppressor,
+      })
+    }
   }
 
   const scheduleWatchedFile = (subdir, rawName) => {

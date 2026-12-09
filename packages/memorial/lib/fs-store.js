@@ -37,7 +37,6 @@ import {
   MAX_SUMMARY_CHARS,
   MAX_TITLE_CHARS,
   MEMORIAL_KINDS,
-  OpError,
   REVIEW_STATUSES,
   SECTION_TYPES,
   findMemorial,
@@ -1980,43 +1979,23 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
     return { kind: 'unsupported', canonicalTarget }
   }
 
-  const validateWrite = async input => {
-    const rawTarget = input?.canonicalPath || input?.path
+  const serializeHostText = (state, info) => {
+    if (!state || !info) return null
+    if (info.kind === 'index') return serializeIndexYaml(state.memorials)
+    if (info.kind === 'update_brief') {
+      const existing = findMemorial(state, info.memId)
+      return existing ? serializeBriefMd(existing) : null
+    }
+    if (info.kind === 'update_board') {
+      const existing = findMemorial(state, info.memId)
+      return existing?.board ? serializeBoardJson(existing.board) : null
+    }
+    return null
+  }
+
+  const validateClassifiedWithState = async (info, currentState, input) => {
     const afterText = typeof input?.afterText === 'string' ? input.afterText : ''
     const beforeText = typeof input?.beforeText === 'string' ? input.beforeText : null
-    const info = await classifyPath(rawTarget)
-    if (info.kind === 'outside') {
-      return {
-        ok: false,
-        error: {
-          code: 'invalid_path',
-          path: info.canonicalTarget,
-          hint: 'Target path escapes ~/.dsh/fs/memorials/.',
-        },
-      }
-    }
-    if (info.kind === 'read_only') {
-      return {
-        ok: false,
-        error: {
-          code: 'read_only_path',
-          path: info.canonicalTarget,
-          hint: 'This path is host-managed read-only and cannot be modified directly.',
-        },
-      }
-    }
-    if (info.kind === 'unsupported') {
-      return {
-        ok: false,
-        error: {
-          code: 'invalid_path',
-          path: info.canonicalTarget,
-          hint: 'Writable paths under memorials/ are _index.yaml, <memId>/brief.md, <memId>/board.json, and new-<slug>/brief.md.',
-        },
-      }
-    }
-
-    const currentState = await readState()
 
     if (info.kind === 'index') {
       const check = validateIndexYamlText(afterText, info.canonicalTarget, currentState)
@@ -2160,6 +2139,7 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
         staged: {
           kind: 'update_brief',
           memorial: updated,
+          baseRev: currentRev,
           addressedIds: check.parsed.addressedIds,
           hasExplicitLastDispatch: check.parsed.lastDispatch !== undefined,
         },
@@ -2217,11 +2197,54 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
           boardUpdatedAt: check.board.updatedAt,
           nodeCount: check.board.nodes.length,
         },
-        staged: { kind: 'update_board', memorialId: existing.id, board: check.board },
+        staged: {
+          kind: 'update_board',
+          memorialId: existing.id,
+          baseBoardUpdatedAt: existing.board?.updatedAt ?? 0,
+          board: check.board,
+        },
       }
     }
 
     return { ok: true }
+  }
+
+  const validateWrite = async input => {
+    const rawTarget = input?.canonicalPath || input?.path
+    const info = await classifyPath(rawTarget)
+    if (info.kind === 'outside') {
+      return {
+        ok: false,
+        error: {
+          code: 'invalid_path',
+          path: info.canonicalTarget,
+          hint: 'Target path escapes ~/.dsh/fs/memorials/.',
+        },
+      }
+    }
+    if (info.kind === 'read_only') {
+      return {
+        ok: false,
+        error: {
+          code: 'read_only_path',
+          path: info.canonicalTarget,
+          hint: 'This path is host-managed read-only and cannot be modified directly.',
+        },
+      }
+    }
+    if (info.kind === 'unsupported') {
+      return {
+        ok: false,
+        error: {
+          code: 'invalid_path',
+          path: info.canonicalTarget,
+          hint: 'Writable paths under memorials/ are _index.yaml, <memId>/brief.md, <memId>/board.json, and new-<slug>/brief.md.',
+        },
+      }
+    }
+
+    const currentState = await readState()
+    return validateClassifiedWithState(info, currentState, input)
   }
 
   const commitWrite = async input => {
@@ -2264,21 +2287,64 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
     }
 
     if (staged.kind === 'update_brief') {
-      await mutate(current => {
+      let conflictErr = null
+      await mutate(async current => {
+        const live = findMemorial(current, staged.memorial.id)
+        if (!live) {
+          conflictErr = {
+            ok: false,
+            error: {
+              code: 'invalid_id',
+              path: targetPath,
+              field: 'id',
+              got: staged.memorial.id,
+              hint: 'Memorial was deleted concurrently.',
+            },
+          }
+          return { state: current, result: null }
+        }
+        const livePath = join(canonicalRoot, live.id, 'brief.md')
+        if (live.frozen) {
+          conflictErr = {
+            ok: false,
+            error: {
+              code: 'memorial_frozen',
+              path: targetPath,
+              frozenVersion: live.frozenVersion,
+              frozenAt: live.frozenAt,
+              hint: 'This memorial is approved and frozen. Do not modify it; create a new derived memorial under new-<slug>/brief.md or ask the human to unfreeze it in Web UI.',
+            },
+          }
+          const liveText = serializeBriefMd(live)
+          echoSuppressor.record(livePath, liveText)
+          await writeFileAtomic(livePath, liveText, { readOnly: false, skipIfUnchanged: true, echoSuppressor }).catch(() => {})
+          return { state: current, result: null }
+        }
+        const liveRev = Number.isInteger(live.rev) && live.rev > 0 ? live.rev : live.currentVersion
+        if (Number.isInteger(staged.baseRev) && liveRev !== staged.baseRev) {
+          conflictErr = {
+            ok: false,
+            error: {
+              code: 'rev_conflict',
+              path: targetPath,
+              field: 'rev',
+              got: staged.baseRev,
+              currentRev: liveRev,
+              allowed: [liveRev],
+              hint: `Memorial changed concurrently (rev ${staged.baseRev} vs current ${liveRev}); re-read brief.md before editing.`,
+            },
+          }
+          const liveText = serializeBriefMd(live)
+          echoSuppressor.record(livePath, liveText)
+          await writeFileAtomic(livePath, liveText, { readOnly: false, skipIfUnchanged: true, echoSuppressor }).catch(() => {})
+          return { state: current, result: null }
+        }
         const now = Date.now()
         const addressedSet = new Set(staged.addressedIds ?? [])
         const isAgentRevision = staged.memorial.revisions.at(-1)?.author === 'agent'
         const others = current.memorials.filter(m => m.id !== staged.memorial.id)
         const nextMemorials = current.memorials.map(m => {
           if (m.id !== staged.memorial.id) return m
-          if (m.frozen) {
-            throw new OpError(
-              'Memorial is approved and frozen; unfreeze it in the Web UI or create a derived memorial',
-              'memorial_frozen',
-              409,
-              { frozenVersion: m.frozenVersion, frozenAt: m.frozenAt },
-            )
-          }
           const annotations = addressedSet.size > 0
             ? m.annotations.map(a => (addressedSet.has(a.id) && a.state !== 'resolved' ? { ...a, state: 'resolved', updatedAt: now } : a))
             : m.annotations
@@ -2304,21 +2370,66 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
           result: { memorial: staged.memorial },
         }
       }, { changePath: targetPath })
+      if (conflictErr) return conflictErr
       await clearErrorSidecar(targetPath)
       return { ok: true, receipt: { id: staged.memorial.id, rev: staged.memorial.rev, version: staged.memorial.currentVersion } }
     }
 
     if (staged.kind === 'update_board') {
-      await mutate(current => {
+      let conflictErr = null
+      await mutate(async current => {
         const target = findMemorial(current, staged.memorialId)
-        if (!target) return { state: current, result: null }
+        if (!target) {
+          conflictErr = {
+            ok: false,
+            error: {
+              code: 'invalid_id',
+              path: targetPath,
+              field: 'id',
+              got: staged.memorialId,
+              hint: 'Memorial was deleted concurrently.',
+            },
+          }
+          return { state: current, result: null }
+        }
+        const livePath = join(canonicalRoot, target.id, 'board.json')
         if (target.frozen) {
-          throw new OpError(
-            'Memorial is approved and frozen; unfreeze it in the Web UI or create a derived memorial',
-            'memorial_frozen',
-            409,
-            { frozenVersion: target.frozenVersion, frozenAt: target.frozenAt },
-          )
+          conflictErr = {
+            ok: false,
+            error: {
+              code: 'memorial_frozen',
+              path: targetPath,
+              frozenVersion: target.frozenVersion,
+              frozenAt: target.frozenAt,
+              hint: 'This memorial is approved and frozen. Do not modify it; create a new derived memorial under new-<slug>/brief.md or ask the human to unfreeze it in Web UI.',
+            },
+          }
+          if (target.board) {
+            const liveText = serializeBoardJson(target.board)
+            echoSuppressor.record(livePath, liveText)
+            await writeFileAtomic(livePath, liveText, { readOnly: false, skipIfUnchanged: true, echoSuppressor }).catch(() => {})
+          }
+          return { state: current, result: null }
+        }
+        const liveUpdatedAt = target.board?.updatedAt ?? 0
+        if (typeof staged.baseBoardUpdatedAt === 'number' && liveUpdatedAt !== staged.baseBoardUpdatedAt) {
+          conflictErr = {
+            ok: false,
+            error: {
+              code: 'rev_conflict',
+              path: targetPath,
+              field: 'updatedAt',
+              got: staged.baseBoardUpdatedAt,
+              currentUpdatedAt: liveUpdatedAt,
+              hint: `Board changed concurrently (current updatedAt: ${liveUpdatedAt}); re-read board.json before editing.`,
+            },
+          }
+          if (target.board) {
+            const liveText = serializeBoardJson(target.board)
+            echoSuppressor.record(livePath, liveText)
+            await writeFileAtomic(livePath, liveText, { readOnly: false, skipIfUnchanged: true, echoSuppressor }).catch(() => {})
+          }
+          return { state: current, result: null }
         }
         const boardPath = target.boardPath || (target.workspacePath ? resolveBoardFilePath(target.workspacePath, target.id, target.title) : '')
         const updated = {
@@ -2339,6 +2450,7 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
           result: { memorial: updated },
         }
       }, { changePath: targetPath })
+      if (conflictErr) return conflictErr
       await clearErrorSidecar(targetPath)
       return {
         ok: true,
@@ -2369,7 +2481,47 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
       return
     }
 
-    const validation = await validateWrite({
+    const restoreAuthoritativeOnConflict = async err => {
+      if (err.code === 'rev_conflict') {
+        await writeConflictSidecar(info.canonicalTarget, diskText)
+      }
+      await writeErrorSidecar(info.canonicalTarget, err)
+      await mutate(async latestState => {
+        if (latestState && info.memId) {
+          const existing = findMemorial(latestState, info.memId)
+          if (existing) {
+            if (info.kind === 'update_brief') {
+              const text = serializeBriefMd(existing)
+              echoSuppressor.record(info.canonicalTarget, text)
+              await writeFileAtomic(info.canonicalTarget, text, {
+                readOnly: false,
+                skipIfUnchanged: true,
+                echoSuppressor,
+              }).catch(() => {})
+            } else if (info.kind === 'update_board' && existing.board) {
+              const text = serializeBoardJson(existing.board)
+              echoSuppressor.record(info.canonicalTarget, text)
+              await writeFileAtomic(info.canonicalTarget, text, {
+                readOnly: false,
+                skipIfUnchanged: true,
+                echoSuppressor,
+              }).catch(() => {})
+            }
+          }
+        }
+        return { state: latestState, result: null }
+      }).catch(() => {})
+    }
+
+    const currentState = await readState()
+    const hostText = serializeHostText(currentState, info)
+    if (hostText !== null && diskText.replaceAll('\r\n', '\n') === hostText) {
+      echoSuppressor.record(info.canonicalTarget, diskText)
+      await clearErrorSidecar(info.canonicalTarget)
+      return
+    }
+
+    const validation = await validateClassifiedWithState(info, currentState, {
       path: info.canonicalTarget,
       canonicalPath: info.canonicalTarget,
       beforeText: null,
@@ -2379,21 +2531,7 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
     if (!validation || validation.ok === false) {
       const err = validation?.error ?? { code: 'validation_error', path: info.canonicalTarget }
       if (err.code === 'rev_conflict' || err.code === 'memorial_frozen') {
-        if (err.code === 'rev_conflict') {
-          await writeConflictSidecar(info.canonicalTarget, diskText)
-        }
-        await writeErrorSidecar(info.canonicalTarget, err)
-        const latestState = await readState().catch(() => null)
-        if (latestState && info.memId) {
-          const existing = findMemorial(latestState, info.memId)
-          if (existing) {
-            if (info.kind === 'update_brief') {
-              await writeFileAtomic(info.canonicalTarget, serializeBriefMd(existing), { readOnly: false, echoSuppressor }).catch(() => {})
-            } else if (info.kind === 'update_board' && existing.board) {
-              await writeFileAtomic(info.canonicalTarget, serializeBoardJson(existing.board), { readOnly: false, echoSuppressor }).catch(() => {})
-            }
-          }
-        }
+        await restoreAuthoritativeOnConflict(err)
       } else {
         await writeErrorSidecar(info.canonicalTarget, err)
       }
@@ -2402,14 +2540,22 @@ export function createMemorialFsStore({ readState, mutate, logger, dshHome = get
 
     const finalPath = validation.canonicalPath || info.canonicalTarget
     const finalText = typeof validation.normalizedText === 'string' ? validation.normalizedText : diskText
-    await writeFileAtomic(finalPath, finalText, { readOnly: false, echoSuppressor })
-    await commitWrite({
+    const committed = await commitWrite({
       path: info.canonicalTarget,
       canonicalPath: finalPath,
       beforeText: null,
       afterText: finalText,
       validation,
     })
+    if (committed && committed.ok === false) {
+      const err = committed.error ?? { code: 'validation_error', path: info.canonicalTarget }
+      if (err.code === 'rev_conflict' || err.code === 'memorial_frozen') {
+        await restoreAuthoritativeOnConflict(err)
+      } else {
+        await writeErrorSidecar(info.canonicalTarget, err)
+      }
+      return
+    }
 
     if (info.kind === 'create_brief') {
       const draftDir = dirname(info.canonicalTarget)

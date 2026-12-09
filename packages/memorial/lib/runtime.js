@@ -23,6 +23,7 @@ export function createRuntimeTracker(ctx) {
   const attention = new Map()
   const turnEpochs = new Map()
   const waitingSubagents = new Map()
+  let attentionSeq = 0
   let disposed = false
 
   const trimMap = map => {
@@ -48,7 +49,7 @@ export function createRuntimeTracker(ctx) {
   }
 
   const setEntry = (sid, next) => {
-    if (!sid) return
+    if (!sid || disposed) return
     entries.delete(sid)
     entries.set(sid, { ...next, updatedAt: Date.now() })
     trim()
@@ -84,7 +85,6 @@ export function createRuntimeTracker(ctx) {
       if (disposed) return
       if (waitingSubagents.get(sid) === epoch) waitingSubagents.delete(sid)
       if (turnEpochs.get(sid) !== epoch) return
-      if (attention.has(sid)) return
       const live = ctx.get?.('agents')?.get?.(sid)
       if (live !== agent) {
         if (entries.get(sid)?.state === 'running') setEntry(sid, { state: 'idle' })
@@ -99,29 +99,49 @@ export function createRuntimeTracker(ctx) {
   }
 
   const addAttention = (sid, key, reason, detail) => {
-    if (!sid) return
+    if (!sid || disposed) return
     let map = attention.get(sid)
     if (!map) {
       map = new Map()
       attention.set(sid, map)
     }
     map.set(key, { reason, detail })
-    setEntry(sid, { state: 'needs_attention', reason, detail })
   }
 
   const clearAttention = (sid, key) => {
+    if (disposed) return
     const map = attention.get(sid)
-    if (!map) return
-    map.delete(key)
-    if (map.size > 0) {
-      const last = [...map.values()][map.size - 1]
-      setEntry(sid, { state: 'needs_attention', reason: last.reason, detail: last.detail })
-      return
-    }
+    if (!map || !map.delete(key)) return
+    if (map.size > 0) return
     attention.delete(sid)
     const agents = ctx.get?.('agents')
     const running = isRunning(sid, agents?.get?.(sid))
+    const cur = entries.get(sid)
+    if (cur && cur.state !== 'running' && cur.state !== 'idle') return
     setEntry(sid, { state: running ? 'running' : 'idle' })
+  }
+
+  const trackAttentionRequest = (sid, key, reason, detail, request, next) => {
+    const signal = request?.signal
+    const done = () => {
+      signal?.removeEventListener?.('abort', done)
+      if (sid) clearAttention(sid, key)
+    }
+    if (sid) addAttention(sid, key, reason, detail)
+    let outcome
+    try {
+      outcome = next()
+    } catch (err) {
+      done()
+      throw err
+    }
+    if (signal?.aborted) {
+      done()
+      return outcome
+    }
+    signal?.addEventListener?.('abort', done, { once: true })
+    void Promise.resolve(outcome).then(done, done)
+    return outcome
   }
 
   ctx.effect?.(() => () => {
@@ -134,47 +154,38 @@ export function createRuntimeTracker(ctx) {
 
   ctx.on?.('approval/request', (request, next) => {
     const sid = request?.agent?.session?.id ?? request?.agent?.id ?? ''
-    const key = `approval:${request?.callId ?? Date.now()}`
+    const key = `approval:${request?.callId ?? ++attentionSeq}`
     const detail = request?.toolName ? `Approval: ${request.toolName}` : 'Approval required'
-    if (sid) addAttention(sid, key, 'approval', detail)
-    const outcome = next()
-    const done = () => { if (sid) clearAttention(sid, key) }
-    request?.signal?.addEventListener?.('abort', done, { once: true })
-    void Promise.resolve(outcome).then(done, done)
-    return outcome
+    return trackAttentionRequest(sid, key, 'approval', detail, request, next)
   }, { prepend: true })
 
   ctx.on?.('user-questions/request', (request, next) => {
     const sid = request?.agent?.session?.id ?? request?.agent?.id ?? ''
-    const key = `question:${request?.wait?.callId ?? Date.now()}`
-    if (sid) addAttention(sid, key, 'question', 'Waiting for answer')
-    const outcome = next()
-    const done = () => { if (sid) clearAttention(sid, key) }
-    request?.signal?.addEventListener?.('abort', done, { once: true })
-    void Promise.resolve(outcome).then(done, done)
-    return outcome
+    const key = `question:${request?.wait?.callId ?? ++attentionSeq}`
+    return trackAttentionRequest(sid, key, 'question', 'Waiting for answer', request, next)
   }, { prepend: true })
 
   ctx.on?.('agent/disposed', ({ agent }) => {
     const sid = agent?.session?.id ?? agent?.id ?? ''
-    if (!sid) return
+    if (!sid || disposed) return
     nextEpoch(sid)
-    if (waitingSubagents.delete(sid) && entries.get(sid)?.state === 'running') {
+    attention.delete(sid)
+    waitingSubagents.delete(sid)
+    if (entries.get(sid)?.state === 'running') {
       setEntry(sid, { state: 'idle' })
     }
   })
 
   ctx.on?.('session/event', (session, event) => {
     const sid = session?.id ?? ''
-    if (!sid || session?.header?.origin === 'subagent') return
+    if (!sid || disposed || session?.header?.origin === 'subagent') return
     if (event?.type === 'turn/start') {
       nextEpoch(sid)
       waitingSubagents.delete(sid)
-      if (!attention.has(sid)) setEntry(sid, { state: 'running' })
+      setEntry(sid, { state: 'running' })
       return
     }
     if (event?.type === 'turn/end') {
-      if (attention.has(sid)) return
       const epoch = nextEpoch(sid)
       waitingSubagents.delete(sid)
       const reason = event?.data?.reason

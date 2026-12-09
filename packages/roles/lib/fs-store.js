@@ -813,6 +813,7 @@ function validateRoleContent(roleId, text, targetPath, { roles, roleRevs, before
     kind: 'role',
     roleId,
     rolePatch,
+    baseRev: currentRev,
     nextRev,
     isNew: !existing,
     normalizedText,
@@ -1506,6 +1507,7 @@ export function createRolesFsStore({
         kind: 'role',
         roleId: res.roleId,
         rolePatch: res.rolePatch,
+        baseRev: res.baseRev,
         nextRev: res.nextRev,
         isNew: res.isNew,
         receipt: res.receipt,
@@ -1551,10 +1553,6 @@ export function createRolesFsStore({
     await awaitReady()
     const target = canonicalPath || path
     const resolved = await canonicalizeNearest(target)
-    if (typeof afterText === 'string') {
-      echoSuppressor.record(target, afterText)
-      echoSuppressor.record(resolved, afterText)
-    }
 
     return enqueue(async () => {
       if (disposed) return undefined
@@ -1562,11 +1560,48 @@ export function createRolesFsStore({
       const meta = metaSource && metaSource.ok === true
         ? metaSource
         : await validateWrite({ path, canonicalPath: resolved, afterText })
-      if (!meta || meta.ok === false) return undefined
-
-      await clearSidecars(resolved)
+      if (!meta || meta.ok === false) return meta && meta.ok === false ? meta : undefined
 
       if (meta.kind === 'role') {
+        const liveRole = getLibrary().roles.find(r => r.id === meta.roleId) ?? null
+        const liveRev = liveRole ? (roleRevs.get(meta.roleId) ?? 1) : 0
+        if (!meta.isNew) {
+          if (!liveRole) {
+            return makeError('invalid_id', resolved, {
+              field: 'id',
+              got: meta.roleId,
+              hint: `Role "${meta.roleId}" was deleted concurrently.`,
+            })
+          }
+          if (Number.isInteger(meta.baseRev) && liveRev !== meta.baseRev) {
+            const liveText = serializeRoleMd(liveRole, liveRev)
+            echoSuppressor.record(resolved, liveText)
+            await writeFileAtomic(resolved, liveText, { skipIfUnchanged: true, echoSuppressor }).catch(() => {})
+            return makeError('rev_conflict', resolved, {
+              field: 'rev',
+              got: meta.baseRev,
+              currentRev: liveRev,
+              allowed: [liveRev],
+              hint: `Role changed concurrently (rev ${meta.baseRev} vs current ${liveRev}); re-read ROLE.md before editing.`,
+            })
+          }
+        } else if (liveRole) {
+          const liveText = serializeRoleMd(liveRole, liveRev)
+          echoSuppressor.record(resolved, liveText)
+          await writeFileAtomic(resolved, liveText, { skipIfUnchanged: true, echoSuppressor }).catch(() => {})
+          return makeError('rev_conflict', resolved, {
+            field: 'rev',
+            got: 1,
+            currentRev: liveRev,
+            allowed: [liveRev],
+            hint: `Role "${meta.roleId}" was created concurrently (current rev ${liveRev}); re-read ROLE.md before editing.`,
+          })
+        }
+        if (typeof afterText === 'string') {
+          echoSuppressor.record(target, afterText)
+          echoSuppressor.record(resolved, afterText)
+        }
+        await clearSidecars(resolved)
         roleRevs.set(meta.roleId, meta.nextRev)
         let orderChanged = false
         await applyExternalMutation(
@@ -1586,8 +1621,14 @@ export function createRolesFsStore({
           await writeFileAtomic(orderPath, serializeOrderYaml(getLibrary().roles.map(r => r.id)), { echoSuppressor })
         }
         await reconcileFallbackWatchers()
-        return { receipt: { roleId: meta.roleId, rev: meta.nextRev } }
+        return { ok: true, receipt: { roleId: meta.roleId, rev: meta.nextRev } }
       }
+
+      if (typeof afterText === 'string') {
+        echoSuppressor.record(target, afterText)
+        echoSuppressor.record(resolved, afterText)
+      }
+      await clearSidecars(resolved)
 
       if (meta.kind === 'skill') {
         await applyExternalMutation(
@@ -1714,6 +1755,7 @@ export function createRolesFsStore({
     if (existing) {
       const currentRev = roleRevs.get(roleId) ?? 1
       if (raw.replaceAll('\r\n', '\n') === serializeRoleMd(existing, currentRev)) {
+        echoSuppressor.record(targetPath, raw)
         await clearSidecars(targetPath)
         return
       }

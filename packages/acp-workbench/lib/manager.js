@@ -1779,6 +1779,7 @@ export class Workbench {
         meta: session.agentMeta ?? undefined,
         authoritative: !!catalog || runtime.adapter.catalogMode === 'config-variants' || runtime.adapter.catalogMode === 'pi-rpc',
       })
+      if (!this.isCurrent(session, runtime)) throw new Error('Connection was canceled during startup')
       await this.transition(session, 'idle')
     } catch (error) {
       if (!initialized) {
@@ -2320,7 +2321,23 @@ export class Workbench {
         attachments: options.content?.filter(p => p.type !== 'text').map(p => ({ type: p.type, mimeType: p.mimeType ?? null, name: p.name ?? null, uri: p.uri ?? null })) ?? [] })
       await this.transition(session, 'running')
     } catch (error) { await this.failed(session, runtime, error); throw error }
-    if (!this.isCurrent(session, runtime) || runtime.canceling) throw new Error('Prompt canceled before sending')
+    if (!this.isCurrent(session, runtime)) throw new Error('Prompt canceled before sending')
+    if (runtime.canceling) {
+      clearTimeout(runtime.cancelTimer)
+      runtime.cancelTimer = null
+      this.clearDeferredEnd(runtime)
+      this.expire(session, runtime, 'user-cancel')
+      this.settleTurnBackgroundTasks(runtime, turnId, 'cancelled')
+      runtime.turnId = null
+      runtime.canceling = false
+      runtime.openCallMeta = null
+      runtime.openBackgroundCalls = null
+      runtime.pendingInlineError = null
+      session.stopReason = 'cancelled'
+      this.record(session, 'turn-result', { turnId, stopReason: 'cancelled' })
+      try { await this.transition(session, 'idle') } catch (failure) { await this.failed(session, runtime, failure) }
+      throw new Error('Prompt canceled before sending')
+    }
     const rpc = runtime.connection.request('session/prompt', { sessionId: session.remoteId, prompt: options.content ?? [{ type: 'text', text }] }, 0)
     const deferred = Promise.withResolvers()
     runtime.completion = deferred.promise
@@ -2594,6 +2611,7 @@ export class Workbench {
           await this.noteAdvertised(session.providerId, advertisedModels({ ...result, models: result.models ?? session.models }, session.capabilities, null, runtime.adapter), undefined, {
             modes: advertisedModes({ modes: result.modes ?? session.modes, configOptions: result.configOptions }, adapter, provider),
           })
+          if (!this.isCurrent(session, runtime)) throw new Error('Session disconnected during configuration')
         } else if (method === 'session/set_config_option') {
           const option = session.configOptions.find(o => o.id === params.configId)
           if (option) option.currentValue = params.value

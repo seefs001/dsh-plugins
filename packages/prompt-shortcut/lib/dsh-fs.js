@@ -516,18 +516,30 @@ export function attachDshFsHostRuntime(ctx) {
 
   if (!bus.hostRuntime.sandboxOwner && typeof ctx?.inject === 'function') {
     bus.hostRuntime.sandboxOwner = ownerToken
+    ctx.effect?.(() => () => {
+      if (bus.hostRuntime.sandboxOwner === ownerToken) bus.hostRuntime.sandboxOwner = null
+    }, 'dsh-fs: sandbox owner')
     ctx.inject(['sandboxPolicy'], scope => {
+      if (bus.hostRuntime.sandboxOwner && bus.hostRuntime.sandboxOwner !== ownerToken) return
       if (!scope?.sandboxPolicy || typeof scope.sandboxPolicy.registerWritableRoot !== 'function') {
         if (bus.hostRuntime.sandboxOwner === ownerToken) bus.hostRuntime.sandboxOwner = null
         return
       }
+      bus.hostRuntime.sandboxOwner = ownerToken
       const grantsBySession = new WeakMap()
+      const reconcileStateBySession = new WeakMap()
       const liveSessions = new Set()
       const activeDisposers = new Set()
       let disposed = false
 
       const releaseSession = session => {
         liveSessions.delete(session)
+        const state = reconcileStateBySession.get(session)
+        if (state) {
+          state.epoch += 1
+          state.dirty = false
+          state.running = null
+        }
         const map = grantsBySession.get(session)
         if (!map) return
         grantsBySession.delete(session)
@@ -537,56 +549,88 @@ export function attachDshFsHostRuntime(ctx) {
         }
       }
 
-      const reconcileSession = async session => {
-        if (disposed || !session || typeof scope.sandboxPolicy?.registerWritableRoot !== 'function') return
+      const reconcileSession = session => {
+        if (disposed || !session || typeof scope.sandboxPolicy?.registerWritableRoot !== 'function') return Promise.resolve()
         liveSessions.add(session)
-        const desired = new Set()
-        for (const entry of bus.mounts.values()) {
-          if (entry.mode === 'rw' && entry.scope === 'global-rw' && entry.root) {
-            const grantDir = await resolveMountGrantDir(entry)
-            if (grantDir) desired.add(grantDir)
-          }
+        let state = reconcileStateBySession.get(session)
+        if (!state) {
+          state = { running: null, dirty: false, epoch: 0 }
+          reconcileStateBySession.set(session, state)
         }
-        if (typeof session.id === 'string' && session.id) {
-          desired.add(join(getDshHomeDir(), 'run', safePathSegment(session.id), 'scratch'))
-        }
-        const wd = scope.get?.('workingDirectory')
-        const cwd = typeof wd?.get === 'function' ? wd.get(session) : session.header?.cwd
-        if (typeof cwd === 'string' && isAbsolute(cwd)) {
-          const mainRoot = await resolveMainRepoRoot(cwd)
-          if (mainRoot && mainRoot !== resolve(cwd)) {
-            desired.add(join(mainRoot, '.dsh', 'shared'))
-          }
-        }
-        if (disposed || !liveSessions.has(session)) return
-        const canonicalDesired = new Set()
-        for (const dir of desired) {
-          const canonical = await ensureWritableCanonicalDir(dir)
-          if (canonical) canonicalDesired.add(canonical)
-        }
-        if (disposed || !liveSessions.has(session)) return
-        let map = grantsBySession.get(session)
-        if (!map) {
-          map = new Map()
-          grantsBySession.set(session, map)
-        }
-        for (const [dir, dispose] of map) {
-          if (!canonicalDesired.has(dir)) {
-            map.delete(dir)
-            activeDisposers.delete(dispose)
-            try { dispose() } catch {}
-          }
-        }
-        for (const dir of canonicalDesired) {
-          if (map.has(dir)) continue
+        state.epoch += 1
+        state.dirty = true
+        if (state.running) return state.running
+        let finished = false
+        const promise = (async () => {
           try {
-            const dispose = scope.sandboxPolicy.registerWritableRoot(session, dir)
-            if (typeof dispose === 'function') {
-              map.set(dir, dispose)
-              activeDisposers.add(dispose)
+            while (state.dirty) {
+              if (disposed || !liveSessions.has(session)) return
+              const runEpoch = state.epoch
+              state.dirty = false
+              const desired = new Set()
+              const mountsSnapshot = [...bus.mounts.values()]
+              for (const entry of mountsSnapshot) {
+                if (entry.mode === 'rw' && entry.scope === 'global-rw' && entry.root) {
+                  const grantDir = await resolveMountGrantDir(entry)
+                  if (disposed || !liveSessions.has(session)) return
+                  if (state.epoch !== runEpoch) break
+                  if (grantDir) desired.add(grantDir)
+                }
+              }
+              if (disposed || !liveSessions.has(session)) return
+              if (state.epoch !== runEpoch) continue
+              if (typeof session.id === 'string' && session.id) {
+                desired.add(join(getDshHomeDir(), 'run', safePathSegment(session.id), 'scratch'))
+              }
+              const wd = scope.get?.('workingDirectory')
+              const cwd = typeof wd?.get === 'function' ? wd.get(session) : session.header?.cwd
+              if (typeof cwd === 'string' && isAbsolute(cwd)) {
+                const mainRoot = await resolveMainRepoRoot(cwd)
+                if (disposed || !liveSessions.has(session)) return
+                if (state.epoch !== runEpoch) continue
+                if (mainRoot && mainRoot !== resolve(cwd)) {
+                  desired.add(join(mainRoot, '.dsh', 'shared'))
+                }
+              }
+              const canonicalDesired = new Set()
+              for (const dir of desired) {
+                const canonical = await ensureWritableCanonicalDir(dir)
+                if (disposed || !liveSessions.has(session)) return
+                if (state.epoch !== runEpoch) break
+                if (canonical) canonicalDesired.add(canonical)
+              }
+              if (disposed || !liveSessions.has(session)) return
+              if (state.epoch !== runEpoch) continue
+              let map = grantsBySession.get(session)
+              if (!map) {
+                map = new Map()
+                grantsBySession.set(session, map)
+              }
+              for (const [dir, dispose] of map) {
+                if (!canonicalDesired.has(dir)) {
+                  map.delete(dir)
+                  activeDisposers.delete(dispose)
+                  try { dispose() } catch {}
+                }
+              }
+              for (const dir of canonicalDesired) {
+                if (map.has(dir)) continue
+                try {
+                  const dispose = scope.sandboxPolicy.registerWritableRoot(session, dir)
+                  if (typeof dispose === 'function') {
+                    map.set(dir, dispose)
+                    activeDisposers.add(dispose)
+                  }
+                } catch {}
+              }
             }
-          } catch {}
-        }
+          } finally {
+            finished = true
+            if (state.running === promise) state.running = null
+          }
+        })()
+        if (!finished) state.running = promise
+        return promise
       }
 
       scope.on('session/created', session => { void reconcileSession(session) })
@@ -634,11 +678,16 @@ export function attachDshFsHostRuntime(ctx) {
 
   if (!bus.hostRuntime.skillsOwner && typeof ctx?.inject === 'function') {
     bus.hostRuntime.skillsOwner = ownerToken
+    ctx.effect?.(() => () => {
+      if (bus.hostRuntime.skillsOwner === ownerToken) bus.hostRuntime.skillsOwner = null
+    }, 'dsh-fs: skills owner')
     ctx.inject(['skills'], scope => {
+      if (bus.hostRuntime.skillsOwner && bus.hostRuntime.skillsOwner !== ownerToken) return
       if (!scope?.skills || typeof scope.skills.list !== 'function') {
         if (bus.hostRuntime.skillsOwner === ownerToken) bus.hostRuntime.skillsOwner = null
         return
       }
+      bus.hostRuntime.skillsOwner = ownerToken
       const lastDigest = new WeakMap()
       const syncSessionSkills = async (agent, signal) => {
         const session = agent?.session
@@ -707,11 +756,16 @@ export function attachDshFsHostRuntime(ctx) {
 
   if (!bus.hostRuntime.guardOwner && typeof ctx?.inject === 'function') {
     bus.hostRuntime.guardOwner = ownerToken
+    ctx.effect?.(() => () => {
+      if (bus.hostRuntime.guardOwner === ownerToken) bus.hostRuntime.guardOwner = null
+    }, 'dsh-fs: guard owner')
     ctx.inject(['tools'], scope => {
+      if (bus.hostRuntime.guardOwner && bus.hostRuntime.guardOwner !== ownerToken) return
       if (!scope?.tools) {
         if (bus.hostRuntime.guardOwner === ownerToken) bus.hostRuntime.guardOwner = null
         return
       }
+      bus.hostRuntime.guardOwner = ownerToken
       scope.on('tools/pre-execute', async (exec, next) => {
         if (!exec || !WRITE_TOOL_NAMES.has(exec.name)) return next()
         const rawPaths = extractWritePaths(exec.name, exec.arguments)
@@ -762,11 +816,16 @@ export function attachDshFsHostRuntime(ctx) {
 
   if (!bus.hostRuntime.sseOwner && typeof ctx?.inject === 'function') {
     bus.hostRuntime.sseOwner = ownerToken
+    ctx.effect?.(() => () => {
+      if (bus.hostRuntime.sseOwner === ownerToken) bus.hostRuntime.sseOwner = null
+    }, 'dsh-fs: sse owner')
     ctx.inject(['webServer'], scope => {
+      if (bus.hostRuntime.sseOwner && bus.hostRuntime.sseOwner !== ownerToken) return
       if (!scope?.webServer || typeof scope.webServer.register !== 'function') {
         if (bus.hostRuntime.sseOwner === ownerToken) bus.hostRuntime.sseOwner = null
         return
       }
+      bus.hostRuntime.sseOwner = ownerToken
       const clients = new Set()
       const unsub = bus.subscribeChanges(event => {
         const frame = `data: ${JSON.stringify(event)}\n\n`

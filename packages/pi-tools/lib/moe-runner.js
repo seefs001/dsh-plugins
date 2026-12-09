@@ -142,7 +142,8 @@ export class MoeRunnerPool {
     const { child } = worker
     child.ref(); child.stdin.ref?.(); child.stdout.ref?.()
     const send = frame => child.stdin.write(`${JSON.stringify({ ...frame, run: job.id })}\n`)
-    send({ type: 'start', data })
+    try { send({ type: 'start', data }) }
+    catch (error) { this.fail(worker, error); throw error }
     return {
       post: result => { if (!job.stopping && !job.ended) send(result) },
       stop: async () => {
@@ -165,6 +166,10 @@ export class MoeRunnerPool {
       worker.lines.close()
       const { child } = worker
       if (worker.exited || child.exitCode !== null || child.signalCode !== null || child.pid === undefined) {
+        if (worker.job) {
+          worker.job.events.failure({ kind: 'sandbox', message: 'MoeJS pool disposed' })
+          this.release(worker, worker.job)
+        }
         this.workers.delete(worker)
         return Promise.resolve()
       }
@@ -172,6 +177,10 @@ export class MoeRunnerPool {
         const done = () => {
           clearTimeout(timer)
           child.off('close', done)
+          if (worker.job) {
+            worker.job.events.failure({ kind: 'sandbox', message: 'MoeJS pool disposed' })
+            this.release(worker, worker.job)
+          }
           this.workers.delete(worker)
           resolve()
         }

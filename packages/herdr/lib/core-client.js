@@ -118,6 +118,9 @@ export class HerdrCoreClient extends EventEmitter {
   #reconnectTimer = null
   #refreshTimers = new Map()
   #startPromise = null
+  #startChild = null
+  #startTimer = null
+  #startAbort = null
   #removedDuringBootstrap = null
 
   constructor(config = {}) {
@@ -172,6 +175,9 @@ export class HerdrCoreClient extends EventEmitter {
     this.#clearReconnectTimer()
     this.#reconnectAttempt = 0
     this.#teardownSocket('reconnecting', false)
+    if (this.#status === 'disposed') {
+      throw new Error('HerdrCoreClient is disposed')
+    }
     this.#connect()
     return { status: this.#status, socketPath: this.#socketPath }
   }
@@ -192,6 +198,9 @@ export class HerdrCoreClient extends EventEmitter {
   }
 
   async #spawnStartServer() {
+    if (this.#status === 'disposed') {
+      throw new Error('HerdrCoreClient is disposed')
+    }
     const bin = resolveHcBinary(this.#config)
     const args = ['server', 'start']
     const env = { ...process.env }
@@ -202,6 +211,7 @@ export class HerdrCoreClient extends EventEmitter {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
+    this.#startChild = child
 
     let stderr = ''
     child.stderr?.on('data', chunk => {
@@ -210,36 +220,66 @@ export class HerdrCoreClient extends EventEmitter {
 
     await new Promise((resolve, reject) => {
       let settled = false
-      const timer = setTimeout(() => {
+      let timer = null
+      const cleanup = () => {
+        if (timer) {
+          clearTimeout(timer)
+          if (this.#startTimer === timer) this.#startTimer = null
+          timer = null
+        }
+        if (this.#startChild === child) {
+          this.#startChild = null
+        }
+        if (this.#startAbort === abort) {
+          this.#startAbort = null
+        }
+        try { child.stdout?.destroy() } catch {}
+        try { child.stderr?.destroy() } catch {}
+        try { child.unref?.() } catch {}
+      }
+      const finish = (err = null) => {
         if (settled) return
         settled = true
+        cleanup()
+        if (err) reject(err)
+        else resolve()
+      }
+      const abort = err => {
         try { child.kill('SIGTERM') } catch {}
-        reject(new Error(`Timed out waiting for ${bin} server start`))
+        finish(err)
+      }
+      this.#startAbort = abort
+
+      timer = setTimeout(() => {
+        abort(new Error(`Timed out waiting for ${bin} server start`))
       }, START_SERVER_TIMEOUT_MS)
       timer.unref?.()
+      this.#startTimer = timer
 
       child.once('error', err => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        reject(new Error(`Failed to execute ${bin} server start: ${err.message}`))
+        finish(new Error(`Failed to execute ${bin} server start: ${err.message}`))
       })
       child.once('exit', (code, signal) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
+        if (this.#status === 'disposed') {
+          finish(new Error('HerdrCoreClient is disposed'))
+          return
+        }
         if (code === 0) {
-          resolve()
+          finish()
           return
         }
         const detail = stderr.trim() || (signal ? `signal ${signal}` : `exit code ${code}`)
-        reject(new Error(`${bin} server start failed: ${detail}`))
+        finish(new Error(`${bin} server start failed: ${detail}`))
       })
     })
 
-    if (this.#status !== 'disposed') {
-      await this.reconnectNow()
-      await this.#waitForReady(4000)
+    if (this.#status === 'disposed') {
+      throw new Error('HerdrCoreClient is disposed')
+    }
+    await this.reconnectNow()
+    await this.#waitForReady(4000)
+    if (this.#status === 'disposed') {
+      throw new Error('HerdrCoreClient is disposed')
     }
 
     return {
@@ -276,8 +316,31 @@ export class HerdrCoreClient extends EventEmitter {
     this.#status = 'disposed'
     this.#clearReconnectTimer()
     this.#clearRefreshTimers()
+    this.#stopStartServer()
     this.#teardownSocket('disposed', false)
     this.#emitState()
+  }
+
+  #stopStartServer() {
+    if (this.#startTimer) {
+      clearTimeout(this.#startTimer)
+      this.#startTimer = null
+    }
+    const child = this.#startChild
+    this.#startChild = null
+    const abort = this.#startAbort
+    this.#startAbort = null
+    if (abort) {
+      abort(new Error('HerdrCoreClient is disposed'))
+      return
+    }
+    if (child) {
+      try { child.kill('SIGTERM') } catch {}
+    }
+  }
+
+  #isLiveFramedConnection(token) {
+    return token === this.#connToken && Boolean(this.#socket) && this.#phase === 'framed' && this.#status !== 'disposed'
   }
 
   rpc(method, params = {}, options = {}) {
@@ -354,13 +417,15 @@ export class HerdrCoreClient extends EventEmitter {
     try {
       result = await this.rpc('terminal.attach', attachParams)
     } finally {
-      this.#pendingChannelAllocs = Math.max(0, this.#pendingChannelAllocs - 1)
-      if (this.#pendingChannelAllocs === 0 && !result) {
-        this.#earlyChannelFrames.clear()
+      if (connToken === this.#connToken) {
+        this.#pendingChannelAllocs = Math.max(0, this.#pendingChannelAllocs - 1)
+        if (this.#pendingChannelAllocs === 0 && !result) {
+          this.#earlyChannelFrames.clear()
+        }
       }
     }
 
-    if (connToken !== this.#connToken || this.#status !== 'ready') {
+    if (!this.#isLiveFramedConnection(connToken) || this.#status !== 'ready') {
       throw buildRpcError({ code: -32000, message: 'Connection changed during attach', data: { kind: 'disconnected' } })
     }
 
@@ -441,11 +506,11 @@ export class HerdrCoreClient extends EventEmitter {
     if (earlyFrames) {
       this.#earlyChannelFrames.delete(channel)
       for (const frame of earlyFrames) {
-        if (closed) break
+        if (closed || connToken !== this.#connToken) break
         this.#dispatchAttachFrame(entry, frame)
       }
     }
-    if (this.#pendingChannelAllocs === 0) {
+    if (connToken === this.#connToken && this.#pendingChannelAllocs === 0) {
       this.#earlyChannelFrames.clear()
     }
 
@@ -453,27 +518,32 @@ export class HerdrCoreClient extends EventEmitter {
   }
 
   refreshMachines() {
-    this.#scheduleRefresh('machines', () => this.#fetchMachines())
+    this.#scheduleRefresh('machines', token => this.#fetchMachines(token))
   }
 
   refreshTemplates() {
-    this.#scheduleRefresh('templates', () => this.#fetchTemplates())
+    this.#scheduleRefresh('templates', token => this.#fetchTemplates(token))
   }
 
   refreshDoc(name) {
     if (name === 'dsh-herdr' || name === 'herdr-app') {
-      this.#scheduleRefresh(`doc:${name}`, () => this.#fetchDoc(name))
+      this.#scheduleRefresh(`doc:${name}`, token => this.#fetchDoc(name, token))
     }
   }
 
   #connect() {
-    if (this.#status === 'disposed') return
+    if (this.#status === 'disposed' || this.#socket) return
     this.#socketPath = resolveHerdrPaths(this.#config).socketPath
     this.#connToken += 1
     const token = this.#connToken
     this.#phase = 'connecting'
     this.#handshakeBuffer = Buffer.alloc(0)
+    this.#pendingChannelAllocs = 0
+    this.#earlyChannelFrames.clear()
+    this.#eventChannels.clear()
+    this.#removedDuringBootstrap = null
     this.#setStatus('connecting', null)
+    if (token !== this.#connToken || this.#status === 'disposed') return
 
     const socket = net.createConnection(this.#socketPath)
     this.#socket = socket
@@ -482,6 +552,7 @@ export class HerdrCoreClient extends EventEmitter {
       if (token !== this.#connToken || this.#status === 'disposed') return
       this.#phase = 'handshaking'
       this.#setStatus('handshaking', null)
+      if (token !== this.#connToken || this.#status === 'disposed' || this.#socket !== socket) return
       this.#handshakeTimer = setTimeout(() => {
         if (token !== this.#connToken) return
         this.#handleSocketFailure(new Error('Herdr handshake timed out'), token)
@@ -571,62 +642,73 @@ export class HerdrCoreClient extends EventEmitter {
       this.#decoder.push(remainder)
     }
 
+    if (!this.#isLiveFramedConnection(token)) return
+
     void this.#bootstrapAfterHello(token)
   }
 
   async #bootstrapAfterHello(token) {
+    if (!this.#isLiveFramedConnection(token)) return
     this.#removedDuringBootstrap = new Set()
     this.#setStatus('bootstrapping', null)
+    if (!this.#isLiveFramedConnection(token)) return
     try {
-      const termSub = await this.#subscribeChannel({})
-      if (token !== this.#connToken) return
-
-      this.#terminals.clear()
-      if (typeof termSub?.seq === 'number') {
-        this.#seq = termSub.seq
-      }
-      if (Array.isArray(termSub?.terminals)) {
-        for (const raw of termSub.terminals) {
-          const norm = normalizeTerminalRecord(raw)
-          if (norm && !this.#removedDuringBootstrap?.has(norm.address)) {
-            this.#terminals.set(norm.address, norm)
+      await this.#subscribeChannel({}, token, termSub => {
+        this.#terminals.clear()
+        if (typeof termSub?.seq === 'number') {
+          this.#seq = termSub.seq
+        }
+        if (Array.isArray(termSub?.terminals)) {
+          for (const raw of termSub.terminals) {
+            const norm = normalizeTerminalRecord(raw)
+            if (norm && !this.#removedDuringBootstrap?.has(norm.address)) {
+              this.#terminals.set(norm.address, norm)
+            }
           }
         }
-      }
+      })
+      if (!this.#isLiveFramedConnection(token)) return
 
       if (this.#docNames.length > 0) {
         try {
-          await this.#subscribeChannel({ docs: this.#docNames })
+          await this.#subscribeChannel({ docs: this.#docNames }, token)
         } catch {}
       }
-      if (token !== this.#connToken) return
+      if (!this.#isLiveFramedConnection(token)) return
 
       await this.#fetchAllSecondary(token)
-      if (token !== this.#connToken || this.#status === 'disposed') return
+      if (!this.#isLiveFramedConnection(token)) return
 
       this.#removedDuringBootstrap = null
       this.#reconnectAttempt = 0
       this.#setStatus('ready', null)
     } catch (err) {
-      this.#removedDuringBootstrap = null
-      if (token !== this.#connToken) return
+      if (token === this.#connToken) {
+        this.#removedDuringBootstrap = null
+      }
+      if (!this.#isLiveFramedConnection(token)) return
       this.#handleSocketFailure(err, token)
     }
   }
 
-  async #subscribeChannel(params) {
-    const token = this.#connToken
+  async #subscribeChannel(params, token = this.#connToken, onSubscribed = null) {
+    if (!this.#isLiveFramedConnection(token)) return null
     this.#pendingChannelAllocs += 1
     let res
     try {
       res = await this.rpc('events.subscribe', params)
     } finally {
-      this.#pendingChannelAllocs = Math.max(0, this.#pendingChannelAllocs - 1)
-      if (this.#pendingChannelAllocs === 0 && !res) {
-        this.#earlyChannelFrames.clear()
+      if (token === this.#connToken) {
+        this.#pendingChannelAllocs = Math.max(0, this.#pendingChannelAllocs - 1)
+        if (this.#pendingChannelAllocs === 0 && !res) {
+          this.#earlyChannelFrames.clear()
+        }
       }
     }
-    if (token !== this.#connToken) return res
+    if (!this.#isLiveFramedConnection(token)) return null
+
+    onSubscribed?.(res)
+    if (!this.#isLiveFramedConnection(token)) return null
 
     if (typeof res?.channel === 'number') {
       const entry = {
@@ -640,11 +722,12 @@ export class HerdrCoreClient extends EventEmitter {
       if (earlyFrames) {
         this.#earlyChannelFrames.delete(res.channel)
         for (const frame of earlyFrames) {
+          if (!this.#isLiveFramedConnection(token)) break
           this.#dispatchEventChannelFrame(entry, frame)
         }
       }
     }
-    if (this.#pendingChannelAllocs === 0) {
+    if (token === this.#connToken && this.#pendingChannelAllocs === 0) {
       this.#earlyChannelFrames.clear()
     }
     return res
@@ -658,7 +741,7 @@ export class HerdrCoreClient extends EventEmitter {
       this.rpc('doc.get', { name: 'dsh-herdr' }),
       this.rpc('doc.get', { name: 'herdr-app' }),
     ])
-    if (token !== this.#connToken) return
+    if (!this.#isLiveFramedConnection(token)) return
 
     if (listRes.status === 'fulfilled' && Array.isArray(listRes.value?.terminals)) {
       for (const raw of listRes.value.terminals) {
@@ -705,7 +788,7 @@ export class HerdrCoreClient extends EventEmitter {
   }
 
   #handleFrame(frame, token) {
-    if (token !== this.#connToken) return
+    if (!this.#isLiveFramedConnection(token)) return
     if (frame.channel === 0) {
       this.#handleControlChannelFrame(frame)
       return
@@ -866,7 +949,7 @@ export class HerdrCoreClient extends EventEmitter {
           status: null,
         }, addr))
       } else if (addr) {
-        this.#scheduleRefresh('terminals', () => this.#fetchTerminals())
+        this.#scheduleRefresh('terminals', token => this.#fetchTerminals(token))
       }
     } else if (type === 'lost') {
       const existing = addr ? this.#terminals.get(addr) : null
@@ -880,7 +963,7 @@ export class HerdrCoreClient extends EventEmitter {
           reason: data.reason ?? existing.reason ?? 'holder_lost',
         }, addr))
       } else if (addr) {
-        this.#scheduleRefresh('terminals', () => this.#fetchTerminals())
+        this.#scheduleRefresh('terminals', token => this.#fetchTerminals(token))
       }
     } else if (type === 'restarted') {
       const existing = addr ? this.#terminals.get(addr) : null
@@ -930,7 +1013,7 @@ export class HerdrCoreClient extends EventEmitter {
           })
         }
       } else if (addr) {
-        this.#scheduleRefresh('terminals', () => this.#fetchTerminals())
+        this.#scheduleRefresh('terminals', token => this.#fetchTerminals(token))
       }
     } else if (type === 'turn') {
       const existing = addr ? this.#terminals.get(addr) : null
@@ -971,23 +1054,23 @@ export class HerdrCoreClient extends EventEmitter {
         })
       }
     } else if (type === 'machine') {
-      this.#scheduleRefresh('machines', () => this.#fetchMachines())
-      this.#scheduleRefresh('terminals', () => this.#fetchTerminals())
+      this.#scheduleRefresh('machines', token => this.#fetchMachines(token))
+      this.#scheduleRefresh('terminals', token => this.#fetchTerminals(token))
     } else if (type === 'doc') {
       const docName = data.name ?? evt.doc ?? evt.name ?? null
       if (docName === 'dsh-herdr') {
         if (Object.prototype.hasOwnProperty.call(data, 'value')) {
           this.#layoutDoc = { version: Number(data.version) || this.#layoutDoc.version, value: data.value }
         }
-        this.#scheduleRefresh('doc:dsh-herdr', () => this.#fetchDoc('dsh-herdr'))
+        this.#scheduleRefresh('doc:dsh-herdr', token => this.#fetchDoc('dsh-herdr', token))
       } else if (docName === 'herdr-app') {
         if (Object.prototype.hasOwnProperty.call(data, 'value')) {
           this.#herdrAppDoc = { version: Number(data.version) || this.#herdrAppDoc.version, value: data.value }
         }
-        this.#scheduleRefresh('doc:herdr-app', () => this.#fetchDoc('herdr-app'))
+        this.#scheduleRefresh('doc:herdr-app', token => this.#fetchDoc('herdr-app', token))
       } else {
-        this.#scheduleRefresh('doc:dsh-herdr', () => this.#fetchDoc('dsh-herdr'))
-        this.#scheduleRefresh('doc:herdr-app', () => this.#fetchDoc('herdr-app'))
+        this.#scheduleRefresh('doc:dsh-herdr', token => this.#fetchDoc('dsh-herdr', token))
+        this.#scheduleRefresh('doc:herdr-app', token => this.#fetchDoc('herdr-app', token))
       }
     }
 
@@ -1005,11 +1088,11 @@ export class HerdrCoreClient extends EventEmitter {
         if (norm) this.#terminals.set(norm.address, norm)
       }
     }
-    this.#scheduleRefresh('terminals', () => this.#fetchTerminals())
-    this.#scheduleRefresh('machines', () => this.#fetchMachines())
-    this.#scheduleRefresh('templates', () => this.#fetchTemplates())
-    this.#scheduleRefresh('doc:dsh-herdr', () => this.#fetchDoc('dsh-herdr'))
-    this.#scheduleRefresh('doc:herdr-app', () => this.#fetchDoc('herdr-app'))
+    this.#scheduleRefresh('terminals', token => this.#fetchTerminals(token))
+    this.#scheduleRefresh('machines', token => this.#fetchMachines(token))
+    this.#scheduleRefresh('templates', token => this.#fetchTemplates(token))
+    this.#scheduleRefresh('doc:dsh-herdr', token => this.#fetchDoc('dsh-herdr', token))
+    this.#scheduleRefresh('doc:herdr-app', token => this.#fetchDoc('herdr-app', token))
   }
 
   #scheduleRefresh(key, fn) {
@@ -1017,10 +1100,10 @@ export class HerdrCoreClient extends EventEmitter {
     const token = this.#connToken
     const timer = setTimeout(async () => {
       this.#refreshTimers.delete(key)
-      if (token !== this.#connToken || this.#status !== 'ready') return
+      if (!this.#isLiveFramedConnection(token) || this.#status !== 'ready') return
       try {
-        await fn()
-        if (token === this.#connToken && this.#status === 'ready') {
+        await fn(token)
+        if (this.#isLiveFramedConnection(token) && this.#status === 'ready') {
           this.#emitState()
         }
       } catch {}
@@ -1029,8 +1112,10 @@ export class HerdrCoreClient extends EventEmitter {
     this.#refreshTimers.set(key, timer)
   }
 
-  async #fetchTerminals() {
+  async #fetchTerminals(token = this.#connToken) {
+    if (!this.#isLiveFramedConnection(token)) return
     const res = await this.rpc('terminal.list', { all: true })
+    if (!this.#isLiveFramedConnection(token)) return
     if (!Array.isArray(res?.terminals)) return
     const next = new Map()
     for (const raw of res.terminals) {
@@ -1040,23 +1125,30 @@ export class HerdrCoreClient extends EventEmitter {
     this.#terminals = next
   }
 
-  async #fetchMachines() {
+  async #fetchMachines(token = this.#connToken) {
+    if (!this.#isLiveFramedConnection(token)) return
     const res = await this.rpc('machine.list', {})
+    if (!this.#isLiveFramedConnection(token)) return
     this.#machines = Array.isArray(res?.machines) ? res.machines : []
   }
 
-  async #fetchTemplates() {
+  async #fetchTemplates(token = this.#connToken) {
+    if (!this.#isLiveFramedConnection(token)) return
     const res = await this.rpc('templates.list', {})
+    if (!this.#isLiveFramedConnection(token)) return
     this.#templates = Array.isArray(res?.templates) ? res.templates : []
   }
 
-  async #fetchDoc(name) {
+  async #fetchDoc(name, token = this.#connToken) {
+    if (!this.#isLiveFramedConnection(token)) return
     try {
       const res = await this.rpc('doc.get', { name })
+      if (!this.#isLiveFramedConnection(token)) return
       const doc = { version: Number(res?.version) || 0, value: res?.value ?? null }
       if (name === 'dsh-herdr') this.#layoutDoc = doc
       else if (name === 'herdr-app') this.#herdrAppDoc = doc
     } catch (err) {
+      if (!this.#isLiveFramedConnection(token)) return
       if (isIgnorableDocError(err)) {
         const empty = { version: 0, value: null }
         if (name === 'dsh-herdr') this.#layoutDoc = empty
@@ -1094,6 +1186,8 @@ export class HerdrCoreClient extends EventEmitter {
   }
 
   #teardownSocket(reason, scheduleNext) {
+    this.#connToken += 1
+    const teardownToken = this.#connToken
     if (this.#handshakeTimer) {
       clearTimeout(this.#handshakeTimer)
       this.#handshakeTimer = null
@@ -1129,7 +1223,7 @@ export class HerdrCoreClient extends EventEmitter {
       entry.closeRemote(reason || 'disconnected')
     }
 
-    if (this.#status === 'disposed') return
+    if (this.#status === 'disposed' || this.#connToken !== teardownToken) return
     if (scheduleNext) {
       this.#setStatus('reconnecting', reason || null)
       this.#scheduleReconnect()
@@ -1143,7 +1237,7 @@ export class HerdrCoreClient extends EventEmitter {
     this.#reconnectAttempt += 1
     this.#reconnectTimer = setTimeout(() => {
       this.#reconnectTimer = null
-      if (this.#status === 'disposed') return
+      if (this.#status === 'disposed' || this.#socket) return
       this.#connect()
     }, delay)
     this.#reconnectTimer.unref?.()

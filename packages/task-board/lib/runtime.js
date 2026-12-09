@@ -65,8 +65,10 @@ export function createRuntimeTracker(ctx, options = {}) {
   const erroredTurns = new Map()
   const turnEpochs = new Map()
   const waitingSubagents = new Map()
+  const pendingReady = new Map()
   const hydrated = new Set()
   const hydrating = new Map()
+  let attentionSeq = 0
   let disposed = false
   const beforeTurnReady = typeof options.beforeTurnReady === 'function' ? options.beforeTurnReady : null
   const onTurnStart = typeof options.onTurnStart === 'function' ? options.onTurnStart : null
@@ -87,6 +89,7 @@ export function createRuntimeTracker(ctx, options = {}) {
     trimMap(erroredTurns)
     trimMap(turnEpochs)
     trimMap(waitingSubagents)
+    trimMap(pendingReady)
     trimMap(hydrated)
   }
 
@@ -106,7 +109,7 @@ export function createRuntimeTracker(ctx, options = {}) {
   }
 
   const setEntry = (sid, next) => {
-    if (!sid) return
+    if (!sid || disposed) return
     entries.delete(sid)
     entries.set(sid, { ...next, updatedAt: Date.now() })
     trim()
@@ -120,13 +123,26 @@ export function createRuntimeTracker(ctx, options = {}) {
     return false
   }
 
-  const completeTurnReady = (sid, live = ctx.get?.('agents')?.get?.(sid), epoch = turnEpochs.get(sid)) => {
+  const completeTurnReady = (sid, live = ctx.get?.('agents')?.get?.(sid), epoch = turnEpochs.get(sid), skipBeforeTurnReady = false) => {
+    if (disposed || turnEpochs.get(sid) !== epoch) return
+    if (attention.has(sid)) {
+      pendingReady.delete(sid)
+      pendingReady.set(sid, { agent: live, epoch, skipBeforeTurnReady })
+      trimMap(pendingReady)
+      return
+    }
     const markReady = () => {
-      if (disposed || turnEpochs.get(sid) !== epoch || attention.has(sid)) return
+      if (disposed || turnEpochs.get(sid) !== epoch) return
+      if (attention.has(sid)) {
+        pendingReady.delete(sid)
+        pendingReady.set(sid, { agent: live, epoch, skipBeforeTurnReady: true })
+        trimMap(pendingReady)
+        return
+      }
       setEntry(sid, { state: 'ready' })
       if (onTurnReady) void onTurnReady(sid)
     }
-    if (beforeTurnReady && beforeTurnReady(sid, live, markReady) === true) {
+    if (!skipBeforeTurnReady && beforeTurnReady && beforeTurnReady(sid, live, markReady) === true) {
       setEntry(sid, { state: 'running' })
       return
     }
@@ -156,7 +172,6 @@ export function createRuntimeTracker(ctx, options = {}) {
       if (disposed) return
       if (waitingSubagents.get(sid) === epoch) waitingSubagents.delete(sid)
       if (turnEpochs.get(sid) !== epoch) return
-      if (attention.has(sid)) return
       const live = ctx.get?.('agents')?.get?.(sid)
       if (live !== agent) {
         if (entries.get(sid)?.state === 'running') setEntry(sid, { state: 'idle' })
@@ -178,61 +193,98 @@ export function createRuntimeTracker(ctx, options = {}) {
   }
 
   const addAttention = (sid, key, reason, detail) => {
-    if (!sid) return
+    if (!sid || disposed) return
     let map = attention.get(sid)
     if (!map) {
       map = new Map()
       attention.set(sid, map)
     }
-    map.set(key, { reason, detail })
-    setEntry(sid, { state: 'needs_attention', reason, detail })
+    map.set(key, { reason, detail, updatedAt: Date.now() })
+    if (onChange) onChange(sid)
   }
 
   const clearAttention = (sid, key) => {
+    if (disposed) return
     const map = attention.get(sid)
-    if (!map) return
-    map.delete(key)
+    if (!map || !map.delete(key)) return
     if (map.size > 0) {
-      const last = [...map.values()][map.size - 1]
-      setEntry(sid, { state: 'needs_attention', reason: last.reason, detail: last.detail })
+      if (onChange) onChange(sid)
       return
     }
     attention.delete(sid)
+    const pending = pendingReady.get(sid)
+    if (pending) {
+      pendingReady.delete(sid)
+      if (turnEpochs.get(sid) === pending.epoch) {
+        const live = ctx.get?.('agents')?.get?.(sid)
+        if (!live || live === pending.agent) {
+          if (live && (live.status === 'running' || hasPendingInbox(live))) {
+            setEntry(sid, { state: 'running' })
+            return
+          }
+          if (live && hasActiveSubagents(ctx, live)) {
+            deferForSubagents(sid, live, pending.epoch)
+            return
+          }
+          completeTurnReady(sid, live, pending.epoch, pending.skipBeforeTurnReady)
+          return
+        }
+      }
+    }
     const agents = ctx.get?.('agents')
     const running = isRunning(sid, agents?.get?.(sid))
+    const cur = entries.get(sid)
+    if (cur && cur.state !== 'running' && cur.state !== 'idle') {
+      if (onChange) onChange(sid)
+      return
+    }
     setEntry(sid, { state: running ? 'running' : 'idle' })
+  }
+
+  const trackAttentionRequest = (sid, key, reason, detail, request, next) => {
+    const signal = request?.signal
+    const done = () => {
+      signal?.removeEventListener?.('abort', done)
+      if (sid) clearAttention(sid, key)
+    }
+    if (sid) addAttention(sid, key, reason, detail)
+    let outcome
+    try {
+      outcome = next()
+    } catch (err) {
+      done()
+      throw err
+    }
+    if (signal?.aborted) {
+      done()
+      return outcome
+    }
+    signal?.addEventListener?.('abort', done, { once: true })
+    void Promise.resolve(outcome).then(done, done)
+    return outcome
   }
 
   ctx.on('approval/request', (request, next) => {
     const sid = request?.agent?.session?.id ?? request?.agent?.id ?? ''
-    const key = `approval:${request?.callId ?? Date.now()}`
+    const key = `approval:${request?.callId ?? ++attentionSeq}`
     const detail = request?.toolName ? `Approval: ${request.toolName}` : 'Approval required'
-    if (sid) addAttention(sid, key, 'approval', detail)
-    const outcome = next()
-    const done = () => { if (sid) clearAttention(sid, key) }
-    request?.signal?.addEventListener?.('abort', done, { once: true })
-    void Promise.resolve(outcome).then(done, done)
-    return outcome
+    return trackAttentionRequest(sid, key, 'approval', detail, request, next)
   }, { prepend: true })
 
   ctx.on('user-questions/request', (request, next) => {
     const sid = request?.agent?.session?.id ?? request?.agent?.id ?? ''
-    const key = `question:${request?.wait?.callId ?? Date.now()}`
-    if (sid) addAttention(sid, key, 'question', 'Waiting for answer')
-    const outcome = next()
-    const done = () => { if (sid) clearAttention(sid, key) }
-    request?.signal?.addEventListener?.('abort', done, { once: true })
-    void Promise.resolve(outcome).then(done, done)
-    return outcome
+    const key = `question:${request?.wait?.callId ?? ++attentionSeq}`
+    return trackAttentionRequest(sid, key, 'question', 'Waiting for answer', request, next)
   }, { prepend: true })
 
   ctx.on('agent/error', payload => {
     const sid = payload?.agent?.session?.id ?? payload?.agent?.id ?? ''
-    if (!sid) return
+    if (!sid || disposed) return
     markHydrated(sid)
     nextEpoch(sid)
     waitingSubagents.delete(sid)
-    if (typeof payload?.turn === 'number') erroredTurns.set(sid, payload.turn)
+    pendingReady.delete(sid)
+    erroredTurns.set(sid, typeof payload?.turn === 'number' ? payload.turn : null)
     const message = payload?.error?.message ?? payload?.message ?? 'Agent error'
     setEntry(sid, { state: 'needs_attention', reason: 'error', detail: String(message).slice(0, 140) })
     if (onTurnAttention) void onTurnAttention(sid, 'error')
@@ -240,32 +292,40 @@ export function createRuntimeTracker(ctx, options = {}) {
 
   ctx.on('agent/disposed', ({ agent }) => {
     const sid = agent?.session?.id ?? agent?.id ?? ''
-    if (!sid) return
+    if (!sid || disposed) return
     nextEpoch(sid)
-    if (waitingSubagents.delete(sid)) {
-      if (entries.get(sid)?.state === 'running') setEntry(sid, { state: 'idle' })
-      else if (onChange) onChange(sid)
+    erroredTurns.delete(sid)
+    const clearedAttention = attention.delete(sid)
+    const clearedSubagents = waitingSubagents.delete(sid)
+    const clearedPending = pendingReady.delete(sid)
+    if (entries.get(sid)?.state === 'running') {
+      setEntry(sid, { state: 'idle' })
+    } else if ((clearedAttention || clearedSubagents || clearedPending) && onChange) {
+      onChange(sid)
     }
   })
 
   ctx.on('session/event', (session, event) => {
     const sid = session?.id ?? ''
-    if (!sid || session?.header?.origin === 'subagent') return
+    if (!sid || disposed || session?.header?.origin === 'subagent') return
     if (event?.type === 'turn/start') {
       markHydrated(sid)
       nextEpoch(sid)
+      erroredTurns.delete(sid)
       waitingSubagents.delete(sid)
-      if (!attention.has(sid)) setEntry(sid, { state: 'running' })
+      pendingReady.delete(sid)
+      setEntry(sid, { state: 'running' })
       if (onTurnStart) void onTurnStart(sid)
       return
     }
     if (event?.type !== 'turn/end') return
     markHydrated(sid)
-    if (attention.has(sid)) return
     const epoch = nextEpoch(sid)
     waitingSubagents.delete(sid)
+    pendingReady.delete(sid)
     const abnormal = classifyAbnormalTurnEnd(event?.data?.reason)
     if (abnormal) {
+      erroredTurns.delete(sid)
       const prev = entries.get(sid)
       const detail = abnormal.detail || (abnormal.reason === 'error' && prev?.reason === 'error' ? prev.detail : undefined)
       setEntry(sid, { state: 'needs_attention', reason: abnormal.reason, ...(detail ? { detail } : {}) })
@@ -274,23 +334,30 @@ export function createRuntimeTracker(ctx, options = {}) {
     }
     const reasonKind = event?.data?.reason?.kind
     if (reasonKind === 'blocked') {
+      erroredTurns.delete(sid)
       setEntry(sid, { state: 'needs_attention', reason: 'blocked' })
       if (onTurnAttention) void onTurnAttention(sid, 'blocked')
       return
     }
     if (reasonKind === 'max-tokens') {
+      erroredTurns.delete(sid)
       setEntry(sid, { state: 'needs_attention', reason: 'max_tokens' })
       if (onTurnAttention) void onTurnAttention(sid, 'max_tokens')
       return
     }
     if (reasonKind === 'aborted' || reasonKind === 'forked') {
+      erroredTurns.delete(sid)
       setEntry(sid, { state: 'idle' })
       return
     }
     const turn = event?.turn ?? event?.data?.turn
-    if (turn !== undefined && erroredTurns.get(sid) === turn) {
-      erroredTurns.delete(sid)
-      return
+    if (erroredTurns.has(sid)) {
+      const erroredTurn = erroredTurns.get(sid)
+      if (erroredTurn === null || turn === undefined || erroredTurn === turn) {
+        erroredTurns.delete(sid)
+        if (onChange) onChange(sid)
+        return
+      }
     }
     const live = ctx.get?.('agents')?.get?.(sid)
     if (hasPendingInbox(live)) {
@@ -355,11 +422,12 @@ export function createRuntimeTracker(ctx, options = {}) {
         const att = attention.get(sid)
         if (att && att.size > 0) {
           const last = [...att.values()][att.size - 1]
+          const attUpdatedAt = Number.isFinite(last.updatedAt) ? last.updatedAt : updatedAt
           out[sid] = {
             state: 'needs_attention',
             reason: last.reason,
             ...(last.detail ? { detail: last.detail } : {}),
-            updatedAt,
+            updatedAt: attUpdatedAt,
           }
           continue
         }
@@ -447,6 +515,7 @@ export function createRuntimeTracker(ctx, options = {}) {
       erroredTurns.clear()
       turnEpochs.clear()
       waitingSubagents.clear()
+      pendingReady.clear()
       hydrated.clear()
       hydrating.clear()
     },

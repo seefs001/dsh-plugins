@@ -209,8 +209,9 @@ export class HubBridge {
     this.ownsPendingAttention = !options.pendingAttention
     this.pendingAttention = options.pendingAttention ?? new Map()
     this.recentMessageIds = options.recentMessageIds ?? new Map()
+    this.pendingMessages = options.pendingMessages ?? new Map()
     this.observingDirectory = false
-    this.pendingCreates = new Map()
+    this.pendingCreates = options.pendingCreates ?? new Map()
     this.closed = false
   }
 
@@ -415,10 +416,13 @@ export class HubBridge {
   }
 
   async create(message) {
-    const key = typeof message.idempotencyKey === 'string' ? message.idempotencyKey : undefined
-    if (key !== undefined && this.pendingCreates.has(key)) {
-      const sessionId = await this.pendingCreates.get(key)
-      return this.acknowledgeCreate(message.requestId, sessionId)
+    const key = typeof message.idempotencyKey === 'string' && message.idempotencyKey ? message.idempotencyKey : undefined
+    if (key !== undefined) {
+      const pending = this.pendingCreates.get(key)
+      if (pending !== undefined) {
+        const sessionId = await pending
+        return this.acknowledgeCreate(message.requestId, sessionId)
+      }
     }
     const task = this.createSession(message, key)
     if (key !== undefined) this.pendingCreates.set(key, task)
@@ -426,7 +430,9 @@ export class HubBridge {
       const sessionId = await task
       this.acknowledgeCreate(message.requestId, sessionId)
     } finally {
-      if (key !== undefined) this.pendingCreates.delete(key)
+      if (key !== undefined && this.pendingCreates.get(key) === task) {
+        this.pendingCreates.delete(key)
+      }
     }
   }
 
@@ -516,9 +522,9 @@ export class HubBridge {
       finishedAt: null,
     }
     await this.secrets?.set(sessionId, { hubHeaders, env: sanitizedEnv })
-    await this.store.put(record)
     let ownsSession = false
     try {
+      await this.store.put(record)
       const created = await this.ctx.sessionController.create({
         cwd: config.cwd,
         sessionId,
@@ -568,7 +574,7 @@ export class HubBridge {
         }
       }
       await this.secrets?.delete(sessionId).catch(() => {})
-      await this.store.remove(record.key).catch(() => {})
+      await this.store.remove(record.key, { expectedSessionId: sessionId }).catch(() => {})
       throw error
     }
   }
@@ -636,21 +642,7 @@ export class HubBridge {
     }
   }
 
-  async sendMessage(message) {
-    const run = this.store.bySession(message.agentId)
-    if (run === undefined) throw new RpcError(`Agent ${message.agentId} is not a Hub agent on this host`, 'agent_not_found')
-    const mode = message.activeTurnBehavior ?? 'queue'
-    if (mode !== 'queue' && mode !== 'steer' && mode !== 'interrupt') {
-      throw new RpcError(`DSH does not support activeTurnBehavior "${mode}" for Hub messages; send with queue, steer, or interrupt instead`, 'unsupported_turn_behavior')
-    }
-    const messageId = typeof message.messageId === 'string' && message.messageId.trim() ? message.messageId.trim() : null
-    if (messageId !== null) {
-      const cached = this.recentMessageIds.get(message.agentId)?.get(messageId)
-      if (cached !== undefined) {
-        this.reply('send_agent_message_response', message.requestId, cached)
-        return
-      }
-    }
+  async deliverMessage(message, run, mode, messageId) {
     const restored = await this.ensureSessionReady(message.agentId, run)
     const liveAgent = this.ctx.agents.get(message.agentId)
     const running = liveAgent?.status === 'running'
@@ -678,7 +670,51 @@ export class HubBridge {
     this.journal.add({ kind: 'run.message', message: `Hub follow-up (${mode}): ${guidance} ${String(message.text ?? '').slice(0, 160)}`, sessionId: message.agentId })
     const responsePayload = { agentId: message.agentId, accepted: true, deliveryStatus: 'queued', activeTurnBehavior: mode, guidance, error: null }
     if (messageId !== null) this.recordMessageId(message.agentId, messageId, responsePayload)
-    this.reply('send_agent_message_response', message.requestId, responsePayload)
+    return responsePayload
+  }
+
+  async sendMessage(message) {
+    const run = this.store.bySession(message.agentId)
+    if (run === undefined) throw new RpcError(`Agent ${message.agentId} is not a Hub agent on this host`, 'agent_not_found')
+    const mode = message.activeTurnBehavior ?? 'queue'
+    if (mode !== 'queue' && mode !== 'steer' && mode !== 'interrupt') {
+      throw new RpcError(`DSH does not support activeTurnBehavior "${mode}" for Hub messages; send with queue, steer, or interrupt instead`, 'unsupported_turn_behavior')
+    }
+    const messageId = typeof message.messageId === 'string' && message.messageId.trim() ? message.messageId.trim() : null
+    if (messageId !== null) {
+      const cached = this.recentMessageIds.get(message.agentId)?.get(messageId)
+      if (cached !== undefined) {
+        this.reply('send_agent_message_response', message.requestId, cached)
+        return
+      }
+      const inFlight = this.pendingMessages.get(message.agentId)?.get(messageId)
+      if (inFlight !== undefined) {
+        const responsePayload = await inFlight
+        this.reply('send_agent_message_response', message.requestId, responsePayload)
+        return
+      }
+    }
+    const task = this.deliverMessage(message, run, mode, messageId)
+    let sessionPending = null
+    if (messageId !== null) {
+      sessionPending = this.pendingMessages.get(message.agentId)
+      if (sessionPending === undefined) {
+        sessionPending = new Map()
+        this.pendingMessages.set(message.agentId, sessionPending)
+      }
+      sessionPending.set(messageId, task)
+    }
+    try {
+      const responsePayload = await task
+      this.reply('send_agent_message_response', message.requestId, responsePayload)
+    } finally {
+      if (sessionPending !== null && sessionPending.get(messageId) === task) {
+        sessionPending.delete(messageId)
+        if (sessionPending.size === 0 && this.pendingMessages.get(message.agentId) === sessionPending) {
+          this.pendingMessages.delete(message.agentId)
+        }
+      }
+    }
   }
 
   async cancel(message) {

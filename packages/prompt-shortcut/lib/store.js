@@ -984,6 +984,7 @@ export function createSnippetStore({ bus, logger, rootDir } = {}) {
         kind: 'snippet',
         safeId: stem,
         item,
+        baseRev: existing ? currentRev : 0,
         rev: nextRev,
         isNew: !existing,
       },
@@ -1315,7 +1316,8 @@ export function createSnippetStore({ bus, logger, rootDir } = {}) {
 
       const existing = findExistingBySafeId(stem)
       const currentRev = existing ? (revBySafeId.get(stem) ?? 1) : 0
-      if (existing && text === serializeSnippetFile(existing, currentRev)) {
+      if (existing && text.replaceAll('\r\n', '\n') === serializeSnippetFile(existing, currentRev)) {
+        echoSuppressor.record(fullPath, text)
         await clearErrorSidecar(stem)
         continue
       }
@@ -1555,13 +1557,46 @@ export function createSnippetStore({ bus, logger, rootDir } = {}) {
         receipt = checked.receipt
       }
 
-      if (typeof input?.afterText === 'string') {
-        echoSuppressor.record(resolvedPath, input.afterText)
-      }
-
       if (meta.kind === 'snippet') {
-        const { safeId, item, rev: nextRev } = meta
-        const exists = state.items.some(cur => toSafeId(cur.id) === safeId)
+        const { safeId, item, rev: nextRev, baseRev, isNew } = meta
+        const live = findExistingBySafeId(safeId)
+        const liveRev = live ? (revBySafeId.get(safeId) ?? 1) : 0
+        if (!isNew) {
+          if (!live) {
+            return makeError(resolvedPath, 'invalid_id', {
+              field: 'id',
+              got: item.id,
+              hint: `Snippet "${item.id}" was deleted concurrently.`,
+            })
+          }
+          if (Number.isInteger(baseRev) && liveRev !== baseRev) {
+            const liveText = serializeSnippetFile(live, liveRev)
+            echoSuppressor.record(resolvedPath, liveText)
+            await writeFileAtomic(resolvedPath, liveText, { skipIfUnchanged: true, echoSuppressor }).catch(() => {})
+            return makeError(resolvedPath, 'rev_conflict', {
+              field: 'rev',
+              got: baseRev,
+              allowed: [liveRev],
+              currentRev: liveRev,
+              hint: `Snippet changed concurrently (rev ${baseRev} vs current ${liveRev}). Re-read the file and retry with rev: ${liveRev}.`,
+            })
+          }
+        } else if (live) {
+          const liveText = serializeSnippetFile(live, liveRev)
+          echoSuppressor.record(resolvedPath, liveText)
+          await writeFileAtomic(resolvedPath, liveText, { skipIfUnchanged: true, echoSuppressor }).catch(() => {})
+          return makeError(resolvedPath, 'rev_conflict', {
+            field: 'rev',
+            got: 1,
+            allowed: [liveRev],
+            currentRev: liveRev,
+            hint: `Snippet "${safeId}" was created concurrently (current rev ${liveRev}). Re-read the file and retry.`,
+          })
+        }
+        if (typeof input?.afterText === 'string') {
+          echoSuppressor.record(resolvedPath, input.afterText)
+        }
+        const exists = Boolean(live)
         if (exists) {
           state = {
             ...state,
@@ -1586,6 +1621,9 @@ export function createSnippetStore({ bus, logger, rootDir } = {}) {
         revBySafeId.set(safeId, nextRev)
         await clearErrorSidecar(safeId)
       } else if (meta.kind === 'meta') {
+        if (typeof input?.afterText === 'string') {
+          echoSuppressor.record(resolvedPath, input.afterText)
+        }
         const nextItems = reorderItemsBySafeIds(state.items, meta.order)
         state = {
           version: 1,

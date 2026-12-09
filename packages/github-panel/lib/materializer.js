@@ -104,11 +104,16 @@ export function createGitHubMaterializer({
   }
 
   function dedupeRun(key, callerSignal, task) {
+    if (callerSignal?.aborted) {
+      return Promise.reject(callerSignal.reason ?? new Error('Aborted'))
+    }
     const existing = inflight.get(key)
     if (existing) return raceWithSignal(existing, callerSignal)
-    const promise = Promise.resolve().then(() => task(makeSharedSignal())).finally(() => {
+    const promise = Promise.resolve().then(() => task(makeSharedSignal()))
+    const cleanup = () => {
       if (inflight.get(key) === promise) inflight.delete(key)
-    })
+    }
+    promise.then(cleanup, cleanup)
     inflight.set(key, promise)
     return raceWithSignal(promise, callerSignal)
   }
@@ -118,6 +123,7 @@ export function createGitHubMaterializer({
       await dedupeRun(key, callerSignal, task)
       return { ok: true }
     } catch (error) {
+      if (callerSignal?.aborted) throw error
       if (await pathExists(fallbackPath)) {
         logger?.debug?.(`github-panel: serving stale cache at ${fallbackPath} after error: ${error?.message ?? error}`)
         return { ok: true, stale: true }
@@ -177,6 +183,7 @@ export function createGitHubMaterializer({
       )
       return { ok: true, overview }
     } catch (error) {
+      if (callerSignal?.aborted) throw error
       if (cached?.data || await pathExists(overviewPath)) {
         return { ok: true, stale: true, overview: cached?.data ?? null }
       }
@@ -212,6 +219,7 @@ export function createGitHubMaterializer({
       })
       return { ok: true, manifest: written?.manifest ?? (await diskCache.readTreeManifest(target, refSegment))?.data ?? null }
     } catch (error) {
+      if (callerSignal?.aborted) throw error
       if (existing?.data && await pathExists(fallbackPath)) {
         return { ok: true, stale: true, manifest: existing.data }
       }
@@ -257,6 +265,7 @@ export function createGitHubMaterializer({
       })
       return { ok: true }
     } catch (error) {
+      if (callerSignal?.aborted) throw error
       if (hydrated && await pathExists(filePath)) {
         return { ok: true, stale: true }
       }
@@ -288,7 +297,9 @@ export function createGitHubMaterializer({
             return matchesSimpleGlob(filePath, intent.glob)
           })
         }
-      } catch {}
+      } catch (error) {
+        if (callerSignal?.aborted) throw error
+      }
     }
 
     if (candidates.length === 0 && manifest?.entries) {
@@ -315,8 +326,10 @@ export function createGitHubMaterializer({
     }
 
     await runPool(toHydrate, GREP_HYDRATE_CONCURRENCY, async filePath => {
+      if (callerSignal?.aborted) return
       await ensureTreeFile(target, route.ref, route.refSegment, filePath, callerSignal, route).catch(() => {})
     })
+    if (callerSignal?.aborted) throw (callerSignal.reason ?? new Error('Aborted'))
     return { ok: true }
   }
 
