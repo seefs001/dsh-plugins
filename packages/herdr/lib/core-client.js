@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import net from 'node:net'
+import os from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
 import { resolveHcBinary, resolveHerdrPaths } from './socket-path.js'
 import {
@@ -117,6 +118,7 @@ export class HerdrCoreClient extends EventEmitter {
   #reconnectTimer = null
   #refreshTimers = new Map()
   #startPromise = null
+  #removedDuringBootstrap = null
 
   constructor(config = {}) {
     super()
@@ -142,6 +144,7 @@ export class HerdrCoreClient extends EventEmitter {
     return {
       status: this.#status,
       socketPath: this.#socketPath,
+      homeDir: os.homedir(),
       core: this.#core ? { ...this.#core } : null,
       version: this.#version,
       features: [...this.#features],
@@ -157,7 +160,7 @@ export class HerdrCoreClient extends EventEmitter {
 
   start() {
     if (this.#status === 'disposed') return
-    if (this.#socket || this.#status === 'connecting' || this.#status === 'handshaking' || this.#status === 'ready') return
+    if (this.#socket || this.#status === 'connecting' || this.#status === 'handshaking' || this.#status === 'bootstrapping' || this.#status === 'ready') return
     this.#clearReconnectTimer()
     this.#connect()
   }
@@ -191,7 +194,11 @@ export class HerdrCoreClient extends EventEmitter {
   async #spawnStartServer() {
     const bin = resolveHcBinary(this.#config)
     const args = ['server', 'start']
+    const env = { ...process.env }
+    if (this.#config?.socketPath) env.HC_SOCKET = this.#socketPath
+    if (this.#config?.session) env.HC_SESSION = String(this.#config.session)
     const child = spawn(bin, args, {
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     })
@@ -232,7 +239,7 @@ export class HerdrCoreClient extends EventEmitter {
 
     if (this.#status !== 'disposed') {
       await this.reconnectNow()
-      await this.#waitForConnectAttempt(3000)
+      await this.#waitForReady(4000)
     }
 
     return {
@@ -242,7 +249,7 @@ export class HerdrCoreClient extends EventEmitter {
     }
   }
 
-  #waitForConnectAttempt(timeoutMs) {
+  #waitForReady(timeoutMs) {
     if (this.#status === 'ready' || this.#status === 'disposed') return Promise.resolve()
     return new Promise(resolve => {
       let done = false
@@ -254,7 +261,7 @@ export class HerdrCoreClient extends EventEmitter {
         resolve()
       }
       const onState = snap => {
-        if (snap.status === 'ready' || snap.status === 'reconnecting' || snap.status === 'disposed') {
+        if (snap.status === 'ready' || snap.status === 'disposed') {
           finish()
         }
       }
@@ -568,6 +575,8 @@ export class HerdrCoreClient extends EventEmitter {
   }
 
   async #bootstrapAfterHello(token) {
+    this.#removedDuringBootstrap = new Set()
+    this.#setStatus('bootstrapping', null)
     try {
       const termSub = await this.#subscribeChannel({})
       if (token !== this.#connToken) return
@@ -579,7 +588,9 @@ export class HerdrCoreClient extends EventEmitter {
       if (Array.isArray(termSub?.terminals)) {
         for (const raw of termSub.terminals) {
           const norm = normalizeTerminalRecord(raw)
-          if (norm) this.#terminals.set(norm.address, norm)
+          if (norm && !this.#removedDuringBootstrap?.has(norm.address)) {
+            this.#terminals.set(norm.address, norm)
+          }
         }
       }
 
@@ -593,9 +604,11 @@ export class HerdrCoreClient extends EventEmitter {
       await this.#fetchAllSecondary(token)
       if (token !== this.#connToken || this.#status === 'disposed') return
 
+      this.#removedDuringBootstrap = null
       this.#reconnectAttempt = 0
       this.#setStatus('ready', null)
     } catch (err) {
+      this.#removedDuringBootstrap = null
       if (token !== this.#connToken) return
       this.#handleSocketFailure(err, token)
     }
@@ -650,9 +663,18 @@ export class HerdrCoreClient extends EventEmitter {
     if (listRes.status === 'fulfilled' && Array.isArray(listRes.value?.terminals)) {
       for (const raw of listRes.value.terminals) {
         const norm = normalizeTerminalRecord(raw)
-        if (!norm) continue
-        if (!this.#terminals.has(norm.address)) {
+        if (!norm || this.#removedDuringBootstrap?.has(norm.address)) continue
+        const existing = this.#terminals.get(norm.address)
+        if (!existing) {
           this.#terminals.set(norm.address, norm)
+        } else {
+          this.#terminals.set(norm.address, {
+            ...norm,
+            ...existing,
+            foreground: existing.foreground ?? norm.foreground,
+            status: existing.status ?? norm.status,
+            title: existing.title || norm.title || '',
+          })
         }
       }
     }
@@ -823,9 +845,15 @@ export class HerdrCoreClient extends EventEmitter {
       this.#applyMissedSnapshot(data.terminals ? data : evt)
     } else if (type === 'created') {
       const norm = normalizeTerminalRecord(data, addr)
-      if (norm) this.#terminals.set(norm.address, norm)
+      if (norm) {
+        this.#removedDuringBootstrap?.delete(norm.address)
+        this.#terminals.set(norm.address, norm)
+      }
     } else if (type === 'removed') {
-      if (addr) this.#terminals.delete(addr)
+      if (addr) {
+        this.#removedDuringBootstrap?.add(addr)
+        this.#terminals.delete(addr)
+      }
     } else if (type === 'finished') {
       const existing = addr ? this.#terminals.get(addr) : null
       if (existing) {
@@ -833,6 +861,7 @@ export class HerdrCoreClient extends EventEmitter {
           ...existing,
           ...data,
           state: 'finished',
+          lost: false,
           foreground: null,
           status: null,
         }, addr))
@@ -846,6 +875,7 @@ export class HerdrCoreClient extends EventEmitter {
           ...existing,
           ...data,
           pid: data.pid ?? null,
+          lost: true,
           foreground: null,
           reason: data.reason ?? existing.reason ?? 'holder_lost',
         }, addr))
@@ -858,6 +888,7 @@ export class HerdrCoreClient extends EventEmitter {
         ...existing,
         ...data,
         state: 'live',
+        lost: false,
         reason: null,
         exit_code: null,
         signal: null,
@@ -882,11 +913,19 @@ export class HerdrCoreClient extends EventEmitter {
           const nextStatus = data.status !== undefined
             ? normalizeStatus(data.status)
             : (data.state || data.word ? normalizeStatus(data) : null)
+          let nextRecords = existing.records
+          if (data.records && typeof data.records === 'object') {
+            nextRecords = {}
+            for (const [k, v] of Object.entries(data.records)) {
+              if (v != null) nextRecords[k] = normalizeStatus(v)
+            }
+          }
           this.#terminals.set(addr, {
             ...existing,
             status: nextStatus,
             status_ms: data.status_ms ?? Date.now(),
-            reported: existing.reported || nextStatus !== null,
+            reported: typeof data.reported === 'boolean' ? data.reported : (existing.reported || nextStatus !== null),
+            ...(nextRecords !== undefined ? { records: nextRecords } : {}),
             ...(typeof data.turn === 'number' ? { turn: data.turn } : {}),
           })
         }
@@ -1070,6 +1109,7 @@ export class HerdrCoreClient extends EventEmitter {
     this.#pendingChannelAllocs = 0
     this.#earlyChannelFrames.clear()
     this.#eventChannels.clear()
+    this.#removedDuringBootstrap = null
 
     if (sock) {
       sock.removeAllListeners()
@@ -1134,6 +1174,7 @@ export class HerdrCoreClient extends EventEmitter {
   }
 
   #emitEventAndState(evt) {
+    if (this.#status !== 'ready') return
     const snap = this.getSnapshot()
     this.emit('event', evt, snap)
     this.emit('state', snap, { fromEvent: true })

@@ -1,3 +1,4 @@
+import os from 'node:os'
 import { normalizeTerminalRecord } from './core-client.js'
 import { WIRE_KIND } from './wire.js'
 import { acceptWebSocket } from './ws-server.js'
@@ -78,6 +79,9 @@ export class HerdrWsBridge {
       this.#broadcastJson({ type: 'snapshot', state })
     }
     this.#onCoreEvent = (event, state) => {
+      if (event?.type === 'removed' && typeof event.terminal === 'string' && event.terminal) {
+        this.#seenAttention.delete(event.terminal)
+      }
       this.#broadcastJson({ type: 'event', event, state })
     }
     this.#core.on('state', this.#onCoreState)
@@ -256,7 +260,19 @@ export class HerdrWsBridge {
       } else if (method === 'core.reconnect') {
         result = await this.#core.reconnectNow()
       } else {
-        const safeParams = params && typeof params === 'object' ? params : {}
+        const safeParams = params && typeof params === 'object' ? { ...params } : {}
+        if (method === 'terminal.run') {
+          const isRemote = typeof safeParams.on === 'string' && safeParams.on.trim().length > 0
+          const hasCwd = typeof safeParams.cwd === 'string' && safeParams.cwd.trim().length > 0
+          if (!isRemote && !hasCwd) {
+            const home = os.homedir()
+            if (home) safeParams.cwd = home
+          }
+        } else if (method === 'doc.set' && typeof safeParams.version !== 'number') {
+          const snap = this.#core.getSnapshot()
+          if (safeParams.name === 'dsh-herdr') safeParams.version = snap.layoutDoc?.version ?? 0
+          else if (safeParams.name === 'herdr-app') safeParams.version = snap.herdrAppDoc?.version ?? 0
+        }
         const rawResult = await this.#core.rpc(method, safeParams)
         result = normalizeRpcResult(method, rawResult)
         if (method === 'machine.add' || method === 'machine.rm' || method === 'machine.rename' || method === 'machine.connect') {
@@ -311,7 +327,8 @@ export class HerdrWsBridge {
       const stream = await this.#core.attachStream(attachParams, {
         onAttach: info => {
           streamRef = info
-          if (token.cancelled || !client.ws.isOpen) return
+          if (token.cancelled || !client.ws.isOpen || this.#disposed) return
+          client.streams.set(localId, info)
           client.ws.sendJson({
             type: 'attach.ok',
             reqId,
@@ -361,10 +378,13 @@ export class HerdrWsBridge {
         client.pendingAttaches.delete(localId)
       }
       if (token.cancelled || !client.ws.isOpen || this.#disposed) {
+        if (client.streams.get(localId)?.channel === stream.channel) {
+          client.streams.delete(localId)
+        }
         stream.detach()
         return
       }
-      if (!closedDuringAttach) {
+      if (!closedDuringAttach && !client.streams.has(localId)) {
         client.streams.set(localId, stream)
       }
     } catch (err) {

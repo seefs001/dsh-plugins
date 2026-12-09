@@ -7,13 +7,15 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const {
       Button, Input, Menu, Modal, SegmentedTabs, Switch, Tag, Tooltip, writeClipboard,
-      IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconCodeOutlineRegular,
+      IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCloseOutlineRegular,
       IconCompareSplitOutlineRegular, IconCopyOutlineRegular, IconEyeOutlineRegular,
-      IconPinFillRegular, IconPinOutlineRegular, IconPlusOutlineRegular,
+      IconPanelLeftOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconPlusOutlineRegular,
       IconRefreshOutlineRegular, IconRemoteConnectionOutlineRegular, IconSendOutlineRegular,
       IconStopFillRegular, IconTrashOutlineRegular,
       IconWifiOffOutlineRegular, IconWrapLinesOutlineRegular,
     } = primitives
+    const MoreIcon = primitives.IconEllipsisOutlineRegular || null
+    const FolderIcon = primitives.IconFolderOpenOutlineRegular || null
 
     let xtermPromise = null
     let xtermMod = null
@@ -31,16 +33,23 @@ window.__ModuleLoader__.load({
       return xtermPromise
     }
 
-    function useXtermModule() {
+    function useXtermModule(enabled) {
       const [mod, setMod] = React.useState(() => xtermMod)
       const [err, setErr] = React.useState(null)
+      const [attempt, setAttempt] = React.useState(0)
       React.useEffect(() => {
-        if (xtermMod) { setMod(xtermMod); return undefined }
+        if (!enabled) return undefined
+        if (xtermMod) {
+          setMod(xtermMod)
+          setErr(null)
+          return undefined
+        }
         let alive = true
+        setErr(null)
         loadXterm().then(loaded => { if (alive) setMod(loaded) }, e => { if (alive) setErr(e?.message || String(e)) })
         return () => { alive = false }
-      }, [])
-      return { mod, err }
+      }, [enabled, attempt])
+      return { mod, err, retry: () => setAttempt(n => n + 1) }
     }
 
     function useMediaQuery(query) {
@@ -59,23 +68,24 @@ window.__ModuleLoader__.load({
       return matches
     }
 
-    function terminalTitle(term) {
-      if (!term) return ''
-      return term.name || term.foreground?.command || term.command || term.id || term.addr || ''
+    function statusTagTone(word) {
+      if (word === 'blocked') return 'warning'
+      if (word === 'error' || word === 'lost') return 'danger'
+      if (word === 'working') return 'info'
+      return 'outline'
     }
 
-    function statusWord(term) {
-      if (!term) return null
-      if (term.state === 'finished') return 'finished'
-      return term.status?.word || term.status || null
+    function isTransientClose(reason) {
+      return reason === 'bridge_disconnected' || reason === 'disconnected' || reason === 'reconnecting'
     }
 
-    function statusDotClass(word) {
-      if (word === 'blocked' || word === 'error') return 'hrd-dot hrd-dot-warn'
-      if (word === 'working') return 'hrd-dot hrd-dot-working'
-      if (word === 'done') return 'hrd-dot hrd-dot-done'
-      if (word === 'finished') return 'hrd-dot hrd-dot-muted'
-      return 'hrd-dot hrd-dot-idle'
+    function formatFinishedSummary(term, t) {
+      if (!term) return t('terminalFinishedBanner')
+      const parts = [t('terminalFinishedBanner')]
+      if (typeof term.exit_code === 'number') parts.push(t('exitCode', { code: term.exit_code }))
+      else if (term.signal != null) parts.push(t('signalExit', { signal: term.signal }))
+      else if (term.reason) parts.push(term.reason)
+      return parts.join(' · ')
     }
 
     const MOBILE_KEYS = [
@@ -87,24 +97,92 @@ window.__ModuleLoader__.load({
       { id: 'enter', label: '↵', keys: ['enter'] },
     ]
 
-    function createStageViews({ store, useT, useIsDark, helpers }) {
+    const PEEK_KEYS = [
+      { id: 'esc', label: 'Esc', keys: ['esc'] },
+      { id: 'tab', label: 'Tab', keys: ['tab'] },
+      { id: 'ctrl+c', label: 'Ctrl+C', keys: ['ctrl+c'] },
+      { id: 'enter', label: '↵', keys: ['enter'] },
+    ]
+
+    function createStageViews({ store, useT, useIsDark, useTerminalTheme, useWorkspacesList, helpers }) {
       const useSnap = () => React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+      const readTermTheme = useTerminalTheme || (() => ({ isDark: useIsDark(), fontSize: 13, fontFamily: '' }))
+      const readWorkspaces = useWorkspacesList || (() => [])
+      const { terminalTitle, statusWord, statusDetail, statusDotClass } = helpers
+      const TerminalGlyph = helpers.HerdrGlyph || (({ size = 16 }) => h('svg', {
+        width: size,
+        height: size,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.75,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      },
+      h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2.5 }),
+      h('path', { d: 'M7.5 9.5l3 2.5-3 2.5' }),
+      h('path', { d: 'M12.5 14.5h4' })))
+
+      const menuRowLabel = (main, sub) => (sub
+        ? h('span', { className: 'hrd-mi-row' },
+          h('span', { className: 'hrd-mi-main' }, main),
+          h('span', { className: 'hrd-mi-sub' }, sub))
+        : main)
+
+      const buildTerminalMenuItems = (snap, t, opts = {}) => {
+        const items = []
+        if (snap.liveTerminals.length > 0) {
+          if (opts.groupLabels) items.push({ type: 'label', id: 'lbl-live', text: t('liveTerminals') })
+          for (const item of snap.liveTerminals) {
+            items.push({
+              id: item.addr,
+              label: menuRowLabel(terminalTitle(item), item.machine || helpers.shortPath(item.foreground?.cwd || item.cwd) || item.addr),
+              icon: h('span', { className: statusDotClass(statusWord(item)) }),
+            })
+          }
+        }
+        if (opts.includeFinished && snap.finishedTerminals.length > 0) {
+          if (items.length > 0) items.push({ type: 'separator', id: 'sep-fin' })
+          if (opts.groupLabels) items.push({ type: 'label', id: 'lbl-fin', text: t('finishedTerminals') })
+          for (const item of snap.finishedTerminals.slice(0, opts.finishedLimit || 6)) {
+            items.push({
+              id: item.addr,
+              label: menuRowLabel(terminalTitle(item), item.addr),
+              icon: h('span', { className: statusDotClass('finished') }),
+            })
+          }
+        }
+        if (opts.includeNew && snap.isReady) {
+          if (items.length > 0) items.push({ type: 'separator', id: 'sep-new' })
+          items.push({
+            id: '__new_shell__',
+            label: t('quickShell'),
+            icon: h(IconPlusOutlineRegular, { size: 15 }),
+          })
+        }
+        return items
+      }
 
       function PlainTextReader({ terminalAddr, t }) {
         const [lines, setLines] = React.useState('')
         const [loading, setLoading] = React.useState(true)
         const [err, setErr] = React.useState('')
         const [copied, setCopied] = React.useState(false)
+        const reqSeqRef = React.useRef(0)
 
         const refresh = React.useCallback(() => {
           if (!terminalAddr) return
+          const seq = ++reqSeqRef.current
           setLoading(true)
           setErr('')
           store.rpc('terminal.read', { terminal: terminalAddr, lines: 500 }).then(res => {
+            if (seq !== reqSeqRef.current) return
             const text = typeof res === 'string' ? res : (res?.text ?? res?.screen ?? res?.output ?? '')
             setLines(String(text))
             setLoading(false)
           }, e => {
+            if (seq !== reqSeqRef.current) return
             setErr(e?.message || String(e))
             setLoading(false)
           })
@@ -116,7 +194,7 @@ window.__ModuleLoader__.load({
           void writeClipboard(lines).then(() => {
             setCopied(true)
             window.setTimeout(() => setCopied(false), 1400)
-          }).catch(() => {})
+          }, () => store.toast(t('copyFailed'), 'error'))
         }
 
         return h('div', { className: 'hrd-reader' },
@@ -132,19 +210,29 @@ window.__ModuleLoader__.load({
           loading
             ? h('div', { className: 'hrd-empty-inline' }, t('loading'))
             : err
-              ? h('div', { className: 'hrd-error-inline', role: 'alert' }, err)
+              ? h('div', { className: 'hrd-empty-inline', role: 'alert' },
+                h('p', { className: 'hrd-error-text' }, err),
+                h(Button, { size: 'sm', variant: 'outline', onClick: refresh }, t('retry')))
               : h('pre', { className: 'hrd-reader-pre' }, lines || t('emptyScreen')))
       }
 
-      function MobileCommandDock({ terminalAddr, t, onToast }) {
+      function MobileCommandDock({ terminalAddr, word, t, onToast }) {
         const [draft, setDraft] = React.useState('')
         const [sending, setSending] = React.useState(false)
+        const [interrupting, setInterrupting] = React.useState(false)
+
+        React.useEffect(() => {
+          setDraft('')
+        }, [terminalAddr])
 
         const sendText = () => {
           const text = draft.trim()
           if (!text || !terminalAddr || sending) return
           setSending(true)
-          store.rpc('terminal.send', { terminal: terminalAddr, text }).then(() => {
+          const params = word === 'blocked'
+            ? { terminal: terminalAddr, text, force: true }
+            : { terminal: terminalAddr, text }
+          store.rpc('terminal.send', params).then(() => {
             setDraft('')
             setSending(false)
           }, e => {
@@ -161,8 +249,13 @@ window.__ModuleLoader__.load({
         }
 
         const sendInterrupt = () => {
-          if (!terminalAddr) return
-          store.rpc('terminal.interrupt', { terminal: terminalAddr }).catch(e => {
+          if (!terminalAddr || interrupting) return
+          setInterrupting(true)
+          store.rpc('terminal.interrupt', { terminal: terminalAddr }).then(() => {
+            setInterrupting(false)
+            onToast?.(t('interruptSent'))
+          }, e => {
+            setInterrupting(false)
             onToast?.(e?.message || t('actionFailed'), 'error')
           })
         }
@@ -178,12 +271,12 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button',
               className: 'hrd-key-pill hrd-key-danger',
+              disabled: interrupting,
               onClick: sendInterrupt,
-            }, t('interrupt'))),
+            }, interrupting ? t('interrupting') : t('interrupt'))),
           h('div', { className: 'hrd-send-row' },
-            h('input', {
-              type: 'text',
-              className: 'hrd-send-input',
+            h(Input, {
+              className: 'hrd-input hrd-send-input-wrap',
               value: draft,
               placeholder: t('sendPlaceholder'),
               'aria-label': t('sendPlaceholder'),
@@ -197,75 +290,235 @@ window.__ModuleLoader__.load({
               },
             }),
             h(Button, {
-              size: 'sm',
+              size: 'md',
               variant: 'primary',
+              className: 'hrd-send-btn',
               disabled: sending || !draft.trim(),
               onClick: sendText,
               'aria-label': t('send'),
             }, h(IconSendOutlineRegular, { size: 15 }))))
       }
 
-      function TerminalPane({ terminalAddr, active, observe = false, resumed = false, autoFocus = false, textMode = false, onFocusPane, onClosePane, showPaneHeader = false, t }) {
+      function TerminalPane({
+        terminalAddr,
+        active,
+        observe = false,
+        resumed = false,
+        autoFocus = false,
+        visible = true,
+        textMode = false,
+        onToggleTextMode,
+        onFocusPane,
+        onClosePane,
+        onPickTerminal,
+        onSwapPanes,
+        showPaneHeader = false,
+        t,
+      }) {
         const snap = useSnap()
-        const isDark = useIsDark()
-        const { mod, err: modErr } = useXtermModule()
+        const termTheme = readTermTheme()
+        const term = terminalAddr ? (snap.terminalsByAddr.get(terminalAddr) || null) : null
+        const word = statusWord(term)
+        const isFinished = term?.state === 'finished'
+        const restartSeq = terminalAddr ? (snap.restartSeqByAddr?.[terminalAddr] || 0) : 0
+
+        const [hadLiveAttach, setHadLiveAttach] = React.useState(false)
         const [sizeState, setSizeState] = React.useState(null)
         const [streamErr, setStreamErr] = React.useState('')
         const [closedReason, setClosedReason] = React.useState(null)
         const [retryKey, setRetryKey] = React.useState(0)
-        const term = snap.terminalsByAddr.get(terminalAddr) || null
-        const word = statusWord(term)
+        const [pickerOpen, setPickerOpen] = React.useState(false)
+        const [removing, setRemoving] = React.useState(false)
 
         React.useEffect(() => {
+          setHadLiveAttach(false)
           setStreamErr('')
           setClosedReason(null)
           setSizeState(null)
+          setRemoving(false)
         }, [terminalAddr])
+
+        React.useEffect(() => {
+          if (snap.isReady) {
+            setStreamErr(prev => (prev && /not ready|not connected|disconnected|changed during attach/i.test(prev) ? '' : prev))
+            setClosedReason(prev => (isTransientClose(prev) ? null : prev))
+          }
+        }, [snap.isReady, snap.readyEpoch])
+
+        React.useEffect(() => {
+          if (restartSeq > 0) {
+            setStreamErr('')
+            setClosedReason(null)
+          }
+        }, [restartSeq])
+
+        const needsXterm = Boolean(term && !textMode && (!isFinished || hadLiveAttach) && (snap.isReady || hadLiveAttach))
+        const { mod, err: modErr, retry: retryMod } = useXtermModule(needsXterm)
+
+        const removeThis = () => {
+          if (!terminalAddr || removing) return
+          setRemoving(true)
+          store.rpc('terminal.rm', { terminal: terminalAddr }).then(() => {
+            setRemoving(false)
+          }, e => {
+            setRemoving(false)
+            store.toast(e?.message || t('actionFailed'), 'error')
+          })
+        }
+
+        const renderHeader = () => {
+          if (!showPaneHeader) return null
+          const titleLabel = terminalTitle(term) || terminalAddr
+          const paneItems = onPickTerminal ? buildTerminalMenuItems(snap, t, { includeFinished: true, finishedLimit: 4 }) : []
+          const titleNode = onPickTerminal && paneItems.length > 1
+            ? h(Menu, {
+              className: 'hrd-picker-menu',
+              open: pickerOpen,
+              onClose: () => setPickerOpen(false),
+              portal: true,
+              selection: 'check',
+              selectedId: terminalAddr || undefined,
+              maxVisibleRows: 10,
+              items: paneItems,
+              onSelect: id => { setPickerOpen(false); onPickTerminal(id) },
+              anchor: h('button', {
+                type: 'button',
+                className: 'hrd-pane-picker',
+                onClick: e => { e.stopPropagation(); setPickerOpen(v => !v) },
+              },
+              h('span', { className: 'hrd-pane-title' }, titleLabel),
+              h(IconChevronDownOutlineRegular, { size: 12 })),
+            })
+            : h('span', { className: 'hrd-pane-title' }, titleLabel)
+
+          return h('div', { className: 'hrd-pane-bar' },
+            h('span', { className: statusDotClass(word) }),
+            titleNode,
+            h('div', { className: 'hrd-pane-bar-actions' },
+              sizeState && !sizeState.leads
+                ? h(Tag, { tone: 'outline' }, `${sizeState.cols}×${sizeState.rows}`)
+                : null,
+              onSwapPanes
+                ? h(Tooltip, { label: t('swapPanes'), portal: true },
+                  h('button', {
+                    type: 'button',
+                    className: 'hrd-icon-btn',
+                    'aria-label': t('swapPanes'),
+                    onClick: e => { e.stopPropagation(); onSwapPanes() },
+                  }, h(IconCompareSplitOutlineRegular, { size: 14 })))
+                : null,
+              onClosePane
+                ? h(Tooltip, { label: t('closePane'), portal: true },
+                  h('button', {
+                    type: 'button',
+                    className: 'hrd-icon-btn',
+                    'aria-label': t('closePane'),
+                    onClick: e => { e.stopPropagation(); onClosePane() },
+                  }, h(IconCloseOutlineRegular, { size: 14 })))
+                : null))
+        }
+
+        const renderOverlayStrip = () => {
+          if (isFinished) {
+            return h('div', { className: 'hrd-pane-strip', role: 'status' },
+              h('span', { className: 'hrd-pane-strip-text' }, formatFinishedSummary(term, t)),
+              h('div', { className: 'hrd-pane-strip-actions' },
+                onToggleTextMode
+                  ? h(Button, { size: 'sm', variant: 'outline', onClick: () => onToggleTextMode(true) }, t('viewPlainText'))
+                  : null,
+                h(Button, { size: 'sm', variant: 'ghost', disabled: removing, onClick: removeThis }, t('remove'))))
+          }
+          if (!snap.isReady) {
+            return h('div', { className: 'hrd-pane-strip', role: 'status' },
+              h('span', { className: 'hrd-pane-strip-text' }, snap.bridgeStatus !== 'open' ? t('bridgeReconnecting') : t('reconnectingStream')))
+          }
+          if (streamErr) {
+            return h('div', { className: 'hrd-pane-strip hrd-pane-strip-err', role: 'alert' },
+              h('span', { className: 'hrd-pane-strip-text' }, streamErr),
+              h('div', { className: 'hrd-pane-strip-actions' },
+                h(Button, { size: 'sm', variant: 'outline', onClick: () => { setStreamErr(''); setClosedReason(null); setRetryKey(n => n + 1) } }, t('retry')),
+                onToggleTextMode
+                  ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => onToggleTextMode(true) }, t('viewPlainText'))
+                  : null))
+          }
+          if (closedReason && !isTransientClose(closedReason)) {
+            return h('div', { className: 'hrd-pane-strip hrd-pane-strip-warn', role: 'status' },
+              h('span', { className: 'hrd-pane-strip-text' }, term?.lost ? t('holderLost') : `${t('streamClosed')}: ${closedReason}`),
+              h('div', { className: 'hrd-pane-strip-actions' },
+                h(Button, { size: 'sm', variant: 'outline', onClick: () => { setClosedReason(null); setStreamErr(''); setRetryKey(n => n + 1) } }, t('reattach')),
+                onToggleTextMode
+                  ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => onToggleTextMode(true) }, t('viewPlainText'))
+                  : null))
+          }
+          return null
+        }
+
+        let body
+        if (!term) {
+          body = h('div', { className: 'hrd-empty-inline' }, t('terminalNotFound'))
+        } else if (textMode) {
+          body = h(PlainTextReader, { terminalAddr, t })
+        } else if (isFinished && !hadLiveAttach) {
+          body = h(React.Fragment, null,
+            h('div', { className: 'hrd-pane-strip', role: 'status' },
+              h('span', { className: 'hrd-pane-strip-text' }, formatFinishedSummary(term, t)),
+              h('div', { className: 'hrd-pane-strip-actions' },
+                h(Button, { size: 'sm', variant: 'ghost', disabled: removing, onClick: removeThis }, t('remove')))),
+            h(PlainTextReader, { terminalAddr, t }))
+        } else if (!snap.isReady && !hadLiveAttach) {
+          body = h('div', { className: 'hrd-empty-inline', role: 'status' },
+            snap.bridgeStatus !== 'open'
+              ? t('bridgeReconnecting')
+              : (snap.coreStatus === 'connecting' || snap.coreStatus === 'handshaking' || snap.coreStatus === 'bootstrapping'
+                ? t('coreConnecting')
+                : t('coreDisconnected')))
+        } else if (modErr) {
+          body = h('div', { className: 'hrd-empty-inline', role: 'alert' },
+            h('p', { className: 'hrd-error-text' }, modErr),
+            h(Button, { size: 'sm', variant: 'outline', onClick: retryMod }, t('retry')))
+        } else if (!mod) {
+          body = h('div', { className: 'hrd-empty-inline' }, t('loadingTerminal'))
+        } else {
+          body = h(React.Fragment, null,
+            renderOverlayStrip(),
+            h(mod.XtermSurface, {
+              key: terminalAddr,
+              store,
+              terminalAddr,
+              observe,
+              resumed,
+              autoFocus,
+              visible,
+              readOnly: isFinished,
+              isReady: snap.isReady,
+              readyEpoch: snap.readyEpoch,
+              restartSeq,
+              retryKey,
+              isDark: termTheme.isDark,
+              fontSize: termTheme.fontSize,
+              fontFamily: termTheme.fontFamily,
+              onReady: () => {
+                setHadLiveAttach(true)
+                setStreamErr('')
+                setClosedReason(null)
+              },
+              onSizeControl: info => setSizeState(info),
+              onClosed: reason => {
+                const msg = typeof reason === 'string' ? reason : (reason?.reason || t('ended'))
+                setClosedReason(msg)
+              },
+              onError: e => {
+                const msg = e?.message || String(e)
+                if (e?.kind === 'finished') return
+                setStreamErr(msg)
+              },
+            }))
+        }
 
         return h('div', {
           className: `hrd-pane${active ? ' hrd-pane-active' : ''}`,
           onPointerDown: () => onFocusPane?.(terminalAddr),
-        },
-        showPaneHeader
-          ? h('div', { className: 'hrd-pane-bar' },
-            h('span', { className: statusDotClass(word) }),
-            h('span', { className: 'hrd-pane-title' }, terminalTitle(term) || terminalAddr),
-            sizeState && !sizeState.leads
-              ? h(Tag, { size: 'sm' }, `${sizeState.cols}×${sizeState.rows}`)
-              : null,
-            onClosePane
-              ? h('button', {
-                type: 'button',
-                className: 'hrd-icon-btn',
-                'aria-label': t('closePane'),
-                onClick: e => { e.stopPropagation(); onClosePane() },
-              }, h(IconCloseOutlineRegular, { size: 14 }))
-              : null)
-          : null,
-        textMode
-          ? h(PlainTextReader, { terminalAddr, t })
-          : modErr || streamErr
-            ? h('div', { className: 'hrd-empty-inline', role: 'alert' },
-              h('p', { className: 'hrd-error-text' }, modErr || streamErr),
-              h(Button, { size: 'sm', variant: 'outline', onClick: () => { setStreamErr(''); setRetryKey(n => n + 1) } }, t('retry')))
-            : closedReason
-              ? h('div', { className: 'hrd-empty-inline' },
-                h('p', { className: 'hrd-muted-text' }, `${t('streamClosed')}: ${closedReason}`),
-                h(Button, { size: 'sm', variant: 'outline', onClick: () => { setClosedReason(null); setRetryKey(n => n + 1) } }, t('reattach')))
-              : !mod
-                ? h('div', { className: 'hrd-empty-inline' }, t('loadingTerminal'))
-                : h(mod.XtermSurface, {
-                  key: `${terminalAddr}:${retryKey}`,
-                  store,
-                  terminalAddr,
-                  observe,
-                  resumed,
-                  autoFocus,
-                  isDark,
-                  onSizeControl: info => setSizeState(info),
-                  onClosed: reason => setClosedReason(typeof reason === 'string' ? reason : (reason?.reason || t('ended'))),
-                  onError: e => setStreamErr(e?.message || String(e)),
-                }))
+        }, renderHeader(), body)
       }
 
       function HerdrStagePage() {
@@ -274,9 +527,10 @@ window.__ModuleLoader__.load({
         const isNarrow = useMediaQuery('(max-width: 768px)')
         const isCoarse = useMediaQuery('(pointer: coarse)')
         const canSplit = useMediaQuery('(min-width: 960px)')
-        const [textMode, setTextMode] = React.useState(false)
+        const [textModeByAddr, setTextModeByAddr] = React.useState(() => ({}))
         const [moreOpen, setMoreOpen] = React.useState(false)
         const [newMenuOpen, setNewMenuOpen] = React.useState(false)
+        const [switchMenuOpen, setSwitchMenuOpen] = React.useState(false)
         const [startingCore, setStartingCore] = React.useState(false)
 
         const liveTerminals = snap.liveTerminals
@@ -291,10 +545,26 @@ window.__ModuleLoader__.load({
         const focusedTerm = focusedAddr ? snap.terminalsByAddr.get(focusedAddr) : activeTerm
         const children = focusedAddr ? (snap.childrenByParent.get(focusedAddr) || []) : []
         const word = statusWord(focusedTerm)
+        const detail = statusDetail(focusedTerm)
+        const focusedFinished = focusedTerm?.state === 'finished'
+        const focusedTextMode = Boolean(focusedAddr && textModeByAddr[focusedAddr])
+        const focusedCwd = focusedTerm?.foreground?.cwd || focusedTerm?.cwd || ''
+
+        const setPaneTextMode = (addr, nextVal) => {
+          if (!addr) return
+          setTextModeByAddr(prev => {
+            const val = typeof nextVal === 'function' ? nextVal(Boolean(prev[addr])) : Boolean(nextVal)
+            if (Boolean(prev[addr]) === val) return prev
+            const next = { ...prev }
+            if (val) next[addr] = true
+            else delete next[addr]
+            return next
+          })
+        }
 
         React.useEffect(() => {
-          if (activeAddr) store.markSeen(activeAddr)
-        }, [activeAddr, word])
+          if (focusedAddr) store.markSeen(focusedAddr)
+        }, [focusedAddr, word])
 
         const copyAttach = () => {
           if (!focusedAddr) return
@@ -302,21 +572,34 @@ window.__ModuleLoader__.load({
           void writeClipboard(cmd).then(() => store.toast(t('copiedAttach', { cmd })), () => store.toast(t('copyFailed'), 'error'))
         }
 
+        const copyCwd = () => {
+          if (!focusedCwd) return
+          void writeClipboard(focusedCwd).then(() => store.toast(t('copiedPath')), () => store.toast(t('copyFailed'), 'error'))
+        }
+
         const toggleKeep = () => {
-          if (!focusedTerm) return
-          store.rpc('terminal.keep', { terminal: focusedTerm.addr, keep: !focusedTerm.keep }).then(() => {
-            store.toast(!focusedTerm.keep ? t('keepEnabled') : t('keepDisabled'))
+          if (!focusedTerm || focusedFinished) return
+          const nextKeep = !focusedTerm.keep
+          store.rpc('terminal.keep', { terminal: focusedTerm.addr, keep: nextKeep }).then(() => {
+            store.toast(nextKeep ? t('keepEnabled') : t('keepDisabled'))
           }, e => store.toast(e?.message || t('actionFailed'), 'error'))
         }
 
-        const killFocused = () => {
+        const killOrRemoveFocused = () => {
           if (!focusedTerm) return
-          store.rpc('terminal.kill', { terminal: focusedTerm.addr }).then(() => {
+          const addr = focusedTerm.addr
+          if (focusedFinished) {
+            store.rpc('terminal.rm', { terminal: addr }).catch(e => store.toast(e?.message || t('actionFailed'), 'error'))
+            return
+          }
+          store.rpc('terminal.kill', { terminal: addr }).then(() => {
+            store.onTerminalKilled(addr)
             store.toast(t('terminalEnded'))
           }, e => store.toast(e?.message || t('actionFailed'), 'error'))
         }
 
         const startCore = () => {
+          if (startingCore || snap.bridgeStatus !== 'open') return
           setStartingCore(true)
           store.rpc('core.start', {}).then(() => {
             setStartingCore(false)
@@ -327,20 +610,34 @@ window.__ModuleLoader__.load({
           })
         }
 
+        const resolveCwdForLaunch = (term, machineName) => {
+          if (machineName) return undefined
+          const preferred = term?.foreground?.cwd || term?.cwd || ''
+          const resolved = helpers.resolveDefaultCwd ? helpers.resolveDefaultCwd(preferred) : (preferred && preferred !== '/' ? preferred : '')
+          return resolved || undefined
+        }
+
         const launchTemplate = tpl => {
           setNewMenuOpen(false)
-          const cwd = focusedTerm?.foreground?.cwd || focusedTerm?.cwd || undefined
+          if (!snap.isReady) {
+            store.toast(t('connectCoreFirst'), 'error')
+            return
+          }
           const on = focusedTerm?.machine || undefined
-          const params = tpl ? { argv: [tpl.name], cwd, on } : { cwd, on }
+          const cwd = resolveCwdForLaunch(focusedTerm, on)
+          const params = tpl ? { argv: [tpl.name], ...(cwd ? { cwd } : {}), ...(on ? { on } : {}) } : { ...(cwd ? { cwd } : {}), ...(on ? { on } : {}) }
           store.rpc('terminal.run', params).then(res => {
             const nextAddr = helpers.addrFromRun(res, on)
-            if (nextAddr) store.selectTerminal(nextAddr)
+            if (nextAddr) {
+              setPaneTextMode(nextAddr, false)
+              store.selectTerminal(nextAddr)
+            }
           }, e => store.toast(e?.message || t('actionFailed'), 'error'))
         }
 
         const toggleSplit = () => {
           if (!canSplit) return
-          if (snap.splitEnabled) {
+          if (secondaryAddr) {
             store.setSplit(false, null)
             return
           }
@@ -348,107 +645,221 @@ window.__ModuleLoader__.load({
           if (other) {
             store.setSplit(true, other.addr)
           } else {
-            store.openModal({ kind: 'new', splitAfter: true, defaultCwd: activeTerm?.foreground?.cwd || activeTerm?.cwd || '', defaultMachine: activeTerm?.machine || '' })
+            const defaultMachine = activeTerm?.machine || ''
+            store.openModal({ kind: 'new', splitAfter: true, defaultCwd: resolveCwdForLaunch(activeTerm, defaultMachine) || '', defaultMachine })
           }
         }
 
-        const offlineBanner = snap.status !== 'ready'
-          ? h('div', { className: 'hrd-banner', role: 'status' },
+        const isConnecting = snap.coreStatus === 'connecting' || snap.coreStatus === 'handshaking' || snap.coreStatus === 'bootstrapping'
+        const offlineMessage = isConnecting
+          ? t('coreConnecting')
+          : (snap.error && !/ENOENT|ECONNREFUSED/i.test(snap.error) ? snap.error : t('coreDisconnected'))
+        let offlineBanner = null
+        if (snap.bridgeStatus !== 'open') {
+          offlineBanner = h('div', { className: 'hrd-banner', role: 'status' },
             h(IconWifiOffOutlineRegular, { size: 15 }),
-            h('span', { className: 'hrd-banner-text' }, snap.error || t('coreDisconnected')),
+            h('span', { className: 'hrd-banner-text' }, t('bridgeReconnecting')))
+        } else if (!snap.isReady) {
+          offlineBanner = h('div', { className: `hrd-banner${isConnecting ? '' : ' hrd-banner-warn'}`, role: 'status' },
+            h(IconWifiOffOutlineRegular, { size: 15 }),
+            h('span', { className: 'hrd-banner-text' }, offlineMessage),
             h('div', { className: 'hrd-banner-actions' },
-              h(Button, { size: 'sm', variant: 'primary', disabled: startingCore, onClick: startCore }, startingCore ? t('startingCore') : t('startCore')),
+              !isConnecting
+                ? h(Button, { size: 'sm', variant: 'primary', disabled: startingCore, onClick: startCore }, startingCore ? t('startingCore') : t('startCore'))
+                : null,
               h(Button, { size: 'sm', variant: 'outline', onClick: () => void store.rpc('core.reconnect', {}).catch(() => {}) }, t('retry'))))
-          : null
+        }
+
+        const switcherItems = buildTerminalMenuItems(snap, t, { groupLabels: true, includeFinished: true, finishedLimit: 6 })
+        const titleBlock = focusedTerm
+          ? h(Menu, {
+            open: switchMenuOpen,
+            onClose: () => setSwitchMenuOpen(false),
+            portal: true,
+            selection: 'check',
+            selectedId: focusedAddr || undefined,
+            maxVisibleRows: 12,
+            items: switcherItems,
+            onSelect: id => {
+              setSwitchMenuOpen(false)
+              store.selectTerminal(id)
+            },
+            anchor: h('button', {
+              type: 'button',
+              className: 'hrd-stage-switcher',
+              'aria-label': t('switchTerminal'),
+              onClick: () => setSwitchMenuOpen(v => !v),
+            },
+            h('span', { className: statusDotClass(word) }),
+            focusedTerm.machine ? h(Tag, { tone: 'outline' }, focusedTerm.machine) : null,
+            h('span', { className: 'hrd-stage-title' }, terminalTitle(focusedTerm)),
+            switcherItems.length > 0 ? h(IconChevronDownOutlineRegular, { size: 13 }) : null),
+          })
+          : h('span', { className: 'hrd-stage-title' }, t('stageTitle'))
+
+        const newMenuItems = [
+          { id: 'shell', label: t('quickShell'), icon: h(TerminalGlyph, { size: 15 }) },
+          ...(snap.templates.length > 0
+            ? [
+              { type: 'separator', id: 'sep-tpl' },
+              ...snap.templates.slice(0, 8).map(tpl => ({
+                id: `tpl:${tpl.name}`,
+                label: menuRowLabel(tpl.name, tpl.description),
+              })),
+            ]
+            : []),
+          { type: 'separator', id: 'sep-custom' },
+          { id: 'custom', label: t('customTerminal'), icon: h(IconRemoteConnectionOutlineRegular, { size: 15 }) },
+        ]
+
+        const onNewMenuSelect = id => {
+          setNewMenuOpen(false)
+          if (id === 'shell') {
+            launchTemplate(null)
+          } else if (id.startsWith('tpl:')) {
+            const tpl = snap.templates.find(x => x.name === id.slice(4))
+            if (tpl) launchTemplate(tpl)
+          } else if (id === 'custom') {
+            const defaultMachine = focusedTerm?.machine || ''
+            store.openModal({ kind: 'new', defaultCwd: resolveCwdForLaunch(focusedTerm, defaultMachine) || '', defaultMachine })
+          }
+        }
+
+        const moreMenuItems = []
+        if (focusedTerm && !focusedFinished && isNarrow) {
+          moreMenuItems.push({ id: 'dock', label: t('dockRight'), icon: h(IconPanelLeftOutlineRegular, { size: 15, className: 'hrd-flip-x' }) })
+          moreMenuItems.push({ id: 'keep', label: focusedTerm.keep ? t('disableKeep') : t('enableKeep'), icon: h(focusedTerm.keep ? IconPinFillRegular : IconPinOutlineRegular, { size: 15 }) })
+        }
+        if (focusedTerm && !focusedFinished) {
+          moreMenuItems.push({ id: 'attach', label: t('copyAttach'), icon: h(IconCopyOutlineRegular, { size: 15 }) })
+        }
+        if (moreMenuItems.length > 0) moreMenuItems.push({ type: 'separator', id: 'sep-m1' })
+        moreMenuItems.push({ id: 'machines', label: t('manageMachines'), icon: h(IconRemoteConnectionOutlineRegular, { size: 15 }) })
+        if (focusedTerm) {
+          moreMenuItems.push({ type: 'separator', id: 'sep-m2' })
+          moreMenuItems.push({
+            id: 'end',
+            label: focusedFinished ? t('remove') : t('endTerminal'),
+            icon: h(focusedFinished ? IconTrashOutlineRegular : IconStopFillRegular, { size: 15 }),
+            danger: true,
+          })
+        }
+
+        const onMoreMenuSelect = id => {
+          setMoreOpen(false)
+          if (id === 'dock' && focusedAddr) store.dockInRightSidebar(focusedAddr)
+          else if (id === 'keep') toggleKeep()
+          else if (id === 'attach') copyAttach()
+          else if (id === 'machines') store.openModal({ kind: 'machines' })
+          else if (id === 'end') killOrRemoveFocused()
+        }
 
         return h('div', { className: 'hrd-stage' },
-          h('header', { className: 'hrd-stage-header' },
+          h('header', { className: 'hrd-stage-header', 'data-window-drag': 'true' },
             h('div', { className: 'hrd-stage-id' },
-              focusedTerm
-                ? h(React.Fragment, null,
-                  h('span', { className: statusDotClass(word) }),
-                  focusedTerm.machine ? h(Tag, { size: 'sm' }, focusedTerm.machine) : null,
-                  h('span', { className: 'hrd-stage-title' }, terminalTitle(focusedTerm)),
-                  !isNarrow && (focusedTerm.foreground?.cwd || focusedTerm.cwd)
-                    ? h('span', { className: 'hrd-stage-cwd' }, helpers.shortPath(focusedTerm.foreground?.cwd || focusedTerm.cwd))
-                    : null,
-                  word ? h(Tag, { size: 'sm' }, t(`status_${word}`) || word) : null)
-                : h('span', { className: 'hrd-stage-title' }, t('stageTitle'))),
+              titleBlock,
+              focusedTerm && !isNarrow && focusedCwd
+                ? h(Tooltip, { label: `${focusedCwd} · ${t('copyPath')}`, portal: true, disabled: isCoarse },
+                  h('button', { type: 'button', className: 'hrd-stage-cwd', onClick: copyCwd }, helpers.shortPath(focusedCwd)))
+                : null,
+              focusedTerm && word ? h(Tag, { tone: statusTagTone(word) }, t(`status_${word}`) || word) : null),
             h('div', { className: 'hrd-stage-actions' },
               h(Menu, {
                 open: newMenuOpen,
                 onClose: () => setNewMenuOpen(false),
                 portal: true,
-                anchor: h(Tooltip, { label: t('newTerminal'), portal: true, disabled: isCoarse },
-                  h(Button, { size: 'sm', variant: 'ghost', onClick: () => setNewMenuOpen(v => !v), 'aria-label': t('newTerminal') },
-                    h(IconPlusOutlineRegular, { size: 15 }),
-                    !isNarrow ? h('span', null, t('newShort')) : null)),
-              },
-              h('button', { type: 'button', role: 'menuitem', className: 'hrd-menu-item', onClick: () => launchTemplate(null) },
-                h(IconCodeOutlineRegular, { size: 14 }),
-                h('span', null, t('quickShell'))),
-              ...snap.templates.slice(0, 8).map(tpl => h('button', {
-                key: tpl.name,
-                type: 'button',
-                role: 'menuitem',
-                className: 'hrd-menu-item',
-                onClick: () => launchTemplate(tpl),
-              }, h('span', null, tpl.name), tpl.description ? h('span', { className: 'hrd-menu-sub' }, tpl.description) : null)),
-              h('button', {
-                type: 'button',
-                role: 'menuitem',
-                className: 'hrd-menu-item hrd-menu-sep',
-                onClick: () => {
-                  setNewMenuOpen(false)
-                  store.openModal({ kind: 'new', defaultCwd: focusedTerm?.foreground?.cwd || focusedTerm?.cwd || '', defaultMachine: focusedTerm?.machine || '' })
-                },
-              }, h('span', null, t('customTerminal')))),
-              canSplit && focusedTerm
-                ? h(Tooltip, { label: snap.splitEnabled ? t('unsplit') : t('split'), portal: true, disabled: isCoarse },
-                  h(Button, { size: 'sm', variant: snap.splitEnabled ? 'outline' : 'ghost', onClick: toggleSplit, 'aria-label': t('split') },
-                    h(IconCompareSplitOutlineRegular, { size: 15 })))
+                align: 'end',
+                autoFocus: true,
+                items: newMenuItems,
+                onSelect: onNewMenuSelect,
+                anchor: h(Tooltip, { label: t('newTerminal'), portal: true, disabled: isCoarse || newMenuOpen },
+                  h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    className: isNarrow ? 'hrd-tb-icon' : undefined,
+                    disabled: !snap.isReady,
+                    onClick: () => setNewMenuOpen(v => !v),
+                    'aria-label': t('newTerminal'),
+                  },
+                  h(IconPlusOutlineRegular, { size: 15 }),
+                  !isNarrow ? h('span', null, t('newShort')) : null)),
+              }),
+              canSplit && focusedTerm && !focusedFinished
+                ? h(Tooltip, { label: secondaryAddr ? t('unsplit') : t('split'), portal: true, disabled: isCoarse },
+                  h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    className: `hrd-tb-icon${secondaryAddr ? ' hrd-tb-active' : ''}`,
+                    'aria-pressed': Boolean(secondaryAddr),
+                    onClick: toggleSplit,
+                    'aria-label': secondaryAddr ? t('unsplit') : t('split'),
+                  }, h(IconCompareSplitOutlineRegular, { size: 15 })))
                 : null,
-              focusedTerm
-                ? h(Tooltip, { label: textMode ? t('liveMode') : t('textMode'), portal: true, disabled: isCoarse },
-                  h(Button, { size: 'sm', variant: textMode ? 'outline' : 'ghost', onClick: () => setTextMode(v => !v), 'aria-label': textMode ? t('liveMode') : t('textMode') },
-                    h(IconWrapLinesOutlineRegular, { size: 15 }),
-                    isNarrow ? h('span', null, textMode ? t('liveShort') : t('textShort')) : null))
+              focusedTerm && !focusedFinished
+                ? h(Tooltip, { label: focusedTextMode ? t('liveMode') : t('textMode'), portal: true, disabled: isCoarse },
+                  h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    className: `${isNarrow ? '' : 'hrd-tb-icon'}${focusedTextMode ? ' hrd-tb-active' : ''}`.trim() || undefined,
+                    'aria-pressed': focusedTextMode,
+                    onClick: () => setPaneTextMode(focusedAddr, v => !v),
+                    'aria-label': focusedTextMode ? t('liveMode') : t('textMode'),
+                  },
+                  h(IconWrapLinesOutlineRegular, { size: 15 }),
+                  isNarrow ? h('span', null, focusedTextMode ? t('liveShort') : t('textShort')) : null))
                 : null,
-              !isNarrow && focusedTerm
+              !isNarrow && focusedTerm && !focusedFinished
+                ? h(Tooltip, { label: t('dockRight'), portal: true, disabled: isCoarse },
+                  h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    className: 'hrd-tb-icon',
+                    onClick: () => store.dockInRightSidebar(focusedAddr),
+                    'aria-label': t('dockRight'),
+                  }, h(IconPanelLeftOutlineRegular, { size: 15, className: 'hrd-flip-x' })))
+                : null,
+              !isNarrow && focusedTerm && !focusedFinished
                 ? h(Tooltip, { label: focusedTerm.keep ? t('keepOnTip') : t('keepOffTip'), portal: true, disabled: isCoarse },
-                  h(Button, { size: 'sm', variant: focusedTerm.keep ? 'outline' : 'ghost', onClick: toggleKeep, 'aria-label': t('keep') },
-                    h(focusedTerm.keep ? IconPinFillRegular : IconPinOutlineRegular, { size: 15 })))
+                  h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    className: `hrd-tb-icon${focusedTerm.keep ? ' hrd-tb-active' : ''}`,
+                    'aria-pressed': Boolean(focusedTerm.keep),
+                    onClick: toggleKeep,
+                    'aria-label': t('keep'),
+                  }, h(focusedTerm.keep ? IconPinFillRegular : IconPinOutlineRegular, { size: 15 })))
                 : null,
-              !isNarrow && focusedTerm
+              !isNarrow && focusedTerm && !focusedFinished
                 ? h(Tooltip, { label: t('copyAttachTip'), portal: true, disabled: isCoarse },
-                  h(Button, { size: 'sm', variant: 'ghost', onClick: copyAttach, 'aria-label': t('copyAttach') },
-                    h(IconCopyOutlineRegular, { size: 15 })))
+                  h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    className: 'hrd-tb-icon',
+                    onClick: copyAttach,
+                    'aria-label': t('copyAttach'),
+                  }, h(IconCopyOutlineRegular, { size: 15 })))
                 : null,
               h(Menu, {
                 open: moreOpen,
                 onClose: () => setMoreOpen(false),
                 portal: true,
-                anchor: h(Button, { size: 'sm', variant: 'ghost', onClick: () => setMoreOpen(v => !v), 'aria-label': t('more') }, '⋯'),
-              },
-              focusedTerm && isNarrow
-                ? h('button', { type: 'button', role: 'menuitem', className: 'hrd-menu-item', onClick: () => { setMoreOpen(false); toggleKeep() } },
-                  h(focusedTerm.keep ? IconPinFillRegular : IconPinOutlineRegular, { size: 14 }),
-                  h('span', null, focusedTerm.keep ? t('disableKeep') : t('enableKeep')))
-                : null,
-              focusedTerm
-                ? h('button', { type: 'button', role: 'menuitem', className: 'hrd-menu-item', onClick: () => { setMoreOpen(false); copyAttach() } },
-                  h(IconCopyOutlineRegular, { size: 14 }),
-                  h('span', null, t('copyAttach')))
-                : null,
-              h('button', { type: 'button', role: 'menuitem', className: 'hrd-menu-item', onClick: () => { setMoreOpen(false); store.openModal({ kind: 'machines' }) } },
-                h(IconRemoteConnectionOutlineRegular, { size: 14 }),
-                h('span', null, t('manageMachines'))),
-              focusedTerm
-                ? h('button', { type: 'button', role: 'menuitem', className: 'hrd-menu-item hrd-menu-danger hrd-menu-sep', onClick: () => { setMoreOpen(false); killFocused() } },
-                  h(IconStopFillRegular, { size: 14 }),
-                  h('span', null, t('endTerminal')))
-                : null))),
+                align: 'end',
+                items: moreMenuItems,
+                onSelect: onMoreMenuSelect,
+                anchor: h(Button, {
+                  size: 'sm',
+                  variant: 'ghost',
+                  className: 'hrd-tb-icon',
+                  onClick: () => setMoreOpen(v => !v),
+                  'aria-label': t('more'),
+                }, MoreIcon ? h(MoreIcon, { size: 15 }) : '⋯'),
+              }))),
           offlineBanner,
+          word === 'blocked' && detail
+            ? h('div', { className: 'hrd-status-note', role: 'status' },
+              h('span', { className: statusDotClass('blocked') }),
+              h('span', { className: 'hrd-status-note-text' }, detail))
+            : null,
           activeAddr
             ? h('div', { className: `hrd-canvas${secondaryAddr ? ' hrd-canvas-split' : ''}` },
               h(TerminalPane, {
@@ -456,9 +867,13 @@ window.__ModuleLoader__.load({
                 active: focusedAddr === activeAddr,
                 resumed: isCoarse || isNarrow,
                 autoFocus: !isCoarse && !isNarrow,
-                textMode: textMode && focusedAddr === activeAddr,
+                visible: true,
+                textMode: Boolean(textModeByAddr[activeAddr]),
+                onToggleTextMode: val => setPaneTextMode(activeAddr, val),
                 showPaneHeader: Boolean(secondaryAddr),
                 onFocusPane: () => store.setFocusedPane('primary'),
+                onPickTerminal: addr => store.selectTerminal(addr, { swapOnConflict: true }),
+                onSwapPanes: secondaryAddr ? () => store.swapSplitPanes() : undefined,
                 t,
               }),
               secondaryAddr
@@ -467,23 +882,28 @@ window.__ModuleLoader__.load({
                   active: focusedAddr === secondaryAddr,
                   resumed: true,
                   autoFocus: false,
-                  textMode: textMode && focusedAddr === secondaryAddr,
+                  visible: true,
+                  textMode: Boolean(textModeByAddr[secondaryAddr]),
+                  onToggleTextMode: val => setPaneTextMode(secondaryAddr, val),
                   showPaneHeader: true,
                   onFocusPane: () => store.setFocusedPane('secondary'),
+                  onPickTerminal: addr => store.setSecondaryTerminal(addr),
                   onClosePane: () => store.setSplit(false, null),
                   t,
                 })
                 : null)
             : h('div', { className: 'hrd-empty-stage' },
-              h(IconCodeOutlineRegular, { size: 28 }),
+              h('div', { className: 'hrd-empty-icon', 'aria-hidden': 'true' }, h(TerminalGlyph, { size: 22 })),
               h('p', { className: 'hrd-empty-title' }, t('emptyStageTitle')),
               h('p', { className: 'hrd-empty-desc' }, t('emptyStageDesc')),
               h('div', { className: 'hrd-empty-btns' },
-                h(Button, { variant: 'primary', onClick: () => launchTemplate(null), disabled: snap.status !== 'ready' },
-                  h(IconPlusOutlineRegular, { size: 15 }),
-                  h('span', null, t('quickShell'))),
-                h(Button, { variant: 'outline', onClick: () => store.openModal({ kind: 'new' }), disabled: snap.status !== 'ready' }, t('customTerminal')),
-                h(Button, { variant: 'outline', onClick: () => store.openModal({ kind: 'machines' }), disabled: snap.status !== 'ready' }, t('manageMachines')))),
+                !snap.isReady && snap.bridgeStatus === 'open' && !isConnecting
+                  ? h(Button, { variant: 'primary', disabled: startingCore, onClick: startCore }, startingCore ? t('startingCore') : t('startCore'))
+                  : h(Button, { variant: 'primary', onClick: () => launchTemplate(null), disabled: !snap.isReady },
+                    h(IconPlusOutlineRegular, { size: 15 }),
+                    h('span', null, t('quickShell'))),
+                h(Button, { variant: 'outline', onClick: () => store.openModal({ kind: 'new', defaultCwd: resolveCwdForLaunch(null, '') || '' }), disabled: !snap.isReady }, t('customTerminal')),
+                h(Button, { variant: 'outline', onClick: () => store.openModal({ kind: 'machines' }) }, t('manageMachines')))),
           children.length > 0
             ? h('div', { className: 'hrd-child-strip' },
               h('span', { className: 'hrd-child-label' }, t('subagents')),
@@ -496,8 +916,8 @@ window.__ModuleLoader__.load({
               h('span', { className: statusDotClass(statusWord(child)) }),
               h('span', { className: 'hrd-child-name' }, terminalTitle(child)))))
             : null,
-          (isNarrow || isCoarse) && focusedAddr && !textMode
-            ? h(MobileCommandDock, { terminalAddr: focusedAddr, t, onToast: store.toast })
+          (isNarrow || isCoarse) && focusedAddr && !focusedFinished && !focusedTextMode
+            ? h(MobileCommandDock, { terminalAddr: focusedAddr, word, t, onToast: store.toast })
             : null)
       }
 
@@ -507,9 +927,63 @@ window.__ModuleLoader__.load({
         const isCoarse = useMediaQuery('(pointer: coarse)')
         const isNarrow = useMediaQuery('(max-width: 768px)')
         const [textMode, setTextMode] = React.useState(false)
-        const targetAddr = tab?.params?.terminal || tab?.contentId || snap.activeAddr || snap.liveTerminals[0]?.addr || null
-        const term = targetAddr ? snap.terminalsByAddr.get(targetAddr) : null
+        const [localOverrideAddr, setLocalOverrideAddr] = React.useState(null)
+        const [pickerOpen, setPickerOpen] = React.useState(false)
+        const [startingCore, setStartingCore] = React.useState(false)
+
+        const tabId = tab?.id || ''
+        const navAddr = tab?.navigation?.params?.terminal || tab?.params?.terminal || ''
+        React.useEffect(() => {
+          setLocalOverrideAddr(null)
+          setTextMode(false)
+        }, [navAddr])
+
+        const resolvedAddr = helpers.resolveRightTabAddr
+          ? helpers.resolveRightTabAddr(tab, snap)
+          : (navAddr || snap.activeAddr || snap.liveTerminals[0]?.addr || null)
+        const candidateAddr = localOverrideAddr || resolvedAddr
+        const targetAddr = candidateAddr && snap.terminalsByAddr.has(candidateAddr)
+          ? candidateAddr
+          : (snap.liveTerminals[0]?.addr || candidateAddr)
+        const term = targetAddr ? (snap.terminalsByAddr.get(targetAddr) || null) : null
         const word = statusWord(term)
+        const isFinished = term?.state === 'finished'
+        const isVisible = tab?.visible !== false
+        const isConnecting = snap.coreStatus === 'connecting' || snap.coreStatus === 'handshaking' || snap.coreStatus === 'bootstrapping'
+
+        React.useEffect(() => {
+          if (isVisible && targetAddr) store.markSeen(targetAddr)
+        }, [isVisible, targetAddr, word])
+
+        const selectRightAddr = addr => {
+          if (tabId && typeof store.setRightTabTerminal === 'function') {
+            store.setRightTabTerminal(tabId, addr)
+          } else {
+            setLocalOverrideAddr(addr)
+          }
+          setTextMode(false)
+        }
+
+        const quickNewInRight = () => {
+          if (!snap.isReady) return
+          const cwd = helpers.resolveDefaultCwd ? helpers.resolveDefaultCwd() : ''
+          store.rpc('terminal.run', cwd ? { cwd } : {}).then(res => {
+            const addr = helpers.addrFromRun(res)
+            if (addr) selectRightAddr(addr)
+          }, e => store.toast(e?.message || t('actionFailed'), 'error'))
+        }
+
+        const startCoreFromRight = () => {
+          if (startingCore || snap.bridgeStatus !== 'open') return
+          setStartingCore(true)
+          store.rpc('core.start', {}).then(() => {
+            setStartingCore(false)
+            store.toast(t('coreStarted'))
+          }, e => {
+            setStartingCore(false)
+            store.toast(e?.message || t('coreStartFailed'), 'error')
+          })
+        }
 
         const copyAttach = () => {
           if (!targetAddr) return
@@ -517,24 +991,88 @@ window.__ModuleLoader__.load({
           void writeClipboard(cmd).then(() => store.toast(t('copiedAttach', { cmd })), () => store.toast(t('copyFailed'), 'error'))
         }
 
+        const rightPickerItems = buildTerminalMenuItems(snap, t, { includeFinished: true, finishedLimit: 4, includeNew: true })
+
         return h('div', { className: 'hrd-right-panel' },
           h('div', { className: 'hrd-right-bar' },
             h('span', { className: statusDotClass(word) }),
-            h('span', { className: 'hrd-pane-title' }, terminalTitle(term) || targetAddr || t('stageTitle')),
-            targetAddr
+            rightPickerItems.length > 0
+              ? h(Menu, {
+                className: 'hrd-picker-menu',
+                open: pickerOpen,
+                onClose: () => setPickerOpen(false),
+                portal: true,
+                selection: 'check',
+                selectedId: targetAddr || undefined,
+                maxVisibleRows: 10,
+                items: rightPickerItems,
+                onSelect: id => {
+                  setPickerOpen(false)
+                  if (id === '__new_shell__') quickNewInRight()
+                  else selectRightAddr(id)
+                },
+                anchor: h('button', {
+                  type: 'button',
+                  className: 'hrd-pane-picker',
+                  onClick: () => setPickerOpen(v => !v),
+                },
+                h('span', { className: 'hrd-pane-title' }, terminalTitle(term) || targetAddr || t('stageTitle')),
+                h(IconChevronDownOutlineRegular, { size: 12 })),
+              })
+              : h('span', { className: 'hrd-pane-title' }, terminalTitle(term) || targetAddr || t('stageTitle')),
+            targetAddr && term
               ? h('div', { className: 'hrd-stage-actions' },
-                h(Button, { size: 'sm', variant: textMode ? 'outline' : 'ghost', onClick: () => setTextMode(v => !v), 'aria-label': textMode ? t('liveMode') : t('textMode') },
-                  h(IconWrapLinesOutlineRegular, { size: 14 })),
-                h(Button, { size: 'sm', variant: 'ghost', onClick: copyAttach, 'aria-label': t('copyAttach') },
-                  h(IconCopyOutlineRegular, { size: 14 })),
-                h(Button, { size: 'sm', variant: 'ghost', onClick: () => store.openInStage(targetAddr), 'aria-label': t('openFullStage') },
-                  h(IconEyeOutlineRegular, { size: 14 })))
+                !isFinished
+                  ? h(Tooltip, { label: textMode ? t('liveMode') : t('textMode'), portal: true, disabled: isCoarse },
+                    h(Button, {
+                      size: 'sm',
+                      variant: 'ghost',
+                      className: `hrd-tb-icon${textMode ? ' hrd-tb-active' : ''}`,
+                      'aria-pressed': textMode,
+                      onClick: () => setTextMode(v => !v),
+                      'aria-label': textMode ? t('liveMode') : t('textMode'),
+                    }, h(IconWrapLinesOutlineRegular, { size: 14 })))
+                  : null,
+                !isFinished
+                  ? h(Tooltip, { label: t('copyAttach'), portal: true, disabled: isCoarse },
+                    h(Button, {
+                      size: 'sm',
+                      variant: 'ghost',
+                      className: 'hrd-tb-icon',
+                      onClick: copyAttach,
+                      'aria-label': t('copyAttach'),
+                    }, h(IconCopyOutlineRegular, { size: 14 })))
+                  : null,
+                h(Tooltip, { label: t('openFullStage'), portal: true, disabled: isCoarse },
+                  h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    className: 'hrd-tb-icon',
+                    onClick: () => store.openInStage(targetAddr),
+                    'aria-label': t('openFullStage'),
+                  }, h(IconEyeOutlineRegular, { size: 14 }))))
               : null),
-          targetAddr
-            ? h(TerminalPane, { terminalAddr: targetAddr, active: true, resumed: true, textMode, autoFocus: false, t })
-            : h('div', { className: 'hrd-empty-inline' }, t('noTerminalSelected')),
-          (isCoarse || isNarrow) && targetAddr && !textMode
-            ? h(MobileCommandDock, { terminalAddr: targetAddr, t, onToast: store.toast })
+          targetAddr && term
+            ? h(TerminalPane, {
+              terminalAddr: targetAddr,
+              active: true,
+              resumed: true,
+              visible: isVisible,
+              textMode,
+              onToggleTextMode: setTextMode,
+              autoFocus: false,
+              t,
+            })
+            : h('div', { className: 'hrd-empty-inline' },
+              h('div', { className: 'hrd-empty-icon hrd-empty-icon-sm', 'aria-hidden': 'true' }, h(TerminalGlyph, { size: 18 })),
+              h('span', null, t('rightTabEmpty')),
+              !snap.isReady && snap.bridgeStatus === 'open' && !isConnecting
+                ? h(Button, { size: 'sm', variant: 'primary', disabled: startingCore, onClick: startCoreFromRight }, startingCore ? t('startingCore') : t('startCore'))
+                : h(Button, { size: 'sm', variant: 'primary', disabled: !snap.isReady, onClick: quickNewInRight },
+                  h(IconPlusOutlineRegular, { size: 14 }),
+                  h('span', null, t('quickShell')))),
+          (isCoarse || isNarrow) && targetAddr && term && !isFinished && !textMode
+            ? h(MobileCommandDock, { terminalAddr: targetAddr, word, t, onToast: store.toast })
             : null)
       }
 
@@ -543,18 +1081,31 @@ window.__ModuleLoader__.load({
         const snap = useSnap()
         const [draft, setDraft] = React.useState('')
         const [sending, setSending] = React.useState(false)
+        const [textMode, setTextMode] = React.useState(false)
+        const [removing, setRemoving] = React.useState(false)
         const term = snap.terminalsByAddr.get(terminalAddr) || null
         const word = statusWord(term)
+        const detail = statusDetail(term)
+        const isFinished = term?.state === 'finished'
+        const cwd = term?.foreground?.cwd || term?.cwd || ''
 
         React.useEffect(() => {
           if (terminalAddr) store.markSeen(terminalAddr)
+        }, [terminalAddr, word])
+
+        React.useEffect(() => {
+          setDraft('')
+          setTextMode(false)
         }, [terminalAddr])
 
         const sendReply = () => {
           const text = draft.trim()
-          if (!text || sending) return
+          if (!text || sending || isFinished) return
           setSending(true)
-          store.rpc('terminal.send', { terminal: terminalAddr, text }).then(() => {
+          const params = word === 'blocked'
+            ? { terminal: terminalAddr, text, force: true }
+            : { terminal: terminalAddr, text }
+          store.rpc('terminal.send', params).then(() => {
             setDraft('')
             setSending(false)
             store.toast(t('sentToTerminal'))
@@ -564,59 +1115,145 @@ window.__ModuleLoader__.load({
           })
         }
 
+        const sendQuickKey = keys => {
+          if (isFinished) return
+          store.rpc('terminal.keys', { terminal: terminalAddr, keys }).catch(e => {
+            store.toast(e?.message || t('actionFailed'), 'error')
+          })
+        }
+
+        const removeFinished = () => {
+          if (removing) return
+          setRemoving(true)
+          store.rpc('terminal.rm', { terminal: terminalAddr }).then(() => {
+            setRemoving(false)
+            onClose()
+          }, e => {
+            setRemoving(false)
+            store.toast(e?.message || t('actionFailed'), 'error')
+          })
+        }
+
         return h(Modal, {
           open: true,
           title: terminalTitle(term) || terminalAddr,
-          description: [term?.machine, term?.foreground?.cwd || term?.cwd, word ? (t(`status_${word}`) || word) : ''].filter(Boolean).join(' · '),
           closeLabel: t('close'),
           className: 'hrd-modal hrd-peek-modal',
           contentClassName: 'hrd-peek-content',
           onClose,
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', onClick: onClose }, t('close')),
-            h(Button, { variant: 'primary', onClick: () => { onClose(); store.openInStage(terminalAddr) } }, t('openFullStage'))),
+            !isFinished
+              ? h(Button, { variant: 'outline', onClick: () => { onClose(); store.dockInRightSidebar(terminalAddr) } }, t('dockRight'))
+              : null,
+            isFinished
+              ? h(Button, { variant: 'outline', disabled: removing, onClick: removeFinished }, t('remove'))
+              : h(Button, { variant: 'primary', onClick: () => { onClose(); store.openInStage(terminalAddr) } }, t('openFullStage'))),
         },
         h('div', { className: 'hrd-peek-body' },
-          h(TerminalPane, { terminalAddr, active: true, resumed: true, autoFocus: false, t }),
-          h('div', { className: 'hrd-send-row hrd-peek-send' },
-            h('input', {
-              type: 'text',
-              className: 'hrd-send-input',
-              value: draft,
-              placeholder: t('peekSendPlaceholder'),
-              'aria-label': t('peekSendPlaceholder'),
-              onChange: e => setDraft(e.target.value),
-              onKeyDown: e => {
-                if (e.isComposing || e.keyCode === 229) return
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  sendReply()
-                }
+          h('div', { className: 'hrd-peek-meta' },
+            h('span', { className: statusDotClass(word) }),
+            word ? h(Tag, { tone: statusTagTone(word) }, t(`status_${word}`) || word) : null,
+            isFinished && typeof term?.exit_code === 'number'
+              ? h(Tag, { tone: term.exit_code === 0 ? 'outline' : 'danger' }, t('exitCode', { code: term.exit_code }))
+              : null,
+            term?.machine ? h(Tag, { tone: 'outline' }, term.machine) : null,
+            cwd ? h('span', { className: 'hrd-peek-cwd', title: cwd }, helpers.shortPath(cwd)) : null,
+            detail ? h('span', { className: 'hrd-peek-detail' }, detail) : null,
+            !isFinished
+              ? h(Button, {
+                size: 'sm',
+                variant: 'ghost',
+                className: `hrd-peek-mode-btn${textMode ? ' hrd-tb-active' : ''}`,
+                'aria-pressed': textMode,
+                onClick: () => setTextMode(v => !v),
               },
-            }),
-            h(Button, { size: 'sm', variant: 'primary', disabled: sending || !draft.trim(), onClick: sendReply },
-              h(IconSendOutlineRegular, { size: 14 }),
-              h('span', null, t('send'))))))
+              h(IconWrapLinesOutlineRegular, { size: 14 }),
+              h('span', null, textMode ? t('liveShort') : t('textShort')))
+              : null),
+          h(TerminalPane, {
+            terminalAddr,
+            active: true,
+            resumed: true,
+            visible: true,
+            autoFocus: false,
+            textMode: isFinished || textMode,
+            onToggleTextMode: isFinished ? undefined : setTextMode,
+            t,
+          }),
+          !isFinished
+            ? h('div', { className: 'hrd-peek-footer-controls' },
+              h('div', { className: 'hrd-peek-keys' },
+                ...PEEK_KEYS.map(item => h('button', {
+                  key: item.id,
+                  type: 'button',
+                  className: 'hrd-key-pill',
+                  onClick: () => sendQuickKey(item.keys),
+                }, item.label))),
+              word === 'blocked'
+                ? h('div', { className: 'hrd-peek-blocked-hint' }, t('blockedReplyHint'))
+                : null,
+              h('div', { className: 'hrd-send-row' },
+                h(Input, {
+                  className: 'hrd-input hrd-send-input-wrap',
+                  value: draft,
+                  placeholder: t('peekSendPlaceholder'),
+                  'aria-label': t('peekSendPlaceholder'),
+                  onChange: e => setDraft(e.target.value),
+                  onKeyDown: e => {
+                    if (e.isComposing || e.keyCode === 229) return
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      sendReply()
+                    }
+                  },
+                }),
+                h(Button, { size: 'md', variant: 'primary', disabled: sending || !draft.trim() || !snap.isReady, onClick: sendReply },
+                  h(IconSendOutlineRegular, { size: 14 }),
+                  h('span', null, t('send')))))
+            : null))
       }
 
       function HerdrManageModal({ modal, onClose }) {
         const t = useT()
         const snap = useSnap()
-        const [tab, setTab] = React.useState(modal.kind === 'machines' ? 'machines' : 'new')
+        const workspaces = readWorkspaces()
+        const [tab, setTab] = React.useState(modal.kind === 'machines' ? 'machines' : (modal.kind === 'finished' ? 'finished' : 'new'))
+        const initialLocalCwd = modal.defaultCwd && modal.defaultCwd !== '/'
+          ? modal.defaultCwd
+          : (helpers.resolveDefaultCwd ? helpers.resolveDefaultCwd() : '')
         const [name, setName] = React.useState('')
         const [command, setCommand] = React.useState('')
         const [template, setTemplate] = React.useState('')
-        const [cwd, setCwd] = React.useState(modal.defaultCwd || '')
         const [machine, setMachine] = React.useState(modal.defaultMachine || '')
+        const [cwd, setCwd] = React.useState(modal.defaultMachine ? '' : initialLocalCwd)
         const [keep, setKeep] = React.useState(false)
         const [sshTarget, setSshTarget] = React.useState('')
         const [sshName, setSshName] = React.useState('')
         const [machineMenuOpen, setMachineMenuOpen] = React.useState(false)
         const [tplMenuOpen, setTplMenuOpen] = React.useState(false)
+        const [cwdMenuOpen, setCwdMenuOpen] = React.useState(false)
         const [busy, setBusy] = React.useState(false)
+        const [busyKey, setBusyKey] = React.useState('')
         const [err, setErr] = React.useState('')
 
+        const selectMachine = nextMachine => {
+          setMachine(nextMachine)
+          setMachineMenuOpen(false)
+          if (nextMachine && cwd === initialLocalCwd) {
+            setCwd('')
+          } else if (!nextMachine && !cwd.trim()) {
+            setCwd(initialLocalCwd)
+          }
+        }
+
+        const switchTab = nextTab => {
+          setTab(nextTab)
+          setErr('')
+        }
+
         const submitNew = () => {
+          if (busy || !snap.isReady) return
           setBusy(true)
           setErr('')
           const params = {
@@ -644,8 +1281,16 @@ window.__ModuleLoader__.load({
           })
         }
 
+        const onNewKeyDown = e => {
+          if (e.isComposing || e.keyCode === 229) return
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            submitNew()
+          }
+        }
+
         const submitMachine = () => {
-          if (!sshTarget.trim()) return
+          if (!sshTarget.trim() || busy || !snap.isReady) return
           setBusy(true)
           setErr('')
           store.rpc('machine.add', {
@@ -662,14 +1307,103 @@ window.__ModuleLoader__.load({
           })
         }
 
+        const onMachineKeyDown = e => {
+          if (e.isComposing || e.keyCode === 229) return
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault()
+            submitMachine()
+          }
+        }
+
+        const connectMachine = machineName => {
+          const k = `conn:${machineName}`
+          if (busyKey) return
+          setBusyKey(k)
+          setErr('')
+          store.rpc('machine.connect', { machine: machineName }).then(
+            () => setBusyKey(''),
+            e => { setBusyKey(''); setErr(e?.message || String(e)) },
+          )
+        }
+
         const removeMachine = machineName => {
+          const k = `rmm:${machineName}`
+          if (busyKey) return
+          setBusyKey(k)
+          setErr('')
           store.rpc('machine.rm', { machine: machineName }).then(() => {
+            setBusyKey('')
             store.toast(t('machineRemoved'))
-          }, e => setErr(e?.message || String(e)))
+          }, e => {
+            setBusyKey('')
+            setErr(e?.message || String(e))
+          })
         }
 
         const removeFinished = addr => {
-          store.rpc('terminal.rm', { terminal: addr }).catch(e => setErr(e?.message || String(e)))
+          const k = `rmf:${addr}`
+          if (busyKey) return
+          setBusyKey(k)
+          setErr('')
+          store.rpc('terminal.rm', { terminal: addr }).then(
+            () => setBusyKey(''),
+            e => { setBusyKey(''); setErr(e?.message || String(e)) },
+          )
+        }
+
+        const removeAllFinished = () => {
+          if (busyKey || snap.finishedTerminals.length === 0) return
+          setBusyKey('rmf:all')
+          setErr('')
+          Promise.allSettled(snap.finishedTerminals.map(item => store.rpc('terminal.rm', { terminal: item.addr }))).then(() => {
+            setBusyKey('')
+          })
+        }
+
+        const machineMenuItems = [
+          { id: '__local__', label: t('localMachine') },
+          ...snap.machines.map(m => ({
+            id: m.name,
+            label: menuRowLabel(m.name, m.connected ? (m.target || '') : t('offline')),
+            icon: h('span', { className: m.connected ? 'hrd-dot hrd-dot-done' : 'hrd-dot hrd-dot-muted' }),
+          })),
+        ]
+
+        const tplMenuItems = [
+          { id: '__none__', label: t('noTemplate') },
+          ...snap.templates.map(tpl => ({
+            id: tpl.name,
+            label: menuRowLabel(tpl.name, tpl.description),
+          })),
+        ]
+
+        const cwdOptions = []
+        const seenCwd = new Set()
+        if (!machine) {
+          const wsEntries = []
+          for (const ws of workspaces) {
+            const p = typeof ws?.path === 'string' ? ws.path.trim() : ''
+            if (!p || p === '/' || seenCwd.has(p)) continue
+            seenCwd.add(p)
+            const wsLabel = ws.name || p.split('/').filter(Boolean).pop() || p
+            wsEntries.push({
+              id: p,
+              label: menuRowLabel(wsLabel, helpers.shortPath(p)),
+              icon: FolderIcon ? h(FolderIcon, { size: 15 }) : undefined,
+            })
+          }
+          if (wsEntries.length > 0) {
+            cwdOptions.push({ type: 'label', id: 'lbl-ws', text: t('workspaceDir') })
+            cwdOptions.push(...wsEntries)
+          }
+          if (snap.homeDir && snap.homeDir !== '/' && !seenCwd.has(snap.homeDir)) {
+            if (cwdOptions.length > 0) cwdOptions.push({ type: 'separator', id: 'sep-home' })
+            cwdOptions.push({
+              id: snap.homeDir,
+              label: menuRowLabel(t('homeDirectory'), helpers.shortPath(snap.homeDir)),
+              icon: FolderIcon ? h(FolderIcon, { size: 15 }) : undefined,
+            })
+          }
         }
 
         return h(Modal, {
@@ -682,45 +1416,51 @@ window.__ModuleLoader__.load({
           footer: tab === 'new'
             ? h(React.Fragment, null,
               h(Button, { variant: 'outline', disabled: busy, onClick: onClose }, t('cancel')),
-              h(Button, { variant: 'primary', disabled: busy, onClick: submitNew }, t('launch')))
-            : h(Button, { variant: 'outline', onClick: onClose }, t('close')),
+              h(Button, { variant: 'primary', disabled: busy || !snap.isReady, onClick: submitNew }, t('launch')))
+            : h(React.Fragment, null,
+              tab === 'finished' && snap.finishedTerminals.length > 1
+                ? h(Button, { variant: 'outline', disabled: Boolean(busyKey), onClick: removeAllFinished }, t('clearFinished'))
+                : null,
+              h(Button, { variant: 'outline', onClick: onClose }, t('close'))),
         },
         h('div', { className: 'hrd-manage-body' },
           h(SegmentedTabs, {
             label: t('manageTitle'),
+            size: 'sm',
             value: tab,
-            onChange: setTab,
+            onChange: switchTab,
             items: [
-              { id: 'hrd-tab-new', value: 'new', label: t('newTerminal') },
-              { id: 'hrd-tab-machines', value: 'machines', label: `${t('machines')} (${snap.machines.length})` },
-              { id: 'hrd-tab-finished', value: 'finished', label: `${t('finished')} (${snap.finishedTerminals.length})` },
+              { id: 'hrd-tab-new', panelId: 'hrd-panel-new', value: 'new', label: t('newTerminal') },
+              { id: 'hrd-tab-machines', panelId: 'hrd-panel-machines', value: 'machines', label: `${t('machines')} (${snap.machines.length})` },
+              { id: 'hrd-tab-finished', panelId: 'hrd-panel-finished', value: 'finished', label: `${t('finished')} (${snap.finishedTerminals.length})` },
             ],
           }),
+          !snap.isReady ? h('p', { className: 'hrd-error-text', role: 'status' }, snap.bridgeStatus !== 'open' ? t('bridgeReconnecting') : t('coreDisconnected')) : null,
           err ? h('p', { className: 'hrd-error-text', role: 'alert' }, err) : null,
           tab === 'new'
-            ? h('div', { className: 'hrd-form' },
-              h('div', { className: 'hrd-field' },
-                h('span', { className: 'hrd-field-label' }, t('fieldMachine')),
-                h(Menu, {
-                  open: machineMenuOpen,
-                  onClose: () => setMachineMenuOpen(false),
-                  portal: true,
-                  anchor: h(Button, {
-                    variant: 'outline',
-                    className: 'hrd-picker-btn',
-                    onClick: () => setMachineMenuOpen(v => !v),
-                  },
-                  h('span', { className: 'hrd-picker-text' }, machine || t('localMachine')),
-                  h(IconChevronDownOutlineRegular, { size: 14 })),
-                },
-                h('button', { type: 'button', role: 'menuitem', className: 'hrd-menu-item', onClick: () => { setMachine(''); setMachineMenuOpen(false) } }, t('localMachine')),
-                ...snap.machines.map(m => h('button', {
-                  key: m.name,
-                  type: 'button',
-                  role: 'menuitem',
-                  className: 'hrd-menu-item',
-                  onClick: () => { setMachine(m.name); setMachineMenuOpen(false) },
-                }, `${m.name}${m.connected ? '' : ` (${t('offline')})`}`)))),
+            ? h('div', { id: 'hrd-panel-new', role: 'tabpanel', 'aria-labelledby': 'hrd-tab-new', className: 'hrd-form' },
+              snap.machines.length > 0
+                ? h('div', { className: 'hrd-field' },
+                  h('span', { className: 'hrd-field-label' }, t('fieldMachine')),
+                  h(Menu, {
+                    open: machineMenuOpen,
+                    onClose: () => setMachineMenuOpen(false),
+                    portal: true,
+                    minWidthFromAnchor: true,
+                    selection: 'check',
+                    selectedId: machine || '__local__',
+                    maxVisibleRows: 8,
+                    items: machineMenuItems,
+                    onSelect: id => selectMachine(id === '__local__' ? '' : id),
+                    anchor: h(Button, {
+                      variant: 'outline',
+                      className: 'hrd-picker-btn',
+                      onClick: () => setMachineMenuOpen(v => !v),
+                    },
+                    h('span', { className: 'hrd-picker-text' }, machine || t('localMachine')),
+                    h(IconChevronDownOutlineRegular, { size: 14 })),
+                  }))
+                : null,
               snap.templates.length > 0
                 ? h('div', { className: 'hrd-field' },
                   h('span', { className: 'hrd-field-label' }, t('fieldTemplate')),
@@ -728,6 +1468,12 @@ window.__ModuleLoader__.load({
                     open: tplMenuOpen,
                     onClose: () => setTplMenuOpen(false),
                     portal: true,
+                    minWidthFromAnchor: true,
+                    selection: 'check',
+                    selectedId: template || '__none__',
+                    maxVisibleRows: 8,
+                    items: tplMenuItems,
+                    onSelect: id => { setTemplate(id === '__none__' ? '' : id); setTplMenuOpen(false) },
                     anchor: h(Button, {
                       variant: 'outline',
                       className: 'hrd-picker-btn',
@@ -735,34 +1481,50 @@ window.__ModuleLoader__.load({
                     },
                     h('span', { className: 'hrd-picker-text' }, template || t('noTemplate')),
                     h(IconChevronDownOutlineRegular, { size: 14 })),
-                  },
-                  h('button', { type: 'button', role: 'menuitem', className: 'hrd-menu-item', onClick: () => { setTemplate(''); setTplMenuOpen(false) } }, t('noTemplate')),
-                  ...snap.templates.map(tpl => h('button', {
-                    key: tpl.name,
-                    type: 'button',
-                    role: 'menuitem',
-                    className: 'hrd-menu-item',
-                    onClick: () => { setTemplate(tpl.name); setTplMenuOpen(false) },
-                  }, h('span', null, tpl.name), tpl.description ? h('span', { className: 'hrd-menu-sub' }, tpl.description) : null))))
+                  }))
                 : null,
               h('label', { className: 'hrd-field' },
                 h('span', { className: 'hrd-field-label' }, template ? t('fieldTask') : t('fieldCommand')),
-                h(Input, { value: command, onChange: e => setCommand(e.target.value), placeholder: template ? t('taskPlaceholder') : t('commandPlaceholder') })),
-              h('label', { className: 'hrd-field' },
+                h(Input, { className: 'hrd-input', value: command, onChange: e => setCommand(e.target.value), onKeyDown: onNewKeyDown, placeholder: template ? t('taskPlaceholder') : t('commandPlaceholder') })),
+              h('div', { className: 'hrd-field' },
                 h('span', { className: 'hrd-field-label' }, t('fieldCwd')),
-                h(Input, { value: cwd, onChange: e => setCwd(e.target.value), placeholder: t('cwdPlaceholder') })),
+                h('div', { className: 'hrd-cwd-row' },
+                  h(Input, { className: 'hrd-input hrd-cwd-input', value: cwd, onChange: e => setCwd(e.target.value), onKeyDown: onNewKeyDown, placeholder: t('cwdPlaceholder'), 'aria-label': t('fieldCwd') }),
+                  cwdOptions.length > 0
+                    ? h(Menu, {
+                      open: cwdMenuOpen,
+                      onClose: () => setCwdMenuOpen(false),
+                      portal: true,
+                      align: 'end',
+                      selection: 'check',
+                      selectedId: cwd.trim() || undefined,
+                      maxVisibleRows: 8,
+                      items: cwdOptions,
+                      onSelect: id => { setCwd(id); setCwdMenuOpen(false) },
+                      anchor: h(Button, {
+                        variant: 'outline',
+                        className: 'hrd-cwd-pick-btn',
+                        onClick: () => setCwdMenuOpen(v => !v),
+                      },
+                      FolderIcon ? h(FolderIcon, { size: 14 }) : null,
+                      h('span', null, t('pickWorkspace')),
+                      h(IconChevronDownOutlineRegular, { size: 13 })),
+                    })
+                    : null)),
               h('label', { className: 'hrd-field' },
                 h('span', { className: 'hrd-field-label' }, t('fieldName')),
-                h(Input, { value: name, onChange: e => setName(e.target.value), placeholder: t('namePlaceholder') })),
-              h('div', { className: 'hrd-switch-row' },
-                h(Switch, { checked: keep, label: t('keepSwitchLabel'), onChange: setKeep }),
-                h('span', { className: 'hrd-switch-caption' }, t('keepSwitchHint'))))
+                h(Input, { className: 'hrd-input', value: name, onChange: e => setName(e.target.value), onKeyDown: onNewKeyDown, placeholder: t('namePlaceholder') })),
+              h('div', { className: 'hrd-switch-card' },
+                h('button', { type: 'button', className: 'hrd-switch-copy', onClick: () => setKeep(v => !v) },
+                  h('span', { className: 'hrd-switch-title' }, t('keepSwitchLabel')),
+                  h('span', { className: 'hrd-switch-caption' }, t('keepSwitchHint'))),
+                h(Switch, { checked: keep, label: t('keepSwitchLabel'), onChange: setKeep })))
             : tab === 'machines'
-              ? h('div', { className: 'hrd-form' },
+              ? h('div', { id: 'hrd-panel-machines', role: 'tabpanel', 'aria-labelledby': 'hrd-tab-machines', className: 'hrd-form' },
                 h('div', { className: 'hrd-inline-add' },
-                  h(Input, { value: sshTarget, onChange: e => setSshTarget(e.target.value), placeholder: t('sshTargetPlaceholder') }),
-                  h(Input, { value: sshName, onChange: e => setSshName(e.target.value), placeholder: t('sshNamePlaceholder') }),
-                  h(Button, { variant: 'primary', disabled: busy || !sshTarget.trim(), onClick: submitMachine }, t('add'))),
+                  h(Input, { className: 'hrd-input', value: sshTarget, onChange: e => setSshTarget(e.target.value), onKeyDown: onMachineKeyDown, placeholder: t('sshTargetPlaceholder'), 'aria-label': t('sshTargetPlaceholder') }),
+                  h(Input, { className: 'hrd-input', value: sshName, onChange: e => setSshName(e.target.value), onKeyDown: onMachineKeyDown, placeholder: t('sshNamePlaceholder'), 'aria-label': t('sshNamePlaceholder') }),
+                  h(Button, { variant: 'primary', disabled: busy || !snap.isReady || !sshTarget.trim(), onClick: submitMachine }, t('add'))),
                 snap.machines.length === 0
                   ? h('p', { className: 'hrd-muted-text' }, t('noMachines'))
                   : h('div', { className: 'hrd-list' },
@@ -772,18 +1534,25 @@ window.__ModuleLoader__.load({
                         h('span', { className: 'hrd-list-title' }, m.name),
                         h('span', { className: 'hrd-list-sub' }, m.target || m.host || '')),
                       !m.connected
-                        ? h(Button, { size: 'sm', variant: 'outline', onClick: () => void store.rpc('machine.connect', { machine: m.name }).catch(e => setErr(e?.message || String(e))) }, t('connect'))
+                        ? h(Button, { size: 'sm', variant: 'outline', disabled: Boolean(busyKey), onClick: () => connectMachine(m.name) }, t('connect'))
                         : null,
-                      h(Button, { size: 'sm', variant: 'ghost', onClick: () => removeMachine(m.name), 'aria-label': t('remove') }, h(IconTrashOutlineRegular, { size: 14 }))))))
-              : h('div', { className: 'hrd-list' },
+                      h(Button, { size: 'sm', variant: 'ghost', className: 'hrd-tb-icon', disabled: Boolean(busyKey), onClick: () => removeMachine(m.name), 'aria-label': t('remove') }, h(IconTrashOutlineRegular, { size: 14 }))))))
+              : h('div', { id: 'hrd-panel-finished', role: 'tabpanel', 'aria-labelledby': 'hrd-tab-finished', className: 'hrd-list' },
                 snap.finishedTerminals.length === 0
                   ? h('p', { className: 'hrd-muted-text' }, t('noFinished'))
                   : snap.finishedTerminals.map(item => h('div', { key: item.addr, className: 'hrd-list-row' },
-                    h('div', { className: 'hrd-list-main' },
-                      h('span', { className: 'hrd-list-title' }, terminalTitle(item)),
-                      h('span', { className: 'hrd-list-sub' }, `${item.addr} · ${item.reason || t('ended')}`)),
-                    h(Button, { size: 'sm', variant: 'ghost', onClick: () => { onClose(); store.openPeek(item.addr) } }, t('peek')),
-                    h(Button, { size: 'sm', variant: 'ghost', onClick: () => removeFinished(item.addr), 'aria-label': t('remove') }, h(IconTrashOutlineRegular, { size: 14 })))))))
+                    h('button', {
+                      type: 'button',
+                      className: 'hrd-list-main-btn',
+                      onClick: () => { onClose(); store.openPeek(item.addr) },
+                    },
+                    h('span', { className: 'hrd-list-title' }, terminalTitle(item)),
+                    h('span', { className: 'hrd-list-sub' }, item.addr)),
+                    typeof item.exit_code === 'number'
+                      ? h(Tag, { tone: item.exit_code === 0 ? 'outline' : 'danger' }, t('exitCode', { code: item.exit_code }))
+                      : null,
+                    h(Button, { size: 'sm', variant: 'ghost', onClick: () => { onClose(); store.openPeek(item.addr) } }, t('viewOutput')),
+                    h(Button, { size: 'sm', variant: 'ghost', className: 'hrd-tb-icon', disabled: Boolean(busyKey), onClick: () => removeFinished(item.addr), 'aria-label': t('remove') }, h(IconTrashOutlineRegular, { size: 14 })))))))
       }
 
       return { HerdrStagePage, HerdrRightTabPanel, HerdrPeekModal, HerdrManageModal }
@@ -795,75 +1564,111 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.stage.css': {
         text: () => `.hrd-stage{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
-.hrd-stage-header{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:4px 12px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);flex-shrink:0}
+.hrd-stage-header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:50px;padding:8px 16px 8px max(16px,var(--dsh-frame-leading-clearance,0px));box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-base);flex-shrink:0}
+[data-sidebar-drawer] .hrd-stage-header{padding-left:12px;padding-right:12px}
 .hrd-stage-id{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}
-.hrd-stage-title{font:var(--dsw-font-xs-13);font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-stage-cwd{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-stage-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}
-.hrd-banner{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label);font:var(--dsw-font-xs-13);flex-shrink:0}
+.hrd-stage-switcher{display:inline-flex;align-items:center;gap:7px;max-width:100%;min-width:0;height:28px;padding:0 8px 0 6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;-webkit-app-region:no-drag}
+.hrd-stage-switcher:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
+.hrd-stage-title{font:var(--dsw-font-s-14);font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-stage-cwd{flex:0 1 auto;min-width:0;max-width:420px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;-webkit-app-region:no-drag}
+.hrd-stage-cwd:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
+.hrd-stage-actions{display:flex;align-items:center;gap:4px;flex-shrink:0;-webkit-app-region:no-drag}
+.hrd-tb-icon{width:28px;padding:0}
+.hrd-tb-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}
+.hrd-banner{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13);flex-shrink:0}
+.hrd-banner-warn{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label)}
 .hrd-banner-text{flex:1 1 auto;min-width:0}
 .hrd-banner-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
-.hrd-canvas{display:grid;grid-template-columns:1fr;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}
-.hrd-canvas-split{grid-template-columns:1fr 1fr;gap:1px;background:var(--dsw-alias-border-l1)}
-.hrd-pane{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);position:relative}
-.hrd-pane-active{box-shadow:inset 0 2px 0 0 var(--dsw-alias-state-business-primary)}
-.hrd-pane-bar{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}
+.hrd-status-note{display:flex;align-items:center;gap:8px;padding:6px 16px;border-bottom:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label);font:var(--dsw-font-xxs-12);flex-shrink:0}
+.hrd-status-note-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-canvas{display:grid;grid-template-columns:1fr;flex:1 1 0;min-height:0;min-width:0;overflow:hidden;background:var(--dsw-alias-bg-base)}
+.hrd-canvas-split{grid-template-columns:1fr 1fr;gap:1px;background:var(--dsw-alias-border-l3)}
+.hrd-pane{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);position:relative}
+.hrd-canvas-split .hrd-pane-active .hrd-pane-bar{box-shadow:inset 0 2px 0 0 var(--dsw-alias-state-business-primary)}
+.hrd-canvas-split .hrd-pane-active .hrd-pane-title{color:var(--dsw-alias-label-primary)}
+.hrd-pane-bar{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px 0 12px;border-bottom:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-base);flex-shrink:0}
+.hrd-pane-bar-actions{display:flex;align-items:center;gap:4px;margin-left:auto;flex-shrink:0}
+.hrd-picker-menu{min-width:0;max-width:100%}
+.hrd-pane-picker{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0;height:24px;padding:0 6px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;text-align:left}
+.hrd-pane-picker:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
 .hrd-pane-title{flex:1 1 auto;min-width:0;font:var(--dsw-font-xxs-12);font-weight:500;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-empty-stage{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;color:var(--dsw-alias-label-secondary)}
+.hrd-pane-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;border-bottom:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);flex-shrink:0}
+.hrd-pane-strip-warn{background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-state-warn-label)}
+.hrd-pane-strip-err{background:var(--dsw-alias-state-error-secondary);color:var(--dsw-alias-state-error-primary)}
+.hrd-pane-strip-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-pane-strip-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}
+.hrd-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;flex-shrink:0}
+.hrd-icon-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
+.hrd-empty-stage{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;color:var(--dsw-alias-label-secondary)}
+.hrd-empty-icon{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);margin-bottom:2px}
+.hrd-empty-icon-sm{width:36px;height:36px;border-radius:var(--dsw-radius-md)}
 .hrd-empty-title{margin:0;font:var(--dsw-font-s-14);font-weight:500;color:var(--dsw-alias-label-primary)}
-.hrd-empty-desc{margin:0;max-width:420px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}
-.hrd-empty-btns{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:8px}
-.hrd-empty-inline{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:16px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}
-.hrd-error-inline{padding:12px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-state-error-primary)}
+.hrd-empty-desc{margin:0;max-width:36ch;font:var(--dsw-font-xs-13);line-height:1.6;color:var(--dsw-alias-label-tertiary)}
+.hrd-empty-btns{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:6px}
+.hrd-empty-inline{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}
 .hrd-error-text{margin:0;font:var(--dsw-font-xs-13);color:var(--dsw-alias-state-error-primary)}
-.hrd-muted-text{margin:0;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}
-.hrd-child-strip{display:flex;align-items:center;gap:6px;padding:6px 12px;border-top:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);overflow-x:auto;flex-shrink:0}
+.hrd-muted-text{margin:0;padding:12px 0;text-align:center;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}
+.hrd-child-strip{display:flex;align-items:center;gap:6px;padding:6px 14px;border-top:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-base);overflow-x:auto;flex-shrink:0}
 .hrd-child-label{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);flex-shrink:0}
-.hrd-child-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);cursor:pointer;flex-shrink:0}
+.hrd-child-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);cursor:pointer;flex-shrink:0}
 .hrd-child-chip:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
 .hrd-child-name{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hrd-right-panel{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}
-.hrd-right-bar{display:flex;align-items:center;gap:6px;padding:4px 8px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}
+.hrd-right-bar{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px 0 10px;border-bottom:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-base);flex-shrink:0}
+.hrd-right-bar .hrd-stage-actions{margin-left:auto}
 .hrd-reader{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;background:var(--dsw-alias-bg-base)}
-.hrd-reader-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}
+.hrd-reader-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;border-bottom:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-base);flex-shrink:0}
 .hrd-reader-hint{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}
 .hrd-reader-actions{display:flex;align-items:center;gap:4px}
-.hrd-reader-pre{flex:1 1 0;min-height:0;margin:0;padding:12px;overflow:auto;font:var(--dsw-font-markdown-code-block-small);color:var(--dsw-alias-label-primary);white-space:pre-wrap;word-break:break-word;user-select:text;-webkit-user-select:text}
-.hrd-mobile-dock{display:flex;flex-direction:column;gap:6px;padding:6px 10px calc(8px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}
+.hrd-reader-pre{flex:1 1 0;min-height:0;margin:0;padding:12px 14px;overflow:auto;font:var(--dsw-font-markdown-code-block-small);color:var(--dsw-alias-label-primary);white-space:pre-wrap;word-break:break-word;user-select:text;-webkit-user-select:text}
+.hrd-mobile-dock{display:flex;flex-direction:column;gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));border-top:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}
 .hrd-key-strip{display:flex;align-items:center;gap:6px;overflow-x:auto}
-.hrd-key-pill{padding:5px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500;cursor:pointer;flex-shrink:0}
+.hrd-key-pill{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-button-elevated-fill);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);font-weight:500;cursor:pointer;flex-shrink:0}
+.hrd-key-pill:disabled{opacity:0.4;cursor:default}
 .hrd-key-pill:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
 .hrd-key-danger{color:var(--dsw-alias-state-error-primary)}
-.hrd-send-row{display:flex;align-items:center;gap:6px}
-.hrd-send-input{flex:1 1 0;min-width:0;height:36px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13)}
-.hrd-send-input:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-@media (pointer: coarse){.hrd-send-input{font-size:16px;height:40px}}
-.hrd-peek-modal{width:min(920px,100%);max-height:86dvh}
-.hrd-peek-content{display:flex;flex-direction:column;min-height:0;padding:0}
-.hrd-peek-body{display:flex;flex-direction:column;height:min(62dvh,560px);min-height:260px}
-.hrd-peek-send{padding:8px 12px;border-top:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
-.hrd-manage-modal{width:min(560px,100%);max-height:84dvh}
-.hrd-manage-content{padding:12px 16px}
-.hrd-manage-body{display:flex;flex-direction:column;gap:12px}
-.hrd-form{display:flex;flex-direction:column;gap:10px}
-.hrd-field{display:flex;flex-direction:column;gap:4px}
+@media (pointer: coarse){.hrd-key-pill{height:36px;padding:0 12px}}
+.hrd-input{height:36px;padding:0 10px;box-sizing:border-box}
+.hrd-send-row{display:flex;align-items:center;gap:8px}
+.hrd-send-input-wrap{flex:1 1 0;min-width:0}
+.hrd-send-btn{width:36px;padding:0;flex:none}
+@media (pointer: coarse){.hrd-send-input-wrap{height:40px}.hrd-send-btn{width:40px;height:40px}}
+.hrd-peek-modal{width:min(920px,100%);max-height:100%}
+.hrd-peek-content{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;box-sizing:border-box}
+.hrd-peek-body{display:flex;flex-direction:column;height:min(64dvh,580px);min-height:260px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);overflow:hidden;background:var(--dsw-alias-bg-base)}
+.hrd-peek-meta{display:flex;align-items:center;gap:8px;min-height:36px;padding:4px 12px;border-bottom:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}
+.hrd-peek-cwd{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}
+.hrd-peek-detail{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}
+.hrd-peek-mode-btn{margin-left:auto;flex-shrink:0}
+.hrd-peek-footer-controls{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-top:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);flex-shrink:0}
+.hrd-peek-keys{display:flex;align-items:center;gap:6px;overflow-x:auto}
+.hrd-peek-blocked-hint{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-state-warn-label)}
+.hrd-manage-modal{width:min(540px,100%);max-height:100%}
+.hrd-manage-content{min-height:0;overflow-y:auto;box-sizing:border-box}
+.hrd-manage-body{display:flex;flex-direction:column;gap:14px}
+.hrd-form{display:flex;flex-direction:column;gap:12px}
+.hrd-field{display:flex;flex-direction:column;gap:5px}
 .hrd-field-label{font:var(--dsw-font-xxs-12);font-weight:500;color:var(--dsw-alias-label-secondary)}
 .hrd-picker-btn{width:100%;justify-content:space-between}
 .hrd-picker-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-switch-row{display:flex;align-items:center;gap:8px;padding-top:4px}
+.hrd-cwd-row{display:flex;align-items:center;gap:8px;min-width:0}
+.hrd-cwd-input{flex:1 1 0;min-width:0}
+.hrd-cwd-pick-btn{flex:none;gap:5px;white-space:nowrap}
+.hrd-switch-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1)}
+.hrd-switch-copy{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}
+.hrd-switch-copy:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:2px;border-radius:var(--dsw-radius-xs)}
+.hrd-switch-title{font:var(--dsw-font-xs-13);font-weight:500;color:var(--dsw-alias-label-primary)}
 .hrd-switch-caption{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}
-.hrd-inline-add{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.hrd-inline-add{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;gap:8px;align-items:center}
+@media (max-width: 480px){.hrd-inline-add{grid-template-columns:1fr}}
 .hrd-list{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto}
-.hrd-list-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1)}
+.hrd-list-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1)}
 .hrd-list-main{display:flex;flex-direction:column;flex:1 1 auto;min-width:0}
+.hrd-list-main-btn{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;padding:0;border:0;background:transparent;text-align:left;cursor:pointer}
+.hrd-list-main-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
 .hrd-list-title{font:var(--dsw-font-xs-13);font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hrd-list-sub{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-menu-item{display:flex;align-items:center;gap:8px;width:100%;padding:6px 10px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);text-align:left;cursor:pointer}
-.hrd-menu-item:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:-1px}
-.hrd-menu-sub{margin-left:auto;max-width:140px;font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hrd-menu-sep{border-top:1px solid var(--dsw-alias-border-l1);margin-top:4px;padding-top:8px}
-.hrd-menu-danger{color:var(--dsw-alias-state-error-primary)}
-@media (hover: hover){.hrd-child-chip:hover,.hrd-key-pill:hover,.hrd-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover)}}`,
+@media (hover: hover){.hrd-stage-switcher:hover,.hrd-stage-cwd:hover,.hrd-pane-picker:hover,.hrd-icon-btn:hover,.hrd-child-chip:hover,.hrd-key-pill:hover{background:var(--dsw-alias-interactive-bg-hover)}.hrd-stage-cwd:hover,.hrd-icon-btn:hover{color:var(--dsw-alias-label-primary)}}`,
       },
     },
   }),

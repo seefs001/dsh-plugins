@@ -64,7 +64,19 @@ for (const output of Object.values(xtermResult.metafile.outputs)) {
   }
 }
 
-const xtermSurfaceCss = `${rawXtermCss.trim()}\n.hrd-xterm-host{position:relative;flex:1 1 0;min-height:0;min-width:0;overflow:hidden;background:var(--dsw-alias-bg-base)}.hrd-xterm-host .xterm{height:100%;padding:6px 8px;box-sizing:border-box}.hrd-xterm-host .xterm-viewport{scrollbar-color:var(--dsw-alias-scrollbar-bg-l2) transparent}.hrd-xterm-host .xterm-screen{width:100%!important}`
+const xtermSurfaceCss = `${rawXtermCss.trim()}
+.hrd-xterm-host{position:relative;flex:1 1 0;min-height:0;min-width:0;overflow:hidden;padding:8px 12px;box-sizing:border-box;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+.hrd-xterm-host .xterm{height:100%;background:var(--dsw-alias-bg-base)}
+.hrd-xterm-host .xterm-viewport{background-color:var(--dsw-alias-bg-base)!important;scrollbar-color:var(--dsw-alias-scrollbar-bg-l2) transparent}
+.hrd-xterm-host .xterm-scrollable-element>.shadow{display:none}
+.hrd-xterm-host .xterm-cursor{opacity:1}
+.hrd-xterm-host .xterm .xterm-rows .xterm-cursor.xterm-cursor-block{background-color:var(--hrd-terminal-cursor);color:var(--hrd-terminal-cursor-accent)}
+.hrd-xterm-host .xterm .xterm-rows .xterm-cursor.xterm-cursor-block:not(.xterm-cursor-blink){background-color:var(--hrd-terminal-cursor)!important;color:var(--hrd-terminal-cursor-accent)!important}
+.hrd-xterm-host .xterm .xterm-rows .xterm-cursor.xterm-cursor-outline{outline-color:var(--hrd-terminal-cursor)}
+.hrd-xterm-host .xterm .xterm-rows .xterm-cursor.xterm-cursor-bar{box-shadow:1px 0 0 var(--hrd-terminal-cursor) inset}
+.hrd-xterm-host .xterm .xterm-rows .xterm-cursor.xterm-cursor-underline{border-bottom-color:var(--hrd-terminal-cursor)}
+.hrd-xterm-host .xterm .xterm-rows.xterm-focus .xterm-cursor.xterm-cursor-block.xterm-cursor-blink{animation:hrd-cursor-blink 1s step-end infinite}
+@keyframes hrd-cursor-blink{0%{background-color:var(--hrd-terminal-cursor);color:var(--hrd-terminal-cursor-accent)}50%{background-color:var(--hrd-terminal-cursor-cell-bg);color:var(--hrd-terminal-cursor-cell-fg)}}`
 
 const xtermChunk = `window.__ModuleLoader__.load({
   id: 'dsh-herdr',
