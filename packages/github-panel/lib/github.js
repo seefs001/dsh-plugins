@@ -1451,6 +1451,7 @@ export async function fetchGitHubPrChecks(target, prNumber, signal) {
       detailsUrl: check.detailsUrl,
       completedAt: check.completedAt,
       title: check.title,
+      actions: Boolean(check.actions),
       ...(check.annotations ? { annotations: check.annotations } : {}),
       ...(check.logTail ? { logTail: check.logTail } : {}),
     })),

@@ -86,6 +86,23 @@ window.__ModuleLoader__.load({
       return m === null ? undefined : decodeEntities(m[1].trim())
     }
 
+    const errorTag = text => h(Tag, { tone: 'neutral', className: 'dtl-err-badge', title: text },
+      h('span', { className: 'dtl-err-dot', 'aria-hidden': true }),
+      h('span', { className: 'dtl-err-text', title: text }, text))
+
+    function renderIoBody(inputText, outputBody, isError, inspect, t) {
+      return h('div', { className: 'dtl-body' },
+        inputText !== null || outputBody !== null ? h('div', { className: 'dtl-io' },
+          inputText !== null ? h('div', { className: 'dtl-io-sec' },
+            h('span', { className: 'dtl-io-label' }, t('row.input')),
+            h('span', { className: 'dtl-io-text' }, inputText)) : null,
+          inputText !== null && outputBody !== null ? h('span', { className: 'dtl-io-div', 'aria-hidden': true }) : null,
+          outputBody !== null ? h('div', { className: 'dtl-io-sec' },
+            h('span', { className: 'dtl-io-label' }, t('row.output')),
+            h('span', { className: 'dtl-io-text', 'data-error': isError || undefined }, outputBody)) : null) : null,
+        inspect === undefined ? null : h(InspectButton, { label: t('row.inspect'), onClick: inspect }))
+    }
+
     function SkillRow(props) {
       const { phase, block, inspect, sessionId, t, openSkill, useDisclosure, useContextMenu } = props
       const { expanded, toggle } = useDisclosure()
@@ -165,9 +182,7 @@ window.__ModuleLoader__.load({
           collapsedContent: h(React.Fragment, null,
             h('span', { className: 'dtl-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
             summary,
-            showErrorBadge ? h(Tag, { tone: 'neutral', className: 'dtl-err-badge', title: errorLine },
-              h('span', { className: 'dtl-err-dot', 'aria-hidden': true }),
-              h('span', { className: 'dtl-err-text', title: errorLine }, errorLine)) : null,
+            showErrorBadge ? errorTag(errorLine) : null,
             missing ? h('span', { className: 'dtl-hint', role: 'status' }, t('skill.notFound')) : null),
         },
         open ? h('div', { className: 'dtl-body' },
@@ -204,6 +219,19 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function isWebUrl(url) {
+      if (typeof url !== 'string' || !URL.canParse(url)) return false
+      const { protocol } = new URL(url)
+      return protocol === 'https:' || protocol === 'http:'
+    }
+
+    function openExternalUrl(url) {
+      if (!isWebUrl(url)) return
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(url, '_blank', 'noopener,noreferrer')
+      }
+    }
+
     function normalizeGitHubRepo(raw) {
       if (typeof raw !== 'string') return ''
       const trimmed = raw.trim()
@@ -219,17 +247,33 @@ window.__ModuleLoader__.load({
       const kind = typeof payload?.kind === 'string' ? payload.kind
         : typeof args?.kind === 'string' ? args.kind : ''
       const num = positiveInt(payload?.number ?? args?.number)
+      const repoName = normalizeGitHubRepo(nonEmptyText(payload?.repo, args?.repo))
       let head = ''
+      let includeRepo = typeof args?.repo === 'string' && args.repo.trim() !== ''
       if (kind === 'pr') head = num ? `PR #${num}` : 'PR'
       else if (kind === 'issue') head = num ? `Issue #${num}` : 'Issue'
       else if (kind === 'checks') head = num ? `${t('githubFetch.checks')} #${num}` : t('githubFetch.checks')
-      else if (kind === 'overview') head = t('githubFetch.overview')
-      else head = kind
-      const hasExplicitRepo = typeof args?.repo === 'string' && args.repo.trim() !== ''
-      const repo = (hasExplicitRepo || kind === 'overview')
-        ? normalizeGitHubRepo(nonEmptyText(payload?.repo, args?.repo))
-        : ''
-      return [head, repo].filter(Boolean).join(' · ')
+      else if (kind === 'overview') { head = t('githubFetch.overview'); includeRepo = true }
+      else if (kind === 'diff' || kind === 'reviews') {
+        head = `${num ? `PR #${num}` : 'PR'} ${t(kind === 'diff' ? 'githubFetch.diff' : 'githubFetch.reviews')}`
+      } else if (kind === 'log') {
+        const rawJob = payload?.jobId ?? payload?.job_id ?? args?.jobId ?? args?.job_id
+        const jobId = positiveInt(rawJob) ? String(rawJob) : (typeof rawJob === 'string' ? rawJob.trim() : '')
+        head = [num ? `PR #${num}` : '', t('githubFetch.log'), jobId ? `#${jobId}` : ''].filter(Boolean).join(' ')
+      } else if (kind === 'releases') {
+        const tag = nonEmptyText(payload?.tag, payload?.release, args?.tag, args?.release)?.trim()
+        head = tag ? `${t('githubFetch.release')} ${tag}` : t('githubFetch.releases')
+      } else if (kind === 'tree' || kind === 'file') {
+        const ref = nonEmptyText(payload?.ref, args?.ref)?.trim()
+        const repoRef = repoName && ref ? `${repoName}@${ref}` : (repoName || (ref ? `@${ref}` : ''))
+        const sub = (nonEmptyText(payload?.repoPath, payload?.filePath, payload?.subPath, args?.path, args?.filePath, args?.subPath) ?? '').trim().replace(/^\/+/, '')
+        const loc = repoRef && sub ? `${repoRef}:${sub}` : (repoRef || sub)
+        head = kind === 'tree'
+          ? (loc ? `${loc} ${t('githubFetch.tree')}` : t('githubFetch.tree'))
+          : (sub ? loc : (repoRef ? `${repoRef} ${t('githubFetch.file')}` : t('githubFetch.file')))
+        includeRepo = false
+      } else head = kind
+      return [head, includeRepo ? repoName : ''].filter(Boolean).join(' · ')
     }
 
     function shortPaseoPath(raw, cwd, home) {
@@ -376,32 +420,36 @@ window.__ModuleLoader__.load({
               className: `dtl-summary${state === 'stopped' ? ' dtl-stopped' : summaryIsError ? ' dtl-error' : ''}`,
               title: summaryTitle,
             }, h(TextShimmer, null, displaySummary)),
-            showErrorBadge ? h(Tag, { tone: 'neutral', className: 'dtl-err-badge', title: errorLine },
-              h('span', { className: 'dtl-err-dot', 'aria-hidden': true }),
-              h('span', { className: 'dtl-err-text', title: errorLine }, errorLine)) : null) : null,
+            showErrorBadge ? errorTag(errorLine) : null) : null,
         },
-        open ? h('div', { className: 'dtl-body' },
-          inputText !== null || outputBody !== null ? h('div', { className: 'dtl-io' },
-            inputText !== null ? h('div', { className: 'dtl-io-sec' },
-              h('span', { className: 'dtl-io-label' }, t('row.input')),
-              h('span', { className: 'dtl-io-text' }, inputText)) : null,
-            inputText !== null && outputBody !== null ? h('span', { className: 'dtl-io-div', 'aria-hidden': true }) : null,
-            outputBody !== null ? h('div', { className: 'dtl-io-sec' },
-              h('span', { className: 'dtl-io-label' }, t('row.output')),
-              h('span', { className: 'dtl-io-text', 'data-error': state === 'error' || undefined }, outputBody)) : null) : null,
-          inspect === undefined ? null : h(InspectButton, { label: t('row.inspect'), onClick: inspect })) : null))
+        open ? renderIoBody(inputText, outputBody, state === 'error', inspect, t) : null))
 
-      if (!filePath) return card
+      const ghTarget = state !== 'error' && filePath ? dshPanelTarget(filePath) : null
+      const webUrl = state !== 'error'
+        ? (isWebUrl(payload?.url) ? payload.url : (ghTarget?.kind === 'github' ? ghTarget.webUrl : ''))
+        : ''
+      const webLabel = ghTarget?.kind === 'github' && ghTarget.label ? ghTarget.label : t('lens.openGithub')
+      if (!filePath && !webUrl) return card
       return h('div', { className: 'dtl-wrap', 'data-tool-lens': 'github_fetch' },
         card,
         h('div', { className: 'dtl-float', role: 'toolbar', 'aria-label': t('lens.actions') },
-          h('button', {
+          webUrl ? h('button', {
+            type: 'button',
+            className: 'dtl-chip',
+            title: `${t('lens.openGithubTitle')} · ${webUrl}`,
+            ...getTriggerProps(() => ({ kind: 'url', value: { sessionId, url: webUrl } })),
+            onClick: event => {
+              event.stopPropagation()
+              openExternalUrl(webUrl)
+            },
+          }, h(IconBranchOutlineRegular, { size: 12 }), webLabel) : null,
+          filePath ? h('button', {
             type: 'button',
             className: 'dtl-chip',
             title: `${t('lens.openFile')}: ${filePath}`,
             ...contextProps,
             onClick: openReturned,
-          }, h(IconSidePanel), t('lens.openFile'))))
+          }, h(IconSidePanel), t('lens.openFile')) : null))
     }
 
     function getPanelNavBus() {
@@ -533,20 +581,9 @@ window.__ModuleLoader__.load({
               className: `dtl-summary${state === 'stopped' ? ' dtl-stopped' : summaryIsError ? ' dtl-error' : ''}`,
               title: displaySummary,
             }, h(TextShimmer, null, displaySummary)),
-            showErrorBadge ? h(Tag, { tone: 'neutral', className: 'dtl-err-badge', title: errorLine },
-              h('span', { className: 'dtl-err-dot', 'aria-hidden': true }),
-              h('span', { className: 'dtl-err-text', title: errorLine }, errorLine)) : null) : null,
+            showErrorBadge ? errorTag(errorLine) : null) : null,
         },
-        open ? h('div', { className: 'dtl-body' },
-          inputText !== null || outputBody !== null ? h('div', { className: 'dtl-io' },
-            inputText !== null ? h('div', { className: 'dtl-io-sec' },
-              h('span', { className: 'dtl-io-label' }, t('row.input')),
-              h('span', { className: 'dtl-io-text' }, inputText)) : null,
-            inputText !== null && outputBody !== null ? h('span', { className: 'dtl-io-div', 'aria-hidden': true }) : null,
-            outputBody !== null ? h('div', { className: 'dtl-io-sec' },
-              h('span', { className: 'dtl-io-label' }, t('row.output')),
-              h('span', { className: 'dtl-io-text', 'data-error': state === 'error' || undefined }, outputBody)) : null) : null,
-          inspect === undefined ? null : h(InspectButton, { label: t('row.inspect'), onClick: inspect })) : null))
+        open ? renderIoBody(inputText, outputBody, state === 'error', inspect, t) : null))
 
       const triggerName = nonEmptyText(args?.trigger, args?.name, payload?.trigger?.name, payload?.trigger)
       const hasHubBtn = typeof openPaseoHub === 'function'
@@ -588,7 +625,7 @@ window.__ModuleLoader__.load({
       'read', 'write', 'edit', 'apply_patch',
       'document_render', 'document_convert', 'document_recalculate',
       'office_render', 'office_convert', 'office_recalculate',
-      'bash', 'pwsh', 'grep', 'glob', 'web_search', 'web_fetch', 'grok_search', 'openai_search',
+      'bash', 'pwsh', 'grep', 'glob', 'ls', 'find', 'web_search', 'web_fetch', 'grok_search', 'openai_search',
       'subagent', 'subagent_fork', 'spawn_teammate', 'wait_agent', 'send_message', 'session_send_message', 'read_agent_result', 'interrupt_agent', 'list_agents', 'list_subagent_models',
       'job_list', 'job_output', 'job_kill',
       'terminal_open', 'terminal_read', 'terminal_list', 'terminal_signal', 'terminal_close',
@@ -954,11 +991,6 @@ window.__ModuleLoader__.load({
     function webLinks(toolName, block) {
       if (!('kind' in block) || block.isError) return []
       const meta = metaOf(block)
-      const isWebUrl = url => {
-        if (typeof url !== 'string' || !URL.canParse(url)) return false
-        const { protocol } = new URL(url)
-        return protocol === 'https:' || protocol === 'http:'
-      }
       if ((toolName === 'web_search' || toolName === 'grok_search' || toolName === 'openai_search') && Array.isArray(meta?.sources)) {
         return meta.sources.filter(source => isWebUrl(source?.url)).map(source => ({ url: source.url, title: source.title }))
       }
@@ -968,6 +1000,8 @@ window.__ModuleLoader__.load({
       }
       return []
     }
+
+    const FILE_TARGET_TOOLS = new Set(['read', 'write', 'edit', 'grep', 'glob', 'ls', 'find'])
 
     function fileToolTargetPath(toolName, block) {
       if (toolName === 'apply_patch') {
@@ -991,14 +1025,14 @@ window.__ModuleLoader__.load({
         }
         return target
       }
-      if (toolName !== 'read' && toolName !== 'write' && toolName !== 'edit') return ''
+      if (!FILE_TARGET_TOOLS.has(toolName)) return ''
       const meta = metaOf(block)
       const fromMeta = nonEmptyText(meta?.piFile?.path, meta?.path)
       if (fromMeta) return firstLine(fromMeta).trim()
       const { args } = parseArgs(block)
       const obj = args && !Array.isArray(args) ? args : null
       const fromArgs = nonEmptyText(
-        obj?.file_path, obj?.path, obj?.Path, obj?.AbsolutePath, obj?.filePath, obj?.target_file, obj?.TargetFile,
+        obj?.file_path, obj?.path, obj?.Path, obj?.AbsolutePath, obj?.filePath, obj?.target_file, obj?.TargetFile, obj?.dir, obj?.directory,
         fallbackArgText(block, ['file_path', 'path', 'Path', 'AbsolutePath', 'filePath']),
       )
       return fromArgs ? firstLine(fromArgs).trim() : ''
@@ -1010,6 +1044,86 @@ window.__ModuleLoader__.load({
         if (predicate(commits[i])) return commits[i]
       }
       return null
+    }
+
+    function githubDshFsTarget(norm) {
+      const m = /(?:^|\/)\.dsh\/ro\/github\/(.+?)\/*$/.exec(norm)
+      if (!m) return null
+      const segs = m[1].split('/')
+      if (segs.length < 3 || segs.some(s => !s || s === '.' || s === '..') || segs.at(-1) === '_SCHEMA.md') return null
+      const [host, owner, repo, ...rest] = segs
+      if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d+)?$/i.test(host) || host.includes('..') || !/^[a-z0-9][a-z0-9._-]*$/i.test(owner) || owner.includes('..')) return null
+      const enc = encodeURIComponent
+      const len = rest.length
+      const [sec, a, b, c] = rest
+      let suffix = ''
+      let label = ''
+      if (!len && repo === '_repos.json') {
+        label = owner
+      } else {
+        if (!/^[a-z0-9._-]+$/i.test(repo) || repo[0] === '_' || repo.includes('..') || /\.(?:error\.json|conflict\.md)$/.test(repo)) return null
+        const pre = `/${enc(repo)}`
+        const pos = s => /^[1-9]\d*$/.test(s)
+        if (!len || (len === 1 && (sec === 'overview.json' || sec === 'index.json'))) {
+          suffix = pre
+          label = `${owner}/${repo}`
+        } else if (sec === 'prs') {
+          if (len === 1 || (len === 2 && a === '_open.json')) {
+            suffix = `${pre}/pulls`
+            label = 'PRs'
+          } else if (pos(a)) {
+            const sub = len === 2 || (len === 3 && b === 'detail.md') ? ['', '']
+              : len === 3 && b === 'diff.patch' ? ['/files', ' diff']
+              : len === 3 && b === 'reviews.md' ? ['', ' reviews']
+              : len === 3 && b === 'checks.json' ? ['/checks', ' checks']
+              : null
+            if (sub) {
+              suffix = `${pre}/pull/${a}${sub[0]}`
+              label = `PR #${a}${sub[1]}`
+            } else if (len === 4 && b === 'logs' && /^[A-Za-z0-9][A-Za-z0-9_-]*\.log$/.test(c)) {
+              suffix = `${pre}/actions/jobs/${enc(c.slice(0, -4))}`
+              label = `PR #${a} log`
+            }
+          }
+        } else if (sec === 'issues') {
+          if (len === 1 || (len === 2 && a === '_open.json')) {
+            suffix = `${pre}/issues`
+            label = 'Issues'
+          } else if (pos(a) && (len === 2 || (len === 3 && b === 'detail.md'))) {
+            suffix = `${pre}/issues/${a}`
+            label = `Issue #${a}`
+          }
+        } else if (sec === 'releases') {
+          if (len === 1 || (len === 2 && a === '_index.json')) {
+            suffix = `${pre}/releases`
+            label = 'Releases'
+          } else if (len === 2 && a.endsWith('.md')) {
+            let tag = a.slice(0, -3)
+            try { tag = decodeURIComponent(tag) } catch {}
+            if (tag && tag !== '.' && tag !== '..' && !/(?:^|\/)\.\.(?:\/|$)/.test(tag)) {
+              suffix = `${pre}/releases/tag/${enc(tag)}`
+              label = tag
+            }
+          }
+        } else if (sec === 'tree' && len >= 2) {
+          let ref = ''
+          try { ref = decodeURIComponent(a) } catch {}
+          const parts = ref.split('/')
+          if (ref && !parts.some(p => !p || p === '.' || p === '..')) {
+            const refPath = parts.map(enc).join('/')
+            suffix = len === 2
+              ? `${pre}/tree/${refPath}`
+              : `${pre}/blob/${refPath}/${rest.slice(2).map(enc).join('/')}`
+            label = `${repo}@${ref}`
+          }
+        }
+        if (!suffix) return null
+      }
+      const webUrl = `https://${host}/${enc(owner)}${suffix}`
+      if (!URL.canParse(webUrl)) return null
+      const parsed = new URL(webUrl)
+      if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== host.replace(/:\d+$/, '').toLowerCase()) return null
+      return { kind: 'github', webUrl, label, title: `${label} · ${webUrl}` }
     }
 
     function dshPanelTarget(rawPath, commits = []) {
@@ -1099,7 +1213,7 @@ window.__ModuleLoader__.load({
       if (/(?:^|\/)\.dsh\/ro\/acp(?:\/|$)/.test(norm) || /(?:^|\/)\.dsh\/run\/[^/]+\/view\/agents(?:\/|$)/.test(norm)) {
         return { kind: 'acp', panelId: 'acp-workbench' }
       }
-      return null
+      return githubDshFsTarget(norm)
     }
 
     const PANEL_SPECS = {
@@ -1182,6 +1296,11 @@ window.__ModuleLoader__.load({
         labelKey: 'lens.openCanvas',
         titleKey: 'lens.openCanvasTitle',
       },
+      github: {
+        Icon: IconBranchOutlineRegular,
+        labelKey: 'lens.openGithub',
+        titleKey: 'lens.openGithubTitle',
+      },
     }
 
     function hasSlotKey(ctx, slotName, key) {
@@ -1195,11 +1314,27 @@ window.__ModuleLoader__.load({
       const spec = PANEL_SPECS[panelTarget.kind]
       if (!spec) return null
       const { sessionId, cwd, home, t } = opts
+      const iconKey = `tool-lens.panel.${panelTarget.kind}`
+      if (panelTarget.kind === 'github') {
+        const webUrl = isWebUrl(panelTarget.webUrl) ? panelTarget.webUrl : ''
+        if (!webUrl) return null
+        const label = panelTarget.label || (typeof t === 'function' ? t(spec.labelKey) : spec.labelKey)
+        const baseTitle = typeof t === 'function' ? t(spec.titleKey) : ''
+        const title = baseTitle ? `${baseTitle} · ${webUrl}` : (panelTarget.title || webUrl)
+        return {
+          kind: panelTarget.kind,
+          Icon: spec.Icon,
+          iconKey,
+          label,
+          title,
+          webUrl,
+          run: () => openExternalUrl(webUrl),
+        }
+      }
       const key = panelTarget.kind === 'canvas' ? panelTarget.tabId : panelTarget.panelId
       if (!hasSlotKey(ctx, spec.slot, key)) return null
       const label = typeof t === 'function' ? t(spec.labelKey) : spec.labelKey
       const title = typeof t === 'function' ? t(spec.titleKey) : spec.titleKey
-      const iconKey = `tool-lens.panel.${panelTarget.kind}`
       if (panelTarget.kind === 'canvas') {
         const canOpenIn = Boolean(sessionId) && typeof ctx.sidebarRight?.openTabIn === 'function'
         const canOpen = typeof ctx.sidebarRight?.openTab === 'function'
@@ -1470,9 +1605,7 @@ window.__ModuleLoader__.load({
         const displaySummary = summary || errorBadge
         const summaryIsError = summary === '' && errorBadge !== ''
         const showErrorBadge = summary !== '' && errorBadge !== ''
-        const inputText = args !== null && Object.keys(args).length > 0
-          ? JSON.stringify(args, null, 2)
-          : (raw.trim() && raw.trim() !== '{}' ? raw.trim() : null)
+        const inputText = formatInputText(args, raw)
         const expandable = inputText !== null || output !== null
         const open = expanded && expandable
         const title = t(nativeToolTitleKey(toolName, args))
@@ -1491,20 +1624,9 @@ window.__ModuleLoader__.load({
             collapsedContent: displaySummary ? h(React.Fragment, null,
               h('span', { className: 'dtl-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
               h('span', { className: `dtl-summary${summaryIsError ? ' dtl-error' : ''}`, title: displaySummary }, h(TextShimmer, null, displaySummary)),
-              showErrorBadge ? h(Tag, { tone: 'neutral', className: 'dtl-err-badge', title: errorBadge },
-                h('span', { className: 'dtl-err-dot', 'aria-hidden': true }),
-                h('span', { className: 'dtl-err-text', title: errorBadge }, errorBadge)) : null) : null,
+              showErrorBadge ? errorTag(errorBadge) : null) : null,
           },
-          open ? h('div', { className: 'dtl-body' },
-            inputText !== null || output !== null ? h('div', { className: 'dtl-io' },
-              inputText !== null ? h('div', { className: 'dtl-io-sec' },
-                h('span', { className: 'dtl-io-label' }, t('row.input')),
-                h('span', { className: 'dtl-io-text' }, inputText)) : null,
-              inputText !== null && output !== null ? h('span', { className: 'dtl-io-div', 'aria-hidden': true }) : null,
-              output !== null ? h('div', { className: 'dtl-io-sec' },
-                h('span', { className: 'dtl-io-label' }, t('row.output')),
-                h('span', { className: 'dtl-io-text', 'data-error': true }, output)) : null) : null,
-            inspect === undefined ? null : h(InspectButton, { label: t('row.inspect'), onClick: inspect })) : null))
+          open ? renderIoBody(inputText, output, true, inspect, t) : null))
       }
 
       function AugmentedRow(props) {
@@ -1577,6 +1699,9 @@ window.__ModuleLoader__.load({
             icon: h(panelAction.Icon, { size: 12 }),
             label: panelAction.label,
             title: panelAction.title,
+            contextProps: panelAction.webUrl
+              ? getTriggerProps(() => ({ kind: 'url', value: { sessionId, url: panelAction.webUrl } }))
+              : undefined,
             onClick: panelAction.run,
           }))
         }
@@ -1770,12 +1895,21 @@ window.__ModuleLoader__.load({
         'lens.openGroupsTitle': 'Switch to the Session Groups panel',
         'lens.openAcp': 'ACP',
         'lens.openAcpTitle': 'Switch to the ACP Workbench panel',
+        'lens.openGithub': 'GitHub',
+        'lens.openGithubTitle': 'Open on GitHub',
         'row.input': 'IN',
         'row.output': 'OUT',
         'row.inspect': 'Inspect',
         'githubFetch.title': 'GitHub fetch',
         'githubFetch.overview': 'Overview',
         'githubFetch.checks': 'Checks',
+        'githubFetch.diff': 'diff',
+        'githubFetch.reviews': 'reviews',
+        'githubFetch.log': 'job log',
+        'githubFetch.releases': 'Releases',
+        'githubFetch.release': 'Release',
+        'githubFetch.tree': 'tree',
+        'githubFetch.file': 'file',
         'githubFetch.stopped': 'GitHub fetch stopped',
         'githubFetch.cached': 'cached',
         'paseoSync.title': 'Paseo sync',
@@ -1837,12 +1971,21 @@ window.__ModuleLoader__.load({
         'lens.openGroupsTitle': '切换到会话分组面板',
         'lens.openAcp': '打开 ACP',
         'lens.openAcpTitle': '切换到 ACP 工作台面板',
+        'lens.openGithub': 'GitHub',
+        'lens.openGithubTitle': '在 GitHub 打开',
         'row.input': '输入',
         'row.output': '输出',
         'row.inspect': '查看',
         'githubFetch.title': 'GitHub 拉取',
         'githubFetch.overview': '概览',
         'githubFetch.checks': '检查',
+        'githubFetch.diff': '差异',
+        'githubFetch.reviews': '评审',
+        'githubFetch.log': '任务日志',
+        'githubFetch.releases': '发布',
+        'githubFetch.release': '发布',
+        'githubFetch.tree': '目录树',
+        'githubFetch.file': '文件',
         'githubFetch.stopped': 'GitHub 拉取已中止',
         'githubFetch.cached': '缓存',
         'paseoSync.title': 'Paseo 同步',

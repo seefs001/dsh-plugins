@@ -2,18 +2,45 @@ import { randomUUID } from 'node:crypto'
 import {
   CHECKS_TTL_SECONDS,
   DETAIL_TTL_SECONDS,
+  DIFF_TTL_SECONDS,
+  LOG_TTL_SECONDS,
   OVERVIEW_TTL_SECONDS,
+  RELEASE_TTL_SECONDS,
+  REVIEWS_TTL_SECONDS,
+  TREE_TTL_SECONDS,
   createGitHubDiskCache,
   getGithubRoRoot,
+  resolveGithubSchemaPath,
   resolveIssueDetailPath,
   resolveItemDetailPath,
   resolvePrChecksPath,
   resolvePrDetailPath,
+  resolvePrDiffPath,
+  resolvePrLogPath,
+  resolvePrReviewsPath,
+  resolveReleaseDetailPath,
+  resolveReleasesIndexPath,
   resolveRepoCacheDir,
   resolveRepoIndexPath,
   resolveRepoOverviewPath,
+  resolveTreeDir,
+  resolveTreeFilePath,
 } from './cache.js'
 import { getDshFsBus } from './dsh-fs.js'
+import {
+  fetchGitHubCurrentBranchPr,
+  fetchGitHubFileContent,
+  fetchGitHubIssueList,
+  fetchGitHubJobLog,
+  fetchGitHubOwnerRepos,
+  fetchGitHubPrDiff,
+  fetchGitHubPrList,
+  fetchGitHubPrReviews,
+  fetchGitHubReleaseByTag,
+  fetchGitHubReleases,
+  fetchGitHubRepoTree,
+  searchGitHubRepoCode,
+} from './github-extra.js'
 import {
   classifyGhError,
   detectGitHubRepo,
@@ -36,6 +63,8 @@ import {
   getSessionLinks,
   validSessionId,
 } from './links.js'
+import { createGitHubMaterializer } from './materializer.js'
+import { encodeTreeRefSegment, extractReadIntents } from './virtual-path.js'
 
 export const name = 'github-panel'
 export const inject = ['storageDomain', 'webServer', 'sessionController', 'workingDirectory']
@@ -52,6 +81,8 @@ const OVERVIEW_TTL_MS = OVERVIEW_TTL_SECONDS * 1000
 const DETAIL_TTL_MS = DETAIL_TTL_SECONDS * 1000
 const MENTIONS_TTL_MS = 3 * 60_000
 const CHECKS_TTL_MS = CHECKS_TTL_SECONDS * 1000
+const CURRENT_PR_TTL_MS = 2 * 60_000
+const SESSION_VIEWS_DEDUPE_MS = 10_000
 const CHECKS_LOAD_TIMEOUT_MS = 45_000
 const MAX_CHECKS_CACHE_ENTRIES = 32
 const PRE_STEP_TIMEOUT_MS = 4_000
@@ -64,6 +95,8 @@ const MAX_BODY_BYTES = 16 * 1024
 const MAX_CONTEXT_REFS = 5
 const MAX_CONTEXT_BYTES = 12 * 1024
 const INLINE_MENTION_THRESHOLD_BYTES = 1024
+const WORKSPACE_PROJECTS_LOOKUP_KEY = Symbol.for('dsh-plugins.workspace-projects.v1')
+const GITHUB_FETCH_KINDS = ['overview', 'pr', 'issue', 'checks', 'diff', 'reviews', 'log', 'releases', 'tree', 'file']
 
 function raceWithSignal(promise, signal) {
   if (!signal) return promise
@@ -388,18 +421,23 @@ export function apply(ctx, config = {}) {
   const checksCache = new TtlCache(MAX_CHECKS_CACHE_ENTRIES)
   const prDetailCache = new TtlCache(MAX_CACHE_ENTRIES)
   const issueDetailCache = new TtlCache(MAX_CACHE_ENTRIES)
+  const currentPrCache = new TtlCache(MAX_CACHE_ENTRIES)
   const extractCache = new Map()
   const sessionMentionsView = new Map()
+  const sessionViewsHydrated = new Map()
   const sharedSignal = () => AbortSignal.any([lifetime.signal, AbortSignal.timeout(SHARED_LOAD_TIMEOUT_MS)])
   const bus = getDshFsBus()
   const diskCache = createGitHubDiskCache()
+  const roRoot = getGithubRoRoot()
+  void diskCache.writeSchema().catch(() => {})
   const disposeMount = bus.registerMount({
     id: 'github',
     plugin: 'dsh-github-panel',
     scope: 'global-ro',
-    root: getGithubRoRoot(),
+    root: roRoot,
     mode: 'ro',
-    summary: 'Shared read-only GitHub cache (<host>/<owner>/<repo>/{index.json,overview.json,prs/<n>/{detail.md,checks.json},issues/<n>/detail.md}); session pointers in <run>/view/github/{repo,links,mentions}.json',
+    schemaFile: resolveGithubSchemaPath(),
+    summary: 'Demand-materialized read-only GitHub FS (<host>/<owner>/<repo>/{overview.json,prs/<n>/{detail.md,diff.patch,reviews.md,checks.json,logs/<jobId>.log},issues/<n>/detail.md,releases/<tag>.md,tree/<ref>/<path>}); session pointers in <run>/view/github/{repo,repos,current-pr,links,mentions}.json',
   })
 
   let storageClosed = false
@@ -433,8 +471,11 @@ export function apply(ctx, config = {}) {
     checksCache.clear()
     prDetailCache.clear()
     issueDetailCache.clear()
+    currentPrCache.clear()
     extractCache.clear()
     sessionMentionsView.clear()
+    sessionViewsHydrated.clear()
+    materializer.clear()
   }, 'github-panel: cache and lifetime')
 
   async function readSessionLinks(sessionId) {
@@ -539,6 +580,128 @@ export function apply(ctx, config = {}) {
       signal,
     )
   }
+
+  const materializer = createGitHubMaterializer({
+    diskCache,
+    getAllowedHosts: () => allowedHosts,
+    loaders: {
+      loadOverview,
+      loadPrDetail,
+      loadPrChecks,
+      loadIssueDetail,
+      loadOwnerRepos: (host, owner, sig) => fetchGitHubOwnerRepos(host, owner, sig, { allowedHosts }),
+      loadPrList: (target, sig) => fetchGitHubPrList(target, sig, { allowedHosts }),
+      loadIssueList: (target, sig) => fetchGitHubIssueList(target, sig, { allowedHosts }),
+      loadPrDiff: (target, prNumber, sig) => fetchGitHubPrDiff(target, prNumber, sig, { allowedHosts }),
+      loadPrReviews: (target, prNumber, sig) => fetchGitHubPrReviews(target, prNumber, sig, { allowedHosts }),
+      loadJobLog: (target, jobId, sig) => fetchGitHubJobLog(target, jobId, sig, { allowedHosts }),
+      loadReleases: (target, sig) => fetchGitHubReleases(target, sig, { allowedHosts }),
+      loadReleaseByTag: (target, tag, sig) => fetchGitHubReleaseByTag(target, tag, sig, { allowedHosts }),
+      loadRepoTree: (target, ref, subPath, sig, opts) => fetchGitHubRepoTree(target, ref, subPath, sig, { ...opts, allowedHosts }),
+      loadFileContent: (target, ref, filePath, sig) => fetchGitHubFileContent(target, ref, filePath, sig, { allowedHosts }),
+      searchRepoCode: (target, pattern, subPath, sig) => searchGitHubRepoCode(target, pattern, subPath, sig, { allowedHosts }),
+    },
+    lifetimeSignal: lifetime.signal,
+    logger: ctx.logger,
+  })
+
+  function lookupExtraWorkspaceDirs(sessionId) {
+    if (!sessionId) return []
+    const lookup = globalThis[WORKSPACE_PROJECTS_LOOKUP_KEY]
+    if (typeof lookup !== 'function') return []
+    try {
+      const dirs = lookup(sessionId)
+      return Array.isArray(dirs) ? dirs.filter(d => typeof d === 'string' && d.trim()) : []
+    } catch {
+      return []
+    }
+  }
+
+  async function hydrateSessionViews(session) {
+    if (!session || lifetime.signal.aborted) return
+    const sessionId = typeof session.id === 'string' ? session.id.trim() : ''
+    if (!validSessionId(sessionId)) return
+    const primaryCwd = ctx.workingDirectory.get(session) ?? session.header?.cwd ?? ''
+    const extraDirs = lookupExtraWorkspaceDirs(sessionId)
+    const dirs = []
+    const seenDirs = new Set()
+    for (const rawDir of [primaryCwd, ...extraDirs]) {
+      const clean = typeof rawDir === 'string' ? rawDir.trim() : ''
+      if (!clean || seenDirs.has(clean)) continue
+      seenDirs.add(clean)
+      dirs.push(clean)
+    }
+    if (dirs.length === 0) return
+
+    const sigKey = dirs.join('\0')
+    const prev = sessionViewsHydrated.get(sessionId)
+    if (prev && prev.key === sigKey && Date.now() - prev.at < SESSION_VIEWS_DEDUPE_MS) return
+    sessionViewsHydrated.delete(sessionId)
+    sessionViewsHydrated.set(sessionId, { key: sigKey, at: Date.now() })
+    while (sessionViewsHydrated.size > MAX_SESSION_MENTIONS_BUCKETS) {
+      const oldest = sessionViewsHydrated.keys().next().value
+      if (oldest === undefined) break
+      sessionViewsHydrated.delete(oldest)
+    }
+
+    const detectSignal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(HYDRATE_TIMEOUT_MS)])
+    const settled = await Promise.allSettled(
+      dirs.map(async (dir, idx) => {
+        const target = await resolveRepoForCwd(dir, false, detectSignal)
+        return target ? { ...target, cwd: dir, primary: idx === 0 && dir === primaryCwd } : null
+      }),
+    )
+    if (lifetime.signal.aborted) return
+
+    const detectedRepos = []
+    for (const res of settled) {
+      if (res.status === 'fulfilled' && res.value) detectedRepos.push(res.value)
+    }
+    const primary = detectedRepos.find(item => item.primary) ?? detectedRepos[0] ?? null
+    if (primary) {
+      await diskCache.writeSessionRepo(sessionId, primary).catch(() => {})
+    }
+    if (detectedRepos.length > 0) {
+      await diskCache.writeSessionRepos(sessionId, detectedRepos).catch(() => {})
+    }
+    if (!primary) return
+
+    const branch = primary.branch ?? null
+    if (!branch || primary.detached) {
+      await diskCache.writeSessionCurrentPr(sessionId, { repo: primary, branch: null, pr: null }).catch(() => {})
+      return
+    }
+
+    const cachedOverview = overviewCache.peek(`${primary.host}/${primary.fullName}`)
+      ?? (await diskCache.readCachedOverview(primary))?.data
+    const defaultBranch = cachedOverview?.repo?.defaultBranch ?? null
+    const isDefault = defaultBranch ? branch === defaultBranch : (branch === 'main' || branch === 'master')
+    if (isDefault) {
+      await diskCache.writeSessionCurrentPr(sessionId, { repo: primary, branch, pr: null }).catch(() => {})
+      return
+    }
+
+    try {
+      const pr = await currentPrCache.load(
+        `${primary.host}/${primary.fullName.toLowerCase()}@${branch}`,
+        CURRENT_PR_TTL_MS,
+        false,
+        () => fetchGitHubCurrentBranchPr(primary, branch, sharedSignal(), { allowedHosts }),
+        detectSignal,
+      )
+      if (!lifetime.signal.aborted) {
+        await diskCache.writeSessionCurrentPr(sessionId, { repo: primary, branch, pr }).catch(() => {})
+      }
+    } catch {}
+  }
+
+  ctx.on?.('session/created', session => {
+    void hydrateSessionViews(session)
+  })
+
+  ctx.on?.('agent/created', ({ agent }) => {
+    void hydrateSessionViews(agent?.session)
+  })
 
   async function updateSessionMentionsView(sessionId, items, { replace = false } = {}) {
     if (!validSessionId(sessionId)) return null
@@ -1115,7 +1278,10 @@ export function apply(ctx, config = {}) {
         checksCache.clear()
         prDetailCache.clear()
         issueDetailCache.clear()
+        currentPrCache.clear()
         extractCache.clear()
+        sessionViewsHydrated.clear()
+        materializer.clear()
         sendJson(res, 200, { ok: true, value: { hosts: nextHosts } })
       } catch (error) {
         sendJson(res, 400, { ok: false, message: error instanceof Error ? error.message : String(error) })
@@ -1123,26 +1289,68 @@ export function apply(ctx, config = {}) {
     },
   }), 'github-panel: config route')
 
+  async function resolveTargetDefaultRef(target, refArg, signal) {
+    if (typeof refArg === 'string' && refArg.trim()) return refArg.trim()
+    const memOverview = overviewCache.peek(`${target.host}/${target.fullName}`)
+    if (memOverview?.repo?.defaultBranch) return memOverview.repo.defaultBranch
+    const diskOverview = await diskCache.readCachedOverview(target)
+    if (diskOverview?.data?.repo?.defaultBranch) return diskOverview.data.repo.defaultBranch
+    const fetched = await loadOverview(target, false, signal)
+    return fetched?.repo?.defaultBranch || 'main'
+  }
+
   ctx.inject(['tools'], toolCtx => {
+    toolCtx.on('tools/pre-execute', async (exec, next) => {
+      if (!exec || typeof exec.name !== 'string') return next()
+      const session = exec.agent?.session
+      const cwd = session ? (ctx.workingDirectory.get(session) ?? session.header?.cwd ?? '') : ''
+      const intents = extractReadIntents(exec.name, exec.arguments, cwd, roRoot)
+      if (intents.length === 0) return next()
+      for (const intent of intents) {
+        const result = await materializer.materializeIntent(intent, exec.signal)
+        if (!result.ok) {
+          return { kind: 'deny', reason: result.reason }
+        }
+      }
+      return next()
+    })
+
     toolCtx.effect(() => toolCtx.tools.register({
       name: GITHUB_FETCH_TOOL,
-      description: 'Fetch read-only GitHub overview, PR/issue details, or PR CI checks into the shared local cache and return a summary with file path. Respects configured host allowlist; never mutates GitHub.',
+      description: 'Fetch or force-refresh read-only GitHub repository overview, PR/issue details, diffs, reviews, CI checks/logs, releases, or remote source trees/files into ~/.dsh/ro/github/ and return a summary with file path. Respects configured host allowlist; never mutates GitHub.',
       parameters: {
         type: 'object',
         properties: {
           kind: {
             type: 'string',
-            enum: ['overview', 'pr', 'issue', 'checks'],
-            description: 'Resource to fetch: repository overview, PR detail, issue detail, or PR CI checks.',
+            enum: GITHUB_FETCH_KINDS,
+            description: 'Resource to fetch: overview, pr, issue, checks, diff, reviews, log, releases, tree, or file.',
           },
           number: {
             type: 'integer',
             minimum: 1,
-            description: 'Pull request or issue number (required for kind pr, issue, or checks).',
+            description: 'Pull request or issue number (required for kind pr, issue, checks, diff, reviews, or log).',
           },
           repo: {
             type: 'string',
             description: 'Optional repository (owner/repo, host/owner/repo, or GitHub URL). Defaults to current session repo.',
+          },
+          ref: {
+            type: 'string',
+            description: 'Git branch, tag, or commit SHA (for kind tree or file; defaults to repository default branch).',
+          },
+          path: {
+            type: 'string',
+            description: 'Repository-relative path (required for kind file; optional subdirectory for kind tree).',
+          },
+          jobId: {
+            type: 'integer',
+            minimum: 1,
+            description: 'GitHub Actions job ID (required for kind log).',
+          },
+          tag: {
+            type: 'string',
+            description: 'Release tag name (optional for kind releases; when provided, fetches that release detail).',
           },
           force: {
             type: 'boolean',
@@ -1160,6 +1368,10 @@ export function apply(ctx, config = {}) {
             repo: { type: 'string' },
             host: { type: 'string' },
             number: { type: 'integer' },
+            ref: { type: 'string' },
+            subPath: { type: 'string' },
+            jobId: { type: 'integer' },
+            tag: { type: 'string' },
             cached: { type: 'boolean' },
             fetchedAt: { type: 'integer' },
             ttlSeconds: { type: 'integer' },
@@ -1176,13 +1388,21 @@ export function apply(ctx, config = {}) {
       timeoutMs: 60_000,
       async execute(args, exec) {
         const kind = args?.kind
-        if (!['overview', 'pr', 'issue', 'checks'].includes(kind)) {
-          throw new Error('Expected kind to be one of overview, pr, issue, or checks.')
+        if (!GITHUB_FETCH_KINDS.includes(kind)) {
+          throw new Error(`Expected kind to be one of ${GITHUB_FETCH_KINDS.join(', ')}.`)
         }
-        const needsNumber = kind !== 'overview'
+        const needsNumber = ['pr', 'issue', 'checks', 'diff', 'reviews', 'log'].includes(kind)
         const number = args?.number
         if (needsNumber && (!Number.isSafeInteger(number) || number <= 0)) {
           throw new Error(`A positive integer "number" is required for kind "${kind}".`)
+        }
+        const jobId = args?.jobId
+        if (kind === 'log' && (!Number.isSafeInteger(jobId) || jobId <= 0)) {
+          throw new Error('A positive integer "jobId" is required for kind "log".')
+        }
+        const rawPathArg = typeof args?.path === 'string' ? args.path.trim().replace(/^\/+/, '').replace(/\/+$/, '') : ''
+        if (kind === 'file' && !rawPathArg) {
+          throw new Error('A non-empty repository-relative "path" is required for kind "file".')
         }
         const force = args?.force === true
         const signal = AbortSignal.any([lifetime.signal, ...(exec?.signal ? [exec.signal] : [])])
@@ -1361,42 +1581,384 @@ export function apply(ctx, config = {}) {
           }
         }
 
-        if (!force) {
-          const cached = await diskCache.readCachedPrChecks(target, number)
-          if (cached?.fresh) {
+        if (kind === 'checks') {
+          if (!force) {
+            const cached = await diskCache.readCachedPrChecks(target, number)
+            if (cached?.fresh) {
+              return {
+                kind: 'checks',
+                repo: cached.data?.remote?.fullName || target.fullName,
+                host: cached.data?.remote?.host || target.host,
+                number,
+                cached: true,
+                fetchedAt: cached.fetchedAt,
+                ttlSeconds: cached.ttlSeconds,
+                path: cached.path,
+                cacheRoot: cached.cacheRoot,
+                indexPath: cached.indexPath,
+                summary: formatChecksSummary(cached.data),
+              }
+            }
+          }
+          try {
+            const checks = await loadPrChecks(target, number, force, signal)
+            let written = await diskCache.readCachedPrChecks(target, number)
+            if (!written || written.fetchedAt < (checks.fetchedAt || 0)) {
+              written = await diskCache.writePrChecks(target, checks)
+            }
             return {
               kind: 'checks',
-              repo: cached.data?.remote?.fullName || target.fullName,
-              host: cached.data?.remote?.host || target.host,
+              repo: checks.remote?.fullName || target.fullName,
+              host: checks.remote?.host || target.host,
               number,
+              cached: false,
+              fetchedAt: written?.fetchedAt ?? checks.fetchedAt ?? Date.now(),
+              ttlSeconds: CHECKS_TTL_SECONDS,
+              path: written?.path ?? resolvePrChecksPath(target, number),
+              cacheRoot,
+              indexPath,
+              summary: formatChecksSummary(checks),
+            }
+          } catch (error) {
+            const failure = classifyGhError(error, target.host)
+            throw new Error(failure.loginCommand ? `${failure.message} (${failure.loginCommand})` : failure.message, { cause: error })
+          }
+        }
+
+        if (kind === 'diff') {
+          if (!force) {
+            const cached = await diskCache.readCachedPrDiff(target, number)
+            if (cached?.fresh) {
+              return {
+                kind: 'diff',
+                repo: target.fullName,
+                host: target.host,
+                number,
+                cached: true,
+                fetchedAt: cached.fetchedAt,
+                ttlSeconds: cached.ttlSeconds,
+                path: cached.path,
+                cacheRoot: cached.cacheRoot,
+                indexPath: cached.indexPath,
+                summary: `PR #${number} diff (${cached.size} bytes)`,
+              }
+            }
+          }
+          try {
+            const data = await fetchGitHubPrDiff(target, number, signal, { allowedHosts })
+            const written = await diskCache.writePrDiff(target, number, data)
+            return {
+              kind: 'diff',
+              repo: data.fullName || target.fullName,
+              host: target.host,
+              number,
+              cached: false,
+              fetchedAt: written?.fetchedAt ?? data.fetchedAt,
+              ttlSeconds: DIFF_TTL_SECONDS,
+              path: written?.path ?? resolvePrDiffPath(target, number),
+              cacheRoot,
+              indexPath,
+              summary: `PR #${number} diff (${data.bytes} bytes${data.truncated ? ', truncated' : ''})`,
+            }
+          } catch (error) {
+            const failure = classifyGhError(error, target.host)
+            throw new Error(failure.loginCommand ? `${failure.message} (${failure.loginCommand})` : failure.message, { cause: error })
+          }
+        }
+
+        if (kind === 'reviews') {
+          if (!force) {
+            const cached = await diskCache.readCachedPrReviews(target, number)
+            if (cached?.fresh) {
+              return {
+                kind: 'reviews',
+                repo: `${cached.meta.owner || target.owner}/${cached.meta.repo || target.repo}`,
+                host: cached.meta.host || target.host,
+                number,
+                cached: true,
+                fetchedAt: cached.fetchedAt,
+                ttlSeconds: cached.ttlSeconds,
+                path: cached.path,
+                cacheRoot: cached.cacheRoot,
+                indexPath: cached.indexPath,
+                summary: `PR #${number} reviews: ${cached.meta.threadsCount ?? 0} threads, ${cached.meta.reviewsCount ?? 0} reviews`,
+              }
+            }
+          }
+          try {
+            const data = await fetchGitHubPrReviews(target, number, signal, { allowedHosts })
+            const written = await diskCache.writePrReviews(target, number, data)
+            return {
+              kind: 'reviews',
+              repo: data.fullName || target.fullName,
+              host: target.host,
+              number,
+              cached: false,
+              fetchedAt: written?.fetchedAt ?? data.fetchedAt,
+              ttlSeconds: REVIEWS_TTL_SECONDS,
+              path: written?.path ?? resolvePrReviewsPath(target, number),
+              cacheRoot,
+              indexPath,
+              summary: `PR #${number} reviews: ${data.threads.length} threads, ${data.reviews.length} reviews`,
+            }
+          } catch (error) {
+            const failure = classifyGhError(error, target.host)
+            throw new Error(failure.loginCommand ? `${failure.message} (${failure.loginCommand})` : failure.message, { cause: error })
+          }
+        }
+
+        if (kind === 'log') {
+          if (!force) {
+            const cached = await diskCache.readCachedPrLog(target, number, jobId)
+            if (cached?.fresh) {
+              return {
+                kind: 'log',
+                repo: target.fullName,
+                host: target.host,
+                number,
+                jobId,
+                cached: true,
+                fetchedAt: cached.fetchedAt,
+                ttlSeconds: cached.ttlSeconds,
+                path: cached.path,
+                cacheRoot: cached.cacheRoot,
+                indexPath: cached.indexPath,
+                summary: `PR #${number} job ${jobId} log (${cached.size} bytes)`,
+              }
+            }
+          }
+          try {
+            const data = await fetchGitHubJobLog(target, jobId, signal, { allowedHosts })
+            const written = await diskCache.writePrLog(target, number, jobId, data)
+            return {
+              kind: 'log',
+              repo: data.fullName || target.fullName,
+              host: target.host,
+              number,
+              jobId,
+              cached: false,
+              fetchedAt: written?.fetchedAt ?? data.fetchedAt,
+              ttlSeconds: LOG_TTL_SECONDS,
+              path: written?.path ?? resolvePrLogPath(target, number, jobId),
+              cacheRoot,
+              indexPath,
+              summary: `PR #${number} job ${jobId} log (${data.bytes} bytes${data.truncated ? ', tail' : ''})`,
+            }
+          } catch (error) {
+            const failure = classifyGhError(error, target.host)
+            throw new Error(failure.loginCommand ? `${failure.message} (${failure.loginCommand})` : failure.message, { cause: error })
+          }
+        }
+
+        if (kind === 'releases') {
+          const tag = typeof args?.tag === 'string' && args.tag.trim() ? args.tag.trim() : ''
+          if (tag) {
+            if (!force) {
+              const cached = await diskCache.readCachedReleaseDetail(target, tag)
+              if (cached?.fresh) {
+                return {
+                  kind: 'releases',
+                  repo: target.fullName,
+                  host: target.host,
+                  tag,
+                  cached: true,
+                  fetchedAt: cached.fetchedAt,
+                  ttlSeconds: cached.ttlSeconds,
+                  path: cached.path,
+                  cacheRoot: cached.cacheRoot,
+                  indexPath: cached.indexPath,
+                  summary: `Release ${cached.meta.tagName || tag}${cached.meta.name ? `: ${cached.meta.name}` : ''}`,
+                }
+              }
+            }
+            try {
+              const data = await fetchGitHubReleaseByTag(target, tag, signal, { allowedHosts })
+              const written = await diskCache.writeReleaseDetail(target, tag, data)
+              return {
+                kind: 'releases',
+                repo: data.fullName || target.fullName,
+                host: target.host,
+                tag: data.tagName || tag,
+                cached: false,
+                fetchedAt: written?.fetchedAt ?? data.fetchedAt,
+                ttlSeconds: RELEASE_TTL_SECONDS,
+                path: written?.path ?? resolveReleaseDetailPath(target, tag),
+                cacheRoot,
+                indexPath,
+                summary: `Release ${data.tagName || tag}${data.name ? `: ${data.name}` : ''}`,
+              }
+            } catch (error) {
+              const failure = classifyGhError(error, target.host)
+              throw new Error(failure.loginCommand ? `${failure.message} (${failure.loginCommand})` : failure.message, { cause: error })
+            }
+          }
+          if (!force) {
+            const cached = await diskCache.readCachedReleasesIndex(target)
+            if (cached?.fresh) {
+              return {
+                kind: 'releases',
+                repo: target.fullName,
+                host: target.host,
+                cached: true,
+                fetchedAt: cached.fetchedAt,
+                ttlSeconds: cached.ttlSeconds,
+                path: cached.path,
+                cacheRoot: cached.cacheRoot,
+                indexPath: cached.indexPath,
+                summary: `${target.fullName}: ${cached.data?.releases?.length ?? 0} releases`,
+              }
+            }
+          }
+          try {
+            const data = await fetchGitHubReleases(target, signal, { allowedHosts })
+            const written = await diskCache.writeReleasesIndex(target, data)
+            return {
+              kind: 'releases',
+              repo: data.fullName || target.fullName,
+              host: target.host,
+              cached: false,
+              fetchedAt: written?.fetchedAt ?? data.fetchedAt,
+              ttlSeconds: RELEASE_TTL_SECONDS,
+              path: written?.path ?? resolveReleasesIndexPath(target),
+              cacheRoot,
+              indexPath,
+              summary: `${target.fullName}: ${data.releases.length} releases`,
+            }
+          } catch (error) {
+            const failure = classifyGhError(error, target.host)
+            throw new Error(failure.loginCommand ? `${failure.message} (${failure.loginCommand})` : failure.message, { cause: error })
+          }
+        }
+
+        const ref = await resolveTargetDefaultRef(target, args?.ref, signal)
+        const refSegment = encodeTreeRefSegment(ref)
+        if (!refSegment) {
+          throw new Error(`Invalid git ref "${ref}".`)
+        }
+
+        if (kind === 'tree') {
+          const targetPath = rawPathArg
+            ? resolveTreeFilePath(target, refSegment, rawPathArg)
+            : resolveTreeDir(target, refSegment)
+          if (!targetPath) throw new Error(`Invalid tree path "${rawPathArg}".`)
+          if (!force) {
+            const manifestRec = await diskCache.readTreeManifest(target, refSegment)
+            const ttlMs = (manifestRec?.ttlSeconds || TREE_TTL_SECONDS) * 1000
+            const scopedTs = manifestRec?.data?.scopedSubPaths?.[rawPathArg]
+            const freshHit = manifestRec?.data && (
+              (!manifestRec.data.truncated && manifestRec.fresh)
+              || (manifestRec.data.truncated && Number.isFinite(scopedTs) && Date.now() - scopedTs <= ttlMs)
+            )
+            if (freshHit) {
+              return {
+                kind: 'tree',
+                repo: target.fullName,
+                host: target.host,
+                ref,
+                ...(rawPathArg ? { subPath: rawPathArg } : {}),
+                cached: true,
+                fetchedAt: manifestRec.fetchedAt,
+                ttlSeconds: manifestRec.ttlSeconds,
+                path: targetPath,
+                cacheRoot,
+                indexPath,
+                summary: `${target.fullName}@${ref}${rawPathArg ? `/${rawPathArg}` : ''}: ${Object.keys(manifestRec.data.entries ?? {}).length} entries`,
+              }
+            }
+          }
+          try {
+            const treeData = await fetchGitHubRepoTree(target, ref, rawPathArg, signal, { allowedHosts })
+            const written = await diskCache.writeTreeListing(target, refSegment, treeData)
+            return {
+              kind: 'tree',
+              repo: target.fullName,
+              host: target.host,
+              ref,
+              ...(rawPathArg ? { subPath: rawPathArg } : {}),
+              cached: false,
+              fetchedAt: written?.fetchedAt ?? treeData.fetchedAt,
+              ttlSeconds: TREE_TTL_SECONDS,
+              path: targetPath,
+              cacheRoot,
+              indexPath,
+              summary: `${target.fullName}@${ref}${rawPathArg ? `/${rawPathArg}` : ''}: ${treeData.entries.length} entries${treeData.truncated ? ' (directory-scoped)' : ''}`,
+            }
+          } catch (error) {
+            const failure = classifyGhError(error, target.host)
+            throw new Error(failure.loginCommand ? `${failure.message} (${failure.loginCommand})` : failure.message, { cause: error })
+          }
+        }
+
+        const fileTargetPath = resolveTreeFilePath(target, refSegment, rawPathArg)
+        if (!fileTargetPath) throw new Error(`Invalid repository file path "${rawPathArg}".`)
+        if (!force) {
+          const manifestRec = await diskCache.readTreeManifest(target, refSegment)
+          const entry = manifestRec?.data?.entries?.[rawPathArg]
+          const hydrated = await diskCache.isTreeFileHydrated(target, refSegment, rawPathArg, manifestRec?.data)
+          const ttlMs = (manifestRec?.ttlSeconds || TREE_TTL_SECONDS) * 1000
+          if (hydrated && Number.isFinite(entry?.hydratedAt) && Date.now() - entry.hydratedAt <= ttlMs) {
+            return {
+              kind: 'file',
+              repo: target.fullName,
+              host: target.host,
+              ref,
+              subPath: rawPathArg,
               cached: true,
-              fetchedAt: cached.fetchedAt,
-              ttlSeconds: cached.ttlSeconds,
-              path: cached.path,
-              cacheRoot: cached.cacheRoot,
-              indexPath: cached.indexPath,
-              summary: formatChecksSummary(cached.data),
+              fetchedAt: entry.hydratedAt,
+              ttlSeconds: TREE_TTL_SECONDS,
+              path: fileTargetPath,
+              cacheRoot,
+              indexPath,
+              summary: `${target.fullName}@${ref}:${rawPathArg} (${entry.bytes ?? entry.size ?? 0} bytes)`,
             }
           }
         }
         try {
-          const checks = await loadPrChecks(target, number, force, signal)
-          let written = await diskCache.readCachedPrChecks(target, number)
-          if (!written || written.fetchedAt < (checks.fetchedAt || 0)) {
-            written = await diskCache.writePrChecks(target, checks)
+          const fileRes = await fetchGitHubFileContent(target, ref, rawPathArg, signal, { allowedHosts })
+          if (fileRes.kind === 'dir') {
+            const written = await diskCache.writeTreeListing(target, refSegment, {
+              ref,
+              commitSha: null,
+              truncated: true,
+              scopedSubPath: rawPathArg,
+              entries: fileRes.entries,
+              fetchedAt: fileRes.fetchedAt,
+            })
+            return {
+              kind: 'file',
+              repo: target.fullName,
+              host: target.host,
+              ref,
+              subPath: rawPathArg,
+              cached: false,
+              fetchedAt: written?.fetchedAt ?? fileRes.fetchedAt,
+              ttlSeconds: TREE_TTL_SECONDS,
+              path: fileTargetPath,
+              cacheRoot,
+              indexPath,
+              summary: `${target.fullName}@${ref}:${rawPathArg} (directory, ${fileRes.entries.length} entries)`,
+            }
           }
+          const written = await diskCache.writeTreeFile(target, refSegment, rawPathArg, fileRes.text, {
+            ref,
+            sha: fileRes.sha,
+            size: fileRes.size,
+            binary: fileRes.binary,
+            fetchedAt: fileRes.fetchedAt,
+          })
           return {
-            kind: 'checks',
-            repo: checks.remote?.fullName || target.fullName,
-            host: checks.remote?.host || target.host,
-            number,
+            kind: 'file',
+            repo: target.fullName,
+            host: target.host,
+            ref,
+            subPath: rawPathArg,
             cached: false,
-            fetchedAt: written?.fetchedAt ?? checks.fetchedAt ?? Date.now(),
-            ttlSeconds: CHECKS_TTL_SECONDS,
-            path: written?.path ?? resolvePrChecksPath(target, number),
+            fetchedAt: written?.fetchedAt ?? fileRes.fetchedAt,
+            ttlSeconds: TREE_TTL_SECONDS,
+            path: written?.path ?? fileTargetPath,
             cacheRoot,
             indexPath,
-            summary: formatChecksSummary(checks),
+            summary: `${target.fullName}@${ref}:${rawPathArg} (${fileRes.size} bytes${fileRes.binary ? ', binary omitted' : (fileRes.truncated ? ', truncated' : '')})`,
           }
         } catch (error) {
           const failure = classifyGhError(error, target.host)
