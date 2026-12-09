@@ -8,7 +8,7 @@ import { AcpConnection, RpcError } from './transport.js'
 import { PiRpcConnection } from './pi-rpc.js'
 import { WorkbenchStore } from './store.js'
 import { advertisedModels, advertisedModes, inputModalities, modelContextWindow, modelDetails, parseContextSize, resolveInitialConfigOptions, resolveModeId } from './models.js'
-import { acpToolNameOf, compactContextPolicy, extractAgentMeta, extractToolStartInput, isGrokBuildProtocol, resolveAdapter } from './adapters.js'
+import { acpToolNameOf, compactContextPolicy, createInlineTurnError, extractAgentMeta, extractToolStartInput, isGrokBuildProtocol, parseInlineTurnError, resolveAdapter } from './adapters.js'
 import { contextWindow, promptResultUsage, rateLimitInfo } from './usage.js'
 import { decodeByteText } from './native-tools.js'
 import {
@@ -63,7 +63,6 @@ const CLIENT_CAPABILITY_META = { parameterizedModelPicker: true }
 const ASYNC_WAKEUP_SETTLE_MS = 1_500
 const ASYNC_WAKEUP_SILENT_SETTLE_MS = 15_000
 const ASYNC_WAKEUP_IDLE_TIMEOUT_MS = 120_000
-const ASYNC_WAKEUP_TERMINAL_ALERT_RE = /^\s*(?:⚠|⚠️)\s*(?:individual\s+quota\s+reached|quota\s+(?:reached|exceeded|limit)|rate\s+limit)/iu
 const DEFAULT_PROBE_TIMEOUT_MS = 90_000
 const AGY_VERSION_TIMEOUT_MS = 8_000
 const AGY_VERSION_CACHE_LIMIT = 32
@@ -1844,6 +1843,21 @@ export class Workbench {
     if (!runtime.replaying && topLevel && !agySubagentIdOf(update) && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')) {
       this.trackBackgroundTask(session, runtime, update, event.at)
     }
+    if (!runtime.replaying && runtime.turnId && topLevel && runtime.adapter?.inlineTurnErrors) {
+      if (update.sessionUpdate === 'agent_message_chunk') {
+        const chunkText = update.content?.type === 'text' && typeof update.content.text === 'string' ? update.content.text : ''
+        const inlineError = parseInlineTurnError(chunkText)
+        if (inlineError) runtime.pendingInlineError = { ...inlineError, seq: event?.seq ?? null }
+        else if (chunkText !== '' || (update.content && update.content.type !== 'text')) runtime.pendingInlineError = null
+      } else if (
+        update.sessionUpdate === 'agent_thought_chunk'
+        || update.sessionUpdate === 'tool_call'
+        || update.sessionUpdate === 'plan'
+        || update.sessionUpdate === 'plan_update'
+      ) {
+        runtime.pendingInlineError = null
+      }
+    }
     if (!runtime.replaying && runtime.turnId && runtime.adapter?.asyncToolWakeup && topLevel) {
       this.trackAsyncWakeup(session, runtime, update)
     }
@@ -2250,7 +2264,7 @@ export class Workbench {
         if (state) {
           state.hasMessageOutput = true
           const text = update.content?.type === 'text' && typeof update.content.text === 'string' ? update.content.text : ''
-          const delay = ASYNC_WAKEUP_TERMINAL_ALERT_RE.test(text) ? this.asyncWakeupSettleMs : this.asyncWakeupIdleTimeoutMs
+          const delay = parseInlineTurnError(text) ? this.asyncWakeupSettleMs : this.asyncWakeupIdleTimeoutMs
           this.syncDeferredIdleTimer(session, runtime, state, delay)
         }
         break
@@ -2296,6 +2310,7 @@ export class Workbench {
     runtime.openCallMeta = new Map()
     runtime.openBackgroundCalls = runtime.adapter?.asyncToolWakeup ? new Set() : null
     runtime.deferredEnd = null
+    runtime.pendingInlineError = null
     runtime.canceling = false
     const turnId = runtime.turnId
     session.stopReason = null
@@ -2315,9 +2330,9 @@ export class Workbench {
       finished = true
       clearTimeout(runtime.cancelTimer)
       this.clearDeferredEnd(runtime)
-      this.expire(session, runtime, 'turn-finished')
-      this.settleTurnBackgroundTasks(runtime, turnId, result?.stopReason === 'cancelled' ? 'cancelled' : 'completed')
-      session.stopReason = result.stopReason ?? null
+      const inlineError = !runtime.canceling && result?.stopReason !== 'cancelled' && result?.stopReason !== 'refusal'
+        ? runtime.pendingInlineError
+        : null
       const pUsage = promptResultUsage(result)
       if (pUsage?.contextUsed > 0 && session.remoteId) {
         const activeModelId = pUsage.modelId
@@ -2354,6 +2369,26 @@ export class Workbench {
       runtime.canceling = false
       runtime.openCallMeta = null
       runtime.openBackgroundCalls = null
+      runtime.pendingInlineError = null
+      if (inlineError) {
+        this.expire(session, runtime, 'turn-error')
+        this.settleTurnBackgroundTasks(runtime, turnId, 'failed')
+        session.stopReason = null
+        session.turnError = inlineError.message
+        this.record(session, 'turn-error', {
+          turnId,
+          message: inlineError.message,
+          code: inlineError.code,
+          ...(inlineError.status !== undefined ? { status: inlineError.status } : {}),
+          ...(Number.isInteger(inlineError.seq) ? { supersededSeq: inlineError.seq } : {}),
+          ...(result?.usage ? { usage: result.usage } : {}),
+        })
+        try { await this.transition(session, 'idle') } catch (failure) { await this.failed(session, runtime, failure) }
+        throw createInlineTurnError(inlineError, result)
+      }
+      this.expire(session, runtime, 'turn-finished')
+      this.settleTurnBackgroundTasks(runtime, turnId, result?.stopReason === 'cancelled' ? 'cancelled' : 'completed')
+      session.stopReason = result.stopReason ?? null
       this.record(session, 'turn-result', { turnId, ...result })
       await this.transition(session, 'idle')
       return result
@@ -2405,6 +2440,7 @@ export class Workbench {
         runtime.canceling = false
         runtime.openCallMeta = null
         runtime.openBackgroundCalls = null
+        runtime.pendingInlineError = null
         const turnErrorMessage = formatErrorMessage(error, 'ACP request failed')
         session.turnError = turnErrorMessage
         this.record(session, 'turn-error', { turnId, message: turnErrorMessage, code: error?.code })
@@ -2630,6 +2666,7 @@ export class Workbench {
     this.clearBackgroundTaskTimers(runtime)
     runtime.openCallMeta = null
     runtime.openBackgroundCalls = null
+    runtime.pendingInlineError = null
     const message = formatErrorMessage(error, 'ACP session failed')
     deferred?.abort(error instanceof Error ? error : new Error(message))
     session.lastError = message
@@ -2661,6 +2698,7 @@ export class Workbench {
     this.clearBackgroundTaskTimers(runtime)
     runtime.openCallMeta = null
     runtime.openBackgroundCalls = null
+    runtime.pendingInlineError = null
     deferred?.abort(new Error(`Session disconnected: ${reason}`))
     runtime.shutdown = (async () => {
       try {

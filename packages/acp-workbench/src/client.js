@@ -769,7 +769,14 @@ window.__ModuleLoader__.load({
         return state
       }
       let section = 0, progressSeq = 0, connectionSeq = 0
+      const supersededSeqs = new Set()
       for (const event of events) {
+        if (event.type === 'turn-error' && Number.isInteger(event.data?.supersededSeq)) {
+          supersededSeqs.add(event.data.supersededSeq)
+        }
+      }
+      for (const event of events) {
+        if (supersededSeqs.has(event.seq)) continue
         const data = event.data ?? {}
         const update = updateOf(event)
         const agyState = agyStateFor(data.turnId)
@@ -2553,7 +2560,9 @@ window.__ModuleLoader__.load({
                 data.message || data.reason ? h('span', { className: 'aw-ellipsis', title: data.message ?? data.reason }, `· ${data.message ?? data.reason}`) : null)
             }
             case 'turn-result': return h('div', { className: 'aw-event' }, t('stopReason', { reason: data.stopReason ?? '—' }))
-            case 'turn-error': return h('div', { className: 'aw-event', 'data-tone': 'error' }, t('turnError', { message: data.message ?? '' }))
+            case 'turn-error': return h('div', { className: 'aw-event', 'data-tone': 'error' },
+              h('span', null, t('turnError', { message: data.message ?? '' })),
+              typeof data.code === 'string' && data.code ? h(Tag, { tone: 'quiet' }, data.code) : null)
             case 'configuration-error': return h('div', { className: 'aw-event', 'data-tone': 'error' }, t('configError', { message: data.message ?? '' }))
             case 'interaction': return h('div', { className: 'aw-event' }, h(IconInfoOutlineRegular, { size: 14 }),
               h('span', { className: 'aw-ellipsis' }, t('event.interaction', { title: data.params?.toolCall?.title ?? data.params?.name ?? data.params?.title ?? data.params?.message ?? t(data.kind === 'plan' ? 'kind.plan' : data.kind ?? 'permission') })))

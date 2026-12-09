@@ -74,6 +74,8 @@ const ADAPTERS = {
     mapDefaultToAuto: false,
     probePerModelConfig: false,
     asyncToolWakeup: true,
+    // external: Antigravity ACP emits upstream/API failures as a standalone "\n⚠ <error>\n" agent_message_chunk followed by stopReason "end_turn" instead of rejecting session/prompt
+    inlineTurnErrors: true,
     compactMcpBridge: true,
     promptUsageScope: 'turn',
     stepUsageFromWindow: true,
@@ -446,4 +448,57 @@ export function compactContextPolicy(policy, adapter) {
     if (resolved[key] !== base[key]) compact[key] = resolved[key]
   }
   return compact
+}
+
+const MAX_INLINE_TURN_ERROR_CHARS = 4096
+const INLINE_ERROR_ENVELOPE_RE = /^\r?\n(?:⚠|⚠️)[ \t]+([\s\S]+?)\r?\n$/u
+const INLINE_ERROR_KNOWN_RE = /^\s*(?:⚠|⚠️)[ \t]+((?:[A-Z][A-Z0-9_]{2,}\s*\(code\s+\d{3}\)|[^\r\n]{1,120}\(code\s+\d{3}\)\s*[:：]|rpc:\s*[^\r\n]+\(code\s+\d{3}\)|individual\s+quota\s+reached|quota\s+(?:reached|exceeded|limit|exhausted)|rate\s+limit)[\s\S]*)$/iu
+const INLINE_HTTP_STATUS_RE = /\(\s*code\s+(\d{3})\s*\)|\bHTTP(?:\s+status)?[\s:]+(\d{3})\b|\bstatus(?:\s+code)?[\s:=]+(\d{3})\b/iu
+const INLINE_QUOTA_RE = /\b(?:individual\s+quota\s+reached|quota\s+(?:reached|exceeded|limit|exhausted))\b/iu
+const INLINE_RATE_LIMIT_RE = /\b(?:rate\s+limit|too\s+many\s+requests|resource_exhausted)\b/iu
+const INLINE_TIMEOUT_RE = /\b(?:deadline_exceeded|timed?\s*out)\b/iu
+const INLINE_SERVER_RE = /^(?:INTERNAL|UNAVAILABLE|DATA_LOSS)\b/u
+const INLINE_INVALID_RE = /^(?:INVALID_ARGUMENT|FAILED_PRECONDITION|OUT_OF_RANGE)\b/u
+const INLINE_NOT_FOUND_RE = /^NOT_FOUND\b/u
+
+function classifyInlineTurnError(message) {
+  const statusMatch = INLINE_HTTP_STATUS_RE.exec(message)
+  const rawStatus = statusMatch ? Number(statusMatch[1] ?? statusMatch[2] ?? statusMatch[3]) : NaN
+  const status = Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : undefined
+  if (status !== undefined) return { code: `HTTP_${status}`, status }
+  if (INLINE_QUOTA_RE.test(message)) return { code: 'QUOTA_EXCEEDED' }
+  if (INLINE_RATE_LIMIT_RE.test(message)) return { code: 'RATE_LIMIT' }
+  if (INLINE_TIMEOUT_RE.test(message)) return { code: 'TIMEOUT' }
+  if (INLINE_SERVER_RE.test(message)) return { code: 'SERVER' }
+  if (INLINE_INVALID_RE.test(message)) return { code: 'INVALID_REQUEST' }
+  if (INLINE_NOT_FOUND_RE.test(message)) return { code: 'HTTP_404' }
+  return { code: 'ACP_ERROR' }
+}
+
+export function parseInlineTurnError(text) {
+  if (typeof text !== 'string' || text.length === 0 || text.length > MAX_INLINE_TURN_ERROR_CHARS) return null
+  const match = INLINE_ERROR_ENVELOPE_RE.exec(text) ?? INLINE_ERROR_KNOWN_RE.exec(text)
+  if (!match) return null
+  const message = match[1].trim()
+  if (!message) return null
+  const { code, status } = classifyInlineTurnError(message)
+  return {
+    message,
+    code,
+    ...(status !== undefined ? { status } : {}),
+    raw: text,
+  }
+}
+
+export function createInlineTurnError(parsed, promptResult = null) {
+  const error = new Error(parsed.message)
+  error.code = parsed.code
+  error.failure = Object.freeze({
+    message: parsed.message,
+    code: parsed.code,
+    ...(parsed.status !== undefined ? { status: parsed.status } : {}),
+  })
+  error.inlineTurnError = true
+  if (promptResult) error.promptResult = promptResult
+  return error
 }

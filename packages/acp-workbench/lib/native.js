@@ -32,7 +32,7 @@ import {
 } from './models.js'
 import { allocateSubagentName, extractToolImages, hasToolInput, isToolTerminal, makeCallId, mapPlanTodos, mapToolCall, mapToolResult, mcpIdentity } from './native-tools.js'
 import { toAskQuestionArgs } from './forms.js'
-import { acpToolNameOf, booleanSelectValues, compactContextPolicy, isGrokBuildProtocol, isInteractivePermission, normalizeContextPolicy, resolveAdapter } from './adapters.js'
+import { acpToolNameOf, booleanSelectValues, compactContextPolicy, createInlineTurnError, isGrokBuildProtocol, isInteractivePermission, normalizeContextPolicy, parseInlineTurnError, resolveAdapter } from './adapters.js'
 import {
   ensureDshFsDirectories,
   formatDshFsIndex,
@@ -929,6 +929,7 @@ class AcpTurn {
     this.settled = false
     this.result = null
     this.failure = null
+    this.pendingInlineError = null
     this.finalized = false
     this.cleaned = false
     this.started = false
@@ -941,6 +942,28 @@ class AcpTurn {
     this.prevStepAt = 0
     this.hasEmittedStepUsage = false
     this.emittedUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 }
+  }
+
+  pushReplyText(text, messageId) {
+    if (typeof text !== 'string' || text === '') return
+    this.queue.push({ kind: 'text', text, messageId })
+    if (this.replyHead.length < 320) {
+      this.replyHead += text.slice(0, 320 - this.replyHead.length)
+      const preview = compactPreview(this.replyHead)
+      if (this.run && preview && this.run.preview !== preview) {
+        this.run.preview = preview
+        if (this.session && this.agent.session.header.origin === 'subagent') {
+          this.native.manager.notifyStream?.(this.session.id, 1_000)
+        }
+      }
+    }
+  }
+
+  flushPendingInlineError() {
+    if (!this.pendingInlineError) return
+    const pending = this.pendingInlineError
+    this.pendingInlineError = null
+    this.pushReplyText(pending.raw, pending.messageId)
   }
 
   hasQueued() {
@@ -1412,6 +1435,7 @@ class AcpTurn {
         return
       }
 
+      if (kind === 'tool_call' || !this.toolByAcpId.has(update.toolCallId)) this.flushPendingInlineError()
       this.ingestTopToolUpdate(update)
       if (this.run && update.status !== 'completed' && update.status !== 'failed') {
         const label = compactPreview(update.title || acpToolNameOf(update), 80)
@@ -1443,7 +1467,10 @@ class AcpTurn {
       const text = content?.type === 'text' ? content.text
         : content?.type === 'resource' && typeof content.resource?.text === 'string' ? content.resource.text
           : content?.type ? pointer(content) : null
-      if (typeof text === 'string' && text !== '') this.queue.push({ kind: 'thought', text, messageId: update.messageId })
+      if (typeof text === 'string' && text !== '') {
+        this.flushPendingInlineError()
+        this.queue.push({ kind: 'thought', text, messageId: update.messageId })
+      }
       this.wake()
       return
     }
@@ -1451,23 +1478,24 @@ class AcpTurn {
     if (kind === 'agent_message_chunk') {
       const content = update.content
       if (content?.type === 'image') {
+        this.flushPendingInlineError()
         this.queue.push({ kind: 'image', content })
       } else if (content?.type) {
         const text = content.type === 'text' ? content.text
           : content.type === 'resource' && typeof content.resource?.text === 'string' ? content.resource.text
             : pointer(content)
         if (typeof text === 'string' && text !== '') {
-          this.queue.push({ kind: 'text', text, messageId: update.messageId })
-          if (this.replyHead.length < 320) {
-            this.replyHead += text.slice(0, 320 - this.replyHead.length)
-            const preview = compactPreview(this.replyHead)
-            if (this.run && preview && this.run.preview !== preview) {
-              this.run.preview = preview
-              if (this.session && this.agent.session.header.origin === 'subagent') {
-                this.native.manager.notifyStream?.(this.session.id, 1_000)
-              }
-            }
+          const inlineError = content.type === 'text' && this.adapterForSession()?.inlineTurnErrors
+            ? parseInlineTurnError(text)
+            : null
+          if (inlineError) {
+            this.flushPendingInlineError()
+            this.pendingInlineError = { ...inlineError, messageId: update.messageId }
+            this.wake()
+            return
           }
+          this.flushPendingInlineError()
+          this.pushReplyText(text, update.messageId)
         }
       }
       this.wake()
@@ -1478,12 +1506,14 @@ class AcpTurn {
     if (plan?.type === 'items') {
       const todos = mapPlanTodos(plan.entries)
       if (todos.length || (this.lastTodoJson !== null && this.lastTodoJson !== '[]')) {
+        this.flushPendingInlineError()
         this.queue.push({ kind: 'todo', todos })
       }
       this.wake()
       return
     }
     if (plan?.type === 'markdown' && typeof plan.content === 'string' && plan.content.trim()) {
+      this.flushPendingInlineError()
       const header = typeof plan.path === 'string' && plan.path.trim() ? `**Plan** (\`${plan.path.trim()}\`)\n\n` : ''
       this.queue.push({ kind: 'text', text: `\n\n${header}${plan.content.trim()}\n` })
       this.wake()
@@ -1493,6 +1523,7 @@ class AcpTurn {
     if (kind === 'plan' && Array.isArray(update.entries)) {
       const todos = mapPlanTodos(update.entries)
       if (todos.length || (this.lastTodoJson !== null && this.lastTodoJson !== '[]')) {
+        this.flushPendingInlineError()
         this.queue.push({ kind: 'todo', todos })
       }
       this.wake()
@@ -1700,7 +1731,10 @@ class AcpTurn {
       }
       this.run.to = this.session.eventSeq
       this.run.finishedAt = timestamp()
+      if (this.turnUsage) this.run.usage = this.turnUsage
+      if (this.turnTps !== undefined) this.run.tps = this.turnTps
       await this.native.manager.store.saveSession(this.session)
+      await this.native.manager.store.flush()
       this.native.manager.changed(this.session.id)
     }
     await this.cleanup()
@@ -1709,6 +1743,7 @@ class AcpTurn {
   async cleanup(endReason) {
     if (this.cleaned) return
     this.cleaned = true
+    this.pendingInlineError = null
     this.pendingCodemodeSinks.length = 0
     this.readyDeferred.resolve(false)
     this.settleOpenSubCalls({ aborted: this.controller.signal.aborted })
@@ -1892,8 +1927,8 @@ class AcpTurn {
     }
 
     if (!this.settled && !this.hasQueued()) await Promise.resolve()
-    const concluded = this.settled && !this.failure && !signal.aborted && !this.controller.signal.aborted
-      && this.result?.stopReason !== 'cancelled' && !this.hasQueued()
+    const concluded = this.settled && !this.failure && !this.pendingInlineError && !signal.aborted && !this.controller.signal.aborted
+      && this.result?.stopReason !== 'cancelled' && this.result?.stopReason !== 'refusal' && !this.hasQueued()
     if (concluded) {
       this.recordTurnUsage()
       await this.finalizeTurn()
@@ -2113,6 +2148,28 @@ class AcpTurn {
         const stepUsage = this.consumePendingStepUsage()
         if (stepUsage) yield { type: 'usage', usage: stepUsage }
         yield { type: 'finish', reason: { kind: 'stop' }, replayState: { response: { acp: this.acpCheckpoint() } } }
+        return
+      }
+
+      const inlineFailure = this.failure?.inlineTurnError && this.failure.failure
+        ? this.failure
+        : (!this.failure && this.pendingInlineError && this.result?.stopReason !== 'cancelled' && this.result?.stopReason !== 'refusal')
+          ? createInlineTurnError(this.pendingInlineError, this.result)
+          : null
+      if (inlineFailure) {
+        this.pendingInlineError = null
+        if (inlineFailure.promptResult && !this.result) this.result = inlineFailure.promptResult
+        const turnUsage = this.recordTurnUsage()
+        const emittedUsage = turnUsage
+          ? reconcileFinalStepUsage(turnUsage, this.emittedUsage)
+          : this.consumePendingStepUsage()
+        await this.failTurn(inlineFailure)
+        if (emittedUsage) yield { type: 'usage', usage: turnUsage ? { ...emittedUsage, outputTokensScope: 'turn' } : emittedUsage }
+        yield {
+          type: 'finish',
+          reason: { kind: 'error', failure: inlineFailure.failure },
+          replayState: { response: { acp: this.acpCheckpoint() } },
+        }
         return
       }
 
