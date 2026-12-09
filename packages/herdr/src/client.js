@@ -455,6 +455,7 @@ window.__ModuleLoader__.load({
       const streams = new Map()
       const listeners = new Set()
       const seenStatus = new Map()
+      const mountedWorkspaceCounts = new Map()
 
       let state = {
         bridgeStatus: 'connecting',
@@ -464,6 +465,7 @@ window.__ModuleLoader__.load({
         readyEpoch: 0,
         restartSeqByAddr: {},
         rightTabAddrById: {},
+        mountedWorkspaceKeys: new Set(),
         homeDir: '',
         core: null,
         features: [],
@@ -1002,6 +1004,39 @@ window.__ModuleLoader__.load({
         emit()
       }
 
+      function registerWorkspaceSlot(workspaceId, path) {
+        const keys = []
+        if (workspaceId) keys.push(`id:${workspaceId}`)
+        const norm = normalizePath(path)
+        if (norm) keys.push(`path:${norm}`)
+        if (keys.length === 0) return () => {}
+        let changed = false
+        for (const key of keys) {
+          const prev = mountedWorkspaceCounts.get(key) || 0
+          mountedWorkspaceCounts.set(key, prev + 1)
+          if (prev === 0) changed = true
+        }
+        if (changed) {
+          state = { ...state, mountedWorkspaceKeys: new Set(mountedWorkspaceCounts.keys()) }
+          emit()
+        }
+        return () => {
+          let removed = false
+          for (const key of keys) {
+            const prev = mountedWorkspaceCounts.get(key) || 0
+            if (prev <= 1) {
+              if (mountedWorkspaceCounts.delete(key)) removed = true
+            } else {
+              mountedWorkspaceCounts.set(key, prev - 1)
+            }
+          }
+          if (removed && !disposed) {
+            state = { ...state, mountedWorkspaceKeys: new Set(mountedWorkspaceCounts.keys()) }
+            emit()
+          }
+        }
+      }
+
       function dispose() {
         disposed = true
         if (reconnectTimer !== null) {
@@ -1012,6 +1047,7 @@ window.__ModuleLoader__.load({
         failAllStreams('disposed')
         try { ws?.close(1000, 'dispose') } catch {}
         ws = null
+        mountedWorkspaceCounts.clear()
         listeners.clear()
       }
 
@@ -1039,6 +1075,7 @@ window.__ModuleLoader__.load({
         openPeek,
         openModal,
         toast,
+        registerWorkspaceSlot,
         dispose,
       }
     }
@@ -1074,6 +1111,13 @@ window.__ModuleLoader__.load({
         }
       }
       return best
+    }
+
+    function isWorkspaceMounted(owner, mountedKeys) {
+      if (!owner || !mountedKeys || mountedKeys.size === 0) return false
+      if (owner.workspaceId && mountedKeys.has(`id:${owner.workspaceId}`)) return true
+      const norm = normalizePath(owner.path)
+      return Boolean(norm && mountedKeys.has(`path:${norm}`))
     }
 
     let stagePromise = null
@@ -1438,13 +1482,21 @@ window.__ModuleLoader__.load({
               : null)
         }
 
+        const useIsoLayoutEffect = typeof window !== 'undefined' && typeof React.useLayoutEffect === 'function'
+          ? React.useLayoutEffect
+          : React.useEffect
+
         function WorkspaceExtraRows({ workspaceId, path, wide }) {
           const t = useT()
           const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
           const wsList = useWorkspacesList()
           const isActivePanel = usePanelActive()
-          if (!wide || !path || snap.liveTerminals.length === 0) return null
-          const normPath = normalizePath(path)
+          const normPath = path ? normalizePath(path) : ''
+          useIsoLayoutEffect(() => {
+            if (!wide || !normPath) return undefined
+            return store.registerWorkspaceSlot(workspaceId, normPath)
+          }, [wide, workspaceId, normPath])
+          if (!wide || !normPath || snap.liveTerminals.length === 0) return null
           const matched = []
           for (const term of snap.liveTerminals) {
             const parentAddr = resolveParentAddr(term)
@@ -1484,7 +1536,8 @@ window.__ModuleLoader__.load({
           if (!wide) return null
           const blocked = []
           const remote = []
-          const unmatched = []
+          const localFallback = []
+          let hasUnmountedWorkspaceTerm = false
           for (const term of snap.liveTerminals) {
             const w = statusWord(term)
             if (w === 'blocked' || w === 'error') blocked.push(term)
@@ -1492,20 +1545,27 @@ window.__ModuleLoader__.load({
             if (parentAddr && snap.terminalsByAddr.has(parentAddr)) continue
             if (term.machine) {
               remote.push(term)
-            } else if (!matchWorkspaceForTerminal(term, wsList)) {
-              unmatched.push(term)
+            } else {
+              const owner = matchWorkspaceForTerminal(term, wsList)
+              if (!owner) {
+                localFallback.push(term)
+              } else if (!isWorkspaceMounted(owner, snap.mountedWorkspaceKeys)) {
+                localFallback.push(term)
+                hasUnmountedWorkspaceTerm = true
+              }
             }
           }
           const blockedSet = new Set(blocked.map(x => x.addr))
           const remoteRest = remote.filter(term => !blockedSet.has(term.addr))
-          const unmatchedRest = unmatched.filter(term => !blockedSet.has(term.addr))
-          const totalRows = blocked.length + remoteRest.length + unmatchedRest.length
+          const localRest = localFallback.filter(term => !blockedSet.has(term.addr))
+          const totalRows = blocked.length + remoteRest.length + localRest.length
           if (totalRows === 0) return null
 
+          const localTitle = hasUnmountedWorkspaceTerm ? t('liveTerminals') : t('sectionOther')
           const groups = []
           if (blocked.length > 0) groups.push({ key: 'att', title: t('sectionAttention'), items: blocked, showChildren: false })
           if (remoteRest.length > 0) groups.push({ key: 'rem', title: t('sectionRemote'), items: remoteRest, showChildren: true })
-          if (unmatchedRest.length > 0) groups.push({ key: 'oth', title: t('sectionOther'), items: unmatchedRest, showChildren: true })
+          if (localRest.length > 0) groups.push({ key: 'oth', title: localTitle, items: localRest, showChildren: true })
 
           const headerTitle = groups.length === 1 ? groups[0].title : t('stageTitle')
           return h('div', { className: 'hrd-sb-section' },
