@@ -8,6 +8,7 @@ import {
   hasNulByte,
   writeFileAtomic,
 } from './dsh-fs.js'
+import { MAX_DESCRIPTION, RULE_MATCH_MODES, normalizeRulesList } from './smart-rules.js'
 
 export const MOUNT_ID = 'prefs-session-groups'
 export const PLUGIN_NAME = 'dsh-session-groups'
@@ -22,7 +23,7 @@ const MAX_ID = 200
 const WATCH_DEBOUNCE_MS = 120
 const MAX_FILE_BYTES = 512 * 1024
 const TOP_ALLOWED_KEYS = ['groups']
-const GROUP_ALLOWED_KEYS = ['id', 'name', 'sessionIds', 'pinned']
+const GROUP_ALLOWED_KEYS = ['id', 'name', 'kind', 'description', 'autoAssign', 'ruleMatch', 'rules', 'sessionIds', 'pinned']
 const YAML_SPECIAL_START_RE = /^[-?:,[\]{}#&*!|>'"%@`~]/
 const YAML_BOOL_NULL_RE = /^(?:true|false|null|yes|no|on|off|~|\.inf|-\.inf|\.nan)$/i
 const YAML_NUM_RE = /^[+-]?(?:0|[1-9]\d*|0x[0-9a-fA-F]+|0o[0-7]+)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
@@ -32,7 +33,7 @@ export const PREFS_SCHEMA_MD = [
   '',
   'One plugin per file (never shared across plugins):',
   '- `model-favorites.yaml` [rw, owner: dsh-model-favorites] - `{ favorites: [{ provider, model }] }` (max 200)',
-  '- `session-groups.yaml` [rw, owner: dsh-session-groups] - `{ groups: [{ id, name (<=80), sessionIds, pinned }] }` (max 200 groups)',
+  '- `session-groups.yaml` [rw, owner: dsh-session-groups] - `{ groups: [{ id, name (<=80), kind? (manual|smart), description? (<=200), autoAssign?, ruleMatch? (all|any), rules?, sessionIds, pinned }] }` (max 200 groups)',
   '- `cheat-sheet.yaml` [rw, owner: dsh-cheat-sheet] - `{ pinned: ["skill-a", "skill-b"] }`',
   '',
   'Read-only mirrors (managed via Web UI / profile configEditor / dedicated tools, never edit on disk):',
@@ -67,9 +68,31 @@ export function serializeSessionGroupsYaml(groups) {
   if (list.length === 0) return 'groups: []\n'
   const lines = ['groups:']
   for (const g of list) {
+    const isSmart = g.kind === 'smart'
     lines.push(`  - id: ${formatYamlString(g.id)}`)
     lines.push(`    name: ${formatYamlString(g.name)}`)
-    const sessionIds = Array.isArray(g.sessionIds) ? g.sessionIds : []
+    if (isSmart) {
+      lines.push('    kind: smart')
+    }
+    if (typeof g.description === 'string' && g.description.trim()) {
+      lines.push(`    description: ${formatYamlString(g.description.trim())}`)
+    }
+    if (!isSmart && g.autoAssign === true) {
+      lines.push('    autoAssign: true')
+    }
+    if (isSmart) {
+      lines.push(`    ruleMatch: ${g.ruleMatch === 'any' ? 'any' : 'all'}`)
+      const rules = Array.isArray(g.rules) ? g.rules : []
+      if (rules.length === 0) {
+        lines.push('    rules: []')
+      } else {
+        lines.push('    rules:')
+        for (const expr of rules) {
+          lines.push(`      - ${formatYamlString(expr)}`)
+        }
+      }
+    }
+    const sessionIds = isSmart ? [] : (Array.isArray(g.sessionIds) ? g.sessionIds : [])
     if (sessionIds.length === 0) {
       lines.push('    sessionIds: []')
     } else {
@@ -78,7 +101,7 @@ export function serializeSessionGroupsYaml(groups) {
         lines.push(`      - ${formatYamlString(sid)}`)
       }
     }
-    const pinned = Array.isArray(g.pinned) ? g.pinned : []
+    const pinned = isSmart ? [] : (Array.isArray(g.pinned) ? g.pinned : [])
     if (pinned.length === 0) {
       lines.push('    pinned: []')
     } else {
@@ -102,9 +125,16 @@ function arraysEqual(a, b) {
 export function groupsEqual(a, b) {
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
   for (let i = 0; i < a.length; i += 1) {
-    if (a[i].id !== b[i].id || a[i].name !== b[i].name) return false
-    if (!arraysEqual(a[i].sessionIds, b[i].sessionIds)) return false
-    if (!arraysEqual(a[i].pinned, b[i].pinned)) return false
+    const ga = a[i]
+    const gb = b[i]
+    if (ga.id !== gb.id || ga.name !== gb.name) return false
+    if ((ga.kind === 'smart' ? 'smart' : 'manual') !== (gb.kind === 'smart' ? 'smart' : 'manual')) return false
+    if ((ga.description || '') !== (gb.description || '')) return false
+    if (Boolean(ga.autoAssign) !== Boolean(gb.autoAssign)) return false
+    if ((ga.ruleMatch || 'all') !== (gb.ruleMatch || 'all')) return false
+    if (!arraysEqual(ga.rules ?? [], gb.rules ?? [])) return false
+    if (!arraysEqual(ga.sessionIds, gb.sessionIds)) return false
+    if (!arraysEqual(ga.pinned, gb.pinned)) return false
   }
   return true
 }
@@ -814,6 +844,92 @@ export function validateSessionGroupsText(targetPath, rawText) {
       })
     }
 
+    const rawKind = rawGroup.kind === undefined || rawGroup.kind === null ? 'manual' : rawGroup.kind
+    if (rawKind !== 'manual' && rawKind !== 'smart') {
+      return makeError(targetPath, 'invalid_field', {
+        line: itemLine,
+        field: `groups[${idx}].kind`,
+        got: rawKind,
+        allowed: ['manual', 'smart'],
+        hint: 'Group kind must be "manual" or "smart".',
+      })
+    }
+    const isSmart = rawKind === 'smart'
+
+    let description = ''
+    if (rawGroup.description !== undefined && rawGroup.description !== null) {
+      if (typeof rawGroup.description !== 'string' || rawGroup.description.includes('\0') || rawGroup.description.includes('\r') || rawGroup.description.includes('\n')) {
+        return makeError(targetPath, 'invalid_field', {
+          line: itemLine,
+          field: `groups[${idx}].description`,
+          got: rawGroup.description,
+          allowed: [`single-line string (0..${MAX_DESCRIPTION} chars)`],
+          hint: `Description must be a single-line string (<= ${MAX_DESCRIPTION} chars).`,
+        })
+      }
+      description = rawGroup.description.trim()
+      if (description.length > MAX_DESCRIPTION) {
+        return makeError(targetPath, 'size_limit_exceeded', {
+          line: itemLine,
+          field: `groups[${idx}].description`,
+          got: description.length,
+          allowed: `0..${MAX_DESCRIPTION}`,
+          hint: `Description must be at most ${MAX_DESCRIPTION} characters.`,
+        })
+      }
+    }
+
+    let autoAssign = false
+    if (rawGroup.autoAssign !== undefined && rawGroup.autoAssign !== null) {
+      if (typeof rawGroup.autoAssign !== 'boolean') {
+        return makeError(targetPath, 'invalid_field', {
+          line: itemLine,
+          field: `groups[${idx}].autoAssign`,
+          got: rawGroup.autoAssign,
+          allowed: ['true', 'false'],
+          hint: 'autoAssign must be a boolean.',
+        })
+      }
+      autoAssign = isSmart ? false : rawGroup.autoAssign
+    }
+
+    let ruleMatch = 'all'
+    let rules = []
+    if (isSmart) {
+      const rawMatch = rawGroup.ruleMatch === undefined || rawGroup.ruleMatch === null ? 'all' : rawGroup.ruleMatch
+      if (!RULE_MATCH_MODES.includes(rawMatch)) {
+        return makeError(targetPath, 'invalid_field', {
+          line: itemLine,
+          field: `groups[${idx}].ruleMatch`,
+          got: rawMatch,
+          allowed: RULE_MATCH_MODES,
+          hint: 'ruleMatch must be "all" or "any".',
+        })
+      }
+      ruleMatch = rawMatch
+      const checkedRules = normalizeRulesList(rawGroup.rules)
+      if (!checkedRules.ok) {
+        return makeError(targetPath, 'invalid_field', {
+          line: itemLine,
+          field: `groups[${idx}].rules`,
+          got: rawGroup.rules,
+          allowed: ['non-empty list of "<field> <op> <value>" expressions'],
+          hint: checkedRules.error,
+        })
+      }
+      rules = checkedRules.exprs
+    } else {
+      if (rawGroup.rules !== undefined && rawGroup.rules !== null && (!Array.isArray(rawGroup.rules) || rawGroup.rules.length > 0)) {
+        return makeError(targetPath, 'invalid_field', {
+          line: itemLine,
+          field: `groups[${idx}].rules`,
+          got: rawGroup.rules,
+          allowed: ['omitted for manual groups'],
+          hint: 'Set "kind: smart" to define rules on a group.',
+        })
+      }
+    }
+
     const rawSessionIds = rawGroup.sessionIds === undefined ? [] : rawGroup.sessionIds
     if (!Array.isArray(rawSessionIds)) {
       return makeError(targetPath, 'invalid_field', {
@@ -822,6 +938,15 @@ export function validateSessionGroupsText(targetPath, rawText) {
         got: rawSessionIds,
         allowed: ['YAML list of session ID strings (or [])'],
         hint: 'sessionIds must be a YAML list of session IDs (use "sessionIds: []" when empty).',
+      })
+    }
+    if (isSmart && rawSessionIds.length > 0) {
+      return makeError(targetPath, 'invalid_field', {
+        line: itemLine,
+        field: `groups[${idx}].sessionIds`,
+        got: rawSessionIds,
+        allowed: ['[]'],
+        hint: 'Smart groups compute members dynamically and must keep sessionIds empty.',
       })
     }
     const sessionIds = []
@@ -861,6 +986,15 @@ export function validateSessionGroupsText(targetPath, rawText) {
         hint: 'pinned must be a YAML list of session IDs (use "pinned: []" when empty).',
       })
     }
+    if (isSmart && rawPinned.length > 0) {
+      return makeError(targetPath, 'invalid_field', {
+        line: itemLine,
+        field: `groups[${idx}].pinned`,
+        got: rawPinned,
+        allowed: ['[]'],
+        hint: 'Smart groups must keep pinned empty.',
+      })
+    }
     const pinned = []
     const seenPinned = new Set()
     for (const sid of rawPinned) {
@@ -888,7 +1022,16 @@ export function validateSessionGroupsText(targetPath, rawText) {
       }
     }
 
-    groups.push({ id: rawGroup.id, name: label, sessionIds, pinned })
+    groups.push({
+      id: rawGroup.id,
+      name: label,
+      kind: rawKind,
+      ...(description ? { description } : {}),
+      ...(autoAssign ? { autoAssign: true } : {}),
+      ...(isSmart ? { ruleMatch, rules } : {}),
+      sessionIds,
+      pinned,
+    })
   }
 
   const normalizedText = serializeSessionGroupsYaml(groups)
@@ -1107,16 +1250,28 @@ export function createSessionGroupsFsStore({
       const pushGroup = g => {
         if (seenGroups.has(g.id) || merged.length >= MAX_GROUPS) return
         seenGroups.add(g.id)
+        const isSmart = g.kind === 'smart'
         const sessionIds = []
-        for (const sid of g.sessionIds) {
-          if (!seenSessions.has(sid)) {
-            seenSessions.add(sid)
-            sessionIds.push(sid)
+        if (!isSmart) {
+          for (const sid of g.sessionIds) {
+            if (!seenSessions.has(sid)) {
+              seenSessions.add(sid)
+              sessionIds.push(sid)
+            }
           }
         }
         const memberSet = new Set(sessionIds)
-        const pinned = g.pinned.filter(sid => memberSet.has(sid))
-        merged.push({ id: g.id, name: g.name, sessionIds, pinned })
+        const pinned = isSmart ? [] : g.pinned.filter(sid => memberSet.has(sid))
+        merged.push({
+          id: g.id,
+          name: g.name,
+          kind: isSmart ? 'smart' : 'manual',
+          ...(g.description ? { description: g.description } : {}),
+          ...(!isSmart && g.autoAssign ? { autoAssign: true } : {}),
+          ...(isSmart ? { ruleMatch: g.ruleMatch === 'any' ? 'any' : 'all', rules: Array.isArray(g.rules) ? g.rules : [] } : {}),
+          sessionIds,
+          pinned,
+        })
       }
       if (diskText !== null) {
         const diskCheck = validateSessionGroupsText(canonicalFilePath, diskText)

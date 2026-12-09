@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
       IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
       IconCloseOutlineRegular, IconEditOutlineRegular, IconFolderCloseRegular, IconFolderOpenRegular,
       InspectButton, IconPinFillRegular, IconPinOutlineRegular, IconPlusOutlineRegular, IconSearchOutlineRegular,
-      IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
+      IconSparkleRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'session-groups'
@@ -226,9 +226,17 @@ window.__ModuleLoader__.load({
       return body
     }
 
-    const groupOf = (groups, sessionId) => groups.find(g => g.sessionIds.includes(sessionId))
+    const groupOf = (groups, sessionId) => groups.find(g => g.kind !== 'smart' && g.sessionIds.includes(sessionId))
+    const isSmartGroup = g => g?.kind === 'smart'
 
-    function orderedMembers(group, byId) {
+    function orderedMembers(group, byId, smartIds) {
+      if (isSmartGroup(group)) {
+        const list = Array.isArray(smartIds) ? smartIds : []
+        return list
+          .map((id, k) => ({ id, k, at: byId[id]?.updatedAt ?? 0 }))
+          .toSorted((a, b) => b.at - a.at || a.k - b.k)
+          .map(x => x.id)
+      }
       const pinned = new Set(group.pinned)
       const rest = group.sessionIds.filter(id => !pinned.has(id))
         .map((id, k) => ({ id, k, at: byId[id]?.updatedAt ?? 0 }))
@@ -321,17 +329,59 @@ window.__ModuleLoader__.load({
         const tf = (key, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, () => String(v)), t(key))
 
         const store = createStore()
+        const smartStore = (() => {
+          let snap = null
+          const subs = new Set()
+          return {
+            get: () => snap,
+            set(next) { snap = next; subs.forEach(fn => fn()) },
+            sub(fn) { subs.add(fn); return () => subs.delete(fn) },
+          }
+        })()
         const GROUPS_REFRESH_THROTTLE_MS = 15_000
         let groupsChannel = null
         let lastFetchedAt = 0
+        let lastSmartRev = 0
         let inflight = null
+        let smartInflight = null
 
-        const applyGroups = (groups, share = false) => {
+        const fetchSmart = (force = false) => {
+          if (smartInflight) return smartInflight
+          const req = fetch(force ? 'session-groups/smart?force=1' : 'session-groups/smart', { headers: { accept: 'application/json' }, cache: 'no-store' })
+            .then(r => r.ok ? r.json() : null)
+            .then(data => {
+              if (data && typeof data === 'object') {
+                if (Number.isFinite(data.smartRev)) lastSmartRev = data.smartRev
+                smartStore.set(data)
+              }
+              return data
+            })
+            .catch(() => null)
+            .finally(() => { if (smartInflight === req) smartInflight = null })
+          smartInflight = req
+          return req
+        }
+
+        const postSmartOp = async body => {
+          const r = await fetch('session-groups/smart/op', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify(body),
+          })
+          const payload = await r.json().catch(() => ({}))
+          if (!r.ok) throw new Error(payload.message ?? `HTTP ${r.status}`)
+          return payload
+        }
+
+        const applyGroups = (groups, share = false, smartRev) => {
           if (!Array.isArray(groups)) return false
           lastFetchedAt = Date.now()
           store.set({ groups, status: 'ready' })
           if (share && groupsChannel) {
             try { BroadcastChannel.prototype.postMessage.call(groupsChannel, { groups }) } catch {}
+          }
+          if ((Number.isFinite(smartRev) && smartRev !== lastSmartRev) || (groups.some(isSmartGroup) && !smartStore.get())) {
+            void fetchSmart(false)
           }
           return true
         }
@@ -343,7 +393,7 @@ window.__ModuleLoader__.load({
           const req = fetch('session-groups/state', { headers: { accept: 'application/json' }, cache: 'no-store' })
             .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
             .then(data => {
-              if (!applyGroups(data?.groups, false)) store.set({ status: 'error' })
+              if (!applyGroups(data?.groups, false, data?.smartRev)) store.set({ status: 'error' })
             })
             .catch(() => {
               if (store.getSnapshot().status !== 'ready') store.set({ status: 'error' })
@@ -457,12 +507,17 @@ window.__ModuleLoader__.load({
           const groups = store.getSnapshot().groups
           const idx = groups.findIndex(g => g.id === target.id)
           const live = groups[idx] ?? target
-          const { name, sessionIds, pinned } = live
+          const { name, kind, description, autoAssign, ruleMatch, rules, sessionIds, pinned } = live
           const beforeGroupId = idx >= 0 ? groups[idx + 1]?.id : undefined
           await op({ action: 'delete', groupId: live.id })
           notifyUndo(tf('deletedToast', { name }), async () => {
-            const { groupId } = await op(sessionIds.length ? { action: 'create', name, sessionIds: [...sessionIds] } : { action: 'create', name })
-            for (const sessionId of pinned.toReversed()) await op({ action: 'pin', sessionId, pinned: true })
+            const createOp = kind === 'smart'
+              ? { action: 'create', kind: 'smart', name, ...(description ? { description } : {}), ruleMatch, rules }
+              : { action: 'create', name, ...(description ? { description } : {}), ...(autoAssign ? { autoAssign: true } : {}), ...(sessionIds.length ? { sessionIds: [...sessionIds] } : {}) }
+            const { groupId } = await op(createOp)
+            if (kind !== 'smart') {
+              for (const sessionId of pinned.toReversed()) await op({ action: 'pin', sessionId, pinned: true })
+            }
             if (beforeGroupId && store.getSnapshot().groups.some(g => g.id === beforeGroupId)) {
               await op({ action: 'move_group', groupId, beforeGroupId })
             }
@@ -476,8 +531,9 @@ window.__ModuleLoader__.load({
           observe: () => [store, ctx.locale],
           resolve: ({ sessionId }) => {
             const { groups } = store.getSnapshot()
-            const current = groupOf(groups, sessionId)
-            const children = groups.filter(g => g !== current).map(g => ({
+            const manualGroups = groups.filter(g => !isSmartGroup(g))
+            const current = groupOf(manualGroups, sessionId)
+            const children = manualGroups.filter(g => g !== current).map(g => ({
               id: `to-${g.id}`,
               label: g.name,
               run: () => op({ action: 'add', groupId: g.id, sessionId }).then(() => {}),
@@ -485,7 +541,7 @@ window.__ModuleLoader__.load({
             children.push({
               id: 'new',
               label: t('menuNewGroup'),
-              separatorBefore: groups.length > (current ? 1 : 0),
+              separatorBefore: manualGroups.length > (current ? 1 : 0),
               run: async () => {
                 const { groupId } = await op({ action: 'create', name: t('defaultName'), sessionId })
                 store.setView({ editing: `sidebar:${groupId}` })
@@ -549,21 +605,62 @@ window.__ModuleLoader__.load({
 
         const useLocale = () => React.useSyncExternalStore(subscribeLocale, getLocaleSnapshot)
         const useGroups = () => React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+        const useSmart = () => React.useSyncExternalStore(smartStore.sub, smartStore.get)
+        let smartModCache = null
+        let smartModPromise = null
+        const smartModListeners = new Set()
+        const initSmartMod = mod => {
+          if (smartModCache) return smartModCache
+          if (typeof mod?.createSmartModule !== 'function') return null
+          smartModCache = mod.createSmartModule({
+            ctx, op, postSmartOp, refreshSmart: fetchSmart, applyGroups, notifyUndo, removeWithUndo,
+            dirName, relativeTime, countLabel, pendingKindOf, pendingLabelOf, openLinkedTask, store,
+          })
+          return smartModCache
+        }
+        const loadSmartMod = () => {
+          if (smartModCache) return Promise.resolve(smartModCache)
+          if (typeof require.syncChunk === 'function') {
+            try { return Promise.resolve(initSmartMod(require.syncChunk('./client.smart.js'))) } catch {}
+          }
+          if (!smartModPromise && typeof require.async === 'function') {
+            smartModPromise = require.async('./client.smart.js')
+              .then(mod => {
+                const inst = initSmartMod(mod)
+                smartModListeners.forEach(fn => fn())
+                return inst
+              })
+              .catch(() => null)
+          }
+          return smartModPromise ?? Promise.resolve(null)
+        }
+        function useSmartMod() {
+          const [, setTick] = React.useState(0)
+          React.useEffect(() => {
+            if (smartModCache) return undefined
+            const onReady = () => setTick(n => n + 1)
+            smartModListeners.add(onReady)
+            void loadSmartMod()
+            return () => smartModListeners.delete(onReady)
+          }, [])
+          return smartModCache
+        }
         const useSessions = () => React.useSyncExternalStore(subscribeSessionList, getSessionListSnapshot)
         const useSessionStatuses = () => React.useSyncExternalStore(subscribeSessionStatus, getSessionStatusSnapshot)
-        const useSidebarSessions = (groups, showCurrent) => {
+        const useSidebarSessions = (groups, smartMatches, showCurrent) => {
           const tracked = React.useMemo(() => {
             const ids = []
             const seen = new Set()
             for (const g of groups) {
-              for (const id of g.sessionIds) {
+              const listIds = isSmartGroup(g) ? (smartMatches?.[g.id] ?? []) : g.sessionIds
+              for (const id of listIds) {
                 if (seen.has(id)) continue
                 seen.add(id)
                 ids.push(id)
               }
             }
             return { ids, seen }
-          }, [groups])
+          }, [groups, smartMatches])
           const cacheRef = React.useRef({ byId: {}, currentId: undefined })
           const getSnapshot = React.useCallback(() => {
             const raw = ctx.sessions.list.getSnapshot()
@@ -785,12 +882,14 @@ window.__ModuleLoader__.load({
               h(Button, { size: 'sm', variant: 'ghost', onClick: onClose }, t('done'))))
         }
 
-        function RailGroupItem({ group, index, groups, list, statuses, selected, onSelect }) {
+        function RailGroupItem({ group, index, groups, list, statuses, smartMatches, selected, onSelect }) {
           const [over, setOver] = React.useState(false)
           const depth = React.useRef(0)
-          const waitingCount = group.sessionIds.filter(id => Boolean(pendingKindOf(statuses.get(id)))).length
-          const runningCount = group.sessionIds.filter(id => Boolean(statuses.get(id)?.running ?? list.byId[id]?.running)).length
-          const accepts = e => hasType(e, GROUP_MIME) || hasType(e, 'text/plain')
+          const smart = isSmartGroup(group)
+          const memberIds = smart ? (smartMatches?.[group.id] ?? []).filter(id => Boolean(list.byId[id])) : group.sessionIds
+          const waitingCount = memberIds.filter(id => Boolean(pendingKindOf(statuses.get(id)))).length
+          const runningCount = memberIds.filter(id => Boolean(statuses.get(id)?.running ?? list.byId[id]?.running)).length
+          const accepts = e => hasType(e, GROUP_MIME) || (!smart && hasType(e, 'text/plain'))
           const dropProps = {
             onDragEnter: e => { if (!accepts(e)) return; e.preventDefault(); depth.current += 1; setOver(true) },
             onDragOver: e => { if (!accepts(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move' },
@@ -807,6 +906,7 @@ window.__ModuleLoader__.load({
                 void op({ action: 'move_group', groupId: dragged, beforeGroupId }).catch(() => {})
                 return
               }
+              if (smart) return
               const id = e.dataTransfer.getData('text/plain')?.trim()
               const summary = id ? list.byId[id] : undefined
               if (!summary || summary.blank) return
@@ -816,7 +916,7 @@ window.__ModuleLoader__.load({
           }
           const meta = [
             waitingCount ? tf('waitingBadge', { n: waitingCount }) : null,
-            group.pinned.length ? tf('pinnedBadge', { n: group.pinned.length }) : null,
+            !smart && group.pinned.length ? tf('pinnedBadge', { n: group.pinned.length }) : null,
             runningCount ? tf('runningBadge', { n: runningCount }) : null,
           ].filter(Boolean).join(' · ')
           return h('button', {
@@ -832,10 +932,10 @@ window.__ModuleLoader__.load({
             ...dropProps,
           },
           h('span', { className: 'sg-rail-top' },
-            h('span', { className: 'sg-rail-icon' }, h(selected ? IconFolderOpenRegular : IconFolderCloseRegular, { size: 15 })),
+            h('span', { className: 'sg-rail-icon' }, h(smart ? IconSparkleRegular : (selected ? IconFolderOpenRegular : IconFolderCloseRegular), { size: 15 })),
             h('span', { className: 'sg-rail-name' }, group.name),
             waitingCount > 0 ? h(StateDot, { state: 'warning', size: 10 }) : runningCount > 0 ? h(StateDot, { state: 'ongoing' }) : null,
-            h('span', { className: 'sg-rail-count' }, group.sessionIds.length)),
+            h('span', { className: 'sg-rail-count' }, memberIds.length)),
           meta ? h('span', { className: 'sg-rail-meta' }, meta) : null)
         }
 
@@ -918,11 +1018,11 @@ window.__ModuleLoader__.load({
           getPanelNavBus()?.navigate('task-board', { taskId })
         }
 
-        function MemberRow({ id, summary, status, group, groups, pinned, locale, task }) {
+        function MemberRow({ id, summary, status, group, groups, pinned, locale, task, triage, smartMod }) {
           const title = summary?.displayTitle || summary?.title
           const open = () => { if (summary) ctx.uiWorkspace.openSession(id) }
           const stop = fn => e => { e.stopPropagation(); fn() }
-          const otherGroups = groups.filter(g => g.id !== group.id)
+          const otherGroups = groups.filter(g => !isSmartGroup(g) && g.id !== group.id)
           const dir = dirName(summary?.cwd)
           const pendingKind = pendingKindOf(status)
           const running = Boolean(status?.running ?? summary?.running)
@@ -945,6 +1045,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sg-row-body' },
             h('div', { className: 'sg-row-top' },
               h('span', { className: `sg-rtitle${summary ? '' : ' sg-missing'}` }, title ?? `${t('unknownSession')} · ${id.slice(0, 8)}`),
+              smartMod ? h(smartMod.AiOriginBadge, { triage }) : null,
               task ? h('button', {
                 type: 'button', className: 'sg-task-pill',
                 title: `${task.ident} · ${task.title}${task.stageName ? ` (${task.stageName})` : ''}`,
@@ -977,7 +1078,7 @@ window.__ModuleLoader__.load({
             })))
         }
 
-        function GroupWorkspace({ group, index, groups, list, statuses, locale, view }) {
+        function GroupWorkspace({ group, index, groups, list, statuses, locale, view, smart, smartMod, onEditMeta }) {
           const [picking, setPicking] = React.useState(false)
           const [query, setQuery] = React.useState('')
           const [filter, setFilter] = React.useState('all')
@@ -1021,7 +1122,8 @@ window.__ModuleLoader__.load({
                     h(Tag, { tone: 'neutral' }, countLabel(members.length)),
                     waitingCount ? h(Tag, { tone: 'warning' }, tf('waitingBadge', { n: waitingCount })) : null,
                     group.pinned.length ? h(Tag, { tone: 'outline' }, tf('pinnedBadge', { n: group.pinned.length })) : null,
-                    runningCount ? h(Tag, { tone: 'info' }, tf('runningBadge', { n: runningCount })) : null)),
+                    runningCount ? h(Tag, { tone: 'info' }, tf('runningBadge', { n: runningCount })) : null),
+                  smartMod ? h(smartMod.ManualGroupMeta, { group, onEditMeta }) : null),
                 h('div', { className: 'sg-hero-actions' },
                   h(Button, {
                     size: 'sm', variant: picking ? 'primary' : 'outline',
@@ -1085,7 +1187,8 @@ window.__ModuleLoader__.load({
                   hasFilters ? h(Button, { size: 'sm', variant: 'ghost', onClick: () => { setQuery(''); setFilter('all') } }, t('resetFilters')) : null)
                 : h('div', { className: 'sg-list' },
                   filtered.map(id => h(MemberRow, {
-                    key: id, id, summary: list.byId[id], status: statuses.get(id), group, groups, pinned: pinnedSet.has(id), locale, task: taskBySession.get(id) ?? null,
+                    key: id, id, summary: list.byId[id], status: statuses.get(id), group, groups, pinned: pinnedSet.has(id), locale,
+                    task: taskBySession.get(id) ?? null, triage: smart?.triageBySession?.[id] ?? null, smartMod,
                   }))))
         }
 
@@ -1128,14 +1231,15 @@ window.__ModuleLoader__.load({
           return { ids, set, toggle, clear, selectAll }
         }
 
-        function UngroupedWorkspace({ sessions, groups, statuses, locale, onCreateWith }) {
+        function UngroupedWorkspace({ sessions, groups, statuses, locale, onCreateWith, smart, smartMod, onOrganize, onReviewSuggestions, onApplyAllSuggestions, onDismissSuggestions }) {
+          const manualGroups = React.useMemo(() => groups.filter(g => !isSmartGroup(g)), [groups])
           const [query, setQuery] = React.useState('')
-          const [targetGroup, setTargetGroup] = React.useState(groups[0]?.id ?? '')
+          const [targetGroup, setTargetGroup] = React.useState(manualGroups[0]?.id ?? '')
           const [busy, setBusy] = React.useState(false)
 
           React.useEffect(() => {
-            if (!groups.some(g => g.id === targetGroup)) setTargetGroup(groups[0]?.id ?? '')
-          }, [groups, targetGroup])
+            if (!manualGroups.some(g => g.id === targetGroup)) setTargetGroup(manualGroups[0]?.id ?? '')
+          }, [manualGroups, targetGroup])
 
           const validIds = React.useMemo(() => new Set(sessions.map(s => s.id)), [sessions])
           const q = query.trim().toLowerCase()
@@ -1167,6 +1271,11 @@ window.__ModuleLoader__.load({
                   h('p', { className: 'sg-note' }, t('ungroupedIntro'))),
                 h(Tag, { tone: 'neutral' }, countLabel(sessions.length)))),
 
+            smartMod ? h(smartMod.UngroupedSmartBar, {
+              ungroupedCount: sessions.length, smart, onOrganize, onReviewSuggestions,
+              onApplyAllSuggestions, onDismissAll: onDismissSuggestions,
+            }) : null,
+
             sessions.length > 0 ? h('div', { className: 'sg-bar' },
               h(Input, {
                 type: 'search', className: 'sg-bar-search',
@@ -1183,12 +1292,12 @@ window.__ModuleLoader__.load({
 
             selectedIds.length > 0 ? h('div', { className: 'sg-batch', role: 'region', 'aria-live': 'polite' },
               h('span', { className: 'sg-batch-count' }, tf('selectedCount', { n: selectedIds.length })),
-              groups.length > 0 ? h(SelectMenu, {
+              manualGroups.length > 0 ? h(SelectMenu, {
                 value: targetGroup,
-                label: groups.find(g => g.id === targetGroup)?.name ?? t('addToPick'),
-                ariaLabel: t('addTo'), disabled: busy, groups, onSelect: setTargetGroup,
+                label: manualGroups.find(g => g.id === targetGroup)?.name ?? t('addToPick'),
+                ariaLabel: t('addTo'), disabled: busy, groups: manualGroups, onSelect: setTargetGroup,
               }) : null,
-              groups.length > 0 ? h(Button, { size: 'sm', variant: 'primary', disabled: busy || !targetGroup, onClick: () => void addSelected() }, t('addSelectedTo')) : null,
+              manualGroups.length > 0 ? h(Button, { size: 'sm', variant: 'primary', disabled: busy || !targetGroup, onClick: () => void addSelected() }, t('addSelectedTo')) : null,
               h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => void createSelected() }, t('createWithSelected')),
               h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: clearSel }, t('clearSelection'))) : null,
 
@@ -1241,9 +1350,9 @@ window.__ModuleLoader__.load({
                         dir ? h(Tag, { tone: 'quiet' }, dir) : null),
                       s.updatedAt ? h('div', { className: 'sg-row-sub' }, relativeTime(s.updatedAt, locale)) : null),
                     h('div', { className: 'sg-ractions', onClick: e => e.stopPropagation() },
-                      groups.length > 0
+                      manualGroups.length > 0
                         ? h(SelectMenu, {
-                          label: t('addToPick'), ariaLabel: t('addTo'), align: 'end', disabled: busy, groups,
+                          label: t('addToPick'), ariaLabel: t('addTo'), align: 'end', disabled: busy, groups: manualGroups,
                           onSelect: target => void op({ action: 'add', groupId: target, sessionId: s.id }).catch(() => {}),
                         })
                         : h(Button, {
@@ -1256,19 +1365,40 @@ window.__ModuleLoader__.load({
         function GroupsPage() {
           const loc = useLocale()
           const { groups, status } = useGroups()
+          const smart = useSmart()
+          const smartMod = useSmartMod()
           const list = useSessions()
           const statuses = useSessionStatuses()
+          const taskBySession = useTaskBySession()
           const view = store.view()
           const dragging = useDocumentDragging()
+          const [ruleModal, setRuleModal] = React.useState({ open: false, group: null })
+          const [metaModal, setMetaModal] = React.useState({ open: false, group: null })
+          const [orgModal, setOrgModal] = React.useState({ open: false, items: null })
+          const [settingsOpen, setSettingsOpen] = React.useState(false)
+
+          React.useEffect(() => { void fetchSmart(false) }, [])
 
           const ungrouped = React.useMemo(() => {
             const grouped = new Set()
-            for (const g of groups) for (const id of g.sessionIds) grouped.add(id)
+            for (const g of groups) if (!isSmartGroup(g)) for (const id of g.sessionIds) grouped.add(id)
             return list.ids
               .map(id => list.byId[id])
               .filter(s => s && !s.blank && s.origin !== 'subagent' && !grouped.has(s.id))
               .toSorted((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
           }, [groups, list])
+
+          const applyAllSuggestions = async pending => {
+            if (!Array.isArray(pending) || pending.length === 0) return
+            try {
+              const res = await postSmartOp({ action: 'apply_plan', items: pending })
+              if (Array.isArray(res?.groups)) applyGroups(res.groups, true)
+              await fetchSmart(true)
+            } catch {}
+          }
+          const dismissAllSuggestions = async () => {
+            try { await postSmartOp({ action: 'dismiss_suggestion', recordRejection: true }); await fetchSmart(true) } catch {}
+          }
 
           const activeKey = view.selected === UNGROUPED_KEY
             ? UNGROUPED_KEY
@@ -1302,6 +1432,10 @@ window.__ModuleLoader__.load({
                   h('p', { className: 'sg-note' }, t('intro'))),
                 h('div', { className: 'sg-head-actions' },
                   h('span', { className: 'sg-live', role: 'status' }, h(StateDot, { state: syncDot, size: syncDot === 'ongoing' ? undefined : 8 }), syncLabel),
+                  smartMod ? h(smartMod.SmartHeaderActions, {
+                    onNewSmart: () => setRuleModal({ open: true, group: null }),
+                    onOpenSettings: () => setSettingsOpen(true),
+                  }) : null,
                   h(Button, {
                     size: 'sm', variant: 'primary',
                     icon: h(IconPlusOutlineRegular, { size: 14 }),
@@ -1327,7 +1461,7 @@ window.__ModuleLoader__.load({
                     groups.length === 0
                       ? h('p', { className: 'sg-note', style: { padding: '6px 8px' } }, t('empty'))
                       : groups.map((group, index) => h(RailGroupItem, {
-                        key: group.id, group, index, groups, list, statuses,
+                        key: group.id, group, index, groups, list, statuses, smartMatches: smart?.matchesByGroup,
                         selected: activeKey === group.id,
                         onSelect: () => store.setView({ selected: group.id, editing: null }),
                       })),
@@ -1348,14 +1482,47 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'sg-rail-count' }, ungrouped.length)))),
 
                   selectedGroup
-                    ? h(GroupWorkspace, { group: selectedGroup, index: selectedIndex, groups, list, statuses, locale: loc.active, view })
+                    ? (isSmartGroup(selectedGroup) && smartMod
+                      ? h(smartMod.SmartGroupWorkspace, {
+                        group: selectedGroup, index: selectedIndex, groups, list, statuses, locale: loc.active,
+                        smart, taskBySession, onEditRules: g => setRuleModal({ open: true, group: g }),
+                      })
+                      : h(GroupWorkspace, {
+                        group: selectedGroup, index: selectedIndex, groups, list, statuses, locale: loc.active, view,
+                        smart, smartMod, onEditMeta: g => setMetaModal({ open: true, group: g }),
+                      }))
                     : groups.length === 0 && ungrouped.length === 0
                       ? h('div', { className: 'sg-empty' },
                         h(IconGroups, { size: 26 }),
                         h('p', null, t('empty')),
                         h('p', { className: 'sg-note' }, t('emptyHint')),
                         h(Button, { size: 'sm', variant: 'primary', icon: h(IconPlusOutlineRegular, { size: 14 }), onClick: () => void create() }, t('newGroup')))
-                      : h(UngroupedWorkspace, { sessions: ungrouped, groups, statuses, locale: loc.active, onCreateWith: create }))))
+                      : h(UngroupedWorkspace, {
+                        sessions: ungrouped, groups, statuses, locale: loc.active, onCreateWith: create,
+                        smart, smartMod,
+                        onOrganize: () => setOrgModal({ open: true, items: null }),
+                        onReviewSuggestions: items => setOrgModal({ open: true, items }),
+                        onApplyAllSuggestions: applyAllSuggestions,
+                        onDismissSuggestions: dismissAllSuggestions,
+                      }))),
+            smartMod ? h(React.Fragment, null,
+              h(smartMod.SmartRuleModal, {
+                open: ruleModal.open, initialGroup: ruleModal.group, smart, locale: loc.active,
+                onClose: () => setRuleModal({ open: false, group: null }),
+                onSaved: gid => { if (gid) store.setView({ selected: gid, editing: null }) },
+              }),
+              h(smartMod.ManualGroupEditModal, {
+                open: metaModal.open, group: metaModal.group,
+                onClose: () => setMetaModal({ open: false, group: null }),
+              }),
+              h(smartMod.OrganizeModal, {
+                open: orgModal.open, initialSuggestions: orgModal.items, groups, list, locale: loc.active,
+                onClose: () => setOrgModal({ open: false, items: null }),
+              }),
+              h(smartMod.SmartSettingsModal, {
+                open: settingsOpen,
+                onClose: () => setSettingsOpen(false),
+              })) : null)
         }
 
         const useConversationActive = () => React.useSyncExternalStore(
@@ -1422,7 +1589,7 @@ window.__ModuleLoader__.load({
           return found
         }
 
-        const SidebarMember = React.memo(function SidebarMember({ id, summary, group, pinned, current, bulkSelected, hasBulkSelection, onBulkToggle, locale, task }) {
+        const SidebarMember = React.memo(function SidebarMember({ id, summary, group, pinned, current, bulkSelected, hasBulkSelection, onBulkToggle, locale, task, readOnly }) {
           const title = summary.displayTitle || summary.title || id
           const stop = fn => e => { e.preventDefault(); e.stopPropagation(); fn() }
           const open = () => ctx.uiWorkspace.openSession(id)
@@ -1431,14 +1598,14 @@ window.__ModuleLoader__.load({
             'data-group-session-id': id,
             'data-bulk-selected': bulkSelected || undefined,
             role: 'treeitem', 'aria-selected': bulkSelected || current, tabIndex: 0, title,
-            draggable: true,
-            onDragStart: e => {
+            draggable: !readOnly,
+            onDragStart: readOnly ? undefined : e => {
               e.dataTransfer.effectAllowed = 'move'
               e.dataTransfer.setData('text/plain', id)
               e.dataTransfer.setData(MEMBER_MIME, id)
             },
             onClick: e => {
-              if (e.shiftKey || e.metaKey || e.ctrlKey) { e.preventDefault(); e.stopPropagation(); window.getSelection?.()?.removeAllRanges?.(); onBulkToggle(id, e.shiftKey); return }
+              if (!readOnly && (e.shiftKey || e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); window.getSelection?.()?.removeAllRanges?.(); onBulkToggle(id, e.shiftKey); return }
               if (hasBulkSelection) onBulkToggle(null, false)
               open()
             },
@@ -1467,7 +1634,7 @@ window.__ModuleLoader__.load({
               ? h('span', { className: 'sgs-time sgs-pending' }, pendingLabelOf(summary.pendingKind))
               : h('span', { className: 'sgs-time' }, relativeTime(summary.updatedAt, locale)),
             pinned ? h('span', { className: 'sgs-pinmark', title: t('unpin') }, h(IconPinFillRegular, { size: 12 })) : null),
-          h('span', { className: 'sgs-actions' },
+          readOnly ? null : h('span', { className: 'sgs-actions' },
             h('button', {
               type: 'button', className: 'sgs-btn', tabIndex: -1, 'aria-pressed': pinned,
               title: pinned ? t('unpin') : t('pin'), 'aria-label': pinned ? t('unpin') : t('pin'),
@@ -1480,7 +1647,8 @@ window.__ModuleLoader__.load({
             }, h(IconUngroup, { size: 13 }))))
         })
 
-        const SidebarFolder = React.memo(function SidebarFolder({ group, index, groups, byId, view, currentId, bulkSet, hasBulkSelection, onBulkToggle, locale, taskBySession }) {
+        const SidebarFolder = React.memo(function SidebarFolder({ group, index, groups, byId, view, currentId, bulkSet, hasBulkSelection, onBulkToggle, locale, taskBySession, smartIds }) {
+          const smart = isSmartGroup(group)
           const collapsed = view.collapsed.has(group.id)
           const editing = view.editing === `sidebar:${group.id}`
           const [over, setOver] = React.useState(false)
@@ -1490,12 +1658,12 @@ window.__ModuleLoader__.load({
             if (value) next.add(group.id); else next.delete(group.id)
             store.setView({ collapsed: next })
           }
-          const members = orderedMembers(group, byId)
+          const members = orderedMembers(group, byId, smartIds)
             .filter(id => byId[id] && byId[id].origin !== 'subagent')
           const pinned = new Set(group.pinned)
-          const containsCurrent = currentId !== undefined && group.sessionIds.includes(currentId)
+          const containsCurrent = currentId !== undefined && members.includes(currentId)
           const waitingCount = members.filter(id => Boolean(byId[id]?.pendingKind)).length
-          const accepts = e => hasType(e, GROUP_MIME) || hasType(e, 'text/plain')
+          const accepts = e => hasType(e, GROUP_MIME) || (!smart && hasType(e, 'text/plain'))
           const dropProps = {
             onDragEnter: e => { if (!accepts(e)) return; e.preventDefault(); depth.current += 1; setOver(true) },
             onDragOver: e => { if (!accepts(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move' },
@@ -1512,6 +1680,7 @@ window.__ModuleLoader__.load({
                 void op({ action: 'move_group', groupId: dragged, beforeGroupId }).catch(() => {})
                 return
               }
+              if (smart) return
               const id = e.dataTransfer.getData('text/plain')?.trim()
               const summary = id ? ctx.sessions.list.getSnapshot()?.byId?.[id] : undefined
               if (!summary || summary.blank) return
@@ -1539,7 +1708,7 @@ window.__ModuleLoader__.load({
               },
             },
             h('span', { className: `sgs-slot sgs-folder-icon${containsCurrent && collapsed ? ' sgs-active' : ''}` },
-              h('span', { className: 'sgs-glyph' }, h(collapsed ? IconFolderCloseRegular : IconFolderOpenRegular, { size: 15 })),
+              h('span', { className: 'sgs-glyph' }, h(smart ? IconSparkleRegular : (collapsed ? IconFolderCloseRegular : IconFolderOpenRegular), { size: 15 })),
               h('span', { className: 'sgs-chev' }, h(IconChevron, { size: 12, open: !collapsed }))),
             editing
               ? h(GroupName, { group, className: 'sgs-rename' })
@@ -1559,10 +1728,11 @@ window.__ModuleLoader__.load({
                 }),
               }, h(IconTrashOutlineRegular, { size: 13 })))),
             collapsed ? null : members.length === 0
-              ? h('div', { className: 'sgs-hint' }, t('dropInto'))
+              ? (smart ? null : h('div', { className: 'sgs-hint' }, t('dropInto')))
               : members.map(id => h(SidebarMember, {
-                key: id, id, summary: byId[id], group, pinned: pinned.has(id), current: id === currentId,
-                bulkSelected: bulkSet.has(id), hasBulkSelection, onBulkToggle, locale, task: taskBySession?.get(id) ?? null,
+                key: id, id, summary: byId[id], group, pinned: !smart && pinned.has(id), current: id === currentId,
+                bulkSelected: !smart && bulkSet.has(id), hasBulkSelection, onBulkToggle, locale,
+                task: taskBySession?.get(id) ?? null, readOnly: smart,
               })))
         })
 
@@ -1570,15 +1740,18 @@ window.__ModuleLoader__.load({
           const { area, searching } = useListArea()
           const loc = useLocale()
           const { groups } = useGroups()
+          const smart = useSmart()
+          const smartMatches = smart?.matchesByGroup
           const showCurrent = useConversationActive()
-          const { byId, currentId } = useSidebarSessions(groups, showCurrent)
+          const { byId, currentId } = useSidebarSessions(groups, smartMatches, showCurrent)
           const taskBySession = useTaskBySession()
           const view = store.view()
           const dragging = useDocumentDragging()
           const [bulkBusy, setBulkBusy] = React.useState(false)
           const [bulkMenu, setBulkMenu] = React.useState(false)
-          const visibleMemberIds = React.useMemo(() => groups.flatMap(g =>
-            view.collapsed.has(g.id) ? [] : orderedMembers(g, byId).filter(id => byId[id] && byId[id].origin !== 'subagent')), [groups, byId, view.collapsed])
+          const manualGroups = React.useMemo(() => groups.filter(g => !isSmartGroup(g)), [groups])
+          const visibleMemberIds = React.useMemo(() => manualGroups.flatMap(g =>
+            view.collapsed.has(g.id) ? [] : orderedMembers(g, byId).filter(id => byId[id] && byId[id].origin !== 'subagent')), [manualGroups, byId, view.collapsed])
           const validMember = React.useCallback(id => Boolean(byId[id] && byId[id].origin !== 'subagent'), [byId])
           const { ids: activeBulkIds, set: activeBulkSet, toggle: toggleBulk, clear: clearBulk } = useRangeSelect(visibleMemberIds, validMember)
           const onBulkToggle = React.useCallback((id, shiftKey) => { if (id === null) setBulkMenu(false); toggleBulk(id, undefined, shiftKey) }, [toggleBulk])
@@ -1597,15 +1770,15 @@ window.__ModuleLoader__.load({
           const hideCss = React.useMemo(() => {
             const safe = id => /^[\w.:-]+$/.test(id)
             if (searching) {
-              return groups.filter(g => g.sessionIds.some(safe)).map(g => {
+              return manualGroups.filter(g => g.sessionIds.some(safe)).map(g => {
                 const label = `"${g.name.replace(/[\\"]/g, '\\$&').replace(/[\r\n]+/g, ' ')}"`
                 return `${g.sessionIds.filter(safe).map(id => `[data-sidebar-list-area] [data-row-key="session:${id}"]::after`).join(',')}{content:${label}}`
               }).join('\n')
             }
-            const hidden = groups.flatMap(g => g.sessionIds).filter(safe)
+            const hidden = manualGroups.flatMap(g => g.sessionIds).filter(safe)
             return hidden.length === 0 ? ''
               : `${hidden.map(id => `[data-sidebar-list-area] [data-row-key="session:${id}"]`).join(',')}{display:none!important}`
-          }, [searching, groups])
+          }, [searching, manualGroups])
           const hideStyleRef = React.useRef(null)
           React.useLayoutEffect(() => {
             if (!area) return undefined
@@ -1680,9 +1853,9 @@ window.__ModuleLoader__.load({
               activeBulkIds.length > 0 ? h('div', { className: 'sgs-bulk', role: 'region', 'aria-live': 'polite' },
                 h('span', { className: 'sgs-bulk-count' }, tf('selectedCount', { n: activeBulkIds.length })),
                 h('span', { className: 'sgs-bulk-actions' },
-                  groups.length > 1 ? h(Menu, {
+                  manualGroups.length > 1 ? h(Menu, {
                     open: bulkMenu, onClose: () => setBulkMenu(false), portal: true, align: 'end',
-                    items: groupMenuItems(groups),
+                    items: groupMenuItems(manualGroups),
                     onSelect: moveBulkTo,
                     anchor: h('button', { type: 'button', className: 'sgs-btn', disabled: bulkBusy, title: t('moveTo'), 'aria-label': t('moveTo'), 'aria-haspopup': 'menu', 'aria-expanded': bulkMenu, onClick: () => setBulkMenu(v => !v) }, h(IconFolderOpenRegular, { size: 13 })),
                   }) : null,
@@ -1690,7 +1863,8 @@ window.__ModuleLoader__.load({
                   h('button', { type: 'button', className: 'sgs-btn', disabled: bulkBusy, title: t('clearSelection'), 'aria-label': t('clearSelection'), onClick: () => onBulkToggle(null, false) }, h(IconCloseOutlineRegular, { size: 13 })))) : null,
               groups.map((group, index) => h(SidebarFolder, {
                 key: group.id, group, index, groups, byId, view, currentId,
-                bulkSet: activeBulkSet, hasBulkSelection: activeBulkIds.length > 0, onBulkToggle, locale: loc.active, taskBySession,
+                bulkSet: activeBulkSet, hasBulkSelection: activeBulkIds.length > 0, onBulkToggle, locale: loc.active,
+                taskBySession, smartIds: smartMatches?.[group.id],
               })),
               showDropNew ? h('div', { className: `sgs-row sgs-dropnew${newDrop.over ? ' sgs-dropping' : ''}`, ...newDrop.props },
                 h('span', { className: 'sgs-slot' }, h(IconPlusOutlineRegular, { size: 14 })),

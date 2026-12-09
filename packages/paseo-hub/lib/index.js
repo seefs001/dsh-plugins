@@ -688,12 +688,60 @@ export function apply(ctx, config) {
   }).catch(error => {
     ctx.logger?.warn?.(`paseo-hub: DSH-FS init failed: ${error?.message ?? error}`)
   })
+  const SESSION_FACETS_BUS_KEY = Symbol.for('dsh-plugins.session-facets.v1')
+  const registerPaseoFacets = () => {
+    const existing = globalThis[SESSION_FACETS_BUS_KEY]
+    const facetsBus = existing && existing.version === 1
+      ? existing
+      : (() => {
+          const providers = new Map()
+          const listeners = new Set()
+          const notify = ns => { for (const fn of listeners) { try { fn(ns) } catch {} } }
+          const created = {
+            version: 1,
+            registerProvider(provider) {
+              providers.set(provider.namespace, provider)
+              notify(provider.namespace)
+              return () => {
+                if (providers.get(provider.namespace) === provider) {
+                  providers.delete(provider.namespace)
+                  notify(provider.namespace)
+                }
+              }
+            },
+            listProviders: () => [...providers.values()],
+            emitChange: notify,
+            subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) },
+          }
+          globalThis[SESSION_FACETS_BUS_KEY] = created
+          return created
+        })()
+    return facetsBus.registerProvider({
+      namespace: 'paseo',
+      snapshot: () => {
+        if (!store) return { bySession: {}, catalog: {} }
+        const bySession = {}
+        const triggers = new Set()
+        for (const run of store.list()) {
+          if (!run?.sessionId) continue
+          const trigger = typeof run.title === 'string' && run.title.trim() ? run.title.trim() : (run.key || '')
+          if (trigger) triggers.add(trigger)
+          const live = liveOf(run)
+          const outcome = live.running ? 'running' : (run.outcome || 'finished')
+          bySession[run.sessionId] = { isRun: true, trigger, outcome }
+        }
+        return { bySession, catalog: { 'paseo.trigger': [...triggers].toSorted() } }
+      },
+    })
+  }
+  let unregisterPaseoFacets = null
   const ready = openDomain(ctx).then(async domain => {
     if (closing) return domain
     await fsInit
     store = new RunStore(domain)
     journal = new Journal(domain, (level, msg) => ctx.logger?.[level]?.(`paseo-hub: ${msg}`))
     connector = new Connector(ctx, config, domain, store, journal)
+    unregisterPaseoFacets = registerPaseoFacets()
     await connector.start()
     return domain
   })
@@ -703,6 +751,8 @@ export function apply(ctx, config) {
     closing = true
     turnEpochs.clear()
     waitingSubagents.clear()
+    unregisterPaseoFacets?.()
+    unregisterPaseoFacets = null
     unregisterMount?.()
     unregisterMount = null
     await connector?.stop()
