@@ -14,6 +14,13 @@ window.__ModuleLoader__.load({
       IconTreeCornerRegular, IconWarningTriangleOutlineRegular,
     } = primitives
     const MoreIcon = primitives.IconEllipsisOutlineRegular || null
+    const DisclosureRow = primitives.DisclosureRow || null
+    const ReferenceChip = primitives.ReferenceChip || null
+    const TextShimmer = primitives.TextShimmer || null
+    const LinkIcon = primitives.IconLinkOutlineRegular || null
+    const SendIcon = primitives.IconSendOutlineRegular || null
+    const HERDR_REF_SOURCE = 'herdr-terminal'
+    const HERDR_MENTION_RE = /@\[([^\]]*)\]\(herdr-terminal:([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?)\)/g
 
     const NS = 'herdr'
     const PANEL_ID = 'herdr'
@@ -32,84 +39,44 @@ window.__ModuleLoader__.load({
       cmdNew: 'New Herdr terminal',
       cmdMachines: 'Manage Herdr SSH machines',
       newTerminal: 'New terminal',
-      newShort: 'New',
       quickShell: 'New shell',
       customTerminal: 'Custom terminal…',
       manageMachines: 'SSH machines & history',
-      manageTitle: 'Herdr Terminals',
       machines: 'Machines',
       finished: 'Finished',
       split: 'Split view',
-      unsplit: 'Single view',
       openInSplit: 'Open in split view',
-      swapPanes: 'Swap panes',
-      switchTerminal: 'Switch terminal',
       liveTerminals: 'Active terminals',
       finishedTerminals: 'Finished terminals',
-      textMode: 'Plain text mode',
-      liveMode: 'Live terminal mode',
-      textShort: 'Text',
-      liveShort: 'Live',
-      viewPlainText: 'Plain text',
-      textModeHint: 'Selectable plain-text output',
-      refresh: 'Refresh',
-      copyText: 'Copy text',
       copied: 'Copied',
-      copyPath: 'Copy path',
-      copiedPath: 'Path copied',
       keep: 'Keep',
-      keepOnTip: 'Kept across restarts (click to turn off)',
-      keepOffTip: 'Not kept across restarts (click to keep)',
       enableKeep: 'Keep across restarts',
       disableKeep: 'Stop keeping',
       keepEnabled: 'Terminal will recover after restarts',
       keepDisabled: 'Keep disabled for terminal',
       copyAttach: 'Copy hc attach',
-      copyAttachTip: 'Copy hc attach command for native terminal',
       copiedAttach: 'Copied {cmd}',
       copyFailed: 'Could not copy to clipboard',
       dockRight: 'Open in right sidebar',
       peek: 'Peek',
-      viewOutput: 'Output',
       openFullStage: 'Open full stage',
       endTerminal: 'End terminal',
       terminalEnded: 'Terminal ended',
       more: 'More',
       close: 'Close',
-      closePane: 'Close pane',
-      cancel: 'Cancel',
       launch: 'Start',
       add: 'Add',
       connect: 'Connect',
       remove: 'Remove',
-      clearFinished: 'Remove all',
       retry: 'Retry',
-      reattach: 'Reattach',
       loading: 'Loading…',
       loadingTerminal: 'Loading terminal…',
       chunkLoadFailed: 'Failed to load terminal view',
-      emptyScreen: 'No output yet.',
-      emptyStageTitle: 'No active terminals',
-      emptyStageDesc: 'Start a persistent shell or coding agent terminal that stays alive across reloads.',
       noTerminalSelected: 'Select a terminal from the sidebar.',
-      rightTabEmpty: 'No active terminal yet.',
-      terminalNotFound: 'This terminal is no longer available.',
       bridgeReconnecting: 'Reconnecting to Herdr bridge…',
-      coreConnecting: 'Connecting to herdr-core…',
-      coreDisconnected: 'herdr-core is not running',
-      connectCoreFirst: 'herdr-core is offline',
-      reconnectingStream: 'Reconnecting terminal stream…',
-      terminalFinishedBanner: 'Terminal ended',
-      exitCode: 'exit {code}',
-      signalExit: 'signal {signal}',
-      holderLost: 'Terminal host connection was lost.',
       startCore: 'Start herdr-core',
-      startingCore: 'Starting…',
       coreStarted: 'herdr-core started',
       coreStartFailed: 'Failed to start herdr-core',
-      streamClosed: 'Stream closed',
-      ended: 'Ended',
-      subagents: 'Subagents',
       sectionAttention: 'Needs attention',
       sectionRemote: 'Remote terminals',
       sectionOther: 'Other terminals',
@@ -117,42 +84,11 @@ window.__ModuleLoader__.load({
       badgeAttention: '{n} need attention',
       moreChildren: '+{n} more subagents',
       lessChildren: 'Collapse subagents',
-      quickKeys: 'Terminal keys',
       interrupt: 'Stop',
-      interrupting: 'Stopping…',
-      interruptSent: 'Stop signal sent',
       send: 'Send',
-      sendPlaceholder: 'Send text to terminal…',
-      peekSendPlaceholder: 'Reply to terminal…',
-      blockedReplyHint: 'Waiting for input — send a reply or key to continue',
-      sentToTerminal: 'Sent to terminal',
       actionFailed: 'Herdr action failed',
       attentionPrompt: '{name} needs attention',
       donePrompt: '{name} finished',
-      fieldMachine: 'Machine',
-      localMachine: 'Local machine',
-      offline: 'offline',
-      fieldTemplate: 'Template',
-      noTemplate: 'Default shell / custom command',
-      fieldCommand: 'Command (optional)',
-      fieldTask: 'Task prompt (optional)',
-      commandPlaceholder: 'e.g. claude or pnpm dev',
-      taskPlaceholder: 'Initial task for template…',
-      fieldCwd: 'Working directory',
-      cwdPlaceholder: 'Defaults to active folder',
-      pickWorkspace: 'Folders',
-      workspaceDir: 'Workspaces',
-      homeDirectory: 'Home folder',
-      fieldName: 'Name (optional)',
-      namePlaceholder: 'e.g. review or web',
-      keepSwitchLabel: 'Keep terminal across restarts',
-      keepSwitchHint: 'Automatically recover this shell after a restart',
-      sshTargetPlaceholder: 'SSH host or user@host',
-      sshNamePlaceholder: 'Alias (optional)',
-      machineAdded: 'Machine added',
-      machineRemoved: 'Machine removed',
-      noMachines: 'No remote SSH machines added.',
-      noFinished: 'No finished terminals retained.',
       status_working: 'Working',
       status_blocked: 'Blocked',
       status_done: 'Done',
@@ -160,6 +96,22 @@ window.__ModuleLoader__.load({
       status_idle: 'Idle',
       status_finished: 'Finished',
       status_lost: 'Lost',
+      citeInChat: 'Cite in chat',
+      citedInChat: 'Inserted terminal reference in chat',
+      citedCopied: 'Copied terminal reference to clipboard',
+      mentionGroup: 'Herdr terminals',
+      bindSession: 'Bind to current chat',
+      unbindSession: 'Unbind from chat',
+      sessionBound: 'Bound terminal to current chat',
+      sessionUnbound: 'Unbound terminal from chat',
+      sessionPanelEmpty: 'No terminals linked to this session.',
+      newBoundShell: 'New terminal for chat',
+      sectionBound: 'Linked',
+      sectionNearby: 'Workspace',
+      tvTitle: 'Herdr',
+      tvRunning: 'Running…',
+      tvError: 'Error',
+      tvStopped: 'Stopped',
     }
 
     const ZH = {
@@ -169,84 +121,44 @@ window.__ModuleLoader__.load({
       cmdNew: '新建 Herdr 终端',
       cmdMachines: '管理 Herdr SSH 机器',
       newTerminal: '新建终端',
-      newShort: '新建',
       quickShell: '新建 Shell',
       customTerminal: '自定义启动…',
       manageMachines: 'SSH 机器与历史',
-      manageTitle: 'Herdr 终端管理',
       machines: '机器',
       finished: '已结束',
       split: '分屏视图',
-      unsplit: '单屏视图',
       openInSplit: '在分屏中打开',
-      swapPanes: '交换分栏',
-      switchTerminal: '切换终端',
       liveTerminals: '运行中终端',
       finishedTerminals: '已结束终端',
-      textMode: '纯文本阅读模式',
-      liveMode: '实时终端模式',
-      textShort: '文本',
-      liveShort: '实时',
-      viewPlainText: '查看文本',
-      textModeHint: '可划词复制的纯文本输出',
-      refresh: '刷新',
-      copyText: '复制文本',
       copied: '已复制',
-      copyPath: '复制路径',
-      copiedPath: '已复制路径',
       keep: '持久化',
-      keepOnTip: '已开启重启保留（点击关闭）',
-      keepOffTip: '未开启重启保留（点击开启）',
       enableKeep: '开启重启保留',
       disableKeep: '关闭重启保留',
       keepEnabled: '已开启终端重启保留',
       keepDisabled: '已关闭终端重启保留',
       copyAttach: '复制 hc attach',
-      copyAttachTip: '复制命令在原生终端接管',
       copiedAttach: '已复制 {cmd}',
       copyFailed: '复制失败',
       dockRight: '在右侧栏打开',
       peek: '浮窗偷看',
-      viewOutput: '查看输出',
       openFullStage: '在主区打开',
       endTerminal: '结束终端',
       terminalEnded: '已结束终端',
       more: '更多',
       close: '关闭',
-      closePane: '关闭分栏',
-      cancel: '取消',
       launch: '启动',
       add: '添加',
       connect: '连接',
       remove: '移除',
-      clearFinished: '清空记录',
       retry: '重试',
-      reattach: '重新连接',
       loading: '加载中…',
       loadingTerminal: '正在加载终端…',
       chunkLoadFailed: '终端视图加载失败',
-      emptyScreen: '暂无输出。',
-      emptyStageTitle: '暂无活跃终端',
-      emptyStageDesc: '启动持久化的 Shell 或 Agent 终端，刷新或重连后仍保持运行。',
       noTerminalSelected: '请从左侧栏选择一个终端。',
-      rightTabEmpty: '暂无运行中的终端。',
-      terminalNotFound: '该终端已不存在。',
       bridgeReconnecting: '正在重连 Herdr 桥接服务…',
-      coreConnecting: '正在连接 herdr-core…',
-      coreDisconnected: 'herdr-core 未启动',
-      connectCoreFirst: 'herdr-core 未连接',
-      reconnectingStream: '正在重连终端流…',
-      terminalFinishedBanner: '终端已结束',
-      exitCode: '退出码 {code}',
-      signalExit: '信号 {signal}',
-      holderLost: '终端宿主连接已断开。',
       startCore: '启动 herdr-core',
-      startingCore: '启动中…',
       coreStarted: '已启动 herdr-core',
       coreStartFailed: '启动 herdr-core 失败',
-      streamClosed: '终端流已关闭',
-      ended: '已结束',
-      subagents: '子代理',
       sectionAttention: '待处理',
       sectionRemote: '远端终端',
       sectionOther: '其他终端',
@@ -254,42 +166,11 @@ window.__ModuleLoader__.load({
       badgeAttention: '{n} 个终端待处理',
       moreChildren: '展开其余 {n} 个子代理',
       lessChildren: '收起子代理',
-      quickKeys: '终端快捷按键',
       interrupt: '中断',
-      interrupting: '中断中…',
-      interruptSent: '已发送中断信号',
       send: '发送',
-      sendPlaceholder: '输入文本发送到终端…',
-      peekSendPlaceholder: '快速回复该终端…',
-      blockedReplyHint: '等待输入，发送回复或按键以继续',
-      sentToTerminal: '已发送到终端',
       actionFailed: '操作失败',
       attentionPrompt: '{name} 等待处理',
       donePrompt: '{name} 已完成',
-      fieldMachine: '目标机器',
-      localMachine: '本机',
-      offline: '离线',
-      fieldTemplate: '模板',
-      noTemplate: '默认 Shell / 自定义命令',
-      fieldCommand: '命令（可选）',
-      fieldTask: '任务提示（可选）',
-      commandPlaceholder: '例如 claude 或 pnpm dev',
-      taskPlaceholder: '传给模板的初始任务…',
-      fieldCwd: '工作目录',
-      cwdPlaceholder: '默认使用当前目录',
-      pickWorkspace: '工作区',
-      workspaceDir: '工作区',
-      homeDirectory: '用户主目录',
-      fieldName: '名称（可选）',
-      namePlaceholder: '例如 review 或 web',
-      keepSwitchLabel: '重启后保留终端',
-      keepSwitchHint: '服务或设备重启后自动原地恢复该终端',
-      sshTargetPlaceholder: 'SSH 主机或 user@host',
-      sshNamePlaceholder: '别名（可选）',
-      machineAdded: '已添加机器',
-      machineRemoved: '已移除机器',
-      noMachines: '暂未添加远端 SSH 机器。',
-      noFinished: '暂无已结束终端记录。',
       status_working: '运行中',
       status_blocked: '待处理',
       status_done: '已完成',
@@ -297,6 +178,22 @@ window.__ModuleLoader__.load({
       status_idle: '空闲',
       status_finished: '已结束',
       status_lost: '已断开',
+      citeInChat: '引用到对话',
+      citedInChat: '已将终端引用插入对话输入框',
+      citedCopied: '已复制终端引用到剪贴板',
+      mentionGroup: 'Herdr 终端',
+      bindSession: '关联到当前会话',
+      unbindSession: '取消会话关联',
+      sessionBound: '已关联到当前会话',
+      sessionUnbound: '已取消会话关联',
+      sessionPanelEmpty: '当前会话暂无关联终端。',
+      newBoundShell: '为当前会话新建终端',
+      sectionBound: '已关联',
+      sectionNearby: '同目录',
+      tvTitle: 'Herdr',
+      tvRunning: '运行中…',
+      tvError: '出错',
+      tvStopped: '已停止',
     }
 
     function fmt(str, vars) {
@@ -443,6 +340,28 @@ window.__ModuleLoader__.load({
       return root[key]
     }
 
+    function formatTerminalMention(addr, snap) {
+      const term = snap?.terminalsByAddr?.get?.(addr)
+      const raw = term ? terminalTitle(term) : addr
+      const safe = String(raw || addr).replace(/[[\]()\r\n]/g, ' ').replace(/\s+/g, ' ').trim() || addr
+      return `@[${safe}](herdr-terminal:${addr})`
+    }
+
+    const herdrSentRule = {
+      id: 'herdr-terminal',
+      order: 35,
+      match(text, from) {
+        HERDR_MENTION_RE.lastIndex = from
+        const m = HERDR_MENTION_RE.exec(text)
+        if (!m) return null
+        return {
+          start: m.index,
+          end: m.index + m[0].length,
+          node: { type: 'herdr-terminal', data: { addr: m[2], label: m[1] || m[2] } },
+        }
+      },
+    }
+
     function createHerdrStore(ctx) {
       let ws = null
       let reconnectTimer = null
@@ -456,6 +375,8 @@ window.__ModuleLoader__.load({
       const listeners = new Set()
       const seenStatus = new Map()
       const mountedWorkspaceCounts = new Map()
+      const inputActionsBySession = new Map()
+      let pendingCite = null
 
       let state = {
         bridgeStatus: 'connecting',
@@ -1004,6 +925,106 @@ window.__ModuleLoader__.load({
         emit()
       }
 
+      function applyInputInsert(actions, text) {
+        if (!actions || typeof actions.captureInsertion !== 'function' || typeof actions.insertText !== 'function') return false
+        try {
+          const span = actions.captureInsertion()
+          const lead = span.end > 0 ? ' ' : ''
+          return actions.insertText(`${lead}${text} `, { ...span, start: span.end }) === true
+        } catch {
+          return false
+        }
+      }
+
+      function clearPendingCite() {
+        if (pendingCite?.timer) window.clearTimeout(pendingCite.timer)
+        pendingCite = null
+      }
+
+      function registerInputActions(sessionId, actions) {
+        if (!sessionId || !actions) return () => {}
+        inputActionsBySession.set(sessionId, actions)
+        if (pendingCite && (!pendingCite.sessionId || pendingCite.sessionId === sessionId)) {
+          const item = pendingCite
+          clearPendingCite()
+          if (applyInputInsert(actions, item.text)) {
+            toast(ctx.locale.bind(NS)('citedInChat'))
+          } else {
+            void writeClipboard(item.text).then(
+              () => toast(ctx.locale.bind(NS)('citedCopied')),
+              () => toast(ctx.locale.bind(NS)('copyFailed'), 'error'),
+            )
+          }
+        }
+        return () => {
+          if (inputActionsBySession.get(sessionId) === actions) inputActionsBySession.delete(sessionId)
+        }
+      }
+
+      function currentSessionId() {
+        return ctx.get?.('uiSession')?.adapter?.current?.getSnapshot?.()?.key || ''
+      }
+
+      function citeTerminal(addr, excerpt = '') {
+        if (!addr) return
+        const mention = formatTerminalMention(addr, state)
+        const cleanExcerpt = typeof excerpt === 'string' ? excerpt.trim().slice(0, 2000) : ''
+        const payload = cleanExcerpt ? `${mention}\n\`\`\`text\n${cleanExcerpt}\n\`\`\`` : mention
+        const sid = currentSessionId()
+        const panelActive = ctx.layout?.panelInfo?.getSnapshot?.()?.activePanelId != null
+        const directActions = sid ? inputActionsBySession.get(sid) : null
+        if (directActions && !panelActive && applyInputInsert(directActions, payload)) {
+          toast(ctx.locale.bind(NS)('citedInChat'))
+          return
+        }
+        if (panelActive && sid) {
+          clearPendingCite()
+          const timer = window.setTimeout(() => {
+            const stale = pendingCite
+            pendingCite = null
+            if (!stale) return
+            const late = inputActionsBySession.get(stale.sessionId)
+            if (late && applyInputInsert(late, stale.text)) {
+              toast(ctx.locale.bind(NS)('citedInChat'))
+              return
+            }
+            void writeClipboard(stale.text).then(
+              () => toast(ctx.locale.bind(NS)('citedCopied')),
+              () => toast(ctx.locale.bind(NS)('copyFailed'), 'error'),
+            )
+          }, 650)
+          pendingCite = { sessionId: sid, text: payload, timer }
+          ctx.layout?.selectPanel?.(null)
+          return
+        }
+        if (directActions && applyInputInsert(directActions, payload)) {
+          toast(ctx.locale.bind(NS)('citedInChat'))
+          return
+        }
+        void writeClipboard(payload).then(
+          () => toast(ctx.locale.bind(NS)('citedCopied')),
+          () => toast(ctx.locale.bind(NS)('copyFailed'), 'error'),
+        )
+      }
+
+      function toggleBindSession(addr, sessionId) {
+        const sid = sessionId || currentSessionId()
+        if (!addr || !sid) return Promise.resolve(false)
+        const term = state.terminalsByAddr.get(addr)
+        const isBound = term?.labels?.['dsh.session'] === sid
+        const nextVal = isBound ? '' : sid
+        return rpc('terminal.label', { terminal: addr, labels: { 'dsh.session': nextVal } }).then(
+          () => {
+            toast(ctx.locale.bind(NS)(isBound ? 'sessionUnbound' : 'sessionBound'))
+            return !isBound
+          },
+          e => {
+            toast(e?.message || ctx.locale.bind(NS)('actionFailed'), 'error')
+            return isBound
+          },
+        )
+      }
+
       function registerWorkspaceSlot(workspaceId, path) {
         const keys = []
         if (workspaceId) keys.push(`id:${workspaceId}`)
@@ -1047,6 +1068,8 @@ window.__ModuleLoader__.load({
         failAllStreams('disposed')
         try { ws?.close(1000, 'dispose') } catch {}
         ws = null
+        clearPendingCite()
+        inputActionsBySession.clear()
         mountedWorkspaceCounts.clear()
         listeners.clear()
       }
@@ -1076,6 +1099,10 @@ window.__ModuleLoader__.load({
         openModal,
         toast,
         registerWorkspaceSlot,
+        registerInputActions,
+        currentSessionId,
+        citeTerminal,
+        toggleBindSession,
         dispose,
       }
     }
@@ -1162,6 +1189,8 @@ window.__ModuleLoader__.load({
         workspaces: { required: false },
         sessions: { required: false },
         uiSession: { required: false },
+        inputTriggers: { required: false },
+        uiConversation: { required: false },
         sidebarRight: { required: false },
         sidebarRightTabs: { required: false },
         theme: { required: false },
@@ -1296,6 +1325,7 @@ window.__ModuleLoader__.load({
                 stageViewsCache = mod.createStageViews({
                   store,
                   useT,
+                  getLang: () => ctx.locale.getSnapshot()?.lang || 'en',
                   useIsDark,
                   useTerminalTheme,
                   useWorkspacesList,
@@ -1353,11 +1383,15 @@ window.__ModuleLoader__.load({
           }
 
           const canSplitRow = liveCount > 1 && activeAddr && activeAddr !== term.addr
+          const curSid = store.currentSessionId()
+          const boundToCur = Boolean(curSid && term.labels?.['dsh.session'] === curSid)
           const menuItems = [
             { id: 'peek', label: t('peek'), icon: h(IconEyeOutlineRegular, { size: 15 }) },
             { id: 'dock', label: t('dockRight'), icon: h(IconPanelLeftOutlineRegular, { size: 15, className: 'hrd-flip-x' }) },
+            { id: 'cite', label: t('citeInChat'), icon: LinkIcon ? h(LinkIcon, { size: 15 }) : h(IconCopyOutlineRegular, { size: 15 }) },
             ...(canSplitRow ? [{ id: 'split', label: t('openInSplit'), icon: h(IconCompareSplitOutlineRegular, { size: 15 }) }] : []),
             { type: 'separator', id: 'sep-1' },
+            ...(curSid ? [{ id: 'bind', label: boundToCur ? t('unbindSession') : t('bindSession'), icon: h(boundToCur ? IconPinFillRegular : IconPinOutlineRegular, { size: 15 }) }] : []),
             { id: 'keep', label: term.keep ? t('disableKeep') : t('enableKeep'), icon: h(term.keep ? IconPinFillRegular : IconPinOutlineRegular, { size: 15 }) },
             { id: 'attach', label: t('copyAttach'), icon: h(IconCopyOutlineRegular, { size: 15 }) },
             { type: 'separator', id: 'sep-2' },
@@ -1368,7 +1402,9 @@ window.__ModuleLoader__.load({
             closeMenu()
             if (id === 'peek') store.openPeek(term.addr)
             else if (id === 'dock') store.dockInRightSidebar(term.addr)
+            else if (id === 'cite') store.citeTerminal(term.addr)
             else if (id === 'split') store.openInSplit(term.addr)
+            else if (id === 'bind') void store.toggleBindSession(term.addr, curSid)
             else if (id === 'keep') toggleKeep()
             else if (id === 'attach') copyAttach()
             else if (id === 'kill') killTerm()
@@ -1823,6 +1859,206 @@ window.__ModuleLoader__.load({
           return h(React.Fragment, null, pillNode, peekNode, modalNode, toastNode)
         }
 
+        function SentTerminalReference({ node, raw, interactive }) {
+          const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+          const addr = node?.data?.addr || ''
+          const term = addr ? snap.terminalsByAddr.get(addr) : null
+          const label = node?.data?.label || (term ? terminalTitle(term) : addr)
+          const onActivate = interactive === false || !addr ? undefined : () => store.openPeek(addr)
+          if (ReferenceChip) {
+            return h(ReferenceChip, { label: `@${label}`, title: raw || addr, onActivate })
+          }
+          return h('button', {
+            type: 'button',
+            className: 'hrd-ref-chip',
+            title: raw || addr,
+            disabled: !onActivate,
+            onClick: onActivate,
+          }, `@${label}`)
+        }
+
+        function HerdrToolRow({ phase, block, useDisclosure }) {
+          const t = useT()
+          const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+          const disc = typeof useDisclosure === 'function' ? useDisclosure() : { expanded: false, toggle: () => {} }
+          const settled = phase === 'result' && block && 'kind' in block
+          const call = settled ? block.call : block
+          let args = {}
+          try {
+            const p = JSON.parse(call?.argsRaw ?? '{}')
+            if (p && typeof p === 'object' && !Array.isArray(p)) args = p
+          } catch {}
+          const rawText = settled && Array.isArray(block.content)
+            ? block.content.filter(i => i.type === 'text').map(i => i.text).join('\n')
+            : ''
+          let payload = null
+          if (rawText) { try { payload = JSON.parse(rawText) } catch {} }
+          const action = typeof args.action === 'string' ? args.action : (payload?.action || '')
+          const st = phase === 'preparing' ? 'preparing'
+            : !settled ? 'running'
+              : block.error?.code === 'interrupted' ? 'stopped'
+                : (block.isError || payload?.ok === false) ? 'error' : 'ok'
+          const addr = typeof payload?.terminal === 'string' && payload.terminal
+            ? payload.terminal
+            : (typeof args.terminal === 'string' ? args.terminal : '')
+          const liveTerm = addr ? snap.terminalsByAddr.get(addr) : null
+          const targetLabel = liveTerm ? terminalTitle(liveTerm) : (args.name || addr || args.machine || '')
+          const parts = [action, targetLabel, payload?.machine || args.machine || ''].filter(Boolean)
+          if (action === 'list' && Array.isArray(payload?.terminals)) parts.push(String(payload.terminals.length))
+          const summary = st === 'error'
+            ? (payload?.error || rawText.split('\n')[0] || t('tvError'))
+            : st === 'stopped' ? t('tvStopped') : parts.join(' · ')
+          const screenOut = typeof payload?.screen === 'string' && payload.screen ? payload.screen : ''
+          const detailText = screenOut || (payload ? JSON.stringify(payload, null, 2) : rawText)
+          const expandable = st !== 'preparing' && Boolean(detailText || Object.keys(args).length > 0)
+          const open = disc.expanded && expandable
+          const canJump = Boolean(addr && snap.terminalsByAddr.has(addr))
+          const liveJump = Boolean(canJump && liveTerm?.state !== 'finished')
+          const bodyNode = open
+            ? h('div', { className: 'hrd-tv-body' },
+              canJump
+                ? h('div', { className: 'hrd-tv-actions' },
+                  liveJump
+                    ? h('button', { type: 'button', className: 'hrd-tv-btn', onClick: () => store.dockInRightSidebar(addr) },
+                      h(IconPanelLeftOutlineRegular, { size: 13, className: 'hrd-flip-x' }),
+                      h('span', null, t('dockRight')))
+                    : null,
+                  h('button', { type: 'button', className: 'hrd-tv-btn', onClick: () => store.openPeek(addr) },
+                    h(IconEyeOutlineRegular, { size: 13 }),
+                    h('span', null, t('peek'))),
+                  h('button', { type: 'button', className: 'hrd-tv-btn', onClick: () => store.openInStage(addr) },
+                    h(HerdrGlyph, { size: 13 }),
+                    h('span', null, t('openFullStage'))))
+                : null,
+              detailText ? h('pre', { className: 'hrd-tv-pre' }, detailText.slice(0, 4000)) : null)
+            : null
+
+          if (!DisclosureRow) {
+            return h('div', { className: 'hrd-tv', 'data-state': st },
+              h('span', null, `${t('tvTitle')}${summary ? ` · ${summary}` : ''}`),
+              bodyNode)
+          }
+          const sumEl = TextShimmer ? h(TextShimmer, null, summary) : summary
+          return h('div', { className: 'hrd-tv', 'data-state': st },
+            h(DisclosureRow, {
+              icon: h(HerdrGlyph, { size: 16 }),
+              title: t('tvTitle'),
+              running: st === 'preparing' || st === 'running',
+              open,
+              expandable,
+              expandOnRowClick: true,
+              keepContentWhenOpen: true,
+              onToggle: disc.toggle,
+              collapsedContent: st === 'preparing' || !summary
+                ? null
+                : h(React.Fragment, null,
+                  h('span', { className: 'hrd-tv-sep', 'data-shimmer-decoration': true, 'aria-hidden': true }),
+                  h('span', { className: `hrd-tv-sum${st === 'error' ? ' is-err' : ''}` }, sumEl)),
+            }, bodyNode))
+        }
+
+        function SessionPanelActions({ sessionId }) {
+          const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+          const bound = snap.liveTerminals.filter(term => term.labels?.['dsh.session'] === sessionId)
+          if (bound.length === 0) return null
+          const warn = bound.some(term => {
+            const w = statusWord(term)
+            return w === 'blocked' || w === 'error'
+          })
+          return h('span', { className: `hrd-badge${warn ? ' hrd-badge-warn' : ''}` }, String(bound.length))
+        }
+
+        function SessionPanelSection({ sessionId, useProjection, inputActions }) {
+          const t = useT()
+          const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+          const cwd = typeof useProjection === 'function' ? useProjection('workingDirectory') : ''
+          React.useEffect(() => {
+            if (!sessionId || !inputActions) return undefined
+            return store.registerInputActions(sessionId, inputActions)
+          }, [sessionId, inputActions])
+
+          const bound = []
+          const nearby = []
+          const normCwd = normalizePath(cwd || '')
+          for (const term of snap.liveTerminals) {
+            if (sessionId && term.labels?.['dsh.session'] === sessionId) {
+              bound.push(term)
+            } else if (normCwd && !term.machine && terminalCandidatePaths(term).some(c => pathBelongsToRoot(c, normCwd))) {
+              nearby.push(term)
+            }
+          }
+
+          const startBound = () => {
+            if (!snap.isReady) { store.openInStage(null); return }
+            const params = {
+              ...(normCwd ? { cwd: normCwd } : {}),
+              ...(sessionId ? { labels: { 'dsh.session': sessionId } } : {}),
+            }
+            store.rpc('terminal.run', params).then(res => {
+              const addr = addrFromRun(res)
+              if (addr) store.dockInRightSidebar(addr)
+            }, e => store.toast(e?.message || t('actionFailed'), 'error'))
+          }
+
+          const renderItem = (term, isBound) => {
+            const word = statusWord(term)
+            return h('div', { key: term.addr, className: 'hrd-sp-row' },
+              h('button', {
+                type: 'button',
+                className: 'hrd-sp-main',
+                onClick: () => store.dockInRightSidebar(term.addr),
+              },
+              word ? h('span', { className: statusDotClass(word) }) : h(HerdrGlyph, { size: 14 }),
+              h('span', { className: 'hrd-sp-title' }, terminalTitle(term)),
+              term.machine ? h('span', { className: 'hrd-sb-machine' }, term.machine) : null),
+              h('div', { className: 'hrd-sp-acts' },
+                h(Tooltip, { label: t('citeInChat'), portal: true },
+                  h('button', {
+                    type: 'button',
+                    className: 'hrd-sb-act',
+                    'aria-label': t('citeInChat'),
+                    onClick: () => store.citeTerminal(term.addr),
+                  }, LinkIcon ? h(LinkIcon, { size: 13 }) : (SendIcon ? h(SendIcon, { size: 13 }) : '@'))),
+                h(Tooltip, { label: t('peek'), portal: true },
+                  h('button', {
+                    type: 'button',
+                    className: 'hrd-sb-act',
+                    'aria-label': t('peek'),
+                    onClick: () => store.openPeek(term.addr),
+                  }, h(IconEyeOutlineRegular, { size: 13 }))),
+                sessionId
+                  ? h(Tooltip, { label: isBound ? t('unbindSession') : t('bindSession'), portal: true },
+                    h('button', {
+                      type: 'button',
+                      className: 'hrd-sb-act',
+                      'aria-label': isBound ? t('unbindSession') : t('bindSession'),
+                      onClick: () => void store.toggleBindSession(term.addr, sessionId),
+                    }, h(isBound ? IconPinFillRegular : IconPinOutlineRegular, { size: 13 })))
+                  : null))
+          }
+
+          return h('div', { className: 'hrd-sp' },
+            bound.length > 0
+              ? h('div', { className: 'hrd-sp-group' },
+                nearby.length > 0 ? h('div', { className: 'hrd-sp-sub' }, t('sectionBound')) : null,
+                ...bound.map(term => renderItem(term, true)))
+              : null,
+            nearby.length > 0
+              ? h('div', { className: 'hrd-sp-group' },
+                h('div', { className: 'hrd-sp-sub' }, t('sectionNearby')),
+                ...nearby.map(term => renderItem(term, false)))
+              : null,
+            bound.length === 0 && nearby.length === 0
+              ? h('div', { className: 'hrd-sp-empty' }, t('sessionPanelEmpty'))
+              : null,
+            h('button', {
+              type: 'button',
+              className: 'hrd-sp-new',
+              disabled: !snap.isReady,
+              onClick: startBound,
+            }, h(IconPlusOutlineRegular, { size: 13 }), h('span', null, t('newBoundShell'))))
+        }
+
         const regSlot = (name, opts, comp) => ctx.slots.inject(name, () => ctx.slots.register({ name, ...opts }, comp))
 
         ctx.effect(() => regSlot('sidebar.panellist', {
@@ -1865,6 +2101,129 @@ window.__ModuleLoader__.load({
           order: 42,
           locale: NS,
         }, OverlayHost), 'herdr: overlay')
+
+        ctx.effect(() => regSlot('tool.call.toolview', {
+          key: 'herdr',
+          priority: -10,
+          locale: NS,
+        }, HerdrToolRow), 'herdr: toolview')
+
+        ctx.effect(() => regSlot('conversation.session.panel.section', {
+          id: PANEL_ID,
+          order: 155,
+          locale: NS,
+          label: () => ctx.locale.bind(NS)('stageTitle'),
+        }, SessionPanelSection), 'herdr: session panel')
+
+        ctx.effect(() => regSlot('conversation.session.panel.section.actions', {
+          key: PANEL_ID,
+          locale: NS,
+        }, SessionPanelActions), 'herdr: session panel actions')
+
+        const trigSvc = ctx.get?.('inputTriggers') ?? ctx.inputTriggers
+        if (trigSvc && typeof trigSvc.registerSource === 'function') {
+          ctx.effect(() => trigSvc.registerSource({
+            trigger: '@',
+            name: HERDR_REF_SOURCE,
+            order: 45,
+            showGroupTitle: true,
+            candidates: async (_session, req) => {
+              const q = String(req?.query ?? '').trim().toLowerCase()
+              const snap = store.getSnapshot()
+              const pool = [...snap.liveTerminals, ...snap.finishedTerminals.slice(0, 5)]
+              const tr = ctx.locale.bind(NS)
+              return pool
+                .filter(term => {
+                  if (!q) return true
+                  const hay = [
+                    term.addr, term.name, term.title, term.machine,
+                    term.foreground?.name, term.foreground?.cwd, term.cwd,
+                  ].filter(Boolean).join(' ').toLowerCase()
+                  return hay.includes(q)
+                })
+                .slice(0, 12)
+                .map(term => {
+                  const w = statusWord(term)
+                  const desc = [
+                    term.machine,
+                    w ? (tr(`status_${w}`) || w) : '',
+                    shortPath(term.foreground?.cwd || term.cwd || ''),
+                  ].filter(Boolean).join(' · ')
+                  return {
+                    name: term.addr,
+                    label: terminalTitle(term),
+                    description: desc || term.addr,
+                    icon: 'session',
+                  }
+                })
+            },
+            onPick: pick => {
+              const addr = pick?.candidate?.name
+              if (!addr) return undefined
+              const snap = store.getSnapshot()
+              const label = pick.candidate.label || addr
+              return {
+                insert: {
+                  source: HERDR_REF_SOURCE,
+                  ref: addr,
+                  label: `@${label}`,
+                  clipboardText: formatTerminalMention(addr, snap),
+                },
+              }
+            },
+            codec: {
+              clipboardText: ref => formatTerminalMention(ref, store.getSnapshot()),
+              serialize: ref => Promise.resolve(formatTerminalMention(ref, store.getSnapshot())),
+            },
+          }), 'herdr: @ terminal trigger')
+        }
+
+        const convSvc = ctx.get?.('uiConversation') ?? ctx.uiConversation
+        if (convSvc?.userText && typeof convSvc.userText.register === 'function') {
+          ctx.effect(() => convSvc.userText.register(herdrSentRule), 'herdr: userText rule')
+          ctx.effect(() => regSlot('conversation.user.text.node', {
+            key: 'herdr-terminal',
+            priority: 100,
+          }, SentTerminalReference), 'herdr: user text chip')
+        }
+
+        if (typeof window !== 'undefined' && window.location?.search) {
+          try {
+            const sp = new URLSearchParams(window.location.search)
+            const peekParam = sp.get('peek') || ''
+            const termParam = sp.get('terminal') || ''
+            if (sp.get('panel') === PANEL_ID && (peekParam || termParam)) {
+              const target = peekParam || termParam
+              const mode = peekParam ? 'peek' : 'stage'
+              const cleanUrl = () => {
+                try {
+                  const u = new URL(window.location.href)
+                  u.searchParams.delete('peek')
+                  u.searchParams.delete('terminal')
+                  window.history?.replaceState?.(null, '', u.toString())
+                } catch {}
+              }
+              let handled = false
+              let unsub = null
+              const tryOpen = () => {
+                if (handled) return true
+                const s = store.getSnapshot()
+                if (!s.isReady) return false
+                handled = true
+                unsub?.()
+                unsub = null
+                cleanUrl()
+                if (mode === 'peek') store.openPeek(target)
+                else store.openInStage(target)
+                return true
+              }
+              if (!tryOpen()) {
+                unsub = store.subscribe(() => { tryOpen() })
+                ctx.effect(() => () => { handled = true; unsub?.(); unsub = null }, 'herdr: deep-link wait')
+              }
+            }
+          } catch {}
+        }
 
         const rightTabsSvc = ctx.get?.('sidebarRightTabs') ?? ctx.sidebarRightTabs
         if (rightTabsSvc && typeof rightTabsSvc.register === 'function') {
@@ -1979,7 +2338,26 @@ window.__ModuleLoader__.load({
 .hrd-alert-cta{font:var(--dsw-font-xxs-12);font-weight:500;color:var(--dsw-alias-state-business-primary);flex-shrink:0}
 .hrd-alert-dismiss{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:999px;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;flex-shrink:0}
 .hrd-alert-dismiss:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
-@media (hover: hover){.hrd-sb-actions{display:none}.hrd-sb-row:hover .hrd-sb-actions,.hrd-sb-row:focus-within .hrd-sb-actions,.hrd-sb-row-open .hrd-sb-actions{display:inline-flex}.hrd-sb-row:hover .hrd-sb-resting,.hrd-sb-row:focus-within .hrd-sb-resting,.hrd-sb-row-open .hrd-sb-resting{display:none}.hrd-quick-btn:hover{background:var(--dsw-alias-button-floating-hover)}[data-platform='darwin']:not([data-fullscreen]) .hrd-quick-btn:hover{background:var(--dsw-specific-sidebar-glass-hover)}.hrd-sb-row:hover,.hrd-sb-sec-hdr:hover,.hrd-sb-act:hover,.hrd-alert-dismiss:hover{background-color:var(--dsw-alias-interactive-bg-hover)}.hrd-sb-act:hover,.hrd-alert-dismiss:hover{color:var(--dsw-alias-label-primary)}}`,
+.hrd-ref-chip{display:inline-flex;align-items:center;gap:4px;padding:0 6px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12);cursor:pointer}
+.hrd-tv{min-width:0}
+.hrd-tv-sep{display:inline-block;width:1px;height:10px;margin:0 6px;background:var(--dsw-alias-border-l2);vertical-align:middle}
+.hrd-tv-sum{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}
+.hrd-tv-sum.is-err{color:var(--dsw-alias-state-error-primary)}
+.hrd-tv-body{display:flex;flex-direction:column;gap:6px;padding:6px 0 2px}
+.hrd-tv-actions{display:flex;flex-wrap:wrap;gap:6px}
+.hrd-tv-btn{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxxs-11);cursor:pointer}
+.hrd-tv-pre{margin:0;padding:8px 10px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}
+.hrd-sp{display:flex;flex-direction:column;gap:6px}
+.hrd-sp-group{display:flex;flex-direction:column;gap:2px}
+.hrd-sp-sub{font:var(--dsw-font-xxxs-11);font-weight:500;color:var(--dsw-alias-label-tertiary);padding:2px 4px}
+.hrd-sp-row{display:flex;align-items:center;gap:4px;min-height:28px;padding:0 4px;border-radius:var(--dsw-radius-sm)}
+.hrd-sp-main{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;padding:4px;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);cursor:pointer;text-align:left}
+.hrd-sp-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-sp-acts{display:inline-flex;align-items:center;gap:2px;flex-shrink:0}
+.hrd-sp-empty{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);padding:2px 4px}
+.hrd-sp-new{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);cursor:pointer}
+.hrd-sp-new:disabled{opacity:0.45;cursor:default}
+@media (hover: hover){.hrd-sb-actions{display:none}.hrd-sb-row:hover .hrd-sb-actions,.hrd-sb-row:focus-within .hrd-sb-actions,.hrd-sb-row-open .hrd-sb-actions{display:inline-flex}.hrd-sb-row:hover .hrd-sb-resting,.hrd-sb-row:focus-within .hrd-sb-resting,.hrd-sb-row-open .hrd-sb-resting{display:none}.hrd-quick-btn:hover{background:var(--dsw-alias-button-floating-hover)}[data-platform='darwin']:not([data-fullscreen]) .hrd-quick-btn:hover{background:var(--dsw-specific-sidebar-glass-hover)}.hrd-sb-row:hover,.hrd-sb-sec-hdr:hover,.hrd-sb-act:hover,.hrd-alert-dismiss:hover,.hrd-sp-row:hover,.hrd-tv-btn:hover,.hrd-sp-new:not(:disabled):hover{background-color:var(--dsw-alias-interactive-bg-hover)}.hrd-sb-act:hover,.hrd-alert-dismiss:hover,.hrd-sp-new:not(:disabled):hover{color:var(--dsw-alias-label-primary)}}`,
       },
     },
   }),

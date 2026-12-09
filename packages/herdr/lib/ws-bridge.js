@@ -18,6 +18,7 @@ export const ALLOWED_RPC_METHODS = new Set([
   'terminal.send',
   'terminal.keys',
   'terminal.interrupt',
+  'terminal.wait',
   'templates.list',
   'machine.list',
   'machine.add',
@@ -71,9 +72,11 @@ export class HerdrWsBridge {
   #heartbeatTimer
   #onCoreState
   #onCoreEvent
+  #onAttentionSeen
 
-  constructor(coreClient) {
+  constructor(coreClient, opts = {}) {
     this.#core = coreClient
+    this.#onAttentionSeen = typeof opts?.onAttentionSeen === 'function' ? opts.onAttentionSeen : null
     this.#onCoreState = (state, meta) => {
       if (meta?.fromEvent) return
       this.#broadcastJson({ type: 'snapshot', state })
@@ -217,6 +220,7 @@ export class HerdrWsBridge {
       }
       this.#seenAttention.set(msg.addr, msg.stamp)
       this.#broadcastJson({ type: 'attention.seen', addr: msg.addr, stamp: msg.stamp })
+      try { this.#onAttentionSeen?.(msg.addr, msg.stamp) } catch {}
     }
   }
 

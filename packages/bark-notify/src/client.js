@@ -53,6 +53,7 @@ window.__ModuleLoader__.load({
       notifyErrors: 'Agent errors',
       notifyFinished: 'Conversation completions',
       notifyAcp: 'External ACP agent approvals and questions',
+      notifyHerdr: 'Herdr terminal attention and errors',
       delay: 'Delay',
       delayOff: 'Off',
       delaySeconds: 'Delay in seconds',
@@ -110,6 +111,7 @@ window.__ModuleLoader__.load({
       notifyErrors: '智能体运行出错',
       notifyFinished: '主对话回复完成',
       notifyAcp: '外部 ACP 智能体审批与提问',
+      notifyHerdr: 'Herdr 终端待处理与出错提醒',
       delay: '延迟推送',
       delayOff: '关闭',
       delaySeconds: '延迟秒数',
@@ -169,6 +171,7 @@ window.__ModuleLoader__.load({
       notifyErrors: true,
       notifyFinished: false,
       notifyAcp: true,
+      notifyHerdr: true,
       delayMs: 0,
       sound: 'alarm',
       group: 'dsh',
@@ -190,6 +193,7 @@ window.__ModuleLoader__.load({
         notifyErrors: s.notifyErrors !== false,
         notifyFinished: s.notifyFinished === true,
         notifyAcp: s.notifyAcp !== false,
+        notifyHerdr: s.notifyHerdr !== false,
         delayMs: Number.isInteger(s.delayMs) && s.delayMs >= 0 ? s.delayMs : 0,
         sound: typeof s.sound === 'string' ? s.sound : DEFAULTS.sound,
         group: typeof s.group === 'string' ? s.group : DEFAULTS.group,
@@ -205,7 +209,7 @@ window.__ModuleLoader__.load({
     const DELAY_PRESETS = [0, 3, 10, 30]
     const MAX_DELAY_SECONDS = 600
 
-    const FIELDS = ['enabled', 'serverUrl', 'method', 'notifyQuestions', 'notifyApprovals', 'notifyErrors', 'notifyFinished', 'notifyAcp', 'delayMs', 'sound', 'group', 'includeContent', 'openUrl']
+    const FIELDS = ['enabled', 'serverUrl', 'method', 'notifyQuestions', 'notifyApprovals', 'notifyErrors', 'notifyFinished', 'notifyAcp', 'notifyHerdr', 'delayMs', 'sound', 'group', 'includeContent', 'openUrl']
 
     return {
       inject: ['slots', 'locale'],
@@ -433,6 +437,9 @@ window.__ModuleLoader__.load({
               h('label', { className: 'bn-switch-row' },
                 h('span', null, t('notifyAcp')),
                 h(Switch, { checked: val.notifyAcp, disabled: busy, label: t('notifyAcp'), onChange: notifyAcp => patch({ notifyAcp }) })),
+              h('label', { className: 'bn-switch-row' },
+                h('span', null, t('notifyHerdr')),
+                h(Switch, { checked: val.notifyHerdr, disabled: busy, label: t('notifyHerdr'), onChange: notifyHerdr => patch({ notifyHerdr }) })),
               h('label', { className: 'bn-switch-row' },
                 h('span', null, t('includeContent')),
                 h(Switch, { checked: val.includeContent, disabled: busy, label: t('includeContent'), onChange: includeContent => patch({ includeContent }) })),

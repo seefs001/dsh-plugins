@@ -16,6 +16,20 @@ window.__ModuleLoader__.load({
     } = primitives
     const MoreIcon = primitives.IconEllipsisOutlineRegular || null
     const FolderIcon = primitives.IconFolderOpenOutlineRegular || null
+    const LinkIcon = primitives.IconLinkOutlineRegular || null
+
+    function readSelectedPlainText() {
+      try {
+        const sel = window.getSelection?.()
+        if (!sel || sel.isCollapsed) return ''
+        const anchor = sel.anchorNode
+        const el = anchor && anchor.nodeType === 1 ? anchor : anchor?.parentElement
+        if (!el?.closest?.('.hrd-plain-pre')) return ''
+        return String(sel.toString() || '').trim()
+      } catch {
+        return ''
+      }
+    }
 
     let xtermPromise = null
     let xtermMod = null
@@ -104,7 +118,167 @@ window.__ModuleLoader__.load({
       { id: 'enter', label: '↵', keys: ['enter'] },
     ]
 
-    function createStageViews({ store, useT, useIsDark, useTerminalTheme, useWorkspacesList, helpers }) {
+    const STAGE_EN = {
+      newShort: 'New',
+      manageTitle: 'Herdr Terminals',
+      unsplit: 'Single view',
+      swapPanes: 'Swap panes',
+      switchTerminal: 'Switch terminal',
+      textMode: 'Plain text mode',
+      liveMode: 'Live terminal mode',
+      textShort: 'Text',
+      liveShort: 'Live',
+      viewPlainText: 'Plain text',
+      textModeHint: 'Selectable plain-text output',
+      refresh: 'Refresh',
+      copyText: 'Copy text',
+      copyPath: 'Copy path',
+      copiedPath: 'Path copied',
+      keepOnTip: 'Kept across restarts (click to turn off)',
+      keepOffTip: 'Not kept across restarts (click to keep)',
+      copyAttachTip: 'Copy hc attach command for native terminal',
+      viewOutput: 'Output',
+      closePane: 'Close pane',
+      cancel: 'Cancel',
+      clearFinished: 'Remove all',
+      reattach: 'Reattach',
+      emptyScreen: 'No output yet.',
+      emptyStageTitle: 'No active terminals',
+      emptyStageDesc: 'Start a persistent shell or coding agent terminal that stays alive across reloads.',
+      rightTabEmpty: 'No active terminal yet.',
+      terminalNotFound: 'This terminal is no longer available.',
+      coreConnecting: 'Connecting to herdr-core…',
+      coreDisconnected: 'herdr-core is not running',
+      connectCoreFirst: 'herdr-core is offline',
+      reconnectingStream: 'Reconnecting terminal stream…',
+      terminalFinishedBanner: 'Terminal ended',
+      exitCode: 'exit {code}',
+      signalExit: 'signal {signal}',
+      holderLost: 'Terminal host connection was lost.',
+      startingCore: 'Starting…',
+      streamClosed: 'Stream closed',
+      ended: 'Ended',
+      subagents: 'Subagents',
+      quickKeys: 'Terminal keys',
+      interrupting: 'Stopping…',
+      interruptSent: 'Stop signal sent',
+      sendPlaceholder: 'Send text to terminal…',
+      peekSendPlaceholder: 'Reply to terminal…',
+      blockedReplyHint: 'Waiting for input — send a reply or key to continue',
+      sentToTerminal: 'Sent to terminal',
+      fieldMachine: 'Machine',
+      localMachine: 'Local machine',
+      offline: 'offline',
+      fieldTemplate: 'Template',
+      noTemplate: 'Default shell / custom command',
+      fieldCommand: 'Command (optional)',
+      fieldTask: 'Task prompt (optional)',
+      commandPlaceholder: 'e.g. claude or pnpm dev',
+      taskPlaceholder: 'Initial task for template…',
+      fieldCwd: 'Working directory',
+      cwdPlaceholder: 'Defaults to active folder',
+      pickWorkspace: 'Folders',
+      workspaceDir: 'Workspaces',
+      homeDirectory: 'Home folder',
+      fieldName: 'Name (optional)',
+      namePlaceholder: 'e.g. review or web',
+      keepSwitchLabel: 'Keep terminal across restarts',
+      keepSwitchHint: 'Automatically recover this shell after a restart',
+      sshTargetPlaceholder: 'SSH host or user@host',
+      sshNamePlaceholder: 'Alias (optional)',
+      machineAdded: 'Machine added',
+      machineRemoved: 'Machine removed',
+      noMachines: 'No remote SSH machines added.',
+      noFinished: 'No finished terminals retained.',
+    }
+
+    const STAGE_ZH = {
+      newShort: '新建',
+      manageTitle: 'Herdr 终端管理',
+      unsplit: '单屏视图',
+      swapPanes: '交换分栏',
+      switchTerminal: '切换终端',
+      textMode: '纯文本阅读模式',
+      liveMode: '实时终端模式',
+      textShort: '文本',
+      liveShort: '实时',
+      viewPlainText: '查看文本',
+      textModeHint: '可划词复制的纯文本输出',
+      refresh: '刷新',
+      copyText: '复制文本',
+      copyPath: '复制路径',
+      copiedPath: '已复制路径',
+      keepOnTip: '已开启重启保留（点击关闭）',
+      keepOffTip: '未开启重启保留（点击开启）',
+      copyAttachTip: '复制命令在原生终端接管',
+      viewOutput: '查看输出',
+      closePane: '关闭分栏',
+      cancel: '取消',
+      clearFinished: '清空记录',
+      reattach: '重新连接',
+      emptyScreen: '暂无输出。',
+      emptyStageTitle: '暂无活跃终端',
+      emptyStageDesc: '启动持久化的 Shell 或 Agent 终端，刷新或重连后仍保持运行。',
+      rightTabEmpty: '暂无运行中的终端。',
+      terminalNotFound: '该终端已不存在。',
+      coreConnecting: '正在连接 herdr-core…',
+      coreDisconnected: 'herdr-core 未启动',
+      connectCoreFirst: 'herdr-core 未连接',
+      reconnectingStream: '正在重连终端流…',
+      terminalFinishedBanner: '终端已结束',
+      exitCode: '退出码 {code}',
+      signalExit: '信号 {signal}',
+      holderLost: '终端宿主连接已断开。',
+      startingCore: '启动中…',
+      streamClosed: '终端流已关闭',
+      ended: '已结束',
+      subagents: '子代理',
+      quickKeys: '终端快捷按键',
+      interrupting: '中断中…',
+      interruptSent: '已发送中断信号',
+      sendPlaceholder: '输入文本发送到终端…',
+      peekSendPlaceholder: '快速回复该终端…',
+      blockedReplyHint: '等待输入，发送回复或按键以继续',
+      sentToTerminal: '已发送到终端',
+      fieldMachine: '目标机器',
+      localMachine: '本机',
+      offline: '离线',
+      fieldTemplate: '模板',
+      noTemplate: '默认 Shell / 自定义命令',
+      fieldCommand: '命令（可选）',
+      fieldTask: '任务提示（可选）',
+      commandPlaceholder: '例如 claude 或 pnpm dev',
+      taskPlaceholder: '传给模板的初始任务…',
+      fieldCwd: '工作目录',
+      cwdPlaceholder: '默认使用当前目录',
+      pickWorkspace: '工作区',
+      workspaceDir: '工作区',
+      homeDirectory: '用户主目录',
+      fieldName: '名称（可选）',
+      namePlaceholder: '例如 review 或 web',
+      keepSwitchLabel: '重启后保留终端',
+      keepSwitchHint: '服务或设备重启后自动原地恢复该终端',
+      sshTargetPlaceholder: 'SSH 主机或 user@host',
+      sshNamePlaceholder: '别名（可选）',
+      machineAdded: '已添加机器',
+      machineRemoved: '已移除机器',
+      noMachines: '暂未添加远端 SSH 机器。',
+      noFinished: '暂无已结束终端记录。',
+    }
+
+    function createStageViews({ store, useT: useBaseT, getLang, useIsDark, useTerminalTheme, useWorkspacesList, helpers }) {
+      const useT = () => {
+        const baseT = useBaseT()
+        const lang = typeof getLang === 'function' ? getLang() : 'en'
+        const dict = String(lang || '').toLowerCase().startsWith('zh') ? STAGE_ZH : STAGE_EN
+        return (key, vars) => {
+          const hit = dict[key]
+          if (hit !== undefined) {
+            return vars ? String(hit).replace(/\{(\w+)\}/g, (_, k) => (vars[k] == null ? '' : String(vars[k]))) : hit
+          }
+          return baseT(key, vars)
+        }
+      }
       const useSnap = () => React.useSyncExternalStore(store.subscribe, store.getSnapshot)
       const readTermTheme = useTerminalTheme || (() => ({ isDark: useIsDark(), fontSize: 13, fontFamily: '' }))
       const readWorkspaces = useWorkspacesList || (() => [])
@@ -731,6 +905,9 @@ window.__ModuleLoader__.load({
           moreMenuItems.push({ id: 'dock', label: t('dockRight'), icon: h(IconPanelLeftOutlineRegular, { size: 15, className: 'hrd-flip-x' }) })
           moreMenuItems.push({ id: 'keep', label: focusedTerm.keep ? t('disableKeep') : t('enableKeep'), icon: h(focusedTerm.keep ? IconPinFillRegular : IconPinOutlineRegular, { size: 15 }) })
         }
+        if (focusedTerm && isNarrow) {
+          moreMenuItems.push({ id: 'cite', label: t('citeInChat'), icon: LinkIcon ? h(LinkIcon, { size: 15 }) : h(IconSendOutlineRegular, { size: 15 }) })
+        }
         if (focusedTerm && !focusedFinished) {
           moreMenuItems.push({ id: 'attach', label: t('copyAttach'), icon: h(IconCopyOutlineRegular, { size: 15 }) })
         }
@@ -749,6 +926,7 @@ window.__ModuleLoader__.load({
         const onMoreMenuSelect = id => {
           setMoreOpen(false)
           if (id === 'dock' && focusedAddr) store.dockInRightSidebar(focusedAddr)
+          else if (id === 'cite' && focusedAddr) store.citeTerminal?.(focusedAddr, focusedTextMode ? readSelectedPlainText() : '')
           else if (id === 'keep') toggleKeep()
           else if (id === 'attach') copyAttach()
           else if (id === 'machines') store.openModal({ kind: 'machines' })
@@ -808,6 +986,16 @@ window.__ModuleLoader__.load({
                   },
                   h(IconWrapLinesOutlineRegular, { size: 15 }),
                   isNarrow ? h('span', null, focusedTextMode ? t('liveShort') : t('textShort')) : null))
+                : null,
+              !isNarrow && focusedTerm
+                ? h(Tooltip, { label: t('citeInChat'), portal: true, disabled: isCoarse },
+                  h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    className: 'hrd-tb-icon',
+                    onClick: () => store.citeTerminal?.(focusedAddr, focusedTextMode ? readSelectedPlainText() : ''),
+                    'aria-label': t('citeInChat'),
+                  }, LinkIcon ? h(LinkIcon, { size: 15 }) : h(IconSendOutlineRegular, { size: 15 })))
                 : null,
               !isNarrow && focusedTerm && !focusedFinished
                 ? h(Tooltip, { label: t('dockRight'), portal: true, disabled: isCoarse },
@@ -1044,6 +1232,14 @@ window.__ModuleLoader__.load({
                       'aria-label': t('copyAttach'),
                     }, h(IconCopyOutlineRegular, { size: 14 })))
                   : null,
+                h(Tooltip, { label: t('citeInChat'), portal: true, disabled: isCoarse },
+                  h(Button, {
+                    size: 'sm',
+                    variant: 'ghost',
+                    className: 'hrd-tb-icon',
+                    onClick: () => store.citeTerminal?.(targetAddr, textMode ? readSelectedPlainText() : ''),
+                    'aria-label': t('citeInChat'),
+                  }, LinkIcon ? h(LinkIcon, { size: 14 }) : h(IconSendOutlineRegular, { size: 14 }))),
                 h(Tooltip, { label: t('openFullStage'), portal: true, disabled: isCoarse },
                   h(Button, {
                     size: 'sm',
@@ -1144,6 +1340,7 @@ window.__ModuleLoader__.load({
           onClose,
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', onClick: onClose }, t('close')),
+            h(Button, { variant: 'outline', onClick: () => { const ex = (isFinished || textMode) ? readSelectedPlainText() : ''; onClose(); store.citeTerminal?.(terminalAddr, ex) } }, t('citeInChat')),
             !isFinished
               ? h(Button, { variant: 'outline', onClick: () => { onClose(); store.dockInRightSidebar(terminalAddr) } }, t('dockRight'))
               : null,

@@ -29,6 +29,7 @@ export const DEFAULTS = {
   notifyErrors: true,
   notifyFinished: false,
   notifyAcp: true,
+  notifyHerdr: true,
   delayMs: 0,
   sound: 'alarm',
   group: 'dsh',
@@ -78,6 +79,7 @@ export function settingsOf(config) {
     notifyErrors: c.notifyErrors === undefined ? DEFAULTS.notifyErrors : c.notifyErrors === true,
     notifyFinished: c.notifyFinished === undefined ? DEFAULTS.notifyFinished : c.notifyFinished === true,
     notifyAcp: c.notifyAcp === undefined ? DEFAULTS.notifyAcp : c.notifyAcp === true,
+    notifyHerdr: c.notifyHerdr === undefined ? DEFAULTS.notifyHerdr : c.notifyHerdr === true,
     delayMs,
     sound: clip(singleLine(c.sound ?? DEFAULTS.sound), 128),
     group: clip(singleLine(c.group ?? DEFAULTS.group), 128),
@@ -90,7 +92,7 @@ export function parseSettings(raw) {
   if (!isRecord(raw)) return { error: 'expected a JSON object' }
   const bool = (v, field) => (typeof v === 'boolean' ? v : new Error(`${field} must be a boolean`))
   const fields = {}
-  for (const k of ['enabled', 'notifyQuestions', 'notifyApprovals', 'notifyErrors', 'notifyFinished', 'notifyAcp', 'includeContent']) {
+  for (const k of ['enabled', 'notifyQuestions', 'notifyApprovals', 'notifyErrors', 'notifyFinished', 'notifyAcp', 'notifyHerdr', 'includeContent']) {
     const v = raw[k] === undefined ? DEFAULTS[k] : bool(raw[k], k)
     if (v instanceof Error) return { error: v.message }
     fields[k] = v
@@ -189,6 +191,7 @@ export function serializeBarkConfigYaml(raw) {
     `notifyErrors: ${s.notifyErrors}`,
     `notifyFinished: ${s.notifyFinished}`,
     `notifyAcp: ${s.notifyAcp}`,
+    `notifyHerdr: ${s.notifyHerdr}`,
     `delayMs: ${s.delayMs}`,
     `sound: ${JSON.stringify(s.sound)}`,
     `group: ${JSON.stringify(s.group)}`,
@@ -335,6 +338,42 @@ export function formatFinishedNotification(ctx, session, includeContent) {
   return { title, content: includeContent ? `会话「${label}」已完成本轮回复` : `会话「${label}」已就绪` }
 }
 
+function buildHerdrOpenUrl(baseUrl, address) {
+  if (!baseUrl || !address) return baseUrl || ''
+  try {
+    const parsed = new URL(baseUrl)
+    parsed.searchParams.set('panel', 'herdr')
+    parsed.searchParams.set('peek', address)
+    return parsed.toString()
+  } catch {
+    return baseUrl
+  }
+}
+
+export function formatHerdrAttentionNotification(payload, includeContent, baseOpenUrl = '') {
+  const state = payload?.state === 'error' ? 'error' : 'blocked'
+  const addr = singleLine(payload?.address || '')
+  const label = clip(singleLine(payload?.title || addr || 'Herdr'), 36)
+  const machine = singleLine(payload?.machine || '')
+  const target = machine && !label.includes(machine) ? `${label} @ ${machine}` : label
+  const title = state === 'error'
+    ? `[Herdr] 终端出错 · ${target}`
+    : `[Herdr] 终端待处理 · ${target}`
+  const openUrl = buildHerdrOpenUrl(baseOpenUrl, addr)
+  if (!includeContent) {
+    const content = state === 'error'
+      ? `终端「${target}」运行出错，请回 DSH 查看`
+      : `终端「${target}」等待你审批或回复`
+    return { title, content, openUrl }
+  }
+  const msg = singleLine(payload?.message || '')
+  const kind = singleLine(payload?.kind || '')
+  const cwd = singleLine(payload?.cwd || '')
+  const detail = msg || (kind ? `${kind}${cwd ? ` · ${basename(cwd) || cwd}` : ''}` : (cwd ? basename(cwd) || cwd : ''))
+  const fallback = state === 'error' ? `终端「${target}」运行出错` : `终端「${target}」等待处理`
+  return { title, content: clip(detail || fallback, 240), openUrl }
+}
+
 export function formatAcpInteractionNotification(ctx, payload, includeContent) {
   const acpSession = payload?.session
   const interaction = payload?.interaction
@@ -420,6 +459,7 @@ export async function apply(ctx, config) {
   const life = new AbortController()
   const activeTimers = new Set()
   const acpPending = new Map()
+  const herdrPending = new Map()
   const erroredTurns = new Map()
   const turnEpochs = new Map()
   const recent = new Map()
@@ -508,7 +548,7 @@ export async function apply(ctx, config) {
       content: payload.content,
       sound: override.sound,
       group: override.group,
-      openUrl: override.openUrl,
+      openUrl: payload.openUrl ?? override.openUrl,
     })
     const signal = AbortSignal.any([life.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)])
     let response
@@ -742,12 +782,59 @@ export async function apply(ctx, config) {
     acpPending.delete(id)
   })
 
+  ctx.on('herdr/attention', payload => {
+    if (closed || !settings.enabled || !settings.notifyHerdr) return
+    const addr = typeof payload?.address === 'string' ? payload.address : ''
+    const id = typeof payload?.id === 'string' && payload.id ? payload.id : addr
+    const dedupeKey = id ? `herdr:${id}` : ''
+    if (shouldDedupe(dedupeKey)) return
+    const prevTimer = addr ? herdrPending.get(addr) : undefined
+    if (prevTimer !== undefined) {
+      clearTimeout(prevTimer)
+      activeTimers.delete(prevTimer)
+      herdrPending.delete(addr)
+    }
+    const sid = typeof payload?.sessionId === 'string' ? payload.sessionId : ''
+    const sendNow = () => {
+      if (closed) return
+      let body
+      try { body = formatHerdrAttentionNotification(payload, settings.includeContent, settings.openUrl) } catch { return }
+      void pushBark(body, settings, '', { event: 'herdr-attention', sessionId: sid }).catch(error => {
+        if (!closed && error?.name !== 'AbortError') {
+          ctx.logger?.warn?.(`bark-notify: failed to send notification: ${error?.message ?? error}`)
+        }
+      })
+    }
+    if (settings.delayMs <= 0) {
+      sendNow()
+      return
+    }
+    const timer = setTimeout(() => {
+      activeTimers.delete(timer)
+      if (addr) herdrPending.delete(addr)
+      sendNow()
+    }, settings.delayMs)
+    timer.unref?.()
+    activeTimers.add(timer)
+    if (addr) herdrPending.set(addr, timer)
+  })
+
+  ctx.on('herdr/attention-clear', payload => {
+    const addr = typeof payload?.address === 'string' ? payload.address : ''
+    const timer = addr ? herdrPending.get(addr) : undefined
+    if (timer === undefined) return
+    clearTimeout(timer)
+    activeTimers.delete(timer)
+    herdrPending.delete(addr)
+  })
+
   ctx.effect(() => () => {
     closed = true
     life.abort(new Error('bark-notify unloading'))
     for (const timer of activeTimers) clearTimeout(timer)
     activeTimers.clear()
     acpPending.clear()
+    herdrPending.clear()
     erroredTurns.clear()
     turnEpochs.clear()
   }, 'bark-notify: lifetime')
