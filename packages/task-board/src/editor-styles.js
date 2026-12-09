@@ -168,6 +168,8 @@ export const EDITOR_CSS = `
 @container tbe-shell (max-width: 560px){
   .tbe-bar{flex-wrap:wrap;row-gap:4px}
   .tbe-bar-left{flex:1 1 100%}
+  .tbe-bar-right{flex:1 1 100%;margin-left:0;justify-content:space-between;flex-wrap:wrap}
+  .tbe-bar-left+.tbe-bar-right{padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}
   .tbe-body{padding:14px 0 44px 30px}
   .tbe-canvas{padding-left:30px;margin-left:-30px}
   .tbe-gutter{width:28px}
@@ -181,6 +183,8 @@ export const EDITOR_CSS = `
 @media (max-width: 600px), (pointer: coarse){
   .tbe-bar{flex-wrap:wrap;row-gap:4px}
   .tbe-bar-left{flex:1 1 100%;flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain}
+  .tbe-bar-right{flex:1 1 100%;margin-left:0;justify-content:space-between;flex-wrap:wrap}
+  .tbe-bar-left+.tbe-bar-right{padding-top:4px;border-top:.5px solid var(--dsw-alias-border-l1)}
   .tbe-body{padding:14px 0 44px 28px}
   .tbe-body.is-source{padding:10px 0 18px}
   .tbe-canvas{padding-left:28px;margin-left:-28px}

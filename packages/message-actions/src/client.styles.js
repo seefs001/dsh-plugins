@@ -5,15 +5,17 @@ export const CSS = `
 .dma-modal-content{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .dma-dialog *,.dma-settings,.dma-settings *{box-sizing:border-box}
 .dma-copy{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
-.dma-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.dma-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-top:-4px;padding-bottom:8px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
+.dma-model-meta{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:20px;color:var(--dsw-alias-label-secondary)}
 .dma-toolbar-actions{display:flex;align-items:center;gap:4px;margin-left:auto}
 .dma-toggle-active.dma-toggle-active{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}
 .dma-note{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
-.dma-output{display:flex;flex-direction:column;gap:16px;min-width:0;padding:16px 0 4px}
+.dma-output{display:flex;flex-direction:column;gap:16px;min-width:0;padding:12px 0 4px}
 .dma-settings{display:flex;flex-direction:column;gap:12px;min-width:0;padding:4px 0;color:var(--dsw-alias-label-primary)}
 .dma-settings-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.dma-settings-header>div{min-width:0}
-.dma-settings-header>button{white-space:nowrap;flex-shrink:0}
+.dma-settings-header>div:first-child{min-width:0}
+.dma-settings-actions{display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap}
+.dma-settings-actions button{white-space:nowrap}
 .dma-settings-header h2{margin:0;font-size:18px;font-weight:600;line-height:24px}
 .dma-settings-header p{margin:4px 0 0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .dma-dialog .dma-settings{margin-top:14px}
@@ -25,7 +27,6 @@ export const CSS = `
 .dma-select-btn.dma-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
 .dma-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dma-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
-.dma-buttons{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}
 .dma-error{margin:0;padding:10px 12px;border:.5px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 24%,transparent);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary);font-size:12px;overflow-wrap:anywhere}
 .dma-status{display:inline-flex;align-items:center;gap:7px;min-height:20px;margin:0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .dma-status-dot{width:6px;height:6px;flex:none;border-radius:50%;corner-shape:round;background:var(--dsw-alias-label-tertiary)}

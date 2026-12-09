@@ -6711,8 +6711,8 @@ window.__ModuleLoader__.load({
           ctx.effect(() => unsubNav, 'acp-workbench: panel-nav')
         }
         function Icon({ size = 16 }) {
-          return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true },
-            h('rect', { x: 3, y: 4, width: 18, height: 13, rx: 2 }), h('path', { d: 'm7 8 3 2.5L7 13m6 0h4M8 21h8m-4-4v4' }))
+          return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+            h('path', { d: 'M8.5 3v4.5M15.5 3v4.5M5.5 7.5h13v3a6.5 6.5 0 0 1-13 0zM12 17v4' }))
         }
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: NS, order: 46, locale: NS, label: () => t('panel') }, Icon))
       },
@@ -6809,7 +6809,7 @@ window.__ModuleLoader__.load({
 .aw-q-option-row[data-selected=true]{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l2)}
 .aw-q-option{display:flex;align-items:flex-start;gap:8px;width:100%;min-width:0;min-height:40px;padding:8px 12px 8px 8px;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .aw-q-option:disabled{cursor:default}
-.aw-q-num{display:grid;place-items:center;flex:0 0 20px;width:20px;height:20px;margin-top:2px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;line-height:18px}
+.aw-q-num{display:grid;place-items:center;flex:0 0 20px;width:20px;height:20px;margin-top:2px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;line-height:18px}
 .aw-q-check{display:grid;place-items:center;flex:0 0 20px;width:20px;height:20px;margin-top:2px}
 .aw-q-check::before{content:'';grid-area:1/1;width:14px;height:14px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-xs,4px);transition:background-color 120ms ease,border-color 120ms ease}
 .aw-q-check>svg{grid-area:1/1}

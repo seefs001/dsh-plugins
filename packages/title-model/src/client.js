@@ -99,12 +99,8 @@ window.__ModuleLoader__.load({
           })
         }
 
-        function Generator({ generator, catalog, saving, onSaved, onBusy }) {
-          const [value, setValue] = React.useState(routeKey(generator.provider, generator.model))
-          const [status, setStatus] = React.useState({ kind: 'idle' })
+        function Generator({ generator, value, catalog, disabled, onChange }) {
           const savedValue = routeKey(generator.provider, generator.model)
-          const busy = status.kind === 'saving'
-          const dirty = value !== savedValue
           const options = [{ value: '', label: t('same') }]
           for (const group of catalog.groups) {
             if (group.models.length === 0) continue
@@ -121,19 +117,6 @@ window.__ModuleLoader__.load({
             }
           }
 
-          const save = async () => {
-            setStatus({ kind: 'saving' })
-            onBusy(true)
-            try {
-              const [provider, model] = value === '' ? ['', ''] : JSON.parse(value)
-              const result = await request('title-model/set', { generator: generator.id, provider, model })
-              onSaved(result)
-              setStatus({ kind: 'ok' })
-            } catch (error) {
-              setStatus({ kind: 'error', message: error.message })
-            } finally { onBusy(false) }
-          }
-
           return h('section', { className: 'dsh-title-model__form' },
             h('h3', null, t(generator.strategy === 'first-prompt' ? 'first' : 'all')),
             h('div', { className: 'dsh-title-model__card' },
@@ -141,28 +124,28 @@ window.__ModuleLoader__.load({
                 h(NativeSelect, {
                   value,
                   options,
-                  disabled: busy,
+                  disabled,
                   ariaLabel: t('model'),
-                  onChange: next => { setValue(next); setStatus({ kind: 'idle' }) },
-                })),
-              h('div', { className: 'dsh-title-model__actions' },
-                h('span', { role: status.kind === 'error' ? 'alert' : 'status', className: status.kind === 'error' ? 'error' : 'success' },
-                  status.kind === 'ok' ? t('saved') : status.kind === 'error' ? `${t('saveFailed')}${status.message}` : ''),
-                h(Button, { variant: 'primary', size: 'sm', disabled: saving || !dirty || !known(value), onClick: save }, t(busy ? 'saving' : 'save')))))
+                  onChange,
+                }))))
         }
 
         function Settings() {
           React.useSyncExternalStore(subscribeLocale, localeSnapshot)
           const [state, setState] = React.useState({ status: 'loading', generators: [] })
+          const [drafts, setDrafts] = React.useState({})
+          const [saveStatus, setSaveStatus] = React.useState({ kind: 'idle' })
           const [catalog, setCatalog] = React.useState({ groups: [], partial: false, error: '' })
-          const [busy, setBusy] = React.useState(false)
           const [epoch, setEpoch] = React.useState(0)
 
           React.useEffect(() => {
             let alive = true
             setState(current => ({ ...current, status: 'loading' }))
+            setSaveStatus({ kind: 'idle' })
             request('title-model/state').then(value => {
-              if (alive) setState({ status: 'ready', generators: value.generators })
+              if (!alive) return
+              setState({ status: 'ready', generators: value.generators })
+              setDrafts(Object.fromEntries(value.generators.map(g => [g.id, routeKey(g.provider, g.model)])))
             }).catch(error => {
               if (alive) setState({ status: 'error', generators: [], error: error.message })
             })
@@ -182,24 +165,68 @@ window.__ModuleLoader__.load({
             return () => { alive = false; off() }
           }, [epoch])
 
+          const known = key => key === '' || catalog.groups.some(group => group.models.some(model => routeKey(group.id, model.id) === key))
+          const draftOf = generator => drafts[generator.id] ?? routeKey(generator.provider, generator.model)
+          const dirtyGenerators = state.status === 'ready'
+            ? state.generators.filter(generator => draftOf(generator) !== routeKey(generator.provider, generator.model))
+            : []
+          const saving = saveStatus.kind === 'saving'
+          const canSave = dirtyGenerators.length > 0 && dirtyGenerators.every(generator => known(draftOf(generator)))
+
+          const save = async () => {
+            if (!canSave || saving) return
+            setSaveStatus({ kind: 'saving' })
+            let latest = state.generators
+            try {
+              for (const generator of dirtyGenerators) {
+                const nextKey = draftOf(generator)
+                const [provider, model] = nextKey === '' ? ['', ''] : JSON.parse(nextKey)
+                const result = await request('title-model/set', { generator: generator.id, provider, model })
+                latest = result.generators
+              }
+              setState({ status: 'ready', generators: latest })
+              setDrafts(Object.fromEntries(latest.map(g => [g.id, routeKey(g.provider, g.model)])))
+              setSaveStatus({ kind: 'ok' })
+            } catch (error) {
+              setState({ status: 'ready', generators: latest })
+              setSaveStatus({ kind: 'error', message: error.message })
+            }
+          }
+
           return h('div', { className: 'dsh-title-model' },
             h('header', { className: 'dsh-title-model__header' },
               h('div', null, h('h2', null, t('title')), h('p', null, t('hint'))),
-              h(Button, {
-                variant: 'outline',
-                size: 'sm',
-                icon: h(IconRefreshOutlineRegular, { size: 14 }),
-                disabled: busy || state.status === 'loading',
-                onClick: () => setEpoch(current => current + 1),
-              }, t(state.status === 'error' ? 'retry' : 'reload'))),
+              h('div', { className: 'dsh-title-model__header-actions' },
+                h(Button, {
+                  variant: 'outline',
+                  size: 'sm',
+                  icon: h(IconRefreshOutlineRegular, { size: 14 }),
+                  disabled: saving || state.status === 'loading',
+                  onClick: () => setEpoch(current => current + 1),
+                }, t(state.status === 'error' ? 'retry' : 'reload')),
+                h(Button, {
+                  variant: 'primary',
+                  size: 'sm',
+                  disabled: saving || state.status !== 'ready' || !canSave,
+                  onClick: save,
+                }, t(saving ? 'saving' : 'save')))),
+            saveStatus.kind === 'ok' ? h('p', { className: 'success', role: 'status' }, t('saved')) : null,
+            saveStatus.kind === 'error' ? h('p', { className: 'error', role: 'alert' }, `${t('saveFailed')}${saveStatus.message}`) : null,
             state.status === 'loading' ? h('p', { role: 'status' }, t('loading')) : null,
             state.status === 'error' ? h('p', { className: 'error', role: 'alert' }, `${t('loadFailed')}${state.error}`) : null,
             state.status === 'ready' && state.generators.length === 0 ? h('p', { role: 'status' }, t('empty')) : null,
             catalog.error ? h('p', { className: 'error', role: 'alert' }, `${t('catalogFailed')}${catalog.error}`) : null,
             catalog.partial ? h('p', { className: 'warn', role: 'status' }, t('partial')) : null,
             state.status !== 'ready' ? null : state.generators.map(generator => h(Generator, {
-              key: `${epoch}:${generator.id}`, generator, catalog, saving: busy, onBusy: setBusy,
-              onSaved: result => setState({ status: 'ready', generators: result.generators }),
+              key: `${epoch}:${generator.id}`,
+              generator,
+              value: draftOf(generator),
+              catalog,
+              disabled: saving,
+              onChange: next => {
+                setDrafts(current => ({ ...current, [generator.id]: next }))
+                setSaveStatus({ kind: 'idle' })
+              },
             })),
             h('p', null, t('note')))
         }
@@ -300,8 +327,9 @@ window.__ModuleLoader__.load({
       'client.css': { text: () => `
 .dsh-title-model{display:flex;flex-direction:column;gap:12px;min-width:0;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 .dsh-title-model__header{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.dsh-title-model__header>div{min-width:0}
-.dsh-title-model__header>button{white-space:nowrap;flex-shrink:0}
+.dsh-title-model__header>div:first-child{min-width:0}
+.dsh-title-model__header-actions{display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap}
+.dsh-title-model__header-actions button{white-space:nowrap}
 .dsh-title-model h2{margin:0;font-size:18px;font-weight:600;line-height:24px}
 .dsh-title-model__header p{margin:4px 0 0}
 .dsh-title-model p{margin:0;font-size:13px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
@@ -313,9 +341,8 @@ window.__ModuleLoader__.load({
 .dtm-select-btn.dtm-select-btn{width:100%;min-width:0;height:32px;padding:0 10px;justify-content:space-between;gap:8px;font-size:13px;font-weight:400;text-align:left}
 .dtm-select-label{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dtm-select-chev{flex:none;color:var(--dsw-alias-label-tertiary)}
-.dsh-title-model__actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:12px;padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l2);overflow-wrap:anywhere}
 .dsh-title-model .error{color:var(--dsw-alias-state-error-primary)}
-.dsh-title-model .warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.dsh-title-model .warn{color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 65%,var(--dsw-alias-label-primary))}
 .dsh-title-model .success{color:var(--dsw-alias-state-success-primary)}
 @media(max-width:767px){.dsh-title-model__header{flex-wrap:wrap}.dsh-title-model__row{grid-template-columns:minmax(0,1fr);gap:6px}}
 @media(pointer:coarse){.dsh-title-model button{min-height:44px}.dtm-select-btn.dtm-select-btn{font-size:16px}}

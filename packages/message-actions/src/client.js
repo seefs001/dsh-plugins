@@ -35,7 +35,7 @@ const EN = {
   tvInspect: 'Inspect', tvInput: 'IN', tvOutput: 'OUT',
 }
 const ZH = {
-  action: '没看懂？', title: 'Wait, what?', close: '关闭', settings: '模型设置', hideSettings: '收起设置',
+  action: '没看懂？', title: '没看懂？', close: '关闭', settings: '模型设置', hideSettings: '收起设置',
   actionHint: '解释这条回复',
   source: '查看原回复', user: '上一条用户消息',
   generate: '解释', regenerate: '重新生成', stop: '停止', generating: '正在生成…', loading: '正在加载…', retry: '重试',
@@ -215,26 +215,14 @@ export default {
         return () => { alive.current = false; active.current?.abort() }
       }, [])
       const busy = phase !== 'idle'
-      const header = h('header', { className: 'dma-settings-header' },
-        h('div', null, h('h2', null, t('settingsTitle')), h('p', null, t('settingsHint'))),
-        h(Button, {
-          variant: 'outline',
-          size: 'sm',
-          icon: h(IconRefreshOutlineRegular, { size: 14 }),
-          disabled: busy,
-          onClick: load,
-        }, t(!draft && error ? 'retry' : 'refresh')))
-      if (!draft) return h('section', { className: 'dma-settings', 'aria-busy': busy },
-        header, error ? h('p', { className: 'dma-error', role: 'alert' }, error) : h('p', { className: 'dma-note', role: 'status' }, t('loading')))
-
-      const groups = data.groups
-      const key = draft.provider ? JSON.stringify([draft.provider, draft.model]) : ''
-      const selected = groups.find(g => g.id === draft.provider)?.models.find(m => m.id === draft.model)
+      const groups = data?.groups ?? []
+      const key = draft?.provider ? JSON.stringify([draft.provider, draft.model]) : ''
+      const selected = draft ? groups.find(g => g.id === draft.provider)?.models.find(m => m.id === draft.model) : undefined
       const efforts = selected?.reasoning?.efforts ?? []
-      const dirty = ['provider', 'model', 'reasoningEffort'].some(f => data.settings[f] !== draft[f])
+      const dirty = Boolean(draft && data && ['provider', 'model', 'reasoningEffort'].some(f => data.settings[f] !== draft[f]))
       const edit = patch => { setDraft(v => ({ ...v, ...patch })); setError(''); setNotice('') }
       const save = async () => {
-        if (active.current) return
+        if (!draft || active.current) return
         setPhase('saving'); setError(''); setNotice(''); onSaving?.(true)
         try {
           const value = await perform({ action: 'save_settings', ...draft })
@@ -244,6 +232,25 @@ export default {
         } catch (e) { if (alive.current) setError(e.message) }
         finally { if (alive.current) { setPhase('idle'); onSaving?.(false) } }
       }
+      const header = h('header', { className: 'dma-settings-header' },
+        h('div', null, h('h2', null, t('settingsTitle')), h('p', null, t('settingsHint'))),
+        h('div', { className: 'dma-settings-actions' },
+          h(Button, {
+            variant: 'outline',
+            size: 'sm',
+            icon: h(IconRefreshOutlineRegular, { size: 14 }),
+            disabled: busy,
+            onClick: load,
+          }, t(!draft && error ? 'retry' : 'refresh')),
+          h(Button, {
+            variant: 'primary',
+            size: 'sm',
+            disabled: !draft || busy || !dirty || Boolean(key && !selected),
+            onClick: save,
+          }, t(phase === 'saving' ? 'saving' : onSaved ? 'saveAndExplain' : 'save'))))
+      if (!draft) return h('section', { className: 'dma-settings', 'aria-busy': busy },
+        header, error ? h('p', { className: 'dma-error', role: 'alert' }, error) : h('p', { className: 'dma-note', role: 'status' }, t('loading')))
+
       const hasEffort = Boolean(draft.provider && (efforts.length || draft.reasoningEffort))
       const modelOptions = [{ value: '', label: t('followOriginal') }]
       for (const g of groups) {
@@ -263,6 +270,7 @@ export default {
       }
       return h('section', { className: 'dma-settings', 'aria-busy': busy },
         header,
+        dirty || notice ? h('p', { className: 'dma-status', role: 'status' }, dirty ? t('unsaved') : notice) : null,
         h('section', { className: 'dma-settings-group' },
           h('h3', null, t('modelGroup')),
           h('div', { className: 'dma-fields' },
@@ -281,15 +289,7 @@ export default {
               onChange: reasoningEffort => edit({ reasoningEffort }),
             })) : null)),
         data.failures.map(f => h('p', { key: f.id, className: 'dma-error', role: 'alert' }, `${f.name}: ${f.message}`)),
-        error ? h('p', { className: 'dma-error', role: 'alert' }, error) : null,
-        h('div', { className: 'dma-buttons' },
-          dirty || notice ? h('p', { className: 'dma-status', role: 'status' }, dirty ? t('unsaved') : notice) : null,
-          h(Button, {
-            variant: 'primary',
-            size: 'sm',
-            disabled: busy || !dirty || Boolean(key && !selected),
-            onClick: save,
-          }, t(phase === 'saving' ? 'saving' : onSaved ? 'saveAndExplain' : 'save'))))
+        error ? h('p', { className: 'dma-error', role: 'alert' }, error) : null)
     }
 
     function Dialog({ sessionId, messageId, onClose }) {
@@ -376,6 +376,8 @@ export default {
       const waiting = phase === 'loading' || phase === 'generating'
       const displayText = phase === 'generating' ? stream : result?.text
       const status = phase === 'loading' ? t('loading') : phase === 'generating' ? t('generating') : saving ? t('saving') : notice
+      const route = result ?? data?.source?.route
+      const modelMeta = route?.model ? [route.model, route.reasoningEffort].filter(Boolean).join(' · ') : ''
       const footer = showSettings ? undefined : (
         phase === 'generating'
           ? h(Button, { variant: 'primary', size: 'sm', icon: h(IconStopFillRegular, { size: 14 }), onClick: () => active.current?.abort() }, t('stop'))
@@ -399,27 +401,26 @@ export default {
       },
       h('div', { className: 'dma-toolbar' },
         status ? h('span', { className: `dma-status${waiting || saving ? ' is-busy' : ''}`, role: 'status', 'aria-live': 'polite' },
-          waiting || saving ? (StateDot ? h(StateDot, { state: 'ongoing' }) : h('span', { className: 'dma-status-dot', 'aria-hidden': true })) : null, status) : null,
+          waiting || saving ? (StateDot ? h(StateDot, { state: 'ongoing' }) : h('span', { className: 'dma-status-dot', 'aria-hidden': true })) : null, status)
+          : modelMeta ? h('span', { className: 'dma-model-meta', title: modelMeta }, modelMeta) : null,
         h('div', { className: 'dma-toolbar-actions' },
-          result ? h(Tooltip, { label: t(copied ? 'copied' : 'copy'), side: 'bottom', portal: true },
-            h(Button, {
-              variant: 'ghost',
-              size: 'sm',
-              icon: h(copied ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 14 }),
-              disabled: busy,
-              onClick: copy,
-            }, t(copied ? 'copied' : 'copy'))) : null,
-          h(Tooltip, { label: t(showSettings ? 'hideSettings' : 'settings'), side: 'bottom', portal: true },
-            h(Button, {
-              variant: 'ghost',
-              size: 'sm',
-              className: showSettings ? 'dma-toggle-active' : undefined,
-              icon: h(IconSlidersTwoOutlineRegular, { size: 14 }),
-              disabled: busy,
-              'aria-expanded': showSettings,
-              'aria-controls': 'dma-model-settings',
-              onClick: () => setShowSettings(v => !v),
-            }, t(showSettings ? 'hideSettings' : 'settings'))))),
+          result ? h(Button, {
+            variant: 'ghost',
+            size: 'sm',
+            icon: h(copied ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 14 }),
+            disabled: busy,
+            onClick: copy,
+          }, t(copied ? 'copied' : 'copy')) : null,
+          h(Button, {
+            variant: 'ghost',
+            size: 'sm',
+            className: showSettings ? 'dma-toggle-active' : undefined,
+            icon: h(IconSlidersTwoOutlineRegular, { size: 14 }),
+            disabled: busy,
+            'aria-expanded': showSettings,
+            'aria-controls': 'dma-model-settings',
+            onClick: () => setShowSettings(v => !v),
+          }, t(showSettings ? 'hideSettings' : 'settings')))),
       h('div', { id: 'dma-model-settings', hidden: !showSettings },
         showSettings ? h(Settings, { onSaving: setSaving, onSaved: () => { setShowSettings(false); void load() } }) : null),
       h('section', { className: 'dma-output', 'aria-label': t('result') },
@@ -428,10 +429,12 @@ export default {
           : waiting ? h('div', { className: 'dma-skeleton', 'aria-hidden': true }, h('span'), h('span'), h('span')) : null,
         data ? h('div', { className: 'dma-source-details' },
           h(DisclosureRow, {
+            icon: h(IconChevronDownOutlineRegular, { size: 14 }),
             title: t('source'),
             open: sourceOpen,
             expandable: true,
             expandOnRowClick: true,
+            previewChevron: true,
             keepContentWhenOpen: true,
             onToggle: () => setSourceOpen(v => !v),
           },

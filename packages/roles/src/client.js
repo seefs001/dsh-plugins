@@ -253,6 +253,7 @@ window.__ModuleLoader__.load({
       manage: 'Manage roles…',
       switchFailed: 'Could not switch role: {message}',
       chipTitle: 'Session role: {name}. Click to switch.',
+      sentRoleTitle: 'View role: {name}',
       intro: 'Pair a system prompt with reusable skills and switch roles per session from the model menu.',
       configHint: 'Manage roles from the Roles panel in the sidebar.',
       openManager: 'Open Roles',
@@ -397,6 +398,7 @@ window.__ModuleLoader__.load({
       manage: '管理角色…',
       switchFailed: '切换角色失败：{message}',
       chipTitle: '当前角色：{name}，点击切换。',
+      sentRoleTitle: '查看角色：{name}',
       intro: '给角色配好系统提示词与专属技能，在输入框的模型菜单里按会话切换。',
       configHint: '请在左侧栏的「角色」面板管理角色。',
       openManager: '打开角色管理',
@@ -649,7 +651,7 @@ window.__ModuleLoader__.load({
 
     const svg = (size, children) => h('svg', {
       width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-      strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      strokeWidth: 1, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
     }, children)
     const IconRoles = ({ size = 16 }) => svg(size, [
       h('path', { key: 'a', d: 'M2.5 3.5h6.5v4.2a3.25 3.25 0 0 1-6.5 0z' }),
@@ -768,12 +770,15 @@ window.__ModuleLoader__.load({
         }), 'roles: reference codec source')
 
         ctx.uiConversation.userText.register(roleSentRule)
-        function SentRoleReference({ node, raw, interactive }) {
+        function SentRoleReference({ node, interactive }) {
+          useLocale()
           const { roles } = useRoles()
           const roleId = node?.data?.id
+          const liveRole = roles?.find(r => r.id === roleId)
+          const name = liveRole?.name || node?.data?.name || roleId || ''
           return h(ReferenceChip, {
             label: roleChipLabel(node.data, roles),
-            title: raw,
+            title: name ? t('sentRoleTitle', { name }) : t('tvOpen'),
             onActivate: interactive === false || !roleId ? undefined : () => openManager(roleId),
           })
         }

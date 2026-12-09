@@ -307,7 +307,7 @@ window.__ModuleLoader__.load({
       modelFollowSessionNamed: 'Follow session ({model})',
       effortDefault: 'Model default',
       modelMissing: '(unavailable)',
-      settingsTitle: 'Memorial Settings',
+      settingsTitle: 'Memorials',
       settingsDesc: 'Configure review behavior and Memorial Generator defaults. Custom prompts also apply when generating from chat.',
       settingsAutoAdvanceLabel: 'Auto-advance after Mark Reviewed',
       settingsAutoAdvanceHint: 'Off by default so marking a memorial reviewed keeps it open. Turn on to open the next unread memorial automatically in Inbox and Conversation view.',
@@ -687,7 +687,7 @@ window.__ModuleLoader__.load({
       modelFollowSessionNamed: '跟随会话模型（{model}）',
       effortDefault: '模型默认',
       modelMissing: '（不可用）',
-      settingsTitle: '奏折设置',
+      settingsTitle: '奏折',
       settingsDesc: '配置阅毕后的跳转行为，以及默认奏折生成模型与自定义提示词。自定义提示词同样适用于在对话中生成的奏折。',
       settingsAutoAdvanceLabel: '阅毕后自动跳至下一份',
       settingsAutoAdvanceHint: '默认关闭，标为阅毕后留在当前奏折。开启后，在奏折箱和会话视图中阅毕后自动打开下一份未阅奏折。',
@@ -3124,6 +3124,7 @@ window.__ModuleLoader__.load({
         return h(Menu, {
           open: shown,
           onClose: () => setOpen(false),
+          className: 'mmp-sel-menu',
           items,
           selectedId,
           onSelect: id => {
@@ -5882,7 +5883,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'mmp-doc-acts' },
                 h('div', { className: 'mmp-doc-act-primary' },
                   !isBoard && !isDiffOpen && !isFrozen && revision?.version === memorial.currentVersion ? h(Button, {
-                    size: 'sm', variant: 'primary',
+                    size: 'sm', variant: 'outline',
                     onClick: () => openDocumentEditor({
                       memorialId: memorial.id, expectedVersion: revision.version, title: memorial.title,
                       workspacePath: memorial.workspacePath, body: revision.body ?? revision.summary?.conclusion ?? '',
@@ -5890,7 +5891,8 @@ window.__ModuleLoader__.load({
                   }, t('editDocument')) : null,
                   isBoard || isDiffOpen || isFrozen ? null : h(Button, {
                     size: 'sm',
-                    variant: toolbarCollapsed ? 'ghost' : 'outline',
+                    variant: 'outline',
+                    className: !toolbarCollapsed ? 'mmp-btn-toggled' : undefined,
                     'aria-pressed': !toolbarCollapsed,
                     icon: h(IconEditOutlineRegular, { size: 13 }),
                     onClick: toggleToolbarCollapse,
@@ -6038,13 +6040,13 @@ window.__ModuleLoader__.load({
                     onClick: () => openSideChat(memorial),
                   }), 'bottom') : null,
                   h(Button, {
-                    size: 'sm', variant: isFrozen ? 'primary' : 'outline', disabled: sending || !memorial.sessionId || !canAsk,
+                    size: 'sm', variant: isFrozen ? 'primary' : 'outline', className: 'mmp-reply-btn', disabled: sending || !memorial.sessionId || !canAsk,
                     title: t('askOnlyHint'),
                     icon: h(IconQuestionOutlineRegular, { size: 13 }),
                     onClick: () => void handleQuickDispatch('ask-only'),
                   }, t('sendAsk')),
                   !isFrozen ? h(Button, {
-                    size: 'sm', variant: 'primary', disabled: sending || !memorial.sessionId || !hasPendingFeedback,
+                    size: 'sm', variant: 'primary', className: 'mmp-reply-btn', disabled: sending || !memorial.sessionId || !hasPendingFeedback,
                     icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
                     onClick: () => void handleQuickDispatch('revise'),
                   }, sending ? t('sending') : t('sendRevise')) : null))) : null,
@@ -6650,13 +6652,13 @@ window.__ModuleLoader__.load({
                   onClick: () => openSideChat(memorial),
                 })) : null,
                 h(Button, {
-                  size: 'sm', variant: isFrozen ? 'primary' : 'outline', disabled: sending || !memorial.sessionId || !canAsk,
+                  size: 'sm', variant: isFrozen ? 'primary' : 'outline', className: 'mmp-reply-btn', disabled: sending || !memorial.sessionId || !canAsk,
                   title: t('askOnlyHint'),
                   icon: h(IconQuestionOutlineRegular, { size: 13 }),
                   onClick: () => void handleQuickDispatch('ask-only'),
                 }, t('sendAsk')),
                 !isFrozen ? h(Button, {
-                  size: 'sm', variant: 'primary', disabled: sending || !memorial.sessionId || !hasPendingFeedback,
+                  size: 'sm', variant: 'primary', className: 'mmp-reply-btn', disabled: sending || !memorial.sessionId || !hasPendingFeedback,
                   icon: h(IconPaperPlaneOutlineRegular, { size: 13 }),
                   onClick: () => void handleQuickDispatch('revise'),
                 }, sending ? t('sending') : t('sendRevise')) : null))) : null,
@@ -7936,7 +7938,11 @@ window.__ModuleLoader__.load({
             h('div', { className: 'mmp-col mmp-gap-xs mmp-min0' },
               h('h3', { className: 'mmp-set-title' }, t('settingsTitle')),
               h('p', { className: 'mmp-body-note' }, t('settingsDesc'))),
-            h(Button, { size: 'sm', variant: 'ghost', disabled: loading || saving || savingToggle, icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: () => void load() }, t('refresh'))),
+            h('div', { className: 'mmp-set-head-acts' },
+              h(Button, { size: 'sm', variant: 'outline', disabled: loading || saving || savingToggle, icon: h(IconRefreshOutlineRegular, { size: 14 }), onClick: () => void load() }, t('refresh')),
+              h(Button, { size: 'sm', variant: 'primary', disabled: loading || saving || !dirty, onClick: () => void save() }, saving ? t('settingsSaving') : t('save')))),
+          statusMsg ? h('span', { className: 'mmp-caption', role: 'status' }, statusMsg) : null,
+          err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null,
           loading ? h('p', { className: 'mmp-caption' }, t('settingsLoading')) : h('div', { className: 'mmp-col mmp-gap-md' },
             failures.length > 0 ? h('p', { className: 'mmp-caption' }, t('settingsPartial')) : null,
             h('div', { className: 'mmp-set-card mmp-col mmp-gap-xs' },
@@ -7953,15 +7959,17 @@ window.__ModuleLoader__.load({
                 })),
               toggleStatusMsg ? h('span', { className: 'mmp-caption' }, toggleStatusMsg) : null,
               toggleErr ? h('p', { className: 'mmp-err', role: 'alert' }, toggleErr) : null),
-            h('div', { className: 'mmp-set-card mmp-col mmp-gap-xs' },
-              h('div', { className: 'mmp-set-grid' },
-                h('div', { className: 'mmp-col mmp-gap-xs' },
+            h('div', { className: 'mmp-set-card mmp-col mmp-gap-md' },
+              h('div', { className: 'mmp-set-row' },
+                h('div', { className: 'mmp-col mmp-gap-xs mmp-min0' },
                   h('span', { className: 'mmp-field-lbl' }, t('settingsModelLabel')),
-                  h(NativeSelect, { value: routeVal, options: buildModelOptions(groups, routeVal, t), disabled: saving, ariaLabel: t('settingsModelLabel'), onChange: next => { setRouteVal(next); setEffort(''); setStatusMsg('') } })),
-                efforts.length > 0 ? h('div', { className: 'mmp-col mmp-gap-xs' },
-                  h('span', { className: 'mmp-field-lbl' }, t('settingsEffortLabel')),
-                  h(NativeSelect, { value: effort, options: effortOptions, disabled: saving, ariaLabel: t('settingsEffortLabel'), onChange: next => { setEffort(next); setStatusMsg('') } })) : null),
-              h('p', { className: 'mmp-caption' }, t('settingsModelHint'))),
+                  h('p', { className: 'mmp-caption' }, t('settingsModelHint'))),
+                h('div', { className: 'mmp-set-ctrl' },
+                  h(NativeSelect, { value: routeVal, options: buildModelOptions(groups, routeVal, t), disabled: saving, ariaLabel: t('settingsModelLabel'), onChange: next => { setRouteVal(next); setEffort(''); setStatusMsg('') } }))),
+              efforts.length > 0 ? h('div', { className: 'mmp-set-row is-div' },
+                h('span', { className: 'mmp-field-lbl' }, t('settingsEffortLabel')),
+                h('div', { className: 'mmp-set-ctrl' },
+                  h(NativeSelect, { value: effort, options: effortOptions, disabled: saving, ariaLabel: t('settingsEffortLabel'), onChange: next => { setEffort(next); setStatusMsg('') } }))) : null),
             h('div', { className: 'mmp-set-card mmp-col mmp-gap-xs' },
               h('div', { className: 'mmp-sec-head' },
                 h('label', { className: 'mmp-field-lbl', htmlFor: 'mmp-set-prompt' }, t('settingsPromptLabel')),
@@ -8006,11 +8014,7 @@ window.__ModuleLoader__.load({
               diffs: [{ path: t('settingsPromptLabel'), oldText: customPrompt, newText: defaultPrompt }],
               maxLines: 16,
               labels: settingsDiffLabels,
-            }) : null) : null,
-            h('div', { className: 'mmp-set-foot mmp-row mmp-wrap' },
-              statusMsg ? h('span', { className: 'mmp-caption' }, statusMsg) : null,
-              err ? h('p', { className: 'mmp-err', role: 'alert' }, err) : null,
-              h(Button, { size: 'sm', variant: 'primary', disabled: saving || !dirty, onClick: () => void save() }, saving ? t('settingsSaving') : t('save')))))
+            }) : null) : null))
       }
 
       return {
@@ -8088,9 +8092,9 @@ window.__ModuleLoader__.load({
 .mmp-empty-list{padding:24px 12px;text-align:center}
 .mmp-card-row{position:relative;min-width:0}
 .mmp-card-menu{position:absolute;right:5px;top:5px}
-.mmp-list-item{position:relative;display:flex;flex-direction:column;gap:6px;width:100%;padding:11px 12px;border:.5px solid transparent;border-radius:var(--dsw-radius-md,11px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms,border-color 120ms,opacity 120ms}
+.mmp-list-item{position:relative;display:flex;flex-direction:column;gap:6px;width:100%;padding:11px 12px 11px 14px;border:.5px solid transparent;border-radius:var(--dsw-radius-md,11px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms,border-color 120ms,opacity 120ms}
 .mmp-list-item.is-active{background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l2)}
-.mmp-list-item.is-active::before{content:'';position:absolute;left:0;top:10px;bottom:10px;width:2.5px;border-radius:0 var(--dsw-radius-xs,4px) var(--dsw-radius-xs,4px) 0;background:var(--dsw-alias-state-business-primary)}
+.mmp-list-item.is-active::before{content:'';position:absolute;left:4px;top:12px;bottom:12px;width:2.5px;border-radius:999px;background:var(--dsw-alias-state-business-primary)}
 .mmp-list-item.is-dragging{opacity:.42}
 .mmp-list-item.is-drop-before::after,.mmp-list-item.is-drop-after::after{content:'';position:absolute;left:8px;right:8px;height:2px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-state-business-primary);pointer-events:none;z-index:2}
 .mmp-list-item.is-drop-before::after{top:-4px}
@@ -8127,7 +8131,10 @@ window.__ModuleLoader__.load({
 .mmp-doc-topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 18px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);flex-wrap:wrap}
 .mmp-doc-acts{display:inline-flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap}
 .mmp-doc-act-primary{display:inline-flex;align-items:center;gap:6px;flex:none}
-.mmp-doc-act-cluster{display:inline-flex;align-items:center;gap:2px;padding:2px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);flex:none}
+.mmp-doc-act-primary:empty{display:none}
+.mmp-doc-act-cluster{display:inline-flex;align-items:center;gap:2px;flex:none}
+.mmp-doc-act-primary:not(:empty)+.mmp-doc-act-cluster{padding-left:8px;border-left:.5px solid var(--dsw-alias-border-l2)}
+.mmp-btn-toggled{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));color:var(--dsw-alias-label-primary)}
 .mmp-sess-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 18px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);min-width:0}
 .mmp-sess-tabs{display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
 .mmp-sess-tabs::-webkit-scrollbar{display:none}
@@ -8339,6 +8346,7 @@ window.__ModuleLoader__.load({
 .mmp-reply-bar{width:100%;margin:0;display:flex;align-items:center;gap:8px;padding:10px 32px;flex-wrap:wrap;box-sizing:border-box}
 .mmp-reply-input-wrap{flex:1 1 220px;min-width:0;display:flex}
 .mmp-reply-input-wrap>*{width:100%;min-width:0}
+.mmp-reply-bar .mmp-reply-btn:disabled,.mmp-conv-dispatch .mmp-reply-btn:disabled{opacity:1;background:var(--dsw-alias-bg-layer-2);border:.5px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);--dsw-alias-button-primary-fill:var(--dsw-alias-bg-layer-2);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-secondary)}
 .mmp-tray-sheet{width:100%;margin:0;max-height:220px;overflow-y:auto;padding:10px 32px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;gap:8px;box-sizing:border-box}
 .mmp-tray-sheet.is-top{border-top:.5px solid var(--dsw-alias-border-l1);box-shadow:var(--dsw-shadow-lv2)}
 .mmp-tray-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -8372,7 +8380,7 @@ window.__ModuleLoader__.load({
 .mmp-editor-loading{flex:1 1 auto;display:flex;align-items:center;justify-content:center;gap:12px;padding:32px;font-size:13px;color:var(--dsw-alias-label-secondary)}
 .mmp-export-wrap{position:relative;display:inline-flex}
 .mmp-export-pop{box-sizing:border-box;position:absolute;top:calc(100% + 6px);right:0;z-index:60;width:min(296px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent)}
-.mmp-export-pop.is-portaled{position:fixed;right:auto;z-index:260}
+.mmp-export-pop.is-portaled{position:fixed;right:auto;z-index:60}
 .mmp-export-pop *{box-sizing:border-box}
 .mmp-export-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .mmp-export-title{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary)}
@@ -8396,16 +8404,21 @@ window.__ModuleLoader__.load({
 .mmp-textarea{box-sizing:border-box;width:100%;min-width:0;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:1.5;resize:vertical}
 .mmp-textarea:focus{border-color:var(--dsw-alias-state-business-primary);outline:none}
 .mmp-set-root{container:mmp-settings / inline-size;display:flex;flex-direction:column;gap:14px;max-width:640px}
-.mmp-set-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.mmp-set-head>button,.mmp-doc-topbar button{white-space:nowrap;flex-shrink:0}
+.mmp-set-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.mmp-set-head-acts{display:inline-flex;align-items:center;gap:8px;flex:none}
+.mmp-set-head button,.mmp-doc-topbar button{white-space:nowrap;flex-shrink:0}
 .mmp-set-title{margin:0;font-size:18px;font-weight:600;color:var(--dsw-alias-label-primary)}
 .mmp-set-card{padding:16px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4));border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
+.mmp-set-card .mmp-field-lbl{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
 .mmp-set-switch-row{display:flex;align-items:center;justify-content:space-between;gap:14px}
 .mmp-set-switch-copy{flex:1 1 auto}
 .mmp-set-switch-row>button{flex-shrink:0}
-.mmp-set-foot{justify-content:flex-end}
+.mmp-set-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,240px);gap:14px;align-items:center;min-width:0}
+.mmp-set-row.is-div{padding-top:12px;border-top:.5px solid var(--dsw-alias-border-l2)}
+.mmp-set-ctrl{width:100%;min-width:0;justify-self:end}
+span.mmp-sel-menu,.mmp-set-ctrl>*{display:flex;width:100%;min-width:0}
 .mmp-set-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
-.mmp-sel-btn{width:100%;justify-content:space-between}
+.mmp-sel-btn.mmp-sel-btn{width:100%;min-width:0;justify-content:space-between}
 .mmp-sel-lbl{flex:1 1 auto;text-align:left}
 .mmp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 
@@ -8427,8 +8440,8 @@ window.__ModuleLoader__.load({
 .mmp-task-id{font-weight:500;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
 .mmp-task-chip:focus-visible,.mmp-task-more:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @container mmp-settings (max-width:460px){
-  .mmp-set-head{align-items:flex-start;gap:8px}
-  .mmp-set-grid{grid-template-columns:minmax(0,1fr)}
+  .mmp-set-head{flex-wrap:wrap;align-items:flex-start;gap:8px}
+  .mmp-set-row,.mmp-set-grid{grid-template-columns:minmax(0,1fr);gap:8px}
 }
 @container mmp-inbox (max-width:860px){
   .mmp-inbox,.mmp-inbox.is-collapsed{grid-template-columns:minmax(0,1fr)}
@@ -8451,6 +8464,7 @@ window.__ModuleLoader__.load({
 }
 @container mmp-reader (max-width:600px){
   .mmp-doc-topbar{padding:6px 8px;gap:4px}
+  .mmp-doc-act-primary:not(:empty)+.mmp-doc-act-cluster{padding-left:0;border-left:0}
   .mmp-doc-topbar>.mmp-row{flex-wrap:wrap;gap:2px}
   .mmp-doc-topbar .mmp-caption,.mmp-doc-topbar .mmp-hide-sm,.mmp-rt-pill .mmp-hide-sm,.mmp-conv-dispatch .mmp-hide-sm{display:none}
   .mmp-tool-pill{gap:0;max-width:calc(100% - 8px);padding:3px;box-sizing:border-box}

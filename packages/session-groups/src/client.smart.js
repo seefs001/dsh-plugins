@@ -580,9 +580,9 @@ window.__ModuleLoader__.load({
               value: description, maxLength: 200, placeholder: t('viewDescPlaceholder'),
               onChange: e => setDescription(e.target.value),
             })),
-          h('div', { className: 'sgs-match-bar', role: 'group', 'aria-label': t('matchAll') },
+          h('div', { className: 'sgs-seg', role: 'group', 'aria-label': t('matchAll') },
             ['all', 'any'].map(mode => h('button', {
-              key: mode, type: 'button', className: 'sg-chip', 'aria-pressed': ruleMatch === mode,
+              key: mode, type: 'button', className: 'sgs-seg-btn', 'aria-pressed': ruleMatch === mode,
               onClick: () => setRuleMatch(mode),
             }, mode === 'all' ? t('matchAll') : t('matchAny')))),
           h('div', { className: 'sgs-rules-list' },
@@ -635,7 +635,7 @@ window.__ModuleLoader__.load({
                 }))
             })),
           rows.length < 20 ? h(Button, {
-            size: 'sm', variant: 'outline',
+            size: 'sm', variant: 'outline', className: 'sgs-add-rule',
             icon: h(IconPlusOutlineRegular, { size: 13 }),
             onClick: () => setRows(prev => [...prev, { field: 'repo', op: '=', value: (catalog.repo?.[0] ?? '') }]),
           }, t('addRule')) : null,
@@ -1333,27 +1333,39 @@ window.__ModuleLoader__.load({
 .sgs-preset-row{display:flex;flex-direction:column;gap:6px}
 .sgs-preset-chips{display:flex;flex-wrap:wrap;gap:6px}
 .sgs-match-bar{display:flex;flex-wrap:wrap;gap:6px}
+.sgs-seg{display:inline-flex;align-items:center;gap:2px;padding:3px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-1);align-self:flex-start;max-width:100%;flex-wrap:wrap}
+.sgs-seg-btn{height:28px;padding:0 12px;border:.5px solid transparent;border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;cursor:pointer;transition:background-color .15s,color .15s,border-color .15s}
+.sgs-seg-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
+@media (hover:hover){.sgs-seg-btn:hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}}
+.sgs-seg-btn[aria-pressed=true]{background:var(--dsw-alias-bg-base);border-color:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));color:var(--dsw-alias-label-primary);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+body[data-ds-dark-theme] .sgs-seg-btn[aria-pressed=true]{background:var(--dsw-specific-sidebar-nav-item-active)}
 .sgs-rules-list{display:flex;flex-direction:column;gap:8px}
-.sgs-rule-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sgs-rule-row{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(88px,.75fr) minmax(0,1.25fr) auto;align-items:center;gap:6px}
+.sgs-rule-row>*:not(:last-child){min-width:0;width:100%}
 .sgs-opt-btn{max-width:210px;min-width:0;display:inline-flex;align-items:center;gap:6px}
+.sgs-rule-row .sgs-opt-btn{width:100%;max-width:none;justify-content:space-between}
 .sgs-opt-lbl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sgs-opt-chev{flex:0 0 auto;display:inline-flex;color:var(--dsw-alias-label-tertiary)}
-.sgs-val-input{flex:1 1 130px;min-width:100px}
+.sgs-val-input{flex:1 1 130px;min-width:0;width:100%}
+.sgs-add-rule{align-self:flex-start}
+@media (max-width:520px){.sgs-rule-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}.sgs-rule-row>:nth-child(3){grid-column:1/3}}
+@media (pointer:coarse){.sgs-seg-btn{min-height:36px}}
+@media (prefers-reduced-motion:reduce){.sgs-seg-btn{transition:none}}
 .sgs-switch-row{display:flex;flex-direction:column;gap:4px}
 .sgs-title-row{display:flex;align-items:center;gap:6px;min-width:0}
 .sgs-rule-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .sgs-meta-strip{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:6px}
 .sgs-meta-desc{min-width:0;flex:1 1 180px}
-.sgs-ai-pill{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:500;color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);flex:0 0 auto}
+.sgs-ai-pill{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:500;color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);flex:0 0 auto}
 .sgs-ungrouped-bar{display:flex;flex-direction:column;gap:8px}
-.sgs-sug-banner{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);font-size:13px}
+.sgs-sug-banner{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);font-size:13px}
 .sgs-sug-text{flex:1 1 160px;min-width:0}
 .sgs-sug-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .sgs-org-trigger{display:flex;justify-content:flex-end}
 .sgs-org-controls{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .sgs-loading{display:flex;align-items:center;gap:8px;padding:16px 4px;font-size:13px;color:var(--dsw-alias-label-secondary)}
 .sgs-org-buckets{display:flex;flex-direction:column;gap:10px;max-height:360px;overflow-y:auto;padding-right:2px}
-.sgs-org-bucket{display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform)}
+.sgs-org-bucket{display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
 .sgs-org-bhead{display:flex;align-items:center;gap:8px;min-width:0}
 .sgs-org-bname{font-size:13px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sgs-org-rename{flex:1 1 140px;min-width:100px}
@@ -1361,8 +1373,8 @@ window.__ModuleLoader__.load({
 .sgs-delta-add{color:var(--dsw-alias-state-success-primary);font-weight:500}
 .sgs-delta-rem{color:var(--dsw-alias-state-error-primary);font-weight:500}
 .sgs-delta-list{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto}
-.sgs-delta-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform);min-width:0}
-.sgs-preview-box{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-module-platform)}
+.sgs-delta-row{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);min-width:0}
+.sgs-preview-box{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:var(--dsw-radius-md,10px);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
 .sgs-preview-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;line-height:18px}
 .sgs-preview-summary{font-weight:500;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
 .sgs-preview-counts{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-variant-numeric:tabular-nums}

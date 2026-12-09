@@ -678,17 +678,23 @@ window.__ModuleLoader__.load({
               h('div', { className: 'rlp-hero-top' },
                 h(EmojiPicker, { value: form.icon, onChange: icon => update({ icon }) }),
                 h('div', { className: 'rlp-titles' },
-                  h(Input, {
-                    value: form.name, onChange: set('name'),
-                    placeholder: t('namePlaceholder'), 'aria-label': t('namePlaceholder'),
-                    'aria-invalid': showName || undefined, maxLength: limits.name + 20,
-                  }),
-                  showName ? h('p', { className: 'rlp-err', role: 'alert' }, errors.name.message) : null,
-                  h(Input, {
-                    value: form.description, onChange: set('description'),
-                    placeholder: t('descriptionPlaceholder'), 'aria-label': t('descriptionPlaceholder'),
-                  }),
-                  errors.description ? h('p', { className: 'rlp-err', role: 'alert' }, errors.description.message) : null,
+                  h('div', { className: 'rlp-field' },
+                    h('label', { htmlFor: 'rlp-role-name' }, t('fieldName')),
+                    h(Input, {
+                      id: 'rlp-role-name',
+                      value: form.name, onChange: set('name'),
+                      placeholder: t('namePlaceholder'), 'aria-label': t('fieldName'),
+                      'aria-invalid': showName || undefined, maxLength: limits.name + 20,
+                    }),
+                    showName ? h('p', { className: 'rlp-err', role: 'alert' }, errors.name.message) : null),
+                  h('div', { className: 'rlp-field' },
+                    h('label', { htmlFor: 'rlp-role-desc' }, t('fieldDescription')),
+                    h(Input, {
+                      id: 'rlp-role-desc',
+                      value: form.description, onChange: set('description'),
+                      placeholder: t('descriptionPlaceholder'), 'aria-label': t('fieldDescription'),
+                    }),
+                    errors.description ? h('p', { className: 'rlp-err', role: 'alert' }, errors.description.message) : null),
                   h('div', { className: 'rlp-badges' },
                     stored?.builtin ? h(Tag, { tone: 'neutral' }, t('builtin')) : null,
                     modified ? h(Tag, { tone: 'outline' }, t('modified')) : null,
@@ -1017,7 +1023,7 @@ window.__ModuleLoader__.load({
 .rlp-page textarea{width:100%;padding:12px 14px;border:.5px solid var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:12.5px/1.65 var(--rlp-mono);resize:vertical;tab-size:2}
 .rlp-page textarea:focus{border-color:var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}
 .rlp-page textarea[aria-invalid=true]{border-color:var(--dsw-alias-state-error-primary)}
-.rlp-page textarea.rlp-prompt{min-height:max(300px,calc(100dvh - 420px))}
+.rlp-page textarea.rlp-prompt{min-height:max(300px,calc(100dvh - 420px));padding-bottom:28px;scroll-padding-bottom:28px}
 .rlp-err{margin:0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}
 .rlp-meter{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 .rlp-meter b{font-weight:400;font-variant-numeric:tabular-nums}
@@ -1071,9 +1077,9 @@ body[data-ds-dark-theme] .rlp-pop{--dsw-elevation-stroke-color:var(--dsw-alias-b
 .rlp-danger-text.rlp-danger-text{color:var(--dsw-alias-state-error-primary)}
 .rlp-danger-fill{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:var(--dsw-alias-state-error-primary);--dsw-alias-label-primary-foreground:var(--dsw-alias-label-on-color,#fff);color:var(--dsw-alias-label-on-color,#fff)}
 .rlp-mono-input input{font-family:var(--rlp-mono);font-size:12.5px}
-@media (max-width:768px){.rlp-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}.rlp-head-copy{display:contents}.rlp-head-actions{grid-column:2;grid-row:1}.rlp-note{grid-column:1/-1;grid-row:2}.rlp-list{flex-direction:row;align-items:center;max-height:none;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px;border:0;background:transparent;gap:6px}.rlp-list::-webkit-scrollbar{display:none}.rlp-list>li{flex:none}.rlp-item{flex:none;width:auto;max-width:220px;align-items:center;gap:6px;min-height:36px;padding:5px 12px 5px 8px;border-color:var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-card-fill)}.rlp-item[aria-current=true]{border-color:var(--dsw-alias-state-business-primary)}.rlp-item-icon{flex:0 0 20px;height:20px;background:transparent;font-size:15px}.rlp-item-desc,.rlp-item-meta{display:none}.rlp-hero,.rlp-box{padding:14px}.rlp-hero-top{gap:10px}.rlp-icon-btn{width:44px;height:44px;font-size:22px}.rlp-page textarea.rlp-prompt{min-height:220px}}
+@media (max-width:768px){.rlp-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px}.rlp-head-copy{display:contents}.rlp-head-actions{grid-column:2;grid-row:1}.rlp-note{grid-column:1/-1;grid-row:2}.rlp-list{flex-direction:row;align-items:center;max-height:none;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px 20px 2px 2px;border:0;background:transparent;gap:6px;mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent);-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent)}.rlp-list::-webkit-scrollbar{display:none}.rlp-list>li{flex:none}.rlp-item{flex:none;width:auto;max-width:220px;align-items:center;gap:6px;min-height:36px;padding:5px 12px 5px 8px;border-color:var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-card-fill)}.rlp-item[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3)}.rlp-item-icon{flex:0 0 20px;height:20px;background:transparent;font-size:15px}.rlp-item-desc,.rlp-item-meta{display:none}.rlp-hero,.rlp-box{padding:14px}.rlp-hero-top{gap:10px}.rlp-icon-btn{width:44px;height:44px;font-size:22px}.rlp-page textarea{resize:none}.rlp-page textarea.rlp-prompt{min-height:220px}}
 @media (hover:none),(pointer:coarse){.rlp-kbd{display:none}}
-@media (pointer:coarse){.rlp-page input,.rlp-page textarea,.rlp-mono-input input,.rlp-emoji input{font-size:16px}.rlp-chip{min-height:36px;padding:0 12px}.rlp-item{min-height:38px}.rlp-skill-fold{min-height:38px}.rlp-ref-pill{min-height:32px}.rlp-ref-x{width:28px;height:28px}.rlp-emoji{width:min(280px,calc(100vw - 32px))}.rlp-emoji-grid{grid-template-columns:repeat(6,1fr);gap:4px}.rlp-emoji-grid button{height:38px}}
+@media (pointer:coarse){.rlp-page input,.rlp-page textarea,.rlp-mono-input input,.rlp-emoji input{font-size:16px}.rlp-page textarea{resize:none}.rlp-chip{min-height:36px;padding:0 12px}.rlp-item{min-height:38px}.rlp-skill-fold{min-height:38px}.rlp-ref-pill{min-height:32px}.rlp-ref-x{width:28px;height:28px}.rlp-emoji{width:min(280px,calc(100vw - 32px))}.rlp-emoji-grid{grid-template-columns:repeat(6,1fr);gap:4px}.rlp-emoji-grid button{height:38px}}
 @media (prefers-reduced-motion:reduce){.rlp-chip,.rlp-item,.rlp-icon-btn,.rl-chev{transition:none}}
 ` },
     },

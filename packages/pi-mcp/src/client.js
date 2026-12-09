@@ -4,7 +4,6 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const {
       Button,
-      IconApiOutlineRegular,
       IconRefreshOutlineRegular,
       Switch,
       Tag,
@@ -183,7 +182,13 @@ window.__ModuleLoader__.load({
         const translate = ctx.locale.bind(NS)
 
         function SettingsIcon({ size = 16 }) {
-          return h(IconApiOutlineRegular, { size })
+          return h('svg', {
+            width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+          },
+          h('rect', { x: 2.25, y: 2.75, width: 11.5, height: 10.5, rx: 2, vectorEffect: 'non-scaling-stroke' }),
+          h('path', { d: 'M5 6.25 7.25 8 5 9.75', vectorEffect: 'non-scaling-stroke' }),
+          h('path', { d: 'M8.5 9.75h2.5', vectorEffect: 'non-scaling-stroke' }))
         }
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({
@@ -220,7 +225,7 @@ window.__ModuleLoader__.load({
 .pm-name{font-size:14px;font-weight:500;overflow-wrap:anywhere}
 .pm-transport{font-size:11px;color:var(--dsw-alias-label-tertiary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
 .pm-lock{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.pm-reason{font-size:12px;color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.pm-reason{font-size:12px;color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 65%,var(--dsw-alias-label-primary))}
 .pm-reason.is-error{color:var(--dsw-alias-state-error-primary)}
 .pm-error{font-size:12px;color:var(--dsw-alias-state-error-primary)}
 .pm-sync{font-size:12px;line-height:18px;color:var(--dsw-alias-state-success-primary);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);overflow-wrap:anywhere}

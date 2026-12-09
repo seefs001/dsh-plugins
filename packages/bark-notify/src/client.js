@@ -12,9 +12,9 @@ window.__ModuleLoader__.load({
       Input,
       Menu,
       Modal,
-      SettingsSecretField,
       SettingsValueField,
       Switch,
+      Tag,
       Tooltip,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
@@ -404,16 +404,20 @@ window.__ModuleLoader__.load({
                   disabled: busy,
                   onEdit: serverUrl => patch({ serverUrl }),
                 }),
-                h(SettingsSecretField, {
-                  id: 'bn-device-key',
-                  label: t('deviceKey'),
-                  text: deviceKey,
-                  disabled: busy,
-                  configured: Boolean(saved?.hasKey),
-                  stateLabel: keyStatus,
-                  hint: saved?.hasKey ? t('keyPlaceholderSet') : t('keyPlaceholderEmpty'),
-                  onEdit: next => { setDeviceKey(next); setStatus({ kind: 'idle' }) },
-                })),
+                h('div', { className: 'bn-field' },
+                  h('div', { className: 'bn-field-head' },
+                    h('label', { className: 'bn-field-label', htmlFor: 'bn-device-key' }, t('deviceKey')),
+                    h(Tag, { tone: saved?.hasKey ? 'neutral' : 'quiet' }, keyStatus)),
+                  h(Input, {
+                    id: 'bn-device-key',
+                    className: 'bn-secret-input',
+                    type: 'password',
+                    autoComplete: 'new-password',
+                    value: deviceKey,
+                    disabled: busy,
+                    placeholder: saved?.hasKey ? t('keyPlaceholderSet') : t('keyPlaceholderEmpty'),
+                    onChange: e => { setDeviceKey(e.target.value); setStatus({ kind: 'idle' }) },
+                  }))),
               h('div', { className: 'bn-hint' }, t('keyPrivacy')),
               saved?.keySource === 'credentials'
                 ? h('div', { className: 'bn-actions' },
@@ -568,7 +572,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.bn{display:flex;flex-direction:column;min-width:0;padding:4px 0;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
+.bn{display:flex;flex-direction:column;min-width:0;padding:4px 0 28px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}
 .bn-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
 .bn-header>div{min-width:0}
 .bn-header .bn-hint{margin:4px 0 0;font-size:13px}
@@ -577,11 +581,15 @@ window.__ModuleLoader__.load({
 .bn-group-label{font-size:13px;font-weight:500;color:var(--dsw-alias-label-secondary);margin:4px 0 6px}
 .bn-hint,.bn-note{color:var(--dsw-alias-label-secondary);line-height:20px;overflow-wrap:anywhere}
 .bn-note.ok{color:var(--dsw-alias-state-success-primary)}
-.bn-note.warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
+.bn-note.warn{color:color-mix(in srgb,var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary)) 65%,var(--dsw-alias-label-primary))}
 .bn-note.err{color:var(--dsw-alias-state-error-primary)}
-.bn-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,55%);gap:12px;align-items:center;min-width:0}
+.bn-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,55%);gap:12px;align-items:center;min-width:0}
 .bn-row>span{color:var(--dsw-alias-label-primary)}
 .bn-fields{min-width:0}
+.bn-field{display:flex;flex-direction:column;gap:6px;padding:12px 0;border-top:.5px solid var(--dsw-alias-border-l2)}
+.bn-field-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.bn-field-label{flex:1;min-width:0;font-size:13px;font-weight:500;line-height:1.5;color:var(--dsw-alias-label-primary)}
+.bn-secret-input{width:100%;height:34px;box-sizing:border-box}
 .bn-switch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;cursor:pointer}
 .bn-switch-row>[role=switch]{flex-shrink:0}
 .bn-switch-row:has([role=switch]:disabled){cursor:default}

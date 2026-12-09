@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
       IconCompactOutlineRegular, IconCompareSplitOutlineRegular, IconCopyOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular,
       IconEyeOutlineRegular, IconFlatListOutlineRegular, IconFolderOpenOutlineRegular, IconFullscreenOutlineRegular, IconLayersOutlineRegular,
       IconLinkOutlineRegular, IconListPenOutlineRegular, IconNewChatOutlineRegular, IconPanelLeftOutlineRegular, IconPinFillRegular,
-      IconPinOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconQueueOutlineRegular, IconRefreshOutlineRegular,
+      IconPinOutlineRegular, IconPlayOutlineRegular, IconPlusOutlineRegular, IconQuestionOutlineRegular, IconQueueOutlineRegular, IconRefreshOutlineRegular,
       IconRightUpOutlineRegular, IconSearchOutlineRegular, IconSettingsOutlineRegular, IconSlidersTwoOutlineRegular, IconSparkleRegular,
       IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
@@ -159,7 +159,9 @@ window.__ModuleLoader__.load({
       searchLabel: 'Search tasks',
       clearSearch: 'Clear search',
       needsAttention: 'Attention ({n})',
+      needsAttentionShort: 'Alert {n}',
       needsMePill: 'Needs me ({n})',
+      needsMeShort: 'Me {n}',
       layoutBoard: 'Board',
       layoutList: 'List',
       layoutFocus: 'Focus',
@@ -995,7 +997,9 @@ window.__ModuleLoader__.load({
       searchLabel: '搜索任务',
       clearSearch: '清除搜索',
       needsAttention: '待关注 ({n})',
+      needsAttentionShort: '关注 {n}',
       needsMePill: '需要我 ({n})',
+      needsMeShort: '待我 {n}',
       layoutBoard: '看板',
       layoutList: '列表',
       layoutFocus: '专注',
@@ -1221,10 +1225,10 @@ window.__ModuleLoader__.load({
       deleteLabelUsedConfirm: '标签“{name}”还用于其他 {n} 个任务，确认删除？',
       noLabelsYet: '暂无标签，可在下方创建。',
       turnEndMoveLabel: 'Agent 回合结束时自动流转',
-      turnEndMoveHint: '关联对话正常结束且任务处于首个进行中阶段时自动移出；异常中断始终会移入 Needs Me；回复继续对话时会将待办或 Needs Me 拉回进行中。',
+      turnEndMoveHint: '关联对话正常结束且任务处于首个进行中阶段时自动移出；异常中断始终会移入待我处理；回复继续对话时会将待办或待我处理拉回进行中。',
       turnEndMove_off: '关闭',
-      turnEndMove_waiting: '移入 Needs Me',
-      turnEndMove_review: '移入 Review',
+      turnEndMove_waiting: '移入待我处理',
+      turnEndMove_review: '移入待评审',
       projectName: '项目名称',
       projectKey: '代号（可选）',
       projectKeyHint: '2 到 12 位以字母开头的大写字母、数字或下划线，留空则自动生成。',
@@ -1561,7 +1565,7 @@ window.__ModuleLoader__.load({
       setTitle: '任务看板',
       setDesc: '配置任务看板与对话的联动行为。',
       setTurnEndMove: 'Agent 回合结束时自动流转',
-      setTurnEndMoveHint: '关联对话正常结束且任务处于首个进行中阶段时自动移出；异常中断始终会移入 Needs Me；回复继续对话时会将待办或 Needs Me 拉回进行中。',
+      setTurnEndMoveHint: '关联对话正常结束且任务处于首个进行中阶段时自动移出；异常中断始终会移入待我处理；回复继续对话时会将待办或待我处理拉回进行中。',
       setOpenBoard: '打开任务看板',
       setSaved: '已保存',
       genTitle: '从对话生成任务',
@@ -2568,6 +2572,20 @@ window.__ModuleLoader__.load({
         return String(s?.active || s?.language || s?.locale || '').startsWith('zh') ? 'zh' : 'en'
       }
       const langTag = () => (activeLang() === 'zh' ? 'zh-CN' : 'en')
+      const BUILTIN_STAGE_ZH = {
+        'Todo': '待办',
+        'In Progress': '进行中',
+        'Needs Me': '待我处理',
+        'Review': '待评审',
+        'Done': '已完成',
+        'Cancelled': '已取消',
+        'Canceled': '已取消',
+      }
+      const BUILTIN_PROJECT_ZH = {
+        'General': '默认',
+      }
+      const displayStageName = name => (activeLang() === 'zh' && typeof name === 'string' && Object.hasOwn(BUILTIN_STAGE_ZH, name) ? BUILTIN_STAGE_ZH[name] : (name ?? ''))
+      const displayProjectName = name => (activeLang() === 'zh' && typeof name === 'string' && Object.hasOwn(BUILTIN_PROJECT_ZH, name) ? BUILTIN_PROJECT_ZH[name] : (name ?? ''))
       const wrapTip = (label, child, side = 'bottom') => (Tooltip
         ? h(Tooltip, { ...(child?.key != null ? { key: child.key } : {}), label, side, portal: true, delayMs: 400 }, child)
         : child)
@@ -3588,7 +3606,7 @@ window.__ModuleLoader__.load({
         const hasMeta = hasSubs || showProjectBadge || Boolean(task.dueAt) || hasSessions || linksCount > 0
         const stageItems = projectStages.map(st => ({
           key: st.id,
-          label: st.name,
+          label: displayStageName(st.name),
           icon: h(StageIcon, { category: st.category, color: st.color, size: 13 }),
           onSelect: () => onChangeStage(task, st.id),
         }))
@@ -3628,7 +3646,7 @@ window.__ModuleLoader__.load({
             content: h('div', { className: 'tbp-hover-card' },
               h('div', { className: 'tbp-hover-meta' },
                 h('span', { className: 'tbp-hover-id' }, identifier),
-                stage ? h('span', { className: 'tbp-hover-stage' }, stage.name) : null,
+                stage ? h('span', { className: 'tbp-hover-stage' }, displayStageName(stage.name)) : null,
                 task.priority && task.priority !== 'none' ? h('span', { className: 'tbp-hover-prio' }, t(`prio_${task.priority}`)) : null),
               h('div', { className: 'tbp-hover-title' }, task.title),
               descPreview ? h('p', { className: 'tbp-hover-desc' }, descPreview) : null,
@@ -3656,10 +3674,10 @@ window.__ModuleLoader__.load({
           h(PortalMenu, {
             selectedId: task.statusId,
             items: stageItems,
-            trigger: ({ toggle }) => wrapTip(stage?.name ?? t('propStage'), h('button', {
+            trigger: ({ toggle }) => wrapTip(stage ? displayStageName(stage.name) : t('propStage'), h('button', {
               type: 'button',
               className: 'tbp-inline-trigger',
-              'aria-label': stage?.name ?? t('propStage'),
+              'aria-label': stage ? displayStageName(stage.name) : t('propStage'),
               onClick: toggle,
             }, h(StageIcon, { category: stage?.category ?? 'unstarted', color: stage?.color, size: 13 })), 'top'),
           }),
@@ -4235,9 +4253,10 @@ window.__ModuleLoader__.load({
             const maxMenuHeight = Math.max(96, Math.min(220, (openAbove ? spaceAbove : spaceBelow) - 4))
             const width = Math.max(180, Math.min(rect.width - 16, vw - 16))
             const left = Math.max(8, Math.min(rect.left + 8, vw - width - 8))
+            const inModal = Boolean(area.closest?.('[role="dialog"], .tbp-modal'))
             setMenuPos(openAbove
-              ? { left, width, maxHeight: maxMenuHeight, bottom: Math.max(8, vh - rect.top + 4) }
-              : { left, width, maxHeight: maxMenuHeight, top: Math.max(8, rect.bottom + 4) })
+              ? { inModal, style: { left, width, maxHeight: maxMenuHeight, bottom: Math.max(8, vh - rect.top + 4) } }
+              : { inModal, style: { left, width, maxHeight: maxMenuHeight, top: Math.max(8, rect.bottom + 4) } })
           }
           updatePos()
           window.addEventListener('resize', updatePos)
@@ -4250,10 +4269,10 @@ window.__ModuleLoader__.load({
 
         const skillMenu = menuOpen && menuPos ? h('div', {
           ref: menuRef,
-          className: 'tbp-skill-menu',
+          className: `tbp-skill-menu${menuPos.inModal ? ' is-in-modal' : ''}`,
           role: 'listbox',
           'aria-label': 'Skills',
-          style: menuPos,
+          style: menuPos.style,
         },
         matches.length === 0
           ? h('div', { className: 'tbp-skill-empty' }, t('skillsEmpty'))
@@ -4902,7 +4921,7 @@ window.__ModuleLoader__.load({
           ...(hasAutoWorkspace ? [{ value: '', label: t('fPrjAuto'), icon: h('span', { className: 'tbp-dot is-global' }) }] : []),
           ...projects.map(p => ({
             value: p.id,
-            label: `${p.name} (${p.key})`,
+            label: `${displayProjectName(p.name)} (${p.key})`,
             icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
           })),
         ]
@@ -5070,7 +5089,7 @@ window.__ModuleLoader__.load({
                   disabled: busy,
                   options: availStages.map(s => ({
                     value: s.id,
-                    label: s.name,
+                    label: displayStageName(s.name),
                     icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
                   })),
                   onChange: setStatusId,
@@ -5095,6 +5114,7 @@ window.__ModuleLoader__.load({
                     id: 'tbp-nt-due',
                     type: 'date',
                     className: 'tbp-date-input',
+                    'data-empty': dueAt ? undefined : 'true',
                     value: dueAt,
                     disabled: busy,
                     onChange: e => setDueAt(e.target.value),
@@ -5518,7 +5538,7 @@ window.__ModuleLoader__.load({
                   { value: '', label: t('scopeGlobalStages'), icon: h('span', { className: 'tbp-dot is-global' }) },
                   ...projects.map(p => ({
                     value: p.id,
-                    label: `${p.name} (${p.key})`,
+                    label: `${displayProjectName(p.name)} (${p.key})`,
                     icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
                   })),
                 ],
@@ -5575,7 +5595,7 @@ window.__ModuleLoader__.load({
         if (RiskConfirmation && peers.length > 0 && affectedCount === 0 && !error) {
           return h(RiskConfirmation, {
             open: true,
-            title: tf('deleteStageTitle', { name: stage.name }),
+            title: tf('deleteStageTitle', { name: displayStageName(stage.name) }),
             description: t('deleteStageEmptyDesc'),
             acknowledgeLabel: t('ackDeleteStage'),
             cancelLabel: t('cancel'),
@@ -5592,7 +5612,7 @@ window.__ModuleLoader__.load({
         return h(Modal, {
           open: true,
           onClose: () => { if (!busy) onClose() },
-          title: tf('deleteStageTitle', { name: stage.name }),
+          title: tf('deleteStageTitle', { name: displayStageName(stage.name) }),
           description: peers.length === 0
             ? t('cannotDeleteLastStage')
             : affectedCount > 0
@@ -5620,7 +5640,7 @@ window.__ModuleLoader__.load({
               disabled: busy,
               options: peers.map(p => ({
                 value: p.id,
-                label: `${p.name} (${t(`cat_${p.category}`)})`,
+                label: `${displayStageName(p.name)} (${t(`cat_${p.category}`)})`,
                 icon: h(StageIcon, { category: p.category, color: p.color, size: 13 }),
               })),
               onChange: setTargetId,
@@ -5939,7 +5959,7 @@ window.__ModuleLoader__.load({
                   { value: '', label: t('scopeGlobalStages'), icon: h('span', { className: 'tbp-dot is-global' }) },
                   ...state.projects.map(p => ({
                     value: p.id,
-                    label: `${p.name} (${p.key})`,
+                    label: `${displayProjectName(p.name)} (${p.key})`,
                     icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
                   })),
                 ],
@@ -5966,7 +5986,7 @@ window.__ModuleLoader__.load({
                 return h('div', { key: st.id, className: 'tbp-manage-row' },
                   h('div', { className: 'tbp-manage-row-top' },
                     h(StageIcon, { category: st.category, color: st.color, size: 14 }),
-                    h('span', { className: 'tbp-manage-name' }, st.name),
+                    h('span', { className: 'tbp-manage-name' }, displayStageName(st.name)),
                     h('div', { className: 'tbp-manage-meta' },
                       h(Tag, { tone: 'neutral' }, t(`cat_${st.category}`)),
                       h('span', { className: 'tbp-manage-count' }, tf('tasksCount', { n: count }))),
@@ -6126,7 +6146,7 @@ window.__ModuleLoader__.load({
                     { value: '', label: t('scopeGlobal'), icon: h('span', { className: 'tbp-dot is-global' }) },
                     ...state.projects.map(p => ({
                       value: p.id,
-                      label: `${p.name} (${p.key})`,
+                      label: `${displayProjectName(p.name)} (${p.key})`,
                       icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
                     })),
                   ],
@@ -6150,7 +6170,7 @@ window.__ModuleLoader__.load({
                 return h('div', { key: prj.id, className: 'tbp-manage-row' },
                   h('div', { className: 'tbp-manage-row-top' },
                     h('span', { className: 'tbp-dot', style: { background: prj.color, width: 9, height: 9 } }),
-                    h('span', { className: 'tbp-manage-name' }, prj.name),
+                    h('span', { className: 'tbp-manage-name' }, displayProjectName(prj.name)),
                     h('div', { className: 'tbp-manage-meta' },
                       h(Tag, { tone: 'neutral' }, prj.key),
                       Array.isArray(prj.requiredEvidences) && prj.requiredEvidences.length > 0
@@ -6217,7 +6237,7 @@ window.__ModuleLoader__.load({
                         h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => void saveProjDraft(prj) }, t('save'))))) : null,
                   confirming ? h('div', { className: 'tbp-confirm-bar' },
                     h('div', { className: 'tbp-form', style: { flex: 1, gap: 6 } },
-                      h('strong', null, tf('deleteProjectConfirm', { name: prj.name })),
+                      h('strong', null, tf('deleteProjectConfirm', { name: displayProjectName(prj.name) })),
                       count > 0 && otherProjects.length > 0 ? h('div', { className: 'tbp-field' },
                         h('label', { style: { color: 'inherit' } }, t('migrateToProject')),
                         h(SelectField, {
@@ -6226,7 +6246,7 @@ window.__ModuleLoader__.load({
                           ariaLabel: t('migrateToProject'),
                           options: otherProjects.map(op => ({
                             value: op.id,
-                            label: `${op.name} (${op.key})`,
+                            label: `${displayProjectName(op.name)} (${op.key})`,
                             icon: h('span', { className: 'tbp-dot', style: { background: op.color } }),
                           })),
                           onChange: setMigrateProjId,
@@ -6284,10 +6304,10 @@ window.__ModuleLoader__.load({
         const items = React.useMemo(() => {
           if (mode === 'stage') {
             return projectStages
-              .filter(s => !q || s.name.toLowerCase().includes(q))
+              .filter(s => !q || s.name.toLowerCase().includes(q) || displayStageName(s.name).toLowerCase().includes(q))
               .map(s => ({
                 key: s.id,
-                label: s.name,
+                label: displayStageName(s.name),
                 active: s.id === task.statusId,
                 icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
                 run: async () => {
@@ -7328,7 +7348,8 @@ window.__ModuleLoader__.load({
           const top = openUp
             ? Math.max(12, rect.top - Math.min(popH, rect.top - 12) - 6)
             : Math.max(12, Math.min(vh - popH - 12, rect.bottom + 6))
-          setPos({ left, top, width: popW })
+          const inModal = Boolean(el.closest?.('[role="dialog"], .tbp-modal'))
+          setPos({ left, top, width: popW, inModal })
         }, [])
 
         React.useEffect(() => {
@@ -7386,7 +7407,7 @@ window.__ModuleLoader__.load({
 
         const popoverNode = open ? h('div', {
           ref: popRef,
-          className: 'tbp-lbl-pop',
+          className: `tbp-lbl-pop${pos?.inModal ? ' is-in-modal' : ''}`,
           role: 'dialog',
           'aria-label': t('propLabels'),
           style: pos ? { left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px` } : undefined,
@@ -7885,7 +7906,7 @@ window.__ModuleLoader__.load({
                 setPendingForceComplete({
                   op,
                   identifier: `${targetProj?.key ?? 'TASK'}-${targetTask.number}`,
-                  stageName: nextSt.name,
+                  stageName: displayStageName(nextSt.name),
                   missing,
                   toastMsg,
                 })
@@ -7912,7 +7933,7 @@ window.__ModuleLoader__.load({
               setPendingForceComplete({
                 op: nextOp,
                 identifier: targetTask ? `${targetProj?.key ?? 'TASK'}-${targetTask.number}` : identifier,
-                stageName: nextSt?.name ?? '',
+                stageName: displayStageName(nextSt?.name ?? ''),
                 missing: missing.length > 0 ? missing : [res.message],
                 toastMsg,
               })
@@ -8035,7 +8056,7 @@ window.__ModuleLoader__.load({
           if (!targetStage || targetStage.id === task.statusId || busy) return false
           return mutate(
             { action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, statusId: targetStage.id },
-            tf('specMovedStage', { stage: targetStage.name }),
+            tf('specMovedStage', { stage: displayStageName(targetStage.name) }),
           )
         }, [busy, mutate, task.id, task.statusId])
 
@@ -8757,12 +8778,12 @@ window.__ModuleLoader__.load({
             const isActive = st.id === currentStage?.id
             const isDone = currentStage?.category === 'completed' || (currentPipelineIdx >= 0 && idx < currentPipelineIdx)
             const stepState = isActive ? 'active' : isDone ? 'done' : 'todo'
-            return wrapTip(st.name, h('button', {
+            return wrapTip(displayStageName(st.name), h('button', {
               key: st.id,
               type: 'button',
               className: 'tbp-pipe-step',
               'data-state': stepState,
-              'aria-label': st.name,
+              'aria-label': displayStageName(st.name),
               'aria-current': isActive ? 'step' : undefined,
               disabled: busy,
               style: { '--stg-c': st.color || 'var(--tbp-ac)' },
@@ -8773,13 +8794,13 @@ window.__ModuleLoader__.load({
           isSpecLayout
             ? h('span', { className: 'tbp-pipe-cur' },
               h(StageIcon, { category: currentStage?.category ?? 'unstarted', color: currentStage?.color, size: 13 }),
-              h('span', { className: 'tbp-pipe-cur-name' }, currentStage?.name ?? ''))
+              h('span', { className: 'tbp-pipe-cur-name' }, displayStageName(currentStage?.name ?? '')))
             : h(PortalMenu, {
               align: 'start',
               selectedId: task.statusId,
               items: projectStages.map(s => ({
                 key: s.id,
-                label: s.name,
+                label: displayStageName(s.name),
                 icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
                 onSelect: () => { if (s.id !== task.statusId) void mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, statusId: s.id }) },
               })),
@@ -8791,7 +8812,7 @@ window.__ModuleLoader__.load({
                 onClick: toggle,
               },
               h(StageIcon, { category: currentStage?.category ?? 'unstarted', color: currentStage?.color, size: 13 }),
-              h('span', { className: 'tbp-pipe-cur-name' }, currentStage?.name ?? ''),
+              h('span', { className: 'tbp-pipe-cur-name' }, displayStageName(currentStage?.name ?? '')),
               h(IconChevronDownOutlineRegular, { size: 11 })),
             }),
           nextLogicalStage ? h('button', {
@@ -8799,7 +8820,7 @@ window.__ModuleLoader__.load({
             className: 'tbp-pipe-next',
             disabled: busy,
             onClick: () => void advanceToStage(nextLogicalStage),
-          }, tf('specQuickAdvance', { stage: nextLogicalStage.name }), h(IconChevronRightOutlineRegular, { size: 11 })) : null)) : null
+          }, tf('specQuickAdvance', { stage: displayStageName(nextLogicalStage.name) }), h(IconChevronRightOutlineRegular, { size: 11 })) : null)) : null
 
         const pulseNode = h('div', { className: 'tbp-pulse' },
           specChecklistTotal > 0 ? h('button', {
@@ -8971,7 +8992,7 @@ window.__ModuleLoader__.load({
                   selectedId: task.statusId,
                   items: projectStages.map(s => ({
                     key: s.id,
-                    label: s.name,
+                    label: displayStageName(s.name),
                     icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
                     onSelect: () => { if (s.id !== task.statusId) void mutate({ action: 'update_task', taskId: task.id, expectedVersion: latestVersionRef.current, statusId: s.id }) },
                   })),
@@ -8982,7 +9003,7 @@ window.__ModuleLoader__.load({
                     onClick: toggle,
                   },
                   h(StageIcon, { category: currentStage?.category ?? 'unstarted', color: currentStage?.color, size: 13 }),
-                  h('span', { className: 'tbp-kv-text' }, currentStage?.name ?? '')),
+                  h('span', { className: 'tbp-kv-text' }, displayStageName(currentStage?.name ?? ''))),
                 }))),
             h('div', { className: 'tbp-kv-row' },
               h('span', { className: 'tbp-kv-key' }, t('propPriority')),
@@ -9013,7 +9034,7 @@ window.__ModuleLoader__.load({
                   selectedId: pendingProjectId ?? task.projectId,
                   items: state.projects.map(p => ({
                     key: p.id,
-                    label: `${p.name} (${p.key})`,
+                    label: `${displayProjectName(p.name)} (${p.key})`,
                     icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
                     onSelect: () => {
                       if (p.id !== task.projectId) setPendingProjectId(p.id)
@@ -9029,7 +9050,7 @@ window.__ModuleLoader__.load({
                       onClick: toggle,
                     },
                     shownProj ? h('span', { className: 'tbp-dot', style: { background: shownProj.color } }) : null,
-                    h('span', { className: 'tbp-kv-text' }, shownProj?.name ?? ''),
+                    h('span', { className: 'tbp-kv-text' }, displayProjectName(shownProj?.name ?? '')),
                     shownProj ? h('span', { className: 'tbp-kv-mono' }, shownProj.key) : null)
                   },
                 }))),
@@ -9130,7 +9151,7 @@ window.__ModuleLoader__.load({
               selectedId: pendingProjectId ?? task.projectId,
               items: state.projects.map(p => ({
                 key: p.id,
-                label: `${p.name} (${p.key})`,
+                label: `${displayProjectName(p.name)} (${p.key})`,
                 icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
                 onSelect: () => {
                   if (p.id !== task.projectId) setPendingProjectId(p.id)
@@ -10281,7 +10302,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'tbp-crumb' },
               project ? h('span', { className: 'tbp-crumb-project' },
                 h('span', { className: 'tbp-dot', style: { background: project.color } }),
-                h('span', null, project.name)) : null,
+                h('span', null, displayProjectName(project.name))) : null,
               project ? h('span', { className: 'tbp-crumb-project-sep', 'aria-hidden': true }, '›') : null,
               parentTask ? h(React.Fragment, null,
                 h('button', {
@@ -10595,9 +10616,9 @@ window.__ModuleLoader__.load({
               setPendingForceComplete({
                 op: { action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: nextStage.id },
                 identifier,
-                stageName: nextStage.name,
+                stageName: displayStageName(nextStage.name),
                 missing,
-                toastMsg: tf('specMovedStage', { stage: nextStage.name }),
+                toastMsg: tf('specMovedStage', { stage: displayStageName(nextStage.name) }),
               })
               return
             }
@@ -10608,15 +10629,15 @@ window.__ModuleLoader__.load({
             expectedVersion: task.version,
             statusId: nextStage.id,
           })
-          if (res.ok) showToast(tf('specMovedStage', { stage: nextStage.name }))
+          if (res.ok) showToast(tf('specMovedStage', { stage: displayStageName(nextStage.name) }))
           else if (res.code === 'missing_evidences') {
             const missing = getMissingRequiredEvidences(state, task)
             setPendingForceComplete({
               op: { action: 'update_task', taskId: task.id, expectedVersion: task.version, statusId: nextStage.id },
               identifier,
-              stageName: nextStage.name,
+              stageName: displayStageName(nextStage.name),
               missing: missing.length > 0 ? missing : [res.message],
-              toastMsg: tf('specMovedStage', { stage: nextStage.name }),
+              toastMsg: tf('specMovedStage', { stage: displayStageName(nextStage.name) }),
             })
           } else showToast(`${t('opFailed')}: ${res.message}`, 'error')
         }
@@ -10740,7 +10761,7 @@ window.__ModuleLoader__.load({
                 variant: 'outline',
                 icon: h(StageIcon, { category: nextStage.category, color: nextStage.color, size: 12 }),
                 onClick: () => void handleAdvanceStageFromTopbar(),
-              }, tf('specQuickAdvance', { stage: nextStage.name }))
+              }, tf('specQuickAdvance', { stage: displayStageName(nextStage.name) }))
               : h(Button, {
                 size: 'sm',
                 variant: 'outline',
@@ -10792,6 +10813,12 @@ window.__ModuleLoader__.load({
               description: workspaceApiRef.current?.getActiveMarkdown?.() ?? activeSpecMd ?? task.description,
             }),
           } : null,
+          onCollapseToDrawer ? {
+            key: 'collapse-drawer',
+            label: t('specCollapse'),
+            icon: h(IconCollapse, { size: 13 }),
+            onSelect: () => guardAction(() => onCollapseToDrawer?.()),
+          } : null,
           '-',
           {
             key: 'delete',
@@ -10823,7 +10850,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'tbp-crumb' },
                 project ? h('span', { className: 'tbp-crumb-project' },
                   h('span', { className: 'tbp-dot', style: { background: project.color } }),
-                  h('span', null, project.name)) : null,
+                  h('span', null, displayProjectName(project.name))) : null,
                 project ? h('span', { className: 'tbp-crumb-project-sep', 'aria-hidden': true }, '›') : null,
                 parentTask ? h(React.Fragment, null,
                   h('button', {
@@ -10872,7 +10899,7 @@ window.__ModuleLoader__.load({
                 onClick: toggleActiveRail,
               }, h(IconPanelRight, { size: 14 }))) : null,
               wrapTip(t('specCollapse'), h('button', {
-                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('specCollapse'),
+                type: 'button', className: 'tbp-btn tbp-spec-collapse-btn', 'data-ghost': 'true', 'aria-label': t('specCollapse'),
                 onClick: () => guardAction(() => onCollapseToDrawer?.()),
               }, h(IconCollapse, { size: 14 }))),
               h(PortalMenu, {
@@ -10884,7 +10911,7 @@ window.__ModuleLoader__.load({
                 }, h(IconEllipsisOutlineRegular, { size: 14 }))),
               }),
               wrapTip(t('close'), h('button', {
-                type: 'button', className: 'tbp-btn', 'data-ghost': 'true', 'aria-label': t('close'),
+                type: 'button', className: 'tbp-btn tbp-spec-close-btn', 'data-ghost': 'true', 'aria-label': t('close'),
                 onClick: () => guardAction(() => onCloseTask?.()),
               }, h(IconCloseOutlineRegular, { size: 14 }))))),
           effectiveMode === 'chat' && canEmbedChat
@@ -11355,7 +11382,7 @@ window.__ModuleLoader__.load({
                       selectedId: selectedTask.statusId,
                       items: selectedStages.map(st => ({
                         key: st.id,
-                        label: st.name,
+                        label: displayStageName(st.name),
                         icon: h(StageIcon, { category: st.category, color: st.color, size: 13 }),
                         onSelect: () => onChangeStage(selectedTask, st.id),
                       })),
@@ -11366,7 +11393,7 @@ window.__ModuleLoader__.load({
                         onClick: toggle,
                       },
                       h(StageIcon, { category: selectedStage?.category ?? 'unstarted', color: selectedStage?.color, size: 13 }),
-                      h('span', null, selectedStage?.name ?? t('propStage')),
+                      h('span', null, selectedStage ? displayStageName(selectedStage.name) : t('propStage')),
                       h(IconChevronDownOutlineRegular, { size: 12 })),
                     }),
                     h(PortalMenu, {
@@ -11568,10 +11595,10 @@ window.__ModuleLoader__.load({
           { value: '', label: t('routineScopeGlobal'), icon: h('span', { className: 'tbp-dot is-global' }) },
           ...projects.map(p => ({
             value: p.id,
-            label: `${p.name} (${p.key})`,
+            label: `${displayProjectName(p.name)} (${p.key})`,
             icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
           })),
-        ], [projects])
+        ], [projects, activeLang()])
 
         const toggleLabel = id => setLabelIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
 
@@ -12018,7 +12045,7 @@ window.__ModuleLoader__.load({
                 disabled: lockedTaskFields || projects.length === 0,
                 options: projects.map(p => ({
                   value: p.id,
-                  label: `${p.name} (${p.key})`,
+                  label: `${displayProjectName(p.name)} (${p.key})`,
                   icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
                 })),
                 onChange: setProjectId,
@@ -12031,7 +12058,7 @@ window.__ModuleLoader__.load({
                 disabled: lockedTaskFields || availStages.length === 0,
                 options: availStages.map(s => ({
                   value: s.id,
-                  label: s.name,
+                  label: displayStageName(s.name),
                   icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
                 })),
                 onChange: setStatusId,
@@ -12245,7 +12272,7 @@ window.__ModuleLoader__.load({
               proj
                 ? h('span', { className: 'tbp-crumb-project' },
                   h('span', { className: 'tbp-dot', style: { background: proj.color } }),
-                  h('span', null, proj.name))
+                  h('span', null, displayProjectName(proj.name)))
                 : h('span', { className: 'tbp-crumb-project' },
                   h('span', { className: 'tbp-dot is-global' }),
                   h('span', null, t('routineScopeGlobalShort'))),
@@ -12305,7 +12332,7 @@ window.__ModuleLoader__.load({
                   proj
                     ? h(React.Fragment, null,
                       h('span', { className: 'tbp-dot', style: { background: proj.color } }),
-                      h('span', { className: 'tbp-kv-text' }, proj.name),
+                      h('span', { className: 'tbp-kv-text' }, displayProjectName(proj.name)),
                       h('span', { className: 'tbp-kv-mono' }, proj.key))
                     : h(React.Fragment, null,
                       h('span', { className: 'tbp-dot is-global' }),
@@ -12482,7 +12509,7 @@ window.__ModuleLoader__.load({
               project
                 ? h(React.Fragment, null,
                   h('span', { className: 'tbp-dot', style: { background: project.color } }),
-                  h('span', { className: 'tbp-rc-scope-name' }, project.name),
+                  h('span', { className: 'tbp-rc-scope-name' }, displayProjectName(project.name)),
                   h('span', { className: 'tbp-proj-key' }, project.key))
                 : h(React.Fragment, null,
                   h('span', { className: 'tbp-dot is-global' }),
@@ -12948,7 +12975,7 @@ window.__ModuleLoader__.load({
               const hitTitle = String(r.title ?? '').toLowerCase().includes(q)
               const hitDesc = String(r.description ?? '').toLowerCase().includes(q)
               const hitProj = proj
-                ? (proj.name.toLowerCase().includes(q) || proj.key.toLowerCase().includes(q))
+                ? (proj.name.toLowerCase().includes(q) || displayProjectName(proj.name).toLowerCase().includes(q) || proj.key.toLowerCase().includes(q))
                 : (t('routineScopeGlobalShort').toLowerCase().includes(q) || t('routineScopeGlobal').toLowerCase().includes(q))
               const hitLabel = Array.isArray(r.labelIds) && r.labelIds.some(id => labelById.get(id)?.name?.toLowerCase().includes(q))
               const hitModel = String(r.modelSelection?.model ?? '').toLowerCase().includes(q)
@@ -13133,7 +13160,7 @@ window.__ModuleLoader__.load({
               const hitTitle = tk.title.toLowerCase().includes(q)
               const hitDesc = tk.description.toLowerCase().includes(q)
               const hitId = ident.includes(q)
-              const hitProj = proj && (proj.name.toLowerCase().includes(q) || proj.key.toLowerCase().includes(q))
+              const hitProj = proj && (proj.name.toLowerCase().includes(q) || displayProjectName(proj.name).toLowerCase().includes(q) || proj.key.toLowerCase().includes(q))
               const hitLabel = tk.labelIds.some(id => labelById.get(id)?.name?.toLowerCase().includes(q))
               if (!hitTitle && !hitDesc && !hitId && !hitProj && !hitLabel) return false
             }
@@ -13216,7 +13243,7 @@ window.__ModuleLoader__.load({
                 return {
                   key: s.id,
                   id: s.id,
-                  title: s.name,
+                  title: displayStageName(s.name),
                   stage: s,
                   isStage: true,
                   stageIds: new Set([s.id]),
@@ -13233,7 +13260,7 @@ window.__ModuleLoader__.load({
               byKey.set(sk, {
                 key: sk,
                 id: s.id,
-                title: s.name,
+                title: displayStageName(s.name),
                 stage: s,
                 isStage: true,
                 stageIds: new Set([s.id]),
@@ -13251,7 +13278,7 @@ window.__ModuleLoader__.load({
                 byKey.set(sk, {
                   key: sk,
                   id: s.id,
-                  title: s.name,
+                  title: displayStageName(s.name),
                   stage: s,
                   isStage: true,
                   stageIds: new Set([s.id]),
@@ -13290,7 +13317,7 @@ window.__ModuleLoader__.load({
             return list.map(p => ({
               key: `proj:${p.id}`,
               id: p.id,
-              title: p.name,
+              title: displayProjectName(p.name),
               project: p,
               tasks: visibleTasks.filter(tk => tk.projectId === p.id),
             }))
@@ -13311,7 +13338,7 @@ window.__ModuleLoader__.load({
             tasks: visibleTasks.filter(tk => tk.labelIds.length === 0),
           })
           return cols
-        }, [state, groupBy, projectFilter, showClosed, sortBy, visibleTasks])
+        }, [state, groupBy, projectFilter, showClosed, sortBy, visibleTasks, activeLang()])
 
         const lanes = React.useMemo(() => {
           if (!state || layout !== 'board' || subGroupBy === 'none') return null
@@ -13320,7 +13347,7 @@ window.__ModuleLoader__.load({
             return list.map(p => ({
               key: p.id,
               id: p.id,
-              title: p.name,
+              title: displayProjectName(p.name),
               color: p.color,
               match: tk => tk.projectId === p.id,
             }))
@@ -13332,7 +13359,7 @@ window.__ModuleLoader__.load({
             priority: p,
             match: tk => tk.priority === p,
           }))
-        }, [state, layout, subGroupBy, projectFilter])
+        }, [state, layout, subGroupBy, projectFilter, activeLang()])
 
         const effectiveMobileColKey = columns.some(c => c.key === mobileColKey) ? mobileColKey : (columns[0]?.key ?? null)
 
@@ -13759,7 +13786,7 @@ window.__ModuleLoader__.load({
                 setPendingForceComplete({
                   op,
                   identifier: `${targetProj?.key ?? 'TASK'}-${targetTask.number}`,
-                  stageName: nextSt.name,
+                  stageName: displayStageName(nextSt.name),
                   missing,
                   toastMsg,
                 })
@@ -13777,7 +13804,7 @@ window.__ModuleLoader__.load({
               setPendingForceComplete({
                 op,
                 identifier: targetTask ? `${targetProj?.key ?? 'TASK'}-${targetTask.number}` : String(op.taskId ?? ''),
-                stageName: nextSt?.name ?? '',
+                stageName: displayStageName(nextSt?.name ?? ''),
                 missing: missing.length > 0 ? missing : [res.message],
                 toastMsg,
               })
@@ -13928,7 +13955,7 @@ window.__ModuleLoader__.load({
               handlers.set(sid, () => handleChangeStage(task, st.id))
               return {
                 id: sid,
-                label: st.id === task.statusId ? `${st.name} ✓` : st.name,
+                label: st.id === task.statusId ? `${displayStageName(st.name)} ✓` : displayStageName(st.name),
                 icon: h(StageIcon, { category: st.category, color: st.color, size: 13 }),
                 disabled: st.id === task.statusId,
               }
@@ -14149,7 +14176,7 @@ window.__ModuleLoader__.load({
             const dragIdent = `${dragProj?.key ?? 'TASK'}-${dragTask.number}`
             if (isCrossProject) {
               const targetProj = projectById.get(op.projectId)
-              const targetName = targetProj?.name ?? op.projectId
+              const targetName = targetProj ? displayProjectName(targetProj.name) : op.projectId
               const baseDesc = tf('moveProjectDropWarn', { project: targetName })
               const description = isClearLabels
                 ? `${baseDesc} ${tf('clearLabelsDesc', { n: dragTask.labelIds.length })}`
@@ -14565,7 +14592,7 @@ window.__ModuleLoader__.load({
           wrapTip(t('shortcutsHint'), h('button', {
             type: 'button', className: 'tbp-btn tbp-shortcuts', 'data-ghost': 'true', 'aria-label': t('shortcutsLabel'),
             onClick: () => showToast(t('shortcutsHint')),
-          }, '?')),
+          }, h(IconQuestionOutlineRegular, { size: 14 }))),
           wrapTip(t('refresh'), h('button', {
             type: 'button', className: 'tbp-btn', 'aria-label': t('refresh'),
             disabled: snap?.loading,
@@ -14602,7 +14629,7 @@ window.__ModuleLoader__.load({
                   'aria-pressed': projectFilter === 'all',
                   onClick: () => setProjectFilter('all'),
                 }, t('allProjects')) : null,
-                state.projects.map(p => wrapTip(p.cwd ? `${p.name} · ${p.cwd}` : p.name, h('button', {
+                state.projects.map(p => wrapTip(p.cwd ? `${displayProjectName(p.name)} · ${p.cwd}` : displayProjectName(p.name), h('button', {
                   key: p.id,
                   type: 'button',
                   className: 'tbp-proj-pill',
@@ -14610,7 +14637,7 @@ window.__ModuleLoader__.load({
                   onClick: () => setProjectFilter(p.id),
                 },
                 h('span', { className: 'tbp-dot', style: { background: p.color } }),
-                h('span', { className: 'tbp-proj-name' }, p.name),
+                h('span', { className: 'tbp-proj-name' }, displayProjectName(p.name)),
                 h('span', { className: 'tbp-proj-key' }, p.key)))),
                 wrapTip(t('newProject'), h('button', {
                   type: 'button',
@@ -14634,7 +14661,7 @@ window.__ModuleLoader__.load({
                       setStageFilters(waitingOnlyActive ? [] : waitingStageKeys)
                     }
                   },
-                }, h('span', { className: 'tbp-dot', style: { background: waitingStageColor } }), isMobileFocus ? waitingCount : tf('needsMePill', { n: waitingCount })) : null,
+                }, h('span', { className: 'tbp-dot', style: { background: waitingStageColor } }), isMobileFocus ? tf('needsMeShort', { n: waitingCount }) : tf('needsMePill', { n: waitingCount })) : null,
                 (attentionCount > 0 || attentionOnly) ? h('button', {
                   type: 'button',
                   className: 'tbp-attn-pill',
@@ -14649,7 +14676,7 @@ window.__ModuleLoader__.load({
                       setAttentionOnly(v => !v)
                     }
                   },
-                }, h(StateDot, { state: 'warning', size: 8 }), isMobileFocus ? attentionCount : tf('needsAttention', { n: attentionCount })) : null,
+                }, h(StateDot, { state: 'warning', size: 8 }), isMobileFocus ? tf('needsAttentionShort', { n: attentionCount }) : tf('needsAttention', { n: attentionCount })) : null,
                 isMobileFocus ? null : boardActions,
                 h(Button, {
                   size: 'sm', variant: 'primary', disabled: !state,
@@ -14769,7 +14796,7 @@ window.__ModuleLoader__.load({
                     key: sk,
                     active,
                     onClick: () => setStageFilters(prev => (active ? prev.filter(k => k !== sk) : [...prev, sk])),
-                  }, h(StageIcon, { category: st.category, color: st.color, size: 11 }), st.name)
+                  }, h(StageIcon, { category: st.category, color: st.color, size: 11 }), displayStageName(st.name))
                 })) : null,
               h('div', { className: 'tbp-filter-group' },
                 h('span', { className: 'tbp-filter-label' }, t('filterPriority')),
@@ -15103,14 +15130,14 @@ window.__ModuleLoader__.load({
                                   selectedId: tk.statusId,
                                   items: pStages.map(s => ({
                                     key: s.id,
-                                    label: s.name,
+                                    label: displayStageName(s.name),
                                     icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
                                     onSelect: () => handleChangeStage(tk, s.id),
                                   })),
-                                  trigger: ({ toggle }) => wrapTip(st?.name ?? t('propStage'), h('button', {
+                                  trigger: ({ toggle }) => wrapTip(st ? displayStageName(st.name) : t('propStage'), h('button', {
                                     type: 'button',
                                     className: 'tbp-inline-trigger',
-                                    'aria-label': st?.name ?? t('propStage'),
+                                    'aria-label': st ? displayStageName(st.name) : t('propStage'),
                                     onClick: toggle,
                                   }, h(StageIcon, { category: st?.category ?? 'unstarted', color: st?.color, size: 13 })), 'top'),
                                 }),
@@ -15203,14 +15230,14 @@ window.__ModuleLoader__.load({
                                       selectedId: sub.statusId,
                                       items: subStages.map(s => ({
                                         key: s.id,
-                                        label: s.name,
+                                        label: displayStageName(s.name),
                                         icon: h(StageIcon, { category: s.category, color: s.color, size: 12 }),
                                         onSelect: () => handleChangeStage(sub, s.id),
                                       })),
-                                      trigger: ({ toggle }) => wrapTip(subSt?.name ?? t('propStage'), h('button', {
+                                      trigger: ({ toggle }) => wrapTip(subSt ? displayStageName(subSt.name) : t('propStage'), h('button', {
                                         type: 'button',
                                         className: 'tbp-inline-trigger',
-                                        'aria-label': subSt?.name ?? t('propStage'),
+                                        'aria-label': subSt ? displayStageName(subSt.name) : t('propStage'),
                                         onClick: toggle,
                                       }, h(StageIcon, { category: subSt?.category ?? 'unstarted', color: subSt?.color, size: 12 })), 'top'),
                                     }),
@@ -15735,26 +15762,28 @@ window.__ModuleLoader__.load({
             h('div', { className: 'tbp-tpl-head-row' },
               h('strong', null, t('genSettingsTitle'))),
             h('span', { className: 'tbp-tpl-sub' }, t('genSettingsHint'))),
-          h('div', { className: 'tbp-field' },
-            h('label', { htmlFor: 'tbp-gen-model' }, t('genModelLabel')),
-            h(SelectField, {
-              id: 'tbp-gen-model',
-              ariaLabel: t('genModelLabel'),
-              disabled: lock || (!choices?.options.length && !modelValue),
-              options: modelOptions,
-              value: modelValue,
-              onChange: handleModelChange,
-            })),
-          modelValue && efforts.length > 0 ? h('div', { className: 'tbp-field' },
-            h('label', { htmlFor: 'tbp-gen-effort' }, t('startEffortLabel')),
-            h(SelectField, {
-              id: 'tbp-gen-effort',
-              ariaLabel: t('startEffortLabel'),
-              disabled: lock,
-              options: [{ value: '', label: defaultEffortLabel }, ...efforts.map(e => ({ value: e.id, label: e.name || e.id }))],
-              value: effortValue,
-              onChange: handleEffortChange,
-            })) : null,
+          h('div', { className: 'tbp-set-row' },
+            h('label', { htmlFor: 'tbp-gen-model', className: 'tbp-set-lbl' }, t('genModelLabel')),
+            h('div', { className: 'tbp-set-select' },
+              h(SelectField, {
+                id: 'tbp-gen-model',
+                ariaLabel: t('genModelLabel'),
+                disabled: lock || (!choices?.options.length && !modelValue),
+                options: modelOptions,
+                value: modelValue,
+                onChange: handleModelChange,
+              }))),
+          modelValue && efforts.length > 0 ? h('div', { className: 'tbp-set-row' },
+            h('label', { htmlFor: 'tbp-gen-effort', className: 'tbp-set-lbl' }, t('startEffortLabel')),
+            h('div', { className: 'tbp-set-select' },
+              h(SelectField, {
+                id: 'tbp-gen-effort',
+                ariaLabel: t('startEffortLabel'),
+                disabled: lock,
+                options: [{ value: '', label: defaultEffortLabel }, ...efforts.map(e => ({ value: e.id, label: e.name || e.id }))],
+                value: effortValue,
+                onChange: handleEffortChange,
+              }))) : null,
           h('div', { className: 'tbp-tpl-switch' },
             h('div', { className: 'tbp-tpl-head' },
               h('strong', null, t('genSubtasksLabel')),
@@ -16565,7 +16594,7 @@ window.__ModuleLoader__.load({
                           disabled: submitting,
                           options: projects.map(p => ({
                             value: p.id,
-                            label: `${p.name} (${p.key})`,
+                            label: `${displayProjectName(p.name)} (${p.key})`,
                             icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
                           })),
                           onChange: val => changeCreateProject(curCreateIdx, val),
@@ -16578,7 +16607,7 @@ window.__ModuleLoader__.load({
                           disabled: submitting,
                           options: stagesForProject(state, curCreate.projectId).map(s => ({
                             value: s.id,
-                            label: s.name,
+                            label: displayStageName(s.name),
                             icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
                           })),
                           onChange: val => patchCreateTask(curCreateIdx, tk => ({ ...tk, statusId: val })),
@@ -16603,6 +16632,7 @@ window.__ModuleLoader__.load({
                             id: 'tbp-gc-due',
                             type: 'date',
                             className: 'tbp-date-input',
+                            'data-empty': curCreate.dueAt ? undefined : 'true',
                             value: curCreate.dueAt,
                             disabled: submitting,
                             onChange: e => patchCreateTask(curCreateIdx, tk => ({ ...tk, dueAt: e.target.value })),
@@ -16727,7 +16757,7 @@ window.__ModuleLoader__.load({
                       disabled: submitting,
                       options: projects.map(p => ({
                         value: p.id,
-                        label: `${p.name} (${p.key})`,
+                        label: `${displayProjectName(p.name)} (${p.key})`,
                         icon: h('span', { className: 'tbp-dot', style: { background: p.color } }),
                       })),
                       onChange: changeUpdateProject,
@@ -16741,14 +16771,14 @@ window.__ModuleLoader__.load({
                         ? () => patchUpdate(u => ({ ...u, statusId: draft.base?.statusId ?? u.statusId }))
                         : null,
                     ),
-                    updateDiff.statusId ? renderDelta(baseStage?.name ?? '', nextStage?.name ?? '') : null,
+                    updateDiff.statusId ? renderDelta(displayStageName(baseStage?.name ?? ''), displayStageName(nextStage?.name ?? '')) : null,
                     h(SelectField, {
                       id: 'tbp-gu-stage',
                       value: updateDraft.statusId,
                       disabled: submitting,
                       options: stagesForProject(state, updateDraft.projectId).map(s => ({
                         value: s.id,
-                        label: s.name,
+                        label: displayStageName(s.name),
                         icon: h(StageIcon, { category: s.category, color: s.color, size: 13 }),
                       })),
                       onChange: val => patchUpdate(u => ({ ...u, statusId: val })),
@@ -16775,6 +16805,7 @@ window.__ModuleLoader__.load({
                         id: 'tbp-gu-due',
                         type: 'date',
                         className: 'tbp-date-input',
+                        'data-empty': updateDraft.dueAt ? undefined : 'true',
                         value: updateDraft.dueAt,
                         disabled: submitting,
                         onChange: e => patchUpdate(u => ({ ...u, dueAt: e.target.value })),
@@ -16963,7 +16994,7 @@ window.__ModuleLoader__.load({
           : null
         const identifier = task ? `${project?.key ?? 'TASK'}-${task.number}` : String(curRef ?? '')
         const modalTitle = task
-          ? (project?.name ? `${project.name} · ${identifier}` : identifier)
+          ? (project?.name ? `${displayProjectName(project.name)} · ${identifier}` : identifier)
           : (snap?.loading || !snap?.loaded ? t('loading') : identifier || t('boardTitle'))
 
         const prevId = history.length > 0 ? history[history.length - 1] : null
@@ -17175,7 +17206,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'tbc-set-head' },
             h('h3', null, t('setTitle')),
             h('p', null, t('setDesc'))),
-          h('div', { className: 'tbc-set-card is-wrap' },
+          h('div', { className: 'tbc-set-card tbp-set-row' },
             h('div', { className: 'tbc-set-copy' },
               h('strong', null, t('setTurnEndMove')),
               h('span', null, t('setTurnEndMoveHint'))),
@@ -17232,11 +17263,14 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.board.css': { text: () => `
 .tbp-root,.tbp-modal,.tbp-tpl-card,.tbp-lbl-pop,.tbc-set{--tbp-mono:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);--tbp-t1:var(--dsw-alias-label-primary);--tbp-t2:var(--dsw-alias-label-secondary);--tbp-t3:var(--dsw-alias-label-tertiary);--tbp-b1:var(--dsw-alias-border-l1);--tbp-b2:var(--dsw-alias-border-l2);--tbp-b3:var(--dsw-alias-border-l3,var(--dsw-alias-border-l2));--tbp-hv:var(--dsw-alias-interactive-bg-hover);--tbp-act:var(--dsw-specific-sidebar-nav-item-active);--tbp-ac:var(--dsw-alias-state-business-primary);--tbp-ac-bg:var(--dsw-alias-state-business-tertiary);--tbp-wn:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));--tbp-wn-bg:var(--dsw-alias-state-warn-tertiary);--tbp-ok:var(--dsw-alias-state-success-primary);--tbp-ok-bg:var(--dsw-alias-state-success-tertiary);--tbp-er:var(--dsw-alias-state-error-primary);--tbp-er-bg:var(--dsw-alias-interactive-bg-hover-danger);--tbp-col-bg:color-mix(in srgb,var(--dsw-alias-label-primary) 3.5%,var(--dsw-alias-bg-base));--tbp-card:var(--dsw-alias-bg-layer-2);--tbp-mp:var(--dsw-alias-bg-layer-1);--tbp-ring:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
-.tbc-set{--c1:var(--tbp-t1);--c2:var(--tbp-t2);--c3:var(--tbp-t3);--b1:var(--tbp-b1);--b2:var(--tbp-b2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--tbp-hv);--er:var(--tbp-er);display:flex;flex-direction:column;min-width:0;gap:14px;max-width:560px}
+.tbc-set{container:tbc-settings / inline-size;--c1:var(--tbp-t1);--c2:var(--tbp-t2);--c3:var(--tbp-t3);--b1:var(--tbp-b1);--b2:var(--tbp-b2);--bg1:var(--dsw-alias-bg-layer-1);--hv:var(--tbp-hv);--er:var(--tbp-er);display:flex;flex-direction:column;min-width:0;gap:14px;max-width:640px}
 .tbc-set-head,.tbc-set-copy{display:flex;flex-direction:column;min-width:0}
 .tbc-set-head{gap:4px}.tbc-set-head h3{margin:0;font-size:18px;font-weight:700;color:var(--c1)}.tbc-set-head p{margin:0;font-size:13px;color:var(--c2)}
 .tbc-set-card{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l4));border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-settings-card-fill,var(--dsw-alias-card-fill))}
-.tbc-set-card.is-wrap{flex-wrap:wrap}.tbp-set-select{flex:none;min-width:168px}
+.tbc-set-card.is-wrap{flex-wrap:wrap}
+.tbp-set-row,.tbc-set-card.tbp-set-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,240px);gap:14px;align-items:center;min-width:0}
+.tbp-set-lbl{font-size:13px;font-weight:500;color:var(--tbp-t1)}
+.tbp-set-select{width:100%;min-width:0}
 .tbc-set-copy{gap:3px}.tbc-set-copy strong{font-size:13px;font-weight:500;color:var(--c1)}.tbc-set-copy span{font-size:12px;color:var(--c3);line-height:1.45}
 .tbc-fl>span,.tbc-g2>span{width:100%;min-width:0}
 .tbc-in{box-sizing:border-box;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
@@ -17286,6 +17320,7 @@ textarea.tbc-in{height:auto;min-height:88px;padding:8px 10px;resize:vertical;lin
 .tbp-btn:disabled{opacity:.4;cursor:default}
 .tbp-btn[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1)}
 .tbp-btn[data-ghost=true]{border-color:transparent;padding:0 5px;height:24px;min-width:24px}
+.tbp-btn.tbp-shortcuts{width:28px;height:28px;min-width:28px;padding:0;color:var(--tbp-t2)}
 .tbp-density-btn{padding:0 7px}
 span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-select-trigger{display:flex;align-items:center;justify-content:space-between;gap:6px;height:32px;width:100%;min-width:0;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;font-size:13px;text-align:left;cursor:pointer;transition:border-color .12s,background-color .12s}
@@ -17304,7 +17339,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-chip[aria-pressed=true]{background:var(--tbp-act);border-color:var(--tbp-b3);color:var(--tbp-t1);font-weight:500}
 .tbp-switch-row{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--tbp-t2);user-select:none}
 .tbp-filter-end{display:inline-flex;align-items:center;gap:12px;margin-left:auto;flex-wrap:wrap}
-.tbp-mobile-cols{display:none;gap:5px;overflow-x:auto;scrollbar-width:none;padding:8px 12px 6px;border-bottom:.5px solid var(--tbp-b1);flex:none}
+.tbp-mobile-cols{display:none;gap:5px;overflow-x:auto;scrollbar-width:none;padding:8px 28px 6px 12px;border-bottom:.5px solid var(--tbp-b1);flex:none;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}
 .tbp-mobile-cols::-webkit-scrollbar{display:none}
 .tbp-body{flex:1;min-height:0;display:flex;overflow:hidden;position:relative}
 .tbp-main{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;position:relative}
@@ -17600,7 +17635,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-prop-pill.is-due{position:relative}
 .tbp-prop-pill.is-due[data-tone=danger]{color:var(--tbp-er);border-color:color-mix(in srgb,var(--tbp-er) 35%,transparent);background:var(--tbp-er-bg)}
 .tbp-prop-pill.is-due[data-tone=warn]{color:var(--tbp-wn);border-color:color-mix(in srgb,var(--tbp-wn) 38%,transparent);background:var(--tbp-wn-bg)}
-.tbp-lbl-pop{position:fixed;z-index:1020;display:flex;flex-direction:column;gap:6px;width:min(248px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:min(360px,calc(100dvh - 32px));overflow:hidden;padding:8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--tbp-t1);box-shadow:var(--dsw-elevation-prominent);font-size:12.5px}
+.tbp-lbl-pop{position:fixed;z-index:68;display:flex;flex-direction:column;gap:6px;width:min(248px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:min(360px,calc(100dvh - 32px));overflow:hidden;padding:8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--tbp-t1);box-shadow:var(--dsw-elevation-prominent);font-size:12.5px}
+.tbp-lbl-pop.is-in-modal{z-index:1020}
 .tbp-lbl-pop-search{display:flex;min-width:0}
 .tbp-lbl-pop-list{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:1px;max-height:200px;overflow-y:auto;overscroll-behavior:contain}
 .tbp-lbl-pop-row{display:flex;align-items:center;gap:3px;border-radius:var(--dsw-radius-sm,6px);min-width:0}
@@ -17626,7 +17662,7 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-composer-ai-wrap{display:inline-flex;flex:none}
 .tbp-composer-ai-btn{display:inline-flex;align-items:center;gap:4px;flex:none;height:26px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-composer-ai-btn.is-busy{border-color:color-mix(in srgb,var(--tbp-ac) 45%,transparent);background:var(--tbp-ac-bg);color:var(--tbp-ac)}
-.tbp-composer-ai-btn:disabled{opacity:.45;cursor:default}
+.tbp-composer-ai-btn:disabled{opacity:.78;border-color:var(--tbp-b2);background:var(--tbp-col-bg);color:var(--tbp-t2);cursor:default}
 @media (hover: hover){.tbp-composer-ai-btn:hover:not(:disabled){border-color:var(--tbp-b3);background:var(--tbp-hv);color:var(--tbp-t1)}.tbp-composer-ai-btn.is-busy:hover:not(:disabled){border-color:var(--tbp-ac);background:var(--tbp-ac-bg);color:var(--tbp-ac)}}
 .tbp-composer-area{position:relative;display:flex;flex-direction:column}
 .tbp-composer-input{width:100%;min-height:112px;max-height:280px;padding:10px 12px;border:0;background:transparent;color:var(--tbp-t1);font:inherit;font-size:13.5px;line-height:21px;resize:none;outline:none}
@@ -17639,7 +17675,8 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-composer-slash-btn{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:.5px solid var(--tbp-b2);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,color .12s}
 @media (hover: hover){.tbp-composer-slash-btn:hover:not(:disabled){background:var(--tbp-hv);color:var(--tbp-t1)}}
 .tbp-composer-hint{font-size:11px;color:var(--tbp-t3);font-family:var(--tbp-mono)}
-.tbp-skill-menu{position:fixed;max-height:220px;overflow-y:auto;overscroll-behavior:contain;padding:4px;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font-size:13px;line-height:19px;--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);z-index:1010;display:flex;flex-direction:column;gap:2px;box-sizing:border-box}
+.tbp-skill-menu{position:fixed;max-height:220px;overflow-y:auto;overscroll-behavior:contain;padding:4px;border:0;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font-size:13px;line-height:19px;--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);z-index:68;display:flex;flex-direction:column;gap:2px;box-sizing:border-box}
+.tbp-skill-menu.is-in-modal{z-index:1010}
 .tbp-skill-item{display:flex;align-items:baseline;gap:8px;width:100%;padding:6px 9px;border:0;border-radius:var(--dsw-radius-sm,7px);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
 .tbp-skill-item.is-active{background:var(--dsw-alias-interactive-bg-hover)}
 @media (hover: hover){.tbp-skill-item:hover{background:var(--dsw-alias-interactive-bg-hover)}}
@@ -17650,8 +17687,11 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 .tbp-desc::placeholder{color:var(--tbp-t3)}
 .tbp-desc:focus{border-color:var(--tbp-ac);outline:none}
 .tbp-due-row{display:flex;align-items:center;gap:4px}
-.tbp-date-input{flex:1;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;font-size:13px}
+.tbp-date-input{flex:1;width:100%;min-width:0;height:32px;padding:0 10px;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--tbp-t1);font:inherit;font-size:13px;line-height:30px;font-variant-numeric:tabular-nums;color-scheme:inherit;transition:border-color .12s,background-color .12s,color .12s}
+.tbp-date-input[data-empty=true]{color:var(--tbp-t3)}
+.tbp-date-input::-webkit-calendar-picker-indicator{opacity:.52;cursor:pointer}
 .tbp-date-input:focus{border-color:var(--tbp-ac);outline:none}
+@media (hover:hover){.tbp-date-input:hover:not(:disabled){border-color:var(--tbp-b3)}.tbp-date-input::-webkit-calendar-picker-indicator:hover{opacity:.85}}
 .tbp-labels-grid{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .tbp-label-toggle{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:.5px solid var(--tbp-b2);border-radius:999px;background:transparent;color:var(--tbp-t2);font:inherit;font-size:11.5px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}
 .tbp-label-toggle[aria-pressed=true]{border-color:color-mix(in srgb,var(--lbl-c) 55%,transparent);background:color-mix(in srgb,var(--lbl-c) 16%,transparent);color:var(--tbp-t1);font-weight:500}
@@ -18008,10 +18048,11 @@ span.tbp-select-menu{display:flex;width:100%;min-width:0}
 @media (max-width:1120px){.tbp-spec-top{display:flex;flex-wrap:wrap;justify-content:space-between}.tbp-spec-split-chat{min-width:0}}
 @media (max-width:900px){.tbp-spec-body{flex-direction:column}.tbp-spec-main{padding:16px 14px 36px}.tbp-spec-rail{width:100%;flex:none;border-left:0;border-top:.5px solid var(--tbp-b1);max-height:46dvh}}
 @media (max-width:768px){.tbp-focus-rail{width:100%;flex:1 1 auto;border-right:0}.tbp-focus.is-mobile-work .tbp-focus-rail{display:none}.tbp-focus.is-mobile-queue .tbp-focus-work{display:none}.tbp-focus-back{display:inline-flex}.tbp-focus-bar{flex-wrap:wrap;gap:6px}.tbp-col,.tbp-swim-col-h,.tbp-lane-cell{width:min(280px,calc(100vw - 32px))}}
-@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbp-composer-input,.tbp-composer-title,.tbc-in{font-size:16px}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbc-in{min-height:36px}.tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}}
-@media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row,.tbc-g2{grid-template-columns:minmax(0,1fr)}.tbp-gen-subrow{flex-wrap:wrap}.tbp-gen-sub-prio{width:100%}}
-@media (max-width:600px){.tbp-routines{padding:10px 10px 28px}.tbp-mobile-cols{display:flex}.tbp-main.is-board{overflow:hidden}.tbp-board{width:100%;min-width:0;padding:8px 10px 10px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd{display:none}.tbp-list-end .tbp-label-pill{display:none}}
-@container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-main.is-board{overflow:hidden}.tbp-board{width:100%;min-width:0;padding:8px 10px 10px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-drawer-back-chat{display:inline-flex}.tbp-kbd{display:none}}
+@media (max-width:768px),(pointer:coarse){.tbp-palette{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbp-composer-input,.tbp-composer-title,.tbc-in{font-size:16px}.tbp-select-trigger,.tbp-date-input,.tbp-desc,.tbp-title-input,.tbc-in{min-height:36px}.tbp-shortcuts,.tbp-kbd,.tbp-sk,.tbp-composer-hint{display:none}}
+@container tbc-settings (max-width:460px){.tbp-set-row,.tbc-set-card.tbp-set-row{grid-template-columns:minmax(0,1fr);gap:8px}}
+@media (max-width:520px){.tbp-form-grid,.tbp-manage-input-row,.tbc-g2,.tbp-set-row,.tbc-set-card.tbp-set-row{grid-template-columns:minmax(0,1fr);gap:8px}.tbp-gen-subrow{flex-wrap:wrap}.tbp-gen-sub-prio{width:100%}}
+@media (max-width:600px){.tbp-routines{padding:10px 10px 28px}.tbp-mobile-cols{display:flex}.tbp-main.is-board{overflow:hidden}.tbp-board{width:100%;min-width:0;padding:8px 10px 10px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col,.tbp-spec-collapse-btn,.tbp-spec-close-btn{display:none}.tbp-swim-wrap{min-width:100%;padding:10px}.tbp-swim-col-h,.tbp-lane-cell{width:100%;flex:1 0 100%}.tbp-btn,.tbp-proj-pill,.tbp-chip{min-height:34px}.tbp-kbd,.tbp-sk{display:none}.tbp-list-end .tbp-label-pill{display:none}.tbp-spec-top{gap:6px}.tbp-spec-top-left{gap:6px}.tbp-drawer-head{gap:4px;padding:max(8px,env(safe-area-inset-top)) 10px 8px 10px}.tbp-drawer-head-end{gap:3px;flex-wrap:nowrap}.tbp-drawer-back-chat span{display:none}}
+@container (max-width:600px){.tbp-mobile-cols{display:flex}.tbp-main.is-board{overflow:hidden}.tbp-board{width:100%;min-width:0;padding:8px 10px 10px}.tbp-col,.tbp-col.is-collapsed{width:100%;flex:1 0 100%;padding:0;align-items:stretch}.tbp-col.is-mobile-hidden,.tbp-swim-col-h.is-mobile-hidden,.tbp-lane-cell.is-mobile-hidden,.tbp-add-stage-col{display:none}.tbp-drawer,.tbp-drawer.is-chat,.tbp-drawer.is-split{position:absolute;inset:0;width:100%;border-left:0;z-index:35}.tbp-drawer-back-chat{display:inline-flex}.tbp-kbd,.tbp-sk{display:none}}
 @media (max-width:768px){
 .tbp-root{container-type:normal}
 .tbp-top,[data-platform=darwin] .tbp-top{padding:8px 10px;gap:6px;max-height:60dvh;overflow-y:auto;overscroll-behavior:contain}
@@ -18044,7 +18085,7 @@ html[data-platform="darwin"] .tbp-spec-top{padding-top:max(10px,env(safe-area-in
 @media (max-width:600px){.tbp-form-grid.tbp-create-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
 @media (max-width:460px){.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project,.tbp-drawer:not(.tbp-routine-drawer) .tbp-crumb-project-sep,.tbp-spec-top .tbp-crumb-project,.tbp-spec-top .tbp-crumb-project-sep,.tbp-drawer-full-lbl{display:none}}
 @media (pointer:coarse){
-.tbp-shortcuts,.tbp-kbd,.tbp-composer-hint{display:none}
+.tbp-shortcuts,.tbp-kbd,.tbp-sk,.tbp-composer-hint{display:none}
 .tbp-quick-chat,.tbp-row-hover-acts,.tbp-kv-clear,.tbp-lbl-pop-del,.tbp-rc-pin,.tbp-sub-chat-btn,.tbp-sub-del-btn{opacity:1}
 .tbp-switch-card.is-compact{min-height:36px;height:auto}
 .tbp-pop-item{min-height:36px;height:auto}

@@ -613,8 +613,9 @@ window.__ModuleLoader__.load({
             saved && configDiffs.length > 0 && DiffBlock && diffLabels ? h('div', { className: 'aw-diff-preview' },
               h('span', { className: 'aw-templates-title' }, pt('diffHeading')),
               h(DiffBlock, { diffs: configDiffs, labels: diffLabels, maxLines: 10 })) : null,
-            h('div', { className: 'aw-row' },
+            h('div', { className: 'aw-row aw-form-foot' },
               h(Button, { type: 'submit', size: 'sm', variant: 'primary', className: 'aw-primary', disabled: busy }, tt('save')),
+              !saved && onCancel ? h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy, onClick: onCancel }, tt('cancelNew')) : null,
               saved && anyDirty && onRevertDraft ? h(Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy, onClick: onRevertDraft }, pt('revertDraft')) : null,
               saved ? h(Button, { type: 'button', size: 'sm', variant: 'ghost', className: 'aw-danger-text', disabled: busy, onClick: onRemove }, tt('remove')) : null,
               notice ? h('span', { className: notice === tt('saved') ? 'aw-note' : 'aw-error', role: notice === tt('saved') ? 'status' : 'alert' }, notice) : null))
@@ -940,8 +941,8 @@ window.__ModuleLoader__.load({
                         h(EngineStatusRow, { provider: saved, active: activeByProvider?.[saved.id], probe: probeByProvider?.[saved.id], detail: true })),
                       h('div', { className: 'aw-hero-actions' },
                         h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: refreshModels }, tt('refreshModels')),
-                        h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: checkCapabilities }, tt('diagnose')),
-                        h(Button, { size: 'sm', variant: showConfig ? 'outline' : 'ghost', 'aria-expanded': showConfig, disabled: busy, onClick: () => setShowConfig(v => !v) }, tt(showConfig ? 'hideConfig' : 'providerConfig')))),
+                        h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: checkCapabilities }, tt('diagnose')),
+                        h(Button, { size: 'sm', variant: 'outline', 'aria-expanded': showConfig, disabled: busy, onClick: () => setShowConfig(v => !v) }, tt(showConfig ? 'hideConfig' : 'providerConfig')))),
                     h('code', { className: 'aw-hero-cmd aw-mono' }, [saved.command, ...saved.args].join(' ')),
                     heroProbeError ? h('div', { className: 'aw-engine-error-row', role: 'status' },
                       h('span', { className: 'aw-engine-error', title: probeByProvider?.[saved.id]?.error }, heroProbeError),
@@ -1074,20 +1075,21 @@ window.__ModuleLoader__.load({
 @container (max-width:768px){.aw-hub{grid-template-columns:minmax(0,1fr);gap:14px}}
 .aw-rail{display:flex;flex-direction:column;gap:4px;min-width:0;position:sticky;top:16px}
 @container (max-width:768px){
-.aw-rail{position:static;flex-direction:row;gap:6px;overflow-x:auto;padding:2px;overscroll-behavior-x:contain;scrollbar-width:none}
+.aw-rail{position:static;flex-direction:row;gap:6px;overflow-x:auto;padding:2px 20px 2px 2px;overscroll-behavior-x:contain;scrollbar-width:none;mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent);-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 24px),transparent)}
 .aw-rail::-webkit-scrollbar{display:none}
-.aw-rail .aw-prov{flex:0 0 auto;justify-content:center;width:auto;max-width:100%;border-color:var(--dsw-alias-border-l2);border-radius:999px;padding:5px 12px}
-.aw-rail .aw-prov[aria-current=true]{border-color:var(--dsw-alias-state-business-primary)}
+.aw-rail .aw-prov{flex:0 0 auto;justify-content:center;width:auto;max-width:100%;border-color:var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-card-fill);padding:5px 12px}
+.aw-rail .aw-prov[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3)}
 .aw-rail :is(.aw-prov-sub,.aw-engine-state,.aw-engine-sep,.aw-engine-latency,.aw-engine-badge){display:none}
 }
 .aw-prov{display:flex;flex-direction:column;gap:4px;width:100%;padding:9px 10px;border:.5px solid transparent;border-radius:var(--dsw-radius-md,10px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;min-width:0;transition:background-color 120ms ease}
 @media (hover:hover){.aw-prov:hover{background:var(--dsw-alias-interactive-bg-hover)}}
-.aw-prov[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active)}
+.aw-prov[aria-current=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l2)}
+.aw-prov[aria-current=true] :is(.aw-prov-sub:not(.aw-engine-error),.aw-engine-latency,.aw-engine-state:not([data-tone])){color:var(--dsw-alias-label-secondary)}
 .aw-prov-top{display:flex;align-items:center;gap:6px;min-width:0}
 .aw-prov-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .aw-engine-row{display:flex;align-items:center;gap:8px;min-width:0;width:100%;flex-wrap:nowrap}
 .aw-engine-rail{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none}
-.aw-engine-badge{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-module-platform);border:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);flex:none}
+.aw-engine-badge{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);flex:none}
 .aw-engine-badge[data-engine=grok-build]{color:var(--dsw-alias-label-primary)}
 .aw-engine-badge[data-engine=antigravity]{color:var(--dsw-alias-state-business-primary)}
 .aw-engine-badge[data-engine=claude-code]{color:var(--dsw-alias-state-warn-primary)}
@@ -1119,6 +1121,7 @@ window.__ModuleLoader__.load({
 .aw-hero-title h2{font-size:16px;font-weight:500;line-height:24px}
 .aw-hero-cmd{max-width:100%;overflow-wrap:anywhere;font-size:12px;color:var(--dsw-alias-label-secondary)}
 .aw-hero-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:100%}
+.aw-hero-actions button[aria-expanded=true]{background:var(--dsw-specific-sidebar-nav-item-active);border-color:var(--dsw-alias-border-l3)}
 .aw-catalog-head{display:flex;flex-direction:column;gap:10px}
 .aw-catalog-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .aw-catalog-bar .aw-input{flex:1 1 220px}
@@ -1175,6 +1178,7 @@ window.__ModuleLoader__.load({
 .aw-template-cmd{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .aw-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .aw-form .aw-wide{grid-column:1/-1}
+.aw-form-foot{position:sticky;bottom:0;z-index:2;margin:2px -16px -16px;padding:12px 16px max(12px,env(safe-area-inset-bottom,0px));border-top:.5px solid var(--dsw-alias-border-l1);border-radius:0 0 var(--dsw-radius-xl,16px) var(--dsw-radius-xl,16px);background:var(--dsw-alias-card-fill)}
 @container (max-width:560px){.aw-form{grid-template-columns:minmax(0,1fr)}}
 .aw-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;font-size:12px;line-height:18px}
 .aw-facts dt{color:var(--dsw-alias-label-tertiary)}
