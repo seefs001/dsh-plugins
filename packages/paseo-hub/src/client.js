@@ -73,7 +73,7 @@ window.__ModuleLoader__.load({
 
     const IconHub = ({ size = 16 }) => h('svg', {
       width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-      strokeWidth: 1.6, strokeLinecap: 'round', 'aria-hidden': true,
+      strokeWidth: 1.5, strokeLinecap: 'round', 'aria-hidden': true,
     },
     h('circle', { cx: 6.5, cy: 6.5, r: 2.5 }),
     h('circle', { cx: 17.5, cy: 6.5, r: 2.5 }),

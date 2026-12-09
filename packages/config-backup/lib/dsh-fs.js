@@ -276,12 +276,6 @@ async function isRegularSafeFile(fsRoot, fullPath) {
     const canonical = await assertRealpathWithin(fsRoot, fullPath)
     return { canonical, size: info.size }
   } catch {
-    if (parts.length === 3 && second === 'routines') {
-      if (third.startsWith('new-')) return null
-      if (third.endsWith('.md') && third.length > 3) {
-        return { relPath, area: area.id, plugin: area.plugin, domain: area.domain, priority: 1 }
-      }
-    }
     return null
   }
 }

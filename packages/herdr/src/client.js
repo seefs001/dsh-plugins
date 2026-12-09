@@ -106,6 +106,8 @@ window.__ModuleLoader__.load({
       sessionUnbound: 'Unbound terminal from chat',
       sessionPanelEmpty: 'No terminals linked to this session.',
       newBoundShell: 'New terminal for chat',
+      sessionPanelOfflineStart: 'Herdr offline · Open to start',
+      sessionPanelOfflineOpen: 'Herdr offline · Open to reconnect',
       sectionBound: 'Linked',
       sectionNearby: 'Workspace',
       tvTitle: 'Herdr',
@@ -188,6 +190,8 @@ window.__ModuleLoader__.load({
       sessionUnbound: '已取消会话关联',
       sessionPanelEmpty: '当前会话暂无关联终端。',
       newBoundShell: '为当前会话新建终端',
+      sessionPanelOfflineStart: 'Herdr 未启动 · 点击打开',
+      sessionPanelOfflineOpen: 'Herdr 已断开 · 点击打开',
       sectionBound: '已关联',
       sectionNearby: '同目录',
       tvTitle: 'Herdr',
@@ -353,11 +357,12 @@ window.__ModuleLoader__.load({
       match(text, from) {
         HERDR_MENTION_RE.lastIndex = from
         const m = HERDR_MENTION_RE.exec(text)
-        if (!m) return null
+        if (!m) return undefined
         return {
+          id: 'herdr-terminal',
           start: m.index,
           end: m.index + m[0].length,
-          node: { type: 'herdr-terminal', data: { addr: m[2], label: m[1] || m[2] } },
+          data: { addr: m[2], label: m[1] || m[2] },
         }
       },
     }
@@ -1170,7 +1175,7 @@ window.__ModuleLoader__.load({
         viewBox: '0 0 24 24',
         fill: 'none',
         stroke: 'currentColor',
-        strokeWidth: 1.75,
+        strokeWidth: 1.5,
         strokeLinecap: 'round',
         strokeLinejoin: 'round',
         'aria-hidden': 'true',
@@ -1325,7 +1330,10 @@ window.__ModuleLoader__.load({
                 stageViewsCache = mod.createStageViews({
                   store,
                   useT,
-                  getLang: () => ctx.locale.getSnapshot()?.lang || 'en',
+                  getLang: () => {
+                    const snap = ctx.locale.getSnapshot?.()
+                    return (typeof snap === 'string' ? snap : (snap?.active || snap?.lang || snap?.locale)) || 'en'
+                  },
                   useIsDark,
                   useTerminalTheme,
                   useWorkspacesList,
@@ -1965,7 +1973,7 @@ window.__ModuleLoader__.load({
             const w = statusWord(term)
             return w === 'blocked' || w === 'error'
           })
-          return h('span', { className: `hrd-badge${warn ? ' hrd-badge-warn' : ''}` }, String(bound.length))
+          return h('span', { className: `hrd-sp-progress${warn ? ' hrd-sp-progress-warn' : ''}` }, String(bound.length))
         }
 
         function SessionPanelSection({ sessionId, useProjection, inputActions }) {
@@ -2002,29 +2010,33 @@ window.__ModuleLoader__.load({
 
           const renderItem = (term, isBound) => {
             const word = statusWord(term)
-            return h('div', { key: term.addr, className: 'hrd-sp-row' },
+            return h('div', { key: term.addr, 'data-session-panel-row': '', 'data-hrd-row': 'item' },
               h('button', {
                 type: 'button',
-                className: 'hrd-sp-main',
+                'data-row-part': 'body',
                 onClick: () => store.dockInRightSidebar(term.addr),
               },
-              word ? h('span', { className: statusDotClass(word) }) : h(HerdrGlyph, { size: 14 }),
-              h('span', { className: 'hrd-sp-title' }, terminalTitle(term)),
-              term.machine ? h('span', { className: 'hrd-sb-machine' }, term.machine) : null),
-              h('div', { className: 'hrd-sp-acts' },
+              h('span', { 'data-row-part': 'icon', 'aria-hidden': true },
+                word ? h('span', { className: statusDotClass(word) }) : h(HerdrGlyph, { size: 14 })),
+              term.machine
+                ? h('span', { 'data-row-part': 'lines' },
+                  h('span', { 'data-row-part': 'content' }, terminalTitle(term)),
+                  h('span', { 'data-row-part': 'detail' }, term.machine))
+                : h('span', { 'data-row-part': 'content' }, terminalTitle(term))),
+              h('span', { 'data-row-part': 'trailing', className: 'hrd-sp-acts' },
                 h(Tooltip, { label: t('citeInChat'), portal: true },
                   h('button', {
                     type: 'button',
                     className: 'hrd-sb-act',
                     'aria-label': t('citeInChat'),
-                    onClick: () => store.citeTerminal(term.addr),
+                    onClick: e => { e.stopPropagation(); store.citeTerminal(term.addr) },
                   }, LinkIcon ? h(LinkIcon, { size: 13 }) : (SendIcon ? h(SendIcon, { size: 13 }) : '@'))),
                 h(Tooltip, { label: t('peek'), portal: true },
                   h('button', {
                     type: 'button',
                     className: 'hrd-sb-act',
                     'aria-label': t('peek'),
-                    onClick: () => store.openPeek(term.addr),
+                    onClick: e => { e.stopPropagation(); store.openPeek(term.addr) },
                   }, h(IconEyeOutlineRegular, { size: 13 }))),
                 sessionId
                   ? h(Tooltip, { label: isBound ? t('unbindSession') : t('bindSession'), portal: true },
@@ -2032,7 +2044,7 @@ window.__ModuleLoader__.load({
                       type: 'button',
                       className: 'hrd-sb-act',
                       'aria-label': isBound ? t('unbindSession') : t('bindSession'),
-                      onClick: () => void store.toggleBindSession(term.addr, sessionId),
+                      onClick: e => { e.stopPropagation(); void store.toggleBindSession(term.addr, sessionId) },
                     }, h(isBound ? IconPinFillRegular : IconPinOutlineRegular, { size: 13 })))
                   : null))
           }
@@ -2051,12 +2063,22 @@ window.__ModuleLoader__.load({
             bound.length === 0 && nearby.length === 0
               ? h('div', { className: 'hrd-sp-empty' }, t('sessionPanelEmpty'))
               : null,
+            h('div', {
+              'data-session-panel-row': '',
+              'data-hrd-row': 'action',
+              className: snap.isReady ? 'hrd-sp-act-row' : 'hrd-sp-act-row hrd-sp-act-offline',
+            },
             h('button', {
               type: 'button',
-              className: 'hrd-sp-new',
-              disabled: !snap.isReady,
+              'data-row-part': 'body',
               onClick: startBound,
-            }, h(IconPlusOutlineRegular, { size: 13 }), h('span', null, t('newBoundShell'))))
+            },
+            h('span', { 'data-row-part': 'icon', 'aria-hidden': true },
+              snap.isReady ? h(IconPlusOutlineRegular, { size: 14 }) : h(IconWarningTriangleOutlineRegular, { size: 14 })),
+            h('span', { 'data-row-part': 'content' },
+              snap.isReady
+                ? t('newBoundShell')
+                : (snap.bridgeStatus === 'open' ? t('sessionPanelOfflineStart') : t('sessionPanelOfflineOpen'))))))
         }
 
         const regSlot = (name, opts, comp) => ctx.slots.inject(name, () => ctx.slots.register({ name, ...opts }, comp))
@@ -2347,17 +2369,21 @@ window.__ModuleLoader__.load({
 .hrd-tv-actions{display:flex;flex-wrap:wrap;gap:6px}
 .hrd-tv-btn{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxxs-11);cursor:pointer}
 .hrd-tv-pre{margin:0;padding:8px 10px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}
-.hrd-sp{display:flex;flex-direction:column;gap:6px}
-.hrd-sp-group{display:flex;flex-direction:column;gap:2px}
-.hrd-sp-sub{font:var(--dsw-font-xxxs-11);font-weight:500;color:var(--dsw-alias-label-tertiary);padding:2px 4px}
-.hrd-sp-row{display:flex;align-items:center;gap:4px;min-height:28px;padding:0 4px;border-radius:var(--dsw-radius-sm)}
-.hrd-sp-main{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;padding:4px;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);cursor:pointer;text-align:left}
-.hrd-sp-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-sp-progress{color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrd-sp-progress-warn{color:var(--dsw-alias-state-warn-primary)}
+.hrd-sp{display:flex;flex-direction:column;gap:0;min-width:0}
+.hrd-sp-group{display:flex;flex-direction:column;min-width:0}
+.hrd-sp-group+.hrd-sp-group{margin-top:4px;padding-top:4px;border-top:0.5px solid var(--dsw-alias-border-l1)}
+.hrd-sp-sub{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);padding:2px 6px}
 .hrd-sp-acts{display:inline-flex;align-items:center;gap:2px;flex-shrink:0}
-.hrd-sp-empty{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);padding:2px 4px}
-.hrd-sp-new{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);cursor:pointer}
-.hrd-sp-new:disabled{opacity:0.45;cursor:default}
-@media (hover: hover){.hrd-sb-actions{display:none}.hrd-sb-row:hover .hrd-sb-actions,.hrd-sb-row:focus-within .hrd-sb-actions,.hrd-sb-row-open .hrd-sb-actions{display:inline-flex}.hrd-sb-row:hover .hrd-sb-resting,.hrd-sb-row:focus-within .hrd-sb-resting,.hrd-sb-row-open .hrd-sb-resting{display:none}.hrd-quick-btn:hover{background:var(--dsw-alias-button-floating-hover)}[data-platform='darwin']:not([data-fullscreen]) .hrd-quick-btn:hover{background:var(--dsw-specific-sidebar-glass-hover)}.hrd-sb-row:hover,.hrd-sb-sec-hdr:hover,.hrd-sb-act:hover,.hrd-alert-dismiss:hover,.hrd-sp-row:hover,.hrd-tv-btn:hover,.hrd-sp-new:not(:disabled):hover{background-color:var(--dsw-alias-interactive-bg-hover)}.hrd-sb-act:hover,.hrd-alert-dismiss:hover,.hrd-sp-new:not(:disabled):hover{color:var(--dsw-alias-label-primary)}}`,
+.hrd-sp-empty{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);padding:6px}
+.hrd-sp-act-row{color:var(--dsw-alias-label-secondary)}
+.hrd-sp-act-row [data-row-part=icon]{color:var(--dsw-alias-label-tertiary)}
+.hrd-sp-act-offline [data-row-part=icon]{color:var(--dsw-alias-state-warn-primary)}
+.hrd-sp [data-session-panel-row] [data-row-part=body]:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-1px;border-radius:var(--dsw-radius-sm)}
+@media (hover: hover){.hrd-sb-actions,.hrd-sp-acts{display:none}.hrd-sb-row:hover .hrd-sb-actions,.hrd-sb-row:focus-within .hrd-sb-actions,.hrd-sb-row-open .hrd-sb-actions,[data-hrd-row=item]:hover .hrd-sp-acts,[data-hrd-row=item]:focus-within .hrd-sp-acts{display:inline-flex}.hrd-sb-row:hover .hrd-sb-resting,.hrd-sb-row:focus-within .hrd-sb-resting,.hrd-sb-row-open .hrd-sb-resting{display:none}.hrd-quick-btn:hover{background:var(--dsw-alias-button-floating-hover)}[data-platform='darwin']:not([data-fullscreen]) .hrd-quick-btn:hover{background:var(--dsw-specific-sidebar-glass-hover)}.hrd-sb-row:hover,.hrd-sb-sec-hdr:hover,.hrd-sb-act:hover,.hrd-alert-dismiss:hover,.hrd-tv-btn:hover{background-color:var(--dsw-alias-interactive-bg-hover)}.hrd-sb-act:hover,.hrd-alert-dismiss:hover,.hrd-sp-act-row:hover{color:var(--dsw-alias-label-primary)}.hrd-sp-act-row:hover [data-row-part=icon]{color:var(--dsw-alias-label-secondary)}.hrd-sp-act-offline:hover [data-row-part=icon]{color:var(--dsw-alias-state-warn-primary)}}
+@media (pointer: coarse){.hrd-sb-act{width:32px;height:32px}}
+@media (prefers-reduced-motion: reduce){.hrd-dot-working{animation:none}.hrd-quick-btn{transition:none}}`,
       },
     },
   }),

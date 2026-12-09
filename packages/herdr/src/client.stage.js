@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     const {
       Button, Input, Menu, Modal, SegmentedTabs, Switch, Tag, Tooltip, writeClipboard,
       IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCloseOutlineRegular,
-      IconCompareSplitOutlineRegular, IconCopyOutlineRegular, IconEyeOutlineRegular,
+      IconCompareSplitOutlineRegular, IconCopyOutlineRegular,
       IconPanelLeftOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconPlusOutlineRegular,
       IconRefreshOutlineRegular, IconRemoteConnectionOutlineRegular, IconSendOutlineRegular,
       IconStopFillRegular, IconTrashOutlineRegular,
@@ -194,7 +194,7 @@ window.__ModuleLoader__.load({
 
     const STAGE_ZH = {
       newShort: '新建',
-      manageTitle: 'Herdr 终端管理',
+      manageTitle: 'Herdr 终端',
       unsplit: '单屏视图',
       swapPanes: '交换分栏',
       switchTerminal: '切换终端',
@@ -218,7 +218,7 @@ window.__ModuleLoader__.load({
       reattach: '重新连接',
       emptyScreen: '暂无输出。',
       emptyStageTitle: '暂无活跃终端',
-      emptyStageDesc: '启动持久化的 Shell 或 Agent 终端，刷新或重连后仍保持运行。',
+      emptyStageDesc: '启动一个刷新页面后仍保持运行的持久 Shell 或编码代理终端。',
       rightTabEmpty: '暂无运行中的终端。',
       terminalNotFound: '该终端已不存在。',
       coreConnecting: '正在连接 herdr-core…',
@@ -251,18 +251,18 @@ window.__ModuleLoader__.load({
       taskPlaceholder: '传给模板的初始任务…',
       fieldCwd: '工作目录',
       cwdPlaceholder: '默认使用当前目录',
-      pickWorkspace: '工作区',
+      pickWorkspace: '目录',
       workspaceDir: '工作区',
       homeDirectory: '用户主目录',
       fieldName: '名称（可选）',
       namePlaceholder: '例如 review 或 web',
-      keepSwitchLabel: '重启后保留终端',
-      keepSwitchHint: '服务或设备重启后自动原地恢复该终端',
+      keepSwitchLabel: '重启后自动恢复终端',
+      keepSwitchHint: '服务重启后自动拉起该终端',
       sshTargetPlaceholder: 'SSH 主机或 user@host',
       sshNamePlaceholder: '别名（可选）',
       machineAdded: '已添加机器',
       machineRemoved: '已移除机器',
-      noMachines: '暂未添加远端 SSH 机器。',
+      noMachines: '暂未添加远程 SSH 机器。',
       noFinished: '暂无已结束终端记录。',
     }
 
@@ -289,7 +289,7 @@ window.__ModuleLoader__.load({
         viewBox: '0 0 24 24',
         fill: 'none',
         stroke: 'currentColor',
-        strokeWidth: 1.75,
+        strokeWidth: 1.5,
         strokeLinecap: 'round',
         strokeLinejoin: 'round',
         'aria-hidden': 'true',
@@ -1184,7 +1184,7 @@ window.__ModuleLoader__.load({
 
         return h('div', { className: 'hrd-right-panel' },
           h('div', { className: 'hrd-right-bar' },
-            h('span', { className: statusDotClass(word) }),
+            word ? h('span', { className: statusDotClass(word) }) : h(TerminalGlyph, { size: 14 }),
             rightPickerItems.length > 0
               ? h(Menu, {
                 className: 'hrd-picker-menu',
@@ -1247,7 +1247,7 @@ window.__ModuleLoader__.load({
                     className: 'hrd-tb-icon',
                     onClick: () => store.openInStage(targetAddr),
                     'aria-label': t('openFullStage'),
-                  }, h(IconEyeOutlineRegular, { size: 14 }))))
+                  }, h(TerminalGlyph, { size: 14 }))))
               : null),
           targetAddr && term
             ? h(TerminalPane, {
@@ -1763,7 +1763,9 @@ window.__ModuleLoader__.load({
       'client.stage.css': {
         text: () => `.hrd-stage{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
 .hrd-stage-header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:50px;padding:8px 16px 8px max(16px,var(--dsh-frame-leading-clearance,0px));box-sizing:border-box;border-bottom:0.5px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-base);flex-shrink:0}
-[data-sidebar-drawer] .hrd-stage-header{padding-left:12px;padding-right:12px}
+[data-sidebar-drawer] [data-global-panel] .hrd-stage{margin-top:calc(-1 * max(0px,calc(48px - var(--dsh-frame-top-clearance,0px))));height:calc(100% + max(0px,calc(48px - var(--dsh-frame-top-clearance,0px))))}
+[data-sidebar-drawer] .hrd-stage-header{min-height:48px;padding:6px 12px 6px max(12px,var(--dsh-frame-leading-clearance,48px))}
+@media (max-width: 768px){.hrd-stage-header{min-height:48px;padding-top:6px;padding-bottom:6px;padding-right:12px}}
 .hrd-stage-id{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto}
 .hrd-stage-switcher{display:inline-flex;align-items:center;gap:7px;max-width:100%;min-width:0;height:28px;padding:0 8px 0 6px;box-sizing:border-box;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;-webkit-app-region:no-drag}
 .hrd-stage-switcher>svg,.hrd-pane-picker>svg{flex-shrink:0}
@@ -1802,7 +1804,7 @@ window.__ModuleLoader__.load({
 .hrd-empty-icon{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);margin-bottom:2px}
 .hrd-empty-icon-sm{width:36px;height:36px;border-radius:var(--dsw-radius-md)}
 .hrd-empty-title{margin:0;font:var(--dsw-font-s-14);font-weight:500;color:var(--dsw-alias-label-primary)}
-.hrd-empty-desc{margin:0;max-width:36ch;font:var(--dsw-font-xs-13);line-height:1.6;color:var(--dsw-alias-label-tertiary)}
+.hrd-empty-desc{margin:0;max-width:420px;text-wrap:balance;font:var(--dsw-font-xs-13);line-height:1.6;color:var(--dsw-alias-label-tertiary)}
 .hrd-empty-btns{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:6px}
 .hrd-empty-inline{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-tertiary)}
 .hrd-error-text{margin:0;font:var(--dsw-font-xs-13);color:var(--dsw-alias-state-error-primary)}
@@ -1867,7 +1869,8 @@ window.__ModuleLoader__.load({
 .hrd-list-main-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
 .hrd-list-title{font:var(--dsw-font-xs-13);font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hrd-list-sub{font:var(--dsw-font-xxxs-11);color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (hover: hover){.hrd-stage-switcher:hover,.hrd-stage-cwd:hover,.hrd-pane-picker:hover,.hrd-icon-btn:hover,.hrd-child-chip:hover,.hrd-key-pill:hover{background:var(--dsw-alias-interactive-bg-hover)}.hrd-stage-cwd:hover,.hrd-icon-btn:hover{color:var(--dsw-alias-label-primary)}}`,
+@media (hover: hover){.hrd-stage-switcher:hover,.hrd-stage-cwd:hover,.hrd-pane-picker:hover,.hrd-icon-btn:hover,.hrd-child-chip:hover,.hrd-key-pill:hover{background:var(--dsw-alias-interactive-bg-hover)}.hrd-stage-cwd:hover,.hrd-icon-btn:hover{color:var(--dsw-alias-label-primary)}}
+@media (prefers-reduced-motion: reduce){.hrd-stage *,.hrd-modal *,.hrd-right-panel *{transition:none!important;animation:none!important}}`,
       },
     },
   }),

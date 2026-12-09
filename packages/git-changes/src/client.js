@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
 .dgc-anchor{min-width:0;max-width:100%;overflow:hidden;display:inline-flex;align-items:center;gap:2px;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
 .dgc-pill,.dgc-commit{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);
   background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
-.dgc-pill{min-width:0}
+.dgc-pill{min-width:28px}
 .dgc-commit{flex:none;gap:4px;padding:1px 7px;color:var(--dsw-alias-label-secondary)}
 .dgc-commit:disabled{opacity:.6;cursor:default}
 .dgc-pill svg,.dgc-commit svg{flex:none;width:14px;height:14px}
@@ -40,22 +40,23 @@ window.__ModuleLoader__.load({
 .dgc-pill:focus-visible,.dgc-commit:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .dgc-branch{min-width:0;max-width:160px;overflow:hidden;text-overflow:ellipsis}
 .dgc-sep,.dgc-summary-sep{color:var(--dsw-alias-label-caption)}
+.dgc-add,.dgc-del{flex:none}
 .dgc-add{color:var(--dsw-alias-state-success-primary)}
 .dgc-del{color:var(--dsw-alias-state-error-primary)}
 .dgc-summary{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-module-platform));font-size:13px;line-height:20px}
 .dgc-summary-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0}
 .dgc-summary-key{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px}
-.dgc-summary-val{min-width:0;display:inline-flex;align-items:flex-start;justify-content:flex-end;gap:5px;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;text-align:right}
-.dgc-summary-val-wrap{flex-wrap:wrap;row-gap:2px}
+.dgc-summary-val{min-width:0;display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;text-align:right}
+.dgc-summary-val-wrap{align-items:center;flex-wrap:wrap;row-gap:2px}
 .dgc-summary-text{min-width:0;white-space:normal;overflow-wrap:anywhere}
-.dgc-summary-val svg{flex:none;width:14px;height:14px;margin-top:3px;color:var(--dsw-alias-label-tertiary)}
+.dgc-summary-val svg{flex:none;width:14px;height:14px;color:var(--dsw-alias-label-tertiary)}
 .dgc-summary-omitted{color:var(--dsw-alias-label-secondary);font-size:12px}
 .dgc-diff-link{flex:none;margin:0;padding:0;border:0;background:0 0;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:12px;cursor:pointer}
 .dgc-diff-link:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px;border-radius:3px}
 .dgc-confirm-inline{display:inline-flex;align-items:center;gap:4px;flex:none}
 .dgc-omitted-only{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dgc-files-box{display:flex;flex-direction:column;gap:6px;margin-top:10px}
-.dgc-untracked-note{margin:0;padding:6px 10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-fill,var(--dsw-alias-bg-module-platform));color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-size:12px;line-height:18px}
+.dgc-untracked-note{margin:0;padding:6px 10px;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-state-warn-secondary,color-mix(in srgb,var(--dsw-alias-state-warn-primary) 30%,transparent));border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-state-warn-tertiary,color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,transparent));color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-size:12px;line-height:18px}
 .dgc-file-list{display:flex;flex-direction:column;max-height:210px;overflow-y:auto;overscroll-behavior:contain;border:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-card-fill))}
 .dgc-file-row{display:flex;align-items:center;gap:8px;min-width:0;padding:5px 10px;font-size:12px;line-height:18px;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace)}
 .dgc-file-row+.dgc-file-row{border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1)}
@@ -66,9 +67,18 @@ window.__ModuleLoader__.load({
 .dgc-file-path{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}
 .dgc-file-stat{flex:none;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .dgc-file-more{padding:5px 10px;border-top:var(--dsh-hairline-width,.5px) solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px}
+.dgc-anchor[data-dock-narrow] .dgc-pill{gap:4px;padding:1px 6px}
+.dgc-anchor[data-dock-narrow] .dgc-commit{padding:1px 5px}
+.dgc-anchor[data-dock-narrow] :is(.dgc-commit-label,.dgc-files,.dgc-sep,.dgc-omitted){display:none}
+.dgc-anchor[data-dock-tight]{flex:none}
+.dgc-anchor[data-dock-tight] .dgc-pill{flex:none;min-width:28px;justify-content:center;gap:3px;padding:1px 5px;font-size:11px}
+.dgc-anchor[data-dock-tight] .dgc-commit{padding:2px 5px}
+.dgc-anchor[data-dock-tight] .dgc-branch{display:none}
+.dgc-anchor[data-dock-ultra] .dgc-pill>span{display:none}
 @media (hover:hover){.dgc-diff-link:hover{text-decoration:underline}}
-@media (max-width:600px){.dgc-anchor{flex:0 1 auto;max-width:100%}.dgc-pill{flex:0 1 auto;gap:3px;padding:1px 4px;font-size:11px}.dgc-commit{padding:2px 5px}.dgc-commit-label,.dgc-branch,.dgc-sep,.dgc-files,.dgc-omitted{display:none}}
-@media (pointer:coarse){.dgc-pill,.dgc-commit{min-height:36px}.dgc-commit{min-width:36px;justify-content:center}.dgc-diff-link{min-height:28px;display:inline-flex;align-items:center}}
+@media (max-width:600px){.dgc-anchor{flex:none;max-width:100%}.dgc-pill{flex:none;min-width:28px;justify-content:center;gap:3px;padding:1px 5px;font-size:11px}.dgc-commit{padding:2px 5px}.dgc-commit-label,.dgc-branch,.dgc-sep,.dgc-files,.dgc-omitted{display:none}}
+@media (max-width:420px){.dgc-pill>span{display:none}}
+@media (pointer:coarse){.dgc-pill,.dgc-commit{min-height:36px}.dgc-commit{min-width:36px;justify-content:center}.dgc-diff-link{min-height:28px;margin:-4px 0;display:inline-flex;align-items:center}}
 @media (prefers-reduced-motion:reduce){.dgc-spin{animation:none}}
 `
 
@@ -129,8 +139,8 @@ window.__ModuleLoader__.load({
         confirmViewDiff: 'View diff',
         confirmAction: 'Commit & Push',
         confirmLoadingFiles: 'Loading changed files…',
-        confirmUntrackedNote: 'Includes {n} untracked (?) files via git add -A.',
-        confirmUntrackedOne: 'Includes 1 untracked (?) file via git add -A.',
+        confirmUntrackedNote: 'This commit will also include {n} untracked files.',
+        confirmUntrackedOne: 'This commit will also include 1 untracked file.',
         confirmUntrackedTag: 'untracked',
         confirmMoreFiles: '+{n} more files',
         cancel: 'Cancel',
@@ -161,8 +171,8 @@ window.__ModuleLoader__.load({
         confirmViewDiff: '查看差异',
         confirmAction: '确认提交并推送',
         confirmLoadingFiles: '正在加载改动文件列表…',
-        confirmUntrackedNote: 'git add -A 将同时纳入 {n} 个未跟踪（?）文件。',
-        confirmUntrackedOne: 'git add -A 将同时纳入 1 个未跟踪（?）文件。',
+        confirmUntrackedNote: '本次提交将同时纳入 {n} 个未跟踪文件。',
+        confirmUntrackedOne: '本次提交将同时纳入 1 个未跟踪文件。',
         confirmUntrackedTag: '未跟踪',
         confirmMoreFiles: '另有 {n} 个文件',
         cancel: '取消',
@@ -317,8 +327,24 @@ window.__ModuleLoader__.load({
           const [busy, setBusy] = React.useState(false)
           const [confirmOpen, setConfirmOpen] = React.useState(false)
           const [preview, setPreview] = React.useState(null)
+          const anchorRef = typeof React.useRef === 'function' ? React.useRef(null) : { current: null }
+          const [dockTier, setDockTier] = React.useState(0)
           const checkout = panel?.checkout?.state === 'ready' ? panel.checkout.checkout : null
           const hasChanges = sum != null && (sum.files > 0 || sum.omitted > 0)
+          React.useEffect(() => {
+            const el = anchorRef.current
+            if (!el || typeof ResizeObserver !== 'function') return undefined
+            const dock = el.closest?.('[data-composer-dock]')
+            const target = dock?.parentElement || dock || el.parentElement
+            if (!target) return undefined
+            const update = w => {
+              if (w > 0) setDockTier(w <= 390 ? 3 : w <= 580 ? 2 : w <= 920 ? 1 : 0)
+            }
+            update(target.clientWidth)
+            const ro = new ResizeObserver(entries => update(entries[0]?.contentRect?.width ?? target.clientWidth))
+            ro.observe(target)
+            return () => ro.disconnect()
+          }, [Boolean(checkout)])
           React.useEffect(() => {
             setBusy(inFlight.has(sessionId))
             setConfirmOpen(false)
@@ -544,7 +570,14 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'dgc-commit-label' }, commitLabel))))
             : null
 
-          return h('span', { className: 'dgc-anchor', 'data-git-changes': true },
+          return h('span', {
+            ref: anchorRef,
+            className: 'dgc-anchor',
+            'data-git-changes': true,
+            'data-dock-narrow': dockTier >= 1 ? '' : undefined,
+            'data-dock-tight': dockTier >= 2 ? '' : undefined,
+            'data-dock-ultra': dockTier >= 3 ? '' : undefined,
+          },
             h('button', {
               type: 'button',
               className: 'dgc-pill',

@@ -664,13 +664,32 @@ window.__ModuleLoader__.load({
             }
             return `${count}:${running ? 1 : 0}`
           })
+          const anchorRef = React.useRef(null)
+          const [dockNarrow, setDockNarrow] = React.useState(false)
+          React.useEffect(() => {
+            const el = anchorRef.current
+            if (!el || typeof ResizeObserver !== 'function') return undefined
+            const dock = el.closest?.('[data-composer-dock]')
+            const target = dock?.parentElement || dock || el.parentElement
+            if (!target) return undefined
+            const update = w => { if (w > 0) setDockNarrow(w <= 760) }
+            update(target.clientWidth)
+            const ro = new ResizeObserver(entries => update(entries[0]?.contentRect?.width ?? target.clientWidth))
+            ro.observe(target)
+            return () => ro.disconnect()
+          }, [Boolean(summary)])
           if (!summary) return null
           const [countText, runningText] = summary.split(':')
           const count = Number(countText)
           const running = runningText === '1'
           const label = count > 0 ? t('title') : t('newChat')
           const btwCount = btwState.turns.length
-          return h('span', { className: 'sc-anchor', 'data-side-chat': '' },
+          return h('span', {
+            ref: anchorRef,
+            className: 'sc-anchor',
+            'data-side-chat': '',
+            'data-dock-narrow': dockNarrow ? '' : undefined,
+          },
             withTip(t('btwTitle'), h('button', {
               type: 'button',
               className: 'sc-trigger',
@@ -1307,7 +1326,7 @@ window.__ModuleLoader__.load({
                         onClick: () => setQuote(''),
                       })),
                     h('textarea', {
-                      ref: inputRef, 'aria-label': t('question'), placeholder: t('question'),
+                      ref: inputRef, className: 'sc-compose-input', 'aria-label': t('question'), placeholder: t('question'),
                       value: question, disabled: busy, onKeyDown,
                       onChange: event => setQuestion(event.target.value),
                     }),
@@ -1322,14 +1341,15 @@ window.__ModuleLoader__.load({
                             if (picked) { setQuote(picked); setNotice(null) }
                             else setNotice({ tone: 'info', text: t('noSelection') })
                           },
-                        }, t('quoteSelection')),
-                        h('span', { className: 'sc-hint' }, isMac ? '⌘↵' : 'Ctrl+↵')),
-                      actionBtn({
-                        type: 'submit',
-                        variant: 'primary',
-                        icon: h(SendIcon),
-                        disabled: busy || !ready || !question.trim(),
-                      }, t('send'))))),
+                        }, t('quoteSelection'))),
+                      h('div', { className: 'sc-compose-right' },
+                        h('span', { className: 'sc-hint' }, isMac ? '⌘↵' : 'Ctrl+↵'),
+                        actionBtn({
+                          type: 'submit',
+                          variant: 'primary',
+                          icon: h(SendIcon),
+                          disabled: busy || !ready || !question.trim(),
+                        }, t('send')))))),
                 h('div', { className: 'sc-section' },
                   h('h3', { className: 'sc-heading' },
                     t('history'),
@@ -1414,15 +1434,18 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.sc-anchor{display:inline-flex;align-items:center;gap:2px;min-width:0;max-width:100%;overflow:hidden;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
-.sc-trigger{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);
+.sc-anchor{flex:none;display:inline-flex;align-items:center;gap:2px;max-width:100%;overflow:hidden;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
+.sc-trigger{flex:none;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow:hidden;margin:0;padding:1px 8px;border:0;border-radius:var(--dsw-radius-sm,8px);
   background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;cursor:pointer}
 .sc-trigger svg{flex:none;width:14px;height:14px}
 .sc-trigger[data-compact]{padding:1px 4px}
+.sc-trigger[data-compact] .sc-label,.sc-anchor[data-dock-narrow] .sc-label{display:none}
+.sc-anchor[data-dock-narrow] .sc-trigger{gap:4px;padding:1px 5px}
+.sc-anchor[data-dock-narrow] .sc-trigger[data-compact]{padding:1px 4px}
 .sc-trigger[data-active]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 @media (max-width:600px){.sc-anchor{flex:none}.sc-trigger{min-height:22px;gap:4px;padding:1px 5px}.sc-label{display:none}}
 @media (hover:hover){.sc-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
-.sc-trigger:focus-visible,.sc-selection:focus-visible,.sc-page :focus-visible,.sc-btw :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.sc-trigger:focus-visible,.sc-selection:focus-visible,.sc-page :focus-visible:not(.sc-compose-input),.sc-btw :focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .sc-sel-group{display:inline-flex;align-items:center;gap:4px}
 .sc-selection{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border:0;border-radius:999px;corner-shape:round;
   background:var(--dsw-alias-button-floating-fill,var(--dsw-alias-bg-layer-2));--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-panel);
@@ -1477,16 +1500,17 @@ window.__ModuleLoader__.load({
 .sc-compose{display:flex;flex-direction:column;border-radius:var(--dsw-radius-md,12px);border:.5px solid var(--dsw-alias-border-l2);
   background:var(--dsw-specific-input-major,var(--dsw-alias-card-fill));transition:border-color .12s}
 .sc-compose:focus-within{border-color:var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.sc-compose:has(textarea:focus-visible){outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:0}
 .sc-quote{position:relative;display:flex;align-items:flex-start;gap:6px;margin:10px 10px 0;padding:7px 8px 7px 12px;
   border-radius:var(--dsw-radius-sm,8px);background:color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .sc-quote::before{content:'';position:absolute;left:4px;top:7px;bottom:7px;width:2.5px;border-radius:2px;background:var(--dsw-alias-brand-primary);opacity:.75}
 .sc-quote-text{flex:1;min-width:0;max-height:7.5em;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere}
 .sc-compose textarea{display:block;width:100%;min-height:84px;max-height:220px;resize:vertical;padding:10px 12px 6px;border:0;outline:0;
   background:transparent;color:var(--dsw-alias-label-primary);font:inherit;line-height:20px}
-.sc-compose textarea:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px;border-radius:var(--dsw-radius-md,12px)}
 .sc-compose textarea::placeholder{color:var(--dsw-alias-label-tertiary)}
 .sc-compose-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px 8px 12px}
 .sc-compose-left{display:flex;align-items:center;gap:6px;min-width:0}
+.sc-compose-right{display:flex;align-items:center;gap:8px;flex:none}
 .sc-hint{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 @media (hover:none),(pointer:coarse){.sc-hint{display:none}}
 @media (pointer:coarse){.sc-compose textarea{font-size:16px}.sc-icon-btn.sc-icon-btn{width:36px;height:36px}.sc-row{min-height:42px}.sc-btn{min-height:36px}.sc-trigger{min-height:36px}}

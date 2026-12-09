@@ -28,8 +28,8 @@ window.__ModuleLoader__.load({
       ahead: '↑{n} ahead',
       behind: '↓{n} behind',
       branchSynced: 'Up to date with target',
-      hint: 'Switches the branch in this working directory (other sessions sharing it also change). Git blocks switches with conflicting uncommitted changes.',
-      local: 'Existing local branches only.',
+      hint: 'Switches the shared working directory for all sessions using it.',
+      local: 'Local branches only.',
       worktree: 'New worktree', worktreeBusy: 'Creating worktree…', worktreeHint: 'Create an isolated checkout when the first message is sent.',
       readonly: 'Branch switching is unavailable in read-only mode.',
       refreshFailed: 'Switched branches, though the panel failed to refresh:', changed: 'Switched to {branch}', choose: 'Switch to {branch}',
@@ -46,8 +46,8 @@ window.__ModuleLoader__.load({
       ahead: '领先 ↑{n}',
       behind: '落后 ↓{n}',
       branchSynced: '与目标分支提交一致',
-      hint: '会切换当前目录的分支，共用同一目录的其他会话也会同步变更。未提交改动有冲突时 Git 会阻止切换。',
-      local: '仅切换已有本地分支。',
+      hint: '切换当前共享目录的分支，共用该目录的会话会同步变更。',
+      local: '仅限已有本地分支。',
       worktree: '新建工作树', worktreeBusy: '正在创建工作树…', worktreeHint: '发送首条消息时创建独立工作目录。',
       readonly: '只读模式下不能切换分支。',
       refreshFailed: '分支已切换，但面板刷新失败：', changed: '已切换到 {branch}', choose: '切换到 {branch}',
@@ -109,6 +109,8 @@ window.__ModuleLoader__.load({
           const [open, setOpen] = React.useState(false)
           const [confirmTarget, setConfirmTarget] = React.useState(null)
           const [message, setMessage] = React.useState('')
+          const [compact, setCompact] = React.useState(false)
+          const rootRef = React.useRef(null)
           const button = React.useRef(null)
           const latestList = React.useRef(0)
           const listAbort = React.useRef(null)
@@ -124,6 +126,24 @@ window.__ModuleLoader__.load({
           }, [])
           const readonly = panel?.worktree.blocker === 'read-only'
           const state = panel?.checkout
+          const visible = !(panel?.worktree.request || panel?.worktree.creation)
+            && Boolean(panel?.worktree.editable && panel.worktree.blocker !== 'not-git' && state?.state === 'ready')
+          React.useEffect(() => {
+            if (!visible || typeof ResizeObserver !== 'function') {
+              setCompact(false)
+              return undefined
+            }
+            const el = rootRef.current
+            const row = el?.closest?.('[class*="heroWorkspaceRow"]') || el?.parentElement?.parentElement || el?.parentElement
+            if (!row) return undefined
+            const ro = new ResizeObserver(entries => {
+              const entry = entries[entries.length - 1]
+              const width = entry?.contentRect?.width ?? 0
+              setCompact(width > 0 && width <= 560)
+            })
+            ro.observe(row)
+            return () => { ro.disconnect() }
+          }, [visible])
           const branch = state?.state === 'ready' ? state.checkout.branch : null
           const label = branch ?? t('detached')
           const rows = (listed?.branches ?? []).filter(name => name.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
@@ -296,7 +316,7 @@ window.__ModuleLoader__.load({
               renderBtn({ variant: 'outline', size: 'sm', disabled: pending, onClick: cancelConfirm }, t('cancel')),
               renderBtn({ variant: 'primary', size: 'sm', disabled: pending, onClick: () => void switchBranch(confirmTarget.target, confirmTarget) }, pending ? t('switching') : t('confirmAction')))
             : null
-          return h('span', { className: 'dbs-root', 'data-branch-switcher': '' },
+          return h('span', { ref: rootRef, className: 'dbs-root', 'data-branch-switcher': '', 'data-compact': compact ? 'true' : undefined },
             h(Tip, { label: readonly ? t('readonly') : `${t('switch')}: ${label}`, side: 'top', disabled: open },
               renderBtn({
                 ref: button, variant: 'ghost', size: 'sm', className: 'dbs-chip', disabled: pending || readonly,
@@ -305,6 +325,7 @@ window.__ModuleLoader__.load({
             h(Tip, { label: worktreeBlocked ? props.t(`worktree.blocked.${panel.worktree.blocker}`) : t('worktreeHint'), side: 'top' },
               renderBtn({
                 variant: 'ghost', size: 'sm', className: 'dbs-toggle', icon: h(PlusIcon),
+                'aria-label': creating ? t('worktreeBusy') : t('worktree'),
                 disabled: pending || worktreeBlocked, 'aria-busy': creating, onClick: () => void worktree(),
               }, creating ? t('worktreeBusy') : t('worktree'))),
             inlineConfirm,
@@ -326,7 +347,7 @@ window.__ModuleLoader__.load({
                   value: query,
                   onChange: value => setQuery(value),
                   label: t('search'),
-                  clearLabel: t('close'),
+                  clearLabel: query ? t('close') : undefined,
                   emptyMessage: loading ? t('loading') : (listed && !rows.length ? t('empty') : undefined),
                 },
                 onSelect: name => { requestSwitchBranch(name) },
@@ -430,15 +451,15 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.dbs-root{display:inline-flex;flex:none;align-items:center;gap:2px;min-width:0}
+.dbs-root{display:inline-flex;flex:0 1 auto;align-items:center;gap:2px;min-width:0;max-width:100%}
 .dbs-chip.dbs-chip,.dbs-toggle.dbs-toggle{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;height:28px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:13px;font-weight:500;line-height:20px;white-space:nowrap}
-.dbs-chip{max-width:200px}.dbs-chip svg,.dbs-toggle svg{flex:none}.dbs-label{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dbs-chip{max-width:180px}.dbs-chip svg,.dbs-toggle svg{flex:none}.dbs-label{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .dbs-menu.dbs-menu{width:min(340px,calc(100vw - 24px))}
 .dbs-item{display:flex;align-items:center;gap:8px;min-width:0;width:100%}
 .dbs-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px}
 .dbs-note{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px}
-.dbs-meta{margin-top:4px;padding:6px 8px 4px;border-top:.5px solid var(--dsw-alias-border-l1)}
-.dbs-hint{margin:4px 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5;overflow-wrap:anywhere;white-space:normal}
+.dbs-meta{display:flex;flex-direction:column;gap:2px;margin-top:6px;padding:8px 10px 4px;border-top:.5px solid var(--dsw-alias-border-l2)}
+.dbs-hint{margin:0;color:var(--dsw-alias-label-tertiary);font-size:11.5px;line-height:1.45;overflow-wrap:anywhere;white-space:normal}
 .dbs-small{color:var(--dsw-alias-label-tertiary);font-size:11px}
 .dbs-err-row{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:4px 0}
 .dbs-error{margin:0;color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -456,7 +477,13 @@ window.__ModuleLoader__.load({
 .dbs-confirm-warn{margin:0;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-fill,var(--dsw-alias-markdown-code-block));color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-size:12px;line-height:18px;overflow-wrap:anywhere}
 .dbs-confirm-inline{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .dbs-confirm-inline-label{max-width:200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;color:var(--dsw-alias-label-primary)}
-@media(max-width:600px){.dbs-root{flex-wrap:wrap;align-items:center;gap:2px 6px}.dbs-chip{max-width:120px}}
+.dbs-root[data-compact="true"]{gap:1px}
+.dbs-root[data-compact="true"] .dbs-chip.dbs-chip{max-width:82px;padding:0 5px;gap:3px;font-size:12px}
+.dbs-root[data-compact="true"] .dbs-toggle.dbs-toggle{width:28px;min-width:28px;height:28px;padding:0;gap:0;justify-content:center;font-size:0;line-height:0}
+.dbs-root[data-compact="true"] .dbs-toggle.dbs-toggle svg{width:14px;height:14px}
+@container (max-width:540px){.dbs-root{gap:1px}.dbs-chip.dbs-chip{max-width:82px;padding:0 5px;gap:3px;font-size:12px}.dbs-toggle.dbs-toggle{padding:0 5px;gap:3px;font-size:12px}}
+@container (max-width:480px){.dbs-chip.dbs-chip{max-width:78px}.dbs-toggle.dbs-toggle{width:28px;min-width:28px;height:28px;padding:0;gap:0;justify-content:center;font-size:0;line-height:0}.dbs-toggle.dbs-toggle svg{width:14px;height:14px}}
+@media(max-width:600px){.dbs-root{gap:1px}.dbs-chip.dbs-chip{max-width:78px;padding:0 5px;gap:3px;font-size:12px}.dbs-toggle.dbs-toggle{width:28px;min-width:28px;height:28px;padding:0;gap:0;justify-content:center;font-size:0;line-height:0}.dbs-toggle.dbs-toggle svg{width:14px;height:14px}}
 .dbs-tv-inspect{display:inline-flex;align-items:center;justify-content:center;align-self:flex-start;width:26px;height:26px;margin:4px 0 0 4px;padding:0;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;opacity:0;transition:opacity 120ms ease}
 [data-inspect-scope]:focus-within .dbs-tv-inspect,.dbs-tv-inspect:focus-visible{opacity:1}
 @media(hover:hover){[data-inspect-scope]:hover .dbs-tv-inspect{opacity:1}.dbs-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}

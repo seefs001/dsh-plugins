@@ -19,6 +19,18 @@ window.__ModuleLoader__.load({
       claude: 'https://selinlee.github.io/ai-moe-atlas/generated/super-chibi-v1/claude/preview.webp',
     }
     const SIGNS = { idle: '·', thinking: '···', replying: '✎', reading: '▤', searching: '⌕', writing: '</>', terminal: '>_', delegating: '⋈', waiting: '?', done: '✦', error: '!' }
+    function IdleGlyph() {
+      return h('svg', {
+        className: 'dsh-mascot-glyph', viewBox: '0 0 16 16',
+        width: 16, height: 16, fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      },
+      h('path', { d: 'M5.2 4.2 4.2 2.4M10.8 4.2l1-1.8' }),
+      h('rect', { x: 2.5, y: 4, width: 11, height: 9, rx: 4.2 }),
+      h('circle', { cx: 6.2, cy: 8.3, r: 0.9, fill: 'currentColor', stroke: 'none' }),
+      h('circle', { cx: 9.8, cy: 8.3, r: 0.9, fill: 'currentColor', stroke: 'none' }),
+      h('path', { d: 'M6.8 10.6c.7.55 1.7.55 2.4 0' }))
+    }
     const DICTS = {
       zh: {
         label: 'AI 吉祥物',
@@ -165,10 +177,36 @@ window.__ModuleLoader__.load({
       return canvas.toDataURL('image/png')
     }
 
-    function constrain(position, element) {
+    function measureRightInset(node) {
+      if (typeof window === 'undefined' || typeof document === 'undefined') return 0
+      const vw = window.innerWidth
+      if (!Number.isFinite(vw) || vw <= 0) return 0
+      const frame = node?.closest?.('[data-shell-overlay]')?.parentElement ?? document
+      let inset = 0
+      const claim = el => {
+        if (!el || typeof el.getBoundingClientRect !== 'function') return
+        const rect = el.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0 || rect.left <= 0 || rect.left >= vw) return
+        const occupied = vw - rect.left
+        if (occupied > 0 && occupied < vw - 160) inset = Math.max(inset, occupied)
+      }
+      const rightCol = frame.querySelector?.('[data-rightbar-col]')
+      if (rightCol) {
+        claim(rightCol)
+        claim(rightCol.querySelector?.('[data-sidebar-right-open][data-sidebar-right-panel="push"]'))
+      }
+      for (const sp of frame.querySelectorAll?.('[data-session-panel]:not([data-session-panel-motion="exit"])') ?? []) {
+        claim(sp)
+      }
+      return Math.round(inset)
+    }
+
+    function constrain(position, element, minRight = 8) {
       const rect = element.getBoundingClientRect()
+      const maxRight = Math.max(8, window.innerWidth - rect.width - 8)
+      const floorRight = Math.min(Math.max(8, minRight), maxRight)
       return {
-        right: Math.max(8, Math.min(position.right, window.innerWidth - rect.width - 8)),
+        right: Math.max(floorRight, Math.min(position.right, maxRight)),
         bottom: Math.max(8, Math.min(position.bottom, window.innerHeight - rect.height - 8)),
       }
     }
@@ -226,6 +264,7 @@ window.__ModuleLoader__.load({
           const [images, setImages] = React.useState({})
           const [position, setPosition] = React.useState(preferences.position)
           const [dragging, setDragging] = React.useState(false)
+          const [rightInset, setRightInset] = React.useState(0)
           const [narrow, setNarrow] = React.useState(() => window.matchMedia?.('(max-width:600px)').matches === true)
           React.useEffect(() => {
             const query = window.matchMedia?.('(max-width:600px)')
@@ -246,6 +285,75 @@ window.__ModuleLoader__.load({
           })
           const hasPosition = position !== null
           const activeCharacter = facts?.character ?? null
+          const activeSessionId = facts?.sessionId ?? null
+          const hasLiveActivity = Boolean(facts?.activity && facts.activity !== 'idle')
+          React.useLayoutEffect(() => {
+            if (narrow || !activeCharacter || panel !== null || !element.current) {
+              setRightInset(0)
+              return undefined
+            }
+            const node = element.current
+            const frame = node.closest?.('[data-shell-overlay]')?.parentElement ?? null
+            let raf = 0
+            let observedRightCol = null
+            let observedPush = null
+            let observedPanel = null
+            let observedAside = null
+            const sync = () => {
+              raf = 0
+              const next = measureRightInset(node)
+              setRightInset(previous => previous === next ? previous : next)
+              if (ro && frame) {
+                const rightCol = frame.querySelector('[data-rightbar-col]')
+                const pushPanel = rightCol?.querySelector('[data-sidebar-right-open][data-sidebar-right-panel="push"]') ?? null
+                const sessionPanel = frame.querySelector('[data-session-panel]')
+                if (rightCol !== observedRightCol) {
+                  if (observedRightCol) ro.unobserve(observedRightCol)
+                  if (rightCol) ro.observe(rightCol)
+                  observedRightCol = rightCol
+                }
+                if (pushPanel !== observedPush) {
+                  if (observedPush) ro.unobserve(observedPush)
+                  if (pushPanel) ro.observe(pushPanel)
+                  observedPush = pushPanel
+                }
+                if (sessionPanel !== observedPanel) {
+                  if (observedPanel) ro.unobserve(observedPanel)
+                  if (sessionPanel) ro.observe(sessionPanel)
+                  panelMo?.disconnect()
+                  if (sessionPanel && panelMo) panelMo.observe(sessionPanel, { attributes: true, attributeFilter: ['data-session-panel', 'data-session-panel-motion'] })
+                  observedPanel = sessionPanel
+                }
+              }
+              if (asideMo && frame) {
+                const asideHost = frame.querySelector('[data-session-panel-probe]')?.parentElement ?? null
+                if (asideHost !== observedAside) {
+                  asideMo.disconnect()
+                  if (asideHost) asideMo.observe(asideHost, { childList: true })
+                  observedAside = asideHost
+                }
+              }
+            }
+            const schedule = () => { if (!raf) raf = requestAnimationFrame(sync) }
+            const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
+            const frameMo = typeof MutationObserver === 'function' && frame ? new MutationObserver(schedule) : null
+            const asideMo = typeof MutationObserver === 'function' && frame ? new MutationObserver(schedule) : null
+            const panelMo = typeof MutationObserver === 'function' && frame ? new MutationObserver(schedule) : null
+            if (ro && frame) ro.observe(frame)
+            if (frameMo && frame) frameMo.observe(frame, { childList: true, attributes: true, attributeFilter: ['data-rightbar-collapsed', 'data-rightbar-fullscreen', 'style'] })
+            if (frame) frame.addEventListener('transitionend', schedule)
+            window.addEventListener('resize', schedule)
+            sync()
+            return () => {
+              if (raf) cancelAnimationFrame(raf)
+              ro?.disconnect()
+              frameMo?.disconnect()
+              asideMo?.disconnect()
+              panelMo?.disconnect()
+              if (frame) frame.removeEventListener('transitionend', schedule)
+              window.removeEventListener('resize', schedule)
+            }
+          }, [narrow, activeCharacter, panel, activeSessionId, hasLiveActivity])
           React.useLayoutEffect(() => {
             if (narrow || !hasPosition || !activeCharacter || panel !== null) return undefined
             let frame = 0
@@ -319,7 +427,8 @@ window.__ModuleLoader__.load({
             const dx = event.clientX - current.x
             const dy = event.clientY - current.y
             if (!current.next && Math.hypot(dx, dy) < 4) return
-            current.next = constrain({ right: current.right - dx, bottom: current.bottom - dy }, element.current)
+            const minRight = rightInset > 0 ? rightInset + 16 : 8
+            current.next = constrain({ right: current.right - dx, bottom: current.bottom - dy }, element.current, minRight)
             suppressClick.current = true
             setDragging(true)
             setPosition(current.next)
@@ -339,7 +448,8 @@ window.__ModuleLoader__.load({
             event.preventDefault()
             const rect = element.current.getBoundingClientRect()
             const step = event.shiftKey ? 20 : 5
-            const next = constrain({ right: window.innerWidth - rect.right + direction[0] * step, bottom: window.innerHeight - rect.bottom + direction[1] * step }, element.current)
+            const minRight = rightInset > 0 ? rightInset + 16 : 8
+            const next = constrain({ right: window.innerWidth - rect.right + direction[0] * step, bottom: window.innerHeight - rect.bottom + direction[1] * step }, element.current, minRight)
             setPosition(next)
             change({ position: next })
           }
@@ -349,11 +459,25 @@ window.__ModuleLoader__.load({
           const name = character === 'gpt' ? 'GPT' : 'Claude'
           const message = activity === 'idle' ? '' : t(`${character}_${activity}`)
           const activePosition = narrow ? null : position
+          const paneRight = !narrow && rightInset > 0 ? rightInset + 16 : 0
+          const compactMode = preferences.compact || narrow
+          const estimatedWidth = compactMode ? 40 : preferences.size === 'small' ? 130 : 156
+          const maxRight = typeof window !== 'undefined' ? Math.max(8, window.innerWidth - estimatedWidth - 8) : 9999
+          const effectiveRight = activePosition
+            ? Math.min(Math.max(activePosition.right, paneRight || 8), maxRight)
+            : paneRight > 0 ? Math.min(paneRight, maxRight) : null
+          const rootStyle = narrow
+            ? undefined
+            : activePosition
+              ? { right: effectiveRight, bottom: activePosition.bottom, '--mascot-right': `${effectiveRight}px`, '--mascot-bottom': `${activePosition.bottom}px` }
+              : effectiveRight !== null
+                ? { right: effectiveRight, '--mascot-right': `${effectiveRight}px` }
+                : undefined
           const root = {
             ref: element, className: 'dsh-mascot', 'data-character': character, 'data-activity': activity,
             'data-size': preferences.size, 'data-motion': preferences.motion ? 'on' : 'off',
-            'data-compact': preferences.compact || narrow, 'data-dragging': dragging,
-            style: activePosition ? { right: activePosition.right, bottom: activePosition.bottom, '--mascot-right': `${activePosition.right}px`, '--mascot-bottom': `${activePosition.bottom}px` } : undefined,
+            'data-compact': compactMode, 'data-dragging': dragging,
+            style: rootStyle,
             onPointerDownCapture: () => { suppressClick.current = false },
             onClickCapture: event => {
               if (!suppressClick.current || event.detail === 0) return
@@ -395,7 +519,7 @@ window.__ModuleLoader__.load({
               'aria-label': narrow ? `${name} · ${message || t('settings')}` : t('expand'),
               'aria-expanded': narrow ? settings : undefined,
               onClick: narrow ? () => setSettings(v => !v) : () => change({ compact: false }),
-            }, SIGNS[activity]),
+            }, activity === 'idle' ? h(IdleGlyph) : SIGNS[activity]),
             narrow ? settingsPanel : null)
           return h('aside', { ...root, 'aria-label': `${name} · ${t('label')}` },
             h('div', { className: message ? 'dsh-mascot-bubble' : undefined, role: 'status', 'aria-live': ['waiting', 'done', 'error'].includes(activity) ? 'polite' : 'off', 'aria-atomic': true }, message),
@@ -438,11 +562,12 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.dsh-mascot{position:fixed;right:var(--mascot-right);bottom:max(22px,env(safe-area-inset-bottom));width:156px;z-index:20;pointer-events:none;font-family:inherit;color:var(--dsw-alias-label-primary);--mascot-accent:#9580be;--mascot-scale:1;--mascot-right:max(20px,env(safe-area-inset-right))}
-.dsh-mascot[data-compact=true][data-size]{width:40px}
-.dsh-mascot{opacity:.72;transition:opacity .2s}
+.dsh-mascot{position:fixed;right:var(--mascot-right);bottom:max(22px,env(safe-area-inset-bottom));width:156px;z-index:15;pointer-events:none;font-family:inherit;color:var(--dsw-alias-label-primary);--mascot-accent:#9580be;--mascot-scale:1;--mascot-right:max(20px,env(safe-area-inset-right));opacity:.78;transition:opacity .2s,right .16s cubic-bezier(.4,0,.2,1)}
+.dsh-mascot[data-dragging=true]{transition:opacity .2s}
+.dsh-mascot[data-compact=true][data-size]{width:40px;opacity:.92}
 .dsh-mascot:focus-within,.dsh-mascot[data-dragging=true],.dsh-mascot:not([data-activity=idle]){opacity:1}
 @media(hover:hover){.dsh-mascot:hover{opacity:1}}
+body:has([role="dialog"][aria-modal="true"]) .dsh-mascot.dsh-mascot{opacity:0;visibility:hidden;pointer-events:none}
 .dsh-mascot[data-dragging=true] .dsh-mascot-stage,.dsh-mascot[data-dragging=true] .dsh-mascot-mini{cursor:grabbing}
 .dsh-mascot-stage,.dsh-mascot .dsh-mascot-mini{touch-action:none;user-select:none;cursor:grab}
 .dsh-mascot-stage:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:3px;border-radius:var(--dsw-radius-sm,8px)}
@@ -485,7 +610,8 @@ window.__ModuleLoader__.load({
 @media(hover:hover){.dsh-mascot-sizes button:not(.dsh-mascot-size-btn):hover:not([aria-pressed=true]){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .dsh-mascot-panel p{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.55;margin:12px 0 6px}
 .dsh-mascot-panel a{color:var(--dsw-alias-link,var(--dsw-alias-brand-primary));font-size:11px}
-.dsh-mascot-mini{pointer-events:auto;margin-left:auto;width:40px;height:40px;border:0;border-radius:50%;corner-shape:round;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);color:var(--mascot-accent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-panel);font:500 14px var(--ds-font-family-code,ui-monospace,monospace)}
+.dsh-mascot-mini{pointer-events:auto;display:grid;place-items:center;padding:0;margin-left:auto;width:40px;height:40px;border:0;border-radius:50%;corner-shape:round;background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-2));backdrop-filter:var(--dsw-menu-backdrop-filter);-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);color:var(--mascot-accent);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-panel);font:500 14px var(--ds-font-family-code,ui-monospace,monospace)}
+.dsh-mascot-glyph{display:block;flex:none}
 .dsh-mascot-fallback{position:absolute;inset:0;display:grid;place-items:center;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-secondary);font-size:13px}
 .dsh-mascot[data-motion=on] .dsh-mascot-portrait{animation:dsh-mascot-breathe 4s ease-in-out infinite}
 .dsh-mascot[data-motion=on][data-activity=thinking] .dsh-mascot-portrait{animation:dsh-mascot-think 3.2s ease-in-out infinite}
@@ -519,10 +645,10 @@ window.__ModuleLoader__.load({
 @keyframes dsh-mascot-spark{40%{transform:rotate(15deg) scale(1.18)}}
 @keyframes dsh-mascot-shake{25%{transform:translateX(-2px)}75%{transform:translateX(2px)}}
 @keyframes dsh-mascot-blink{50%{opacity:.4}}
-@media(prefers-reduced-motion:reduce){.dsh-mascot *,.dsh-mascot *::before,.dsh-mascot *::after{animation:none!important}}
+@media(prefers-reduced-motion:reduce){.dsh-mascot,.dsh-mascot *,.dsh-mascot *::before,.dsh-mascot *::after{animation:none!important;transition:none!important}}
 @media(max-width:768px),(pointer:coarse){.dsh-mascot-bubble,.dsh-mascot-control,.dsh-mascot-mini{background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));backdrop-filter:none;-webkit-backdrop-filter:none}.dsh-mascot[data-activity=idle] .dsh-mascot-portrait{animation:none}}
 @media(pointer:coarse){.dsh-mascot-control{width:36px;height:36px}.dsh-mascot-sizes button{min-height:36px}}
-@media(max-width:600px){.dsh-mascot{--mascot-right:max(12px,env(safe-area-inset-right));--mascot-bottom:calc(96px + env(safe-area-inset-bottom));bottom:var(--mascot-bottom);--mascot-scale:.7;width:116px}.dsh-mascot[data-size=small]{--mascot-scale:.6;width:106px}.dsh-mascot .dsh-mascot-mini{touch-action:manipulation;cursor:pointer}.dsh-mascot-panel{right:0}.dsh-mascot-bubble{font-size:11px;max-width:120px;padding:6px 9px}}
+@media(max-width:600px){.dsh-mascot{--mascot-right:max(12px,env(safe-area-inset-right));--mascot-top:calc(84px + env(safe-area-inset-top));top:var(--mascot-top);bottom:auto;--mascot-scale:.7;width:116px}.dsh-mascot[data-size=small]{--mascot-scale:.6;width:106px}.dsh-mascot .dsh-mascot-mini{touch-action:manipulation;cursor:pointer}.dsh-mascot[data-compact=true] .dsh-mascot-panel,.dsh-mascot-panel{top:calc(100% + 8px);bottom:auto;right:0;max-height:calc(100dvh - var(--mascot-top) - 56px - env(safe-area-inset-bottom))}.dsh-mascot-bubble{font-size:11px;max-width:120px;padding:6px 9px}body:has([data-session-panel="overlay"]:not([data-session-panel-motion="exit"])) .dsh-mascot.dsh-mascot{opacity:0;visibility:hidden;pointer-events:none}}
 ` },
     },
   }),
