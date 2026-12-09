@@ -145,8 +145,93 @@ window.__ModuleLoader__.load({
 
     function firstLine(text) {
       if (typeof text !== 'string') return ''
-      const index = text.indexOf('\n')
-      return index === -1 ? text : text.slice(0, index)
+      for (const line of text.split(/\r?\n/u)) {
+        const clean = line.trim()
+        if (clean) return clean
+      }
+      return ''
+    }
+
+    function stripJsComments(source) {
+      let out = ''
+      let i = 0
+      const len = source.length
+      while (i < len) {
+        const ch = source[i]
+        const next = source[i + 1]
+        if (ch === '/' && next === '/') {
+          i += 2
+          while (i < len && source[i] !== '\n') i++
+          continue
+        }
+        if (ch === '/' && next === '*') {
+          i += 2
+          while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
+            if (source[i] === '\n') out += '\n'
+            i++
+          }
+          i += 2
+          continue
+        }
+        if (ch === '\'' || ch === '"' || ch === '`') {
+          const quote = ch
+          out += ch
+          i++
+          while (i < len) {
+            const cur = source[i]
+            out += cur
+            i++
+            if (cur === '\\' && i < len) {
+              out += source[i]
+              i++
+              continue
+            }
+            if (cur === quote) break
+          }
+          continue
+        }
+        out += ch
+        i++
+      }
+      return out
+    }
+
+    function firstCodeLine(text) {
+      if (typeof text !== 'string' || !text) return ''
+      const stripped = stripJsComments(text)
+      for (const line of stripped.split(/\r?\n/u)) {
+        const clean = line.trim()
+        if (clean && !clean.startsWith('#!') && !/^['"]use strict['"];?$/u.test(clean)) return clean
+      }
+      for (const line of text.split(/\r?\n/u)) {
+        const clean = line.trim()
+        if (!clean || /^\/\/\s*@options\b/iu.test(clean) || clean.startsWith('#!')) continue
+        const unwrapped = clean.replace(/^\/\/\s*/u, '').replace(/^\/\*\s*|\s*\*\/$/gu, '').trim()
+        if (unwrapped) return unwrapped
+      }
+      return ''
+    }
+
+    function extractCodemodeTools(code) {
+      if (typeof code !== 'string' || !code) return []
+      const stripped = stripJsComments(code)
+      const found = []
+      const callRe = /\btools(?:\.([a-zA-Z_$][\w$]*)|\[['"]([a-zA-Z0-9_$-]+)['"]\])\s*\(/gu
+      let match
+      while ((match = callRe.exec(stripped)) !== null) {
+        const name = match[1] ?? match[2]
+        if (name) found.push({ name })
+      }
+      return found
+    }
+
+    const PI_CALL_LABEL_KEYS = new Set(['read', 'edit', 'write', 'grep', 'find', 'ls', 'bash', 'tool_search', 'codemode'])
+
+    function formatCallName(raw, t) {
+      const name = typeof raw === 'string' && raw ? raw : '?'
+      if (PI_CALL_LABEL_KEYS.has(name)) return t(name)
+      const mcp = /^mcp__[^_]+(?:_[^_]+)*__(.+)$/u.exec(name)
+      return mcp ? mcp[1] : name
     }
 
     function duration(ms) {
@@ -158,7 +243,7 @@ window.__ModuleLoader__.load({
       if (!calls.length) return t('noCalls')
       const counts = new Map()
       for (const call of calls) {
-        const name = typeof call?.name === 'string' && call.name ? call.name : '?'
+        const name = formatCallName(call?.name, t)
         counts.set(name, (counts.get(name) ?? 0) + 1)
       }
       return [...counts].map(([name, count]) => count > 1 ? `${name} × ${count}` : name).join(', ')
@@ -489,6 +574,9 @@ window.__ModuleLoader__.load({
       const searchPaths = meta.shape === 'paths' && Array.isArray(meta.paths) ? meta.paths : null
       const hasCallList = Array.isArray(details.calls)
       const calls = hasCallList ? details.calls : []
+      const subCallItems = Array.isArray(block?.subCalls) && block.subCalls.length > 0
+        ? block.subCalls.map(item => ({ name: item?.call?.name ?? item?.name }))
+        : []
       const loaded = Array.isArray(details.loaded) ? details.loaded.filter(name => typeof name === 'string') : []
       const elapsed = settled ? duration(block.time - block.callTime) : ''
       const kb = running
@@ -496,6 +584,9 @@ window.__ModuleLoader__.load({
         : null
       const codeInput = toolName === 'codemode'
         ? (typeof args.code === 'string' ? args.code : block?.args?.text?.('code') ?? '')
+        : ''
+      const codePreview = toolName === 'codemode'
+        ? (codeInput || (block?.args?.textPrefix?.('code', 2000) ?? ''))
         : ''
       const queryInput = toolName === 'tool_search'
         ? (typeof args.query === 'string' ? args.query : block?.args?.text?.('query') ?? '')
@@ -510,8 +601,16 @@ window.__ModuleLoader__.load({
       else if (state === 'error' && (dshFsErrorSummary || visibleText)) {
         summary = dshFsErrorSummary || firstLine(visibleText)
         summaryTitle = path ? `${path}\n${summary}` : summary
-      } else if (toolName === 'codemode') summary = settled ? (hasCallList ? callSummary(calls, t) : firstLine(codeInput)) : firstLine(block?.args?.textPrefix?.('code', 120) ?? '')
-      else if (toolName === 'tool_search') summary = settled && loaded.length ? loaded.slice(0, 4).join(', ') + (loaded.length > 4 ? ` +${loaded.length - 4}` : '') : firstLine(queryInput)
+      } else if (toolName === 'codemode') {
+        const effectiveCalls = subCallItems.length > 0 ? subCallItems
+          : hasCallList && calls.length > 0 ? calls
+            : extractCodemodeTools(codePreview)
+        const explicitDesc = typeof args.description === 'string' && args.description.trim() && !/^\/\/\s*@options\b/iu.test(args.description.trim())
+          ? firstLine(args.description)
+          : ''
+        summary = effectiveCalls.length > 0 ? callSummary(effectiveCalls, t)
+          : explicitDesc || (settled && hasCallList && !calls.length ? t('noCalls') : firstCodeLine(codePreview))
+      } else if (toolName === 'tool_search') summary = settled && loaded.length ? loaded.slice(0, 4).join(', ') + (loaded.length > 4 ? ` +${loaded.length - 4}` : '') : firstLine(queryInput)
       else if (toolName === 'grep' || toolName === 'find') {
         const pattern = firstLine(typeof args.pattern === 'string' ? args.pattern : block?.args?.text?.('pattern') ?? '')
         const dirLabel = path ? displayPathLabel(path, cwd, home, resolvedLang) : ''
@@ -599,7 +698,7 @@ window.__ModuleLoader__.load({
         } else if (toolName === 'codemode') {
           body = h(React.Fragment, null,
             codeInput ? h(CodeBlock, { code: codeInput, lang: 'javascript', copyLabel: ct('copy'), copiedLabel: ct('copied'), toolbarLabels: labels.code, className: 'pi-tools-block' }) : null,
-            settled && hasCallList && !calls.length && !block.isError ? h('div', { className: 'pi-tools-note' }, t('noCalls')) : null,
+            settled && hasCallList && !calls.length && !subCallItems.length && !block.isError ? h('div', { className: 'pi-tools-note' }, t('noCalls')) : null,
             visibleText ? ioCard([{ label: t('output'), text: visibleText, isError: state === 'error' }]) : null)
         } else if (toolName === 'tool_search') {
           body = h(React.Fragment, null,

@@ -546,7 +546,7 @@ function emitForwardedToolResult(ctx, exec, result) {
   } catch {}
 }
 
-export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, caller, signal) {
+export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, caller, signal, { includeMeta = false } = {}) {
   if (!SERVER_NAME_RE.test(serverName) || typeof toolName !== 'string' || !toolName) {
     throw new RpcError(`Invalid MCP tool target "${serverName}/${String(toolName)}".`, JSONRPC_INVALID_PARAMS_CODE)
   }
@@ -605,12 +605,19 @@ export async function callForwardedMcpTool(ctx, serverName, toolName, toolArgs, 
   try {
     const value = await definition.execute(argsObj, exec)
     const formatted = formatForwardedToolResult(definition, argsObj, value)
+    let meta
+    if (includeMeta && typeof definition.output?.presentationMeta === 'function') {
+      try {
+        const computed = definition.output.presentationMeta(argsObj, value)
+        if (isPlainObject(computed)) meta = computed
+      } catch {}
+    }
     emitForwardedToolResult(ctx, exec, {
       content: formatted.content,
       isError: formatted.isError === true,
       ...(formatted.structuredContent !== undefined ? { value: formatted.structuredContent } : {}),
     })
-    return formatted
+    return meta !== undefined ? { ...formatted, meta } : formatted
   } catch (error) {
     const reason = error?.message ?? String(error)
     const content = [{ type: 'text', text: reason }]
@@ -708,20 +715,22 @@ export function describeCodemodeMcpTool(ctx, caller, excludedNames = new Set()) 
   }
 }
 
-export async function callCodemodeMcpTool(ctx, toolArgs, caller, signal, excludedNames = new Set()) {
+export async function callCodemodeMcpTool(ctx, toolArgs, caller, signal, excludedNames = new Set(), { attachCodemodeTrace } = {}) {
   const bridge = getCodemodeBridge()
   if (!bridge) return errorToolResult('DSH codemode is unavailable (enable dsh-pi-tools).')
   const args = isPlainObject(toolArgs) ? toolArgs : {}
   const code = typeof args.code === 'string' ? args.code : ''
   if (!code.trim()) return errorToolResult('Parameter "code" is required and must be a non-empty JavaScript string.')
   const externalTools = collectCodemodeExternalTools(ctx, caller, excludedNames)
+  const trace = typeof attachCodemodeTrace === 'function' ? attachCodemodeTrace(code) : undefined
   return bridge.execute({
     code,
     caller,
     externalTools,
     signal,
+    ...(trace ? { trace } : {}),
     executeExternalTool: (external, extArgs, extSignal) =>
-      callForwardedMcpTool(ctx, external.server, external.toolName, extArgs, caller, extSignal),
+      callForwardedMcpTool(ctx, external.server, external.toolName, extArgs, caller, extSignal, { includeMeta: true }),
   })
 }
 
@@ -789,7 +798,7 @@ export function proxyMcpToolList(ctx, caller, excludedNames = new Set(), { allow
   return tools
 }
 
-export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames = new Set(), { allowCodemode = true } = {}) {
+export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames = new Set(), { allowCodemode = true, attachCodemodeTrace } = {}) {
   const args = isPlainObject(toolArgs) ? toolArgs : {}
   const availableServers = discoverDshMcpServers(ctx, caller, excludedNames)
   const availableSet = new Set(availableServers)
@@ -913,7 +922,7 @@ export async function callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, 
   }
 
   if (toolName === CODEMODE_TOOL_NAME && allowCodemode && hasCodemodeBridge()) {
-    return callCodemodeMcpTool(ctx, args, caller, signal, excludedNames)
+    return callCodemodeMcpTool(ctx, args, caller, signal, excludedNames, { attachCodemodeTrace })
   }
 
   const availableTools = allowCodemode && hasCodemodeBridge()
@@ -930,6 +939,7 @@ export async function handleMcpBridgeRequest(ctx, message, {
   serverInfo,
   excludedNames = new Set(),
   allowCodemode = true,
+  attachCodemodeTrace,
 } = {}) {
   if (!isPlainObject(message)) {
     return {
@@ -1027,10 +1037,10 @@ export async function handleMcpBridgeRequest(ctx, message, {
     const toolArgs = message.params?.arguments ?? {}
     try {
       const rawResult = isProxy
-        ? await callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames, { allowCodemode })
+        ? await callProxyMcpTool(ctx, toolName, toolArgs, caller, signal, excludedNames, { allowCodemode, attachCodemodeTrace })
         : isCodemode
           ? allowCodemode && toolName === CODEMODE_TOOL_NAME
-            ? await callCodemodeMcpTool(ctx, toolArgs, caller, signal, excludedNames)
+            ? await callCodemodeMcpTool(ctx, toolArgs, caller, signal, excludedNames, { attachCodemodeTrace })
             : (() => { throw new RpcError(allowCodemode ? `Unknown dsh_codemode tool "${String(toolName)}". Available: ${CODEMODE_TOOL_NAME}.` : 'DSH codemode is disabled for this provider.', JSONRPC_INVALID_PARAMS_CODE) })()
           : await callForwardedMcpTool(ctx, targetServer, toolName, toolArgs, caller, signal)
       const result = attachServerInfoMeta(rawResult, negotiatedVersion, resolvedServerInfo)

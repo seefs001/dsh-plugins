@@ -631,13 +631,139 @@ function stripTitlePrefix(title) {
   return title.trim().slice(0, 200)
 }
 
+function stripJsComments(source) {
+  let out = ''
+  let i = 0
+  const len = source.length
+  while (i < len) {
+    const ch = source[i]
+    const next = source[i + 1]
+    if (ch === '/' && next === '/') {
+      i += 2
+      while (i < len && source[i] !== '\n') i++
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      i += 2
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) {
+        if (source[i] === '\n') out += '\n'
+        i++
+      }
+      i += 2
+      continue
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      const quote = ch
+      out += ch
+      i++
+      while (i < len) {
+        const cur = source[i]
+        out += cur
+        i++
+        if (cur === '\\' && i < len) {
+          out += source[i]
+          i++
+          continue
+        }
+        if (cur === quote) break
+      }
+      continue
+    }
+    out += ch
+    i++
+  }
+  return out
+}
+
+function shortToolName(name) {
+  const mcp = /^mcp__[^_]+(?:_[^_]+)*__(.+)$/u.exec(name)
+  return mcp ? mcp[1] : name
+}
+
+function shortBasename(rawPath) {
+  if (typeof rawPath !== 'string') return ''
+  const cleaned = rawPath.trim().replace(/\\/gu, '/').replace(/\/+$/u, '')
+  if (!cleaned) return ''
+  const base = cleaned.split('/').pop() ?? ''
+  return base.length > 36 ? `${base.slice(0, 35)}…` : base
+}
+
+function isDirectiveCodeLine(trimmed) {
+  if (!trimmed) return true
+  if (/^\/\/\s*@options\b/iu.test(trimmed)) return true
+  if (trimmed.startsWith('#!')) return true
+  if (/^['"]use strict['"];?$/u.test(trimmed)) return true
+  return false
+}
+
+export function summarizeCodemodeCode(code) {
+  if (typeof code !== 'string' || !code.trim()) return ''
+  const stripped = stripJsComments(code)
+  const counts = new Map()
+  const callRe = /\btools(?:\.([a-zA-Z_$][\w$]*)|\[['"]([a-zA-Z0-9_$-]+)['"]\])\s*\(/gu
+  let match
+  while ((match = callRe.exec(stripped)) !== null) {
+    const rawName = match[1] ?? match[2]
+    if (!rawName) continue
+    const label = shortToolName(rawName)
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  if (counts.size > 0) {
+    if (counts.size === 1) {
+      const [[onlyTool, total]] = counts
+      if (onlyTool === 'read' || onlyTool === 'edit' || onlyTool === 'write') {
+        const files = []
+        const seen = new Set()
+        const pathRe = /\bpath\s*:\s*(['"])([^'"\n]+)\1/gu
+        let pathMatch
+        while ((pathMatch = pathRe.exec(stripped)) !== null) {
+          const base = shortBasename(pathMatch[2])
+          if (base && !seen.has(base)) {
+            seen.add(base)
+            files.push(base)
+          }
+        }
+        if (files.length > 0) {
+          const preview = files.slice(0, 3).join(', ')
+          const extra = files.length > 3 ? ` +${files.length - 3}` : ''
+          const full = `${onlyTool} (${preview}${extra})`
+          return full.length > 100 ? `${full.slice(0, 99)}…` : full
+        }
+      }
+      const single = total > 1 ? `${onlyTool} × ${total}` : onlyTool
+      return single.length > 100 ? `${single.slice(0, 99)}…` : single
+    }
+    const entries = [...counts]
+    const shown = entries.slice(0, 5).map(([label, count]) => (count > 1 ? `${label} × ${count}` : label))
+    const extra = entries.length > 5 ? ` +${entries.length - 5}` : ''
+    const summary = `${shown.join(', ')}${extra}`
+    return summary.length > 100 ? `${summary.slice(0, 99)}…` : summary
+  }
+  for (const line of stripped.split(/\r?\n/u)) {
+    const clean = line.trim()
+    if (!isDirectiveCodeLine(clean)) return clean.length > 100 ? `${clean.slice(0, 99)}…` : clean
+  }
+  for (const line of code.split(/\r?\n/u)) {
+    const clean = line.trim()
+    if (!clean || isDirectiveCodeLine(clean)) continue
+    const unwrapped = clean.replace(/^\/\/\s*/u, '').replace(/^\/\*\s*|\s*\*\/$/gu, '').trim()
+    if (unwrapped) return unwrapped.length > 100 ? `${unwrapped.slice(0, 99)}…` : unwrapped
+  }
+  return ''
+}
+
 export function mapToolCall(tool, terminal, options) {
   const input = effectiveToolInput(tool)
   const mcp = mcpIdentity(tool ?? {}, options)
   if (mcp) {
     const argsObj = safeObject(mcp.args)
     if ((mcp.server === 'dsh_mcp' || mcp.server === 'dsh_codemode') && mcp.name === 'codemode') {
-      return { name: 'codemode', argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'mcp' }
+      const existingDesc = firstText(argsObj.description)
+      const derivedDesc = !existingDesc && typeof argsObj.code === 'string'
+        ? summarizeCodemodeCode(argsObj.code)
+        : ''
+      const normalized = derivedDesc ? { ...argsObj, description: derivedDesc } : argsObj
+      return { name: 'codemode', argumentsObj: normalized, argumentsJson: JSON.stringify(normalized), originalKind: 'mcp' }
     }
     if (mcp.server === 'dsh_agents' && DSH_DELEGATION_TOOLS.has(mcp.name)) {
       return { name: mcp.name, argumentsObj: argsObj, argumentsJson: JSON.stringify(argsObj), originalKind: 'mcp' }

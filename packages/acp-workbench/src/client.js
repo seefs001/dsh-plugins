@@ -6111,9 +6111,58 @@ window.__ModuleLoader__.load({
         }
         function tvFirstLine(text) {
           if (typeof text !== 'string') return ''
-          for (const line of text.split(/\r?\n/u)) {
-            const clean = line.trim().replace(/^#{1,6}\s+/u, '')
+          const lines = text.split(/\r?\n/u)
+          let i = 0
+          while (i < lines.length && !lines[i].trim()) i++
+          if (i < lines.length && lines[i].trim() === '---') {
+            let end = i + 1
+            while (end < lines.length && lines[end].trim() !== '---') end++
+            if (end < lines.length) i = end + 1
+          }
+          for (; i < lines.length; i++) {
+            const raw = lines[i].trim()
+            if (!raw || /^[-*_]{3,}$/u.test(raw) || /^(?:\/\/|#)\s*@options\b/iu.test(raw)) continue
+            const clean = raw.replace(/^#{1,6}\s+/u, '').trim()
             if (clean) return clean.length > 100 ? `${clean.slice(0, 99)}…` : clean
+          }
+          return ''
+        }
+
+        function tvFirstCodeLine(text) {
+          if (typeof text !== 'string') return ''
+          for (const line of text.split(/\r?\n/u)) {
+            const raw = line.trim()
+            if (!raw || /^(?:\/\/|#)\s*@options\b/iu.test(raw) || raw.startsWith('#!') || /^['"]use strict['"];?$/u.test(raw) || raw.startsWith('//') || /^#(?!\s*include)/u.test(raw)) continue
+            return raw.length > 100 ? `${raw.slice(0, 99)}…` : raw
+          }
+          return tvFirstLine(text)
+        }
+
+        function tvCodemodeSummary(args, block) {
+          const counts = new Map()
+          const pushName = raw => {
+            if (typeof raw !== 'string' || !raw) return
+            const mcp = /^mcp__[^_]+(?:_[^_]+)*__(.+)$/u.exec(raw)
+            const label = mcp ? mcp[1] : raw
+            counts.set(label, (counts.get(label) ?? 0) + 1)
+          }
+          if (Array.isArray(block?.subCalls) && block.subCalls.length > 0) {
+            for (const sub of block.subCalls) pushName(sub?.call?.name ?? sub?.name)
+          }
+          if (counts.size > 0) {
+            return [...counts].slice(0, 5).map(([k, n]) => (n > 1 ? `${k} × ${n}` : k)).join(', ')
+          }
+          const desc = firstText(args?.description)
+          if (desc && !/^\/\/\s*@options\b/iu.test(desc)) return tvFirstLine(desc)
+          const code = typeof args?.code === 'string' ? args.code : ''
+          if (code) {
+            const callRe = /\btools(?:\.([a-zA-Z_$][\w$]*)|\[['"]([a-zA-Z0-9_$-]+)['"]\])\s*\(/gu
+            let m
+            while ((m = callRe.exec(code)) !== null) pushName(m[1] ?? m[2])
+            if (counts.size > 0) {
+              return [...counts].slice(0, 5).map(([k, n]) => (n > 1 ? `${k} × ${n}` : k)).join(', ')
+            }
+            return tvFirstCodeLine(code)
           }
           return ''
         }
@@ -6192,8 +6241,8 @@ window.__ModuleLoader__.load({
           SemanticSearch: { icon: IconSearchOutlineRegular, titleKey: 'tool.semanticSearch', mode: 'search' },
           codebase_search: { icon: IconSearchOutlineRegular, titleKey: 'tool.semanticSearch', mode: 'search' },
           search_tool: { icon: IconSearchOutlineRegular, titleKey: 'tool.searchTool', mode: 'search' },
-          tool_search: { icon: IconSearchOutlineRegular, titleKey: 'tool.toolSearch', mode: 'search' },
-          codemode: { icon: IconCodeOutlineRegular, titleKey: 'tool.codemode', mode: 'workflow' },
+          tool_search: { icon: IconSearchOutlineRegular, titleKey: 'tool.toolSearch', mode: 'search', priority: 5 },
+          codemode: { icon: IconCodeOutlineRegular, titleKey: 'tool.codemode', mode: 'codemode', priority: 5 },
           run_workflow: { icon: IconCodeOutlineRegular, titleKey: 'tool.workflow', mode: 'workflow' },
           manage_task: { icon: IconChecklistOutlineRegular, titleKey: 'tool.task', mode: 'generic' },
           TaskCreate: { icon: IconChecklistOutlineRegular, titleKey: 'tool.task', mode: 'generic' },
@@ -6237,7 +6286,8 @@ window.__ModuleLoader__.load({
             : childSessionId)
         }
 
-        function acpToolSummary(mode, args) {
+        function acpToolSummary(mode, args, block) {
+          if (mode === 'codemode') return tvCodemodeSummary(args, block)
           if (!args) return ''
           if (mode === 'spawn_agent') {
             return [
@@ -6254,7 +6304,7 @@ window.__ModuleLoader__.load({
             return firstText(args.query) || paths.slice(0, 3).join(', ')
           }
           if (mode === 'search') return firstText(args.query, args.Query, args.pattern) || ''
-          if (mode === 'workflow') return firstText(args.Description, args.ScriptPath) || tvFirstLine(args.code) || ''
+          if (mode === 'workflow') return firstText(args.Description, args.ScriptPath) || tvFirstCodeLine(args.Script ?? args.code) || ''
           if (mode === 'schedule') {
             const timing = firstText(args.CronExpression)
               ?? (Number.isFinite(args.DurationSeconds) ? `${args.DurationSeconds}s` : undefined)
@@ -6274,7 +6324,10 @@ window.__ModuleLoader__.load({
             return [firstText(args.Name, args.name), tvFirstLine(args.Description)].filter(Boolean).join(' · ')
           }
           const action = firstText(args.action, args.Action)
-          const detail = firstText(args.subject, args.name, args.Name, args.TaskId, args.CronExpression, args.Prompt, args.description, args.title)
+          const convIds = Array.isArray(args.ConversationIds) ? args.ConversationIds.filter(x => typeof x === 'string' && x.trim()) : EMPTY
+          const targetIds = convIds.length === 1 ? convIds[0] : convIds.length > 1 ? `×${convIds.length}` : undefined
+          const detail = firstText(args.subject, args.name, args.Name, args.TaskId, args.taskId, args.CronExpression, args.Prompt, args.description, args.title, args.command, args.status)
+            ?? targetIds
             ?? (Number.isFinite(args.DurationSeconds) ? `${args.DurationSeconds}s` : undefined)
           const inputPreview = tvFirstLine(args.Input)
           return [action, detail, inputPreview].filter(Boolean).join(' · ')
@@ -6301,7 +6354,7 @@ window.__ModuleLoader__.load({
           const { raw, args } = tvParseArgs(block)
           const output = tvResultText(block)
           const mode = spec?.mode ?? 'generic'
-          const argSummary = acpToolSummary(mode, args)
+          const argSummary = acpToolSummary(mode, args, block)
           const errorLine = state === 'error' && output ? tvFirstLine(output) : ''
           const summaryBase = state === 'stopped' ? tt('tool.stopped')
             : argSummary || errorLine
@@ -6310,7 +6363,7 @@ window.__ModuleLoader__.load({
           const planPath = mode === 'plan' ? firstText(args?.planFilePath) : undefined
           const planText = mode === 'plan' ? firstText(args?.plan) : undefined
           const memoryPaths = mode === 'memory' && Array.isArray(args?.paths) ? args.paths.filter(p => typeof p === 'string' && p.trim()) : EMPTY
-          const workflowScript = mode === 'workflow' ? firstText(args?.Script, args?.code) : undefined
+          const workflowScript = mode === 'workflow' || mode === 'codemode' ? firstText(args?.Script, args?.code) : undefined
           const workflowPath = mode === 'workflow' ? firstText(args?.ScriptPath) : undefined
           const spawned = mode === 'spawn_agent' ? parseJsonSafe(output) : null
           const spawnedId = typeof spawned?.sessionId === 'string' && spawned.sessionId ? spawned.sessionId : null
@@ -6322,11 +6375,12 @@ window.__ModuleLoader__.load({
             ?? (mode === 'spawn_agent' ? firstText(args?.prompt) : undefined)
           const omitted = new Set(
             mode === 'plan' ? ['plan', 'planFilePath']
-              : mode === 'workflow' ? ['Script', 'ScriptPath', 'code']
-                : mode === 'swarm' ? ['brief']
-                  : mode === 'subagent_def' ? ['SystemPrompt']
-                    : mode === 'spawn_agent' ? ['prompt']
-                      : [],
+              : mode === 'codemode' ? ['code', 'description']
+                : mode === 'workflow' ? ['Script', 'ScriptPath', 'code']
+                  : mode === 'swarm' ? ['brief']
+                    : mode === 'subagent_def' ? ['SystemPrompt']
+                      : mode === 'spawn_agent' ? ['prompt']
+                        : [],
           )
           const remainingArgs = args ? omitKeys(args, omitted) : null
           const inputText = remainingArgs ? JSON.stringify(remainingArgs, null, 2)
@@ -6381,7 +6435,7 @@ window.__ModuleLoader__.load({
               proseText ? h('div', { className: 'aw-tv-panel' },
                 h('div', { className: 'aw-tv-prose' }, h(MarkdownText, { text: proseText, labels: mdLabels }))) : null,
               workflowScript ? h('div', { className: 'aw-code-window aw-tv-block' },
-                h(CodeBlock, { code: workflowScript, lang: 'python', copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels })) : null,
+                h(CodeBlock, { code: workflowScript, lang: mode === 'codemode' ? 'javascript' : 'python', copyLabel: labels.copy, copiedLabel: labels.copied, toolbarLabels: labels })) : null,
               inputText || output ? h('div', { className: 'aw-tv-io' },
                 inputText ? h('div', { className: 'aw-tv-io-sec' },
                   h('span', { className: 'aw-tv-io-label' }, tt('input')),
@@ -6533,8 +6587,8 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({ name: 'conversation.chat.turnTail', id: 'acp-reply-collapse', order: 10, locale: NS, inject: sessionId => ({ sessionId }) }, AcpTurnReplyToggle))
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'grep', priority: GREP_PATHS_PRIORITY, locale: 'conversation' }, GrepPathsRow))
         ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'ask_user_question', priority: ASK_QA_PRIORITY, locale: NS }, AcpAskQuestionRow))
-        for (const key of Object.keys(ACP_TOOLVIEW_SPECS)) {
-          ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key, priority: -5, locale: NS }, AcpCustomToolRow))
+        for (const [key, spec] of Object.entries(ACP_TOOLVIEW_SPECS)) {
+          ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key, priority: spec.priority ?? -5, locale: NS }, AcpCustomToolRow))
         }
 
 

@@ -122,8 +122,30 @@ class SessionStoreCache {
   }
 }
 
+function safeCloneArgs(value) {
+  if (!isPlainObject(value)) return {}
+  try {
+    return structuredClone(value)
+  } catch {
+    return { ...value }
+  }
+}
+
+function sanitizeTraceContent(content) {
+  if (!Array.isArray(content)) return [{ type: 'text', text: '' }]
+  return content.map(block => {
+    if (!isPlainObject(block)) {
+      return { type: 'text', text: typeof block === 'string' ? block : JSON.stringify(block) }
+    }
+    if (block.type === 'image' && !Object.hasOwn(block, 'attachment')) {
+      return { type: 'text', text: `[image: ${typeof block.mimeType === 'string' && block.mimeType ? block.mimeType : 'image'}]` }
+    }
+    return block
+  })
+}
+
 class AcpNestedCalls {
-  constructor({ ctx, parentExec, piTools, externalTools, executeExternalTool, maxParallel, structuredErrors }) {
+  constructor({ ctx, parentExec, piTools, externalTools, executeExternalTool, maxParallel, structuredErrors, trace }) {
     this.ctx = ctx
     this.parentExec = parentExec
     this.piTools = piTools
@@ -131,6 +153,7 @@ class AcpNestedCalls {
     this.executeExternalTool = executeExternalTool
     this.maxParallel = maxParallel
     this.structuredErrors = structuredErrors
+    this.trace = trace ?? null
     this.queue = []
     this.running = new Set()
     this.exclusive = false
@@ -171,6 +194,28 @@ class AcpNestedCalls {
     }
   }
 
+  emitTraceStart(callId, name, argsObj) {
+    if (typeof this.trace?.onStart !== 'function') return
+    try {
+      this.trace.onStart({ subCallId: callId, name, arguments: safeCloneArgs(argsObj) })
+    } catch {}
+  }
+
+  emitTraceFinish(callId, name, argsObj, { isError, content, meta, error }) {
+    if (typeof this.trace?.onFinish !== 'function') return
+    try {
+      this.trace.onFinish({
+        subCallId: callId,
+        name,
+        arguments: safeCloneArgs(argsObj),
+        isError: isError === true,
+        content: sanitizeTraceContent(content),
+        ...(meta !== undefined ? { meta } : {}),
+        ...(isError && error ? { error } : {}),
+      })
+    } catch {}
+  }
+
   async execute({ callId, name, args, signal }) {
     const argsObj = isPlainObject(args) ? args : {}
     const piTool = this.piTools.get(name)
@@ -187,30 +232,42 @@ class AcpNestedCalls {
         token,
         deferContext() {},
       }
+      this.emitTraceStart(callId, name, argsObj)
       if (typeof this.ctx?.waterfall === 'function') {
         try {
           const gate = await this.ctx.waterfall('tools/pre-execute', exec, () => Promise.resolve({ kind: 'allow' }))
           const decision = await resolvePreExecuteDecision(this.ctx, exec, gate)
           if (decision.kind === 'cancel' || decision.kind === 'deny') {
             const reason = decision.reason ?? (decision.kind === 'cancel' ? 'Tool call cancelled.' : 'Tool call denied by DSH policy.')
+            const content = [{ type: 'text', text: reason }]
+            this.emitTraceFinish(callId, name, argsObj, { isError: true, content })
             return {
               toolCall: { id: callId, name, arguments: argsObj },
               isError: true,
-              result: { content: [{ type: 'text', text: reason }] },
+              result: { content },
             }
           }
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error)
+          const content = [{ type: 'text', text: reason }]
+          this.emitTraceFinish(callId, name, argsObj, { isError: true, content })
           return {
             toolCall: { id: callId, name, arguments: argsObj },
             isError: true,
-            result: { content: [{ type: 'text', text: reason }] },
+            result: { content },
           }
         }
       }
       try {
         const value = await piTool.execute(argsObj, exec)
         const content = Array.isArray(value?.content) ? value.content : [{ type: 'text', text: JSON.stringify(value ?? null) }]
+        let meta
+        if (typeof piTool.output?.presentationMeta === 'function') {
+          try {
+            meta = piTool.output.presentationMeta(argsObj, value)
+          } catch {}
+        }
+        this.emitTraceFinish(callId, name, argsObj, { isError: false, content, meta })
         return {
           toolCall: { id: callId, name, arguments: argsObj },
           isError: false,
@@ -223,11 +280,13 @@ class AcpNestedCalls {
         const authored = this.structuredErrors.get(token)
         this.structuredErrors.delete(token)
         const message = error instanceof Error ? error.message : String(error)
+        const content = authored?.content ?? [{ type: 'text', text: message }]
+        this.emitTraceFinish(callId, name, argsObj, { isError: true, content })
         return {
           toolCall: { id: callId, name, arguments: argsObj },
           isError: true,
           result: {
-            content: authored?.content ?? [{ type: 'text', text: message }],
+            content,
             ...(authored?.value !== undefined ? { structuredContent: authored.value } : {}),
           },
         }
@@ -236,15 +295,19 @@ class AcpNestedCalls {
 
     const external = this.externalTools.get(name)
     if (external && typeof this.executeExternalTool === 'function') {
+      const prepared = prepareArguments(external.scriptTool, argsObj, { callId })
+      this.emitTraceStart(callId, name, prepared)
       try {
-        const prepared = prepareArguments(external.scriptTool, argsObj, { callId })
         const rawResult = await this.executeExternalTool(external, prepared, signal)
         const content = Array.isArray(rawResult?.content)
           ? rawResult.content
           : [{ type: 'text', text: typeof rawResult === 'string' ? rawResult : JSON.stringify(rawResult ?? null) }]
+        const isError = rawResult?.isError === true
+        const meta = isPlainObject(rawResult?.meta) ? rawResult.meta : undefined
+        this.emitTraceFinish(callId, name, prepared, { isError, content, meta })
         return {
           toolCall: { id: callId, name, arguments: prepared },
-          isError: rawResult?.isError === true,
+          isError,
           result: {
             content,
             ...(rawResult?.structuredContent !== undefined ? { structuredContent: rawResult.structuredContent } : {}),
@@ -252,10 +315,12 @@ class AcpNestedCalls {
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
+        const content = [{ type: 'text', text: message }]
+        this.emitTraceFinish(callId, name, prepared, { isError: true, content })
         return {
-          toolCall: { id: callId, name, arguments: argsObj },
+          toolCall: { id: callId, name, arguments: prepared },
           isError: true,
-          result: { content: [{ type: 'text', text: message }] },
+          result: { content },
         }
       }
     }
@@ -340,7 +405,7 @@ function buildRuntime(ctx, config, createDirectTools) {
     }
   }
 
-  const execute = async ({ code, caller, externalTools = [], executeExternalTool, signal } = {}) => {
+  const execute = async ({ code, caller, externalTools = [], executeExternalTool, signal, trace } = {}) => {
     if (disposed) {
       return { isError: true, content: [{ type: 'text', text: 'DSH codemode bridge is no longer active.' }] }
     }
@@ -381,6 +446,7 @@ function buildRuntime(ctx, config, createDirectTools) {
       executeExternalTool,
       maxParallel: config.maxParallel ?? 10,
       structuredErrors,
+      trace,
     })
     readTracker.beginBatch(callId)
     let writes
@@ -428,6 +494,7 @@ function buildRuntime(ctx, config, createDirectTools) {
       readTracker.takeBatch(callId)
       controller.abort(new Error('Script completed'))
       await nested.drain()
+      try { trace?.finish?.() } catch {}
       active.delete(callRecord)
       done.resolve()
     }

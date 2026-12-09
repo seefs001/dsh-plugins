@@ -918,6 +918,7 @@ class AcpTurn {
     this.cachedMcpServers = null
     this.toolByAcpId = new Map()
     this.toolByDshId = new Map()
+    this.pendingCodemodeSinks = []
     this.interactions = new Map()
     this.toolsSeen = new Set()
     this.agySubagentLaunches = []
@@ -1081,7 +1082,102 @@ class AcpTurn {
     record.tool = mergeToolUpdate(record.tool, folded)
     recordAgySubagentLaunch(this.agySubagentLaunches, record.tool)
     if (isToolTerminal(record.tool)) record.done = true
+    this.tryBindPendingCodemodeSink(record)
     return record
+  }
+
+  codemodeCodeOf(record) {
+    if (!record || record.isSubCall || record.syntheticTodo || record.syntheticQuestion || record.resultLogged) return null
+    const mapped = record.mapped ?? mapToolCall(record.tool, record.terminal, this.toolMapOptions())
+    if (mapped?.name !== 'codemode') return null
+    return typeof mapped.argumentsObj?.code === 'string' ? mapped.argumentsObj.code : ''
+  }
+
+  bindCodemodeSink(record, sink) {
+    record.codemodeSink = sink
+    sink.record = record
+    if (record.callLogged) this.flushCodemodeSink(record)
+  }
+
+  tryBindPendingCodemodeSink(record) {
+    if (!record || record.codemodeSink || !this.pendingCodemodeSinks.length) return
+    const recCode = this.codemodeCodeOf(record)
+    if (recCode === null) return
+    let idx = recCode ? this.pendingCodemodeSinks.findIndex(item => item.code === recCode) : -1
+    if (idx === -1 && (record.callLogged || record.done) && this.pendingCodemodeSinks.length === 1) {
+      idx = 0
+    }
+    if (idx === -1) return
+    const [sink] = this.pendingCodemodeSinks.splice(idx, 1)
+    this.bindCodemodeSink(record, sink)
+  }
+
+  flushCodemodeSink(record) {
+    const sink = record?.codemodeSink
+    if (!record?.callLogged || !sink || !sink.pending.length) return
+    const rootCallId = this.rootCallIdFor(record)
+    const items = sink.pending.splice(0, sink.pending.length)
+    for (const item of items) {
+      const ev = item.ev
+      const subCallId = `${record.dshCallId}:${ev.subCallId}`
+      if (item.kind === 'start') {
+        try {
+          this.agent.session.append('tool/ptc-dispatch-start', {
+            rootCallId,
+            parentCallId: record.dshCallId,
+            subCallId,
+            name: ev.name,
+            arguments: ev.arguments,
+          })
+        } catch {}
+      } else {
+        try {
+          this.agent.session.append('tool/ptc-dispatch', {
+            rootCallId,
+            parentCallId: record.dshCallId,
+            subCallId,
+            name: ev.name,
+            arguments: ev.arguments,
+            isError: ev.isError === true,
+            ...(ev.isError && ev.error ? { error: ev.error } : {}),
+            content: ev.content,
+            ...(ev.meta !== undefined ? { meta: ev.meta } : {}),
+          })
+        } catch {}
+      }
+    }
+  }
+
+  attachCodemodeExecution(code) {
+    const turn = this
+    const sink = {
+      code: typeof code === 'string' ? code : '',
+      record: null,
+      pending: [],
+      onStart(ev) {
+        if (turn.cleaned) return
+        sink.pending.push({ kind: 'start', ev })
+        if (sink.record?.callLogged) turn.flushCodemodeSink(sink.record)
+      },
+      onFinish(ev) {
+        if (turn.cleaned) return
+        sink.pending.push({ kind: 'finish', ev })
+        if (sink.record?.callLogged) turn.flushCodemodeSink(sink.record)
+      },
+      finish() {
+        if (sink.record?.callLogged) turn.flushCodemodeSink(sink.record)
+      },
+    }
+    for (const record of this.toolByAcpId.values()) {
+      if (record.codemodeSink) continue
+      const recCode = this.codemodeCodeOf(record)
+      if (recCode !== null && recCode && recCode === sink.code) {
+        this.bindCodemodeSink(record, sink)
+        return sink
+      }
+    }
+    this.pendingCodemodeSinks.push(sink)
+    return sink
   }
 
   ensureCatalogNames(agent) {
@@ -1613,6 +1709,7 @@ class AcpTurn {
   async cleanup(endReason) {
     if (this.cleaned) return
     this.cleaned = true
+    this.pendingCodemodeSinks.length = 0
     this.readyDeferred.resolve(false)
     this.settleOpenSubCalls({ aborted: this.controller.signal.aborted })
     if (this.controller.signal.aborted && this.steeredMessageIds.size > 0 && this.agent?.inbox?.remove) {
@@ -1666,6 +1763,8 @@ class AcpTurn {
     entry.committing = true
     const record = entry.record
     if (record && !record.isSubCall) {
+      this.tryBindPendingCodemodeSink(record)
+      this.flushCodemodeSink(record)
       for (const child of record.subCalls) {
         if (!child.subFinished) this.emitSubCallResult(child, record, options)
       }
@@ -1749,6 +1848,8 @@ class AcpTurn {
       if (entry.record) {
         entry.record.callLogged = true
         this.flushSubCalls(entry.record)
+        this.tryBindPendingCodemodeSink(entry.record)
+        this.flushCodemodeSink(entry.record)
       }
     }
     for (const entry of entries) {
@@ -2433,6 +2534,12 @@ export class NativeAcp {
 
   forwardedMcpServerNames(agent, providerOrRoute) {
     return this.delegation.forwardedServerNames(agent, providerOrRoute)
+  }
+
+  attachCodemodeExecution(caller, code) {
+    const turn = caller ? (this.active.get(caller.id) ?? caller[EXECUTOR_BRIDGE]?.turn) : null
+    if (!turn || turn.cleaned) return undefined
+    return turn.attachCodemodeExecution(code)
   }
 
   hasRunningChildren(agent) {

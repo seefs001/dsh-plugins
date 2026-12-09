@@ -1174,6 +1174,7 @@ export class DelegationHub {
           headers: req.headers,
           excludedNames: this.excludedForwardServersFor(binding.providerId),
           allowCodemode: this.isCodemodeAllowedFor(binding.providerId),
+          attachCodemodeTrace: code => this.native.attachCodemodeExecution(caller, code),
         })
         const headers = { ...sessionHeader, ...outcome.headers }
         if (outcome.body === null) {
