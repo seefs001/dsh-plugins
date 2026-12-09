@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isWithinDir } from './dsh-fs.js'
 import { parseFrontmatterDoc } from './fs-store.js'
 import {
+  CANVAS_FILE_RE,
   MAX_DESC_BYTES,
   MAX_NOTE_BYTES,
   MAX_TITLE_LEN,
@@ -12,6 +13,7 @@ import {
   defaultStageForProject,
   findTaskIds,
   firstStartedStage,
+  isAutoLinkCandidateFile,
   isClosedCategory,
   labelsForProject,
   normalizeCwd,
@@ -41,7 +43,6 @@ const MAX_TITLE_INPUT_CHARS = 8_000
 const TITLE_HEAD_CHARS = 6_000
 const TITLE_TAIL_CHARS = 1_800
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const CANVAS_FILE_RE = /\.canvas\.(?:tsx|html|svg)$/i
 const REMOTE_URL_RE = /^(?:https?|data|blob|file):/i
 const INTERNAL_LABEL_ID_RE = /^lbl_[a-z0-9_-]+$/i
 const PATH_ARG_KEYS = ['path', 'file_path', 'target_file', 'Path', 'filePath', 'targetPath', 'file']
@@ -181,6 +182,7 @@ function buildWindowedTranscript(turns) {
 export function extractSessionContext(events) {
   const turns = []
   const rawPaths = []
+  const deliverablePaths = []
   let lastUsed = null
   let pending = null
   let fallbackSource = null
@@ -212,6 +214,7 @@ export function extractSessionContext(events) {
     }
     if (ev.type === 'deliverables/presented') {
       collectPathsFromArgs({ files: ev.data?.files }, rawPaths)
+      collectPathsFromArgs({ files: ev.data?.files }, deliverablePaths)
       continue
     }
     if (ev.type === 'tool/call') {
@@ -250,6 +253,7 @@ export function extractSessionContext(events) {
     transcript: buildWindowedTranscript(turns),
     turnCount: turns.length,
     rawPaths,
+    deliverablePaths,
     sessionTitle,
     eventCwd,
     lastRoute: pending ?? lastUsed ?? fallbackSource,
@@ -265,7 +269,7 @@ function deriveCanvasTitleFromName(fileName) {
     .join(' ') || fileName
 }
 
-async function verifyWorkspaceCandidates(rawPaths, effectiveCwd) {
+async function verifyWorkspaceCandidates(rawPaths, effectiveCwd, deliverablePaths = []) {
   if (!effectiveCwd || !Array.isArray(rawPaths) || rawPaths.length === 0) return []
   const logicalRoot = resolve(effectiveCwd)
   let realRoot
@@ -276,6 +280,12 @@ async function verifyWorkspaceCandidates(rawPaths, effectiveCwd) {
   } catch {
     return []
   }
+
+  const deliverableSet = new Set(
+    (Array.isArray(deliverablePaths) ? deliverablePaths : [])
+      .filter(p => typeof p === 'string' && p.trim())
+      .map(p => p.trim()),
+  )
 
   const orderedUnique = []
   const seenRaw = new Set()
@@ -289,7 +299,8 @@ async function verifyWorkspaceCandidates(rawPaths, effectiveCwd) {
     orderedUnique.push(trimmed)
   }
 
-  orderedUnique.sort((a, b) => Number(CANVAS_FILE_RE.test(b)) - Number(CANVAS_FILE_RE.test(a)))
+  const candidateRank = p => (CANVAS_FILE_RE.test(p) ? 2 : (deliverableSet.has(p) ? 1 : 0))
+  orderedUnique.sort((a, b) => candidateRank(b) - candidateRank(a))
 
   const verified = []
   const seenKey = new Set()
@@ -319,7 +330,7 @@ async function verifyWorkspaceCandidates(rawPaths, effectiveCwd) {
     if (!info.isFile()) continue
 
     const relPath = relative(realRoot, realTarget).split(sep).join('/')
-    if (!relPath || relPath === '.git' || relPath.startsWith('.git/')) continue
+    if (!isAutoLinkCandidateFile(relPath, { fromDeliverable: deliverableSet.has(raw) })) continue
     const kind = CANVAS_FILE_RE.test(relPath) ? 'canvas' : 'file'
     const key = `${kind}:${relPath}`
     if (seenKey.has(key)) continue
@@ -744,13 +755,15 @@ function buildPrompt({
       '- Propose refined/updated fields for the target task based on the conversation decisions, scope changes, and progress.',
       '- Merge new decisions, findings, and acceptance criteria into `description` as a clean structured Markdown Spec without discarding still-valid original spec sections. Never paste raw chat transcripts.',
       '- Preserve unchanged fields from the target task as-is.',
-      '- Pick `statusId` from the chosen project\'s stages; pick realistic `priority` (`urgent|high|medium|low|none`; avoid overusing `urgent`).',
+      '- Pick `statusId` from the chosen project\'s stages based on the latest conversation state: not started -> `unstarted`, work is incomplete or blocked waiting on the user\'s answer, design choice, or approval to proceed -> waiting stage (e.g. `Needs Me`), actively progressing without waiting on the user -> first `started` stage (e.g. `In Progress`), requested deliverable and checks are complete for user review (even if the reply asks routine post-delivery sign-offs like diff review, commit/push, restart, or optional follow-ups) -> `Review` stage. Pick realistic `priority` (`urgent|high|medium|low|none`; avoid overusing `urgent`).',
       '- Prefer existing `labelIds` from the project/global labels. Only put up to 2 concise names in `suggestedNewLabels` if genuinely needed.',
       '- Set `dueAt` to `YYYY-MM-DD` only if an explicit deadline is stated or already set; otherwise `null`.',
       includeSubtasks
         ? '- Propose `newSubtasks` (max 10) only for newly identified actionable subtasks, excluding duplicates of existing subtasks.'
         : '- Do NOT propose subtasks or output `newSubtasks`. Merge any newly identified steps or checklist items into `description` instead.',
-      '- Propose `newLinks` only from `verifiedCandidateLinks` using exact `kind` and `ref`, excluding resources already linked on the target task.',
+      '- `newLinks` is for Linked Docs & Canvases ONLY: task-specific design docs, specs, plans, RFCs, analysis writeups, canvases, or memorials directly authored for or governing this task.',
+      '- Propose `newLinks` ONLY from `verifiedCandidateLinks` using exact `kind` and `ref`, excluding resources already linked on the target task.',
+      '- Default `newLinks` to `[]` when `verifiedCandidateLinks` is empty or contains no genuine task-specific doc, canvas, or memorial (most tasks need no new links). NEVER link source code files, config/manifest files, agent instruction/skill files (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`), or general repo docs (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`) merely read for context; mention code paths inside `description` instead.',
       '- Optionally include a concise `note` only if there is a meaningful progress or decision log entry worth adding; otherwise set `note` to `""`.',
       '',
       'Required JSON response shape:',
@@ -768,7 +781,7 @@ function buildPrompt({
           ...(includeSubtasks
             ? { newSubtasks: [{ title: 'string', description: 'string', priority: 'none | low | medium | high | urgent' }] }
             : {}),
-          newLinks: [{ kind: 'file | canvas | memorial', ref: 'exact ref from verifiedCandidateLinks' }],
+          newLinks: [{ kind: 'file | canvas | memorial', ref: 'exact ref from verifiedCandidateLinks; use [] when no task doc/canvas/memorial applies' }],
           note: 'optional concise note or empty string',
         },
       }, null, 2),
@@ -792,12 +805,14 @@ function buildPrompt({
       : ['- Do NOT generate subtasks or output a `subtasks` field. Keep all actionable steps and acceptance criteria as a Markdown checklist inside `description`.']),
     '- Write a crisp imperative `title` and a structured Markdown Spec in `description` (goal/background, key decisions, scope, acceptance checklist). Never dump raw chat logs.',
     '- Pick a valid `projectId` from board metadata (prefer the `isCurrentWorkspace: true` project unless the conversation clearly targets another listed project).',
-    '- Pick a valid `statusId` from that project\'s stages: planning/not started -> `unstarted`, active or already-in-flight implementation -> `started` (prefer `started` when the session is actively working), ready for review -> `Review` stage. NEVER choose a `completed` or `cancelled` stage for newly created tasks.',
+    '- Pick a valid `statusId` from that project\'s stages based on the latest conversation state: planning/not started -> `unstarted`, work is incomplete or blocked waiting on the user\'s answer, design choice, or approval to proceed -> waiting stage (e.g. `Needs Me`), active or already-in-flight work without waiting on the user -> first `started` stage (e.g. `In Progress`), requested deliverable and checks are complete for user review (even if the reply asks routine post-delivery sign-offs like diff review, commit/push, restart, or optional follow-ups) -> `Review` stage. NEVER choose a `completed` or `cancelled` stage for newly created tasks.',
     '- Pick a realistic `priority` (`urgent|high|medium|low|none`; do not overuse `urgent`).',
     '- Prefer existing `labelIds` from that project/global labels. Only include up to 2 `suggestedNewLabels` when genuinely needed.',
     '- Set `parentTaskId` ONLY if the task is clearly a child of an existing task listed in `activeSessionTask` or `mentionedTasks` within the SAME project; otherwise `null`.',
     '- Set `dueAt` to `YYYY-MM-DD` ONLY if the conversation explicitly states a deadline (resolve relative dates against today); otherwise `null`.',
+    '- `links` is for Linked Docs & Canvases ONLY: task-specific design docs, specs, plans, RFCs, analysis writeups, canvases, or memorials directly authored for or governing the task.',
     '- Pick `links` ONLY from `verifiedCandidateLinks` using exact `kind` and `ref`. Do not invent paths or IDs.',
+    '- Default `links` to `[]` when `verifiedCandidateLinks` is empty or contains no genuine task-specific doc, canvas, or memorial (most coding or bugfix tasks should have `links: []`). NEVER link source code files, config/manifest files, agent instruction/skill files (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`), or general repo docs (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`) merely read for context; reference code paths inside `description` instead.',
     '- Include a 1-sentence `summary` explaining what was extracted.',
     '',
     'Required JSON response shape:',
@@ -814,7 +829,7 @@ function buildPrompt({
           labelIds: ['valid label id'],
           suggestedNewLabels: ['optional new label name'],
           parentTaskId: 'existing task id in same project | null',
-          links: [{ kind: 'file | canvas | memorial', ref: 'exact ref from verifiedCandidateLinks' }],
+          links: [{ kind: 'file | canvas | memorial', ref: 'exact ref from verifiedCandidateLinks; use [] when no task doc/canvas/memorial applies' }],
           ...(includeSubtasks
             ? { subtasks: [{ title: 'string', description: 'string', priority: 'none | low | medium | high | urgent' }] }
             : {}),
@@ -1221,7 +1236,7 @@ export async function generateTasksFromSession(ctx, {
   const workspaceProject = effectiveCwd ? resolveProject(state, null, effectiveCwd) : null
 
   const [fileCandidates, memorialCandidates] = await Promise.all([
-    verifyWorkspaceCandidates(extracted.rawPaths, effectiveCwd),
+    verifyWorkspaceCandidates(extracted.rawPaths, effectiveCwd, extracted.deliverablePaths),
     discoverSessionMemorials(dshHome, sessionId),
   ])
   const candidateLinks = [...memorialCandidates, ...fileCandidates]

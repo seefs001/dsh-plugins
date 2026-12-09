@@ -7,9 +7,10 @@ import { promisify } from 'node:util'
 import { attachDshFsHostRuntime, canonicalizeNearest, getDshHomeDir } from './dsh-fs.js'
 import { createBoardFsStore } from './fs-store.js'
 import { generateTaskTitle, generateTasksFromSession } from './generator.js'
-import { createRuntimeTracker } from './runtime.js'
+import { createRuntimeTracker, hasPendingInbox } from './runtime.js'
 import {
   ASSET_MEDIA_TYPES,
+  CANVAS_EXTENSIONS,
   DOMAIN_SPEC,
   EVIDENCE_ATTACHMENT_KINDS,
   MAX_BULK_ITEMS,
@@ -17,6 +18,7 @@ import {
   MEMORIAL_SUBTYPES,
   OpError,
   PRIORITIES,
+  SKIP_SCAN_DIRS,
   STAGE_CATEGORIES,
   STALE_GATES,
   applyOp,
@@ -27,7 +29,10 @@ import {
   formatMidTurnBindSyncNotice,
   formatPreStepContext,
   getSessionStaleStatus,
+  isCanvasFileName,
   isClosedCategory,
+  isDiscoverableDocFileName,
+  isRepoMetaDocFileName,
   needsActiveSync,
   normalizeCwd,
   pruneState,
@@ -149,8 +154,6 @@ const MAX_IMAGE_RESULTS = 60
 const MAX_SCAN_VISITS = 1600
 const MAX_SCAN_DEPTH = 4
 const MAX_PREVIEW_BYTES = 64 * 1024
-const CANVAS_EXTENSIONS = ['.canvas.tsx', '.canvas.html', '.canvas.svg']
-const DOC_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.rst', '.adoc', '.org', '.pdf', '.html', '.htm', '.svg'])
 const IMAGE_FILE_MIME_BY_EXT = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -160,26 +163,6 @@ const IMAGE_FILE_MIME_BY_EXT = {
   '.svg': 'image/svg+xml',
 }
 const RASTER_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif'])
-const SKIP_SCAN_DIRS = new Set([
-  'node_modules',
-  '.git',
-  'dist',
-  'build',
-  'out',
-  '.next',
-  '.nuxt',
-  '.turbo',
-  '.cache',
-  'coverage',
-  '.pnpm-store',
-  '.venv',
-  'venv',
-  '__pycache__',
-  'target',
-  '.idea',
-  '.vscode',
-  '.dsh',
-])
 const BINARY_PREVIEW_EXTS = new Set([
   '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico',
   '.zip', '.gz', '.tar', '.tgz', '.wasm', '.exe', '.dll', '.so', '.dylib',
@@ -509,21 +492,12 @@ function normalizeWriteOp(args) {
   return op
 }
 
-function isCanvasFileName(fileName) {
-  return typeof fileName === 'string' && CANVAS_EXTENSIONS.some(ext => fileName.endsWith(ext))
-}
-
 function stripCanvasExt(fileName) {
+  const lower = fileName.toLowerCase()
   for (const ext of CANVAS_EXTENSIONS) {
-    if (fileName.endsWith(ext)) return fileName.slice(0, -ext.length)
+    if (lower.endsWith(ext)) return fileName.slice(0, -ext.length)
   }
   return fileName
-}
-
-function isDocFileName(fileName) {
-  if (typeof fileName !== 'string' || !fileName) return false
-  if (isCanvasFileName(fileName)) return true
-  return DOC_EXTENSIONS.has(extname(fileName).toLowerCase())
 }
 
 function toPosixRelative(rootDir, fullPath) {
@@ -565,10 +539,14 @@ async function deriveCanvasTitle(filePath) {
     .join(' ') || stem
 }
 
+const TASK_DOC_DIR_RE = /^(?:docs?|plans?|specs?|rfcs?|adrs?|notes?)\//i
+
 function docPriorityRank(relPath) {
-  if (!relPath.includes('/')) return 0
-  if (relPath.startsWith('docs/') || relPath.startsWith('doc/')) return 1
-  return 2 + (relPath.split('/').length - 1)
+  const depth = relPath.split('/').length - 1
+  if (isRepoMetaDocFileName(relPath)) return 100 + depth
+  if (TASK_DOC_DIR_RE.test(relPath)) return 0
+  if (depth === 0) return 1
+  return 2 + depth
 }
 
 async function discoverWorkspaceResources(cwd, query = '') {
@@ -668,7 +646,7 @@ async function discoverWorkspaceResources(cwd, query = '') {
           }
         }
       }
-      if (files.length >= MAX_DOC_RESULTS || !isDocFileName(entry.name)) continue
+      if (files.length >= MAX_DOC_RESULTS || !isDiscoverableDocFileName(entry.name)) continue
       const relPath = toPosixRelative(root, fullPath)
       if (seenFiles.has(relPath)) continue
       const title = basename(relPath)
@@ -1322,7 +1300,7 @@ export function apply(ctx) {
     return outcome
   }
 
-  const beforeTurnReady = (sessionId, live) => {
+  const beforeTurnReady = (sessionId, live, onSkipOrFail) => {
     const pending = pendingMidTurnSync.get(sessionId)
     if (!pending) return false
     pendingMidTurnSync.delete(sessionId)
@@ -1336,25 +1314,68 @@ export function apply(ctx) {
     const prevInjected = injectedBySession.get(sessionId)
     const curFingerprint = taskContextFingerprint(state, activeTask)
     if (prevInjected && prevInjected.taskId === activeTask.id && prevInjected.fingerprint === curFingerprint) return false
-    const text = formatMidTurnBindSyncNotice(state, activeTask, { tasksDir: fsStore.tasksDir, mode: pending.mode })
-    if (!text) return false
-    const ident = taskIdentifier(state, activeTask)
-    try {
-      live.followup(deepFreeze({
-        id: randomUUID(),
-        role: 'user',
-        content: [{ type: 'text', text }],
-        source: {
-          kind: SOURCE_KIND,
-          form: 'notice',
-          summary: `Sync bound task [${ident}]`,
-        },
-      }))
-      rememberInjected(sessionId, state, activeTask)
-      return true
-    } catch {
-      return false
+    const endSeq = live.session?.seq
+    const deliver = () => {
+      if (closed) return
+      const currentLive = ctx.get?.('agents')?.get?.(sessionId)
+      if (!currentLive || currentLive !== live || typeof currentLive.followup !== 'function' || !isAcpSession(currentLive)) {
+        onSkipOrFail?.()
+        return
+      }
+      if (endSeq !== undefined && currentLive.session?.seq !== endSeq) return
+      if (currentLive.status === 'running' || hasPendingInbox(currentLive)) return
+      const curState = latestState
+      if (!curState) {
+        onSkipOrFail?.()
+        return
+      }
+      const curActiveId = curState.sessionLinks?.[sessionId]?.activeTaskId ?? null
+      if (!curActiveId || curActiveId !== pending.taskId) {
+        onSkipOrFail?.()
+        return
+      }
+      const curTask = curState.tasks.find(t => t.id === curActiveId)
+      if (!curTask || !needsActiveSync(curState, curTask)) {
+        onSkipOrFail?.()
+        return
+      }
+      const latestInjected = injectedBySession.get(sessionId)
+      const latestFingerprint = taskContextFingerprint(curState, curTask)
+      if (latestInjected && latestInjected.taskId === curTask.id && latestInjected.fingerprint === latestFingerprint) {
+        onSkipOrFail?.()
+        return
+      }
+      const text = formatMidTurnBindSyncNotice(curState, curTask, { tasksDir: fsStore.tasksDir, mode: pending.mode })
+      if (!text) {
+        onSkipOrFail?.()
+        return
+      }
+      const ident = taskIdentifier(curState, curTask)
+      try {
+        currentLive.followup(deepFreeze({
+          id: randomUUID(),
+          role: 'user',
+          content: [{ type: 'text', text }],
+          source: {
+            kind: SOURCE_KIND,
+            form: 'notice',
+            summary: `Sync bound task [${ident}]`,
+          },
+        }))
+        rememberInjected(sessionId, curState, curTask)
+      } catch (error) {
+        ctx.logger?.warn?.(`task-board: mid-turn sync followup failed for ${sessionId}: ${error?.message ?? error}`)
+        onSkipOrFail?.()
+      }
     }
+    const waitIdle = typeof live.whenIdle === 'function'
+      ? Promise.resolve().then(() => live.whenIdle())
+      : Promise.resolve()
+    void waitIdle.then(deliver, error => {
+      ctx.logger?.warn?.(`task-board: mid-turn sync wait failed for ${sessionId}: ${error?.message ?? error}`)
+      onSkipOrFail?.()
+    })
+    return true
   }
 
   const handleTurnStart = async sessionId => {
@@ -2839,7 +2860,7 @@ export function apply(ctx) {
           setActive: { type: 'boolean', description: 'link_session: mark linked task as active for the session.' },
           setActiveSession: { type: 'boolean', description: 'create: whether to mark linked session active.' },
           makePrimary: { type: 'boolean', description: 'link_session: set session as primarySessionId.' },
-          kind: { type: 'string', description: 'link_resource / unlink_resource: memorial, canvas, or file; add_evidence: evidence kind slug (e.g. check, runtime_verify).' },
+          kind: { type: 'string', description: 'link_resource / unlink_resource: memorial, canvas, file (task doc/spec/diagram only, not source code or AGENTS.md/SKILL.md), or github; add_evidence: evidence kind slug (e.g. check, runtime_verify).' },
           evidenceKind: { type: 'string', description: 'add_evidence: alias for kind.' },
           evidenceId: { type: 'string', description: 'add_evidence / delete_evidence: evidence id.' },
           summary: { type: 'string', description: 'add_evidence: concise verification summary.' },
@@ -2864,7 +2885,7 @@ export function apply(ctx) {
           specRev: { type: 'integer', description: 'ack_spec: acknowledged publishedSpecRev.' },
           staleGate: { type: 'string', enum: STALE_GATES, description: 'create_project / update_project: stale spec gate mode (off, warn, block).' },
           requiredEvidences: { type: 'array', items: { type: 'string' }, description: 'create_project / update_project: required verification evidence kinds for completion.' },
-          ref: { type: 'string', description: 'link_resource / unlink_resource: memorial id, canvas path, or workspace file path.' },
+          ref: { type: 'string', description: 'link_resource / unlink_resource: memorial id, canvas path, GitHub PR/Issue URL, or workspace document path (specs/plans/docs/diagrams, not source code or agent instruction files).' },
           subtype: { type: 'string', enum: MEMORIAL_SUBTYPES, description: 'link_resource: memorial subtype (doc or board).' },
           linkId: { type: 'string', description: 'unlink_resource: linked resource id.' },
           expectedVersion: { type: 'integer', description: 'Optimistic concurrency version check.' },

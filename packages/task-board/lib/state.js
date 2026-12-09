@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 
 export const STAGE_CATEGORIES = ['unstarted', 'started', 'completed', 'cancelled']
 export const TURN_END_MOVES = ['off', 'waiting', 'review']
@@ -9,6 +9,87 @@ export const STALE_GATES = ['off', 'warn', 'block']
 export const PRIORITIES = ['none', 'low', 'medium', 'high', 'urgent']
 export const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
 export const LINK_KINDS = ['memorial', 'canvas', 'file', 'github']
+export const CANVAS_EXTENSIONS = ['.canvas.tsx', '.canvas.html', '.canvas.svg']
+export const CANVAS_FILE_RE = /\.canvas\.(?:tsx|html|svg)$/i
+export const DOC_EXTENSIONS = new Set(['.md', '.markdown', '.mdx', '.txt', '.rst', '.adoc', '.org', '.pdf', '.html', '.htm', '.svg'])
+export const AUTO_LINK_DOC_EXTENSIONS = new Set(['.md', '.markdown', '.mdx', '.txt', '.rst', '.adoc', '.org', '.pdf'])
+export const DELIVERABLE_EXTRA_EXTENSIONS = new Set(['.html', '.htm', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif'])
+export const SKIP_SCAN_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  'out',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.cache',
+  'coverage',
+  '.pnpm-store',
+  '.venv',
+  'venv',
+  '__pycache__',
+  'target',
+  '.idea',
+  '.vscode',
+  '.dsh',
+])
+export const EXCLUDED_DOC_FILENAMES = new Set([
+  'agents.md',
+  'agents.override.md',
+  'claude.md',
+  'claude.local.md',
+  'gemini.md',
+  'copilot.md',
+  'copilot-instructions.md',
+  'skill.md',
+  'role.md',
+  '_schema.md',
+  'license.md',
+  'license.txt',
+  'third_party_licenses.txt',
+  'icon.svg',
+  'favicon.svg',
+])
+export const REPO_META_DOC_RE = /^(?:readme(?:\.[a-z0-9_-]+)?|contributing|changelog|history|code_of_conduct|security)\.(?:md|markdown|mdx|txt|rst)$/i
+
+export function isCanvasFileName(fileName) {
+  return typeof fileName === 'string' && CANVAS_EXTENSIONS.some(ext => fileName.toLowerCase().endsWith(ext))
+}
+
+export function isExcludedDocFileName(fileName) {
+  if (typeof fileName !== 'string' || !fileName) return true
+  return EXCLUDED_DOC_FILENAMES.has(basename(fileName).toLowerCase())
+}
+
+export function isRepoMetaDocFileName(fileName) {
+  if (typeof fileName !== 'string' || !fileName) return false
+  return REPO_META_DOC_RE.test(basename(fileName))
+}
+
+export function isDiscoverableDocFileName(fileName) {
+  if (typeof fileName !== 'string' || !fileName) return false
+  if (isCanvasFileName(fileName)) return true
+  if (isExcludedDocFileName(fileName)) return false
+  return DOC_EXTENSIONS.has(extname(fileName).toLowerCase())
+}
+
+export function isAutoLinkCandidateFile(relPath, { fromDeliverable = false } = {}) {
+  if (typeof relPath !== 'string' || !relPath) return false
+  if (CANVAS_FILE_RE.test(relPath)) return true
+  const segments = relPath.split('/').filter(Boolean)
+  if (segments.length === 0) return false
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]
+    if (seg.startsWith('.') || SKIP_SCAN_DIRS.has(seg)) return false
+  }
+  const fileName = segments[segments.length - 1]
+  if (isExcludedDocFileName(fileName)) return false
+  if (!fromDeliverable && isRepoMetaDocFileName(fileName)) return false
+  const ext = extname(fileName).toLowerCase()
+  if (AUTO_LINK_DOC_EXTENSIONS.has(ext)) return true
+  return fromDeliverable && DELIVERABLE_EXTRA_EXTENSIONS.has(ext)
+}
 export const MEMORIAL_SUBTYPES = ['doc', 'board']
 export const GITHUB_SUBTYPES = ['pr', 'issue']
 export const EVIDENCE_ATTACHMENT_KINDS = ['image', 'canvas', 'memorial', 'file', 'url']
@@ -64,7 +145,7 @@ export const DEFAULT_KICKOFF_TEMPLATES = {
     '{{links}}',
     '{{/links}}',
     '',
-    '阶段推进、子任务完成或遇到阻塞时，请更新 `~/.dsh/fs/board/tasks/{{id}}.md` 同步看板状态。',
+    '阶段推进、子任务完成时请同步 `~/.dsh/fs/board/tasks/{{id}}.md`；仅在任务未完成且被我的回答、方案拍板或前置授权阻塞时移至 Needs Me；主交付与检查全部完成后直接移至 Review（末尾例行询问 diff 验收、提交、重启或可选后续不算阻塞）。',
   ].join('\n'),
   en: [
     'Work on board task [{{id}}] {{title}}.',
@@ -82,7 +163,7 @@ export const DEFAULT_KICKOFF_TEMPLATES = {
     '{{links}}',
     '{{/links}}',
     '',
-    'Keep progress updated in `~/.dsh/fs/board/tasks/{{id}}.md` when milestones complete or blockers appear.',
+    'Keep `~/.dsh/fs/board/tasks/{{id}}.md` in sync as milestones complete; move to Needs Me only when work is incomplete or blocked on my answer, decision, or approval to proceed; move to Review once the requested deliverable and checks are complete (routine post-delivery sign-offs such as diff review, commit/push, restart, or optional follow-ups still belong in Review).',
   ].join('\n'),
 }
 
@@ -301,6 +382,40 @@ function normalizeDueAt(value) {
 
 const GITHUB_SHORT_RE = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/
 const GITHUB_URL_RE = /^https?:\/\/[^/\s]+\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(pull|issues)\/(\d+)(?:[/?#].*)?$/i
+const GITHUB_FS_PATH_RE = /^\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/(pull|issues)\/([1-9]\d{0,9})(?:\/.*)?$/i
+
+function safeGithubPathSegment(raw) {
+  const text = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+  if (!text) return ''
+  return text.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '_').slice(0, 120)
+}
+
+export function githubFsPathForUrl(rawUrl, subtype) {
+  if (typeof rawUrl !== 'string') return null
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return null
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return null
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
+  const match = GITHUB_FS_PATH_RE.exec(parsed.pathname)
+  if (!match) return null
+  const [, rawOwner, rawRepo, rawSegment, rawNumber] = match
+  if (rawOwner === '.' || rawOwner === '..' || rawRepo === '.' || rawRepo === '..') return null
+  const rawHost = parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname
+  const host = safeGithubPathSegment(rawHost)
+  const owner = safeGithubPathSegment(rawOwner)
+  const repo = safeGithubPathSegment(rawRepo)
+  if (!host || !owner || !repo) return null
+  const kind = subtype === 'pr' || subtype === 'issue'
+    ? subtype
+    : (rawSegment.toLowerCase() === 'pull' ? 'pr' : 'issue')
+  const bucket = kind === 'pr' ? 'prs' : 'issues'
+  return `~/.dsh/ro/github/${host}/${owner}/${repo}/${bucket}/${rawNumber}/detail.md`
+}
 
 export function inferGithubSubtype(ref, rawSubtype) {
   if (rawSubtype === 'pr' || rawSubtype === 'issue') return rawSubtype
@@ -2917,16 +3032,39 @@ export function needsActiveSync(state, task) {
   return state.tasks.some(sub => sub.parentTaskId === task.id && !isClosedCategory(stageById.get(sub.statusId)?.category))
 }
 
+function formatStageRef(stage) {
+  if (!stage) return ''
+  return stage.name ? `${stage.id} (${stage.name})` : stage.id
+}
+
 function syncPolicyStages(state, task) {
   const projectStages = stagesForProject(state, task.projectId)
   const completedStage = projectStages.find(s => s.category === 'completed') ?? null
   const waitingStage = waitingStageForProject(state, task.projectId)
   const reviewStage = reviewStageForProject(state, task.projectId)
   return {
+    waitingStage,
+    completedStage,
+    reviewStage,
     waitingStageId: waitingStage?.id ?? '',
     completedStageId: completedStage?.id ?? '',
     reviewStageId: reviewStage?.id ?? '',
   }
+}
+
+function buildStageTransitionRule({ waitingStage, reviewStage }) {
+  const waitingRef = formatStageRef(waitingStage)
+  const reviewRef = formatStageRef(reviewStage)
+  if (waitingRef && reviewRef) {
+    return `Stage rule: set stage to ${waitingRef} only when work is incomplete or blocked waiting for the user's answer, design choice, or approval to proceed. Set ${reviewRef} once the requested deliverable and checks are complete for user review, even if the reply asks routine post-delivery confirmations (diff review, git commit/push, service restart, optional browser check, or optional follow-ups).`
+  }
+  if (waitingRef) {
+    return `Stage rule: set stage to ${waitingRef} only when work is incomplete or blocked waiting for the user's answer, design choice, or approval to proceed.`
+  }
+  if (reviewRef) {
+    return `Stage rule: set ${reviewRef} once the requested deliverable and checks are complete for user review.`
+  }
+  return ''
 }
 
 export function formatTaskSnapshot(state, task, { heading, tasksDir } = {}) {
@@ -2975,7 +3113,9 @@ export function formatTaskSnapshot(state, task, { heading, tasksDir } = {}) {
         : (link.kind === 'github' && link.subtype ? `github/${link.subtype}` : link.kind)
       const label = clampBytes(link.title, 100)
       const refText = clampBytes(link.ref, 180)
-      return `  - [${tag}] ${label} (${refText})`
+      const fsPath = link.kind === 'github' ? githubFsPathForUrl(link.ref, link.subtype) : null
+      const refPart = fsPath ? `${refText} | ${fsPath}` : refText
+      return `  - [${tag}] ${label} (${refPart})`
     })
     lines.push(`Linked resources (${links.length}):\n${items.join('\n')}`)
   }
@@ -2996,7 +3136,7 @@ export function formatTaskSnapshot(state, task, { heading, tasksDir } = {}) {
   return lines.join('\n')
 }
 
-export function formatTaskPointers(state, { activeTask, mentionedTasks, tasksDir } = {}) {
+export function formatTaskPointers(state, { activeTask, mentionedTasks, tasksDir, omitCadenceRule = false } = {}) {
   const rows = []
   const seen = new Set()
   const stageById = new Map(state.stages.map(s => [s.id, s]))
@@ -3028,20 +3168,23 @@ export function formatTaskPointers(state, { activeTask, mentionedTasks, tasksDir
       ]))
     }
     if (needsActiveSync(state, activeTask)) {
-      const { waitingStageId, completedStageId, reviewStageId } = syncPolicyStages(state, activeTask)
+      const stages = syncPolicyStages(state, activeTask)
+      const { waitingStageId, completedStageId, reviewStageId, completedStage } = stages
       const policyAttrs = [
         `task="${escapeXmlAttr(activeIdent)}"`,
         waitingStageId ? `waiting-stage="${escapeXmlAttr(waitingStageId)}"` : null,
         reviewStageId ? `review-stage="${escapeXmlAttr(reviewStageId)}"` : null,
         completedStageId ? `completed-stage="${escapeXmlAttr(completedStageId)}"` : null,
       ].filter(Boolean).join(' ')
+      const completedRef = formatStageRef(completedStage)
       const subDirective = subtasks.length > 0
-        ? ` and mark each completed subtask done${completedStageId ? ` (set stage to ${completedStageId})` : ''}`
+        ? ` and mark each completed subtask done${completedRef ? ` (set stage to ${completedRef})` : ''}`
         : ''
-      const stageRule = waitingStageId && reviewStageId
-        ? ` Set stage to ${waitingStageId} when work is incomplete and needs user input, decision, or unblock; only set ${reviewStageId} when implementation and checks are complete and ready for user review.`
-        : (waitingStageId ? ` Set stage to ${waitingStageId} when blocked or waiting on user input.` : '')
-      const policyText = `This session is bound to ${activeIdent}. Keep ${activeIdent} (stage, notes/evidences)${subDirective} in sync via task files or board_write as milestones complete and before ending your turn.${stageRule} Piggyback board updates in the same tool turn as your last substantive edit or check; never spend an extra solo turn just to update the card or inspect *.error.json.`
+      const stageRule = buildStageTransitionRule(stages)
+      const cadenceRule = omitCadenceRule
+        ? ''
+        : ' Prefer piggybacking board updates with your last substantive tool call; if a stage change is still pending before your final reply, update the card before replying rather than leaving it stale. Never spend an extra turn solely to inspect *.error.json.'
+      const policyText = `This session is bound to ${activeIdent}. Keep ${activeIdent} (stage, notes/evidences)${subDirective} in sync via task files or board_write as milestones complete and before ending your turn.${stageRule ? ` ${stageRule}` : ''}${cadenceRule}`
       rows.push(`  <sync-policy ${policyAttrs}>${escapeXmlText(policyText)}</sync-policy>`)
     }
   }
@@ -3062,10 +3205,16 @@ export function formatMidTurnBindSyncNotice(state, task, { tasksDir = null, mode
   const subHint = openSubs.length > 0
     ? ` and mark any completed subtasks done (${openSubs.length} open subtask${openSubs.length === 1 ? '' : 's'} listed below)`
     : ''
+  const stages = syncPolicyStages(state, task)
+  const waitingRef = formatStageRef(stages.waitingStage)
+  const reviewRef = formatStageRef(stages.reviewStage)
+  const stageHint = waitingRef && reviewRef
+    ? ` Set stage to ${waitingRef} only if work is incomplete or blocked on the user's answer, decision, or approval to proceed; set ${reviewRef} if the requested deliverable and checks are complete for user review, even when the reply asks routine post-delivery confirmations (diff review, git commit/push, restart, or optional follow-ups).`
+    : (waitingRef ? ` Set stage to ${waitingRef} only if work is incomplete or blocked on the user's answer, decision, or approval to proceed.` : '')
   const lead = mode === 'subtasks'
-    ? `Subtasks for bound task [${ident}] were updated while your previous turn was running. Review your completed work, update [${ident}] (stage, notes/evidences if appropriate)${subHint}.`
-    : `Task [${ident}] was bound to this session while your previous turn was running. Review the work you just completed, update [${ident}] (stage, notes/evidences if appropriate)${subHint}.`
-  const pointers = formatTaskPointers(state, { activeTask: task, mentionedTasks: [], tasksDir })
+    ? `Subtasks for bound task [${ident}] were updated while your previous turn was running. Review your previous reply and completed work, update [${ident}] (stage, notes/evidences if appropriate)${subHint}, then reply in one brief sentence without redoing the task.${stageHint}`
+    : `Task [${ident}] was bound to this session while your previous turn was running. Review your previous reply and completed work, update [${ident}] (stage, notes/evidences if appropriate)${subHint}, then reply in one brief sentence without redoing the task.${stageHint}`
+  const pointers = formatTaskPointers(state, { activeTask: task, mentionedTasks: [], tasksDir, omitCadenceRule: true })
   return pointers ? `${lead}\n\n${pointers}` : lead
 }
 
@@ -3112,11 +3261,13 @@ export function formatPreStepContext(state, { activeTask, mentionedTasks, tasksD
   if (sections.length === 0) {
     return tasksDir ? formatTaskPointers(state, { activeTask, mentionedTasks: dedupedMentions, tasksDir }) : null
   }
-  const inlineText = `${header}\n\n${sections.join('\n\n')}`
-  if (tasksDir && Buffer.byteLength(inlineText, 'utf8') > INLINE_CONTEXT_THRESHOLD_BYTES) {
+  const bodyText = sections.join('\n\n')
+  const baseInlineText = `${header}\n\n${bodyText}`
+  if (tasksDir && Buffer.byteLength(baseInlineText, 'utf8') > INLINE_CONTEXT_THRESHOLD_BYTES) {
     return formatTaskPointers(state, { activeTask, mentionedTasks: dedupedMentions, tasksDir })
   }
-  return inlineText
+  const activeStageRule = activeSync ? buildStageTransitionRule(syncPolicyStages(state, activeTask)) : ''
+  return activeStageRule ? `${header}\n${activeStageRule}\n\n${bodyText}` : baseInlineText
 }
 
 export function taskContextFingerprint(state, task) {
@@ -3191,7 +3342,14 @@ export function buildKickoffPrompt(state, task, { lang = 'en', template } = {}) 
     title: typeof task.title === 'string' ? task.title : '',
     description: typeof task.description === 'string' ? task.description.trim() : '',
     subtasks: subtasks.map(s => `- [${stageById.get(s.statusId)?.category === 'completed' ? 'x' : ' '}] ${taskIdentifier(state, s)} ${s.title}`).join('\n'),
-    links: links.slice(0, 12).map(l => `- [${l.kind === 'memorial' ? `memorial/${l.subtype ?? 'doc'}` : l.kind}] ${l.title} (${l.ref})`).join('\n'),
+    links: links.slice(0, 12).map(l => {
+      const tag = l.kind === 'memorial'
+        ? `memorial/${l.subtype ?? 'doc'}`
+        : (l.kind === 'github' && l.subtype ? `github/${l.subtype}` : l.kind)
+      const fsPath = l.kind === 'github' ? githubFsPathForUrl(l.ref, l.subtype) : null
+      const refPart = fsPath ? `${l.ref} | ${fsPath}` : l.ref
+      return `- [${tag}] ${l.title} (${refPart})`
+    }).join('\n'),
     notes: notes.slice(-5).map(n => `- (${n.author}) ${clampBytes(n.body, 300)}`).join('\n'),
     project: project?.name ?? '',
     project_key: project?.key ?? 'TASK',

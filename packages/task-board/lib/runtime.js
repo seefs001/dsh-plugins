@@ -1,7 +1,7 @@
 const MAX_RUNTIME_ENTRIES = 300
 const DISMISSIBLE_ATTENTION_REASONS = new Set(['error', 'max_tokens', 'blocked'])
 
-function hasPendingInbox(agent) {
+export function hasPendingInbox(agent) {
   const inbox = agent?.inbox
   if (!inbox) return false
   if (inbox.hasPending === true) return true
@@ -70,13 +70,17 @@ export function createRuntimeTracker(ctx, options = {}) {
     return false
   }
 
-  const completeTurnReady = (sid, live = ctx.get?.('agents')?.get?.(sid)) => {
-    if (beforeTurnReady && beforeTurnReady(sid, live) === true) {
+  const completeTurnReady = (sid, live = ctx.get?.('agents')?.get?.(sid), epoch = turnEpochs.get(sid)) => {
+    const markReady = () => {
+      if (disposed || turnEpochs.get(sid) !== epoch || attention.has(sid)) return
+      setEntry(sid, { state: 'ready' })
+      if (onTurnReady) void onTurnReady(sid)
+    }
+    if (beforeTurnReady && beforeTurnReady(sid, live, markReady) === true) {
       setEntry(sid, { state: 'running' })
       return
     }
-    setEntry(sid, { state: 'ready' })
-    if (onTurnReady) void onTurnReady(sid)
+    markReady()
   }
 
   const deferForSubagents = (sid, agent, epoch) => {
@@ -113,7 +117,7 @@ export function createRuntimeTracker(ctx, options = {}) {
         if (onChange) onChange(sid)
         return
       }
-      completeTurnReady(sid, live)
+      completeTurnReady(sid, live, epoch)
     }, () => {
       if (disposed) return
       if (waitingSubagents.get(sid) === epoch) {
@@ -243,7 +247,7 @@ export function createRuntimeTracker(ctx, options = {}) {
       deferForSubagents(sid, live, epoch)
       return
     }
-    completeTurnReady(sid, live)
+    completeTurnReady(sid, live, epoch)
   })
 
   return {

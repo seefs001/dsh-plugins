@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const {
-      Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, Menu, Modal, Pill, TextShimmer, Toast, Tooltip,
+      Button, Checkbox, DisclosureRow, HoverCard, HoverCardGroup, Input, InspectButton, Menu, Pill, TextShimmer, Toast, Tooltip,
       IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular,
       IconEllipsisOutlineRegular, IconInspectOutlineRegular, IconLinkOutlineRegular, IconPlusOutlineRegular,
       IconRightUpOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular, IconWarningTriangleOutlineRegular,
@@ -505,7 +505,7 @@ window.__ModuleLoader__.load({
     }
 
     function createBoardStore(ctx) {
-      let snap = { loaded: false, loading: false, error: null, rev: 0, state: null, runtime: {}, capabilities: {}, selectedTaskId: null, pendingTaskRef: null, navSeq: 0, sessionContexts: {}, genBySession: {} }
+      let snap = { loaded: false, loading: false, error: null, rev: 0, state: null, runtime: {}, capabilities: {}, selectedTaskId: null, pendingTaskRef: null, returnSessionId: '', navSeq: 0, sessionContexts: {}, genBySession: {} }
       const listeners = new Set()
       const genControllers = new Map()
       let channel = null
@@ -705,16 +705,20 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function openBoard(taskRef, switchPanel = true) {
+      function openBoard(taskRef, switchPanel = true, fromSessionId = '') {
+        const returnSessionId = fromSessionId || activeSessionId || ctx.get('sessions')?.activeSessionId?.getSnapshot?.() || snap.returnSessionId || ''
         if (taskRef) {
           const resolved = resolveTaskId(snap.state, taskRef)
           emit({
             ...snap,
             selectedTaskId: resolved ?? taskRef,
             pendingTaskRef: resolved ? null : taskRef,
+            returnSessionId,
             navSeq: snap.navSeq + 1,
           })
           if (!resolved || !snap.loaded) void refresh({ force: true, sessionId: activeSessionId })
+        } else if (returnSessionId && snap.returnSessionId !== returnSessionId) {
+          emit({ ...snap, returnSessionId })
         }
         if (switchPanel) ctx.get('layout')?.selectPanel?.(PANEL_ID)
       }
@@ -893,6 +897,11 @@ window.__ModuleLoader__.load({
         const modalSubs = new Set()
         const subModal = fn => { modalSubs.add(fn); return () => { modalSubs.delete(fn) } }
         const setModal = next => { modalState = next; for (const fn of modalSubs) fn() }
+        const peekTask = (taskRef, sid = '') => {
+          if (!taskRef) return
+          void loadViews()?.catch?.(() => {})
+          setModal({ kind: 'peek', taskRef, sessionId: sid || ctx.get('sessions')?.activeSessionId?.getSnapshot?.() || '' })
+        }
 
         let toastState = null
         let toastSeq = 0
@@ -1019,13 +1028,9 @@ window.__ModuleLoader__.load({
             },
             open ? h('div', { className: 'tbc-tv-body' },
               taskRefs.length > 0 ? h('div', { className: 'tbc-tv-pills' },
-                taskRefs.map(ref => (Pill
-                  ? h(Pill, { key: ref.id, className: 'tbc-tv-pill', onClick: () => store.openBoard(ref.id) },
-                    h('span', { className: 'tbc-e' }, ref.label), h(IconRightUpOutlineRegular, { size: 11 }))
-                  : h('button', {
-                    key: ref.id, type: 'button', className: 'tbc-tv-pill',
-                    onClick: () => store.openBoard(ref.id),
-                  }, h('span', { className: 'tbc-e' }, ref.label), h(IconRightUpOutlineRegular, { size: 11 }))))) : null,
+                taskRefs.map(ref => h(Pill || 'button', {
+                  key: ref.id, ...(Pill ? {} : { type: 'button' }), className: 'tbc-tv-pill', onClick: () => peekTask(ref.id, sessionId),
+                }, h('span', { className: 'tbc-e' }, ref.label), h(IconRightUpOutlineRegular, { size: 11 })))) : null,
               h('div', { className: 'tbc-io' },
                 inText ? h('div', { className: 'tbc-is' }, h('span', { className: 'tbc-il' }, tr('tvIn')), h('span', { className: 'tbc-t' }, inText)) : null,
                 inText && outText ? h('span', { className: 'tbc-idv', 'aria-hidden': true }) : null,
@@ -1044,8 +1049,8 @@ window.__ModuleLoader__.load({
           const settled = phase === 'result' && block && 'kind' in block
           const call = settled ? block.call : block
           let args = null
-          try { const p = JSON.parse(call?.argsRaw ?? '{}'); if (p && typeof p === 'object' && !isArr(p)) args = p } catch {}
-          const text = settled && isArr(block.content) ? block.content.filter(i => i.type === 'text').map(i => i.text).join('\n') : ''
+          try { const p = JSON.parse(call?.argsRaw ?? '{}'); if (p && typeof p === 'object' && !Array.isArray(p)) args = p } catch {}
+          const text = settled && Array.isArray(block.content) ? block.content.filter(i => i.type === 'text').map(i => i.text).join('\n') : ''
           const hit = settled && !block.isError && block.error?.code !== 'interrupted' && isBoardFsTouch(toolName, args, block, text)
           React.useEffect(() => {
             if (!hit) return
@@ -1166,7 +1171,11 @@ window.__ModuleLoader__.load({
 
           const openOnBoard = taskId => {
             dismissOverlay?.()
-            store.openBoard(taskId)
+            store.openBoard(taskId, true, sessionId)
+          }
+          const peek = taskId => {
+            dismissOverlay?.()
+            peekTask(taskId, sessionId)
           }
 
           const startGen = (mode, targetTaskId = '', focus = '', includeSubtasks) => {
@@ -1278,7 +1287,7 @@ window.__ModuleLoader__.load({
             icon: dot(activeStageColor, 'tbc-dt tbc-dt-row'),
             title: activeTask.title,
             detail: [activeIdent, projectLabelOf(activeTask)].filter(Boolean).join(' · '),
-            onClick: () => openOnBoard(activeTask.id),
+            onClick: () => peek(activeTask.id),
             menu: h(Menu, {
               open: actMenuOpen, onClose: () => setActMenuOpen(false), portal: true, dense: true, align: 'end',
               anchor: h('button', {
@@ -1387,7 +1396,7 @@ window.__ModuleLoader__.load({
                           : h('input', { type: 'checkbox', checked: done, disabled: busy, 'aria-label': sub.title, onChange: () => toggleSub(sub) })),
                       title: sub.title,
                       titleCls: done ? 'tbc-dn' : undefined,
-                      onClick: () => openOnBoard(sub.id),
+                      onClick: () => peek(sub.id),
                       trailProps: {
                         className: isDel ? 'tbc-ra is-open' : 'tbc-ra',
                         onPointerEnter: () => setHoverBusyId(sub.id),
@@ -1477,7 +1486,7 @@ window.__ModuleLoader__.load({
                     title: mt.title,
                     titleCls: isClosed(mtStage?.category) ? 'tbc-dn' : undefined,
                     detail: mtDetail,
-                    onClick: () => openOnBoard(mt.id),
+                    onClick: () => peek(mt.id),
                     trailProps: {
                       className: 'tbc-ra',
                       onPointerEnter: () => setHoverBusyId(mt.id),
@@ -1507,36 +1516,6 @@ window.__ModuleLoader__.load({
           ]
         }
 
-        function UnlinkConfirmModal({ sessionId, taskId, ident, title, onClose, t: stT }) {
-          const tr = stT ?? t
-          const [busy, setBusy] = React.useState(false)
-          const [err, setErr] = React.useState('')
-          const confirm = async () => {
-            if (busy) return
-            setBusy(true); setErr('')
-            try {
-              await store.operate({ action: 'unlink_session', sessionId, taskId })
-              onClose()
-            } catch (e) {
-              setErr(formatOpError(e, tr))
-              setBusy(false)
-            }
-          }
-          return h(Modal, {
-            open: true,
-            tone: 'warning',
-            title: tf(tr, 'unlinkTitle', { id: ident }),
-            description: tf(tr, 'unlinkDesc', { title }),
-            closeLabel: tr('cancel'),
-            className: 'tbc-modal tbc-modal-sm',
-            contentClassName: 'tbc-modal-content',
-            onClose: () => { if (!busy) onClose() },
-            footer: h(React.Fragment, null,
-              h(Button, { variant: 'outline', disabled: busy, 'data-modal-autofocus': true, onClick: onClose }, tr('cancel')),
-              h(Button, { variant: 'primary', className: 'tbc-danger-fill', disabled: busy, onClick: () => void confirm() }, tr('unlink'))),
-          }, err ? h('p', { className: 'tbc-er', role: 'alert' }, err) : null)
-        }
-
         function ComposerDock({ sessionId, t: stT }) {
           const tr = stT ?? t
           const [menuOpen, setMenuOpen] = React.useState(false)
@@ -1561,7 +1540,7 @@ window.__ModuleLoader__.load({
           return h('span', { className: 'tbc-dk', 'data-task-board-dock': bound.ident },
             wrapTip(`${bound.ident} · ${bound.title}`, h('button', {
               type: 'button', className: 'tbc-dp',
-              onClick: () => store.openBoard(bound.id),
+              onClick: () => peekTask(bound.id, sessionId),
             },
             h('span', { className: 'tbc-dt', style: { background: bound.color }, 'aria-hidden': true }),
             h('span', { className: 'tbc-di' }, bound.ident),
@@ -1582,7 +1561,7 @@ window.__ModuleLoader__.load({
               items: taskMenuItems(tr),
               onSelect: id => {
                 setMenuOpen(false)
-                if (id === 'open') store.openBoard(bound.id)
+                if (id === 'open') store.openBoard(bound.id, true, sessionId)
                 else if (id === 'unlink') setModal({ kind: 'unlink', sessionId, taskId: bound.id, ident: bound.ident, title: bound.title })
               },
             }))
@@ -1597,7 +1576,7 @@ window.__ModuleLoader__.load({
             onClick: () => {
               let body = ''
               try {
-                body = (hasWin() ? window.getSelection?.()?.toString?.()?.trim() : '')?.slice(0, 1600) ?? ''
+                body = (typeof window !== 'undefined' ? window.getSelection?.()?.toString?.()?.trim() : '')?.slice(0, 1600) ?? ''
               } catch {}
               const title = body.split('\n').map(s => s.replace(/^[#>*\-\d.\s]+/, '').trim()).find(Boolean)?.slice(0, 80) ?? ''
               setSeed({ title, body }); setOpen(true)
@@ -1605,18 +1584,15 @@ window.__ModuleLoader__.load({
           }, h(IconBoard, { size: 16 }), h('span', { className: 'tbc-sr' }, tr('toBoard')))
           return h(React.Fragment, null,
             wrapTip(tr('toBoardTip'), btn, 'bottom'),
-            open ? h(LazyTaskActionModal, { sessionId, messageId: messageId ?? '', initialTitle: seed.title, initialBody: seed.body, allowNote: true, onNotice: showOverlayToast, onClose: () => setOpen(false), t: tr }) : null)
+            open ? h(LazyOverlayModal, { kind: 'action', sessionId, messageId: messageId ?? '', initialTitle: seed.title, initialBody: seed.body, allowNote: true, onNotice: showOverlayToast, onClose: () => setOpen(false), t: tr }) : null)
         }
 
         function QuickCreateOverlay({ t: stT }) {
           const active = React.useSyncExternalStore(subModal, () => modalState)
           const toast = React.useSyncExternalStore(subToast, () => toastState)
-          const modalNode = !active ? null
-            : active.kind === 'unlink'
-              ? h(UnlinkConfirmModal, { ...active, onClose: () => setModal(null), t: stT ?? t })
-              : active.kind === 'generate'
-                ? h(LazyTaskGenerateModal, { ...active, onNotice: showOverlayToast, onClose: () => setModal(null), t: stT ?? t })
-                : h(LazyTaskActionModal, { sessionId: active.sessionId ?? '', initialTitle: active.initialTitle ?? '', allowNote: false, onNotice: showOverlayToast, onClose: () => setModal(null), t: stT ?? t })
+          const modalNode = active
+            ? h(LazyOverlayModal, { ...active, allowNote: false, onNotice: showOverlayToast, onClose: () => setModal(null), t: stT ?? t })
+            : null
           const toastNode = toast && Toast ? h(Toast, {
             key: `tbc-toast-${toast.id}`,
             text: toast.text,
@@ -1898,8 +1874,7 @@ window.__ModuleLoader__.load({
           }
         }
         const LazyBoardPage = createLazyView('BoardPage')
-        const LazyTaskActionModal = createLazyView('TaskActionModal', true)
-        const LazyTaskGenerateModal = createLazyView('TaskGenerateModal', true)
+        const LazyOverlayModal = createLazyView('OverlayModal', true)
         const LazySettingsSection = createLazyView('SettingsSection')
 
         const bus = hashMenuBus()
@@ -1947,7 +1922,7 @@ window.__ModuleLoader__.load({
               run: session => {
                 const sid = session?.sessionId ?? ''
                 const aid = sid ? (store.getSnapshot().state?.sessionLinks?.[sid]?.activeTaskId ?? null) : null
-                store.openBoard(aid)
+                store.openBoard(aid, true, sid)
               },
             },
           }), 'task-board: /board')
@@ -1990,7 +1965,7 @@ window.__ModuleLoader__.load({
                 const sid = session?.sessionId ?? ''
                 if (opt?.id === '__new__') { setModal({ sessionId: sid }); return }
                 const aid = sid ? (store.getSnapshot().state?.sessionLinks?.[sid]?.activeTaskId ?? null) : null
-                if (opt?.id === '__open_bound__') { if (aid) store.openBoard(aid); return }
+                if (opt?.id === '__open_bound__') { if (aid) store.openBoard(aid, true, sid); return }
                 if (opt?.id === '__unlink_bound__') {
                   if (sid && aid) await store.operate({ action: 'unlink_session', sessionId: sid, taskId: aid })
                   return
@@ -1999,7 +1974,7 @@ window.__ModuleLoader__.load({
                 if (sid && aid !== opt.id) {
                   await store.operate({ action: 'set_session_active_task', sessionId: sid, taskId: opt.id })
                 } else {
-                  store.openBoard(opt.id)
+                  peekTask(opt.id, sid)
                 }
               },
             },
