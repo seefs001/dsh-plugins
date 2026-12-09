@@ -65,7 +65,9 @@ for (const output of Object.values(xtermResult.metafile.outputs)) {
 }
 
 const xtermSurfaceCss = `${rawXtermCss.trim()}
-.hrd-xterm-host{position:relative;flex:1 1 0;min-height:0;min-width:0;overflow:hidden;padding:8px 12px;box-sizing:border-box;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+.hrd-xterm-host{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;overflow:hidden;padding:8px 12px;box-sizing:border-box;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+.hrd-xterm-mount{position:relative;flex:1 1 0;min-height:0;min-width:0;width:100%;height:100%;padding:0;border:0;overflow:hidden;box-sizing:border-box}
+.hrd-xterm-mount.hrd-xterm-scroll-x{overflow-x:auto}
 .hrd-xterm-host .xterm{height:100%;background:var(--dsw-alias-bg-base)}
 .hrd-xterm-host .xterm-viewport{background-color:var(--dsw-alias-bg-base)!important;scrollbar-color:var(--dsw-alias-scrollbar-bg-l2) transparent}
 .hrd-xterm-host .xterm-scrollable-element>.shadow{display:none}

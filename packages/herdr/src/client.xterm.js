@@ -321,6 +321,33 @@ function observeImeCommits(terminal, container) {
   }
 }
 
+function computeDimensions(xterm, mount, fitAddon) {
+  const width = Math.floor(mount.clientWidth)
+  const height = Math.floor(mount.clientHeight)
+  if (width < 40 || height < 30) return null
+  const dims = xterm?._core?._renderService?.dimensions
+  const cellW = dims?.css?.cell?.width || 0
+  const cellH = dims?.css?.cell?.height || 0
+  if (cellW > 0 && cellH > 0) {
+    const viewport = mount.querySelector('.xterm-viewport')
+    const nativeBar = viewport ? Math.max(0, viewport.offsetWidth - viewport.clientWidth) : 0
+    const scrollbarEl = mount.querySelector('.xterm-scrollable-element > .scrollbar.vertical')
+    const overlayBar = scrollbarEl ? Math.ceil(scrollbarEl.getBoundingClientRect().width) : 0
+    const reserve = xterm.options.scrollback === 0
+      ? 0
+      : Math.max(14, xterm.options.overviewRuler?.width || 0, nativeBar, overlayBar)
+    const availW = Math.max(0, width - reserve)
+    let cols = Math.floor(availW / cellW)
+    while (cols > 10 && Math.ceil(cols * cellW) > availW) cols -= 1
+    let rows = Math.floor(height / cellH)
+    while (rows > 3 && Math.ceil(rows * cellH) > height) rows -= 1
+    if (cols >= 10 && rows >= 3) return { cols, rows }
+  }
+  const proposed = fitAddon.proposeDimensions()
+  if (!proposed || proposed.cols < 10 || proposed.rows < 3) return null
+  return proposed
+}
+
 export function XtermSurface({
   store,
   terminalAddr,
@@ -342,6 +369,7 @@ export function XtermSurface({
   onReady,
 }) {
   const hostRef = React.useRef(null)
+  const mountRef = React.useRef(null)
   const termRef = React.useRef(null)
   const fitRef = React.useRef(null)
   const themeCtrlRef = React.useRef(null)
@@ -363,7 +391,8 @@ export function XtermSurface({
 
   React.useLayoutEffect(() => {
     const host = hostRef.current
-    if (!host || !terminalAddr) return undefined
+    const mount = mountRef.current
+    if (!host || !mount || !terminalAddr) return undefined
     let disposed = false
     let lastGestureAt = 0
     let resizeTimer = null
@@ -392,17 +421,21 @@ export function XtermSurface({
     })
     xterm.loadAddon(fitAddon)
     xterm.loadAddon(linksAddon)
-    xterm.open(host)
+    xterm.open(mount)
 
     const themeCtrl = createTerminalTheme(xterm)
     const initialColors = resolveBaseColors(host, optsRef.current.isDark)
     themeCtrl.update(initialColors.bg, initialColors.fg, optsRef.current.isDark)
     themeCtrlRef.current = themeCtrl
-    const cursorDisposable = observeTerminalCursor(xterm, host, () => themeCtrl.cursor)
+    const cursorDisposable = observeTerminalCursor(xterm, mount, () => themeCtrl.cursor)
 
     termRef.current = xterm
     fitRef.current = fitAddon
-    try { fitAddon.fit() } catch {}
+
+    const syncOverflowX = proposedCols => {
+      const needsScroll = Boolean(serverControlledRef.current && proposedCols > 0 && xterm.cols > proposedCols)
+      mount.classList.toggle('hrd-xterm-scroll-x', needsScroll)
+    }
 
     const markGesture = () => { lastGestureAt = Date.now() }
     for (const evt of INPUT_GESTURES) {
@@ -421,7 +454,7 @@ export function XtermSurface({
       pendingInputRef.current.push({ kind, bytes })
     }
 
-    const imeDisposable = observeImeCommits(xterm, host)
+    const imeDisposable = observeImeCommits(xterm, mount)
     const dataDisposable = xterm.onData(data => {
       if (optsRef.current.observe || optsRef.current.readOnly) return
       const bytes = encoder.encode(data)
@@ -464,26 +497,31 @@ export function XtermSurface({
 
     const fitNow = () => {
       if (disposed || !fitRef.current || !termRef.current) return
-      if (!optsRef.current.visible || host.clientWidth < 40 || host.clientHeight < 30) return
-      const proposed = fitRef.current.proposeDimensions()
-      if (!proposed || proposed.cols < 10 || proposed.rows < 3) return
+      if (!optsRef.current.visible || mount.clientWidth < 40 || mount.clientHeight < 30) return
+      const proposed = computeDimensions(termRef.current, mount, fitRef.current)
+      if (!proposed) return
       if (!optsRef.current.observe && !serverControlledRef.current) {
         if (proposed.cols !== termRef.current.cols || proposed.rows !== termRef.current.rows) {
           termRef.current.resize(proposed.cols, proposed.rows)
         }
+        syncOverflowX(proposed.cols)
         if (attachedRef.current && !optsRef.current.readOnly) {
           streamRef.current?.sendResize(proposed.cols, proposed.rows)
         }
-      } else if (!optsRef.current.observe && attachedRef.current && !optsRef.current.readOnly) {
-        const disp = themeCtrlRef.current?.display || { fg: '#1b1f24', bg: '#ffffff', cursor: '#1b1f24' }
-        streamRef.current?.sendFacts({
-          ...disp,
-          cell: measureCell(termRef.current),
-          size: { cols: proposed.cols, rows: proposed.rows },
-        })
+      } else {
+        syncOverflowX(proposed.cols)
+        if (!optsRef.current.observe && attachedRef.current && !optsRef.current.readOnly) {
+          const disp = themeCtrlRef.current?.display || { fg: '#1b1f24', bg: '#ffffff', cursor: '#1b1f24' }
+          streamRef.current?.sendFacts({
+            ...disp,
+            cell: measureCell(termRef.current),
+            size: { cols: proposed.cols, rows: proposed.rows },
+          })
+        }
       }
     }
     fitNowRef.current = fitNow
+    try { fitNow() } catch {}
 
     const scheduleFit = () => {
       if (resizeTimer !== null) window.clearTimeout(resizeTimer)
@@ -491,6 +529,17 @@ export function XtermSurface({
         resizeTimer = null
         fitNow()
       }, 60)
+    }
+
+    const onFontsDone = () => {
+      if (disposed) return
+      try { termRef.current?._core?._charSizeService?.measure?.() } catch {}
+      scheduleFit()
+    }
+    const fonts = typeof document !== 'undefined' ? document.fonts : null
+    if (fonts) {
+      fonts.ready?.then(onFontsDone).catch(() => {})
+      fonts.addEventListener?.('loadingdone', onFontsDone)
     }
 
     if (typeof window.requestAnimationFrame === 'function') {
@@ -501,13 +550,14 @@ export function XtermSurface({
     }
 
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(scheduleFit) : null
-    if (observer) observer.observe(host)
+    if (observer) observer.observe(mount)
 
     return () => {
       disposed = true
       fitNowRef.current = null
       if (rafId !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(rafId)
       if (resizeTimer !== null) window.clearTimeout(resizeTimer)
+      if (fonts) fonts.removeEventListener?.('loadingdone', onFontsDone)
       observer?.disconnect()
       host.removeEventListener('pointerdown', onPointerFocus)
       for (const evt of INPUT_GESTURES) {
@@ -605,6 +655,7 @@ export function XtermSurface({
           if (info.cols > 0 && info.rows > 0 && (info.cols !== xterm.cols || info.rows !== xterm.rows)) {
             xterm.resize(info.cols, info.rows)
           }
+          fitNowRef.current?.()
           optsRef.current.onSizeControl?.(info)
         },
         onResize(info) {
@@ -612,6 +663,7 @@ export function XtermSurface({
           if (info.cols > 0 && info.rows > 0 && (info.cols !== xterm.cols || info.rows !== xterm.rows)) {
             xterm.resize(info.cols, info.rows)
           }
+          if (serverControlledRef.current) fitNowRef.current?.()
         },
         onClosed(reason) {
           if (cancelled) return
@@ -684,5 +736,8 @@ export function XtermSurface({
     ref: hostRef,
     className: 'hrd-xterm-host',
     'data-herdr-terminal': terminalAddr,
-  })
+  }, h('div', {
+    ref: mountRef,
+    className: 'hrd-xterm-mount',
+  }))
 }
