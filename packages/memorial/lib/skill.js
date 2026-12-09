@@ -85,7 +85,7 @@ Use a Memorial spatial board (\`~/.dsh/fs/memorials/<memId>/board.json\` or \`me
 - **Lay out the evidence.** For a before/after review, place the original screenshot on the left and the change on the right. Caption the visible difference and leave room for markup. Use real image paths; if a screenshot is missing, say which one is needed instead of inventing it. For a flow, use named steps and arrows that say what passes between them.
 - **Keep relationships editable.** Give nodes stable IDs. Place the first node with \`x\` and \`y\`; use \`placeRightOf\` or \`placeBelow\` with an earlier node ID when calling \`memorial_board\`. Bind arrows with \`fromBinding\` and \`toBinding\` (e.g. \`{"nodeId":"before","anchor":"right"}\`).
 - **Follow up on the same board.** For \`surface="board"\`, inspect \`<memId>/board.json\` (or call \`memorial_board\` \`action: "read"\`) for the supplied \`memorialId\`. In \`ask-only\`, answer without writes. In \`revise\`, update only the requested nodes by stable \`id\` in \`<memId>/board.json\` (keeping \`updatedAt\` intact) or call \`memorial_board\` \`action: "patch"\`, preserving the user's layout and marks. Do not replace the whole board or publish a Markdown revision unless asked.
-- **Inline chat card.** After creating or updating a spatial board, you may optionally surface an interactive overview card in chat using a short \`board-card\` fence:
+- **Inline chat card.** After creating or updating a spatial board, you may optionally surface an interactive overview card in chat using a short \`board-card\` fence (add \`frameless: true\` to embed the spatial mini-map without the card header):
 \`\`\`board-card
 id: <memorialId>
 title: Optional title

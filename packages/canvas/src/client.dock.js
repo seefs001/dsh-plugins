@@ -1049,14 +1049,27 @@ window.__ModuleLoader__.load({
       const rawPath = String(obj?.path ?? obj?.file ?? obj?.canvas ?? '').trim()
       if (!rawPath || !EXT_RE.test(rawPath)) return null
       const rawHeight = Number(obj?.height)
-      const height = Number.isFinite(rawHeight) ? Math.min(640, Math.max(180, Math.round(rawHeight))) : 340
+      const hasHeight = Number.isFinite(rawHeight) && rawHeight > 0
+      const height = hasHeight ? Math.min(720, Math.max(80, Math.round(rawHeight))) : 340
+      const flRaw = obj?.frameless ?? obj?.bare ?? obj?.minimal
+      const chromeRaw = obj?.chrome ?? obj?.shell
+      const metaFrameless = typeof meta === 'string' && /(?:^|[\s,;])(?:frameless|bare|minimal|no-?shell)(?:$|[\s,;])/i.test(meta)
+      const frameless = metaFrameless
+        || flRaw === true
+        || String(flRaw).toLowerCase() === 'true'
+        || chromeRaw === false
+        || String(chromeRaw).toLowerCase() === 'false'
       const expRaw = obj?.expanded ?? obj?.open ?? obj?.preview
-      const expanded = expRaw === true || String(expRaw).toLowerCase() === 'true'
+      const expanded = expRaw === undefined
+        ? frameless
+        : (expRaw === true || String(expRaw).toLowerCase() === 'true')
       return {
         path: rawPath,
         title: typeof obj?.title === 'string' ? obj.title.trim() : '',
         summary: typeof obj?.summary === 'string' ? obj.summary.trim() : (typeof obj?.description === 'string' ? obj.description.trim() : ''),
         height,
+        hasHeight,
+        frameless,
         expanded,
       }
     }
@@ -1090,6 +1103,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = React.useState('')
       const [detail, setDetail] = React.useState(null)
       const [runtimeErr, setRuntimeErr] = React.useState('')
+      const [measuredHeight, setMeasuredHeight] = React.useState(0)
       const [attempt, retry] = React.useReducer(n => n + 1, 0)
       const [lightbox, setLightbox] = React.useState(null)
       const [jsonInspect, setJsonInspect] = React.useState(null)
@@ -1224,8 +1238,37 @@ window.__ModuleLoader__.load({
         ? h(Button, { variant, size: 'sm', icon: ic(iconName, fallback, 13), onClick }, label)
         : h('button', { type: 'button', className: 'cv-fallback-btn', onClick }, ic(iconName, fallback, 13), label))
 
-      return h('section', { className: 'cv cvk-card', 'aria-label': displayTitle },
-        h('header', { className: 'cvk-card-head', 'data-text-interaction-exclude': '' },
+      const handleHeight = React.useCallback(next => {
+        if (!Number.isFinite(next) || next <= 0) return
+        setMeasuredHeight(Math.min(960, Math.max(60, Math.ceil(next))))
+      }, [])
+
+      const frameHeight = spec.frameless && !spec.hasHeight && measuredHeight > 0 ? measuredHeight : spec.height
+
+      const frameBody = h('div', { className: spec.frameless ? 'cvk-card-body is-frameless' : 'cvk-card-body', 'data-text-interaction-exclude': '' },
+        loading && h('div', { className: 'cvk-card-status', role: 'status' },
+          StateDot && h(StateDot, { state: 'ongoing', size: 8 }),
+          h('span', null, t('loadingRuntime'))),
+        !loading && error && h('div', { className: 'cvk-card-err', role: 'alert' },
+          h('span', { className: 'cvk-card-err-text' }, error),
+          actBtn(td('cardRetry'), 'Refresh', '↻', 'ghost', () => retry())),
+        !loading && !error && runtimeErr && h('div', { className: 'cvk-card-err', role: 'alert' },
+          h('span', { className: 'cvk-card-err-text' }, `${t('runtimeError')}: ${runtimeErr}`)),
+        !loading && !error && detail && bridge?.Sandbox && h('div', { className: spec.frameless ? 'cvk-card-frame is-frameless' : 'cvk-card-frame', style: { height: frameHeight } },
+          h(bridge.Sandbox, {
+            canvas: detail,
+            scheme,
+            visible: true,
+            frameless: spec.frameless,
+            queryData: queryCanvasData,
+            onAction: handleAction,
+            onRuntimeError: setRuntimeErr,
+            onHeight: spec.frameless ? handleHeight : undefined,
+            t,
+          })))
+
+      return h('section', { className: spec.frameless && !showCode ? 'cv cvk-card is-frameless' : 'cv cvk-card', 'aria-label': displayTitle },
+        !(spec.frameless && !showCode) && h('header', { className: 'cvk-card-head', 'data-text-interaction-exclude': '' },
           h('div', { className: 'cvk-card-info' },
             FileTypeIcon
               ? h(FileTypeIcon, { path: spec.path, size: 15, className: 'cv-ft-icon' })
@@ -1251,33 +1294,21 @@ window.__ModuleLoader__.load({
               () => openSidebar?.(detail?.path || resolvedPath),
             ),
             !showCode && iconBtn(td('cardFullscreen'), 'Fullscreen', '⤢', () => setFullscreen(true)),
-            iconBtn(td(showCode ? 'cardView' : 'cardSource'), 'Code', '</>', () => setShowCode(v => !v), showCode))),
-        !showCode && h('div', { className: 'cvk-card-sub', 'data-text-interaction-exclude': '' },
+            showCode
+              ? actBtn(td('cardView'), 'Eye', '◉', 'primary', () => setShowCode(false))
+              : iconBtn(td('cardSource'), 'Code', '</>', () => setShowCode(true), false))),
+        !(spec.frameless && !showCode) && !showCode && h('div', { className: 'cvk-card-sub', 'data-text-interaction-exclude': '' },
           PathLabel
             ? h(PathLabel, { path: spec.path, className: 'cvk-card-path' })
             : h('span', { className: 'cvk-card-path cv-ellipsis' }, spec.path),
           spec.summary && h('span', { className: 'cvk-card-summary' }, spec.summary)),
+        spec.frameless && !showCode && h('div', { className: 'cvk-float-acts', 'data-text-interaction-exclude': '' },
+          iconBtn(td('cardOpenSidebar'), 'RightUp', '↗', () => openSidebar?.(detail?.path || resolvedPath)),
+          iconBtn(td('cardFullscreen'), 'Fullscreen', '⤢', () => setFullscreen(true)),
+          iconBtn(td('cardSource'), 'Code', '</>', () => setShowCode(true), false)),
         showCode
           ? h('div', { className: 'cvk-card-code' }, children)
-          : expanded && h('div', { className: 'cvk-card-body', 'data-text-interaction-exclude': '' },
-            loading && h('div', { className: 'cvk-card-status', role: 'status' },
-              StateDot && h(StateDot, { state: 'ongoing', size: 8 }),
-              h('span', null, t('loadingRuntime'))),
-            !loading && error && h('div', { className: 'cvk-card-err', role: 'alert' },
-              h('span', { className: 'cvk-card-err-text' }, error),
-              actBtn(td('cardRetry'), 'Refresh', '↻', 'ghost', () => retry())),
-            !loading && !error && runtimeErr && h('div', { className: 'cvk-card-err', role: 'alert' },
-              h('span', { className: 'cvk-card-err-text' }, `${t('runtimeError')}: ${runtimeErr}`)),
-            !loading && !error && detail && bridge?.Sandbox && h('div', { className: 'cvk-card-frame', style: { height: spec.height } },
-              h(bridge.Sandbox, {
-                canvas: detail,
-                scheme,
-                visible: true,
-                queryData: queryCanvasData,
-                onAction: handleAction,
-                onRuntimeError: setRuntimeErr,
-                t,
-              }))),
+          : expanded && frameBody,
         fullscreen && detail && bridge?.Sandbox && h(CanvasFullscreenModal, {
           canvas: detail,
           renderFrame: onClose => h(bridge.Sandbox, {
@@ -1324,7 +1355,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.dock.css': { text: () => `.cvk-dock-root{display:flex;flex:1 1 0;min-height:0;min-width:0;position:relative;--dsh-dockkit-strip-inline-start:10px}.cvk-dock-root [data-dockkit-host=dock][data-dockkit-column='0']{--dsh-dockkit-strip-inline-start:10px;border-left:0}.cvk-dock-root :is([data-dockkit-strip],[data-dockkit-tab]){box-sizing:content-box}.cvk-pane-fill{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%;overflow:hidden}.cvk-fallback-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;gap:1px;background:var(--dsw-alias-border-l1)}.cvk-fallback-split>.cvk-pane-fill{background:var(--dsw-alias-bg-base)}.cvk-tab-ic{display:inline-flex;margin-right:5px}.cvk-json-box{border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);overflow:hidden;max-height:420px;display:flex;flex-direction:column}.cvk-json-box>*{min-height:0}.cvk-json-modal-body,.cvk-risk-body{min-height:0;overflow-y:auto}.cv.cvk-fs-modal{width:min(1440px,100%);height:100%;max-height:100%;padding:0;gap:0;background:var(--dsw-alias-bg-base)}.cv.cvk-json-modal{width:min(680px,100%);max-height:100%}.cv.cvk-risk-modal{width:min(640px,100%);max-height:100%}.cvk-risk-ack{margin-top:10px}.cvk-risk-ack-fallback{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px;cursor:pointer}.cvk-restore-box{gap:8px}.cvk-diff-box{display:flex;flex-direction:column;gap:8px;min-width:0}.cvk-diff-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.cvk-diff-meta{display:inline-flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}.cvk-diff-uri{word-break:break-all}.cvk-rev-pair{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary)}.cvk-diff-stats{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}.cvk-diff-toggle{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer}.cvk-diff-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cvk-diff-block{max-width:100%}.cvk-fs-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%}.cvk-fs-viewport{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}.cvk-fs-body{position:relative;flex:1 1 0;min-height:0;overflow:auto}.cvk-fs-stage{display:flex;flex-direction:column;flex:1 1 0;min-height:100%;height:100%}.cvk-fs-path{max-width:260px;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-fs-fallback{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base)}.cvk-card{margin:12px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-card-fill);overflow:hidden;container-type:inline-size}.cvk-card-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px 8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-markdown-code-block-banner)}.cvk-card-info{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 160px;overflow:hidden}.cvk-card-title{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}.cvk-card-actions{display:inline-flex;align-items:center;gap:4px;flex:none;flex-wrap:wrap}.cvk-card-sub{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:6px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}.cvk-card-path{max-width:100%;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-card-summary{min-width:0;color:var(--dsw-alias-label-secondary)}.cvk-card-body{display:flex;flex-direction:column;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}.cvk-card-frame{display:flex;flex-direction:column;width:100%;min-height:180px;overflow:hidden}.cvk-card-status{display:flex;align-items:center;justify-content:center;gap:8px;padding:24px 16px;font-size:12px;color:var(--dsw-alias-label-tertiary)}.cvk-card-err{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:12px;color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-interactive-bg-hover-danger)}.cvk-card-err-text{min-width:0;overflow-wrap:anywhere}.cvk-card-code .md-code-block{margin:0!important;border-radius:0!important}@media (hover:hover){.cvk-diff-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}@media (max-width:600px){[role="presentation"]:has(> .cvk-fs-modal){padding:max(calc(8px + env(safe-area-inset-top)),var(--dsh-frame-overlay-top,8px)) 8px calc(8px + env(safe-area-inset-bottom))}.cvk-fs-path{display:none}}` },
+      'client.dock.css': { text: () => `.cvk-dock-root{display:flex;flex:1 1 0;min-height:0;min-width:0;position:relative;--dsh-dockkit-strip-inline-start:10px}.cvk-dock-root [data-dockkit-host=dock][data-dockkit-column='0']{--dsh-dockkit-strip-inline-start:10px;border-left:0}.cvk-dock-root :is([data-dockkit-strip],[data-dockkit-tab]){box-sizing:content-box}.cvk-pane-fill{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%;overflow:hidden}.cvk-fallback-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);flex:1 1 0;min-height:0;min-width:0;gap:1px;background:var(--dsw-alias-border-l1)}.cvk-fallback-split>.cvk-pane-fill{background:var(--dsw-alias-bg-base)}.cvk-tab-ic{display:inline-flex;margin-right:5px}.cvk-json-box{border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);overflow:hidden;max-height:420px;display:flex;flex-direction:column}.cvk-json-box>*{min-height:0}.cvk-json-modal-body,.cvk-risk-body{min-height:0;overflow-y:auto}.cv.cvk-fs-modal{width:min(1440px,100%);height:100%;max-height:100%;padding:0;gap:0;background:var(--dsw-alias-bg-base)}.cv.cvk-json-modal{width:min(680px,100%);max-height:100%}.cv.cvk-risk-modal{width:min(640px,100%);max-height:100%}.cvk-risk-ack{margin-top:10px}.cvk-risk-ack-fallback{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:13px;cursor:pointer}.cvk-restore-box{gap:8px}.cvk-diff-box{display:flex;flex-direction:column;gap:8px;min-width:0}.cvk-diff-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.cvk-diff-meta{display:inline-flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}.cvk-diff-uri{word-break:break-all}.cvk-rev-pair{font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:12px;font-weight:500;color:var(--dsw-alias-label-primary)}.cvk-diff-stats{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums}.cvk-diff-toggle{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-secondary);font-size:11.5px;cursor:pointer}.cvk-diff-toggle:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cvk-diff-block{max-width:100%}.cvk-fs-shell{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;height:100%}.cvk-fs-viewport{position:relative;display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}.cvk-fs-body{position:relative;flex:1 1 0;min-height:0;overflow:auto}.cvk-fs-stage{display:flex;flex-direction:column;flex:1 1 0;min-height:100%;height:100%}.cvk-fs-path{max-width:260px;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-fs-fallback{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base)}.cvk-card{position:relative;margin:12px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-card-fill);overflow:hidden;container-type:inline-size}.cvk-card.is-frameless{margin:8px 0;border:0;border-radius:0;background:transparent;overflow:visible}.cvk-float-acts{position:absolute;top:4px;right:4px;z-index:7;display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);opacity:0;pointer-events:none;transition:opacity 120ms ease}.cvk-card.is-frameless:focus-within>.cvk-float-acts{opacity:1;pointer-events:auto}.cvk-card-body.is-frameless{border-top:0;background:transparent}.cvk-card-frame.is-frameless{min-height:60px}@media (hover:hover){.cvk-card.is-frameless:hover>.cvk-float-acts{opacity:1;pointer-events:auto}}@media (hover:none){.cvk-float-acts{opacity:.78;pointer-events:auto}}@media (prefers-reduced-motion:reduce){.cvk-float-acts{transition:none}}.cvk-card-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px 8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-markdown-code-block-banner)}.cvk-card-info{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 160px;overflow:hidden}.cvk-card-title{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}.cvk-card-actions{display:inline-flex;align-items:center;gap:4px;flex:none;flex-wrap:wrap}.cvk-card-sub{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:6px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}.cvk-card-path{max-width:100%;font-size:11.5px;color:var(--dsw-alias-label-tertiary)}.cvk-card-summary{min-width:0;color:var(--dsw-alias-label-secondary)}.cvk-card-body{display:flex;flex-direction:column;border-top:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base)}.cvk-card-frame{display:flex;flex-direction:column;width:100%;min-height:180px;overflow:hidden}.cvk-card-status{display:flex;align-items:center;justify-content:center;gap:8px;padding:24px 16px;font-size:12px;color:var(--dsw-alias-label-tertiary)}.cvk-card-err{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:12px;color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-interactive-bg-hover-danger)}.cvk-card-err-text{min-width:0;overflow-wrap:anywhere}.cvk-card-code .md-code-block{margin:0!important;border-radius:0!important}.cvk-card-code [data-code-block-banner],.cvk-card-code .md-code-block>div:has(>[data-code-block-banner]){display:none!important}@media (hover:hover){.cvk-diff-toggle:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}@media (max-width:600px){[role="presentation"]:has(> .cvk-fs-modal){padding:max(calc(8px + env(safe-area-inset-top)),var(--dsh-frame-overlay-top,8px)) 8px calc(8px + env(safe-area-inset-bottom))}.cvk-fs-path{display:none}}` },
     },
   }),
 })

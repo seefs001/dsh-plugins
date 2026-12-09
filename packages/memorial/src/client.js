@@ -8,7 +8,6 @@ window.__ModuleLoader__.load({
       IconEditOutlineRegular, IconFilesDiffOutlineRegular, IconInspectOutlineRegular, IconRightUpOutlineRegular,
     } = primitives
     const Tag = primitives.Tag ?? null
-    const IconCodeOutlineRegular = primitives.IconCodeOutlineRegular ?? null
     const IconEyeOutlineRegular = primitives.IconEyeOutlineRegular ?? null
     const IconEyeOffOutlineRegular = primitives.IconEyeOffOutlineRegular ?? null
     const h = React.createElement
@@ -114,13 +113,147 @@ window.__ModuleLoader__.load({
     const shallowEq = (a, b) => Object.is(a, b) || (Boolean(a && b) && typeof a === 'object' && typeof b === 'object' && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.is(a[k], b[k])))
 
     const BOARD_ID_RE = /^[A-Za-z0-9_-]{2,80}$/
+    const REMOTE_ASSET_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i
     const BOARD_CARD_COLORS = {
-      vermilion: { stroke: '#e03e3e', fill: 'rgba(224,62,62,.11)' },
-      amber: { stroke: '#d97706', fill: 'rgba(217,119,6,.12)' },
-      blue: { stroke: '#2563eb', fill: 'rgba(37,99,235,.10)' },
-      emerald: { stroke: '#059669', fill: 'rgba(5,150,105,.10)' },
-      violet: { stroke: '#7c3aed', fill: 'rgba(124,58,237,.10)' },
-      slate: { stroke: '#64748b', fill: 'rgba(100,116,139,.10)' },
+      vermilion: { stroke: '#e03e3e', fill: 'rgba(224,62,62,.10)', sticky: 'rgba(224,62,62,.11)' },
+      amber: { stroke: '#d97706', fill: 'rgba(217,119,6,.11)', sticky: 'rgba(245,158,11,.15)' },
+      blue: { stroke: '#2563eb', fill: 'rgba(37,99,235,.09)', sticky: 'rgba(37,99,235,.11)' },
+      emerald: { stroke: '#059669', fill: 'rgba(5,150,105,.09)', sticky: 'rgba(5,150,105,.11)' },
+      violet: { stroke: '#7c3aed', fill: 'rgba(124,58,237,.09)', sticky: 'rgba(124,58,237,.11)' },
+      slate: { stroke: '#64748b', fill: 'rgba(100,116,139,.09)', sticky: 'rgba(100,116,139,.11)' },
+    }
+
+    function IconCodeAngle({ size = 13 }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      },
+      h('path', { d: 'M5.5 4.5 2 8l3.5 3.5' }),
+      h('path', { d: 'M10.5 4.5 14 8l-3.5 3.5' }),
+      h('path', { d: 'M9 3 7 13' }))
+    }
+
+    function charWidthFactor(cp) {
+      if (
+        (cp >= 0x1100 && cp <= 0x115f)
+        || (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f)
+        || (cp >= 0xac00 && cp <= 0xd7a3)
+        || (cp >= 0xf900 && cp <= 0xfaff)
+        || (cp >= 0xfe10 && cp <= 0xfe19)
+        || (cp >= 0xfe30 && cp <= 0xfe6f)
+        || (cp >= 0xff00 && cp <= 0xff60)
+        || (cp >= 0xffe0 && cp <= 0xffe6)
+        || cp >= 0x1f000
+      ) return 1.06
+      if (cp === 0x20 || cp === 0x09) return 0.32
+      if (cp === 0x2e || cp === 0x2c || cp === 0x3a || cp === 0x3b || cp === 0x21 || cp === 0x7c || cp === 0x27 || cp === 0x69 || cp === 0x6c || cp === 0x49) return 0.36
+      if ((cp >= 0x41 && cp <= 0x5a) || (cp >= 0x30 && cp <= 0x39) || cp === 0x25 || cp === 0x40 || cp === 0x23 || cp === 0x6d || cp === 0x77) return 0.68
+      return 0.56
+    }
+
+    function truncateSvgText(raw, maxWidth, fontSize, bold = false) {
+      const text = String(raw ?? '').trim()
+      if (!text || !(maxWidth > 0) || !(fontSize > 0)) return ''
+      const scale = fontSize * (bold ? 1.07 : 1)
+      if (maxWidth < scale * 1.15) return ''
+      const ellipsisW = scale * 0.96
+      let total = 0
+      let cutIdx = 0
+      let overflow = false
+      for (const ch of text) {
+        const w = charWidthFactor(ch.codePointAt(0) ?? 0) * scale
+        if (total + w > maxWidth) {
+          overflow = true
+          break
+        }
+        total += w
+        if (total + ellipsisW <= maxWidth) cutIdx += ch.length
+      }
+      if (!overflow) return text
+      return cutIdx > 0 ? `${text.slice(0, cutIdx).trimEnd()}…` : ''
+    }
+
+    function resolveMiniAssetUrl(memorialId, value, workspacePath) {
+      if (typeof value !== 'string') return ''
+      const trimmed = value.trim()
+      if (!trimmed) return ''
+      if (/^https?:\/\//i.test(trimmed)) return trimmed
+      const stripped = trimmed.split(/[?#]/u)[0] ?? ''
+      let cleanPath
+      try { cleanPath = decodeURIComponent(stripped) } catch { return '' }
+      if (!cleanPath || REMOTE_ASSET_RE.test(cleanPath)) return ''
+      const base = typeof document !== 'undefined' && document.baseURI ? document.baseURI : ''
+      if (!base) return ''
+      try {
+        if (base.startsWith('dsh-app://app/')) {
+          const isAbs = cleanPath.startsWith('/') || /^[A-Za-z]:[/\\]/.test(cleanPath)
+          const abs = isAbs
+            ? cleanPath
+            : (workspacePath ? `${String(workspacePath).replace(/[/\\]+$/, '')}/${cleanPath.replace(/^\.\//, '')}` : '')
+          return abs ? new URL(`api/file?path=${encodeURIComponent(abs)}`, base).href : ''
+        }
+        return memorialId
+          ? new URL(`/memorial/asset?memorialId=${encodeURIComponent(memorialId)}&path=${encodeURIComponent(cleanPath)}`, base).href
+          : ''
+      } catch {
+        return ''
+      }
+    }
+
+    function previewBodyLines(n, maxWidth, fontSize, maxLines) {
+      if (maxLines <= 0 || maxWidth <= fontSize * 2) return []
+      const raw = n.type === 'canvas' ? (n.path || '') : (n.text || '')
+      if (typeof raw !== 'string' || !raw.trim()) return []
+      const out = []
+      for (const line of raw.split(/\r?\n/)) {
+        const trimmed = line.trim()
+        if (!trimmed || /^!\[[^\]]*\]\([^)]+\)$/.test(trimmed) || /^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed)) continue
+        const clean = trimmed
+          .replace(/^#{1,6}\s+/, '')
+          .replace(/^>\s*/, '')
+          .replace(/^[-*+]\s+/, '· ')
+          .replace(/^\d+\.\s+/, '')
+          .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+          .replace(/[*_`~]/g, '')
+          .replace(/\|/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+        if (!clean) continue
+        const fitted = truncateSvgText(clean, maxWidth, fontSize, false)
+        if (fitted) out.push(fitted)
+        if (out.length >= maxLines) break
+      }
+      return out
+    }
+
+    function resolveMiniAnchor(node, anchor, otherPt) {
+      const cx = node.x + node.w / 2
+      const cy = node.y + node.h / 2
+      if (anchor === 'top') return [cx, node.y]
+      if (anchor === 'bottom') return [cx, node.y + node.h]
+      if (anchor === 'left') return [node.x, cy]
+      if (anchor === 'right') return [node.x + node.w, cy]
+      if (otherPt) {
+        const dx = otherPt[0] - cx
+        const dy = otherPt[1] - cy
+        if (Math.abs(dx) * node.h >= Math.abs(dy) * node.w) return [dx >= 0 ? node.x + node.w : node.x, cy]
+        return [cx, dy >= 0 ? node.y + node.h : node.y]
+      }
+      return [cx, cy]
+    }
+
+    function resolveMiniConnectorPts(n, x, y, w, nh, nodeById) {
+      const rawPts = Array.isArray(n.points) && n.points.length >= 2
+        ? n.points
+        : [[x, y], [x + w, y + nh]]
+      const fromNode = n.fromBinding?.nodeId ? nodeById.get(n.fromBinding.nodeId) : null
+      const toNode = n.toBinding?.nodeId ? nodeById.get(n.toBinding.nodeId) : null
+      const targetForFrom = toNode ? [toNode.x + toNode.w / 2, toNode.y + toNode.h / 2] : rawPts[1]
+      const p0 = fromNode ? resolveMiniAnchor(fromNode, n.fromBinding.anchor, targetForFrom) : rawPts[0]
+      const p1 = toNode ? resolveMiniAnchor(toNode, n.toBinding.anchor, p0) : rawPts[1]
+      return [p0, p1]
     }
 
     function parseBoardCardSpec(raw, meta) {
@@ -154,12 +287,21 @@ window.__ModuleLoader__.load({
       }
       const id = String(obj?.id ?? obj?.memorialid ?? obj?.boardid ?? obj?.memorial ?? '').trim()
       if (!id || !BOARD_ID_RE.test(id)) return null
+      const flRaw = obj?.frameless ?? obj?.bare ?? obj?.minimal
+      const chromeRaw = obj?.chrome ?? obj?.shell
+      const metaFrameless = typeof meta === 'string' && /(?:^|[\s,;])(?:frameless|bare|minimal|no-?shell)(?:$|[\s,;])/i.test(meta)
+      const frameless = metaFrameless
+        || flRaw === true
+        || String(flRaw).toLowerCase() === 'true'
+        || chromeRaw === false
+        || String(chromeRaw).toLowerCase() === 'false'
       const expRaw = obj?.expanded ?? obj?.open ?? obj?.preview
       const expanded = expRaw === undefined ? true : !(expRaw === false || String(expRaw).toLowerCase() === 'false')
       return {
         id,
         title: typeof obj?.title === 'string' ? obj.title.trim() : '',
         summary: typeof obj?.summary === 'string' ? obj.summary.trim() : (typeof obj?.description === 'string' ? obj.description.trim() : ''),
+        frameless,
         expanded,
       }
     }
@@ -176,8 +318,9 @@ window.__ModuleLoader__.load({
       return ''
     }
 
-    function BoardMiniMap({ nodes, label, onOpen }) {
-      const markerId = React.useId()
+    function BoardMiniMap({ nodes, memorialId, workspacePath, label, onOpen }) {
+      const uid = React.useId().replace(/[^A-Za-z0-9_-]/g, '')
+      const markerId = `mm-arr-${uid}`
       const layout = React.useMemo(() => {
         if (!Array.isArray(nodes) || nodes.length === 0) return null
         let minX = Infinity
@@ -185,47 +328,62 @@ window.__ModuleLoader__.load({
         let maxX = -Infinity
         let maxY = -Infinity
         const items = []
+        const nodeById = new Map()
         for (const n of nodes) {
           if (!n || typeof n !== 'object') continue
           const x = Number.isFinite(n.x) ? n.x : 0
           const y = Number.isFinite(n.y) ? n.y : 0
           const w = Number.isFinite(n.w) && n.w > 0 ? n.w : 160
           const hPx = Number.isFinite(n.h) && n.h > 0 ? n.h : 80
-          if (Array.isArray(n.points) && n.points.length >= 2) {
+          const entry = { n, x, y, w, h: hPx }
+          items.push(entry)
+          if (n.id) nodeById.set(n.id, entry)
+        }
+        const includePt = (px, py) => {
+          if (!Number.isFinite(px) || !Number.isFinite(py)) return
+          if (px < minX) minX = px
+          if (py < minY) minY = py
+          if (px > maxX) maxX = px
+          if (py > maxY) maxY = py
+        }
+        for (const item of items) {
+          const { n, x, y, w, h: nh } = item
+          if (n.type === 'line' || n.type === 'arrow') {
+            const [p0, p1] = resolveMiniConnectorPts(n, x, y, w, nh, nodeById)
+            item.pts = [p0, p1]
+            includePt(p0[0], p0[1])
+            includePt(p1[0], p1[1])
+          } else if (Array.isArray(n.points) && n.points.length >= 2) {
             for (const pt of n.points) {
-              if (!Array.isArray(pt) || pt.length < 2) continue
-              if (pt[0] < minX) minX = pt[0]
-              if (pt[1] < minY) minY = pt[1]
-              if (pt[0] > maxX) maxX = pt[0]
-              if (pt[1] > maxY) maxY = pt[1]
+              if (Array.isArray(pt) && pt.length >= 2) includePt(pt[0], pt[1])
             }
           } else {
-            if (x < minX) minX = x
-            if (y < minY) minY = y
-            if (x + w > maxX) maxX = x + w
-            if (y + hPx > maxY) maxY = y + hPx
+            includePt(x, y)
+            includePt(x + w, y + nh)
           }
-          items.push({ n, x, y, w, h: hPx })
         }
         if (!Number.isFinite(minX) || items.length === 0) return null
         const spanW = Math.max(120, maxX - minX)
         const spanH = Math.max(80, maxY - minY)
-        const pad = Math.max(24, Math.min(80, Math.round(Math.max(spanW, spanH) * 0.06)))
+        const pad = Math.max(24, Math.min(72, Math.round(Math.max(spanW, spanH) * 0.055)))
         const vx = minX - pad
         const vy = minY - pad
         const vw = spanW + pad * 2
         const vh = spanH + pad * 2
         const order = type => (type === 'frame' ? 0 : (type === 'line' || type === 'arrow' || type === 'freehand' ? 2 : 1))
         items.sort((a, b) => order(a.n.type) - order(b.n.type) || (Number(a.n.zIndex) || 0) - (Number(b.n.zIndex) || 0))
-        const unit = Math.max(vw / 560, vh / 220, 1)
+        const unit = Math.max(vw / 580, vh / 230, 1)
         return { vx, vy, vw, vh, items, unit }
       }, [nodes])
 
       if (!layout) return null
       const { vx, vy, vw, vh, items, unit } = layout
-      const strokeW = Math.max(1.2, 1.5 * unit)
-      const radius = Math.max(6, 8 * unit)
-      const fontSize = Math.max(11, 11.5 * unit)
+      const strokeW = Math.max(1.2, 1.35 * unit)
+      const hairline = Math.max(0.8, 0.9 * unit)
+      const radius = Math.max(6, 7.5 * unit)
+      const fontSize = Math.max(10, 10.5 * unit)
+      const bodyFontSize = Math.max(8.5, 9 * unit)
+      const padX = 10 * unit
 
       return h('button', {
         type: 'button',
@@ -249,49 +407,72 @@ window.__ModuleLoader__.load({
           markerWidth: 6,
           markerHeight: 6,
           orient: 'auto-start-reverse',
-        }, h('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: 'context-stroke' }))),
-      items.map(({ n, x, y, w, h: nh }, idx) => {
+        }, h('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: 'context-stroke' })),
+        items.map(({ n, x, y, w, h: nh }, idx) => {
+          if (n.type === 'line' || n.type === 'arrow' || n.type === 'freehand' || n.type === 'text') return null
+          const clipId = `mm-c-${uid}-${idx}`
+          const r = n.type === 'frame' ? radius * 1.15 : radius
+          return h('clipPath', { key: clipId, id: clipId },
+            n.type === 'ellipse'
+              ? h('ellipse', { cx: x + w / 2, cy: y + nh / 2, rx: Math.max(1, w / 2), ry: Math.max(1, nh / 2) })
+              : h('rect', { x, y, width: w, height: nh, rx: Math.min(r, w / 2, nh / 2) }))
+        })),
+      items.map(({ n, x, y, w, h: nh, pts }, idx) => {
         const pal = BOARD_CARD_COLORS[n.color] ?? BOARD_CARD_COLORS.slate
         const key = n.id || `n-${idx}`
+        const clipUrl = `url(#mm-c-${uid}-${idx})`
         const lbl = nodeLabelOf(n)
-        const maxChars = Math.max(8, Math.floor((w - 16 * unit) / (fontSize * 0.62)))
-        const short = lbl.length > maxChars ? `${lbl.slice(0, Math.max(1, maxChars - 1))}…` : lbl
+        const boxRadius = Math.min(radius, w / 2, nh / 2)
         if (n.type === 'frame') {
+          const frameRadius = Math.min(radius * 1.15, w / 2, nh / 2)
+          const short = truncateSvgText(lbl, w - padX * 2, fontSize, true)
           return h('g', { key },
             h('rect', {
-              x, y, width: w, height: nh, rx: radius * 1.2,
+              x, y, width: w, height: nh, rx: frameRadius,
               fill: pal.fill, stroke: pal.stroke, strokeWidth: strokeW,
               strokeDasharray: `${6 * unit} ${4 * unit}`,
               opacity: 0.9,
             }),
-            short && h('text', {
-              x: x + 10 * unit, y: y + 18 * unit,
-              fontSize, fontWeight: 600, fill: pal.stroke,
-            }, short))
+            short && h('g', { clipPath: clipUrl },
+              h('text', {
+                x: x + padX, y: y + Math.min(nh / 2, 16 * unit),
+                dominantBaseline: 'central',
+                fontSize, fontWeight: 600, fill: pal.stroke,
+              }, short)))
         }
         if (n.type === 'ellipse') {
+          const short = truncateSvgText(lbl, w * 0.72, fontSize, false)
           return h('g', { key },
             h('ellipse', {
               cx: x + w / 2, cy: y + nh / 2, rx: w / 2, ry: nh / 2,
               fill: pal.fill, stroke: pal.stroke, strokeWidth: strokeW,
             }),
-            short && h('text', {
-              x: x + w / 2, y: y + nh / 2 + fontSize * 0.35,
-              textAnchor: 'middle', fontSize, fill: 'currentColor',
-            }, short))
+            short && h('g', { clipPath: clipUrl },
+              h('text', {
+                x: x + w / 2, y: y + nh / 2,
+                textAnchor: 'middle', dominantBaseline: 'central',
+                fontSize, fill: 'var(--dsw-alias-label-primary)',
+              }, short)))
         }
         if (n.type === 'line' || n.type === 'arrow') {
-          const pts = Array.isArray(n.points) && n.points.length >= 2 ? n.points : [[x, y], [x + w, y + nh]]
-          const [p0, p1] = pts
-          return h('line', {
+          const [p0, p1] = pts ?? [[x, y], [x + w, y + nh]]
+          const common = {
             key,
-            x1: p0[0], y1: p0[1], x2: p1[0], y2: p1[1],
+            fill: 'none',
             stroke: pal.stroke,
             strokeWidth: strokeW * 1.25,
             strokeLinecap: 'round',
             strokeDasharray: n.dashed ? `${6 * unit} ${4 * unit}` : undefined,
             markerEnd: n.type === 'arrow' ? `url(#${markerId})` : undefined,
-          })
+          }
+          if (n.curved) {
+            const dx = p1[0] - p0[0]
+            const dy = p1[1] - p0[1]
+            const cx = (p0[0] + p1[0]) / 2 - dy * 0.18
+            const cy = (p0[1] + p1[1]) / 2 + dx * 0.18
+            return h('path', { ...common, d: `M ${p0[0]} ${p0[1]} Q ${cx} ${cy} ${p1[0]} ${p1[1]}` })
+          }
+          return h('line', { ...common, x1: p0[0], y1: p0[1], x2: p1[0], y2: p1[1] })
         }
         if (n.type === 'freehand' && Array.isArray(n.points) && n.points.length >= 2) {
           return h('polyline', {
@@ -305,30 +486,109 @@ window.__ModuleLoader__.load({
           })
         }
         if (n.type === 'text') {
+          const short = truncateSvgText(lbl, Math.max(w, 120 * unit), fontSize * 1.05, false)
           return short
-            ? h('text', { key, x, y: y + fontSize * 1.1, fontSize: fontSize * 1.1, fontWeight: 500, fill: 'currentColor' }, short)
+            ? h('text', { key, x, y: y + fontSize * 1.1, fontSize: fontSize * 1.05, fontWeight: 500, fill: 'var(--dsw-alias-label-primary)' }, short)
             : null
         }
+        if (n.type === 'sticky') {
+          const lineH = bodyFontSize * 1.48
+          const availH = Math.max(0, nh - 16 * unit)
+          const lines = previewBodyLines(n, w - padX * 2, bodyFontSize, Math.min(5, Math.floor(availH / lineH)))
+          return h('g', { key },
+            h('rect', { x, y: y + 2 * unit, width: w, height: nh, rx: boxRadius, fill: 'rgba(15,23,42,.05)' }),
+            h('g', { clipPath: clipUrl },
+              h('rect', { x, y, width: w, height: nh, fill: pal.sticky }),
+              lines.map((ln, li) => h('text', {
+                key: li,
+                x: x + padX,
+                y: y + 10 * unit + li * lineH + bodyFontSize * 0.8,
+                fontSize: bodyFontSize,
+                fontWeight: li === 0 ? 600 : 400,
+                fill: 'var(--dsw-alias-label-primary)',
+              }, ln))),
+            h('rect', { x, y, width: w, height: nh, rx: boxRadius, fill: 'none', stroke: pal.stroke, strokeOpacity: 0.72, strokeWidth: strokeW }))
+        }
         const isCard = n.type === 'markdown' || n.type === 'canvas' || n.type === 'image'
+        if (!isCard) {
+          const short = truncateSvgText(lbl, w - padX * 2, fontSize, false)
+          return h('g', { key },
+            h('g', { clipPath: clipUrl },
+              h('rect', { x, y, width: w, height: nh, fill: pal.fill }),
+              short && h('text', {
+                x: x + padX, y: y + Math.min(nh / 2, 16 * unit),
+                dominantBaseline: 'central',
+                fontSize, fontWeight: 500, fill: 'var(--dsw-alias-label-primary)',
+              }, short)),
+            h('rect', { x, y, width: w, height: nh, rx: boxRadius, fill: 'none', stroke: pal.stroke, strokeWidth: strokeW }))
+        }
+        const headerH = Math.min(nh, Math.max(22 * unit, fontSize * 2.1))
+        const short = truncateSvgText(lbl, w - padX * 2, fontSize, true)
+        const bodyY = y + headerH
+        const bodyH = Math.max(0, nh - headerH)
+        const lineH = bodyFontSize * 1.52
+        const bodyPadY = 8 * unit
+        const imgUrl = n.type === 'image' ? resolveMiniAssetUrl(memorialId, n.path, workspacePath) : ''
+        const textLines = n.type === 'image'
+          ? []
+          : previewBodyLines(n, w - padX * 2, bodyFontSize, Math.min(5, Math.floor(Math.max(0, bodyH - bodyPadY * 2) / lineH)))
         return h('g', { key },
+          h('rect', { x, y: y + 2 * unit, width: w, height: nh, rx: boxRadius, fill: 'rgba(15,23,42,.05)' }),
+          h('g', { clipPath: clipUrl },
+            h('rect', { x, y, width: w, height: nh, fill: 'var(--dsw-alias-bg-base)' }),
+            h('rect', { x, y, width: w, height: headerH, fill: pal.fill }),
+            bodyH > 2 * unit && h('line', {
+              x1: x, y1: bodyY, x2: x + w, y2: bodyY,
+              stroke: pal.stroke, strokeOpacity: 0.24, strokeWidth: hairline,
+            }),
+            short && h('text', {
+              x: x + padX,
+              y: y + headerH / 2,
+              dominantBaseline: 'central',
+              fontSize,
+              fontWeight: 600,
+              fill: 'var(--dsw-alias-label-primary)',
+            }, short),
+            n.type === 'image' && bodyH > 20 * unit && (imgUrl
+              ? h('image', {
+                href: imgUrl,
+                x: x + 6 * unit,
+                y: bodyY + 6 * unit,
+                width: Math.max(1, w - 12 * unit),
+                height: Math.max(1, bodyH - 12 * unit),
+                preserveAspectRatio: 'xMidYMid meet',
+              })
+              : h('g', { opacity: 0.45 },
+                h('rect', {
+                  x: x + padX, y: bodyY + bodyPadY,
+                  width: Math.max(1, w - padX * 2), height: Math.max(1, bodyH - bodyPadY * 2),
+                  rx: boxRadius * 0.5, fill: pal.fill, stroke: pal.stroke, strokeOpacity: 0.35, strokeWidth: hairline,
+                }),
+                h('circle', { cx: x + padX + Math.min(w, bodyH) * 0.24, cy: bodyY + bodyPadY + Math.min(w, bodyH) * 0.24, r: Math.max(3 * unit, Math.min(w, bodyH) * 0.06), fill: pal.stroke }))),
+            textLines.length > 0 && textLines.map((ln, li) => h('text', {
+              key: li,
+              x: x + padX,
+              y: bodyY + bodyPadY + li * lineH + bodyFontSize * 0.85,
+              fontSize: bodyFontSize,
+              fill: 'var(--dsw-alias-label-secondary)',
+            }, ln)),
+            n.type !== 'image' && textLines.length === 0 && bodyH > 32 * unit && [0, 1, 2].map(li => h('rect', {
+              key: `sk-${li}`,
+              x: x + padX,
+              y: bodyY + bodyPadY + li * 13 * unit,
+              width: Math.max(0, (w - padX * 2) * (li === 2 ? 0.52 : li === 1 ? 0.84 : 0.72)),
+              height: Math.max(3, 5 * unit),
+              rx: Math.max(1.5, 2.5 * unit),
+              fill: 'var(--dsw-alias-border-l2)',
+              opacity: 0.55,
+            }))),
           h('rect', {
-            x, y, width: w, height: nh, rx: radius,
-            fill: isCard ? 'var(--dsw-alias-bg-base)' : pal.fill,
+            x, y, width: w, height: nh, rx: boxRadius,
+            fill: 'none',
             stroke: pal.stroke,
+            strokeOpacity: 0.78,
             strokeWidth: strokeW,
-          }),
-          isCard && h('rect', {
-            x, y, width: w, height: Math.min(nh, Math.max(18 * unit, fontSize * 1.7)),
-            rx: radius,
-            fill: pal.fill,
-          }),
-          short && h('text', {
-            x: x + 10 * unit,
-            y: y + Math.min(nh - 6 * unit, fontSize * 1.35),
-            fontSize,
-            fontWeight: isCard ? 600 : 500,
-            fill: 'currentColor',
-          }, short))
+          }))
       })))
     }
 
@@ -1584,8 +1844,23 @@ window.__ModuleLoader__.load({
             ? h(Tag, { tone }, label)
             : h('span', { className: 'mmc-card-pill', 'data-tone': tone }, label))
 
-          return h('section', { className: 'mmc-card', 'aria-label': displayTitle },
-            h('header', { className: 'mmc-card-head', 'data-text-interaction-exclude': '' },
+          const bareMode = Boolean(spec.frameless && !showCode)
+          const codeLabel = tr(showCode ? 'cardView' : 'cardCode')
+          const renderCodeBtn = compact => {
+            const btn = h(Button, {
+              size: 'sm',
+              variant: showCode ? 'outline' : 'ghost',
+              icon: h(IconCodeAngle, { size: 13 }),
+              'aria-label': codeLabel,
+              'aria-pressed': showCode || undefined,
+              title: Tooltip ? undefined : codeLabel,
+              onClick: () => setShowCode(v => !v),
+            }, compact ? null : h('span', { className: 'mmc-card-code-lbl' }, codeLabel))
+            return Tooltip ? h(Tooltip, { label: codeLabel, side: 'top', portal: true }, btn) : btn
+          }
+
+          return h('section', { className: bareMode ? 'mmc-card is-frameless' : 'mmc-card', 'aria-label': displayTitle },
+            !bareMode && h('header', { className: 'mmc-card-head', 'data-text-interaction-exclude': '' },
               h('div', { className: 'mmc-card-info' },
                 h(IconMemorial, { size: 15 }),
                 h('span', { className: 'mmc-card-title mmc-e' }, displayTitle),
@@ -1608,20 +1883,29 @@ window.__ModuleLoader__.load({
                   icon: h(IconRightUpOutlineRegular, { size: 13 }),
                   onClick: openBoard,
                 }, openLabel),
-                h(Button, {
-                  size: 'sm',
-                  variant: 'ghost',
-                  icon: IconCodeOutlineRegular ? h(IconCodeOutlineRegular, { size: 13 }) : undefined,
-                  'aria-label': tr(showCode ? 'cardView' : 'cardCode'),
-                  'aria-pressed': showCode || undefined,
-                  onClick: () => setShowCode(v => !v),
-                }, IconCodeOutlineRegular ? null : tr(showCode ? 'cardView' : 'cardCode')))),
-            !showCode && summary && h('div', { className: 'mmc-card-sub', 'data-text-interaction-exclude': '' }, summary),
-            !showCode && loaded && !memorial && !summary && h('div', { className: 'mmc-card-sub', 'data-text-interaction-exclude': '' }, tr('cardNotFound')),
+                renderCodeBtn(false))),
+            bareMode && h('div', { className: 'mmc-card-float', 'data-text-interaction-exclude': '' },
+              h(Button, {
+                size: 'sm',
+                variant: 'ghost',
+                icon: h(IconRightUpOutlineRegular, { size: 13 }),
+                'aria-label': openLabel,
+                title: openLabel,
+                onClick: openBoard,
+              }),
+              renderCodeBtn(true)),
+            !bareMode && !showCode && summary && h('div', { className: 'mmc-card-sub', 'data-text-interaction-exclude': '' }, summary),
+            !showCode && loaded && !memorial && (!summary || bareMode) && h('div', { className: 'mmc-card-sub', 'data-text-interaction-exclude': '' }, tr('cardNotFound')),
             showCode
               ? h('div', { className: 'mmc-card-code' }, children)
-              : expanded && nodes.length > 0 && h('div', { className: 'mmc-card-body', 'data-text-interaction-exclude': '' },
-                h(BoardMiniMap, { nodes, label: openLabel, onOpen: openBoard })))
+              : (expanded || bareMode) && nodes.length > 0 && h('div', { className: bareMode ? 'mmc-card-body is-frameless' : 'mmc-card-body', 'data-text-interaction-exclude': '' },
+                h(BoardMiniMap, {
+                  nodes,
+                  memorialId: spec.id,
+                  workspacePath: memorial?.workspacePath ?? '',
+                  label: openLabel,
+                  onOpen: openBoard,
+                })))
         }
 
         function BoardFenceCard({ code, meta, streaming, children, sessionId, t: tr }) {
@@ -1675,7 +1959,11 @@ window.__ModuleLoader__.load({
 .mmc-ins:focus-visible,.mmc-ref-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .mmc-bd{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-weight:500;font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
 .mmc-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}
-.mmc-card{margin:12px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-card-fill);overflow:hidden;container-type:inline-size}
+.mmc-card{position:relative;margin:12px 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-card-fill);overflow:hidden;container-type:inline-size}
+.mmc-card.is-frameless{margin:8px 0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent}
+.mmc-card-float{position:absolute;top:6px;right:6px;z-index:7;display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);opacity:0;pointer-events:none;transition:opacity 120ms}
+.mmc-card.is-frameless:focus-within>.mmc-card-float{opacity:1;pointer-events:auto}
+.mmc-card-body.is-frameless{background:transparent}
 .mmc-card-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px 8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-markdown-code-block-banner)}
 .mmc-card-info{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 160px;overflow:hidden;color:var(--dsw-alias-label-primary)}
 .mmc-card-info>svg{flex:none;color:var(--dsw-alias-label-secondary)}
@@ -1685,11 +1973,14 @@ window.__ModuleLoader__.load({
 .mmc-card-sub{padding:7px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);border-bottom:.5px solid var(--dsw-alias-border-l1)}
 .mmc-card-sub:last-child{border-bottom:0}
 .mmc-card-body{background:var(--dsw-alias-bg-base)}
-.mmc-card-stage{display:block;width:100%;padding:12px;margin:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left}
+.mmc-card-stage{display:block;width:100%;padding:14px 16px;margin:0;border:0;background-color:transparent;background-image:radial-gradient(circle,var(--dsw-alias-border-l2) 1px,transparent 1px);background-size:16px 16px;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;transition:background-color 120ms}
 .mmc-card-stage:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
-.mmc-card-svg{display:block;width:100%;height:auto;max-height:240px}
-.mmc-card-code .md-code-block{margin:0!important;border-radius:0!important}
-@media (hover:hover){.mmc-card-stage:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.mmc-card-svg{display:block;width:100%;height:auto;max-height:260px}
+.mmc-card-code .md-code-block{margin:0!important;border-radius:0!important}.mmc-card-code [data-code-block-banner],.mmc-card-code .md-code-block>div:has(>[data-code-block-banner]){display:none!important}
+@container (max-width:380px){.mmc-card-code-lbl{display:none}}
+@media (prefers-reduced-motion:reduce){.mmc-card-stage,.mmc-card-float{transition:none}}
+@media (hover:hover){.mmc-card-stage:hover{background-color:var(--dsw-alias-interactive-bg-hover)}.mmc-card.is-frameless:hover>.mmc-card-float{opacity:1;pointer-events:auto}}
+@media (hover:none){.mmc-card-float{opacity:.78;pointer-events:auto}}
 @media (pointer:coarse){.mmc-card-actions button{min-height:34px}}
 ` },
     },

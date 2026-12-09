@@ -348,11 +348,12 @@ Always compose with \`dsh/canvas\` components instead of hand-rolling raw HTML c
 - Offline utility classes are also available in \`className\` (\`flex\`, \`flex-col\`, \`grid\`, \`gap-2..6\`, \`p-2..6\`, \`rounded\`, \`rounded-lg\`, \`border\`, \`bg-surface\`, \`text-sm\`, \`text-muted\`, \`font-mono\`, \`w-full\`, \`items-center\`, \`justify-between\`, \`truncate\`).
 
 ## Inline Chat Card
-After creating or updating a canvas, you may optionally surface a compact interactive card in your chat reply using a short \`canvas-card\` fence (collapsed by default so chats stay fast; set \`expanded: true\` only for the primary artifact):
+After creating or updating a canvas, you may optionally surface a compact interactive card in your chat reply using a short \`canvas-card\` fence (collapsed by default so chats stay fast; set \`expanded: true\` for the primary artifact, or \`frameless: true\` to embed directly without card chrome and auto-size to content height):
 \`\`\`canvas-card
 path: .dsh/canvases/<slug>.canvas.tsx
 title: Optional display title
 summary: Optional one-line summary
+frameless: true
 \`\`\`
 `
 

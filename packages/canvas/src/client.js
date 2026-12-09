@@ -416,15 +416,24 @@ window.__ModuleLoader__.load({
         window.removeEventListener('message', receive)
         const port = event.ports[0]
         activePort = port
-        const { runtime, theme, state, stateVersion, data, code, kind, revisionKey } = event.data
+        const { runtime, theme, state, stateVersion, data, code, kind, revisionKey, frameless } = event.data
         activeKind = kind || 'react'
+        if (frameless) document.documentElement.style.background = document.body.style.background = 'transparent'
         const runCode = (c, th, rev) => (activeKind === 'html' ? runHtmlArtifact(c, th) : activeKind === 'svg' ? runSvgArtifact(c, th) : runReactCode(c, rev))
         try {
           if (activeKind !== 'react') {
             runCode(code, theme, revisionKey)
+            const r = frameless && typeof ResizeObserver !== 'undefined' && document.getElementById('dsh-canvas-root')
+            if (r) {
+              let lh = 0
+              new ResizeObserver(() => {
+                const nh = Math.ceil(r.getBoundingClientRect().height)
+                if (nh > 0 && nh !== lh) post({ type: 'runtime/height', height: (lh = nh) })
+              }).observe(r)
+            }
           } else {
             document.head.append(mk('script', runtime, true))
-            rt().init(port, theme, state, data, stateVersion)
+            rt().init(port, theme, state, data, stateVersion, frameless)
             if (typeof code === 'string') runReactCode(code, revisionKey)
           }
         } catch (err) {
@@ -807,7 +816,7 @@ window.__ModuleLoader__.load({
         }
         const openSidebar = params => ctx.sidebarRight.openTab(KEY, params ? { params } : undefined)
 
-        function SandboxFrame({ canvas, scheme, dataTick, visible = true, queryData, onSetState, onAction, onRuntimeError, onLiveData, onEscape, portOutRef, t }) {
+        function SandboxFrame({ canvas, scheme, dataTick, visible = true, frameless = false, queryData, onSetState, onAction, onRuntimeError, onLiveData, onEscape, onHeight, portOutRef, t }) {
           const hostRef = React.useRef(null)
           const portRef = React.useRef(null)
           const sentRef = React.useRef(null)
@@ -816,7 +825,7 @@ window.__ModuleLoader__.load({
           const requestRef = React.useRef(0)
           const [loading, setLoading] = React.useState(true)
           const callbacksRef = React.useRef(null)
-          callbacksRef.current = { onSetState, onAction, onRuntimeError, queryData, onLiveData, onEscape, portOutRef }
+          callbacksRef.current = { onSetState, onAction, onRuntimeError, queryData, onLiveData, onEscape, onHeight, portOutRef }
           const tr = t || translate
 
           const { compiled, path, state = {}, stateVersion = 0, previewRevision } = canvas
@@ -910,6 +919,8 @@ window.__ModuleLoader__.load({
                   syncFrame()
                 } else if (data.type === 'runtime/escape') {
                   callbacksRef.current.onEscape?.()
+                } else if (data.type === 'runtime/height') {
+                  callbacksRef.current.onHeight?.(data.height)
                 } else if (data.type === 'action') {
                   callbacksRef.current.onAction?.(data.action)
                 } else if (data.type === 'data/subscribe') {
@@ -928,7 +939,7 @@ window.__ModuleLoader__.load({
                 try {
                   frame.contentWindow.postMessage({
                     runtime, kind, theme: readHostTheme(next.scheme), state: next.state, stateVersion: next.stateVersion,
-                    code: next.compiled, revisionKey: next.revisionKey,
+                    code: next.compiled, revisionKey: next.revisionKey, frameless: !!frameless,
                   }, '*', [channel.port2])
                   sentRef.current = next
                   initialized = true

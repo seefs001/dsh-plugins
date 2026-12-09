@@ -288,8 +288,9 @@ function PreviewRevision({ revision, store }) {
   return <revision.Component />
 }
 
-function CanvasShell({ store }) {
+function CanvasShell({ store, port, frameless = false }) {
   const snapshot = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const shellRef = React.useRef(null)
   const theme = snapshot.theme
   const stateContext = React.useMemo(() => ({
     values: snapshot.state,
@@ -335,7 +336,29 @@ function CanvasShell({ store }) {
 
   React.useEffect(() => {
     applyThemeVars(theme)
-  }, [theme])
+    if (frameless) {
+      document.documentElement.style.background = 'transparent'
+      document.body.style.background = 'transparent'
+    }
+  }, [theme, frameless])
+
+  React.useEffect(() => {
+    if (!frameless || !port || typeof ResizeObserver === 'undefined') return undefined
+    const el = shellRef.current
+    if (!el) return undefined
+    let last = 0
+    const emit = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height)
+      if (h > 0 && h !== last) {
+        last = h
+        port.postMessage({ type: 'runtime/height', height: h })
+      }
+    }
+    const ro = new ResizeObserver(emit)
+    ro.observe(el)
+    emit()
+    return () => ro.disconnect()
+  }, [frameless, port, snapshot.active, snapshot.candidate, snapshot.loadError])
 
   if (snapshot.loadError) {
     return (
@@ -358,7 +381,20 @@ function CanvasShell({ store }) {
         <DataContext.Provider value={dataContext}>
           <ActionContext.Provider value={store.dispatchAction}>
             <BridgeContext.Provider value={bridgeContext}>
-              <div style={{ padding: '18px 20px 32px', width: '100%', maxWidth: '100%', minWidth: 0, overflowX: 'clip', minHeight: '100dvh', boxSizing: 'border-box', background: theme.bg.editor, color: theme.text.primary }}>
+              <div
+                ref={shellRef}
+                style={{
+                  padding: frameless ? 0 : '18px 20px 32px',
+                  width: '100%',
+                  maxWidth: '100%',
+                  minWidth: 0,
+                  overflowX: 'clip',
+                  minHeight: frameless ? 0 : '100dvh',
+                  boxSizing: 'border-box',
+                  background: frameless ? 'transparent' : theme.bg.editor,
+                  color: theme.text.primary,
+                }}
+              >
                 {revisions.map(revision => (
                   <CanvasErrorBoundary key={revision.key} theme={theme} onError={error => store.failPreview(revision, error)}>
                     <PreviewRevision revision={revision} store={store} />
@@ -600,7 +636,7 @@ let activeRoot = null
 let activeStore = null
 
 window.__DSH_CANVAS_RUNTIME__ = {
-  init(port, initialTheme, initialState, initialData, stateVersion) {
+  init(port, initialTheme, initialState, initialData, stateVersion, frameless = false) {
     activeStore = createBridgeStore(port)
     activeStore.setTheme(initialTheme)
     activeStore.replaceState(initialState, stateVersion)
@@ -612,7 +648,7 @@ window.__DSH_CANVAS_RUNTIME__ = {
       document.body.append(container)
     }
     if (!activeRoot) activeRoot = createRoot(container)
-    activeRoot.render(<CanvasShell store={activeStore} />)
+    activeRoot.render(<CanvasShell store={activeStore} port={port} frameless={Boolean(frameless)} />)
   },
   setTheme(raw) {
     activeStore?.setTheme(raw)

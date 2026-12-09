@@ -16,10 +16,12 @@ window.__ModuleLoader__.load({
     const CODE_FOLD_THRESHOLD = 25
     const CODE_FOLD_PREVIEW_LINES = 12
     const JSON_LANGS = new Set(['json', 'jsonc'])
+    const UI_LANGS = new Set(['dsh-ui', 'dsh-components'])
+    const FRAMELESS_META_RE = /(?:^|[\s,;])(?:frameless|bare|minimal|no-?shell|chrome\s*[:=]\s*false|shell\s*[:=]\s*false)(?:$|[\s,;])/i
     const JSON_MAX_BYTES = 512 * 1024
     const JSON_CACHE_MAX = 32
     const jsonParseCache = new Map()
-    const FOLD_SKIP_LANGS = new Set(['math', 'action-card', 'canvas-card', 'dsh-canvas', 'board-card', 'dsh-board'])
+    const FOLD_SKIP_LANGS = new Set(['math', 'action-card', 'canvas-card', 'dsh-canvas', 'board-card', 'dsh-board', 'dsh-ui', 'dsh-components'])
     const TABLE_BR_HINT_RE = /<br\s*\/?>/i
     const TABLE_BR_TAG_RE = /^<br\s*\/?>$/i
     const TABLE_CONTAINER_TAGS = new Set(['div', 'blockquote', 'ul', 'ol', 'li', 'section'])
@@ -1017,6 +1019,9 @@ window.__ModuleLoader__.load({
             copyFailedSimple: 'Copy failed',
             collapseNode: 'Collapse node',
             expandNode: 'Expand node',
+            uiPreview: 'Component view',
+            uiWrap: 'Wrap lines',
+            uiUnwrap: 'Unwrap lines',
           },
           zh: {
             preview: '预览',
@@ -1054,10 +1059,78 @@ window.__ModuleLoader__.load({
             copyFailedSimple: '复制失败',
             collapseNode: '收起节点',
             expandNode: '展开节点',
+            uiPreview: '组件视图',
+            uiWrap: '自动换行',
+            uiUnwrap: '取消换行',
           },
         }))
         const pool = createRendererPool()
         ctx.effect(() => () => pool.dispose(), 'diagram-preview: renderer pool')
+        const sidebarRightRef = { current: null }
+        ctx.inject?.(['sidebarRight'], scope => {
+          sidebarRightRef.current = scope.sidebarRight
+          scope.effect(() => () => {
+            if (sidebarRightRef.current === scope.sidebarRight) sidebarRightRef.current = null
+          }, 'diagram-preview: sidebarRight')
+        })
+
+        let uiModule = null
+        let uiPromise = null
+        const uiWaiters = new Set()
+        const loadUiModule = () => {
+          if (uiModule) return Promise.resolve(uiModule)
+          if (typeof require.syncChunk === 'function') {
+            const sync = require.syncChunk('./client.ui.js')
+            if (sync) {
+              uiModule = sync
+              return Promise.resolve(uiModule)
+            }
+          }
+          if (!uiPromise && typeof require.async === 'function') {
+            uiPromise = require.async('./client.ui.js').then(mod => {
+              uiModule = mod
+              for (const fn of uiWaiters) fn()
+              return mod
+            }, () => {
+              uiPromise = null
+              return null
+            })
+          }
+          return uiPromise
+        }
+        const useUiModule = active => {
+          const [, bump] = React.useState(0)
+          React.useEffect(() => {
+            if (!active || uiModule) return undefined
+            const onReady = () => bump(n => n + 1)
+            uiWaiters.add(onReady)
+            void loadUiModule()
+            return () => { uiWaiters.delete(onReady) }
+          }, [active])
+          if (!uiModule && active && typeof require.syncChunk === 'function') {
+            uiModule = require.syncChunk('./client.ui.js') ?? null
+          }
+          return uiModule
+        }
+
+        const encodeSeg = s => encodeURIComponent(s).replace(/%3A/gi, ':')
+        const openSessionFile = (sessionId, cwd, target, opts) => {
+          const sr = sidebarRightRef.current
+          if (!sr || typeof sr.openResource !== 'function' || typeof target !== 'string') return false
+          const clean = target.trim()
+          if (!clean) return false
+          const isAbs = clean.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(clean)
+          const resolved = isAbs ? clean : (cwd ? `${String(cwd).replace(/[\\/]+$/, '')}/${clean.replace(/^\.\//, '')}` : '')
+          if (!resolved || !sessionId) return false
+          const addr = `dsh-resource://file/session/${encodeSeg(sessionId)}/${resolved.replace(/\\/g, '/').split('/').map(encodeSeg).join('/')}`
+          const openOpts = {}
+          if (opts?.destination === 'sidebar' || opts?.destination === 'float') openOpts.destination = opts.destination
+          if (Number.isInteger(opts?.line)) {
+            openOpts.params = { line: opts.line, ...(Number.isInteger(opts?.column) ? { column: opts.column } : {}) }
+          }
+          sr.openResource(addr, Object.keys(openOpts).length ? openOpts : undefined)
+          return true
+        }
         ctx.effect(() => installMarkdownTableBr(primitives), 'diagram-preview: markdown table br')
         const themeSource = {
           getSnapshot: () => ctx.theme.getTheme(),
@@ -1277,7 +1350,7 @@ window.__ModuleLoader__.load({
           return h(Diagram, { ...props, scheme, themeRevision, reserveHeight: heightRef.current, key: `${props.lang}:${props.code}` })
         }
 
-        function JsonView({ lang, code, parsed, children, t }) {
+        function JsonView({ lang, code, parsed, frameless = false, children, t }) {
           const JsonTreeComp = primitives?.JsonTree
           const ModalComp = primitives?.Modal
           const ButtonComp = primitives?.Button
@@ -1316,6 +1389,67 @@ window.__ModuleLoader__.load({
             })
           }
 
+          const inspectModal = expanded && ModalComp && h(ModalComp, {
+            open: true,
+            title: `${lang.toUpperCase()} · ${summary}`,
+            closeLabel: t('close'),
+            className: 'dsh-diagram-json-modal',
+            contentClassName: 'dsh-diagram-json-modal-body',
+            onClose: () => setExpanded(false),
+            footer: h('div', { className: 'dsh-diagram-json-modal-foot' },
+              ButtonComp
+                ? h(ButtonComp, { variant: 'outline', size: 'sm', onClick: handleCopy }, copiedCode ? t('copiedCode') : t('copyJson'))
+                : h('button', { type: 'button', onClick: handleCopy }, copiedCode ? t('copiedCode') : t('copyJson')),
+              ButtonComp
+                ? h(ButtonComp, { variant: 'primary', size: 'sm', onClick: () => setExpanded(false) }, t('close'))
+                : h('button', { type: 'button', onClick: () => setExpanded(false) }, t('close'))),
+          }, h(JsonTreeComp, {
+            data: parsed.data,
+            label: `${lang} · ${summary}`,
+            expandTopLevel: true,
+            copyable: true,
+            collapsedStringLines: 4,
+            labels: jsonLabels,
+          }))
+
+          if (frameless && !source) {
+            return h('div', { className: 'dsh-json-bare' },
+              h('div', { className: 'dsh-json-bare-body', 'data-text-interaction-exclude': '' },
+                h(JsonTreeComp, {
+                  data: parsed.data,
+                  label: `${lang} · ${summary}`,
+                  expandTopLevel: true,
+                  copyable: true,
+                  collapsedStringLines: 3,
+                  labels: jsonLabels,
+                })),
+              h('div', { className: 'dsh-json-bare-float', 'data-text-interaction-exclude': '' },
+                ModalComp && iconButton({
+                  label: t('jsonInspect'),
+                  icon: h(Glyph, { Comp: primitives?.IconFullscreenOutlineRegular, fallback: '⤢', size: 13 }),
+                  'aria-haspopup': 'dialog',
+                  onClick: () => setExpanded(true),
+                }),
+                iconButton({
+                  label: copiedCode ? t('copiedCode') : t('copyCode'),
+                  icon: h(Glyph, { Comp: copiedCode ? primitives?.IconCheckOutlineRegular : primitives?.IconCopyOutlineRegular, fallback: copiedCode ? '✓' : '⧉', size: 13 }),
+                  onClick: handleCopy,
+                }),
+                iconButton({
+                  label: t('code'),
+                  icon: h('svg', {
+                    width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none',
+                    stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round',
+                    'aria-hidden': 'true',
+                  },
+                  h('path', { d: 'M5.5 4.5 2 8l3.5 3.5' }),
+                  h('path', { d: 'M10.5 4.5 14 8l-3.5 3.5' }),
+                  h('path', { d: 'M9 3 7 13' })),
+                  onClick: () => setSource(true),
+                })),
+              inspectModal)
+          }
+
           return h('section', { className: 'dsh-diagram', 'aria-label': `${lang} · ${summary}` },
             h('header', { className: 'dsh-diagram-header', 'data-text-interaction-exclude': '' },
               h('div', { className: 'dsh-diagram-title-row' },
@@ -1348,38 +1482,31 @@ window.__ModuleLoader__.load({
                   collapsedStringLines: 3,
                   labels: jsonLabels,
                 })),
-            expanded && ModalComp && h(ModalComp, {
-              open: true,
-              title: `${lang.toUpperCase()} · ${summary}`,
-              closeLabel: t('close'),
-              className: 'dsh-diagram-json-modal',
-              contentClassName: 'dsh-diagram-json-modal-body',
-              onClose: () => setExpanded(false),
-              footer: h('div', { className: 'dsh-diagram-json-modal-foot' },
-                ButtonComp
-                  ? h(ButtonComp, { variant: 'outline', size: 'sm', onClick: handleCopy }, copiedCode ? t('copiedCode') : t('copyJson'))
-                  : h('button', { type: 'button', onClick: handleCopy }, copiedCode ? t('copiedCode') : t('copyJson')),
-                ButtonComp
-                  ? h(ButtonComp, { variant: 'primary', size: 'sm', onClick: () => setExpanded(false) }, t('close'))
-                  : h('button', { type: 'button', onClick: () => setExpanded(false) }, t('close'))),
-            }, h(JsonTreeComp, {
-              data: parsed.data,
-              label: `${lang} · ${summary}`,
-              expandTopLevel: true,
-              copyable: true,
-              collapsedStringLines: 4,
-              labels: jsonLabels,
-            })))
+            inspectModal)
         }
 
-        function JsonFence({ lang, code, streaming, children, t }) {
+        function JsonFence({ lang, code, meta, streaming, children, t }) {
           const lowerLang = typeof lang === 'string' ? lang.trim().toLowerCase() : ''
           const parsed = React.useMemo(
             () => (streaming || !primitives?.JsonTree ? null : parseJsonFence(code, lowerLang)),
             [code, lowerLang, streaming],
           )
           if (!parsed) return children
-          return h(JsonView, { lang: lowerLang || 'json', code, parsed, children, t, key: `${lowerLang}:${code}` })
+          const frameless = typeof meta === 'string' && FRAMELESS_META_RE.test(meta)
+          return h(JsonView, { lang: lowerLang || 'json', code, parsed, frameless, children, t, key: `${lowerLang}:${frameless ? 1 : 0}:${code}` })
+        }
+
+        function DshUiFence({ code, streaming, children, sessionId, useSessions, t }) {
+          const ui = useUiModule(!streaming)
+          const cwd = useSessions ? (useSessions(s => s.byId?.[sessionId]?.cwd ?? '') ?? '') : ''
+          if (streaming || !ui?.DshUiBlock) return children
+          return h(ui.DshUiBlock, {
+            code,
+            children,
+            openFile: (pathStr, opts) => openSessionFile(sessionId, cwd, pathStr, opts),
+            t,
+            key: code,
+          })
         }
 
         function FoldableFence({ lang, code, streaming, children, t }) {
@@ -1446,6 +1573,12 @@ window.__ModuleLoader__.load({
             id: 'dsh-diagram-preview',
             locale: ns,
           }, JsonFence)),
+          ...Array.from(UI_LANGS, key => ctx.slots.register({
+            name: slot,
+            key,
+            id: 'dsh-diagram-preview',
+            locale: ns,
+          }, DshUiFence)),
         ])
       },
     }
@@ -1860,6 +1993,48 @@ window.__ModuleLoader__.load({
   overscroll-behavior: contain;
   padding: 12px 14px;
 }
+.dsh-json-bare {
+  position: relative;
+  min-width: 0;
+  margin: 8px 0;
+}
+.dsh-json-bare-body {
+  max-height: 440px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dsh-json-bare-float {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-base);
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, .5px) var(--dsw-alias-border-l2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.dsh-json-bare:focus-within > .dsh-json-bare-float {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: hover) {
+  .dsh-json-bare:hover > .dsh-json-bare-float {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (hover: none) {
+  .dsh-json-bare-float {
+    opacity: .78;
+    pointer-events: auto;
+  }
+}
 .dsh-diagram-json-modal {
   width: min(860px, 100%);
   max-height: 100%;
@@ -1909,6 +2084,7 @@ window.__ModuleLoader__.load({
 @media (prefers-reduced-motion: reduce) {
   .dsh-diagram-seg-btn { transition: none; }
   .dsh-diagram-spin { animation: none; }
+  .dsh-json-bare-float { transition: none; }
 }
 ` },
     },
