@@ -150,7 +150,7 @@ window.__ModuleLoader__.load({
       viewBox: '0 0 16 16',
       fill: 'none',
       stroke: 'currentColor',
-      strokeWidth: 1.35,
+      strokeWidth: 1.1,
       strokeLinecap: 'round',
       strokeLinejoin: 'round',
       'aria-hidden': true,

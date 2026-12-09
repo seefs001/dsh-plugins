@@ -163,7 +163,7 @@ window.__ModuleLoader__.load({
         undoFailed: '无法恢复标注',
         back: '↩ 回到刚才',
         backHint: '回到跳转前的位置（Esc）',
-        sideBtw: '/btw',
+        sideBtw: '插问 /btw',
         modalTitleEditSent: '编辑已发送标注',
         editSentHint: '编辑或复制已发送标注',
         editSentNotice: '该标注已发给模型。直接保存会覆盖历史记录且不会重发；如需在下一轮发送修订，请另存为新待发标注。',
@@ -446,8 +446,8 @@ window.__ModuleLoader__.load({
       el.setAttribute('data-dann-ui', '')
       el.textContent = labels.text
       el.title = labels.hint
-      el.style.top = `${Math.max(8, box.top + 12)}px`
-      el.style.right = `${Math.max(8, innerWidth - box.right + 16)}px`
+      el.style.setProperty('--dann-ret-top', `${Math.max(8, Math.round(box.top) + 12)}px`)
+      el.style.right = `${Math.max(8, Math.round(innerWidth - box.right + 16))}px`
       const back = () => {
         dismissReturn()
         if (scroller.isConnected) scroller.scrollTop = top
@@ -458,7 +458,7 @@ window.__ModuleLoader__.load({
         timer: setTimeout(dismissReturn, RETURN_MS),
         onScroll: () => { if (Math.abs(scroller.scrollTop - top) < RETURN_SLOP) dismissReturn() },
         onKey: event => {
-          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open],[role="dialog"][aria-modal="true"]')) return
+          if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229 || document.querySelector('dialog[open],[role="dialog"][aria-modal="true"],[data-menu-popup],[role="menu"]')) return
           event.preventDefault()
           back()
         },
@@ -983,7 +983,7 @@ window.__ModuleLoader__.load({
             if (Modal || typeof document === 'undefined') return undefined
             inputRef.current?.focus?.()
             const onKey = event => {
-              if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+              if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229 && !document.querySelector('[data-menu-popup],[role="menu"]')) {
                 event.preventDefault()
                 dismiss()
               }
@@ -1311,8 +1311,6 @@ window.__ModuleLoader__.load({
                 variant: 'ghost',
                 size: 'sm',
                 className: 'dann-selbtn',
-                'data-accent': 'true',
-                icon: h(IconPin, { size: 13 }),
                 'aria-label': t('annotate'),
                 'aria-keyshortcuts': 'Meta+Shift+A Control+Shift+A',
                 onPointerDown: event => { event.preventDefault() },
@@ -2046,7 +2044,6 @@ window.__ModuleLoader__.load({
       'client.css': { text: () => `
 .dann-selbar{display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 16px);overflow:hidden;padding:0;border-radius:14px;background:var(--dsw-alias-button-floating-fill);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-panel)}
 .dann-selbtn.dann-selbtn{height:28px;padding:0 11px;border-radius:0;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);white-space:nowrap}
-.dann-selbtn.dann-selbtn[data-accent="true"]{color:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary))}
 .dann-seldiv{width:.5px;height:14px;background:var(--dsw-alias-border-l2);flex:none}
 
 .dann-modal.dann-modal{width:min(440px,100%)}
@@ -2076,9 +2073,10 @@ window.__ModuleLoader__.load({
 .dann-textarea{display:block;box-sizing:border-box;width:100%;min-height:84px;max-height:200px;padding:8px 10px;resize:vertical;overscroll-behavior:contain;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);outline:none;background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-base));color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-13);font-family:Inter,var(--dsw-font-family)}
 .dann-textarea::placeholder{color:var(--dsw-alias-label-tertiary)}
 .dann-textarea:focus{border-color:var(--dsw-alias-state-business-primary)}
+.dann-textarea:focus-visible{border-color:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 var(--dsw-focus-ring-width,2px) color-mix(in srgb,var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary)) 35%,transparent)}
 .dann-pop-err{color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12);overflow-wrap:anywhere}
 .dann-pop-hint{margin:-4px 0 0;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}
-.dann-return{position:fixed;z-index:40;display:inline-flex;align-items:center;height:28px;padding:0 12px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);cursor:pointer}
+.dann-return{position:fixed;top:var(--dann-ret-top,12px);z-index:40;display:inline-flex;align-items:center;height:28px;padding:0 12px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1;white-space:nowrap;--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-prominent);cursor:pointer}
 @media (hover:hover){.dann-return:hover{background:var(--dsw-alias-interactive-bg-hover-solid)}}
 .dann-return:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .dann-intent-group{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px}
@@ -2148,8 +2146,9 @@ body[data-ds-dark-theme] .dann-dock-panel{--dsw-elevation-stroke-color:var(--dsw
 [data-dann-flash]{border-radius:var(--dsw-radius-xs,4px);animation:dann-flash 1800ms cubic-bezier(.22,1,.36,1) forwards}
 @keyframes dann-flash{0%,28%{background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}100%{background-color:transparent;box-shadow:0 0 0 6px transparent}}
 @media (prefers-reduced-motion:reduce){.dann-hover{animation:none}[data-dann-flash]{animation:none;background-color:color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent);box-shadow:0 0 0 6px color-mix(in srgb,var(--dsw-alias-state-business-primary) 7%,transparent)}}
-@media (pointer:coarse){.dann-textarea{font-size:16px}.dann-icon-btn.dann-icon-btn{width:36px;height:36px}}
+@media (pointer:coarse){.dann-textarea{font-size:16px}.dann-icon-btn.dann-icon-btn{width:36px;height:36px}.dann-selbtn.dann-selbtn,.dann-intent-pill.dann-intent-pill,.dann-return{min-height:36px;height:auto}}
 @container (max-width:460px){.dann-dock-bar{flex-wrap:wrap;row-gap:4px}.dann-dock-single{flex:1 1 160px}}
+@media (max-width:768px){.dann-return{top:max(calc(84px + env(safe-area-inset-top,0px)),var(--dann-ret-top,84px))}}
 @media (max-width:600px){.dann-pop{left:12px!important;right:12px!important;bottom:max(12px,env(safe-area-inset-bottom))!important;top:auto!important;width:auto}.dann-dock-bar{flex-wrap:wrap;row-gap:4px;padding:4px 6px 4px 10px;gap:4px 6px}.dann-dock-single{flex:1 1 160px}.dann-single-quote{max-width:42%}}
 ` },
     },

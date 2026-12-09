@@ -105,7 +105,7 @@ window.__ModuleLoader__.load({
         tvUnpinned: 'unpinned',
       },
       zh: {
-        title: 'Skill 速查表',
+        title: '技能速查',
         loading: '正在加载 Skill…',
         loadFailed: '无法加载 Skill：{message}',
         tvStopped: '已中止',
@@ -120,8 +120,24 @@ window.__ModuleLoader__.load({
 
 
 
-    const svg = (children, props) => h('svg', { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, ...props }, ...children)
-    const SheetIcon = () => svg([h('rect', { key: 'r', x: 3.5, y: 2.5, width: 13, height: 15, rx: 2 }), h('path', { key: 'p', d: 'M7 6.5h6M7 10h6M7 13.5h3' })])
+    const svg = (children, props) => h('svg', { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, ...props }, ...children)
+    const SheetIcon = () => svg([
+      h('path', { key: 'l', d: 'M10 6.2C8.5 5 6 4.5 2.8 4.8v10.2c3.2-.3 5.7.2 7.2 1.4' }),
+      h('path', { key: 'r', d: 'M10 6.2c1.5-1.2 4-1.7 7.2-1.4v10.2c-3.2-.3-5.7.2-7.2 1.4' }),
+      h('path', { key: 's', d: 'M10 6.2v10.2' }),
+    ])
+
+    function dismissComposerMenus(el) {
+      if (typeof document === 'undefined' || typeof KeyboardEvent !== 'function') return
+      const card = el?.closest?.('[data-composer-card]') ?? null
+      const dispatchEsc = target => {
+        target?.dispatchEvent?.(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))
+      }
+      if (document.querySelector('.mh-menu')) dispatchEsc(el ?? card ?? document)
+      const modelMenu = document.querySelector('[data-model-menu]')
+      if (modelMenu) dispatchEsc(modelMenu)
+      else if (card?.querySelector('[role="listbox"]:not(.mh-viewport):not(.mh-menu), [role="menu"]')) dispatchEsc(card)
+    }
 
     return {
       inject: ['slots', 'locale', 'remote', 'remote.skills', 'inputTriggers'],
@@ -281,10 +297,15 @@ window.__ModuleLoader__.load({
 
         function Trigger(props) {
           const [open, setOpen] = React.useState(false)
+          const triggerRef = React.useRef(null)
           const label = props.t('title')
           const triggerBtn = h('button', {
+            ref: triggerRef,
             type: 'button', className: 'dcs-trigger', title: Tooltip ? undefined : label, 'aria-label': label, 'aria-haspopup': 'dialog',
-            onClick: () => setOpen(true),
+            onClick: () => {
+              dismissComposerMenus(triggerRef.current)
+              setOpen(true)
+            },
           }, h(SheetIcon), h('span', null, label))
           const sheetProps = { ...props, key: props.sessionId, subscribePrefs, getPrefsVersion, onDismiss: () => setOpen(false) }
           return h(React.Fragment, null,
@@ -432,9 +453,9 @@ window.__ModuleLoader__.load({
 .dcs-trigger svg{flex:none;width:14px;height:14px}
 .dcs-trigger:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 @media(hover:hover){.dcs-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
-@media(max-width:768px){.dcs-trigger{padding:0 6px}.dcs-trigger span{display:none}}
-@container (max-width:460px){.dcs-trigger{padding:0 6px}.dcs-trigger span{display:none}}
-@media(pointer:coarse){.dcs-trigger{height:auto;min-height:36px;min-width:36px}}
+@media(max-width:768px){.dcs-trigger{width:28px;padding:0}.dcs-trigger span{display:none}}
+@container (max-width:460px){.dcs-trigger{width:28px;padding:0}.dcs-trigger span{display:none}}
+@media(pointer:coarse){.dcs-trigger{width:auto;height:auto;min-height:36px;min-width:36px}}
 
 
 .dcs-tv{display:flex;flex-direction:column}

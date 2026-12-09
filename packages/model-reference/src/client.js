@@ -189,8 +189,40 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function isGenericModelName(name) {
+      return /^(?:cli\s+)?default$/iu.test(String(name ?? '').trim())
+    }
+
+    function formatHashItemLabels(decorated, duplicateNames) {
+      const rawName = String(decorated.name ?? '').trim()
+      const providerName = String(decorated.providerName ?? '').trim()
+      const generic = isGenericModelName(rawName)
+      const needsProvider = generic || duplicateNames.has(rawName.toLowerCase())
+      if (!needsProvider || !providerName) return { name: rawName || decorated.model, desc: providerName }
+      const acp = /^(.+?)\s*·\s*(ACP)$/iu.exec(providerName)
+      if (acp) {
+        const lead = acp[1].trim()
+        if (lead && lead.toLowerCase() !== rawName.toLowerCase() && (generic || !rawName.toLowerCase().includes(lead.toLowerCase()))) {
+          return { name: `${lead} · ${rawName}`, desc: acp[2] }
+        }
+        return { name: rawName, desc: providerName }
+      }
+      if (providerName.toLowerCase() !== rawName.toLowerCase() && (generic || !rawName.toLowerCase().includes(providerName.toLowerCase()))) {
+        return { name: `${providerName} · ${rawName}`, desc: '' }
+      }
+      return { name: rawName, desc: providerName }
+    }
+
     const Bolt = () => h('svg', { viewBox: '0 0 16 16', width: 12, height: 12, 'aria-hidden': true },
       h('path', { d: 'M9.2 1.5 3.5 9h4l-.8 5.5L12.5 7h-4z', fill: 'currentColor', stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round' }))
+
+    const ModelGlyph = () => h('svg', {
+      viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor',
+      strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      style: { display: 'block', margin: 'auto' },
+    },
+    h('path', { d: 'M8 1.9 13.3 5v6L8 14.1 2.7 11V5z' }),
+    h('path', { d: 'M8 8 13.3 5M8 8v6.1M8 8 2.7 5' }))
 
 
     return {
@@ -260,15 +292,23 @@ window.__ModuleLoader__.load({
               const dir = directoryFor(sessionId)?.store.getSnapshot()
               if (!dir) return []
               const p = prefs.get()
-              return match(dir.groups, query).map(it => {
+              const matches = match(dir.groups, query)
+              const counts = new Map()
+              for (const it of matches) {
+                const key = String(it.name ?? '').trim().toLowerCase()
+                if (key) counts.set(key, (counts.get(key) ?? 0) + 1)
+              }
+              const duplicateNames = new Set([...counts.entries()].filter(([, n]) => n > 1).map(([k]) => k))
+              return matches.map(it => {
                 const decorated = decorate(it, p, dir.current)
+                const labels = formatHashItemLabels(decorated, duplicateNames)
                 return {
                   key: `model:${decorated.provider}/${decorated.model}`,
-                  prefix: '#',
-                  name: decorated.name,
+                  prefix: h(ModelGlyph),
+                  name: labels.name,
                   meta: decorated.effortName,
                   fast: decorated.fast,
-                  desc: decorated.providerName,
+                  desc: labels.desc,
                   raw: decorated,
                 }
               })
@@ -313,6 +353,7 @@ window.__ModuleLoader__.load({
           const recompute = React.useCallback(() => {
             frameRef.current = 0
             if (phase !== 'plain' && phase !== 'claimed') { setHit(null); return }
+            if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) { setHit(null); return }
             const found = detectHash(card())
             if (!found) { dismissed.current = null; setHit(null); return }
             if (dismissed.current === found.query) { setHit(null); return }
@@ -390,31 +431,65 @@ window.__ModuleLoader__.load({
 
           React.useEffect(() => {
             if (!visible) return undefined
+            const hasModalDialog = () => typeof document !== 'undefined' && Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'))
+            if (hasModalDialog()) { dismiss(); return undefined }
+            const checkModal = () => {
+              if (hasModalDialog()) dismiss()
+            }
             const onKey = ev => {
               if (ev.isComposing || ev.keyCode === 229) return
+              if (ev.key === 'Escape') {
+                dismiss()
+                ev.preventDefault()
+                ev.stopPropagation()
+                ev.stopImmediatePropagation()
+                return
+              }
               const c = card()
-              if (!c || !(ev.target instanceof Node) || !c.contains(ev.target)) return
+              if (!c || !(ev.target instanceof Node) || !c.contains(ev.target)) {
+                queueMicrotask(checkModal)
+                return
+              }
               let handled = true
               if (ev.key === 'ArrowDown') { navigated.current = true; setIndex(i => (i + 1) % flat.length) }
               else if (ev.key === 'ArrowUp') { navigated.current = true; setIndex(i => (i - 1 + flat.length) % flat.length) }
               else if (ev.key === 'Tab' && !ev.shiftKey) pick(flat[Math.min(index, flat.length - 1)])
               else if (ev.key === 'Enter' && !ev.shiftKey && navigated.current) pick(flat[Math.min(index, flat.length - 1)])
-              else if (ev.key === 'Escape') dismiss()
               else handled = false
               if (handled) { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation() }
+              else queueMicrotask(checkModal)
             }
             const onDown = ev => {
+              if (!(ev.target instanceof Node)) return
+              if (menuRef.current?.contains(ev.target)) return
               const c = card()
-              if (!(ev.target instanceof Node) || c?.contains(ev.target)) return
+              if (c?.contains(ev.target)) {
+                if (typeof Element !== 'undefined' && ev.target instanceof Element && ev.target.closest('button, [role="button"]')) dismiss()
+                return
+              }
               dismiss()
+            }
+            const onFocusIn = ev => {
+              if (typeof Element !== 'undefined' && ev.target instanceof Element && ev.target.closest('[role="dialog"][aria-modal="true"]')) {
+                dismiss()
+                return
+              }
+              checkModal()
+            }
+            const onClick = () => {
+              queueMicrotask(checkModal)
             }
             window.addEventListener('keydown', onKey, true)
             document.addEventListener('pointerdown', onDown, true)
+            document.addEventListener('focusin', onFocusIn, true)
+            document.addEventListener('click', onClick, true)
             return () => {
               window.removeEventListener('keydown', onKey, true)
               document.removeEventListener('pointerdown', onDown, true)
+              document.removeEventListener('focusin', onFocusIn, true)
+              document.removeEventListener('click', onClick, true)
             }
-          }, [visible, flat, index, pick, dismiss])
+          }, [visible, flat, index, pick, dismiss, card])
 
           React.useEffect(() => {
             if (visible) document.getElementById(`${listId}-opt-${activeIndex}`)?.scrollIntoView({ block: 'nearest' })
@@ -483,7 +558,7 @@ window.__ModuleLoader__.load({
 .mh-item{display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 8px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;text-align:left;cursor:pointer}
 .mh-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .mh-item[aria-selected=true]{background:var(--dsw-alias-interactive-bg-hover)}
-.mh-hash{flex:none;width:18px;text-align:center;color:var(--dsw-alias-menu-icon)}
+.mh-hash,.mh-menu .mh-hash{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;font-size:13px;line-height:1;color:var(--dsw-alias-menu-icon)}
 .mh-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mh-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
 .mh-bolt{display:inline-flex;color:var(--dsw-alias-state-warn-primary)}

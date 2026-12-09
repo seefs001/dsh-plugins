@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
       return h('svg', {
         className: 'dsh-subagent-model__icon', viewBox: '0 0 16 16',
         width: 16, height: 16, fill: 'none', stroke: 'currentColor',
-        strokeWidth: 1.2, 'aria-hidden': true,
+        strokeWidth: 1.05, 'aria-hidden': true,
       }, h('ellipse', { cx: 8, cy: 4, rx: 5, ry: 2 }),
       h('path', { d: 'M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2' }))
     }
@@ -65,6 +65,7 @@ window.__ModuleLoader__.load({
           const indicator = h('button', {
             type: 'button',
             className: 'dsh-subagent-model',
+            'data-interactive': Tooltip ? 'true' : undefined,
             title: Tooltip ? undefined : title,
             'aria-label': `${t('label')}: ${text}. ${t('readOnly')}`,
           }, h(ModelIcon),
@@ -95,11 +96,15 @@ window.__ModuleLoader__.load({
     stylesheets: {
       'client.css': { text: () => `
 .dsh-subagent-model{display:flex;align-items:center;gap:4px;min-width:0;max-width:360px;height:28px;padding:0 4px 0 8px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;font-weight:400;line-height:20px;cursor:default}
+.dsh-subagent-model[data-interactive=true]{cursor:pointer;transition:background-color .15s,color .15s}
+@media (hover:hover){.dsh-subagent-model[data-interactive=true]:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
 .dsh-subagent-model:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .dsh-subagent-model__name,.dsh-subagent-model__effort{display:var(--dsh-composer-model-text-display,block);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dsh-subagent-model__effort{flex-shrink:1000;opacity:.78}
+.dsh-subagent-model__effort{flex-shrink:1000;color:var(--dsw-alias-label-tertiary)}
 .dsh-subagent-model__icon{display:var(--dsh-composer-model-icon-display,none);flex:none}
-@media (pointer:coarse){.dsh-subagent-model{min-width:36px;min-height:36px;justify-content:center}}
+[data-model-compact] .dsh-subagent-model{width:28px;padding:0;justify-content:center}
+@media (prefers-reduced-motion:reduce){.dsh-subagent-model{transition:none}}
+@media (pointer:coarse){.dsh-subagent-model{min-width:36px;min-height:36px;padding:0 8px;justify-content:center}[data-model-compact] .dsh-subagent-model{width:36px;padding:0}}
 ` },
     },
   }),

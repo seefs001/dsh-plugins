@@ -77,6 +77,328 @@ window.__ModuleLoader__.load({
       }
     }
 
+    const NAMED_RGB = {
+      black: [0, 0, 0],
+      white: [255, 255, 255],
+      navy: [0, 0, 128],
+      darkblue: [0, 0, 139],
+      midnightblue: [25, 25, 112],
+      darkgreen: [0, 100, 0],
+      darkred: [139, 0, 0],
+      maroon: [128, 0, 0],
+      indigo: [75, 0, 130],
+      darkslategray: [47, 79, 79],
+      darkslategrey: [47, 79, 79],
+      dimgray: [105, 105, 105],
+      dimgrey: [105, 105, 105],
+    }
+
+    function parseCssColor(raw) {
+      if (typeof raw !== 'string') return null
+      const v = raw.trim().toLowerCase().replace(/\s*!important\s*$/, '')
+      if (!v || v === 'none' || v === 'transparent' || v === 'inherit' || v === 'initial' || v === 'unset' || v === 'currentcolor' || v.startsWith('url(') || v.startsWith('var(')) {
+        return null
+      }
+      if (Object.hasOwn(NAMED_RGB, v)) {
+        const [r, g, b] = NAMED_RGB[v]
+        return { r, g, b, a: 1 }
+      }
+      const hex = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(v)
+      if (hex) {
+        const hHex = hex[1]
+        if (hHex.length === 3 || hHex.length === 4) {
+          const r = parseInt(hHex[0] + hHex[0], 16)
+          const g = parseInt(hHex[1] + hHex[1], 16)
+          const b = parseInt(hHex[2] + hHex[2], 16)
+          const a = hHex.length === 4 ? parseInt(hHex[3] + hHex[3], 16) / 255 : 1
+          return { r, g, b, a }
+        }
+        const r = parseInt(hHex.slice(0, 2), 16)
+        const g = parseInt(hHex.slice(2, 4), 16)
+        const b = parseInt(hHex.slice(4, 6), 16)
+        const a = hHex.length === 8 ? parseInt(hHex.slice(6, 8), 16) / 255 : 1
+        return { r, g, b, a }
+      }
+      const rgb = /^rgba?\(\s*([0-9.]+%?)\s*[,\s]\s*([0-9.]+%?)\s*[,\s]\s*([0-9.]+%?)(?:\s*[,/]\s*([0-9.]+%?))?\s*\)$/.exec(v)
+      if (rgb) {
+        const ch = s => (s.endsWith('%') ? (parseFloat(s) / 100) * 255 : parseFloat(s))
+        const al = s => (!s ? 1 : s.endsWith('%') ? parseFloat(s) / 100 : parseFloat(s))
+        const r = ch(rgb[1])
+        const g = ch(rgb[2])
+        const b = ch(rgb[3])
+        const a = al(rgb[4])
+        if ([r, g, b, a].every(Number.isFinite)) return { r, g, b, a }
+      }
+      const hsl = /^hsla?\(\s*([0-9.]+)(?:deg)?\s*[,\s]\s*([0-9.]+)%\s*[,\s]\s*([0-9.]+)%(?:\s*[,/]\s*([0-9.]+%?))?\s*\)$/.exec(v)
+      if (hsl) {
+        const hue = ((parseFloat(hsl[1]) % 360) + 360) % 360
+        const sat = Math.max(0, Math.min(1, parseFloat(hsl[2]) / 100))
+        const lit = Math.max(0, Math.min(1, parseFloat(hsl[3]) / 100))
+        const al = !hsl[4] ? 1 : hsl[4].endsWith('%') ? parseFloat(hsl[4]) / 100 : parseFloat(hsl[4])
+        if ([hue, sat, lit, al].every(Number.isFinite)) {
+          const c = (1 - Math.abs(2 * lit - 1)) * sat
+          const x = c * (1 - Math.abs(((hue / 60) % 2) - 1))
+          const m = lit - c / 2
+          const [r1, g1, b1] = hue < 60 ? [c, x, 0] : hue < 120 ? [x, c, 0] : hue < 180 ? [0, c, x] : hue < 240 ? [0, x, c] : hue < 300 ? [x, 0, c] : [c, 0, x]
+          return { r: (r1 + m) * 255, g: (g1 + m) * 255, b: (b1 + m) * 255, a: al }
+        }
+      }
+      return null
+    }
+
+    const colorLuma = c => 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
+    const isAdaptivePaint = raw => typeof raw === 'string' && /(?:currentcolor|var\(\s*--)/i.test(raw)
+    const isTransparentPaint = raw => {
+      if (typeof raw !== 'string') return true
+      const v = raw.trim().toLowerCase().replace(/\s*!important\s*$/, '')
+      if (!v || v === 'none' || v === 'transparent' || v === 'inherit' || v === 'initial' || v === 'unset') return true
+      const c = parseCssColor(v)
+      return c !== null && c.a <= 0.01
+    }
+    const isWhitePaint = raw => {
+      const c = parseCssColor(raw)
+      return c !== null && c.a >= 0.95 && c.r >= 252 && c.g >= 252 && c.b >= 252
+    }
+    const isDarkInkPaint = raw => {
+      const c = parseCssColor(raw)
+      return c !== null && c.a >= 0.45 && colorLuma(c) <= 56 && Math.max(c.r, c.g, c.b) <= 68
+    }
+    const isLightPaint = raw => {
+      const c = parseCssColor(raw)
+      return c !== null && c.a >= 0.45 && colorLuma(c) >= 165
+    }
+
+    function parseStyleDecls(text) {
+      const map = {}
+      if (typeof text !== 'string' || !text) return map
+      for (const part of text.split(';')) {
+        const colon = part.indexOf(':')
+        if (colon <= 0) continue
+        const prop = part.slice(0, colon).trim().toLowerCase()
+        const val = part.slice(colon + 1).trim()
+        if (prop && val) map[prop] = val
+      }
+      return map
+    }
+
+    function extractBackgroundPaint(decls) {
+      const raw = (decls['background-color'] ?? decls.background ?? '').trim().replace(/\s*!important\s*$/i, '')
+      if (!raw || /^(?:none|transparent|inherit|initial|unset)$/i.test(raw)) return ''
+      if (/gradient\(/i.test(raw) || isAdaptivePaint(raw) || parseCssColor(raw) !== null || /^[a-z]+$/i.test(raw)) return raw
+      const m = /(?:rgba?|hsla?)\([^)]*\)|#[0-9a-f]{3,8}\b/i.exec(raw)
+      return m ? m[0] : ''
+    }
+
+    function parseSvgCssRules(root) {
+      const rules = []
+      const styles = root.querySelectorAll('style')
+      for (const el of styles) {
+        const css = (el.textContent || '').replace(/\/\*[\s\S]*?\*\//g, '')
+        const re = /([^{}]+)\{([^{}]+)\}/g
+        let m
+        while ((m = re.exec(css)) !== null) {
+          const selectors = m[1].split(',').map(s => s.trim()).filter(Boolean)
+          const decls = parseStyleDecls(m[2])
+          if (selectors.length && Object.keys(decls).length) rules.push({ selectors, decls })
+        }
+      }
+      return rules
+    }
+
+    function selectorMatchesEl(sel, el) {
+      if (typeof el.matches === 'function') {
+        try {
+          return el.matches(sel)
+        } catch {}
+      }
+      const tag = el.localName.toLowerCase()
+      const s = sel.trim().toLowerCase()
+      if (s === tag) return true
+      const id = el.getAttribute('id')
+      if (id && (s === `#${id.toLowerCase()}` || s === `${tag}#${id.toLowerCase()}`)) return true
+      const cls = (el.getAttribute('class') || '').trim().split(/\s+/).filter(Boolean).map(c => c.toLowerCase())
+      for (const c of cls) {
+        if (s === `.${c}` || s === `${tag}.${c}`) return true
+      }
+      return false
+    }
+
+    function styleDeclsForEl(el, rules) {
+      const out = {}
+      for (const rule of rules) {
+        if (rule.selectors.some(sel => selectorMatchesEl(sel, el))) Object.assign(out, rule.decls)
+      }
+      Object.assign(out, parseStyleDecls(el.getAttribute('style') || ''))
+      return out
+    }
+
+    function parseSvgLength(raw, ref) {
+      if (typeof raw !== 'string') return NaN
+      const s = raw.trim()
+      if (!s) return NaN
+      if (s.endsWith('%')) {
+        const pct = parseFloat(s)
+        return Number.isFinite(pct) && ref > 0 ? (pct / 100) * ref : NaN
+      }
+      const m = /^(-?[0-9.]+)(?:px|pt)?$/i.exec(s)
+      if (!m) return NaN
+      const val = parseFloat(m[1])
+      return s.toLowerCase().endsWith('pt') ? val * (4 / 3) : val
+    }
+
+    function isFullCanvasRect(el, vb) {
+      const wRaw = (el.getAttribute('width') || '').trim()
+      const hRaw = (el.getAttribute('height') || '').trim()
+      if (!wRaw || !hRaw) return false
+      const wPct = wRaw.endsWith('%') ? parseFloat(wRaw) : NaN
+      const hPct = hRaw.endsWith('%') ? parseFloat(hRaw) : NaN
+      const w = parseSvgLength(wRaw, vb.w)
+      const hPx = parseSvgLength(hRaw, vb.h)
+      const coversW = (Number.isFinite(wPct) && wPct >= 85) || (vb.w > 0 && Number.isFinite(w) && w >= vb.w * 0.85)
+      const coversH = (Number.isFinite(hPct) && hPct >= 85) || (vb.h > 0 && Number.isFinite(hPx) && hPx >= vb.h * 0.85)
+      if (!coversW || !coversH) return false
+      const x = parseSvgLength(el.getAttribute('x') || '0', vb.w)
+      const y = parseSvgLength(el.getAttribute('y') || '0', vb.h)
+      if (vb.w > 0 && Number.isFinite(x) && Math.abs(x - vb.x) > vb.w * 0.15) return false
+      if (vb.h > 0 && Number.isFinite(y) && Math.abs(y - vb.y) > vb.h * 0.15) return false
+      return true
+    }
+
+    const SVG_META_TAGS = new Set(['defs', 'style', 'title', 'desc', 'metadata', 'lineargradient', 'radialgradient', 'filter', 'clippath', 'mask'])
+    const SVG_SHAPE_TAGS = new Set(['path', 'circle', 'ellipse', 'polygon', 'polyline', 'line', 'rect', 'text', 'tspan'])
+
+    function isHiddenOpacity(el, decls, prop) {
+      const o1 = decls.opacity ?? el.getAttribute('opacity')
+      const o2 = decls[prop] ?? el.getAttribute(prop)
+      if (o1 !== undefined && o1 !== null && parseFloat(o1) <= 0.01) return true
+      if (o2 !== undefined && o2 !== null && parseFloat(o2) <= 0.01) return true
+      return false
+    }
+
+    function svgNeedsPaper(svgText, engine) {
+      if (engine !== 'svg' && engine !== 'graphviz') return false
+      if (typeof svgText !== 'string' || !svgText.trim()) return engine === 'graphviz'
+      if (typeof DOMParser === 'undefined') return engine === 'graphviz'
+      try {
+        const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml')
+        if (doc.querySelector('parsererror')) return engine === 'graphviz'
+        const root = doc.documentElement
+        if (!root || root.localName.toLowerCase() !== 'svg') return engine === 'graphviz'
+        const rules = parseSvgCssRules(root)
+        const rootDecls = styleDeclsForEl(root, rules)
+        const rootBg = extractBackgroundPaint(rootDecls)
+
+        if (engine === 'graphviz') {
+          if (rootBg && !isTransparentPaint(rootBg) && !isWhitePaint(rootBg)) return false
+          const graphGroup = root.querySelector('g.graph, g#graph0') ?? root
+          for (const child of graphGroup.children) {
+            const tag = child.localName.toLowerCase()
+            if (SVG_META_TAGS.has(tag)) continue
+            if (tag === 'polygon' || tag === 'rect') {
+              const decls = styleDeclsForEl(child, rules)
+              const fill = decls.fill ?? child.getAttribute('fill') ?? ''
+              if (fill && !isTransparentPaint(fill) && !isHiddenOpacity(child, decls, 'fill-opacity') && !isWhitePaint(fill)) {
+                return false
+              }
+            }
+            break
+          }
+          return true
+        }
+
+        if (rootBg && !isTransparentPaint(rootBg)) return false
+
+        const vbAttr = root.getAttribute('viewBox')
+        let vb = { x: 0, y: 0, w: 0, h: 0 }
+        if (vbAttr) {
+          const p = vbAttr.trim().split(/[\s,]+/).map(Number)
+          if (p.length === 4 && p[2] > 0 && p[3] > 0 && p.every(Number.isFinite)) {
+            vb = { x: p[0], y: p[1], w: p[2], h: p[3] }
+          }
+        }
+        if (vb.w <= 0 || vb.h <= 0) {
+          const rw = parseSvgLength(root.getAttribute('width') || '', 0)
+          const rh = parseSvgLength(root.getAttribute('height') || '', 0)
+          if (rw > 0 && rh > 0) vb = { x: 0, y: 0, w: rw, h: rh }
+        }
+
+        const bgCandidates = []
+        let seenTop = 0
+        for (const child of root.children) {
+          const tag = child.localName.toLowerCase()
+          if (SVG_META_TAGS.has(tag)) continue
+          seenTop++
+          if (tag === 'rect') bgCandidates.push(child)
+          else if (tag === 'g' && seenTop === 1) {
+            let seenInner = 0
+            for (const sub of child.children) {
+              const subTag = sub.localName.toLowerCase()
+              if (SVG_META_TAGS.has(subTag)) continue
+              seenInner++
+              if (subTag === 'rect') bgCandidates.push(sub)
+              if (seenInner >= 2) break
+            }
+          }
+          if (seenTop >= 2) break
+        }
+        for (const rect of bgCandidates) {
+          if (!isFullCanvasRect(rect, vb)) continue
+          const decls = styleDeclsForEl(rect, rules)
+          const fill = decls.fill ?? rect.getAttribute('fill') ?? ''
+          if (fill && !isTransparentPaint(fill) && !isHiddenOpacity(rect, decls, 'fill-opacity')) {
+            return false
+          }
+        }
+
+        let hasDarkStroke = false
+        let hasDarkInkFill = false
+        let hasDarkRectFill = false
+        let hasLight = false
+        let hasAdaptive = false
+        let hasExplicitPaint = false
+        let hasShape = false
+
+        const inspectPaint = (val, kind, tag) => {
+          if (!val) return
+          hasExplicitPaint = true
+          if (isAdaptivePaint(val)) { hasAdaptive = true; return }
+          if (isTransparentPaint(val)) return
+          if (isLightPaint(val)) hasLight = true
+          if (isDarkInkPaint(val)) {
+            if (kind === 'stroke') hasDarkStroke = true
+            else if (tag === 'rect') hasDarkRectFill = true
+            else hasDarkInkFill = true
+          }
+        }
+
+        const walk = el => {
+          const tag = el.localName.toLowerCase()
+          if (SVG_META_TAGS.has(tag)) return
+          if (SVG_SHAPE_TAGS.has(tag)) hasShape = true
+          const decls = styleDeclsForEl(el, rules)
+          const fill = decls.fill ?? el.getAttribute('fill')
+          const stroke = decls.stroke ?? el.getAttribute('stroke')
+          const color = decls.color ?? el.getAttribute('color')
+          if (color && isAdaptivePaint(color)) hasAdaptive = true
+          if (fill && !isHiddenOpacity(el, decls, 'fill-opacity')) inspectPaint(fill, 'fill', tag)
+          const sw = decls['stroke-width'] ?? el.getAttribute('stroke-width')
+          if (stroke && !isHiddenOpacity(el, decls, 'stroke-opacity') && (sw === undefined || sw === null || parseFloat(sw) !== 0)) {
+            inspectPaint(stroke, 'stroke', tag)
+          }
+          for (const child of el.children) walk(child)
+        }
+        walk(root)
+
+        if (hasDarkStroke || hasDarkInkFill) return true
+        if (hasDarkRectFill && !hasLight) return true
+        if (hasAdaptive) return false
+        if (!hasExplicitPaint && hasShape) return true
+        return false
+      } catch {
+        return engine === 'graphviz'
+      }
+    }
+
     function copyTextFallback(text) {
       if (primitives?.writeClipboard) return primitives.writeClipboard(text)
       if (navigator.clipboard?.writeText) {
@@ -1190,7 +1512,7 @@ window.__ModuleLoader__.load({
 
           const showCode = source || Boolean(error)
           const title = titles[engine]
-          const paper = engine === 'svg' || engine === 'graphviz'
+          const paper = React.useMemo(() => svgNeedsPaper(svgText, engine), [svgText, engine])
           const MenuComp = primitives?.Menu
 
           function preview() {
@@ -1439,7 +1761,7 @@ window.__ModuleLoader__.load({
                   label: t('code'),
                   icon: h('svg', {
                     width: 13, height: 13, viewBox: '0 0 16 16', fill: 'none',
-                    stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round',
+                    stroke: 'currentColor', strokeWidth: 1.15, strokeLinecap: 'round', strokeLinejoin: 'round',
                     'aria-hidden': 'true',
                   },
                   h('path', { d: 'M5.5 4.5 2 8l3.5 3.5' }),

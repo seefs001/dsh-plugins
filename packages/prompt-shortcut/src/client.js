@@ -19,7 +19,6 @@ window.__ModuleLoader__.load({
       IconCloseOutlineRegular,
       IconEllipsisOutlineRegular,
       IconPinOutlineRegular,
-      IconPinFillRegular,
       IconListPenOutlineRegular,
       IconUploadOutlineRegular,
       IconDownloadOutlineRegular,
@@ -192,10 +191,21 @@ window.__ModuleLoader__.load({
       if (IconEllipsisOutlineRegular) return h(IconEllipsisOutlineRegular, { size })
       return null
     }
-    function PinIcon({ pinned = false, size = 13 }) {
-      if (pinned && IconPinFillRegular) return h(IconPinFillRegular, { size })
+    function PinIcon({ size = 13 }) {
       if (IconPinOutlineRegular) return h(IconPinOutlineRegular, { size })
       return null
+    }
+
+    function dismissComposerMenus(el) {
+      if (typeof document === 'undefined' || typeof KeyboardEvent !== 'function') return
+      const card = el?.closest?.('[data-composer-card]') ?? null
+      const dispatchEsc = target => {
+        target?.dispatchEvent?.(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))
+      }
+      if (document.querySelector('.mh-menu')) dispatchEsc(el ?? card ?? document)
+      const modelMenu = document.querySelector('[data-model-menu]')
+      if (modelMenu) dispatchEsc(modelMenu)
+      else if (card?.querySelector('[role="listbox"]:not(.mh-viewport):not(.mh-menu), [role="menu"]')) dispatchEsc(card)
     }
     function ExportIcon({ size = 13 }) {
       if (IconDownloadOutlineRegular) return h(IconDownloadOutlineRegular, { size })
@@ -892,7 +902,7 @@ window.__ModuleLoader__.load({
               onClick: () => insert(row),
               onKeyDown: example ? undefined : onListKey,
             },
-            h('span', { className: 'ps-row-icon', 'aria-hidden': true }, row.pinnedAt ? h(PinIcon, { pinned: true, size: 13 }) : h(SnippetIcon, { size: 13 })),
+            h('span', { className: 'ps-row-icon', 'aria-hidden': true }, row.pinnedAt ? h(PinIcon, { size: 13 }) : h(SnippetIcon, { size: 13 })),
             h('span', { className: 'ps-row-text' }, h('strong', null, row.title), preview && h('small', null, preview)))),
           example
             ? renderBtn({ variant: 'ghost', size: 'sm', icon: h(CloseIcon, { size: 13 }), onClick: () => void hideSample(true) }, t('removeSample'))
@@ -911,7 +921,7 @@ window.__ModuleLoader__.load({
                 renderBtn({ variant: 'primary', size: 'sm', className: 'ps-danger-fill', onClick: () => void remove(row) }, t('confirmRemove'))))
             : h('div', { className: 'ps-actions' },
               renderBtn({
-                variant: 'ghost', size: 'sm', icon: h(PinIcon, { pinned: Boolean(row.pinnedAt), size: 13 }),
+                variant: 'ghost', size: 'sm', icon: h(PinIcon, { size: 13 }),
                 onClick: async () => {
                   const pinned = !row.pinnedAt
                   const ok = await mutate(
@@ -1022,10 +1032,12 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'ps-footer' },
             h('span', { className: 'ps-foot-note' }, `${insertLabel} · ${t('noSend')}`),
             h('div', { className: 'ps-foot-tools' },
-              hasItems && draft.trim() && renderBtn({ variant: 'outline', size: 'sm', onClick: () => begin(null, draft) }, t('fromDraftShort')),
-              hasItems && renderBtn({ variant: 'ghost', size: 'sm', icon: h(ExportIcon, { size: 13 }), onClick: exportJson }, t('exportBtn')),
-              renderBtn({ variant: 'ghost', size: 'sm', icon: h(ImportIcon, { size: 13 }), onClick: () => fileInput.current?.click() }, t('importBtn')),
+              h('div', { className: 'ps-foot-actions' },
+                hasItems && draft.trim() && renderBtn({ variant: 'outline', size: 'sm', onClick: () => begin(null, draft) }, t('fromDraftShort')),
+                hasItems && renderBtn({ variant: 'outline', size: 'sm', icon: h(ExportIcon, { size: 13 }), onClick: exportJson }, t('exportBtn')),
+                renderBtn({ variant: 'outline', size: 'sm', icon: h(ImportIcon, { size: 13 }), onClick: () => fileInput.current?.click() }, t('importBtn'))),
               h('input', { ref: fileInput, type: 'file', accept: 'application/json,.json', style: { display: 'none' }, onChange: e => void handleImportFile(e) }),
+              hasItems && !draft.trim() && h('span', { className: 'ps-foot-sep', 'aria-hidden': true }),
               hasItems && !draft.trim() && h('span', { className: 'ps-keys ps-foot-note' }, t(replace ? 'replaceHint' : 'shortcutHint'))))
           : undefined)
 
@@ -1107,6 +1119,7 @@ window.__ModuleLoader__.load({
         const onOpen = event => {
           if (event?.detail?.sessionId && event.detail.sessionId !== props.sessionId) return
           const snippetId = typeof event?.detail?.snippetId === 'string' ? event.detail.snippetId.trim() : ''
+          dismissComposerMenus(anchor.current)
           setFocusTarget(prev => ({ id: snippetId, seq: snippetId ? prev.seq + 1 : 0 }))
           setSpan(props.inputActions.captureInsertion())
         }
@@ -1128,6 +1141,7 @@ window.__ModuleLoader__.load({
             onMouseDown: e => e.preventDefault(),
             onClick: e => {
               setFocusTarget({ id: '', seq: 0 })
+              if (!span) dismissComposerMenus(anchor.current)
               setSpan(span ? null : (e.detail > 0 && pressed.current) || props.inputActions.captureInsertion())
               pressed.current = null
             },
@@ -1206,7 +1220,10 @@ window.__ModuleLoader__.load({
       .ps-feedback{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:12px;overflow-wrap:anywhere}
       .ps-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;width:100%;min-width:0}
       .ps-foot-note{margin-right:auto;min-width:0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:1.4;overflow-wrap:anywhere}
-      .ps-foot-tools{display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;flex-wrap:wrap}
+      .ps-foot-tools{display:flex;align-items:center;gap:8px;flex:0 1 auto;min-width:0;flex-wrap:wrap}
+      .ps-foot-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+      .ps-foot-sep{flex:none;width:1px;height:14px;background:var(--dsw-alias-border-l2)}
+      .ps-keys{margin-right:0}
       .ps-editor{display:flex;flex-direction:column;gap:10px}
       .ps-editor label{display:flex;flex-direction:column;gap:4px;color:var(--dsw-alias-label-secondary);font-size:12px}
       .ps-label-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -1224,11 +1241,11 @@ window.__ModuleLoader__.load({
       .ps-name-input{width:100%}
       .ps-editor small{color:var(--dsw-alias-label-tertiary);font-size:11px}
       @media(hover:hover){.ps-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.ps-danger.ps-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}.ps-danger-fill.ps-danger-fill:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}
-      @media(max-width:768px){.ps-trigger.ps-trigger{padding:0 6px}.ps-trigger-label{display:none}}
-      @container (max-width:460px){.ps-trigger.ps-trigger{padding:0 6px}.ps-trigger-label{display:none}}
-      @media(max-width:600px){.ps-keys{display:none}.ps-row{min-height:40px}.ps-footer{align-items:flex-start}.ps-foot-tools{margin-left:auto;justify-content:flex-end}}
-      @media(hover:none),(pointer:coarse){.ps-keys{display:none}}
-      @media(pointer:coarse){.ps-row{min-height:42px}.ps-more.ps-more{width:36px;height:36px}.ps-trigger.ps-trigger{min-height:36px}.ps-actions button,.ps-confirm-btns button{min-height:36px;height:auto}.ps-editor textarea,.ps-search-input,.ps-search-input input,.ps-name-input,.ps-name-input input{font-size:16px}}
+      @media(max-width:768px){.ps-trigger.ps-trigger{width:28px;padding:0}.ps-trigger-label{display:none}}
+      @container (max-width:460px){.ps-trigger.ps-trigger{width:28px;padding:0}.ps-trigger-label{display:none}}
+      @media(max-width:600px){.ps-keys,.ps-foot-sep{display:none}.ps-row{min-height:40px}.ps-footer{align-items:flex-start}.ps-foot-tools{margin-left:auto;justify-content:flex-end}}
+      @media(hover:none),(pointer:coarse){.ps-keys,.ps-foot-sep{display:none}}
+      @media(pointer:coarse){.ps-row{min-height:42px}.ps-more.ps-more{width:36px;height:36px}.ps-trigger.ps-trigger{width:auto;min-width:36px;min-height:36px}.ps-actions button,.ps-confirm-btns button{min-height:36px;height:auto}.ps-editor textarea,.ps-search-input,.ps-search-input input,.ps-name-input,.ps-name-input input{font-size:16px}}
       @media(prefers-reduced-motion:reduce){.ps-row,.ps-trigger.ps-trigger,.ps-danger.ps-danger{transition:none}}
     ` },
     },

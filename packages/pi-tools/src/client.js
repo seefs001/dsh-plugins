@@ -990,6 +990,9 @@ window.__ModuleLoader__.load({
       const selected = draft ?? committed ?? (ready ? catalog.defaults : [])
       const selectedSet = new Set(selected)
       const defaults = new Set(ready ? catalog.defaults : [])
+      const matchesDefaults = ready
+        && selectedSet.size === defaults.size
+        && [...defaults].every(name => selectedSet.has(name))
       const committedSet = Array.isArray(committed) ? new Set(committed) : null
       const customized = ready && committedSet !== null
         && (committedSet.size !== defaults.size || [...defaults].some(name => !committedSet.has(name)))
@@ -1153,7 +1156,7 @@ window.__ModuleLoader__.load({
         !ready ? h('p', { role: 'status' }, t('unavailable')) : simple ? h(React.Fragment, null,
           h('p', { className: 'pi-tools-simple-hint' }, t('simpleHint')),
           h('div', { className: 'pi-tools-options-actions' },
-            h(Button, { variant: 'outline', size: 'sm', disabled: locked, onClick: () => setDraft([...catalog.defaults]) }, t('defaults')),
+            h(Button, { variant: 'ghost', size: 'sm', disabled: locked || matchesDefaults, onClick: () => setDraft([...catalog.defaults]) }, t('defaults')),
             h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setView('detailed') }, t('showDetails')),
             extraActions,
             h('span', { className: 'pi-tools-options-count', role: 'status' }, status)),
@@ -1168,7 +1171,7 @@ window.__ModuleLoader__.load({
               onChange: event => setQuery(event.target.value) }),
             h(Checkbox, { label: t('selectedOnly'), checked: selectedOnly, disabled: locked, onChange: setSelectedOnly })),
           h('div', { className: 'pi-tools-options-actions' },
-            h(Button, { variant: 'outline', size: 'sm', disabled: locked, onClick: () => setDraft([...catalog.defaults]) }, t('defaults')),
+            h(Button, { variant: 'ghost', size: 'sm', disabled: locked || matchesDefaults, onClick: () => setDraft([...catalog.defaults]) }, t('defaults')),
             h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setDraft(tools.map(tool => tool.name)) }, t('all')),
             h(Button, { variant: 'ghost', size: 'sm', disabled: locked, onClick: () => setDraft([]) }, t('none')),
             h(Button, { variant: 'ghost', size: 'sm', disabled: locked || filtering || sections.length < 2,
@@ -1390,7 +1393,7 @@ window.__ModuleLoader__.load({
 .pi-tools-section-chevron{flex:none;color:var(--dsw-alias-label-tertiary);transition:transform var(--ds-transition-duration,150ms) var(--ds-ease-in-out,ease)}
 .pi-tools-section-toggle[aria-expanded=true] .pi-tools-section-chevron{transform:rotate(90deg)}
 .pi-tools-section-toggle:disabled .pi-tools-section-chevron{opacity:.4}
-.pi-tools-section-family{flex:none;padding:0 6px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:18px}
+.pi-tools-section-family{flex:none;min-width:36px;padding:0 6px;box-sizing:border-box;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:18px;text-align:center}
 .pi-tools-section-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pi-tools-section-count{margin-left:auto;flex:none;font-size:12px;font-weight:400;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
 .pi-tools-simple-row{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;cursor:pointer;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}

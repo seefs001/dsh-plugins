@@ -14,6 +14,7 @@ window.__ModuleLoader__.load({
         title: 'Skill cheat sheet',
         intro: 'Shows manual-only skills by default. Pinned skills stay on top, followed by usage count.',
         usage: 'Insert places /name at the start of the composer without sending.',
+        mobileUsage: 'Tap a skill for details, or tap ↗ to insert.',
         keyHint: '↑ ↓ select · Enter inserts · Esc closes',
         search: 'Search name, summary, or use case',
         count: '{shown} of {total} skills',
@@ -81,6 +82,7 @@ window.__ModuleLoader__.load({
         title: '技能速查',
         intro: '默认只看手动触发技能，置顶在前，其余按使用次数排序。',
         usage: '点“写入”会把 /技能名 插到输入框开头，保留已有内容且不发送。',
+        mobileUsage: '点按查看说明，点 ↗ 直接写入',
         keyHint: '↑ ↓ 选择 · Enter 写入 · Esc 关闭',
         search: '搜索名称、中文说明或适用场景',
         count: '{shown} / {total} 个技能',
@@ -459,6 +461,16 @@ window.__ModuleLoader__.load({
           ? h(TagComp, { tone: 'quiet', title: tip }, label)
           : h('span', { className: 'dcs-badge', title: tip }, label))
 
+        const insertButton = skill => actionBtn({
+          variant: 'ghost',
+          className: 'dcs-icon-button dcs-row-insert',
+          icon: h(Glyph, { Comp: prim.IconRightUpOutlineRegular, fallback: '↗', size: 14 }),
+          'aria-label': t('write', { name: skill.name }),
+          tip: t('write', { name: skill.name }),
+          side: 'left',
+          onClick: () => write(skill.name),
+        })
+
         const renderRow = skill => {
           const isCurrent = skill === current
           const count = skill.loads
@@ -482,6 +494,7 @@ window.__ModuleLoader__.load({
               summary ?? h(React.Fragment, null,
                 h('span', { className: 'dcs-summary-source' }, t('summaryMissing')),
                 skill.description || t('noDescription')))),
+            insertButton(skill),
             pinButton(skill, true))
         }
   
@@ -648,7 +661,9 @@ window.__ModuleLoader__.load({
                   role: feedback.error ? 'alert' : 'status',
                   'data-error': feedback.error || undefined,
                 }, t(feedback.key, feedback.params))
-                : h('span', { className: 'dcs-foot-usage' }, t('usage'))),
+                : h(React.Fragment, null,
+                  h('span', { className: 'dcs-foot-usage' }, t('usage')),
+                  h('span', { className: 'dcs-foot-mobile-usage' }, t('mobileUsage')))),
             h('span', { className: 'dcs-hint' }, t('keyHint'))))
 
         if (ModalComp) {
@@ -711,8 +726,8 @@ window.__ModuleLoader__.load({
 .dcs-banner{display:flex;align-items:center;gap:12px;margin:0;padding:8px 20px;border-bottom:.5px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-state-warn-tertiary);color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px}
 .dcs-banner[data-quiet]{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary)}
 .dcs-banner span{flex:1;min-width:0;overflow-wrap:anywhere}
-.dcs-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
-.dcs-list-pane{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:6px 8px 12px;border-right:.5px solid var(--dsw-alias-border-l1)}
+.dcs-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);grid-template-rows:minmax(0,1fr)}
+.dcs-list-pane{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:6px 8px 28px;scroll-padding-bottom:20px;border-right:.5px solid var(--dsw-alias-border-l1)}
 .dcs-group{margin:10px 8px 4px;color:var(--dsw-alias-label-tertiary);font-size:11px;font-weight:500;line-height:16px;letter-spacing:.04em;text-transform:uppercase}
 .dcs-list{margin:0;padding:0;list-style:none}
 .dcs-row{display:flex;align-items:center;gap:2px;border-radius:var(--dsw-radius-sm,8px)}
@@ -720,6 +735,7 @@ window.__ModuleLoader__.load({
 .dcs-row-main{flex:1;min-width:0;display:block;margin:0;padding:7px 4px 7px 10px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .dcs-row-main:focus-visible{outline-offset:-2px}
 .dcs-row .dcs-icon-button{margin-right:4px}
+.dcs-row .dcs-row-insert.dcs-row-insert{display:none;margin-right:0;color:var(--dsw-alias-label-secondary)}
 .dcs-line{display:flex;align-items:center;gap:6px;min-width:0}
 .dcs-row-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:13px;font-weight:500;line-height:20px}
 .dcs-row-desc{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;margin-top:3px;white-space:normal;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
@@ -744,6 +760,7 @@ window.__ModuleLoader__.load({
 .dcs-foot-main{display:flex;align-items:center;gap:6px 10px;flex:1 1 240px;min-width:0;flex-wrap:wrap}
 .dcs-foot-status{flex:none;font-weight:500;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;white-space:nowrap}
 .dcs-foot-usage{min-width:0;overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary)}
+.dcs-foot-mobile-usage{display:none;min-width:0;overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary)}
 .dcs-foot .dcs-hint{flex:none;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
 .dcs-feedback{min-width:0;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary)}
 .dcs-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -752,7 +769,7 @@ window.__ModuleLoader__.load({
 @media(hover:none){.dcs-foot .dcs-hint{display:none}}
 @media(pointer:coarse){.dcs-icon-button.dcs-icon-button{width:36px;height:36px}.dcs-shell button,.dcs-shell [role=tab]{min-height:36px}.dcs-shell input,.dcs-search-input,.dcs-search-input input{font-size:16px}}
 .dcs-mobile-back.dcs-mobile-back{display:none;margin-bottom:10px}
-@media(max-width:768px){[role="presentation"]:has(> .dcs-dialog){padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(8px + env(safe-area-inset-bottom,0px))}.dcs-dialog{width:100%;height:100%;max-height:100%}.dcs-fallback,[data-platform=darwin] .dcs-fallback{inset-block-start:0;width:calc(100vw - 16px);height:calc(100dvh - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));margin:auto}.dcs-intro{display:none}.dcs-main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.dcs-list-pane{border-right:0}.dcs-detail{max-height:none;border-top:0;padding:12px 12px 16px}.dcs-main[data-mobile-view=list] .dcs-detail{display:none}.dcs-main[data-mobile-view=detail] .dcs-list-pane{display:none}.dcs-mobile-back.dcs-mobile-back{display:inline-flex}.dcs-head{padding:8px 12px}.dcs-toolbar{padding:0 12px 8px}.dcs-banner{padding:8px 12px}.dcs-foot{padding:8px 12px}.dcs-foot-usage,.dcs-foot .dcs-hint{display:none}}
+@media(max-width:768px){[role="presentation"]:has(> .dcs-dialog){padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(8px + env(safe-area-inset-bottom,0px))}.dcs-dialog{width:100%;height:100%;max-height:100%}.dcs-fallback,[data-platform=darwin] .dcs-fallback{inset-block-start:0;width:calc(100vw - 16px);height:calc(100dvh - 24px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));margin:auto}.dcs-intro{display:none}.dcs-main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.dcs-list-pane{border-right:0;padding:6px 8px 28px}.dcs-detail{max-height:none;border-top:0;padding:12px 12px 24px}.dcs-main[data-mobile-view=list] .dcs-detail{display:none}.dcs-main[data-mobile-view=detail] .dcs-list-pane{display:none}.dcs-mobile-back.dcs-mobile-back{display:inline-flex}.dcs-row .dcs-row-insert.dcs-row-insert{display:inline-flex}.dcs-head{padding:8px 12px}.dcs-toolbar{padding:0 12px 8px}.dcs-banner{padding:8px 12px}.dcs-foot{padding:8px 12px}.dcs-foot-usage,.dcs-foot .dcs-hint{display:none}.dcs-foot-mobile-usage{display:inline}}
 @media(prefers-reduced-motion:reduce){.dcs-shell *,.dcs-shell *::before,.dcs-shell *::after{transition:none!important;animation:none!important}}
 ` },
     },

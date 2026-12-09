@@ -2,6 +2,8 @@ window.__ModuleLoader__.load({
   id: 'dsh-service-tier',
   factory(require) {
     const React = require('react')
+    let createPortal = null
+    try { createPortal = require('react-dom')?.createPortal ?? null } catch {}
     let prim = {}
     try { prim = require('@deepseek-ai/dsh-client-ui-primitives') ?? {} } catch {}
     const { Menu, Button, Tooltip } = prim
@@ -57,10 +59,17 @@ window.__ModuleLoader__.load({
       const width = double ? 22 : 16
       const path = {
         d: 'M9.2 1.5 3.5 9h4l-.8 5.5L12.5 7h-4z',
-        fill: on ? 'currentColor' : 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round',
+        fill: on ? 'currentColor' : 'none', stroke: 'currentColor', strokeWidth: 1.05, strokeLinejoin: 'round',
       }
       return h('svg', { viewBox: `0 0 ${viewWidth} 16`, width, height: 15, 'aria-hidden': true },
         h('path', path), double ? h('path', { ...path, transform: 'translate(10 0)' }) : null)
+    }
+
+    function Chevron() {
+      return h('svg', {
+        className: 'st-chev', viewBox: '0 0 10 10', width: 10, height: 10,
+        fill: 'none', stroke: 'currentColor', strokeWidth: 1.05, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      }, h('path', { d: 'M2.5 3.75 5 6.25 7.5 3.75' }))
     }
 
     const CHOICES = [
@@ -75,14 +84,15 @@ window.__ModuleLoader__.load({
       const selectedId = tier ?? 'default'
       const selected = t(tier === 'ultrafast' ? 'ultrafast' : tier === 'priority' ? 'label' : 'default')
       const label = `${t('speed')}: ${selected}`
+      const isDouble = tier === 'ultrafast'
 
       return h(React.Fragment, null,
         h(Tip, { label: saving ? t('saving') : label, side: 'top', disabled: open },
           renderBtn({
             ref: button, variant: 'ghost', size: 'sm', className: 'st-btn', disabled: saving, 'aria-busy': saving,
-            'data-active': tier !== undefined, 'aria-label': label,
+            'data-active': tier !== undefined, 'data-wide': true, 'aria-label': label,
             'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(v => !v),
-          }, h(Bolt, { on: tier !== undefined, double: tier === 'ultrafast' }))),
+          }, h(Bolt, { on: tier !== undefined, double: isDouble }), h(Chevron))),
         Menu
           ? h(Menu, {
             open: open && !saving,
@@ -92,7 +102,10 @@ window.__ModuleLoader__.load({
             align: 'end',
             autoFocus: true,
             selectedId,
-            items: CHOICES.map(([id, , key]) => ({ id, label: t(key), disabled: saving })),
+            items: [
+              { type: 'label', id: 'header', text: t('speed') },
+              ...CHOICES.map(([id, , key]) => ({ id, label: t(key), disabled: saving })),
+            ],
             onSelect: id => {
               setOpen(false)
               const found = CHOICES.find(([cid]) => cid === id)
@@ -136,6 +149,9 @@ window.__ModuleLoader__.load({
           const on = tier !== undefined
           const setTier = value => store.setTier(current.provider, current.model, value)
           const stateLabel = t(on ? 'fastOn' : 'fastOff', { model: current.model })
+          const errorNode = failure?.provider === current.provider && failure.model === current.model
+            ? h('span', { role: 'alert', className: 'st-error' }, t('failed') + failure.message)
+            : null
           return h('span', { className: 'st-wrap' },
             ultrafastModels.includes(current.model)
               ? h(TierPicker, { key: route, tier, saving, setTier, t })
@@ -145,8 +161,9 @@ window.__ModuleLoader__.load({
                   'data-active': on, 'aria-pressed': on, 'aria-label': stateLabel,
                   onClick: () => setTier(on ? null : 'priority'),
                 }, h(Bolt, { on }))),
-            failure?.provider === current.provider && failure.model === current.model
-              ? h('span', { role: 'alert', className: 'st-error' }, t('failed') + failure.message) : null)
+            errorNode && createPortal && typeof document !== 'undefined' && document.body
+              ? createPortal(errorNode, document.body)
+              : errorNode)
         }
 
         const EMPTY = { subscribe: () => () => {}, getSnapshot: () => null }
@@ -163,16 +180,18 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': { text: () => `
-.st-btn.st-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:background-color .15s,color .15s}
+.st-btn.st-btn{display:inline-flex;align-items:center;justify-content:center;gap:2px;min-width:28px;width:28px;height:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:background-color .15s,color .15s}
+.st-btn.st-btn[data-wide=true]{width:auto;padding:0 5px}
 .st-btn svg{flex:none}
+.st-chev{opacity:.72}
 .st-btn.st-btn:disabled{opacity:.6;cursor:wait}
 .st-wrap{position:relative;display:inline-flex}
-.st-error{position:absolute;right:0;bottom:calc(100% + 6px);z-index:10;box-sizing:border-box;width:max-content;max-width:min(22em,calc(100vw - 24px));padding:6px 10px;border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;overflow-wrap:anywhere;color:var(--dsw-alias-state-error-primary)}
+.st-error{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:1100;pointer-events:none;box-sizing:border-box;width:max-content;max-width:min(26em,calc(100vw - 24px));padding:8px 12px;border:0;border-radius:var(--dsw-radius-md,10px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base));--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);font-size:12px;line-height:18px;overflow-wrap:anywhere;color:var(--dsw-alias-state-error-primary)}
 .st-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
 .st-btn.st-btn[data-active=true]{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}
 @media (hover:hover){.st-btn.st-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.st-btn.st-btn[data-active=true]:hover:not(:disabled){color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary))}}
 @media (prefers-reduced-motion:reduce){.st-btn.st-btn{transition:none}}
-@media (pointer:coarse){.st-btn.st-btn{width:36px;height:36px}}
+@media (pointer:coarse){.st-btn.st-btn{min-width:36px;width:36px;height:36px}.st-btn.st-btn[data-wide=true]{width:auto;padding:0 7px}}
 ` },
     },
   }),

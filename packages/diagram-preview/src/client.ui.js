@@ -108,7 +108,7 @@ window.__ModuleLoader__.load({
     function IconChevronCode({ size = 13 }) {
       return h('svg', {
         width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
-        stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round',
+        stroke: 'currentColor', strokeWidth: 1.15, strokeLinecap: 'round', strokeLinejoin: 'round',
         'aria-hidden': 'true',
       },
       h('path', { d: 'M5.5 4.5 2 8l3.5 3.5' }),
@@ -119,7 +119,7 @@ window.__ModuleLoader__.load({
     function IconChevronSmall({ size = 14 }) {
       return h('svg', {
         width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
-        stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round',
+        stroke: 'currentColor', strokeWidth: 1.15, strokeLinecap: 'round', strokeLinejoin: 'round',
         'aria-hidden': 'true',
       }, h('path', { d: 'M6 4l4 4-4 4' }))
     }
@@ -847,7 +847,7 @@ window.__ModuleLoader__.load({
   gap: 4px;
   padding: 2px;
   border-radius: var(--dsw-radius-sm, 8px);
-  background: var(--dsw-alias-bg-module-platform);
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 .dsh-ui-tab-btn {
   height: 26px;
@@ -950,7 +950,7 @@ window.__ModuleLoader__.load({
   height: 20px;
   padding: 0 7px;
   border-radius: 999px;
-  background: var(--dsw-alias-bg-module-platform);
+  background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;
   font-weight: 500;
@@ -966,8 +966,9 @@ window.__ModuleLoader__.load({
   flex-direction: column;
   gap: 2px;
   padding: 8px 10px;
+  border: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-sm, 8px);
-  background: var(--dsw-alias-bg-module-platform);
+  background: var(--dsw-alias-bg-layer-1);
   min-width: 0;
 }
 .dsh-ui-metric-lbl {
@@ -1019,9 +1020,10 @@ window.__ModuleLoader__.load({
   flex-direction: column;
   gap: 3px;
   padding: 8px 12px;
+  border: var(--dsh-hairline-width, .5px) solid var(--dsw-alias-border-l1);
   border-left: 2px solid var(--dsw-alias-state-business-primary);
   border-radius: 0 var(--dsw-radius-sm, 8px) var(--dsw-radius-sm, 8px) 0;
-  background: var(--dsw-alias-bg-module-platform);
+  background: var(--dsw-alias-bg-layer-1);
   font-size: 13px;
   line-height: 20px;
 }
