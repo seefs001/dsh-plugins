@@ -173,7 +173,16 @@ export function openDaemonSocket({
     const sendPing = () => {
       if (socket.readyState !== openState) return
       pingSentAt = performance.now()
-      socket.ping()
+      try {
+        socket.ping(error => {
+          if (!error) return
+          try { socket.terminate() } catch {}
+          settle(() => events.failed(error))
+        })
+      } catch (error) {
+        try { socket.terminate() } catch {}
+        settle(() => events.failed(error))
+      }
     }
     socket.on('pong', () => {
       const now = Date.now()
@@ -191,7 +200,7 @@ export function openDaemonSocket({
       heartbeat = setInterval(() => {
         if (socket.readyState !== openState) return
         if (Date.now() - lastPong >= pongTimeoutMs) {
-          socket.terminate()
+          try { socket.terminate() } catch {}
           settle(() => events.failed(new Error('Hub WebSocket heartbeat timed out')))
           return
         }
@@ -203,12 +212,12 @@ export function openDaemonSocket({
     socket.once('unexpected-response', (_req, res) => {
       const status = res.statusCode
       res.destroy()
-      socket.terminate()
+      try { socket.terminate() } catch {}
       settle(() => (status === 401 || status === 403 ? events.rejected(status) : events.closed(1006, `HTTP ${status}`)))
     })
     socket.once('close', (code, reason) => settle(() => events.closed(code, reason?.toString?.() ?? '')))
-    socket.once('error', error => {
-      socket.terminate()
+    socket.on('error', error => {
+      try { socket.terminate() } catch {}
       settle(() => events.failed(error))
     })
   }

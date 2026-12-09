@@ -23,6 +23,7 @@ export const CUSTOM_CLIENT_BUILDS = new Map([
   ['herdr', join(PACKAGES, 'herdr', 'scripts', 'build-client.mjs')],
   ['memorial', join(PACKAGES, 'memorial', 'scripts', 'build-client.mjs')],
   ['message-actions', join(PACKAGES, 'message-actions', 'scripts', 'build-client.mjs')],
+  ['paseo-hub', join(PACKAGES, 'paseo-hub', 'scripts', 'build-client.mjs')],
   ['task-board', join(PACKAGES, 'task-board', 'scripts', 'build-client.mjs')],
 ])
 export const CORDIS_CTX_BUILTINS = new Set([

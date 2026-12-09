@@ -16,6 +16,7 @@ window.__ModuleLoader__.load({
       loadFailed: 'Could not load Paseo Hub',
       tvRead: 'Paseo Hub',
       tvWrite: 'Paseo Hub write',
+      tvSync: 'Paseo sync',
       tvStopped: 'Stopped',
       tvInspect: 'Inspect',
       tvInput: 'IN',
@@ -24,11 +25,15 @@ window.__ModuleLoader__.load({
       tvCount_projects: '{n} projects',
       tvCount_triggers: '{n} triggers',
       tvCount_items: '{n} items',
+      tvCount_pulled: '{n} pulled',
+      tvCount_files: '{n} files',
+      tvCount_entries: '{n} entries',
       tvRun: 'run {id}',
       tvValid: 'valid',
       tvInvalid: 'invalid',
       tvConfigured: 'configured',
       tvUnconfigured: 'not configured',
+      tvRotated: 'secret rotated',
       diffCode: 'Diff',
       diffCopy: 'Copy',
       diffCopied: 'Copied',
@@ -46,6 +51,7 @@ window.__ModuleLoader__.load({
       loadFailed: '加载 Paseo Hub 页面失败',
       tvRead: 'Paseo Hub',
       tvWrite: 'Paseo Hub 写入',
+      tvSync: 'Paseo 同步',
       tvStopped: '已中止',
       tvInspect: '查看',
       tvInput: '输入',
@@ -54,11 +60,15 @@ window.__ModuleLoader__.load({
       tvCount_projects: '{n} 个项目',
       tvCount_triggers: '{n} 个触发器',
       tvCount_items: '{n} 项',
+      tvCount_pulled: '已拉取 {n} 项',
+      tvCount_files: '{n} 个文件',
+      tvCount_entries: '{n} 条日志',
       tvRun: '运行 {id}',
       tvValid: '校验通过',
       tvInvalid: '校验未通过',
       tvConfigured: '已配置',
       tvUnconfigured: '未配置',
+      tvRotated: '已轮换密钥',
       diffCode: '差异',
       diffCopy: '复制',
       diffCopied: '已复制',
@@ -69,7 +79,6 @@ window.__ModuleLoader__.load({
       diffCollapseAria: '收起差异',
       diffExpandAria: '展开其余 {n} 行',
     }
-
 
     const IconHub = ({ size = 16 }) => h('svg', {
       width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -181,6 +190,16 @@ window.__ModuleLoader__.load({
           return { state, action, args, payload, text }
         }
 
+        function inferTriggerName(args, payload) {
+          if (typeof args.trigger === 'string' && args.trigger) return args.trigger
+          if (typeof args.name === 'string' && args.name) return args.name
+          if (typeof payload?.trigger?.name === 'string' && payload.trigger.name) return payload.trigger.name
+          if (typeof payload?.name === 'string' && payload.name && payload?.kind !== 'configuration') return payload.name
+          const pathVal = typeof args.path === 'string' ? args.path : (typeof payload?.path === 'string' ? payload.path : '')
+          const match = /(?:^|\/)triggers\/([^/]+?)\.ya?ml$/i.exec(pathVal)
+          return match ? match[1] : ''
+        }
+
         function hubSummary(parsed) {
           if (parsed.state === 'error') {
             return parsed.payload?.message || parsed.payload?.error || parsed.text.split('\n')[0] || ''
@@ -188,15 +207,37 @@ window.__ModuleLoader__.load({
           const { args, payload, action } = parsed
           const count = n => t(`tvCount_${action === 'projects' || action === 'triggers' ? action : 'items'}`, { n })
           const parts = []
-          const target = args.trigger || args.name || args.triggerId || args.projectSlug || args.query
+          const target = args.trigger || args.name || args.triggerId || args.projectSlug || args.runId || args.query
           if (typeof target === 'string' && target) parts.push(target)
           if (payload && typeof payload === 'object') {
             if (typeof payload.triggerRunId === 'string') parts.push(t('tvRun', { id: payload.triggerRunId.slice(0, 8) }))
-            else if (typeof payload.path === 'string') parts.push(payload.path)
-            else if (typeof payload.total === 'number') parts.push(count(payload.total))
-            else if (Array.isArray(payload.items)) parts.push(count(payload.items.length))
-            else if (typeof payload.valid === 'boolean') parts.push(t(payload.valid ? 'tvValid' : 'tvInvalid'))
-            else if (typeof payload.configured === 'boolean') parts.push(t(payload.configured ? 'tvConfigured' : 'tvUnconfigured'))
+            else if (action === 'rotate-webhook-secret') {
+              parts.push(t('tvRotated'))
+              if (typeof payload.path === 'string' && payload.path) parts.push(payload.path)
+            } else if (action === 'pull') {
+              if (Array.isArray(payload.pulled)) parts.push(t('tvCount_pulled', { n: payload.pulled.length }))
+              else if (typeof payload.entryCount === 'number') parts.push(t('tvCount_entries', { n: payload.entryCount }))
+              else if (typeof payload.fileCount === 'number') parts.push(t('tvCount_files', { n: payload.fileCount }))
+              else if (typeof payload.trigger?.name === 'string' && !parts.includes(payload.trigger.name)) parts.push(payload.trigger.name)
+              else if (typeof payload.path === 'string') parts.push(payload.path)
+            } else if (action === 'apply' && typeof payload.name === 'string') {
+              if (!parts.includes(payload.name)) parts.push(payload.name)
+              if (typeof payload.version === 'number') parts.push(`v${payload.version}`)
+            } else if (action === 'apply' && typeof payload.fileCount === 'number') {
+              parts.push(t('tvCount_files', { n: payload.fileCount }))
+            } else if (typeof payload.valid === 'boolean') {
+              parts.push(t(payload.valid ? 'tvValid' : 'tvInvalid'))
+            } else if (payload.summary?.triggers?.ok && typeof payload.summary.triggers.total === 'number') {
+              parts.push(t('tvCount_triggers', { n: payload.summary.triggers.total }))
+            } else if (typeof payload.configured === 'boolean') {
+              parts.push(t(payload.configured ? 'tvConfigured' : 'tvUnconfigured'))
+            } else if (typeof payload.path === 'string') {
+              parts.push(payload.path)
+            } else if (typeof payload.total === 'number') {
+              parts.push(count(payload.total))
+            } else if (Array.isArray(payload.items)) {
+              parts.push(count(payload.items.length))
+            }
           }
           return parts.join(' · ')
         }
@@ -217,7 +258,9 @@ window.__ModuleLoader__.load({
           const { expanded, toggle } = useDisclosure()
           const parsed = parseHubCall(phase, block)
           const running = parsed.state === 'preparing' || parsed.state === 'running'
-          const write = toolName === 'paseo_hub_write'
+          const isSync = toolName === 'paseo_sync'
+          const isSyncWrite = isSync && (parsed.action === 'apply' || parsed.action === 'dispatch' || parsed.action === 'rotate-webhook-secret')
+          const write = toolName === 'paseo_hub_write' || isSyncWrite
           const detail = parsed.state === 'stopped' ? t('tvStopped') : hubSummary(parsed)
           const summary = parsed.state === 'error' || parsed.state === 'stopped' ? detail : [parsed.action, detail].filter(Boolean).join(' · ')
           const diffs = parsed.state === 'ok' && Array.isArray(parsed.payload?.diffs) && parsed.payload.diffs.length > 0 ? parsed.payload.diffs : null
@@ -226,11 +269,11 @@ window.__ModuleLoader__.load({
             const tot = diffTotals(diffs)
             return { added: tot?.added ?? tot?.additions ?? 0, removed: tot?.removed ?? tot?.deletions ?? 0 }
           }, [diffs])
-          const triggerName = typeof parsed.args.trigger === 'string' && parsed.args.trigger
-            ? parsed.args.trigger
-            : (typeof parsed.args.name === 'string' && parsed.args.name
-              ? parsed.args.name
-              : (typeof parsed.payload?.trigger?.name === 'string' ? parsed.payload.trigger.name : ''))
+          const triggerName = inferTriggerName(parsed.args, parsed.payload)
+          const showOpenBtn = Boolean(triggerName || isSync)
+          const openTarget = triggerName
+            ? { tab: 'api', trigger: triggerName }
+            : { tab: parsed.action === 'dispatch' ? 'runs' : 'api' }
           const inputText = Object.keys(parsed.args).length > 0 ? JSON.stringify(parsed.args, null, 2) : ''
           const outputText = parsed.payload !== null ? JSON.stringify(parsed.payload, null, 2) : parsed.text
           const expandable = parsed.state !== 'preparing' && Boolean(diffs || inputText || outputText)
@@ -239,7 +282,7 @@ window.__ModuleLoader__.load({
             h(DisclosureRow, {
               rowClassName: 'ph-tv-row',
               icon: write ? h(IconPlayOutlineRegular, { size: 14 }) : h(IconApiOutlineRegular, { size: 14 }),
-              title: t(write ? 'tvWrite' : 'tvRead'),
+              title: t(isSync ? 'tvSync' : (write ? 'tvWrite' : 'tvRead')),
               running,
               open,
               expandable,
@@ -256,14 +299,14 @@ window.__ModuleLoader__.load({
                   h('span', { className: 'ph-tv-rem' }, `-${totals.removed}`)) : null),
             },
             open ? h('div', { className: 'ph-tv-body' },
-              triggerName ? h('div', { className: 'ph-tv-actions' },
+              showOpenBtn ? h('div', { className: 'ph-tv-actions' },
                 h(Button, {
                   size: 'sm',
                   variant: 'outline',
                   icon: h(IconRightUpOutlineRegular, { size: 13 }),
                   onClick: e => {
                     e?.stopPropagation?.()
-                    openHub({ tab: 'api', trigger: triggerName })
+                    openHub(openTarget)
                   },
                 }, t('tvOpen'))) : null,
               diffs && DiffBlock
@@ -284,7 +327,8 @@ window.__ModuleLoader__.load({
         const listeners = new Set()
         const initPage = mod => {
           if (!PageComp) {
-            const built = mod.createHubPage(ctx, IconHub, { nav, navStore })
+            const factory = mod.createHubPage ?? mod.createPage ?? mod.default?.createHubPage ?? mod.default?.createPage
+            const built = factory(ctx, IconHub, { nav, navStore })
             PageComp = built.HubPage
             if (typeof built.dispose === 'function') cleanups.push(built.dispose)
           }
@@ -324,9 +368,9 @@ window.__ModuleLoader__.load({
           return PageComp ? h(PageComp, props) : h(PageLoader, props)
         }
 
-        for (const key of ['paseo_hub', 'paseo_hub_write']) {
+        for (const [key, priority] of [['paseo_hub', -10], ['paseo_hub_write', -10], ['paseo_sync', -5]]) {
           ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
-            name: 'tool.call.toolview', key, locale: NS, priority: -10,
+            name: 'tool.call.toolview', key, locale: NS, priority,
           }, HubToolRow))
         }
 
@@ -339,7 +383,7 @@ window.__ModuleLoader__.load({
   },
   meta: () => ({
     stylesheets: {
-      'client.css': { text: () => `
+      'paseo-hub': { text: () => `
 .ph-tv{display:flex;flex-direction:column}
 .ph-tv-row{min-width:0}
 .ph-tv-sep{flex:none;width:2px;height:2px;margin:0 8px;border-radius:1px;background:var(--dsw-alias-label-caption)}

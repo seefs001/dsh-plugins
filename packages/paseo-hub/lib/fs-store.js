@@ -1,4 +1,5 @@
-import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readdir, readFile, rm, rmdir, stat, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join, relative, resolve, sep } from 'node:path'
 import {
@@ -14,29 +15,45 @@ import {
 export const MAX_PASEO_FILE_CHARS = 1_000_000
 export const MAX_BUNDLE_FILES = 100
 export const MAX_BUNDLE_PATH_CHARS = 512
+export const MAX_BUNDLE_TOTAL_BYTES = 5_000_000
 
 export const PASEO_SCHEMA_CONTENT = [
   '# paseo/_SCHEMA.md (read-only)',
   '',
   'GitOps workflow (edit locally under `~/.dsh/fs/paseo/`, sync remotely via `paseo_sync` - never paste up to 1 MB YAML into tool arguments):',
   '- `triggers/<name>.yaml` [rw] - local working copy of remote trigger YAML (keep top `# revisionId: <uuid>` header)',
-  '- `projects/<slug>/.paseo/...` [rw] - legacy config bundle (1-100 files, <=1,000,000 chars/file)',
-  '- Read-only remote snapshots live at `~/.dsh/ro/paseo/status.json` and `~/.dsh/ro/paseo/runs/<runId>/journal.jsonl`',
-  '- Local daemon pairing, local runs, and local events remain in `paseo_hub` storageDomain.',
+  '- `projects/<slug>/.paseo/...` [rw] - legacy config bundle (1-100 files, <=1,000,000 bytes/file, <=5,000,000 bytes total)',
+  '- Read-only remote snapshots live at `~/.dsh/ro/paseo/status.json`, `~/.dsh/ro/paseo/trigger-schema.json`, `~/.dsh/ro/paseo/runs/<runId>/journal.jsonl`, and `~/.dsh/ro/paseo/runs/<runId>/meta.json`',
+  '- Remote organization MCP endpoint (when configured): `${origin}/api/mcp`',
+  '- Local daemon pairing, local runs, and local events remain in `paseo_hub` storageDomain; run secrets stay in encrypted DSH credentials (`paseo-hub/run-secrets`).',
   '',
   'Actions via `paseo_sync`:',
   '- `status` / `check`: refresh remote org/project/resource status into `~/.dsh/ro/paseo/status.json`',
-  '- `pull { target?, projectSlug?, trigger?, runId? }`: fetch remote trigger/bundle/journal to local files',
-  '- `validate { path }`: dry-run remote validation against local file or `.paseo/` directory',
-  '- `apply { path }`: install remote trigger/config using `expectedRevisionId` (requires `toolWrites: true` AND explicit `tools/pre-execute` approval card)',
-  '- `dispatch { projectSlug, trigger, actor, deliveryKey, expectedVersionId?, input }`: idempotent manual run',
-  '- `rotate-webhook-secret { projectSlug, trigger }`: rotate remote secret (requires `toolWrites: true` AND explicit approval card)',
+  '- `pull { target?, projectSlug?, trigger?, runId? }`: fetch remote `trigger | triggers | bundle | journal | schema | all` to local files',
+  '- `validate { path? | trigger? | projectSlug? }`: dry-run remote validation against local file or `.paseo/` directory',
+  '- `apply { path? | trigger? | projectSlug?, expectedRevisionId? }`: install remote trigger/config using `expectedRevisionId` (defaults to `# revisionId` header; requires `toolWrites: true` AND explicit `tools/pre-execute` approval card)',
+  '- `dispatch { trigger, projectSlug?, actor?, deliveryKey?, expectedVersionId?, input? }`: manual run (`projectSlug` defaults to `default`, `deliveryKey` auto-generated when omitted; requires `toolWrites: true`)',
+  '- `rotate-webhook-secret { triggerId? | trigger? }`: rotate remote webhook secret (requires `toolWrites: true` AND explicit approval card)',
   '',
 ].join('\n')
 
 const REVISION_HEADER_RE = /^#\s*revisionId\s*:\s*([^\s#]+)\s*$/i
 const TEMP_FILE_RE = /^\..+\.tmp\.\d+\.[0-9a-f]+$/i
 const JOURNAL_ARRAY_KEYS = ['entries', 'events', 'journal', 'steps', 'items']
+const TERMINAL_JOURNAL_KINDS = new Set([
+  'run_succeeded',
+  'run_failed',
+  'run_timed_out',
+  'run_rejected',
+  'run_canceled',
+  'run_completed',
+  'execution_completed',
+  'execution_failed',
+  'execution_canceled',
+  'turn_completed',
+  'turn_failed',
+  'turn_canceled',
+])
 
 function expandHome(rawPath) {
   if (typeof rawPath !== 'string') return ''
@@ -48,10 +65,20 @@ function expandHome(rawPath) {
   return trimmed
 }
 
-export function normalizeTriggerFilename(name) {
+function shortHash(value) {
+  return createHash('sha256').update(String(value)).digest('hex').slice(0, 6)
+}
+
+export function normalizeTriggerFilename(name, { forceHash = false } = {}) {
   const raw = typeof name === 'string' ? name.trim() : ''
   const stripped = raw.replace(/\.(?:ya?ml)$/i, '')
-  return `${safePathSegment(stripped, 'trigger')}.yaml`
+  if (!stripped) return 'trigger.yaml'
+  const cleaned = safePathSegment(stripped, 'trigger')
+  if (forceHash || cleaned !== stripped || stripped.length > 120) {
+    const base = cleaned.slice(0, 113).replace(/-+$/u, '') || 'trigger'
+    return `${base}-${shortHash(stripped)}.yaml`
+  }
+  return `${cleaned}.yaml`
 }
 
 export function extractTriggerYamlHeader(rawText) {
@@ -59,9 +86,14 @@ export function extractTriggerYamlHeader(rawText) {
   const lines = text.split(/\r?\n/)
   let revisionId = null
   let removedIndex = -1
+  let seenDocStart = false
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim()
     if (trimmed === '') continue
+    if (trimmed === '---' && !seenDocStart) {
+      seenDocStart = true
+      continue
+    }
     if (!trimmed.startsWith('#')) break
     const match = REVISION_HEADER_RE.exec(trimmed)
     if (match) {
@@ -106,24 +138,83 @@ export function normalizeBundleRelativePath(rawPath) {
   return { innerPath, apiPath }
 }
 
+function attentionSummaryFromData(data) {
+  if (!data || typeof data !== 'object') return null
+  for (const key of ['title', 'toolName', 'reason']) {
+    const value = data[key]
+    if (typeof value === 'string' && value.trim().length > 0) return value.trim()
+  }
+  return null
+}
+
+export function deriveJournalAttention(entries, status = null) {
+  let waiting = false
+  let detail = null
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const kind = entry?.kind
+    if (kind === 'attention_requested') {
+      waiting = true
+      detail = attentionSummaryFromData(entry?.data)
+    } else if (kind === 'attention_resolved' || TERMINAL_JOURNAL_KINDS.has(kind)) {
+      waiting = false
+      detail = null
+    }
+  }
+  if (typeof status === 'string' && status && status !== 'running') {
+    waiting = false
+    detail = null
+  }
+  return { waiting, detail }
+}
+
 export function formatRunJournalJsonl(result) {
   if (Array.isArray(result)) {
     const content = result.length > 0 ? `${result.map(item => JSON.stringify(item)).join('\n')}\n` : ''
-    return { content, entryCount: result.length, meta: {} }
+    const attention = deriveJournalAttention(result)
+    return {
+      content,
+      entryCount: result.length,
+      entries: result,
+      meta: { waitingForAttention: attention.waiting, attentionDetail: attention.detail },
+    }
   }
   if (result && typeof result === 'object') {
     for (const key of JOURNAL_ARRAY_KEYS) {
       if (Array.isArray(result[key])) {
         const entries = result[key]
-        const meta = Object.fromEntries(Object.entries(result).filter(([k]) => k !== key && k !== 'origin'))
+        const attention = deriveJournalAttention(entries, result.status)
+        const baseMeta = Object.fromEntries(Object.entries(result).filter(([k]) => k !== key && k !== 'origin'))
         const content = entries.length > 0 ? `${entries.map(item => JSON.stringify(item)).join('\n')}\n` : ''
-        return { content, entryCount: entries.length, meta }
+        return {
+          content,
+          entryCount: entries.length,
+          entries,
+          meta: {
+            ...baseMeta,
+            waitingForAttention: attention.waiting,
+            attentionDetail: attention.detail,
+          },
+        }
       }
     }
     const clean = Object.fromEntries(Object.entries(result).filter(([k]) => k !== 'origin'))
-    return { content: `${JSON.stringify(clean)}\n`, entryCount: 1, meta: clean }
+    return {
+      content: `${JSON.stringify(clean)}\n`,
+      entryCount: 1,
+      entries: [clean],
+      meta: {
+        ...clean,
+        waitingForAttention: false,
+        attentionDetail: null,
+      },
+    }
   }
-  return { content: '', entryCount: 0, meta: {} }
+  return {
+    content: '',
+    entryCount: 0,
+    entries: [],
+    meta: { waitingForAttention: false, attentionDetail: null },
+  }
 }
 
 export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDshHomeDir() } = {}) {
@@ -134,6 +225,7 @@ export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDsh
   const projectsDir = join(rwRoot, 'projects')
   const schemaFile = join(rwRoot, '_SCHEMA.md')
   const statusFile = join(roRoot, 'status.json')
+  const triggerSchemaFile = join(roRoot, 'trigger-schema.json')
   const runsDir = join(roRoot, 'runs')
 
   let statusWriteChain = Promise.resolve()
@@ -150,33 +242,44 @@ export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDsh
     return { rwRoot: canonicalRw, roRoot: canonicalRo, schemaFile: canonicalSchema }
   }
 
-  const ensureTriggerPath = async triggerName => {
-    const filename = normalizeTriggerFilename(triggerName)
+  const ensureTriggerPath = async (triggerName, options = {}) => {
+    const filename = normalizeTriggerFilename(triggerName, options)
     await mkdir(triggersDir, { recursive: true })
     return assertRealpathWithin(rwRoot, join(triggersDir, filename))
   }
 
-  const writeTriggerFile = async (triggerName, yaml, revisionId = null) => {
+  const writeTriggerFile = async (triggerName, yaml, revisionId = null, options = {}) => {
     if (typeof yaml !== 'string' || !yaml.trim()) {
       throw new Error('Trigger YAML must be a non-empty string')
     }
     if (yaml.length > MAX_PASEO_FILE_CHARS) {
       throw new Error(`Trigger YAML exceeds ${MAX_PASEO_FILE_CHARS} characters`)
     }
-    const target = await ensureTriggerPath(triggerName)
+    const target = await ensureTriggerPath(triggerName, options)
     const content = formatTriggerYamlWithHeader(yaml, revisionId)
     await writeFileAtomic(target, content, { readOnly: false })
     bus?.emitChange({ mount: 'paseo', path: target })
     return target
   }
 
-  const updateTriggerRevisionHeader = async (filePath, yaml, revisionId) => {
+  const updateTriggerRevisionHeader = async (filePath, expectedYaml, revisionId) => {
     const target = await assertRealpathWithin(rwRoot, filePath)
-    if (basename(target) === '_SCHEMA.md') return target
-    const content = formatTriggerYamlWithHeader(yaml, revisionId)
+    if (basename(target) === '_SCHEMA.md') {
+      return { updated: false, path: target, warning: 'Skipped updating _SCHEMA.md' }
+    }
+    const currentRaw = await readFile(target, 'utf8')
+    const current = extractTriggerYamlHeader(currentRaw)
+    if (current.yaml !== expectedYaml) {
+      return {
+        updated: false,
+        path: target,
+        warning: `Local file ${target} changed while apply was in flight; skipped updating # revisionId header to ${revisionId}.`,
+      }
+    }
+    const content = formatTriggerYamlWithHeader(current.yaml, revisionId)
     await writeFileAtomic(target, content, { readOnly: false })
     bus?.emitChange({ mount: 'paseo', path: target })
-    return target
+    return { updated: true, path: target }
   }
 
   const writeBundleFiles = async (projectSlug, files) => {
@@ -191,20 +294,52 @@ export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDsh
     await mkdir(bundleRootDir, { recursive: true })
     const canonicalBundleRoot = await assertRealpathWithin(rwRoot, bundleRootDir)
     const staged = []
+    let totalBytes = 0
     for (const file of files) {
       if (!file || typeof file !== 'object') throw new Error('files: each entry must be an object')
-      if (typeof file.content !== 'string' || file.content.length > MAX_PASEO_FILE_CHARS) {
-        throw new Error(`file.content: expected a string up to ${MAX_PASEO_FILE_CHARS} characters`)
+      if (typeof file.content !== 'string') {
+        throw new Error(`file.content: expected a string up to ${MAX_PASEO_FILE_CHARS} bytes`)
+      }
+      const bytes = Buffer.byteLength(file.content, 'utf8')
+      if (bytes > MAX_PASEO_FILE_CHARS) {
+        throw new Error(`file.content: exceeds ${MAX_PASEO_FILE_CHARS} bytes`)
+      }
+      totalBytes += bytes
+      if (totalBytes > MAX_BUNDLE_TOTAL_BYTES) {
+        throw new Error(`files: combined bundle exceeds the ${MAX_BUNDLE_TOTAL_BYTES}-byte limit`)
       }
       const { innerPath, apiPath } = normalizeBundleRelativePath(file.path)
       const dest = await assertRealpathWithin(canonicalBundleRoot, join(canonicalBundleRoot, innerPath))
       staged.push({ dest, apiPath, content: file.content })
     }
     const paths = []
+    const writtenSet = new Set()
     for (const item of staged) {
       await writeFileAtomic(item.dest, item.content, { readOnly: false })
-      paths.push(item.dest)
+      const canonicalWritten = await assertRealpathWithin(canonicalBundleRoot, item.dest)
+      paths.push(canonicalWritten)
+      writtenSet.add(canonicalWritten)
     }
+    const removeStale = async dir => {
+      const entries = await readdir(dir, { withFileTypes: true })
+      for (const entry of entries) {
+        if (entry.name === '.DS_Store' || TEMP_FILE_RE.test(entry.name)) continue
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) {
+          const canonicalDir = await assertRealpathWithin(canonicalBundleRoot, full)
+          await removeStale(canonicalDir)
+          const remaining = await readdir(canonicalDir)
+          if (remaining.length === 0) await rmdir(canonicalDir).catch(() => {})
+        } else {
+          let canonicalFile = full
+          try { canonicalFile = await assertRealpathWithin(canonicalBundleRoot, full) } catch {}
+          if (!writtenSet.has(canonicalFile)) {
+            await unlink(full).catch(() => {})
+          }
+        }
+      }
+    }
+    await removeStale(canonicalBundleRoot)
     bus?.emitChange({ mount: 'paseo', path: canonicalBundleRoot })
     return { root: canonicalBundleRoot, paths }
   }
@@ -227,8 +362,8 @@ export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDsh
         await stat(yamlPath)
         candidate = yamlPath
       } catch {
-        const stripped = trigger.trim().replace(/\.(?:ya?ml)$/i, '')
-        const ymlPath = join(triggersDir, `${safePathSegment(stripped, 'trigger')}.yml`)
+        const ymlName = normalizeTriggerFilename(trigger).replace(/\.yaml$/i, '.yml')
+        const ymlPath = join(triggersDir, ymlName)
         try {
           await stat(ymlPath)
           candidate = ymlPath
@@ -253,15 +388,16 @@ export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDsh
     }
     const info = await stat(canonical)
     if (info.isFile()) {
-      if (isWithinDir(canonicalProjects, canonical)) {
-        const relFromProjects = relative(canonicalProjects, canonical)
-        const parts = relFromProjects.split(sep).filter(Boolean)
-        if (parts.length >= 3 && parts[1] === '.paseo') {
-          const bundleRoot = await assertRealpathWithin(canonicalRw, join(canonicalProjects, parts[0], '.paseo'))
-          return { kind: 'configuration', path: bundleRoot, inferredSlug: parts[0] }
-        }
+      const rel = relative(canonicalRw, canonical)
+      const parts = rel.split(sep).filter(Boolean)
+      if (parts.length === 2 && parts[0] === 'triggers' && /\.(?:ya?ml)$/i.test(parts[1])) {
+        return { kind: 'trigger', path: canonical }
       }
-      return { kind: 'trigger', path: canonical }
+      if (parts.length >= 4 && parts[0] === 'projects' && parts[2] === '.paseo') {
+        const bundleRoot = await assertRealpathWithin(canonicalRw, join(canonicalProjects, parts[1], '.paseo'))
+        return { kind: 'configuration', path: bundleRoot, inferredSlug: parts[1] }
+      }
+      throw new Error('Target file must be triggers/<name>.yaml (or .yml) or a file inside projects/<slug>/.paseo/')
     }
     if (info.isDirectory()) {
       if (!isWithinDir(canonicalProjects, canonical)) {
@@ -305,6 +441,7 @@ export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDsh
     const canonicalBundleRoot = await assertRealpathWithin(projectsDir, bundleRoot)
     const files = []
     const visitedDirs = new Set([canonicalBundleRoot])
+    let totalBytes = 0
 
     const walk = async currentDir => {
       const entries = await readdir(currentDir, { withFileTypes: true })
@@ -329,8 +466,13 @@ export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDsh
         const rel = relative(canonicalBundleRoot, canonical).split(sep).join('/')
         const { apiPath } = normalizeBundleRelativePath(rel)
         const content = await readFile(canonical, 'utf8')
-        if (content.length > MAX_PASEO_FILE_CHARS) {
-          throw new Error(`Configuration file ${apiPath} exceeds ${MAX_PASEO_FILE_CHARS} characters`)
+        const bytes = Buffer.byteLength(content, 'utf8')
+        if (bytes > MAX_PASEO_FILE_CHARS) {
+          throw new Error(`Configuration file ${apiPath} exceeds ${MAX_PASEO_FILE_CHARS} bytes`)
+        }
+        totalBytes += bytes
+        if (totalBytes > MAX_BUNDLE_TOTAL_BYTES) {
+          throw new Error(`Legacy configuration bundle exceeds the ${MAX_BUNDLE_TOTAL_BYTES}-byte limit`)
         }
         files.push({ path: apiPath, content })
       }
@@ -370,13 +512,46 @@ export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDsh
     return task
   }
 
+  const clearStatusSnapshot = () => {
+    const task = statusWriteChain.then(async () => {
+      const canonicalRo = await canonicalizeNearest(roRoot)
+      const target = await assertRealpathWithin(canonicalRo, statusFile)
+      await rm(target, { force: true })
+      return target
+    })
+    statusWriteChain = task.catch(error => {
+      logger?.warn?.(`paseo-hub: failed to clear status snapshot: ${error?.message ?? error}`)
+    })
+    return task
+  }
+
+  const writeTriggerSchema = async schema => {
+    const canonicalRo = await canonicalizeNearest(roRoot)
+    const target = await assertRealpathWithin(canonicalRo, triggerSchemaFile)
+    await writeFileAtomic(target, `${JSON.stringify(schema, null, 2)}\n`, { readOnly: true, skipIfUnchanged: true })
+    return target
+  }
+
   const writeRunJournal = async (runId, result) => {
     const safeRunId = safePathSegment(runId, 'run')
     const canonicalRo = await canonicalizeNearest(roRoot)
-    const target = await assertRealpathWithin(canonicalRo, join(runsDir, safeRunId, 'journal.jsonl'))
-    const { content, entryCount, meta } = formatRunJournalJsonl(result)
-    await writeFileAtomic(target, content, { readOnly: true })
-    return { path: target, entryCount, meta }
+    const runDir = join(runsDir, safeRunId)
+    const journalTarget = await assertRealpathWithin(canonicalRo, join(runDir, 'journal.jsonl'))
+    const metaTarget = await assertRealpathWithin(canonicalRo, join(runDir, 'meta.json'))
+    const { content, entryCount, entries } = formatRunJournalJsonl(result)
+    const attention = deriveJournalAttention(entries, result?.status)
+    const meta = {
+      triggerRunId: typeof result?.triggerRunId === 'string' ? result.triggerRunId : runId,
+      configuredTriggerName: typeof result?.configuredTriggerName === 'string' ? result.configuredTriggerName : null,
+      status: typeof result?.status === 'string' ? result.status : null,
+      state: typeof result?.state === 'string' ? result.state : (typeof result?.status === 'string' ? result.status : null),
+      unconfirmedOutputs: Array.isArray(result?.unconfirmedOutputs) ? result.unconfirmedOutputs : [],
+      waitingForAttention: attention.waiting,
+      attentionDetail: attention.detail,
+    }
+    await writeFileAtomic(journalTarget, content, { readOnly: true })
+    await writeFileAtomic(metaTarget, `${JSON.stringify(meta, null, 2)}\n`, { readOnly: true })
+    return { path: journalTarget, metaPath: metaTarget, entryCount, meta }
   }
 
   const validateWrite = async input => {
@@ -413,13 +588,13 @@ export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDsh
         },
       }
     }
-    if (typeof input?.afterText === 'string' && input.afterText.length > MAX_PASEO_FILE_CHARS) {
+    if (typeof input?.afterText === 'string' && Buffer.byteLength(input.afterText, 'utf8') > MAX_PASEO_FILE_CHARS) {
       return {
         ok: false,
         error: {
           code: 'size_limit_exceeded',
           path: canonical,
-          hint: `Paseo working copy files must be <= ${MAX_PASEO_FILE_CHARS} characters.`,
+          hint: `Paseo working copy files must be <= ${MAX_PASEO_FILE_CHARS} bytes.`,
         },
       }
     }
@@ -465,6 +640,7 @@ export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDsh
     projectsDir,
     schemaFile,
     statusFile,
+    triggerSchemaFile,
     runsDir,
     initialize,
     writeTriggerFile,
@@ -474,6 +650,8 @@ export function createPaseoFsStore({ bus = null, logger = null, dshHome = getDsh
     readTriggerFile,
     readBundleDirectory,
     writeStatusSnapshot,
+    clearStatusSnapshot,
+    writeTriggerSchema,
     writeRunJournal,
     validateWrite,
     commitWrite,

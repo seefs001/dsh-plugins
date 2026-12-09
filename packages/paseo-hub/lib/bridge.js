@@ -1,12 +1,27 @@
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { open, realpath, stat } from 'node:fs/promises'
+import { open, realpath } from 'node:fs/promises'
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { promisify } from 'node:util'
 import { HUB_PROVIDER, providerSnapshotEntry, resolveModes, splitHubModelId, validateAgent } from './catalog.js'
 import { getCachedHostMachineKind, isHostMachineKindPrimed, resolveHostname, waitForHostMachineKind } from './machine.js'
+import {
+  HUB_SERVER,
+  formatError,
+  hasActiveSubagents,
+  hasPendingInbox,
+  sanitizeEnv,
+  sanitizeHeaders,
+  stopActiveSubagents,
+} from './shared.js'
 
-export const HUB_SERVER = 'hub'
-const MAX_AGENT_FILE_READ_BYTES = 10 * 1024 * 1024
+export { HUB_SERVER }
+
+const execFileAsync = promisify(execFile)
+const MAX_AGENT_FILE_READ_BYTES = 25 * 1024 * 1024
 const MAX_WORKSPACE_LABELS = 32
+const MAX_RECENT_MESSAGE_IDS = 32
+const GIT_FETCH_TIMEOUT_MS = 30_000
 const SESSION_URL_PLACEHOLDER = '{agentId}'
 const PROTOCOL_FEATURES = {
   hubAgentRpc: true,
@@ -44,25 +59,102 @@ function normalizeSessionUrlTemplate(value) {
   }
 }
 
-const textOf = content => (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('')
-
-function hasPendingInbox(agent) {
-  const inbox = agent?.inbox
-  if (!inbox) return false
-  if (inbox.hasPending === true) return true
-  return (inbox.nextTurn?.length ?? 0) > 0 || (inbox.nextStep?.length ?? 0) > 0
+function sanitizeBranchSlug(value) {
+  const cleaned = String(value ?? '').trim().replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48)
+  return cleaned || 'branch'
 }
 
-function hasActiveSubagents(ctx, agent) {
-  if (!agent || agent.session?.header?.origin === 'subagent') return false
-  const subagents = ctx.get?.('subagents')
-  if (typeof subagents?.capacityOf !== 'function') return false
-  try {
-    return (subagents.capacityOf(agent)?.running ?? 0) > 0
-  } catch {
-    return false
+async function readBoundedFile(handle, expectedSize, maxBytes, label) {
+  const cap = maxBytes + 1
+  const chunks = []
+  let total = 0
+  let chunkBuf = Buffer.allocUnsafe(Math.min(Math.max(expectedSize + 1, 1), cap))
+  let chunkOffset = 0
+  while (total < cap) {
+    if (chunkOffset === chunkBuf.length) {
+      chunks.push(chunkBuf)
+      chunkBuf = Buffer.allocUnsafe(Math.min(64 * 1024, cap - total))
+      chunkOffset = 0
+    }
+    const { bytesRead } = await handle.read(chunkBuf, chunkOffset, chunkBuf.length - chunkOffset, null)
+    if (bytesRead === 0) break
+    chunkOffset += bytesRead
+    total += bytesRead
+    if (total > maxBytes) throw new Error(`File ${label} is larger than ${maxBytes} bytes`)
   }
+  if (chunks.length === 0) return chunkBuf.subarray(0, chunkOffset)
+  if (chunkOffset > 0) chunks.push(chunkBuf.subarray(0, chunkOffset))
+  return Buffer.concat(chunks, total)
 }
+
+async function setupWorktree(worktrees, agent, target, cwd, sessionId) {
+  if (target.mode === 'branch-off') {
+    const { branch, path } = await worktrees.create(agent, {
+      name: target.newBranch,
+      ...target.base ? { from: target.base } : {},
+    })
+    return { branch, path }
+  }
+  if (target.mode === 'checkout-branch') {
+    const branchName = target.branch.trim()
+    if (typeof worktrees.enter === 'function') {
+      try {
+        const entered = await worktrees.enter(agent, { name: branchName })
+        if (entered?.path) return { branch: entered.branch ?? branchName, path: entered.path }
+      } catch {}
+    }
+    const wtName = `paseo-${sanitizeBranchSlug(branchName)}-${sessionId.slice(-8)}`
+    const attempts = branchName.includes('/')
+      ? [
+          { name: wtName, from: branchName, fetch: true },
+          { name: wtName, from: branchName },
+        ]
+      : [
+          { name: wtName, from: branchName },
+          { name: wtName, from: `origin/${branchName}`, fetch: true },
+        ]
+    let lastError = null
+    for (const req of attempts) {
+      try {
+        const created = await worktrees.create(agent, req)
+        return { branch: created.branch ?? branchName, path: created.path }
+      } catch (error) {
+        lastError = error
+      }
+    }
+    throw new RpcError(`Could not check out branch '${branchName}': ${formatError(lastError)}`, 'worktree_checkout_failed')
+  }
+  if (target.mode === 'checkout-pr') {
+    const prNum = target.prNumber
+    const wtName = `pr-${prNum}-${sessionId.slice(-8)}`
+    const localRef = `refs/paseo/pr-${prNum}`
+    let fetched = false
+    try {
+      await execFileAsync(
+        'git',
+        ['fetch', 'origin', `pull/${prNum}/head:${localRef}`],
+        { cwd, timeout: GIT_FETCH_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+      )
+      fetched = true
+    } catch {}
+    const candidates = fetched
+      ? [{ name: wtName, from: localRef }]
+      : [{ name: wtName, from: `pull/${prNum}/head` }]
+    let lastError = null
+    for (const req of candidates) {
+      try {
+        const created = await worktrees.create(agent, req)
+        return { branch: created.branch ?? wtName, path: created.path }
+      } catch (error) {
+        lastError = error
+      }
+    }
+    throw new RpcError(`Could not check out PR #${prNum}: ${formatError(lastError)}`, 'worktree_checkout_failed')
+  }
+  throw new RpcError(`Worktree mode '${target.mode}' is not supported on DeepSeek Harness`, 'unsupported_worktree_mode')
+}
+
+const textOf = content => (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('')
 
 export function agentSnapshot(ctx, sessionId, run, options = {}) {
   const agent = ctx.agents.get(sessionId)
@@ -101,6 +193,7 @@ export class HubBridge {
     this.ctx = ctx
     this.send = options.send
     this.store = options.store
+    this.secrets = options.secrets ?? null
     this.config = options.config
     this.permissions = options.permissions
     this.daemonId = options.daemonId
@@ -108,8 +201,14 @@ export class HubBridge {
     this.machineKind = options.machineKind
     this.log = options.log
     this.journal = options.journal ?? { add() {} }
+    this.ensureHubMcp = typeof options.ensureHubMcp === 'function' ? options.ensureHubMcp : null
+    this.onServerInfoSent = typeof options.onServerInfoSent === 'function' ? options.onServerInfoSent : null
+    this.onFacetsChange = typeof options.onFacetsChange === 'function' ? options.onFacetsChange : null
+    this.onSessionArchived = typeof options.onSessionArchived === 'function' ? options.onSessionArchived : null
     this.watched = new Set()
-    this.pendingAttention = new Map()
+    this.ownsPendingAttention = !options.pendingAttention
+    this.pendingAttention = options.pendingAttention ?? new Map()
+    this.recentMessageIds = options.recentMessageIds ?? new Map()
     this.observingDirectory = false
     this.pendingCreates = new Map()
     this.closed = false
@@ -118,12 +217,12 @@ export class HubBridge {
   close() {
     this.closed = true
     this.watched.clear()
-    this.pendingAttention.clear()
+    if (this.ownsPendingAttention) this.pendingAttention.clear()
   }
 
   emit(message) {
     if (this.closed) return
-    try { this.send({ type: 'session', message }) } catch (error) { this.log('warn', `send failed: ${error?.message ?? error}`) }
+    try { this.send({ type: 'session', message }) } catch (error) { this.log('warn', `send failed: ${formatError(error)}`) }
   }
 
   reply(type, requestId, payload) {
@@ -131,17 +230,38 @@ export class HubBridge {
   }
 
   rpcError(requestId, requestType, error) {
-    this.emit({ type: 'rpc_error', payload: { requestId, requestType, error: error?.message ?? String(error) } })
+    const code = typeof error?.code === 'string' && error.code ? error.code : undefined
+    this.emit({
+      type: 'rpc_error',
+      payload: {
+        requestId,
+        requestType,
+        error: formatError(error),
+        ...code ? { code } : {},
+      },
+    })
   }
 
   isRelevant(sessionId) {
     return this.watched.has(sessionId) || (this.observingDirectory && this.store.bySession(sessionId) !== undefined)
   }
 
+  async updateRun(sessionId, fn) {
+    if (typeof this.store.update === 'function') return this.store.update(sessionId, fn)
+    const run = this.store.bySession(sessionId)
+    if (run === undefined) return undefined
+    const patch = await fn(run)
+    if (!patch) return run
+    const next = { ...run, ...patch }
+    await this.store.put(next)
+    return next
+  }
+
   serverInfo() {
     const sessionUrlTemplate = normalizeSessionUrlTemplate(this.config?.sessionUrlTemplate)
     const features = sessionUrlTemplate ? { ...PROTOCOL_FEATURES, sessionUrlTemplate } : PROTOCOL_FEATURES
     const emitInfo = machineKind => {
+      if (this.closed) return
       this.emit({
         type: 'status',
         payload: {
@@ -154,6 +274,7 @@ export class HubBridge {
           features,
         },
       })
+      this.onServerInfoSent?.()
     }
     if (this.machineKind !== undefined) return emitInfo(this.machineKind)
     if (isHostMachineKindPrimed()) return emitInfo(getCachedHostMachineKind())
@@ -175,15 +296,14 @@ export class HubBridge {
           return this.reply('project.list.response', requestId, { projects })
         }
         case 'get_providers_snapshot_request': return await this.providersSnapshot(message)
-        case 'refresh_providers_snapshot_request': return this.reply('refresh_providers_snapshot_response', requestId, { acknowledged: true })
-        case 'provider.controls.list.request': return await this.providerControls(message)
+        case 'refresh_providers_snapshot_request': return await this.refreshProvidersSnapshot(message)
         case 'hub.execution.agent.validate.request': return await this.validate(message)
         case 'create_agent_request': return await this.create(message)
         case 'fetch_agent_request': return this.reply('fetch_agent_response', requestId, { agent: this.fetchAgent(message.agentId) })
         case 'fetch_agents_request': return this.fetchAgents(message)
         case 'agent.timeline.set_subscription.request': return this.setTimelineSubscription(message)
         case 'send_agent_message_request': return await this.sendMessage(message)
-        case 'cancel_agent_request': return this.cancel(message)
+        case 'cancel_agent_request': return await this.cancel(message)
         case 'archive_workspace_request': return await this.archive(message)
         case 'workspace.recovery.inspect.request': return this.inspectRecovery(message)
         case 'workspace.recovery.restore.request': return await this.restore(message)
@@ -191,15 +311,15 @@ export class HubBridge {
         case 'workspace.label.assignment.set.request': return await this.setLabel(message)
         case 'hub.agent.file.read.request': return await this.readFile(message)
         default:
-          if (typeof requestId === 'string') this.rpcError(requestId, type, new Error(`${type} is not supported by DeepSeek Harness`))
+          if (typeof requestId === 'string') this.rpcError(requestId, type, new RpcError(`${type} is not supported by DeepSeek Harness`, 'unsupported_request'))
       }
     } catch (error) {
       if (typeof requestId !== 'string') return
-      this.log('warn', `${type} failed: ${error?.message ?? error}`)
+      this.log('warn', `${type} failed: ${formatError(error)}`)
       this.journal.add({
         kind: type === 'create_agent_request' ? 'run.create-failed' : 'hub.request-failed',
         level: 'error',
-        message: `${type} failed: ${error?.message ?? error}`,
+        message: `${type} failed: ${formatError(error)}`,
         sessionId: typeof message.agentId === 'string' ? message.agentId : typeof message.workspaceId === 'string' ? message.workspaceId : null,
       })
       if (type === 'create_agent_request') {
@@ -208,12 +328,12 @@ export class HubBridge {
           payload: {
             status: 'agent_create_failed',
             requestId,
-            error: error?.message ?? String(error),
+            error: formatError(error),
             errorCode: typeof error?.code === 'string' ? error.code : 'create_failed',
           },
         })
       }
-      if (type === 'send_agent_message_request') return this.reply('send_agent_message_response', requestId, { agentId: message.agentId, accepted: false, error: error?.message ?? String(error) })
+      if (type === 'send_agent_message_request') return this.reply('send_agent_message_response', requestId, { agentId: message.agentId, accepted: false, error: formatError(error) })
       this.rpcError(requestId, type, error)
     }
   }
@@ -236,34 +356,14 @@ export class HubBridge {
     })
   }
 
-  async providerControls(message) {
-    const draft = message.draftConfig ?? {}
-    const provider = typeof draft.provider === 'string' && draft.provider ? draft.provider : HUB_PROVIDER
-    const fetchedAt = new Date().toISOString()
-    if (provider !== HUB_PROVIDER) {
-      this.reply('provider.controls.list.response', message.requestId, {
-        provider,
-        error: `This DeepSeek Harness host runs only provider '${HUB_PROVIDER}'`,
-        fetchedAt,
-      })
-      return
-    }
-    try {
-      await this.catalogs()
-      this.reply('provider.controls.list.response', message.requestId, {
-        provider,
-        controls: [],
-        options: {},
-        error: null,
-        fetchedAt,
-      })
-    } catch (error) {
-      this.reply('provider.controls.list.response', message.requestId, {
-        provider,
-        error: error?.message ?? String(error),
-        fetchedAt,
-      })
-    }
+  async refreshProvidersSnapshot(message) {
+    const controller = this.ctx.modelController
+    await Promise.resolve(
+      typeof controller?.refresh === 'function'
+        ? controller.refresh()
+        : controller?.catalog?.(),
+    ).catch(() => {})
+    this.reply('refresh_providers_snapshot_response', message.requestId, { acknowledged: true })
   }
 
   async validate(message) {
@@ -281,7 +381,7 @@ export class HubBridge {
         providerOptions: message.providerOptions,
       }, catalogs)
     } catch (failure) {
-      error = failure?.message ?? String(failure)
+      error = formatError(failure)
     }
     this.emit({
       type: 'hub.execution.agent.validate.response',
@@ -347,6 +447,9 @@ export class HubBridge {
     if (config.provider !== HUB_PROVIDER) throw new RpcError(`This DeepSeek Harness host runs only provider '${HUB_PROVIDER}', not '${config.provider}'`, 'unsupported_provider')
     const existing = key === undefined ? undefined : this.store.byKey(key)
     if (existing !== undefined && (this.ctx.agents.get(existing.sessionId) !== undefined || await this.sessionExists(existing.sessionId))) {
+      if (existing.hub !== null && this.ensureHubMcp) {
+        await this.ensureHubMcp(existing.sessionId, this.ctx.agents.get(existing.sessionId))
+      }
       return existing.sessionId
     }
     if (typeof config.cwd !== 'string' || !isAbsolute(config.cwd)) throw new RpcError('Hub agent cwd must be an absolute path', 'invalid_cwd')
@@ -375,10 +478,20 @@ export class HubBridge {
     let worktrees
     if (target !== undefined) {
       worktrees = this.ctx.get?.('worktrees')
-      if (worktrees === undefined) throw new RpcError('Hub asked for a worktree, but this DSH profile has no worktree service (enable Change requests & worktrees)')
-      if (target.mode !== 'branch-off') throw new RpcError(`Worktree mode '${target.mode}' is not supported on DeepSeek Harness; use branch-off`)
+      if (worktrees === undefined) throw new RpcError('Hub asked for a worktree, but this DSH profile has no worktree service (enable Change requests & worktrees)', 'worktree_unavailable')
+      if (target.mode === 'branch-off') {
+        if (typeof target.newBranch !== 'string' || !target.newBranch.trim()) throw new RpcError('Worktree branch-off requires a non-empty newBranch', 'invalid_worktree')
+      } else if (target.mode === 'checkout-branch') {
+        if (typeof target.branch !== 'string' || !target.branch.trim()) throw new RpcError('Worktree checkout-branch requires a non-empty branch', 'invalid_worktree')
+      } else if (target.mode === 'checkout-pr') {
+        if (!Number.isInteger(target.prNumber) || target.prNumber <= 0) throw new RpcError('Worktree checkout-pr requires a positive integer prNumber', 'invalid_worktree')
+      } else {
+        throw new RpcError(`Worktree mode '${target.mode}' is not supported on DeepSeek Harness`, 'unsupported_worktree_mode')
+      }
     }
 
+    const sanitizedEnv = sanitizeEnv(message.env)
+    const hubHeaders = sanitizeHeaders(hub?.headers)
     const sessionId = `session-${randomUUID()}`
     let record = {
       key: key ?? sessionId,
@@ -390,9 +503,9 @@ export class HubBridge {
       preset,
       title: typeof config.title === 'string' ? config.title : null,
       background: message.background === true,
-      hub: hub === undefined ? null : { url: hub.url, headers: hub.headers ?? {} },
+      hub: hub === undefined ? null : { url: hub.url },
       preapproved,
-      env: sanitizeEnv(message.env),
+      envKeys: Object.keys(sanitizedEnv),
       worktree: null,
       createdAt: new Date().toISOString(),
       archivedAt: null,
@@ -402,6 +515,7 @@ export class HubBridge {
       lastError: null,
       finishedAt: null,
     }
+    await this.secrets?.set(sessionId, { hubHeaders, env: sanitizedEnv })
     await this.store.put(record)
     let ownsSession = false
     try {
@@ -418,33 +532,42 @@ export class HubBridge {
       if (permissionPresets === undefined) throw new Error('permission presets are unavailable, so the Hub mode cannot be applied')
       permissionPresets.set(agent.session, preset)
       if (worktrees !== undefined) {
-        const { branch, path } = await worktrees.create(agent, { name: target.newBranch, ...target.base ? { from: target.base } : {} })
-        record = { ...record, cwd: path, worktree: { branch, path } }
-        await this.store.put(record)
+        const { branch, path } = await setupWorktree(worktrees, agent, target, config.cwd, sessionId)
+        record = (await this.updateRun(sessionId, () => ({ cwd: path, worktree: { branch, path } }))) ?? { ...record, cwd: path, worktree: { branch, path } }
       }
       const split = config.model === undefined ? undefined : splitHubModelId(config.model)
       if (split !== undefined || config.thinkingOptionId !== undefined) {
-        const current = agent.model.current?.() ?? catalog.default
+        const current = agent.model?.current?.() ?? catalog?.default
+        const provider = split?.provider ?? current?.provider
+        const model = split?.model ?? current?.model
+        if (!provider || !model) {
+          throw new RpcError('No default DSH model is available to apply the requested model or thinking setting', 'missing_model')
+        }
         const selected = {
-          provider: split?.provider ?? current.provider,
-          model: split?.model ?? current.model,
+          provider,
+          model,
           ...config.thinkingOptionId === undefined ? {} : { reasoningEffort: config.thinkingOptionId },
         }
         await this.ctx.get?.('llm')?.resolveCallConfig?.(selected)
         agent.model.select(selected)
       }
       if (record.title) await this.ctx.sessionController.rename({ sessionId, title: record.title.slice(0, 200) }).catch(() => {})
+      if (record.hub !== null && this.ensureHubMcp) {
+        await this.ensureHubMcp(sessionId, agent)
+      }
       await this.listWorkspace(record.cwd)
       this.journal.add({ kind: 'run.created', message: `Run started: ${record.title ?? sessionId} (${modeId}${record.model ? `, ${record.model}` : ''})`, sessionId })
+      this.onFacetsChange?.()
       return sessionId
     } catch (error) {
-      if (worktrees !== undefined && ownsSession) {
+      if (ownsSession) {
         try {
           await this.ctx.workspaceController.archiveSession({ sessionId, stopActivity: true })
         } catch (failure) {
-          this.log('warn', `could not archive failed Hub session ${sessionId}: ${failure?.message ?? failure}`)
+          this.log('warn', `could not archive failed Hub session ${sessionId}: ${formatError(failure)}`)
         }
       }
+      await this.secrets?.delete(sessionId).catch(() => {})
       await this.store.remove(record.key).catch(() => {})
       throw error
     }
@@ -455,7 +578,7 @@ export class HubBridge {
     try {
       await this.ctx.workspaceController.create({ path: cwd })
     } catch (error) {
-      this.log('warn', `could not add ${cwd} to the workspace list: ${error?.message ?? error}`)
+      this.log('warn', `could not add ${cwd} to the workspace list: ${formatError(error)}`)
     }
   }
 
@@ -475,8 +598,8 @@ export class HubBridge {
       await this.ctx.workspaceController.unarchiveSession({ sessionId })
       restored = true
     }
-    if (run.archivedAt !== null) {
-      await this.store.put({ ...run, archivedAt: null })
+    if (run.archivedAt != null) {
+      await this.updateRun(sessionId, () => ({ archivedAt: null }))
       restored = true
     }
     if (this.ctx.agents.get(sessionId) === undefined) {
@@ -486,24 +609,55 @@ export class HubBridge {
       }
       restored = true
     }
+    const latestRun = this.store.bySession(sessionId) ?? run
+    if (latestRun.hub != null && this.ensureHubMcp) {
+      await this.ensureHubMcp(sessionId, this.ctx.agents.get(sessionId))
+    }
     if (restored) {
       this.journal.add({ kind: 'run.restored', message: 'Hub woke the run for an incoming message', sessionId })
+      this.onFacetsChange?.()
       this.publishUpdate(sessionId)
     }
     return restored
   }
 
+  recordMessageId(sessionId, messageId, responsePayload) {
+    let seen = this.recentMessageIds.get(sessionId)
+    if (!seen) {
+      seen = new Map()
+      this.recentMessageIds.set(sessionId, seen)
+    }
+    seen.delete(messageId)
+    seen.set(messageId, responsePayload)
+    while (seen.size > MAX_RECENT_MESSAGE_IDS) {
+      const oldest = seen.keys().next().value
+      if (oldest === undefined) break
+      seen.delete(oldest)
+    }
+  }
+
   async sendMessage(message) {
     const run = this.store.bySession(message.agentId)
-    if (run === undefined) throw new RpcError(`Agent ${message.agentId} is not a Hub agent on this host`)
+    if (run === undefined) throw new RpcError(`Agent ${message.agentId} is not a Hub agent on this host`, 'agent_not_found')
     const mode = message.activeTurnBehavior ?? 'queue'
     if (mode !== 'queue' && mode !== 'steer' && mode !== 'interrupt') {
-      throw new RpcError(`DSH does not support activeTurnBehavior "${mode}" for Hub messages; send with queue, steer, or interrupt instead`)
+      throw new RpcError(`DSH does not support activeTurnBehavior "${mode}" for Hub messages; send with queue, steer, or interrupt instead`, 'unsupported_turn_behavior')
+    }
+    const messageId = typeof message.messageId === 'string' && message.messageId.trim() ? message.messageId.trim() : null
+    if (messageId !== null) {
+      const cached = this.recentMessageIds.get(message.agentId)?.get(messageId)
+      if (cached !== undefined) {
+        this.reply('send_agent_message_response', message.requestId, cached)
+        return
+      }
     }
     const restored = await this.ensureSessionReady(message.agentId, run)
-    const running = this.ctx.agents.get(message.agentId)?.status === 'running'
-    if (mode === 'interrupt' && running) {
+    const liveAgent = this.ctx.agents.get(message.agentId)
+    const running = liveAgent?.status === 'running'
+    const active = running || hasPendingInbox(liveAgent) || hasActiveSubagents(this.ctx, liveAgent)
+    if (mode === 'interrupt' && active) {
       this.ctx.sessionController.cancel({ sessionId: message.agentId })
+      if (hasActiveSubagents(this.ctx, liveAgent)) await stopActiveSubagents(this.ctx, liveAgent)
     }
     const promptMode = mode === 'steer' && running ? 'steer' : 'queue'
     await this.ctx.sessionController.prompt({
@@ -522,25 +676,36 @@ export class HubBridge {
           ? 'DSH accepted next-step input for the running turn. This does not confirm that a running model received it.'
           : 'DSH accepted the follow-up for a turn after any current one. This does not confirm execution.'
     this.journal.add({ kind: 'run.message', message: `Hub follow-up (${mode}): ${guidance} ${String(message.text ?? '').slice(0, 160)}`, sessionId: message.agentId })
-    this.reply('send_agent_message_response', message.requestId, { agentId: message.agentId, accepted: true, deliveryStatus: 'queued', activeTurnBehavior: mode, guidance, error: null })
+    const responsePayload = { agentId: message.agentId, accepted: true, deliveryStatus: 'queued', activeTurnBehavior: mode, guidance, error: null }
+    if (messageId !== null) this.recordMessageId(message.agentId, messageId, responsePayload)
+    this.reply('send_agent_message_response', message.requestId, responsePayload)
   }
 
-  cancel(message) {
+  async cancel(message) {
     const agent = this.ctx.agents.get(message.agentId)
-    if (agent !== undefined && agent.status === 'running') this.ctx.sessionController.cancel({ sessionId: message.agentId })
+    const active = agent !== undefined && (agent.status === 'running' || hasPendingInbox(agent) || hasActiveSubagents(this.ctx, agent))
+    if (active) {
+      this.ctx.sessionController.cancel({ sessionId: message.agentId })
+      if (hasActiveSubagents(this.ctx, agent)) await stopActiveSubagents(this.ctx, agent)
+    }
     this.journal.add({ kind: 'run.canceled', level: 'warn', message: 'Hub canceled the run', sessionId: message.agentId })
+    this.onFacetsChange?.()
     this.reply('cancel_agent_response', message.requestId, { agentId: message.agentId, success: true, error: null })
+    this.publishUpdate(message.agentId)
   }
 
   async archive(message) {
     const sessionId = message.workspaceId
     const run = this.store.bySession(sessionId)
-    if (run === undefined) throw new RpcError(`Workspace ${sessionId} is not a Hub workspace on this host`)
+    if (run === undefined) throw new RpcError(`Workspace ${sessionId} is not a Hub workspace on this host`, 'workspace_not_found')
     if (!this.ctx.workspaceRegistry?.archivedSessionIds?.includes(sessionId)) {
       await this.ctx.workspaceController.archiveSession({ sessionId, stopActivity: true })
     }
-    await this.store.put({ ...run, archivedAt: new Date().toISOString() })
+    await this.updateRun(sessionId, () => ({ archivedAt: new Date().toISOString() }))
+    await this.secrets?.delete(sessionId).catch(() => {})
+    this.onSessionArchived?.(sessionId)
     this.journal.add({ kind: 'run.archived', message: 'Hub archived the run', sessionId })
+    this.onFacetsChange?.()
     this.reply('archive_workspace_response', message.requestId, { workspaceId: sessionId, success: true, error: null })
     this.publishUpdate(sessionId)
   }
@@ -558,13 +723,25 @@ export class HubBridge {
   async restore(message) {
     const sessionId = message.workspaceId
     const run = this.store.bySession(sessionId)
-    if (run === undefined) throw new RpcError(`Workspace ${sessionId} is not a Hub workspace on this host`)
+    if (run === undefined) throw new RpcError(`Workspace ${sessionId} is not a Hub workspace on this host`, 'workspace_not_found')
     if (this.ctx.workspaceRegistry?.archivedSessionIds?.includes(sessionId)) {
       await this.ctx.workspaceController.unarchiveSession({ sessionId })
     }
-    await this.ctx.sessionController.resolveAgent(sessionId)
-    await this.store.put({ ...run, archivedAt: null })
+    const found = await this.ctx.sessionController.resolveAgent(sessionId)
+    if (found && typeof found === 'object' && 'error' in found && found.error) {
+      this.reply('workspace.recovery.restore.response', message.requestId, {
+        workspaceId: sessionId,
+        accepted: false,
+        error: found.error?.message ?? String(found.error),
+      })
+      return
+    }
+    await this.updateRun(sessionId, () => ({ archivedAt: null }))
+    if (run.hub != null && this.ensureHubMcp) {
+      await this.ensureHubMcp(sessionId, this.ctx.agents.get(sessionId))
+    }
     this.journal.add({ kind: 'run.restored', message: 'Hub restored the run', sessionId })
+    this.onFacetsChange?.()
     this.reply('workspace.recovery.restore.response', message.requestId, { workspaceId: sessionId, accepted: true, error: null })
     this.publishUpdate(sessionId)
   }
@@ -575,7 +752,8 @@ export class HubBridge {
     const title = typeof message.title === 'string' ? message.title.trim().slice(0, 200) : ''
     if (run !== undefined && title) {
       await this.ctx.sessionController.rename({ sessionId, title })
-      await this.store.put({ ...run, title })
+      await this.updateRun(sessionId, () => ({ title }))
+      this.onFacetsChange?.()
     }
     this.reply('workspace.title.set.response', message.requestId, { workspaceId: sessionId, accepted: run !== undefined, title: title || null, error: run === undefined ? 'unknown workspace' : null })
   }
@@ -587,16 +765,18 @@ export class HubBridge {
     const assigned = message.assigned !== false
     let workspaceLabels = []
     if (run !== undefined && rawName) {
-      const nextLabels = { ...(run.labels && typeof run.labels === 'object' ? run.labels : {}) }
-      if (assigned) {
-        if (Object.keys(nextLabels).length < MAX_WORKSPACE_LABELS || rawName in nextLabels) {
-          nextLabels[rawName] = typeof message.label === 'object' && message.label !== null ? message.label : { name: rawName }
+      const updated = await this.updateRun(sessionId, current => {
+        const nextLabels = { ...(current.labels && typeof current.labels === 'object' ? current.labels : {}) }
+        if (assigned) {
+          if (Object.keys(nextLabels).length < MAX_WORKSPACE_LABELS || rawName in nextLabels) {
+            nextLabels[rawName] = typeof message.label === 'object' && message.label !== null ? message.label : { name: rawName }
+          }
+        } else {
+          delete nextLabels[rawName]
         }
-      } else {
-        delete nextLabels[rawName]
-      }
-      await this.store.put({ ...run, labels: nextLabels })
-      workspaceLabels = Object.keys(nextLabels)
+        return { labels: nextLabels }
+      })
+      workspaceLabels = Object.keys(updated?.labels ?? {})
       this.publishUpdate(sessionId)
     } else if (rawName && assigned) {
       workspaceLabels = [rawName]
@@ -607,27 +787,37 @@ export class HubBridge {
   onAttentionOpen(sessionId, info) {
     if (this.closed || typeof sessionId !== 'string' || this.store.bySession(sessionId) === undefined) return
     const reqId = typeof info?.requestId === 'string' && info.requestId ? info.requestId : randomUUID()
-    let set = this.pendingAttention.get(sessionId)
-    if (set === undefined) {
-      set = new Set()
-      this.pendingAttention.set(sessionId, set)
+    const title = typeof info?.title === 'string' && info.title.trim() ? info.title.trim() : undefined
+    const detail = typeof info?.detail === 'string' && info.detail.trim()
+      ? info.detail.trim()
+      : (typeof info?.reason === 'string' && info.reason.trim() ? info.reason.trim() : undefined)
+    let entries = this.pendingAttention.get(sessionId)
+    if (entries === undefined) {
+      entries = new Map()
+      this.pendingAttention.set(sessionId, entries)
     }
-    set.add(reqId)
+    entries.set(reqId, { kind: info?.kind === 'question' ? 'question' : 'approval', title: title ?? null })
     if (info?.kind === 'question') {
       this.stream(sessionId, {
         type: 'attention_required',
-        requestId: reqId,
-        ...info.title ? { title: info.title } : {},
-        ...info.reason ? { reason: info.reason } : {},
+        provider: HUB_PROVIDER,
+        reason: 'permission',
+        timestamp: new Date().toISOString(),
+        shouldNotify: true,
+        ...reqId ? { requestId: reqId } : {},
+        ...title ? { title } : {},
+        ...detail ? { detail } : {},
       })
     } else {
       this.stream(sessionId, {
         type: 'permission_requested',
+        provider: HUB_PROVIDER,
         request: {
           id: reqId,
           ...info?.toolName ? { toolName: info.toolName } : {},
-          ...info?.title ? { title: info.title } : {},
+          ...title ? { title } : {},
           ...info?.reason ? { reason: info.reason } : {},
+          ...detail ? { detail } : {},
         },
       })
     }
@@ -637,17 +827,22 @@ export class HubBridge {
   onAttentionClose(sessionId, info) {
     if (this.closed || typeof sessionId !== 'string') return
     const reqId = typeof info?.requestId === 'string' ? info.requestId : ''
-    const set = this.pendingAttention.get(sessionId)
-    if (set !== undefined) {
-      if (reqId) set.delete(reqId)
-      else set.clear()
-      if (set.size === 0) this.pendingAttention.delete(sessionId)
+    const entries = this.pendingAttention.get(sessionId)
+    if (entries !== undefined) {
+      if (reqId) entries.delete(reqId)
+      else entries.clear()
+      if (entries.size === 0) this.pendingAttention.delete(sessionId)
     }
     if (this.store.bySession(sessionId) === undefined) return
+    const resolutionDecision = typeof info?.resolution === 'string' && info.resolution.trim()
+      ? info.resolution.trim()
+      : 'resolved'
     this.stream(sessionId, {
       type: 'permission_resolved',
-      ...reqId ? { requestId: reqId } : {},
-      ...info?.resolution ? { resolution: info.resolution } : {},
+      provider: HUB_PROVIDER,
+      requestId: String(reqId || 'unknown'),
+      resolution: { decision: resolutionDecision },
+      decision: resolutionDecision,
     })
     this.publishUpdate(sessionId)
   }
@@ -662,16 +857,19 @@ export class HubBridge {
       const target = await realpath(resolve(cwdRoot, String(message.path ?? '')))
       const inside = relative(cwdRoot, target)
       if (inside === '' || inside.startsWith('..') || isAbsolute(inside) || inside.split(sep)[0] === '..') throw new Error('path is outside the agent working directory')
-      const info = await stat(target)
-      if (!info.isFile()) throw new Error('path is not a file')
       const maxBytes = typeof message.maxBytes === 'number' && Number.isFinite(message.maxBytes) && message.maxBytes > 0
         ? Math.min(Math.floor(message.maxBytes), MAX_AGENT_FILE_READ_BYTES)
         : MAX_AGENT_FILE_READ_BYTES
-      if (info.size > maxBytes) throw new Error(`File ${inside} is larger than ${maxBytes} bytes`)
       const handle = await open(target, 'r')
       let bytes
-      try { bytes = await handle.readFile() } finally { await handle.close() }
-      if (bytes.byteLength > maxBytes) throw new Error(`File ${inside} is larger than ${maxBytes} bytes`)
+      try {
+        const info = await handle.stat()
+        if (!info.isFile()) throw new Error('path is not a file')
+        if (info.size > maxBytes) throw new Error(`File ${inside} is larger than ${maxBytes} bytes`)
+        bytes = await readBoundedFile(handle, info.size, maxBytes, inside)
+      } finally {
+        await handle.close()
+      }
       this.reply('hub.agent.file.read.response', message.requestId, {
         file: {
           path: inside.split(sep).join('/'),
@@ -683,7 +881,7 @@ export class HubBridge {
         error: null,
       })
     } catch (error) {
-      this.reply('hub.agent.file.read.response', message.requestId, { file: null, error: error?.message ?? String(error) })
+      this.reply('hub.agent.file.read.response', message.requestId, { file: null, error: formatError(error) })
     }
   }
 
@@ -755,14 +953,4 @@ function toolItem(callId, name, status, args, error = null) {
     error,
     detail: { type: 'unknown', input, output: null },
   }
-}
-
-function sanitizeEnv(env) {
-  const result = {}
-  for (const [key, value] of Object.entries(env ?? {})) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || key.toUpperCase().startsWith('DSH_')) continue
-    if (typeof value !== 'string' || value.includes('\0')) continue
-    result[key] = value
-  }
-  return result
 }

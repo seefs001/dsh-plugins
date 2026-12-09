@@ -1,7 +1,15 @@
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { safePathSegment } from './dsh-fs.js'
-import { createPaseoFsStore, formatTriggerYamlWithHeader, normalizeTriggerFilename } from './fs-store.js'
+import {
+  MAX_BUNDLE_FILES,
+  MAX_BUNDLE_TOTAL_BYTES,
+  MAX_PASEO_FILE_CHARS,
+  createPaseoFsStore,
+  formatTriggerYamlWithHeader,
+  normalizeTriggerFilename,
+} from './fs-store.js'
 import { normalizeHubOrigin } from './hub.js'
 import { resolveHostname } from './machine.js'
 
@@ -9,10 +17,28 @@ const CREDENTIAL_KEY = 'paseo-hub/api'
 const WRITE_ACTIONS = new Set(['install-trigger', 'install-configuration', 'dispatch', 'rotate-webhook-secret'])
 const SYNC_APPROVAL_ACTIONS = new Set(['apply', 'rotate-webhook-secret'])
 const LEGACY_APPROVAL_ACTIONS = new Set(['install-trigger', 'install-configuration', 'rotate-webhook-secret'])
-export const API_ACTIONS = ['status', 'check', 'projects', 'triggers', 'get-trigger', 'get-configuration', 'resources', 'setup-resources', 'validate-trigger', 'install-trigger', 'rotate-webhook-secret', 'validate-configuration', 'install-configuration', 'dispatch', 'run-journal']
+export const API_ACTIONS = [
+  'status',
+  'check',
+  'projects',
+  'triggers',
+  'get-trigger',
+  'trigger-schema',
+  'resources',
+  'setup-resources',
+  'validate-trigger',
+  'install-trigger',
+  'rotate-webhook-secret',
+  'validate-configuration',
+  'install-configuration',
+  'dispatch',
+  'run-journal',
+]
 export const SYNC_ACTIONS = ['status', 'check', 'pull', 'validate', 'apply', 'dispatch', 'rotate-webhook-secret']
 const MAX_DIFF_FILES = 10
 const MAX_DIFF_CHARS = 32 * 1024
+const MAX_TOOL_RENDER_BYTES = 24 * 1024
+const MAX_PULL_PAGES = 100
 
 function clipDiff(value) {
   const s = typeof value === 'string' ? value : ''
@@ -61,13 +87,14 @@ function extractTriggerNameFromYaml(yaml) {
   const match = /^\s*name\s*:\s*['"]?([^'"\r\n#]+)['"]?\s*$/mu.exec(typeof yaml === 'string' ? yaml : '')
   return match ? match[1].trim() : ''
 }
+
 const ENDPOINTS = {
   credential: ['GET', '/api/v1/credential', null],
   projects: ['GET', '/api/v1/projects', 'projects:read'],
   triggers: ['GET', '/api/v1/triggers', 'configuration:validate'],
+  'trigger-schema': ['GET', '/api/trigger-schema.json', null],
   resources: ['GET', '/api/v1/configuration-resources', 'configuration:validate'],
   'setup-resources': ['GET', '/api/v1/setup-resources', 'configuration:validate'],
-  configuration: ['GET', '/api/v1/configurations', 'configuration:validate'],
   'validate-trigger': ['POST', '/api/v1/triggers/validate', 'configuration:validate'],
   'install-trigger': ['POST', '/api/v1/triggers/install', 'configuration:install'],
   'rotate-webhook-secret': ['POST', '/api/v1/triggers/webhook-secret', 'configuration:install'],
@@ -76,32 +103,39 @@ const ENDPOINTS = {
   dispatch: ['POST', '/api/v1/manual-runs', 'runs:dispatch'],
   'run-journal': ['POST', '/api/v1/runs/journal', 'projects:read'],
 }
+
 const text = (value, field, max = 200) => {
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error(`${field}: expected a non-empty string (max ${max} characters)`)
   return value.trim()
 }
+
 const redact = (value, secret) => {
+  if (!secret) return value
   if (typeof value === 'string') return value.replaceAll(secret, '[credential removed]')
   if (Array.isArray(value)) return value.map(item => redact(item, secret))
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k.replaceAll(secret, '[credential removed]'), redact(v, secret)]))
   return value
 }
+
 const pageOf = (items, args) => {
   const pageSize = Math.max(1, Math.min(100, Number.parseInt(args.pageSize, 10) || 20))
   const pages = Math.max(1, Math.ceil(items.length / pageSize))
   const page = Math.max(1, Math.min(pages, Number.parseInt(args.page, 10) || 1))
   return { items: items.slice((page - 1) * pageSize, page * pageSize), total: items.length, page, pageSize, pages }
 }
+
 const stripOrigin = value => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value
   const copy = { ...value }
   delete copy.origin
   return copy
 }
+
 const arrayCounts = value => {
   if (!value || typeof value !== 'object') return {}
   return Object.fromEntries(Object.entries(value).filter(([, item]) => Array.isArray(item)).map(([key, item]) => [key, item.length]))
 }
+
 const parseExecArguments = raw => {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw
   if (typeof raw === 'string' && raw.trim()) {
@@ -113,6 +147,89 @@ const parseExecArguments = raw => {
   return null
 }
 
+function summarizeTriggerMeta(item) {
+  return {
+    id: item.id,
+    name: item.name,
+    enabled: item.enabled,
+    format: item.format,
+    ...item.revisionId ? { revisionId: item.revisionId } : {},
+    ...item.version ? { version: item.version } : {},
+  }
+}
+
+export function renderBoundedJson(value) {
+  const full = JSON.stringify(value)
+  if (Buffer.byteLength(full, 'utf8') <= MAX_TOOL_RENDER_BYTES) {
+    return [{ type: 'text', text: full }]
+  }
+  const pointer = '~/.dsh/fs/paseo/ or ~/.dsh/ro/paseo/'
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const trimmed = { ...value, truncated: true, fullDataLocation: pointer }
+    if (Array.isArray(trimmed.diffs)) {
+      trimmed.diffs = trimmed.diffs.map(entry => ({
+        path: entry?.path ?? null,
+        truncated: true,
+      }))
+    }
+    if (typeof trimmed.yaml === 'string' && trimmed.yaml.length > 2048) {
+      trimmed.yaml = `${trimmed.yaml.slice(0, 2048)}\n…[truncated; inspect local file under ~/.dsh/fs/paseo/]`
+    }
+    if (trimmed.trigger && typeof trimmed.trigger === 'object' && typeof trimmed.trigger.yaml === 'string' && trimmed.trigger.yaml.length > 2048) {
+      trimmed.trigger = {
+        ...trimmed.trigger,
+        yaml: `${trimmed.trigger.yaml.slice(0, 2048)}\n…[truncated; pull trigger to ~/.dsh/fs/paseo/triggers/]`,
+      }
+    }
+    if (Array.isArray(trimmed.entries) && trimmed.entries.length > 10) {
+      trimmed.entryCount = trimmed.entries.length
+      trimmed.entries = trimmed.entries.slice(0, 10)
+    }
+    if (Array.isArray(trimmed.files) && trimmed.files.length > 0) {
+      trimmed.fileCount = trimmed.files.length
+      trimmed.files = trimmed.files.slice(0, 20).map(file => ({ path: file?.path ?? null, bytes: typeof file?.content === 'string' ? Buffer.byteLength(file.content, 'utf8') : 0 }))
+    }
+    if (trimmed.schema && typeof trimmed.schema === 'object') {
+      trimmed.schema = { truncated: true, note: 'Pull schema via paseo_sync { action: "pull", target: "schema" } to inspect ~/.dsh/ro/paseo/trigger-schema.json.' }
+    }
+    const stage1 = JSON.stringify(trimmed)
+    if (Buffer.byteLength(stage1, 'utf8') <= MAX_TOOL_RENDER_BYTES) {
+      return [{ type: 'text', text: stage1 }]
+    }
+    for (const listKey of ['items', 'pulled', 'skipped', 'paths', 'entries']) {
+      if (Array.isArray(trimmed[listKey]) && trimmed[listKey].length > 15) {
+        trimmed[`${listKey}Total`] = trimmed[listKey].length
+        trimmed[listKey] = trimmed[listKey].slice(0, 15)
+      }
+    }
+    const stage2 = JSON.stringify(trimmed)
+    if (Buffer.byteLength(stage2, 'utf8') <= MAX_TOOL_RENDER_BYTES) {
+      return [{ type: 'text', text: stage2 }]
+    }
+    const compact = {
+      ok: value.ok ?? null,
+      action: value.action ?? null,
+      target: value.target ?? null,
+      origin: value.origin ?? null,
+      path: value.path ?? null,
+      metaPath: value.metaPath ?? null,
+      statusPath: value.statusPath ?? null,
+      schemaPath: value.schemaPath ?? null,
+      total: value.total ?? null,
+      entryCount: value.entryCount ?? null,
+      truncated: true,
+      fullDataLocation: pointer,
+    }
+    return [{ type: 'text', text: JSON.stringify(compact) }]
+  }
+  const fallback = {
+    truncated: true,
+    fullDataLocation: pointer,
+    preview: full.slice(0, 4096),
+  }
+  return [{ type: 'text', text: JSON.stringify(fallback) }]
+}
+
 export class ApiError extends Error {
   constructor(message, status = 400, extra = {}) {
     super(message)
@@ -120,6 +237,7 @@ export class ApiError extends Error {
     this.extra = extra
   }
 }
+
 export const apiFailure = error => ({ message: error?.message ?? String(error), ...(error instanceof ApiError ? error.extra : {}) })
 
 export function remoteMutationApproval(exec) {
@@ -184,58 +302,83 @@ export class HubApi {
     await this.credentials.modifyRecord(CREDENTIAL_KEY, async () => ({
       kind: 'grant', payload: { origin, apiKey, toolWrites: args.toolWrites === true },
     }))
+    if (previous?.origin !== origin) {
+      await this.fsStore?.clearStatusSnapshot?.().catch(() => {})
+    }
     this.journal.add({ kind: 'api.credential', message: `Organization API credential saved for ${origin}` })
     return this.status()
   }
 
   async forget() {
     await this.credentials.deleteRecord(CREDENTIAL_KEY)
+    await this.fsStore?.clearStatusSnapshot?.().catch(() => {})
     this.journal.add({ kind: 'api.credential', message: 'Organization API credential removed locally (not revoked in Hub)' })
     return this.status()
   }
 
   async request(saved, action, body, signal, options = {}) {
     const [method, basePath, scope] = ENDPOINTS[action]
+    const origin = options.origin ?? saved?.origin
+    const apiKey = saved?.apiKey ?? ''
     const path = options.path ?? basePath
-    const url = options.query ? `${saved.origin}${path}?${options.query}` : `${saved.origin}${path}`
+    const url = options.query ? `${origin}${path}?${options.query}` : `${origin}${path}`
+    const timeoutSignal = AbortSignal.timeout(30_000)
+    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
     let response
-    let payload
+    let rawText = ''
     try {
       response = await fetch(url, {
-        method, redirect: 'error',
-        headers: { accept: 'application/json', authorization: `Bearer ${saved.apiKey}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        method,
+        redirect: 'error',
+        headers: {
+          accept: 'application/json',
+          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
+        signal: combinedSignal,
       })
-      payload = await response.json()
+      rawText = await response.text()
     } catch (error) {
-      if (signal?.aborted) throw new Error('Hub API request canceled; check Hub before retrying a write.', { cause: error })
-      throw new ApiError(`Hub API did not return JSON (${action}). ${String(error?.message ?? error).replaceAll(saved.apiKey, '[credential removed]')}`, 502)
+      if (signal?.aborted) {
+        throw new ApiError('Hub API request canceled; check Hub before retrying a write.', 499)
+      }
+      if (timeoutSignal.aborted || error?.name === 'TimeoutError') {
+        throw new ApiError(`Hub API request timed out (${action}); check Hub before retrying a write.`, 504)
+      }
+      const cleanMessage = apiKey
+        ? String(error?.message ?? error).replaceAll(apiKey, '[credential removed]')
+        : String(error?.message ?? error)
+      throw new ApiError(`Hub API request failed (${action}): ${cleanMessage}`, 502)
     }
-    payload = redact(payload, saved.apiKey)
-    if (!response.ok) throw new ApiError(payload?.detail ?? payload?.title ?? `Hub HTTP ${response.status}`, response.status, {
-      code: payload?.code,
-      requestId: payload?.requestId,
-      issues: payload?.issues,
-      ...payload?.currentRevisionId !== undefined ? { currentRevisionId: payload.currentRevisionId } : {},
-      ...payload?.currentVersion !== undefined ? { currentVersion: payload.currentVersion } : {},
-      ...scope ? { requiredScope: scope } : {},
-    })
+    let payload = null
+    let jsonError = null
+    if (rawText.trim()) {
+      try {
+        payload = JSON.parse(rawText)
+      } catch (error) {
+        jsonError = error
+      }
+    }
+    if (apiKey && payload !== null) payload = redact(payload, apiKey)
+    if (!response.ok) {
+      const snippet = apiKey
+        ? rawText.trim().slice(0, 300).replaceAll(apiKey, '[credential removed]')
+        : rawText.trim().slice(0, 300)
+      const detail = payload?.detail ?? payload?.title ?? payload?.message ?? (snippet || `Hub HTTP ${response.status}`)
+      throw new ApiError(detail, response.status, {
+        ...(payload?.code !== undefined ? { code: payload.code } : {}),
+        ...(payload?.requestId !== undefined ? { requestId: payload.requestId } : {}),
+        ...(payload?.issues !== undefined ? { issues: payload.issues } : {}),
+        ...(payload?.currentRevisionId !== undefined ? { currentRevisionId: payload.currentRevisionId } : {}),
+        ...(payload?.currentVersion !== undefined ? { currentVersion: payload.currentVersion } : {}),
+        ...(scope ? { requiredScope: scope } : {}),
+      })
+    }
+    if (jsonError !== null || payload === null) {
+      throw new ApiError(`Hub API did not return JSON (${action}, HTTP ${response.status}).`, 502)
+    }
     return payload
-  }
-
-  async fetchConfiguration(saved, projectSlug, signal) {
-    try {
-      const payload = await this.request(saved, 'configuration', undefined, signal, {
-        query: new URLSearchParams({ projectSlug }).toString(),
-      })
-      if (Array.isArray(payload?.files)) return payload.files
-      if (Array.isArray(payload?.configuration?.files)) return payload.configuration.files
-      return null
-    } catch (error) {
-      if (error?.status === 404 || error?.status === 405) return null
-      throw error
-    }
   }
 
   async recordStatusSnapshot(patch) {
@@ -255,6 +398,12 @@ export class HubApi {
       return status
     }
     const saved = await this.credential()
+    if (action === 'trigger-schema') {
+      const origin = saved?.origin ?? this.daemonSummary()?.hubOrigin ?? null
+      if (!origin) throw new Error('Configure an organization API key or connect a daemon in Paseo Hub first')
+      const schema = await this.request(saved, 'trigger-schema', undefined, signal, { origin })
+      return { origin, schema }
+    }
     if (!saved) throw new Error('Configure an organization API key in Paseo Hub → Hub API first')
     if (source === 'agent' && WRITE_ACTIONS.has(action) && !saved.toolWrites) throw new ApiError('Agent writes are disabled; enable them in Paseo Hub → Hub API.', 403)
     if (action === 'check') {
@@ -289,10 +438,10 @@ export class HubApi {
     }
     let body
     if (action === 'validate-trigger') {
-      text(args.yaml, 'yaml', 1_000_000)
+      text(args.yaml, 'yaml', MAX_PASEO_FILE_CHARS)
       body = { yaml: args.yaml }
     } else if (action === 'install-trigger') {
-      text(args.yaml, 'yaml', 1_000_000)
+      text(args.yaml, 'yaml', MAX_PASEO_FILE_CHARS)
       body = {
         yaml: args.yaml,
         ...(args.expectedRevisionId ? { expectedRevisionId: text(args.expectedRevisionId, 'expectedRevisionId', 100) } : {}),
@@ -300,39 +449,57 @@ export class HubApi {
     } else if (action === 'run-journal') {
       body = { triggerRunId: text(args.triggerRunId, 'triggerRunId', 100) }
     } else if (action.endsWith('-configuration')) {
-      const projectSlug = text(args.projectSlug, 'projectSlug', 100)
-      if (!Array.isArray(args.files) || args.files.length < 1 || args.files.length > 100) throw new Error('files: expected 1–100 configuration files')
-      body = { projectSlug, files: args.files.map(file => {
+      const projectSlug = typeof args.projectSlug === 'string' && args.projectSlug.trim()
+        ? text(args.projectSlug, 'projectSlug', 100)
+        : undefined
+      if (!Array.isArray(args.files) || args.files.length < 1 || args.files.length > MAX_BUNDLE_FILES) {
+        throw new Error(`files: expected 1–${MAX_BUNDLE_FILES} configuration files`)
+      }
+      let totalBytes = 0
+      const files = args.files.map(file => {
         text(file.path, 'file.path', 512)
-        if (typeof file.content !== 'string' || file.content.length > 1_000_000) throw new Error('file.content: expected a string up to 1,000,000 characters')
+        if (typeof file.content !== 'string') throw new Error(`file.content: expected a string up to ${MAX_PASEO_FILE_CHARS} bytes`)
+        const bytes = Buffer.byteLength(file.content, 'utf8')
+        if (bytes > MAX_PASEO_FILE_CHARS) throw new Error(`file.content: exceeds ${MAX_PASEO_FILE_CHARS} bytes`)
+        totalBytes += bytes
+        if (totalBytes > MAX_BUNDLE_TOTAL_BYTES) {
+          throw new Error(`files: combined configuration bundle exceeds the ${MAX_BUNDLE_TOTAL_BYTES}-byte limit`)
+        }
         return { path: file.path, content: file.content }
-      }) }
-    } else if (action === 'rotate-webhook-secret') {
-      body = { triggerId: text(args.triggerId, 'triggerId', 100) }
-    } else if (action === 'dispatch') {
+      })
       body = {
-        projectSlug: text(args.projectSlug, 'projectSlug', 100), trigger: text(args.trigger, 'trigger'),
-        actor: text(args.actor, 'actor'), deliveryKey: text(args.deliveryKey, 'deliveryKey'),
+        ...(projectSlug ? { projectSlug } : {}),
+        files,
+      }
+    } else if (action === 'rotate-webhook-secret') {
+      let triggerId = typeof args.triggerId === 'string' && args.triggerId.trim() ? text(args.triggerId, 'triggerId', 100) : ''
+      if (!triggerId && typeof args.trigger === 'string' && args.trigger.trim()) {
+        const fetched = await this.run({ action: 'get-trigger', name: args.trigger.trim() }, { source, signal, skipSnapshot: true })
+        triggerId = typeof fetched?.trigger?.id === 'string' && fetched.trigger.id.trim()
+          ? fetched.trigger.id.trim()
+          : args.trigger.trim()
+      }
+      body = { triggerId: text(triggerId, 'triggerId', 100) }
+    } else if (action === 'dispatch') {
+      const projectSlug = typeof args.projectSlug === 'string' && args.projectSlug.trim()
+        ? text(args.projectSlug, 'projectSlug', 100)
+        : 'default'
+      const actor = typeof args.actor === 'string' && args.actor.trim()
+        ? text(args.actor, 'actor')
+        : (this.daemonSummary()?.slug || resolveHostname() || process.env.USER || process.env.USERNAME || 'dsh')
+      const deliveryKey = typeof args.deliveryKey === 'string' && args.deliveryKey.trim()
+        ? text(args.deliveryKey, 'deliveryKey')
+        : `dsh-${randomUUID()}`
+      body = {
+        projectSlug,
+        trigger: text(args.trigger, 'trigger'),
+        actor,
+        deliveryKey,
         ...(args.expectedVersionId ? { expectedVersionId: text(args.expectedVersionId, 'expectedVersionId') } : {}),
         input: args.input ?? '',
       }
     }
     try {
-      if (action === 'get-configuration') {
-        const projectSlug = text(args.projectSlug, 'projectSlug', 100)
-        let files = null
-        try {
-          const listed = await this.run({ action: 'projects', query: projectSlug, pageSize: 100 }, { source, signal, skipSnapshot: true })
-          const project = listed.items?.find(item => item.slug === projectSlug || item.id === projectSlug)
-          if (Array.isArray(project?.files) && project.files.length > 0) files = project.files
-          else if (Array.isArray(project?.configuration?.files) && project.configuration.files.length > 0) files = project.configuration.files
-        } catch (error) {
-          if (error?.status !== 403 && error?.status !== 404) throw error
-        }
-        if (!files) files = await this.fetchConfiguration(saved, projectSlug, signal)
-        if (!files) throw new ApiError(`Configuration not available for project: ${projectSlug}`, 404)
-        return { origin: saved.origin, projectSlug, files }
-      }
       if (action === 'get-trigger') {
         const name = text(args.name, 'name')
         try {
@@ -348,41 +515,53 @@ export class HubApi {
       }
       if (action === 'triggers') {
         const pageSize = Math.max(1, Math.min(100, Number.parseInt(args.pageSize, 10) || 20))
+        const includeYaml = args.includeYaml === true
+        const hasCursor = typeof args.cursor === 'string' && args.cursor.trim().length > 0
+        const cursor = hasCursor ? args.cursor.trim() : null
         const page = Math.max(1, Number.parseInt(args.page, 10) || 1)
-        const params = new URLSearchParams({ includeYaml: 'false', limit: String(pageSize) })
+        const params = new URLSearchParams({ includeYaml: includeYaml ? 'true' : 'false', limit: String(pageSize) })
         const q = String(args.query ?? '').trim()
         if (q) params.set('query', q)
-        if (args.cursor) params.set('cursor', String(args.cursor))
+        if (cursor) params.set('cursor', cursor)
         else if (page > 1) params.set('cursor', Buffer.from(String((page - 1) * pageSize), 'utf8').toString('base64url'))
         const result = await this.request(saved, 'triggers', undefined, signal, { query: params.toString() })
         const list = result.triggers
         if (!Array.isArray(list)) throw new ApiError('Invalid Hub response: missing triggers', 502)
+        const mapItem = item => ({
+          ...summarizeTriggerMeta(item),
+          ...(includeYaml && typeof item.yaml === 'string' ? { yaml: item.yaml } : {}),
+        })
         let out
         if (typeof result.total === 'number') {
           const pages = Math.max(1, Math.ceil(result.total / pageSize))
-          const items = list.map(item => ({
-            id: item.id,
-            name: item.name,
-            enabled: item.enabled,
-            format: item.format,
-            ...item.revisionId ? { revisionId: item.revisionId } : {},
-            ...item.version ? { version: item.version } : {},
-          }))
-          out = { origin: saved.origin, items, total: result.total, page: Math.min(page, pages), pageSize, pages, nextCursor: result.nextCursor ?? null }
+          const items = list.map(mapItem)
+          out = {
+            origin: saved.origin,
+            items,
+            total: result.total,
+            ...(hasCursor ? {} : { page: Math.min(page, pages) }),
+            pageSize,
+            pages,
+            cursor,
+            nextCursor: result.nextCursor ?? null,
+          }
         } else {
           const lower = q.toLowerCase()
-          const filtered = list.filter(item => !lower || [item.name, item.id].some(v => v?.toLowerCase().includes(lower)))
-            .map(item => ({ id: item.id, name: item.name, enabled: item.enabled, format: item.format }))
-          out = { origin: saved.origin, ...pageOf(filtered, args) }
+          const filtered = list
+            .filter(item => !lower || [item.name, item.id].some(v => v?.toLowerCase().includes(lower)))
+            .map(mapItem)
+          out = hasCursor
+            ? { origin: saved.origin, items: filtered, total: filtered.length, pageSize, cursor, nextCursor: result.nextCursor ?? null }
+            : { origin: saved.origin, ...pageOf(filtered, args), cursor: null, nextCursor: result.nextCursor ?? null }
         }
         if (!skipSnapshot) {
-          await this.recordStatusSnapshot({ origin: saved.origin, triggers: { ok: true, ...stripOrigin(out) } })
+          const snapItems = (out.items ?? []).map(summarizeTriggerMeta)
+          await this.recordStatusSnapshot({ origin: saved.origin, triggers: { ok: true, ...stripOrigin(out), items: snapItems } })
         }
         return out
       }
       let priorTriggerYaml = null
       let priorTriggerName = ''
-      let priorBundleFiles = null
       if (source === 'agent' && action === 'install-trigger') {
         priorTriggerName = (typeof args.trigger === 'string' && args.trigger.trim()) || extractTriggerNameFromYaml(args.yaml)
         if (priorTriggerName) {
@@ -391,8 +570,6 @@ export class HubApi {
             if (typeof prev?.yaml === 'string') priorTriggerYaml = prev.yaml
           } catch {}
         }
-      } else if (source === 'agent' && action === 'install-configuration') {
-        priorBundleFiles = await this.fetchConfiguration(saved, body.projectSlug, signal).catch(() => null)
       }
       const result = await this.request(saved, action, body, signal)
       let diffs = null
@@ -401,7 +578,7 @@ export class HubApi {
         const entry = makeDiffEntry(diffPath, priorTriggerYaml, args.yaml)
         diffs = entry ? [entry] : []
       } else if (source === 'agent' && action === 'install-configuration') {
-        diffs = computeFileListDiffs(priorBundleFiles, body.files)
+        diffs = computeFileListDiffs(null, body.files)
       }
       if (action === 'projects') {
         const q = String(args.query ?? '').toLowerCase()
@@ -436,6 +613,36 @@ export class HubApi {
 function settledSection(settled) {
   if (settled.status === 'fulfilled') return { ok: true, ...stripOrigin(settled.value) }
   return { ok: false, ...apiFailure(settled.reason) }
+}
+
+async function fetchAllTriggersWithYaml(api, args, signal) {
+  const allItems = []
+  const seenCursors = new Set()
+  let cursor = typeof args.cursor === 'string' && args.cursor.trim() ? args.cursor.trim() : null
+  let origin = null
+  let total = null
+  let lastNextCursor = null
+
+  for (let pageIndex = 0; pageIndex < MAX_PULL_PAGES; pageIndex++) {
+    const listed = await api.run({
+      action: 'triggers',
+      includeYaml: true,
+      pageSize: 100,
+      ...(args.query ? { query: args.query } : {}),
+      ...(cursor ? { cursor } : { page: 1 }),
+    }, { source: 'agent', signal, skipSnapshot: true })
+    origin = listed.origin
+    if (typeof listed.total === 'number') total = listed.total
+    const batch = Array.isArray(listed.items) ? listed.items : []
+    allItems.push(...batch)
+    const nextCursor = typeof listed.nextCursor === 'string' && listed.nextCursor.trim() ? listed.nextCursor.trim() : null
+    lastNextCursor = nextCursor
+    if (!nextCursor || seenCursors.has(nextCursor) || batch.length === 0) break
+    seenCursors.add(nextCursor)
+    cursor = nextCursor
+  }
+
+  return { origin, items: allItems, total: total ?? allItems.length, nextCursor: lastNextCursor }
 }
 
 export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
@@ -513,13 +720,7 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
               ok: true,
               total: triggersSnap.total ?? triggersSnap.items?.length ?? 0,
               nextCursor: triggersSnap.nextCursor ?? null,
-              items: (triggersSnap.items ?? []).slice(0, 20).map(item => ({
-                id: item.id,
-                name: item.name,
-                enabled: item.enabled,
-                format: item.format,
-                ...(item.revisionId ? { revisionId: item.revisionId } : {}),
-              })),
+              items: (triggersSnap.items ?? []).slice(0, 20).map(summarizeTriggerMeta),
             }
           : triggersSnap,
         resources: resourcesSnap.ok ? { ok: true, counts: arrayCounts(resourcesSnap) } : resourcesSnap,
@@ -535,6 +736,18 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
         : args.trigger ? 'trigger'
           : args.projectSlug ? 'bundle' : 'triggers')
 
+    if (target === 'schema') {
+      const { origin, schema } = await api.run({ action: 'trigger-schema' }, { source: 'agent', signal, skipSnapshot: true })
+      const path = await fsStore.writeTriggerSchema(schema)
+      return {
+        ok: true,
+        action: 'pull',
+        target: 'schema',
+        origin,
+        path,
+      }
+    }
+
     if (target === 'journal') {
       const runId = text(args.runId, 'runId', 100)
       const result = await api.run({ action: 'run-journal', triggerRunId: runId }, { source: 'agent', signal, skipSnapshot: true })
@@ -546,6 +759,7 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
         origin: result.origin,
         runId,
         path: written.path,
+        metaPath: written.metaPath,
         entryCount: written.entryCount,
         summary: written.meta,
       }
@@ -555,10 +769,11 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
       const triggerKey = text(args.trigger, 'trigger', 200)
       const { origin, trigger } = await api.run({ action: 'get-trigger', name: triggerKey }, { source: 'agent', signal })
       if (typeof trigger?.yaml === 'string' && trigger.yaml.trim()) {
-        const fileName = normalizeTriggerFilename(trigger.name || triggerKey)
+        const triggerName = trigger.name || triggerKey
+        const fileName = normalizeTriggerFilename(triggerName)
         const priorText = await readExistingText(join(fsStore.triggersDir, fileName))
         const nextText = formatTriggerYamlWithHeader(trigger.yaml, trigger.revisionId ?? null)
-        const localPath = await fsStore.writeTriggerFile(trigger.name || triggerKey, trigger.yaml, trigger.revisionId ?? null)
+        const localPath = await fsStore.writeTriggerFile(triggerName, trigger.yaml, trigger.revisionId ?? null)
         const entry = makeDiffEntry(`triggers/${fileName}`, priorText, nextText)
         return {
           ok: true,
@@ -609,11 +824,8 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
       } catch (error) {
         if (error?.status !== 403 && error?.status !== 404) throw error
       }
-      if (!files) {
-        files = await api.fetchConfiguration(saved, projectSlug, signal)
-      }
+      const expectedDir = join(fsStore.projectsDir, safePathSegment(projectSlug, 'project'), '.paseo')
       if (Array.isArray(files) && files.length > 0) {
-        const expectedDir = join(fsStore.projectsDir, safePathSegment(projectSlug, 'project'), '.paseo')
         const priorBundle = await fsStore.readBundleDirectory(expectedDir).catch(() => null)
         const written = await fsStore.writeBundleFiles(projectSlug, files)
         return {
@@ -628,7 +840,6 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
           diffs: computeFileListDiffs(priorBundle?.files ?? null, files),
         }
       }
-      const expectedDir = join(fsStore.projectsDir, safePathSegment(projectSlug, 'project'), '.paseo')
       return {
         ok: false,
         action: 'pull',
@@ -641,63 +852,94 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
       }
     }
 
-    const listed = await api.run({
-      action: 'triggers',
-      ...(args.query ? { query: args.query } : {}),
-      ...(args.cursor ? { cursor: args.cursor } : {}),
-      page: args.page ?? 1,
-      pageSize: args.pageSize ?? 50,
-    }, { source: 'agent', signal, skipSnapshot: true })
-    const items = Array.isArray(listed.items) ? listed.items : []
+    const listed = await fetchAllTriggersWithYaml(api, args, signal)
+    const items = listed.items
     const pulled = []
     const skipped = []
     const pullDiffs = []
-    const concurrency = 4
-    for (let i = 0; i < items.length; i += concurrency) {
-      const batch = items.slice(i, i + concurrency)
-      const results = await Promise.allSettled(batch.map(async item => {
-        const fetched = await api.run({ action: 'get-trigger', name: item.id || item.name }, { source: 'agent', signal })
-        const trig = fetched.trigger
-        if (typeof trig?.yaml !== 'string' || !trig.yaml.trim()) {
-          return { skipped: true, id: item.id ?? null, name: item.name ?? null, reason: 'no_yaml' }
-        }
-        const triggerName = trig.name || item.name || item.id
-        const fileName = normalizeTriggerFilename(triggerName)
-        const revisionId = trig.revisionId ?? item.revisionId ?? null
-        const priorText = await readExistingText(join(fsStore.triggersDir, fileName))
-        const nextText = formatTriggerYamlWithHeader(trig.yaml, revisionId)
-        const localPath = await fsStore.writeTriggerFile(triggerName, trig.yaml, revisionId)
-        const diff = makeDiffEntry(`triggers/${fileName}`, priorText, nextText)
-        return {
-          skipped: false,
-          id: trig.id ?? item.id ?? null,
-          name: trig.name ?? item.name ?? null,
-          revisionId,
-          path: localPath,
-          diff,
-        }
-      }))
-      for (let j = 0; j < results.length; j++) {
-        const res = results[j]
-        const item = batch[j]
-        if (res.status === 'fulfilled') {
-          if (res.value.skipped) skipped.push(res.value)
-          else {
-            pulled.push({ id: res.value.id, name: res.value.name, revisionId: res.value.revisionId, path: res.value.path })
-            if (res.value.diff && pullDiffs.length < MAX_DIFF_FILES) pullDiffs.push(res.value.diff)
+    const usedFileNames = new Set()
+
+    for (const item of items) {
+      let yaml = typeof item.yaml === 'string' && item.yaml.trim() ? item.yaml : null
+      let revisionId = item.revisionId ?? null
+      let triggerName = item.name || item.id || 'trigger'
+      if (yaml === null && item.format !== 'legacy_multistep') {
+        try {
+          const fetched = await api.run({ action: 'get-trigger', name: item.id || item.name }, { source: 'agent', signal, skipSnapshot: true })
+          const trig = fetched.trigger
+          if (typeof trig?.yaml === 'string' && trig.yaml.trim()) {
+            yaml = trig.yaml
+            revisionId = trig.revisionId ?? revisionId
+            triggerName = trig.name || triggerName
           }
-        } else {
-          skipped.push({ id: item.id ?? null, name: item.name ?? null, reason: res.reason?.message ?? String(res.reason) })
+        } catch (error) {
+          skipped.push({ id: item.id ?? null, name: item.name ?? null, reason: error?.message ?? String(error) })
+          continue
         }
       }
-    }
-    let statusPath = null
-    if (target === 'all') {
+      if (yaml === null) {
+        skipped.push({ id: item.id ?? null, name: item.name ?? null, reason: 'no_yaml' })
+        continue
+      }
+      let forceHash = false
+      let fileName = normalizeTriggerFilename(triggerName)
+      if (usedFileNames.has(fileName.toLowerCase())) {
+        forceHash = true
+        fileName = normalizeTriggerFilename(triggerName, { forceHash: true })
+      }
+      usedFileNames.add(fileName.toLowerCase())
       try {
-        const statusRes = await runPaseoSync(api, fsStore, { action: 'status', query: args.query, page: args.page, pageSize: args.pageSize }, { signal })
-        statusPath = statusRes.path ?? null
-      } catch {}
+        const priorText = await readExistingText(join(fsStore.triggersDir, fileName))
+        const nextText = formatTriggerYamlWithHeader(yaml, revisionId)
+        const localPath = await fsStore.writeTriggerFile(triggerName, yaml, revisionId, { forceHash })
+        const diff = makeDiffEntry(`triggers/${fileName}`, priorText, nextText)
+        pulled.push({ id: item.id ?? null, name: triggerName, revisionId, path: localPath })
+        if (diff && pullDiffs.length < MAX_DIFF_FILES) pullDiffs.push(diff)
+      } catch (error) {
+        skipped.push({ id: item.id ?? null, name: item.name ?? null, reason: error?.message ?? String(error) })
+      }
     }
+
+    let statusPath = null
+    let schemaPath = null
+    if (target === 'all') {
+      const apiStatus = await api.status()
+      const daemon = api.daemonSummary()
+      const listArgs = {
+        ...(args.query ? { query: args.query } : {}),
+        page: 1,
+        pageSize: 100,
+      }
+      const [projectsRes, resourcesRes, setupRes, schemaRes] = await Promise.allSettled([
+        api.run({ action: 'projects', ...listArgs }, { source: 'agent', signal, skipSnapshot: true }),
+        api.run({ action: 'resources' }, { source: 'agent', signal, skipSnapshot: true }),
+        api.run({ action: 'setup-resources' }, { source: 'agent', signal, skipSnapshot: true }),
+        api.run({ action: 'trigger-schema' }, { source: 'agent', signal, skipSnapshot: true }),
+      ])
+      if (schemaRes.status === 'fulfilled' && schemaRes.value?.schema) {
+        schemaPath = await fsStore.writeTriggerSchema(schemaRes.value.schema).catch(() => null)
+      }
+      const triggersSnap = {
+        ok: true,
+        items: items.map(summarizeTriggerMeta),
+        total: listed.total,
+        page: 1,
+        pageSize: Math.max(1, items.length),
+        pages: 1,
+        cursor: null,
+        nextCursor: listed.nextCursor,
+      }
+      statusPath = await fsStore.writeStatusSnapshot({
+        origin: listed.origin ?? apiStatus.origin,
+        api: apiStatus,
+        ...(daemon ? { daemon } : {}),
+        projects: settledSection(projectsRes),
+        triggers: triggersSnap,
+        resources: settledSection(resourcesRes),
+        setupResources: settledSection(setupRes),
+      }, { merge: true }).catch(() => null)
+    }
+
     return {
       ok: true,
       action: 'pull',
@@ -707,9 +949,10 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
       pulled,
       diffs: pullDiffs,
       ...(skipped.length > 0 ? { skipped } : {}),
-      total: listed.total ?? items.length,
-      nextCursor: listed.nextCursor ?? null,
+      total: listed.total,
+      nextCursor: listed.nextCursor,
       ...(statusPath ? { statusPath } : {}),
+      ...(schemaPath ? { schemaPath } : {}),
     }
   }
 
@@ -727,14 +970,19 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
         ...result,
       }
     }
-    const projectSlug = text(args.projectSlug || target.inferredSlug, 'projectSlug', 100)
+    const rawSlug = args.projectSlug || target.inferredSlug
+    const projectSlug = typeof rawSlug === 'string' && rawSlug.trim() ? text(rawSlug, 'projectSlug', 100) : undefined
     const bundle = await fsStore.readBundleDirectory(target.path)
-    const result = await api.run({ action: 'validate-configuration', projectSlug, files: bundle.files }, { source: 'agent', signal })
+    const result = await api.run({
+      action: 'validate-configuration',
+      ...(projectSlug ? { projectSlug } : {}),
+      files: bundle.files,
+    }, { source: 'agent', signal })
     return {
       ok: true,
       action: 'validate',
       kind: 'configuration',
-      projectSlug,
+      ...(projectSlug ? { projectSlug } : {}),
       path: bundle.path,
       fileCount: bundle.files.length,
       ...result,
@@ -757,8 +1005,14 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
         ...(args.trigger ? { trigger: args.trigger } : {}),
         ...(expectedRevisionId ? { expectedRevisionId } : {}),
       }, { source: 'agent', signal })
+      let warning = null
       if (typeof result?.revisionId === 'string' && result.revisionId.trim()) {
-        await fsStore.updateTriggerRevisionHeader(local.path, local.yaml, result.revisionId).catch(() => {})
+        try {
+          const headerRes = await fsStore.updateTriggerRevisionHeader(local.path, local.yaml, result.revisionId)
+          if (headerRes?.warning) warning = headerRes.warning
+        } catch (error) {
+          warning = `Applied remotely, but failed to update local # revisionId header: ${error?.message ?? error}`
+        }
       }
       return {
         ok: true,
@@ -766,17 +1020,23 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
         kind: 'trigger',
         path: local.path,
         ...(expectedRevisionId ? { expectedRevisionId } : {}),
+        ...(warning ? { warning } : {}),
         ...result,
       }
     }
-    const projectSlug = text(args.projectSlug || target.inferredSlug, 'projectSlug', 100)
+    const rawSlug = args.projectSlug || target.inferredSlug
+    const projectSlug = typeof rawSlug === 'string' && rawSlug.trim() ? text(rawSlug, 'projectSlug', 100) : undefined
     const bundle = await fsStore.readBundleDirectory(target.path)
-    const result = await api.run({ action: 'install-configuration', projectSlug, files: bundle.files }, { source: 'agent', signal })
+    const result = await api.run({
+      action: 'install-configuration',
+      ...(projectSlug ? { projectSlug } : {}),
+      files: bundle.files,
+    }, { source: 'agent', signal })
     return {
       ok: true,
       action: 'apply',
       kind: 'configuration',
-      projectSlug,
+      ...(projectSlug ? { projectSlug } : {}),
       path: bundle.path,
       fileCount: bundle.files.length,
       ...result,
@@ -787,12 +1047,18 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
     const actor = (typeof args.actor === 'string' && args.actor.trim())
       ? args.actor.trim()
       : (api.daemonSummary()?.slug || resolveHostname() || process.env.USER || process.env.USERNAME || 'dsh')
+    const projectSlug = typeof args.projectSlug === 'string' && args.projectSlug.trim()
+      ? args.projectSlug.trim()
+      : 'default'
+    const deliveryKey = typeof args.deliveryKey === 'string' && args.deliveryKey.trim()
+      ? args.deliveryKey.trim()
+      : `dsh-${randomUUID()}`
     const result = await api.run({
       action: 'dispatch',
-      projectSlug: args.projectSlug,
+      projectSlug,
       trigger: args.trigger,
       actor,
-      deliveryKey: args.deliveryKey,
+      deliveryKey,
       ...(args.expectedVersionId ? { expectedVersionId: args.expectedVersionId } : {}),
       input: args.input ?? '',
     }, { source: 'agent', signal })
@@ -815,7 +1081,6 @@ export async function runPaseoSync(api, fsStore, args, { signal } = {}) {
     return {
       ok: true,
       action: 'rotate-webhook-secret',
-      ...(args.projectSlug ? { projectSlug: args.projectSlug } : {}),
       ...(args.trigger ? { trigger: args.trigger } : {}),
       triggerId,
       ...result,
@@ -834,17 +1099,17 @@ export function registerPaseoSyncTool(ctx, api, ready, fsStore = null) {
       type: 'object',
       properties: {
         action: { type: 'string', enum: SYNC_ACTIONS, description: 'Sync operation to perform against Paseo Hub.' },
-        target: { type: 'string', enum: ['trigger', 'triggers', 'bundle', 'journal', 'all'], description: 'pull: target type (inferred from trigger, projectSlug, or runId when omitted).' },
+        target: { type: 'string', enum: ['trigger', 'triggers', 'bundle', 'journal', 'schema', 'all'], description: 'pull: target type (inferred from trigger, projectSlug, or runId when omitted).' },
         path: { type: 'string', description: 'validate/apply: local path inside ~/.dsh/fs/paseo/ (trigger YAML file or .paseo/ directory).' },
-        projectSlug: { type: 'string', description: 'Project slug for legacy .paseo/ bundle, dispatch, or rotate-webhook-secret.' },
+        projectSlug: { type: 'string', description: 'Optional project slug for legacy .paseo/ bundle or dispatch (defaults to "default" on dispatch).' },
         trigger: { type: 'string', description: 'Trigger name or ID for pull, validate, apply, dispatch, or rotate-webhook-secret.' },
         triggerId: { type: 'string', description: 'Optional trigger UUID for rotate-webhook-secret.' },
-        runId: { type: 'string', description: 'pull: remote trigger run UUID to save to ~/.dsh/ro/paseo/runs/<runId>/journal.jsonl.' },
+        runId: { type: 'string', description: 'pull: remote trigger run UUID to save to ~/.dsh/ro/paseo/runs/<runId>/journal.jsonl and meta.json.' },
         expectedRevisionId: { type: 'string', description: 'apply: optional active trigger revision UUID (defaults to # revisionId header in YAML).' },
         actor: { type: 'string', description: 'dispatch: actor matching the trigger from_users filter (defaults to local daemon/host).' },
-        deliveryKey: { type: 'string', description: 'dispatch: unique stable key per intended run; reuse on retry.' },
+        deliveryKey: { type: 'string', description: 'dispatch: optional idempotency key per intended run (auto-generated when omitted; reuse on retry).' },
         expectedVersionId: { type: 'string', description: 'dispatch: optional active configuration revision guard.' },
-        input: { description: 'dispatch: prompt text or JSON payload for the manual run.' },
+        input: { description: 'dispatch: prompt text or structured JSON inputs object (matching trigger inputs and optional run.targets selection).' },
         query: { type: 'string', description: 'status/pull: case-insensitive filter for projects or triggers.' },
         cursor: { type: 'string', description: 'status/pull: optional server-side pagination cursor for triggers.' },
         page: { type: 'integer', minimum: 1 },
@@ -853,7 +1118,7 @@ export function registerPaseoSyncTool(ctx, api, ready, fsStore = null) {
       required: ['action'],
       additionalProperties: false,
     },
-    output: { schema: { type: 'object' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    output: { schema: { type: 'object' }, render: (_args, value) => renderBoundedJson(value) },
     timeoutMs: 60_000,
     async execute(args, exec) {
       await ready
@@ -878,13 +1143,13 @@ export function registerApiTools(ctx, api, ready, fsStore = null) {
     triggerRunId: { type: 'string', description: 'run-journal: trigger run UUID to inspect.' },
     yaml: { type: 'string', description: 'Complete trigger YAML to validate or install.' },
     expectedRevisionId: { type: 'string', description: 'Optional active trigger revision UUID for optimistic concurrency on install-trigger.' },
-    projectSlug: { type: 'string', description: 'Project slug for legacy configurations or manual dispatch.' },
+    projectSlug: { type: 'string', description: 'Optional project slug for legacy configurations or manual dispatch (defaults to "default" on dispatch).' },
     files: { type: 'array', description: 'Legacy configuration bundle (.paseo/hub.yml, workflows, partials).', items: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false } },
-    trigger: { type: 'string', description: 'Configured manual.run trigger name.' },
+    trigger: { type: 'string', description: 'Configured manual.run trigger name (or trigger name for rotate-webhook-secret).' },
     actor: { type: 'string', description: 'Actor matching the trigger from_users filter.' },
-    deliveryKey: { type: 'string', description: 'Unique stable key per intended dispatch; reuse on retry.' },
+    deliveryKey: { type: 'string', description: 'Optional idempotency key per intended dispatch (auto-generated when omitted; reuse on retry).' },
     expectedVersionId: { type: 'string', description: 'Optional active configuration revision guard.' },
-    input: { description: 'Dispatch input (prompt text, or JSON for legacy triggers).' },
+    input: { description: 'Dispatch input: prompt text or structured JSON inputs object (matching trigger inputs and optional run.targets selection).' },
   }
   for (const write of [false, true]) {
     const actions = API_ACTIONS.filter(a => WRITE_ACTIONS.has(a) === write)
@@ -893,9 +1158,9 @@ export function registerApiTools(ctx, api, ready, fsStore = null) {
       name: write ? 'paseo_hub_write' : 'paseo_hub',
       description: write
         ? 'Install a Paseo Hub trigger (supports expectedRevisionId) or legacy configuration, rotate a webhook secret, or dispatch a manual run. Requires agent writes enabled in Paseo Hub → Hub API. Validate before installing; check Hub before retrying ambiguous writes.'
-        : 'Read-only Paseo Hub organization API queries and validation (status, check, projects, triggers, get-trigger, run-journal, resources, setup-resources, validate-trigger, validate-configuration).',
+        : 'Read-only Paseo Hub organization API queries and validation (status, check, projects, triggers, get-trigger, trigger-schema, run-journal, resources, setup-resources, validate-trigger, validate-configuration).',
       parameters: { type: 'object', properties: { ...Object.fromEntries(keys.map(k => [k, properties[k]])), action: { type: 'string', enum: actions } }, required: ['action'], additionalProperties: false },
-      output: { schema: { type: 'object' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      output: { schema: { type: 'object' }, render: (_args, value) => renderBoundedJson(value) },
       timeoutMs: 45_000,
       async execute(args, exec) {
         await ready
